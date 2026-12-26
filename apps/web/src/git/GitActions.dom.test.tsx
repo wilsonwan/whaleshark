@@ -205,8 +205,7 @@ test("Fetch is always on, and Pull, Push and Commit say why they are off for eac
   await user.keyboard(ctrlEnter);
   expect(await screen.findByText(/^Committed [0-9a-f]{7}\.$/)).toBeTruthy();
   expect(actionCalls(git)).toEqual([
-    { action: "stage", session: "s1", params: { all: true } },
-    { action: "commit", session: "s1", params: { message: "Work" } },
+    { action: "commit", session: "s1", params: { message: "Work", all: true } },
   ]);
 });
 

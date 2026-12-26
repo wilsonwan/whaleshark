@@ -180,6 +180,24 @@ test("a working session queues a single wake which only its own turn releases", 
   await handlers["sessions.send"]({ session, text: "try again" }, call);
   expect(watchIn(db, session)?.wakes).toBe(0);
 });
+test("undoing a parent archive restores its subagent without restarting its watch", async () => {
+  const { start, session, db, handlers, call, gh, responses, watch } = await linked();
+  const parent = await start();
+  db.prepare("UPDATE sessions SET parent_id=?, started_by=? WHERE id=?").run(
+    parent,
+    parent,
+    session,
+  );
+  gh.answer(none, { ...responses, Watch: state() });
+  expect(await watch()).toMatchObject({ watch: { state: "on" } });
+  const store = new SessionStore(db);
+  for (const archived of [true, false]) {
+    await handlers["sessions.archive"]({ session: parent, archived }, call);
+    for (const id of [parent, session])
+      expect(store.session(id)!.archivedAt !== null).toBe(archived);
+    expect(watchIn(db, session)).toBeUndefined();
+  }
+});
 test("watch start checks identity, stops on refresh and refuses a closed pull", async () => {
   const { handlers, call, session, gh, responses, watch, refresh, items } = await linked();
   for (const change of [{ number: 43 }, { repository: { ...address, owner: "wrong" } }]) {
@@ -525,6 +543,15 @@ fs.writeFileSync(file,"");
     gh.release();
   }
   expect((await first).created).toBe(true);
+  await wait();
+});
+test("publishing keeps a newly staged version", async () => {
+  const { publish, wait, run } = await setup();
+  write(folder, "new", "prepared");
+  run("add", "new");
+  write(folder, "new", "later");
+  await publish({ commit });
+  expect(run("show", "HEAD:new")).toBe("prepared");
   await wait();
 });
 test("a commit of all files leaves out what likely holds a secret, and with nothing else there is no commit", async () => {

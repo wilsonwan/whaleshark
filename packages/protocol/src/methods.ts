@@ -9,6 +9,7 @@ import { buildMethods } from "./build-files.ts";
 import { proofMethods } from "./proof-video.ts";
 import { deviceToolsMethods } from "./device-tools.ts";
 import { deviceEvents, deviceMethods } from "./devices.ts";
+import { computerUseMethods } from "./computer-use.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
 import { recordMethods } from "./record.ts";
 import { recordReceiverMethods } from "./record-receiver.ts";
@@ -483,6 +484,7 @@ export const methods = {
   ...portMethods,
   ...recordMethods,
   ...recordReceiverMethods,
+  ...computerUseMethods,
   ...diagnosticsMethods,
   ...forgeMethods,
   ...forgeSignInMethods,

@@ -4,6 +4,7 @@ import { AskpassServer } from "./ssh/askpass-server";
 import { entry, helper, temporaryFolder } from "./ssh/test-support";
 import {
   installBackgroundBridge,
+  installLinuxBridge,
   installLinuxPhonesBridge,
   installLogsBridge,
   installReleaseNotesBridge,
@@ -16,6 +17,7 @@ import {
 } from "./server-bridge";
 import {
   backgroundChannels,
+  linuxChannels,
   linuxPhonesChannels,
   microphoneDeniedChannel,
   openLogsChannel,
@@ -605,4 +607,24 @@ test("browser commands and changes stay on the live main frame", async () => {
   call(own, {});
   expect(request).toHaveBeenCalledTimes(1);
   expect(webContents.send).toHaveBeenCalledExactlyOnceWith(browserChannels.changed, 1);
+});
+
+test("picked and dropped folders use the same Linux system", async () => {
+  const { ipc, window, send, own } = setup();
+  const pick = vi.fn(async () => "D:\\Work\\Meadow");
+  const unc = "\\\\wsl.localhost\\Ubuntu\\home\\me";
+  const folder = vi.fn(async (path: string) => ({
+    path: path === unc ? "/home/me" : "/mnt/d/Work/Meadow",
+  }));
+  installLinuxBridge(
+    ipc,
+    window,
+    { state: { systems: [], chosen: null }, choose: () => false, onChange: () => () => {}, folder },
+    () => {},
+    pick,
+  );
+  expect(await send(linuxChannels.folder, own, unc)).toEqual({ path: "/home/me" });
+  expect(pick).not.toHaveBeenCalled();
+  expect(await send(linuxChannels.folder, own)).toEqual({ path: "/mnt/d/Work/Meadow" });
+  expect(folder.mock.calls).toEqual([[unc], ["D:\\Work\\Meadow"]]);
 });

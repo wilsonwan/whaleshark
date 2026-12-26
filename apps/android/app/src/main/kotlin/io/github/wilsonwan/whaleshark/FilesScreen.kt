@@ -121,7 +121,7 @@ internal fun FilesRoute(
                     if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
                     back()
                 }
-            else -> FilesScreen(files, project?.name ?: title, changes, back)
+            else -> FilesScreen(files, project?.name ?: title, changes, row?.session?.project, back)
         }
     }
 }
@@ -131,6 +131,7 @@ internal fun FilesScreen(
     files: SessionFiles,
     place: String,
     changes: SessionChanges? = null,
+    project: String? = null,
     close: () -> Unit,
 ) {
     val book = files.book
@@ -178,6 +179,17 @@ internal fun FilesScreen(
                     Action("Try again", "files-retry") { files.retry() }
                 }
             }
+            if (project != null)
+                RelocateFolder(
+                    files.machine,
+                    project,
+                    when (files.failure?.code) {
+                        "worktree_missing" -> null
+                        "not_found" -> if (files.folderGone) true else null
+                        else -> false
+                    },
+                    files::retry,
+                )
             if (files.loading && (opened != null || files.searching && files.search == null))
                 Caption(
                     if (opened != null) "Loading…" else "Searching…",

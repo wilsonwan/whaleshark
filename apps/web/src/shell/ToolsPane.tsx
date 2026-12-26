@@ -1,5 +1,5 @@
 import { Button } from "@base-ui/react/button";
-import { Browser, BrowserLabel } from "../browser/Browser";
+import { Browser, useBrowserTab } from "../browser/Browser";
 import { ChangesView } from "../changes";
 import { DeviceTab, useShowsDevices } from "../devices";
 import { FilesView } from "../files";
@@ -55,54 +55,53 @@ import {
   type ToolsTab,
 } from "./tools-tab";
 import { setToolsWide, useToolsWide } from "./tools-wide";
-import { goneWorktree, goneWorktreeText, type GoneWorktree } from "../worktrees/gone";
+import { RelocateFolder } from "../projects";
+import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
 
 interface ToolsTabEntry {
   value: ToolTab;
   panel: (
     session: Session | null,
     branch: string | undefined,
-    gone: GoneWorktree | undefined,
+    gone: ReactNode,
     /** Closes the tab, and the pane when nothing else is in it. */
     leave: () => void,
   ) => ReactNode;
-}
-
-function GoneWorktreeNotice({ state }: { state: GoneWorktree }) {
-  return <div className="m-auto p-4 text-center text-muted">{goneWorktreeText[state]}</div>;
 }
 
 const toolsTabs: readonly ToolsTabEntry[] = [
   {
     value: "git",
     panel: (session, branch, gone) =>
-      gone ? (
-        <GoneWorktreeNotice state={gone} />
-      ) : session ? (
-        <GitView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
+      gone ??
+      (session ? (
+        <GitView
+          key={JSON.stringify([session.id, branch])}
+          session={session}
+          branch={branch}
+          RelocateFolder={RelocateFolder}
+        />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4 text-center text-muted">
           Open a session to see its Git status
         </div>
-      ),
+      )),
   },
   {
     value: "changes",
     panel: (session, branch, gone) =>
-      gone ? (
-        <GoneWorktreeNotice state={gone} />
-      ) : session ? (
+      gone ??
+      (session ? (
         <ChangesView key={JSON.stringify([session.id, branch])} session={session} branch={branch} />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its changes</div>
-      ),
+      )),
   },
   {
     value: "pull-request",
     panel: (session, branch, gone) =>
-      gone ? (
-        <GoneWorktreeNotice state={gone} />
-      ) : session ? (
+      gone ??
+      (session ? (
         <PullRequestView
           key={JSON.stringify([session.id, branch])}
           session={session}
@@ -110,23 +109,23 @@ const toolsTabs: readonly ToolsTabEntry[] = [
         />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its pull request</div>
-      ),
+      )),
   },
   {
     value: "files",
     panel: (session, branch, gone) =>
-      gone ? (
-        <GoneWorktreeNotice state={gone} />
-      ) : session ? (
+      gone ??
+      (session ? (
         <FilesView
           key={JSON.stringify([session.id, branch])}
           session={session}
           branch={branch}
           Picture={FilePicture}
+          RelocateFolder={RelocateFolder}
         />
       ) : (
         <div className="m-auto p-4 text-muted">Open a session to see its files</div>
-      ),
+      )),
   },
   {
     value: "browser",
@@ -283,8 +282,23 @@ export function ToolsPane({
   const visuals = useVisuals();
   const beside = visuals?.besides() ?? [];
   const directory = useSourceState();
-  const branch = session ? folderOwner(session, directory?.sessions).worktree?.branch : undefined;
-  const gone = session ? goneWorktree(session, directory?.sessions) : undefined;
+  const [problem, report] = useState<{ session: string; message: string }>();
+  const owner = session && folderOwner(session, directory?.sessions);
+  const branch = owner?.worktree?.branch;
+  const state = owner && goneWorktree(owner);
+  const gone =
+    owner && state ? (
+      <div className="m-auto flex flex-col items-center gap-2 p-4 text-center text-muted">
+        {goneWorktreeText[state]}
+        {state === "missing" && (
+          <RelocateFolder
+            key={owner.project}
+            project={owner.project}
+            report={(message) => report({ session: owner.id, message })}
+          />
+        )}
+      </div>
+    ) : null;
   useGitDirectory(source, session, branch);
   const store = session ? gitStoreFor(source, session.id, branch) : null;
   const snapshot = useSyncExternalStore(
@@ -304,6 +318,7 @@ export function ToolsPane({
   };
   const arrangement = useArrangement(key);
   const openTabs = arrangement.open.filter((entry) => offered(entry, true));
+  const browser = useBrowserTab(openTabs.includes("browser") ? session : null);
   const lastSelected = openTabs.find((entry) => entry === arrangement.selected);
   const unavailable = (entry: ToolTab) =>
     noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
@@ -335,6 +350,7 @@ export function ToolsPane({
       const next = values[index + 1] ?? values[index - 1];
       if (next) showToolsTab(next);
     }
+    if (entry === "browser") browser.close();
     closeToolTab(key, entry);
   };
   const leave = (entry: ToolTab) => {
@@ -356,7 +372,7 @@ export function ToolsPane({
     return {
       value,
       icon: <TabIcon tab={value} />,
-      label: value === "browser" ? <BrowserLabel session={session} /> : toolTabLabels[value],
+      label: value === "browser" ? browser.label : toolTabLabels[value],
       disabled: !!reason,
       title: reason,
       drag: {
@@ -439,6 +455,11 @@ export function ToolsPane({
           "[&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col",
         ].join(" ")}
       />
+      {problem && problem.session === owner?.id && (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          {plainText(problem.message)}
+        </p>
+      )}
       {items.length === 0 ? <TabList tabs={closedTabs} open={openTab} /> : null}
     </div>
   );

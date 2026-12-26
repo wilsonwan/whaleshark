@@ -33,10 +33,11 @@ function setup() {
     INSERT INTO sessions (id,project_id,agent,title,state,created,last_activity,seq) VALUES
       ('s','p','fake','First','done',1,1,1),('t','q','other','Second','done',1,1,1)`);
   const clock = new TestClock();
-  const history = new UsageHistory(db, clock, (error) => {
-    throw error;
-  });
-  return { db, clock, history };
+  const open = () =>
+    new UsageHistory(db, clock, (error) => {
+      throw error;
+    });
+  return { db, clock, history: open(), open };
 }
 
 test("half a million turns with identical timestamps are counted and the next row prunes the oldest", async () => {
@@ -101,6 +102,77 @@ test("pruning keeps exactly 400 days and runs at start and daily until stopped",
   history.stop();
   clock.advance(day);
   expect(count()).toBe(1);
+});
+
+test("a large clock jump must hold through a daily check before usage expires", () => {
+  const { db, clock, history } = setup();
+  const day = 86_400_000;
+  history.record(session, { seq: 1, at: clock.now() }, event);
+  history.start();
+  clock.jump(730 * day);
+  clock.advance(day);
+  const count = () => db.prepare("SELECT count(*) AS n FROM usage").get()?.n;
+  expect(count()).toBe(1);
+  clock.advance(day);
+  expect(count()).toBe(0);
+  history.stop();
+  db.close();
+});
+
+test("a future turn cannot replace the original cleanup time on upgrade", () => {
+  const { db, clock, history, open } = setup();
+  history.record(session, { seq: 1, at: clock.now() }, event);
+  db.exec("DELETE FROM settings WHERE name = 'usage-cleanup-time'");
+  clock.jump(730 * 86_400_000);
+  const fast = open();
+  fast.start();
+  fast.record(session, { seq: 2, at: clock.now() }, event);
+  fast.stop();
+  const restarted = open();
+  restarted.start();
+  expect(db.prepare("SELECT turn_seq FROM usage WHERE turn_seq = 1").get()).toEqual({
+    turn_seq: 1,
+  });
+  restarted.stop();
+  db.close();
+});
+
+test("short runs confirm the cleanup time across restarts after a long weekend", () => {
+  const { db, clock, history, open } = setup();
+  const day = 86_400_000;
+  history.record(session, { seq: 1, at: clock.now() - 398 * day }, event);
+  clock.advance(4 * day);
+  const remaining = () => {
+    const restarted = open();
+    restarted.start();
+    restarted.stop();
+    return db.prepare("SELECT count(*) AS n FROM usage").get()?.n;
+  };
+  expect(remaining()).toBe(1);
+  clock.advance(day / 3);
+  expect(remaining()).toBe(1);
+  clock.advance((2 * day) / 3);
+  expect(remaining()).toBe(0);
+  db.close();
+});
+
+test("weekly restarts confirm two similar gaps before expiring usage", () => {
+  const { db, clock, history, open } = setup();
+  const day = 86_400_000;
+  history.record(session, { seq: 1, at: clock.now() - 390 * day }, event);
+  clock.advance(21 * day);
+  const week = () => {
+    const restarted = open();
+    restarted.start();
+    clock.advance(day / 3);
+    restarted.stop();
+    clock.advance(7 * day - day / 3);
+    return db.prepare("SELECT count(*) AS n FROM usage").get()?.n;
+  };
+  expect(week()).toBe(1);
+  expect(week()).toBe(1);
+  expect(week()).toBe(0);
+  db.close();
 });
 
 test("the read yields between small steps, includes since, excludes until and rounds once per agent and model", async () => {
@@ -219,6 +291,7 @@ test("one session can cross a page boundary with different agents and their own 
   const bySession = { ...params, by: "session" as const };
   const rates = [{ ...rate, agent: "agent201", input: 2 }, rate];
   const first = await usageReport(history, bySession, rates);
+  expect(first.sessions).toBe(1);
   expect(first.rows).toHaveLength(200);
   expect(first.rows[0]).toMatchObject({
     title: "First",
@@ -229,6 +302,7 @@ test("one session can cross a page boundary with different agents and their own 
   });
   expect(first.next).toBe(200);
   const last = await usageReport(history, { ...bySession, offset: 200 }, rates);
+  expect(last.sessions).toBe(1);
   expect(last.rows).toMatchObject([{ session: "s", title: "First", agent: "agent1", turns: 1 }]);
   expect(last.totals).toEqual(first.totals);
   expect(last.next).toBeNull();

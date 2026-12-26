@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -52,10 +53,29 @@ private val tiles = SessionView.entries - SessionView.LINKED
 /** What the menu shows. Everything but the first opens over it and leads back to it. */
 internal enum class MenuStep(val title: String?) {
     MAIN(null),
+    ARCHIVE("Archive this session and its subagents?"),
     ANEW("Start the agent anew"),
     RENAME("Rename"),
     SNOOZE("Snooze"),
     DETAILS("Details"),
+}
+
+internal fun RowTarget.archiveWarning(): String? {
+    val directory = machine.link.directory.snapshot.value
+    var count = 0
+    var missing = false
+    for (entity in directory.entities.values) {
+        val session = entity.data as? EntityData.Session ?: continue
+        if (session.parent == null || session.archivedAt != null) continue
+        val above = parents(entity.id, directory::parentOf)
+        if (above == null || directory.session(above.last()) == null) missing = true
+        if (above != null && row.id in above) count++
+    }
+    if (count == 0 && !missing) return null
+    val known = if (count == 1) "1 subagent" else "$count subagents"
+    return if (missing)
+        "This also archives all unarchived subagents. $known found. Some parent sessions could not be found."
+    else "This also archives $known."
 }
 
 /** What only the menu of the open session has. */
@@ -92,6 +112,7 @@ internal fun SessionMenu(
     start: MenuStep = MenuStep.MAIN,
     dismiss: () -> Unit,
 ) {
+    val phone = LocalPhoneSettings.current
     val original = target?.row ?: row
     val actions = target?.machine?.rowActions
     val enabled =
@@ -129,10 +150,28 @@ internal fun SessionMenu(
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                 ) {
                     when (it) {
+                        RowAction.ARCHIVE ->
+                            if (phone.askArchive && target?.archiveWarning() != null)
+                                go(MenuStep.ARCHIVE)
+                            else submit(it)
                         RowAction.RENAME -> go(MenuStep.RENAME)
                         RowAction.SNOOZE -> go(MenuStep.SNOOZE)
                         null -> go(MenuStep.DETAILS)
                         else -> submit(it)
+                    }
+                }
+            MenuStep.ARCHIVE ->
+                Rows {
+                    target?.archiveWarning()?.let { Text(it) }
+                    Text("Archiving removes pull request watches. Undo won’t restore them.")
+                    Action(
+                        "Archive",
+                        "confirm-archive",
+                        enabled = enabled && !row.session.running,
+                        look = Look.FILLED,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        submit(RowAction.ARCHIVE)
                     }
                 }
             MenuStep.ANEW ->

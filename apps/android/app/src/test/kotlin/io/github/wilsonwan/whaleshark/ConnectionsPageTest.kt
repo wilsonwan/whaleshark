@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
 
-class ConnectionsPageTest : ShellFixture() {
+class ConnectionsPageTest : ComputersFixture() {
     private val alpha = entry("a", "alpha")
     private val beta = entry("b", "beta")
 
@@ -146,6 +146,68 @@ class ConnectionsPageTest : ShellFixture() {
     }
 
     @Test
+    fun theComputerShowsOnlyTheReadingsItHas() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.showUse()
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openConnection()
+        flush()
+        compose.onNodeWithText("Disk almost full").assertExists()
+        compose.onNodeWithText("98%").assertExists()
+        compose.onNodeWithText("Memory").assertDoesNotExist()
+        compose.onNodeWithText("12%").assertExists()
+        compose.onNodeWithText("Everything else").assertExists()
+        compose.onNodeWithText("12%").performScrollTo().performClick()
+        flush()
+        tag("conversation").assertExists()
+    }
+
+    @Test
+    fun theNewSessionPickerUsesTheLastWarningWithoutAskingAgain() = runTest {
+        val machines =
+            computers(
+                "studio" to listOf(FakeMachine.project()),
+                "attic" to listOf(FakeMachine.project()),
+            ) {
+                showUse()
+            }
+        openConnection("studio")
+        settle()
+        compose.onNodeWithText("Disk almost full").assertExists()
+        systemBack()
+        press("new-session")
+        press("choose-connection")
+        compose.onNodeWithText("Disk almost full").assertExists()
+        assertEquals(
+            1,
+            machines.values.sumOf { machine ->
+                machine.calls.count { it.method == "computer.use" }
+            },
+        )
+    }
+
+    private fun FakeMachine.showUse() {
+        features = features + "computer-use"
+        answers("computer.use") {
+            buildJsonObject {
+                put("disk", 98)
+                put("lowDisk", true)
+                put("lowMemory", false)
+                putJsonArray("sessions") {
+                    addJsonObject {
+                        put("session", "s1")
+                        put("processor", 12)
+                    }
+                }
+                putJsonObject("other") { put("processor", 9) }
+            }
+        }
+    }
+
+    @Test
     fun anEarlierServerIsNotAskedForItsPhones() = runTest {
         val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
         fake.connect()
@@ -155,7 +217,9 @@ class ConnectionsPageTest : ShellFixture() {
         flush()
         tag("connection").assertIsDisplayed()
         tag("connected-phones").assertDoesNotExist()
-        assertTrue(fake.calls.none { it.method == "phones.subscribe" })
+        assertTrue(
+            fake.calls.none { it.method == "phones.subscribe" || it.method == "computer.use" }
+        )
     }
 
     @Test

@@ -237,6 +237,7 @@ export interface SessionRowProps {
   current: boolean;
   /** One of the sessions chosen to act on together. */
   selected?: boolean;
+  dragging?: boolean;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
   onOpen: () => void;
@@ -302,6 +303,7 @@ export function SessionRow({
   now,
   current,
   selected = false,
+  dragging = false,
   tabbable,
   onOpen,
   onSelect,
@@ -378,7 +380,11 @@ export function SessionRow({
         event.preventDefault();
         onContextMenu({ x: event.clientX, y: event.clientY });
       }}
-      className={cx(rowBase, rowLook(current, selected), "cursor-default select-none")}
+      className={cx(
+        rowBase,
+        dragging ? "bg-accent-soft" : rowLook(current, selected),
+        "cursor-default select-none",
+      )}
     >
       <TitleLine {...look}>
         <span className="flex min-w-0 flex-1">
@@ -404,7 +410,12 @@ export function SessionRow({
           </Badge>
         )}
       </TitleLine>
-      {!compact && <SentenceLine {...look} grouped={grouped} />}
+      {!compact &&
+        (dragging ? (
+          <span className="flex h-4.5 items-center text-small text-accent">Drop to attach</span>
+        ) : (
+          <SentenceLine {...look} grouped={grouped} />
+        ))}
       {description && (
         <span id={descriptionId} className="sr-only">
           {description}

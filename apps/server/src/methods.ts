@@ -1,3 +1,4 @@
+import { folderMissing, relocate } from "./project-relocation.ts";
 import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
@@ -65,6 +66,7 @@ import { SessionMoves } from "./git-move.ts";
 import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
+import { computerReader } from "./computer-use.ts";
 import { listSessionPorts } from "./session-ports.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
@@ -433,11 +435,11 @@ function serverHandlers(
     );
     sideChats?.reopen((record) => record.agent === agent);
   }
-  function reopenProjectSessions(project: string) {
-    sessions.reopenAgents(
-      (record) => record.project === project,
-      "the environment variables of its project changed",
-    );
+  function reopenProjectSessions(
+    project: string,
+    reason = "the environment variables of its project changed",
+  ) {
+    sessions.reopenAgents((record) => record.project === project, reason);
     sideChats?.reopen((record) => record.project === project);
   }
   const projectIcons = new ProjectIcons({
@@ -847,7 +849,7 @@ function serverHandlers(
     environment: () => environments.get(),
     variables: readVariables,
     projectVariables: (project) => projectVariables.values(project),
-    processes: parts.processes,
+    processesFor: (session) => sessions.processesFor(session),
     rawLog,
     clock: sessionClock,
     log: parts.log,
@@ -1175,7 +1177,7 @@ function serverHandlers(
     folder: (session) => gitTargets.workingFolder({ session }),
     trusted: (project, session) => sessions.isTrusted(project, session),
     notice: (session, text) => sessions.addNotice(session, text),
-    processes: parts.processes,
+    processesFor: (session) => sessions.processesFor(session),
     log: parts.log,
     clock: sessionClock,
   });
@@ -1307,6 +1309,10 @@ function serverHandlers(
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());
   guestLinks.start();
+  const readUse = computerReader(parts.dataDir, () => [
+    ...sessions.agentOwners(),
+    ...terminals.sessionShells(),
+  ]);
   const toDirectory = directoryHandlers(parts.directory);
   return {
     ...toDirectory,
@@ -1348,6 +1354,23 @@ function serverHandlers(
       if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
+    "projects.missing": ({ project }) => ({ missing: folderMissing(projects, project) }),
+    "projects.relocate": (params) =>
+      relocate(
+        {
+          projects,
+          folders,
+          db: parts.db,
+          runGit,
+          clock: sessionClock,
+          refresh: async (id) => {
+            reopenProjectSessions(id, "the folder of its project changed");
+            await sessions.checkWorktrees(id);
+            await shared.relocated(id);
+          },
+        },
+        params,
+      ),
     "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),
     "projects.setApart": async (params) => {
       await shared.setApart(params);
@@ -1625,6 +1648,7 @@ function serverHandlers(
           ? { ...params, svg: false }
           : params,
       ),
+    "computer.use": readUse,
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);

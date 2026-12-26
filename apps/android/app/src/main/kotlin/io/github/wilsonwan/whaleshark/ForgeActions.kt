@@ -840,12 +840,13 @@ internal fun Anchor.label() =
     "$path · $side · " + (startLine?.let { "lines $it–$line" } ?: "line $line")
 
 /** An operation a person can start on the open item, or on one of its sub-issues. */
-internal class ForgeControl(val action: ForgeOperation, val child: Int? = null) {
+internal class ForgeControl(
+    val action: ForgeOperation,
+    val child: Int? = null,
+    val label: String = if (child == null) action.label else "Remove #$child",
+) {
     val tag: String
         get() = if (child == null) "write-$action" else "write-remove-$child"
-
-    val label: String
-        get() = if (child == null) action.label else "Remove #$child"
 }
 
 internal fun Browser.controls(): List<ForgeControl> = buildList {
@@ -855,7 +856,14 @@ internal fun Browser.controls(): List<ForgeControl> = buildList {
             continue
         if (action == ForgeOperation.REMOVE)
             for (child in detail?.subIssueItems.orEmpty()) add(ForgeControl(action, child.number))
-        else add(ForgeControl(action))
+        else if (action == ForgeOperation.MERGE) {
+            val pull = checkNotNull(selection.pull)
+            val below = pull.waitingFor()
+            val label =
+                if (below == null) action.label
+                else "Merge into ${forgeLine(pull.summary.base).text} · Waits for #$below"
+            add(ForgeControl(action, label = label))
+        } else add(ForgeControl(action))
     }
 }
 

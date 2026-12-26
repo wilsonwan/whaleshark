@@ -29,6 +29,8 @@ should be and what must stay as it is.
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+  On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
+  Drop a folder on the app to open **Add folder** with its path filled in, only on this computer.
 - A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
   if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
   or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).
@@ -310,10 +312,14 @@ agent uses it, for at most 3 minutes. What the
 agent says about it is below the picture. The button at the end of the line of time reads it aloud with
 your voice for **Read aloud**, and the video waits for a sentence that takes longer.
 
+On the computer, open **Page size and colour** in the browser bar to try a phone, a tablet or your
+own size, turn the page on its side or see it in light or dark. The page shrinks to fit, and the agent
+sees the size and colours you chose until you close the tab.
+
 The agent can film the browser only while you share it with **Share with agent** and let it use the page.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
 browser says **Recording** in red. Press **Stop** beside it to end the film. The agent then does not film
-the browser again before your next message. The film also ends when you stop sharing.
+the browser again before your next message. The film also ends when you stop sharing or change the page size, including when you turn it on its side.
 
 Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
 session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
@@ -347,6 +353,12 @@ it, update Whaleshark on the computer.
 
 The menu also opens another terminal, makes the text larger or smaller, and closes the terminal. If
 the connection is lost, the terminal goes on when it is back.
+
+## Find words on a page
+
+On the desktop, click the page in **Browser** or its address bar and press Ctrl+F (Command+F on a Mac
+keyboard). Type the words, press Return for the next match or Shift+Return for the one before, and
+press Escape to go back to the page.
 
 ## See a page on the phone
 

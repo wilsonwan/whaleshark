@@ -9,6 +9,7 @@ import {
   MoveFiles,
   changed,
   same,
+  sourceBase,
   statAt,
   unsafe,
   stamp,
@@ -991,7 +992,8 @@ export class SessionMoves {
       for (let at = record.cleared; at < ordered.length; at++) {
         budget.check();
         const i = ordered[at];
-        const { path, work, clean } = changes[i];
+        const { path, work } = changes[i];
+        const clean = sourceBase(changes[i]);
         try {
           if (!left.has(i) && !same(await files.read(source.root, path), clean)) {
             await files.replace(

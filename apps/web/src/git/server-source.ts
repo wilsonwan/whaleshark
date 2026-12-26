@@ -61,10 +61,12 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let switching = false;
   let several = false;
   let stops = false;
+  let autoStage = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
+    autoStage = state.state === "connected" && state.features.includes("git-auto-stage");
     stops = state.state === "connected" && state.features.includes("git-stop");
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     several = state.state === "connected" && state.features.includes("session-links");
@@ -116,6 +118,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
 
   return {
     sample: false,
+    canAutoStage: () => autoStage,
     canStop: () => stops,
     stop: (run) => call("git.stop", { run }),
     machine: () => machine,
@@ -159,8 +162,12 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.switchBranch", { target: { session }, name, remote }, gitWriteTimeoutsMs.stage),
     startBranch: (session, hint) =>
       call("git.startBranch", { target: { session }, hint }, gitWriteTimeoutsMs.stage),
-    commit: (session, message): Promise<Outcome<CommitResult>> =>
-      call("git.commit", { target: { session }, message }, gitWriteTimeoutsMs.commit),
+    commit: (session, message, all): Promise<Outcome<CommitResult>> =>
+      call(
+        "git.commit",
+        { target: { session }, message, ...(all && { all: true as const }) },
+        gitWriteTimeoutsMs.commit,
+      ),
     fetch: (session, run): Promise<Outcome<WriteResult>> =>
       call("git.fetch", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     pull: (session, run): Promise<Outcome<PullResult>> =>

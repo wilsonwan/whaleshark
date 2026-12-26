@@ -5,11 +5,13 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { PointStore } from "../going-back/store.ts";
 import { deleteProjectRecords } from "../project-records.ts";
 import { testPages } from "../test-sessions.ts";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
@@ -133,6 +135,84 @@ test("only an app is offered, and nothing stays of another file", async () => {
     });
   expect(h.cards()).toEqual([]);
   expect(h.kept()).toEqual([]);
+});
+
+test("discarded builds make room before older builds are evicted", async () => {
+  const h = await open(2 * testApk().length);
+  const first = await h.offered(pantry, h.session);
+  utimesSync(join(h.folder, h.session, first + ".apk"), 1, 1);
+  const other = await h.started();
+  await h.offered(pantry, other);
+  const points = new PointStore(h.db);
+  points.leave(other, h.cards(other)[0]!.seq);
+  h.builds.start();
+  onTestFinished(() => h.builds.stop());
+  h.clock.advance(hour);
+  points.forgetLeft(other);
+  const last = await h.offered(pantry, await h.started());
+  expect(h.kept().sort()).toEqual([first, last].map((id) => id + ".apk").sort());
+});
+
+async function copiedBuild(limit?: number) {
+  const h = await open(limit);
+  const build = await h.offered();
+  const copy = h.sessions.start({ project: projectId, agent: "test" }).session.id;
+  const points = new PointStore(h.db);
+  const { seq } = h.cards()[0]!;
+  points.copy(h.session, copy, seq + 1);
+  return { h, build, copy, points, seq };
+}
+
+test.each([false, true])(
+  "a copy keeps its build after the original forgets it (undo first: %s)",
+  async (undoFirst) => {
+    const { h, build, copy, points, seq } = await copiedBuild();
+    points.leave(copy, seq);
+    points.leave(h.session, seq);
+    h.builds.start();
+    onTestFinished(() => h.builds.stop());
+    expect(() => h.builds.find(build)).toThrow("This build is not kept any more.");
+    if (undoFirst) {
+      points.comeBack(copy, seq, h.sessions);
+      expect(h.builds.find(build).session).toBe(copy);
+    }
+    points.forgetLeft(h.session);
+    h.clock.advance(hour);
+    expect(h.kept()).toEqual([build + ".apk"]);
+    if (!undoFirst) points.comeBack(copy, seq, h.sessions);
+    expect(Buffer.from(await h.builds.read(build, 0, testApk().length))).toEqual(testApk());
+    points.leave(copy, seq);
+    points.forgetLeft(copy);
+    h.clock.advance(hour);
+    expect(h.kept()).toEqual([]);
+  },
+);
+
+test("evicting a shared build updates its visible copy", async () => {
+  const { h, build, copy, points, seq } = await copiedBuild(testApk().length);
+  points.leave(h.session, seq);
+  await h.offered(pantry, await h.started());
+  expect(h.cards(copy)).toMatchObject([{ build, state: "gone" }]);
+});
+
+test("undo in a copy notices a build replaced in the original", async () => {
+  const { h, build, copy, points, seq } = await copiedBuild();
+  points.leave(copy, seq);
+  await h.offered();
+  points.comeBack(copy, seq, h.sessions);
+  expect(h.cards(copy)).toMatchObject([{ id: build, state: "gone" }]);
+});
+
+test("undo marks a build gone when another session needed the space", async () => {
+  const h = await open(testApk().length);
+  const first = await h.offered(pantry);
+  const points = new PointStore(h.db);
+  const card = h.cards()[0]!;
+  points.leave(h.session, card.seq);
+  expect(() => h.builds.find(first)).toThrow("This build is not kept any more.");
+  await h.offered(pantry, await h.started());
+  points.comeBack(h.session, card.seq, h.sessions);
+  expect(h.cards()).toMatchObject([{ id: first, state: "gone" }]);
 });
 
 test("files without a build go each hour, and those of a project with it", async () => {

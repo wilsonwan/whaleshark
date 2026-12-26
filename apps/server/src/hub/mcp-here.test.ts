@@ -174,7 +174,7 @@ beforeEach(async () => {
     folder: async () => ({ path: root }),
     notice: (_, text) => notices.push(text),
     trusted: () => true,
-    processes: { add: () => {}, remove: () => {} },
+    processesFor: () => ({ add: () => {}, remove: () => {} }),
   });
 });
 

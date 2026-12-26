@@ -109,7 +109,8 @@ export interface GitSource {
   branches: (session: string) => Promise<Outcome<Result<"git.branches">>>;
   switchBranch: (session: string, branch: BranchChoice) => Promise<Outcome<WriteResult>>;
   startBranch: (session: string, hint: string) => Promise<Outcome<StartedBranch>>;
-  commit: (session: string, message: string) => Promise<Outcome<CommitResult>>;
+  commit: (session: string, message: string, all?: boolean) => Promise<Outcome<CommitResult>>;
+  canAutoStage?: () => boolean;
   canStop?: () => boolean;
   stop?: (run: string) => Promise<Outcome<Result<"git.stop">>>;
   fetch: (session: string, run?: string) => Promise<Outcome<WriteResult>>;

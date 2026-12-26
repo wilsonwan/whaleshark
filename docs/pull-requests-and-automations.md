@@ -42,6 +42,9 @@ fails or someone comments. It stops after five times in a row that did not fix t
 **Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
+When pull requests build on each other, the page shows them in order, and you can press one to open it.
+The **Merge** button says which branch your changes go into and which pull request you are waiting for.
+
 On an open pull request of yours or one you can write to, press **Ask for a review** beside the
 reviewers, choose people or teams, then press it again to notify them on GitHub. Beside a name,
 press **Take back** while you wait or **Ask again** after a review.

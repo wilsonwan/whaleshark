@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeCounts
 import io.github.wilsonwan.whaleshark.protocol.ForgeIssue
 import io.github.wilsonwan.whaleshark.protocol.ForgePerson
 import io.github.wilsonwan.whaleshark.protocol.ForgePull
+import io.github.wilsonwan.whaleshark.protocol.ForgeRelated
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeReview
 import io.github.wilsonwan.whaleshark.protocol.ForgeRun
@@ -225,6 +226,14 @@ class ForgeOverviewTest {
             mergeMethods = listOf("squash"),
             viewer = PullViewer(canEdit = true, canMerge = true, canReview = true),
         )
+
+    @Test
+    fun anOpenBaseKeepsAnApprovedPullFromLookingReady() {
+        val chain = listOf(ForgeRelated(1, "Grid", "open"), ForgeRelated(2, "Layout", "open"))
+        val current = detail(pull(2, mergeable = "clean")).copy(chain = chain)
+        assertEquals("Can be merged", mergeLine(current).title)
+        assertEquals("Merge #1 first", mergeLine(current).detail)
+    }
 
     @Test
     fun theStatusCardSaysWhereAPullRequestStands() {

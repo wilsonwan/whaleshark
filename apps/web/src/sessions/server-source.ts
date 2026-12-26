@@ -2044,6 +2044,9 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    projectMissing: (project) => call("projects.missing", { project }, (result) => result.missing),
+    relocateProject: (project, path, confirm) =>
+      call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
     setProjectChoices: (project, change) =>
       call("projects.setChoices", { project, ...change }, () => undefined),
@@ -2233,6 +2236,7 @@ export function createServerSource(
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call("projects.rename", { id, name: checked.name }, () => undefined);
     },
+    computerUse: () => call("computer.use", {}, (result) => result),
     diagnostics: (params) => call("record.report", params, (result) => result, 90_000),
     exportRecord: (hours) => call("record.export", { hours }, (result) => result, 90_000),
     recordReceiver: () => call("record.receiver", {}, (result) => result),

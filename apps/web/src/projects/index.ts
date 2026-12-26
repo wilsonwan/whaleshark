@@ -17,3 +17,5 @@ export { FolderDialog } from "./FolderDialog";
 export { projectLetter } from "./letter";
 export { ProjectIcon } from "./ProjectIcon";
 export { offers, useOffersNewFolder, useStartsWithNewFolder } from "./new-folder";
+export { RelocateFolder } from "./RelocateFolder";
+export { useFolderDrop } from "./folder-drop";

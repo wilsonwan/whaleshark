@@ -81,6 +81,12 @@ function computer() {
       await shared.ready();
       return id;
     },
+    async relocate(id: string, path: string) {
+      const real = join(root, path);
+      mkdirSync(real);
+      projects.relocate(id, real, "null");
+      await shared.relocated(id);
+    },
     setOrigin: (path: string, origin: string) => origins.set(join(root, path), origin),
     forget: (id: string) => projects.forget(id),
     project: (id: string) => projects.get(id)!,
@@ -363,4 +369,30 @@ test("a removal is forgotten after half a year, and an app that still has it can
   expect(office.kept()).toEqual([]);
   office.put([{ name: serverSettingName("favorites", "fake/one"), value: null, stamp }]);
   expect(office.kept()).toHaveLength(1);
+});
+
+test("a moved folder keeps its choices when another computer already shares the new name", async () => {
+  const [office, laptop] = [computer(), computer()];
+  const here = await office.add("old");
+  await office.shared.rename({ id: here, name: "Notes" });
+  await office.shared.setChoices({
+    project: here,
+    icon: letterIcon,
+    startAgent: { ...opus, model: "sonnet" },
+  });
+  const there = await laptop.add("new");
+  await laptop.shared.rename({ id: there, name: "Other" });
+  await laptop.shared.setChoices({ project: there, startAgent: opus, icon: "public/logo.png" });
+  await laptop.shared.setWorktreeSettings({ project: there, worktreeByDefault: true });
+  carry(laptop, office);
+  const { name, choices } = office.project(here);
+  const check = () => {
+    expect(office.project(here)).toMatchObject({ name });
+    expect(office.project(here).choices).toEqual(choices);
+    expect(office.startsInWorktree(here)).toBe(false);
+  };
+  await office.relocate(here, "new");
+  check();
+  await office.restart();
+  check();
 });

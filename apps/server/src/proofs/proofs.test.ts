@@ -16,6 +16,7 @@ import { expect, onTestFinished, test } from "vite-plus/test";
 import { errorCode } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import { GivenSecrets } from "../given-secrets.ts";
+import { PointStore } from "../going-back/store.ts";
 import { deleteProjectRecords } from "../project-records.ts";
 import { Recordings } from "../recordings/recordings.ts";
 import { testPages } from "../test-sessions.ts";
@@ -203,6 +204,34 @@ test("the oldest proofs go when there is no room, and one that is too large is r
     error: "storage_full: There is no room for this proof.",
   });
   expect(h.kept().sort()).toEqual([second, third].sort());
+});
+
+test("discarded proofs make room before older proofs are evicted", async () => {
+  const h = await open(2 * picture().length);
+  const first = await h.shown({ picture: "a.png" }, h.session);
+  utimesSync(join(h.folder, h.session, first, "picture"), 1, 1);
+  const other = await h.started();
+  await h.shown({ picture: "a.png" }, other);
+  const points = new PointStore(h.db);
+  points.leave(other, h.cards(other)[0]!.seq);
+  h.proofs.start();
+  onTestFinished(() => h.proofs.stop());
+  h.clock.advance(hour);
+  points.forgetLeft(other);
+  const last = await h.shown({ picture: "a.png" }, await h.started());
+  expect(h.kept().sort()).toEqual([first, last].sort());
+});
+
+test("undo marks a proof gone when another session needed the space", async () => {
+  const h = await open(picture().length);
+  const first = await h.shown({ picture: "a.png" });
+  const points = new PointStore(h.db);
+  const card = h.cards()[0]!;
+  points.leave(h.session, card.seq);
+  expect(h.proofs.picture(h.session, first, "picture")).toBeUndefined();
+  await h.shown({ picture: "a.png" }, await h.started());
+  points.comeBack(h.session, card.seq, h.sessions);
+  expect(h.cards()).toMatchObject([{ id: first, state: "gone" }]);
 });
 
 test("files without a proof go each hour, and those of a project with it", async () => {

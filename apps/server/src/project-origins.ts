@@ -11,9 +11,8 @@ interface Reading {
   clock: SessionClock;
 }
 
-/** `origin` in the output of `git remote -v`, or the only remote there is. */
-function cloneRemote(output: string): { name: string; url: string } | undefined {
-  const fetched = output
+export function fetchRemotes(output: string) {
+  return output
     .split("\n")
     .filter((line) => line.includes("\t"))
     .flatMap((line) => {
@@ -21,6 +20,11 @@ function cloneRemote(output: string): { name: string; url: string } | undefined 
       const url = /^(.*) \(fetch\)(?: \[[^\]]*\])?$/.exec(rest)?.[1];
       return url === undefined ? [] : [{ name, url }];
     });
+}
+
+/** `origin` in the output of `git remote -v`, or the only remote there is. */
+function cloneRemote(output: string): { name: string; url: string } | undefined {
+  const fetched = fetchRemotes(output);
   return (
     fetched.find(({ name }) => name === "origin") ?? (fetched.length === 1 ? fetched[0] : undefined)
   );

@@ -242,12 +242,12 @@ private fun plan(work: GitWork, repository: GitRepository, form: PullDraft): Str
         form.base.trim().ifEmpty { null }?.let { fileLabel(it).text }
             ?: "the repository’s default branch"
     val end = "opens a PR into $into."
-    val count = work.chosen.size
+    val count = if (work.usesIndex) repository.counts.staged else work.chosen.size.toLong()
     if (count > 0) {
-        val files = "$count changed ${if (count == 1) "file" else "files"}"
+        val files = "$count changed ${if (count == 1L) "file" else "files"}"
         val which =
-            if (count != work.choosable.size) "$count of ${work.choosable.size} changed files"
-            else if (count == 1) "the $files" else "all $files"
+            if (count < work.choosable.size) "$count of ${work.choosable.size} changed files"
+            else if (count == 1L) "the $files" else "all $files"
         return "Commits $which, pushes $branch and $end"
     }
     val ahead = repository.upstream?.takeUnless { it.gone }?.ahead

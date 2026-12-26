@@ -36,6 +36,9 @@ internal class PhoneSettings(
     var theme by mutableStateOf(Theme.SYSTEM)
         private set
 
+    var askArchive by mutableStateOf(Settings.askArchive.initial)
+        private set
+
     var waitForEnd by mutableStateOf(false)
         private set
 
@@ -56,6 +59,7 @@ internal class PhoneSettings(
         shared.onChange { name ->
             when (name) {
                 Settings.theme.name -> showTheme()
+                Settings.askArchive.name -> askArchive = shared[Settings.askArchive]
                 Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]
                 Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
             }

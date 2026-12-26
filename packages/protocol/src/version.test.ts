@@ -10,6 +10,7 @@ describe("compatibility", () => {
       "clientRequests",
       "browserActions",
       "browserFilm",
+      "browserPreview",
       "project-icons",
       "favicons",
       "dictation-engines",
@@ -38,7 +39,9 @@ describe("compatibility", () => {
       "git-switch",
       "git-folders",
       "git-commits",
+      "git-auto-stage",
       "review-requests",
+      "pull-chains",
       "github-repositories",
       "github-run-approval",
       "hub",
@@ -83,6 +86,7 @@ describe("compatibility", () => {
       "go-on",
       "sessions-go-on",
       "project-places",
+      "project-relocation",
       "skills",
       "project-choices",
       "folder-commands",
@@ -94,6 +98,7 @@ describe("compatibility", () => {
       "suggest-name",
       "missions",
       "start-anew",
+      "computer-use",
     ]);
   });
 

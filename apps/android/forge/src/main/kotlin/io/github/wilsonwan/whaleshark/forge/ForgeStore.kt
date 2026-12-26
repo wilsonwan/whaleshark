@@ -1203,6 +1203,10 @@ class ForgeStore(
             view =
                 view.copy(
                     lists = view.lists + (view.tab to list.copy(page = page)),
+                    selection =
+                        if (selected.outsideList && items.any { it.key == view.item })
+                            selected.copy(outsideList = false)
+                        else selected,
                     staleSummary = stale,
                 )
         }
@@ -1210,16 +1214,20 @@ class ForgeStore(
 
     fun open(id: String) {
         if (view.login == null || connection == null) return
+        val listed = view.list.page?.items?.any { it.key == id } == true
+        val inChain =
+            view.tab == ForgeTab.PULLS &&
+                selected.pull?.chain?.any { it.number.toString() == id } == true
         if (view.tab == ForgeTab.ISSUES) {
             if ((id.toIntOrNull() ?: 0) <= 0) return
-        } else if (view.list.page?.items?.none { it.key == id } != false) return
+        } else if (!listed && !inChain) return
         if (guardLeave { open(id) }) return
         leaveForm()
         invalidate(keepListError = true)
         view =
             view.copy(
                 item = id,
-                selection = Selection(),
+                selection = Selection(outsideList = inChain && !listed),
                 detail = null,
                 expanded = null,
                 overflow = false,
@@ -1463,6 +1471,7 @@ class ForgeStore(
                             selection =
                                 Selection(
                                     redirected = old.redirected,
+                                    outsideList = old.outsideList,
                                     pull = pull,
                                     section = old.section,
                                     path = old.path.takeIf { same },

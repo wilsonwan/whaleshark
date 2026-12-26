@@ -95,7 +95,7 @@ export function mockSchedules(session?: Session) {
       ...current,
       ...fields,
       id: key,
-      updatedAt: now,
+      updatedAt: current ? Math.max(now, current.updatedAt + 1) : now,
     };
     if (script !== undefined)
       schedule.check = script ? { script, approved: true, sha256: "0".repeat(64) } : null;

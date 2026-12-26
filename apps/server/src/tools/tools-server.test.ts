@@ -706,7 +706,8 @@ describe("on one server", () => {
             isError: true,
             content: [{ text: expect.stringMatching(/^not_allowed:/) }],
           });
-          expect(db.prepare("SELECT count(*) AS total FROM settings").get()?.total).toBe(0);
+          const saved = db.prepare("SELECT 1 FROM settings WHERE name = 'priceOverrides'").get();
+          expect(saved).toBeUndefined();
           const page = await reader.callTool({ name: "settings_read", arguments: {} });
           const shown = JSON.stringify([
             reply,

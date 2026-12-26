@@ -4,6 +4,7 @@ import {
   gitHubRepositoriesFeature,
   newFolderFeature,
   sharedProjectsFeature,
+  projectRelocationFeature,
 } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
@@ -41,9 +42,12 @@ const project = (id: string, name: string, data: object = {}): Entity => ({
 });
 
 /** An app that knows the computers office, laptop and shelf, of which shelf is off. */
-async function start({ office = [] as Entity[], laptop = [] as Entity[] } = {}) {
+async function start({ office = [] as Entity[], laptop = [] as Entity[], relocate = false } = {}) {
   resetAlsoOn();
-  const states = [connectedState(1, "1", features), connectedState(1, "1", features, forgeId)];
+  const states = [
+    connectedState(1, "1", features),
+    connectedState(1, "1", relocate ? [...features, projectRelocationFeature] : features, forgeId),
+  ];
   const off = { state: "connecting", socket: "ssh://shelf", machine: anvilId } as const;
   const machines = fakeMachines([
     localSummary(states[0], { name: "office" }),
@@ -317,4 +321,39 @@ test("a clone goes to the ticked computers too, and the ticks are remembered", a
   expect(JSON.parse(localStorage.getItem("whaleshark.projects-also-on")!)).toEqual({
     [anvilId]: true,
   });
+});
+
+test("only the computer with the missing folder gets the picker and the change", async () => {
+  const { user, laptop, office, open } = await start({
+    office: [project("p1", "atlas", atlas)],
+    laptop: [project("p2", "atlas", atlas)],
+    relocate: true,
+  });
+  await open(/^atlas/);
+  expect(asked(office, "projects.missing")).toEqual([]);
+  expect(asked(laptop, "projects.missing")).toEqual([{ project: "p2" }]);
+  await act(async () => laptop.replyTo("projects.missing", result({ missing: true })));
+  await user.click(await screen.findByRole("button", { name: "Choose another place" }));
+  await waitFor(() => expect(laptop.waiting()).toContain("folders.list"));
+  await act(async () =>
+    laptop.replyTo(
+      "folders.list",
+      result({
+        path: "/work/new",
+        home: "/work/new",
+        parent: "/work",
+        entries: [{ name: "guide", git: true, link: false, readable: true }],
+        truncated: false,
+      }),
+    ),
+  );
+  await user.click(await screen.findByRole("option", { name: /guide/ }));
+  await user.click(await screen.findByRole("button", { name: "Use this folder" }));
+  expect(asked(laptop, "projects.relocate")).toEqual([{ project: "p2", path: "/work/new/guide" }]);
+  expect(asked(office, "folders.list")).toEqual([]);
+  expect(asked(office, "projects.relocate")).toEqual([]);
+  await act(async () =>
+    laptop.replyTo("projects.relocate", result({ warning: "", confirm: "", missing: [] })),
+  );
+  expect(screen.queryByText("Choose another place")).toBeNull();
 });

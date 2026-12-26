@@ -752,6 +752,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   /** Whether the project's folder holds something that agents read by themselves. */
+  projectMissing: (id: string) => Promise<Outcome<boolean>>;
+  relocateProject: (
+    id: string,
+    path: string,
+    confirm?: string,
+  ) => Promise<Outcome<Result<"projects.relocate">>>;
   holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
   /** Null lets the project follow its computer again. What is left out stays. */
   setProjectChoices: (id: string, change: ProjectChoices) => Promise<Outcome<void>>;
@@ -797,6 +803,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     ...args: [...T, agent: string, name: string, value: string | null, replace?: string]
   ) => Promise<Outcome<void | "replaced">>;
 
+  computerUse: (...args: T) => Promise<Outcome<Result<"computer.use">>>;
   /** What was slow or failed on the server's computer, and where the time went. */
   diagnostics: (
     ...args: [...T, params: Params<"record.report">]

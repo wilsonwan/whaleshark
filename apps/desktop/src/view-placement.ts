@@ -5,6 +5,7 @@ interface Shortcut {
   key: string;
   code?: string;
   release?: boolean;
+  commandF?: boolean;
   ctrl: boolean;
   alt: boolean;
   shift: boolean;
@@ -19,12 +20,13 @@ export function shortcuts(value: unknown): Shortcut[] {
     if (
       !isRecord(item) ||
       !Object.keys(item).every((k) =>
-        ["key", "code", "release", "ctrl", "alt", "shift"].includes(k),
+        ["key", "code", "release", "commandF", "ctrl", "alt", "shift"].includes(k),
       ) ||
       typeof item.key !== "string" ||
       item.key.length > limit ||
       (item.code !== undefined && (typeof item.code !== "string" || item.code.length > limit)) ||
       (item.release !== undefined && typeof item.release !== "boolean") ||
+      (item.commandF !== undefined && typeof item.commandF !== "boolean") ||
       typeof item.ctrl !== "boolean" ||
       typeof item.alt !== "boolean" ||
       typeof item.shift !== "boolean"
@@ -61,8 +63,9 @@ export function claimed(input: Input, bindings: Shortcut[]) {
 
 function matches(input: Input, shortcut: Shortcut) {
   return (
-    !input.meta &&
-    input.control === shortcut.ctrl &&
+    (input.meta
+      ? !input.control && shortcut.commandF && shortcut.key === "f"
+      : input.control === shortcut.ctrl) &&
     input.shift === shortcut.shift &&
     input.alt === shortcut.alt &&
     (input.key.toLowerCase() === shortcut.key ||
@@ -95,6 +98,7 @@ export function placeView(
   bindings: () => Shortcut[],
   report: (shortcut: number | "escape") => void,
   hidden?: () => void,
+  fit?: (bounds: Rectangle, zoom: number) => Rectangle | undefined,
 ) {
   const wc = view.webContents;
   let rect: Rectangle | null = null;
@@ -132,8 +136,9 @@ export function placeView(
     if (showing.get(win) !== hide) showing.get(win)?.();
     showing.set(win, hide);
     wc.setZoomMode("manual");
-    wc.setZoomFactor(zoom);
-    view.setBounds(bounds);
+    const fitted = fit?.(bounds, zoom);
+    if (!fitted) wc.setZoomFactor(zoom);
+    view.setBounds(fitted ?? bounds);
     view.setVisible(true);
     visible = true;
   }
@@ -149,6 +154,7 @@ export function placeView(
     report(action);
   });
   return {
+    update,
     visible: () => visible && !win.isDestroyed() && win.isVisible() && !win.isMinimized(),
     place(next: Rectangle | null) {
       rect = next;

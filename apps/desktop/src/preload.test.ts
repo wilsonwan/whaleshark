@@ -18,7 +18,7 @@ import {
 const exposed: Record<string, Record<string, (...args: unknown[]) => unknown>> = {};
 const ipcRenderer = {
   sendSync: vi.fn(),
-  invoke: vi.fn(async (..._args: unknown[]) => "answer"),
+  invoke: vi.fn(async (..._args: unknown[]): Promise<unknown> => "answer"),
   send: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),
@@ -27,6 +27,7 @@ const ipcRenderer = {
 const executeInMainWorld = vi.fn((_script: { func: () => void }) => {});
 
 vi.mock("electron", () => ({
+  webUtils: { getPathForFile: (file: File) => file.name },
   contextBridge: {
     executeInMainWorld,
     exposeInMainWorld: (_name: string, api: typeof exposed) => Object.assign(exposed, api),
@@ -377,6 +378,11 @@ test("a server in Linux on Windows brings the choice of a system and no carried 
     expect(exposed).toMatchObject({ platform: "windows", localServer: true });
     expect(exposed.server).not.toHaveProperty("install");
     const linux = exposed.linux as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const path = exposed.droppedPath as unknown as (file: File) => Promise<string>;
+    const unc = "\\\\wsl.localhost\\Ubuntu\\home\\me";
+    ipcRenderer.invoke.mockResolvedValueOnce({ path: "/home/me" });
+    expect(await path(new File([], unc))).toBe("/home/me");
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(linuxChannels.folder, unc);
     linux.choose!("{id}");
     expect(ipcRenderer.send).toHaveBeenLastCalledWith(linuxChannels.choose, "{id}");
     await linux.enableSystemd!();
@@ -480,4 +486,9 @@ test("the zoom is asked from and given to the main process", () => {
   expect(ipcRenderer.sendSync).toHaveBeenLastCalledWith(windowChannels.zoom);
   exposed.zoom!.set!(1.25);
   expect(ipcRenderer.send).toHaveBeenLastCalledWith(windowChannels.setZoom, 1.25);
+});
+
+test("the desktop gives the path of a dropped folder", async () => {
+  const path = exposed.droppedPath as unknown as (file: File) => Promise<string>;
+  expect(await path(new File([], "/code/Meadow"))).toBe("/code/Meadow");
 });

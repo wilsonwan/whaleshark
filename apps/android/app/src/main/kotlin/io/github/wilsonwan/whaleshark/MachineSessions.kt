@@ -55,6 +55,7 @@ internal class MachineSessions(
     var name by mutableStateOf(name)
 
     internal val scope = parent + SupervisorJob(parent.coroutineContext.job)
+    var useWarning by mutableStateOf<Pair<Connected, String?>?>(null)
     val actions = SessionActions(link, { this.name }, scope, worker, log = androidLog::line)
     val dictation = ComposerDictation(this)
     var microphone: io.github.wilsonwan.whaleshark.dictation.Microphone? = null

@@ -39,6 +39,7 @@ internal fun MessageLine(
 internal fun Composer(
     controls: ComposerState,
     session: EntityData.Session,
+    children: List<SessionRow>,
     name: String,
     state: MachineState?,
     room: Dp,
@@ -47,7 +48,7 @@ internal fun Composer(
 ) {
     val connection = state as? Connected
     val draft = controls.draft
-    val hold = session.hold
+    val holds = controls.stopHolds(session, children)
     val agents = controls.machine.agents
     val agent = connection?.let { agents.listed(it) }?.find { it.id == session.agent }
     val known = agents.cached.find { it.id == session.agent }
@@ -55,7 +56,7 @@ internal fun Composer(
         if (draft.overfull) "This is too long with the words you added. Remove some of them."
         else draft.attachmentProblem(agent ?: known.takeIf { connection == null })
     val reserved = controls.reserved
-    var confirm by remember(controls, hold, connection, session.running) { mutableStateOf(false) }
+    var confirm by remember(controls, holds, connection, session.running) { mutableStateOf(false) }
     val offline = offline(name, state)?.text
     val queue = connection?.let { controls.machine.queue.entries(controls, it) }.orEmpty()
     val warning = draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)
@@ -92,7 +93,7 @@ internal fun Composer(
             }
     val stop = {
         if (connection != null) {
-            if (hold != null) confirm = true else controls.stop(connection, null)
+            if (holds.isNotEmpty()) confirm = true else controls.stop(connection, holds)
         }
     }
     val choices =
@@ -318,14 +319,14 @@ internal fun Composer(
                 }
         }
     }
-    if (confirm && hold != null && connection != null)
+    if (confirm && holds.isNotEmpty() && connection != null)
         Confirm(
             "Stop the background work? The hold ends, and when no turn is running the agent's process ends, and with it what the agent started in the background.",
             "Stop",
             { confirm = false },
         ) {
             confirm = false
-            controls.stop(connection, hold)
+            controls.stop(connection, holds)
         }
 }
 

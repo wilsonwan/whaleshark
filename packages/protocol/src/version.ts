@@ -1,3 +1,4 @@
+import { computerUseFeature } from "./computer-use.ts";
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
@@ -8,6 +9,7 @@ import {
   guestsOutsideFeature,
 } from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
+import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
@@ -37,7 +39,7 @@ import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { folderCommandsFeature } from "./folder-commands.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
-import { projectPlacesFeature } from "./project-places.ts";
+import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   keepRunsFeature,
@@ -106,7 +108,9 @@ export const supportedFeatures: readonly string[] = [
   gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  "git-auto-stage",
   "review-requests",
+  "pull-chains",
   gitHubRepositoriesFeature,
   "github-run-approval",
   hubFeature,
@@ -146,6 +150,7 @@ export const supportedFeatures: readonly string[] = [
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
+  projectRelocationFeature,
   skillsFeature,
   projectChoicesFeature,
   folderCommandsFeature,
@@ -157,6 +162,7 @@ export const supportedFeatures: readonly string[] = [
   suggestNameFeature,
   missionsFeature,
   startAnewFeature,
+  computerUseFeature,
 ];
 
 /**
@@ -187,6 +193,7 @@ export const androidAppName = "whaleshark-android";
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
+ * `pull-chains`: pull request details can include the chain of branches.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
@@ -257,6 +264,8 @@ export const androidAppName = "whaleshark-android";
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
+ * `project-relocation`: it checks a folder with `projects.missing` and accepts a replacement
+ * with `projects.relocate`.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -268,6 +277,7 @@ export const androidAppName = "whaleshark-android";
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
+ * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
  */
@@ -278,6 +288,7 @@ export const serverFeatures: readonly string[] = [
   "clientRequests",
   "browserActions",
   browserFilmFeature,
+  browserPreviewFeature,
   "project-icons",
   faviconFeature,
   "dictation-engines",
@@ -306,7 +317,9 @@ export const serverFeatures: readonly string[] = [
   gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  "git-auto-stage",
   "review-requests",
+  "pull-chains",
   gitHubRepositoriesFeature,
   "github-run-approval",
   hubFeature,
@@ -351,6 +364,7 @@ export const serverFeatures: readonly string[] = [
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
+  projectRelocationFeature,
   skillsFeature,
   projectChoicesFeature,
   folderCommandsFeature,
@@ -362,6 +376,7 @@ export const serverFeatures: readonly string[] = [
   suggestNameFeature,
   missionsFeature,
   startAnewFeature,
+  computerUseFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

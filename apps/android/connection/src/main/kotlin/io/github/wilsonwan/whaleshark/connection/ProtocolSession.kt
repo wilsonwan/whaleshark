@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
@@ -31,6 +32,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
@@ -53,6 +55,7 @@ import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.PROOFS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -150,6 +153,7 @@ internal class ProtocolSession(
             GIT_SWITCH,
             SESSION_LINKS,
             GIT_COMMITS,
+            GIT_AUTO_STAGE,
             "git-stop",
             IMAGE_READ,
             SESSION_PORTS,
@@ -158,6 +162,7 @@ internal class ProtocolSession(
             AUTOMATION_NOTICES,
             MISSIONS,
             START_ANEW,
+            COMPUTER_USE,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,
@@ -182,10 +187,12 @@ internal class ProtocolSession(
             GITHUB_REVERT,
             NEW_FOLDER,
             "review-requests",
+            "pull-chains",
             GITHUB_REPOSITORIES,
             "github-run-approval",
             SHARED_PROJECTS,
             PROJECT_PLACES,
+            PROJECT_RELOCATION,
             PROJECT_CHOICES,
             FOLDER_COMMANDS,
             FOLDER_PINS,

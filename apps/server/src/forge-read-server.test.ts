@@ -6,11 +6,13 @@ import {
   answer,
   choices,
   comment,
+  connection,
   date,
   detail,
   issue,
   note,
   pull,
+  repo,
   search,
   threads,
 } from "./forge-read-test-support.ts";
@@ -37,7 +39,20 @@ test("a worktree and a project share all seven browser reads and get today's lin
     user: account,
     Search: [search([issue], "remote-page"), search([pull])],
     Issue: detail(issue),
-    Pull: detail(pull),
+    Pull: repo({
+      issueOrPullRequest: { ...pull, isCrossRepository: false },
+      defaultBranchRef: { name: "main" },
+      recent: connection([
+        {
+          ...pull,
+          number: 43,
+          title: "Follow up",
+          headRefName: "next",
+          baseRefName: pull.headRefName,
+          isCrossRepository: false,
+        },
+      ]),
+    }),
     Threads: threads(),
     Comments: detail(issue),
     Comment: answer({ node: comment }),
@@ -104,6 +119,11 @@ test("a worktree and a project share all seven browser reads and get today's lin
   const full = await client.call("forge.pullRequest", { target: sessionTarget, number: 42 });
   expect(list.items[0]!.sessions).toEqual(expected);
   expect(full.pullRequest.sessions).toEqual(expected);
+  expect(full.pullRequest.chain).toEqual([
+    { number: 42, title: full.pullRequest.title, state: "open" },
+    { number: 43, title: "Follow up", state: "open" },
+  ]);
+  expect(gh.api().some(({ input }) => input.includes("query Chain("))).toBe(false);
   expect(gh.calls()).toHaveLength(calls);
   run("switch", "--detach");
   expect(await client.call("forge.issues", { target, filter: { query: "-test" } })).toEqual(first);

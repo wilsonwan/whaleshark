@@ -25,6 +25,7 @@ import {
   type Session,
 } from "../sessions";
 
+import type { RelocateFolder as FolderRecovery } from "../projects";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
@@ -66,7 +67,9 @@ function SessionTerminals({
   machine,
   id,
   ask,
+  RelocateFolder,
 }: {
+  RelocateFolder: typeof FolderRecovery;
   ask: Ask;
   session: Session;
   machine: string;
@@ -215,6 +218,11 @@ function SessionTerminals({
               ) : null}
             </p>
           ) : null}
+          <RelocateFolder
+            project={session.project}
+            missing={startFailure?.code === "not_found" ? undefined : false}
+            refresh={() => void list.create(startFailure?.command)}
+          />
           {notice ? <p role="alert">{plainText(notice.message)}</p> : null}
         </>
       )}
@@ -267,7 +275,15 @@ function SessionTerminals({
   );
 }
 
-export function TerminalPane({ session, ask }: { session: Session | null; ask: Ask }) {
+export function TerminalPane({
+  session,
+  ask,
+  RelocateFolder,
+}: {
+  session: Session | null;
+  ask: Ask;
+  RelocateFolder: typeof FolderRecovery;
+}) {
   const machine = machineOf(useConnection());
   const sessions = useSourceState()?.sessions;
   if (!session)
@@ -286,7 +302,16 @@ export function TerminalPane({ session, ask }: { session: Session | null; ask: A
       </>
     );
   const id = viewKey(machine, session.id);
-  return <SessionTerminals key={id} id={id} machine={machine} session={session} ask={ask} />;
+  return (
+    <SessionTerminals
+      key={id}
+      id={id}
+      machine={machine}
+      session={session}
+      ask={ask}
+      RelocateFolder={RelocateFolder}
+    />
+  );
 }
 
 export function useFolderCommands() {

@@ -7,6 +7,7 @@ import { Editor, type Draft } from "./Editor";
 import { changes, sameContent, type Definition } from "./form";
 import { ScheduleError, type Row, type Schedules } from "./source";
 import {
+  draftKey,
   forgetUnfinishedAutomation,
   keepUnfinishedAutomation,
   unfinishedAutomation,
@@ -14,6 +15,7 @@ import {
 export type Action =
   | { kind: "new"; draft?: Draft }
   | { kind: "edit" | "delete"; row: Row; name: string };
+const creating = new WeakMap<Schedules, Extract<Action, { kind: "new" }>>();
 const titles = {
   new: "New automation",
   edit: "Edit automation",
@@ -50,7 +52,10 @@ export function Actions({
   const schedule = loaded?.schedule;
   const conflict = !!base && !!schedule && !sameContent(base, schedule);
   const changed = action.kind === "delete" && action.row !== current;
-  const busy = unavailable || pending.has(current?.id ?? "");
+  const writing = pending.has("row" in action ? action.row.id : "");
+  const busy = unavailable || writing;
+  const saving =
+    writing && (kind !== "new" || draftKey(creating.get(store)?.draft) === draftKey(draft));
   const reading = kind === "edit" && loaded?.row !== current;
   useEffect(() => {
     if (!current || kind !== "edit" || unavailable) return;
@@ -76,6 +81,7 @@ export function Actions({
     report("");
     try {
       if (kind === "new" && value) {
+        creating.set(store, action);
         const { schedule } = await store.write(undefined, "schedules.create", value);
         forgetUnfinishedAutomation(store, draft);
         created(schedule.id);
@@ -98,6 +104,8 @@ export function Actions({
         retry();
         report("The automation just changed. Save again.");
       } else report(error instanceof Error ? error.message : "Could not save the automation.");
+    } finally {
+      if (creating.get(store) === action) creating.delete(store);
     }
   }
   return (
@@ -164,6 +172,7 @@ export function Actions({
               draft={draft}
               written={kind === "new" ? unfinishedAutomation(store, draft) : undefined}
               disabled={busy || conflict || reading}
+              saving={saving}
               onTouch={(values) => {
                 if (kind === "new") keepUnfinishedAutomation(store, draft, values);
                 else touch((before) => before ?? schedule);

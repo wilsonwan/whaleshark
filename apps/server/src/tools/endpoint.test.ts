@@ -135,7 +135,7 @@ describe("the listener", () => {
         notice: () => {},
         folder: async () => ({ path: root.path }),
         trusted: () => true,
-        processes: { add: () => {}, remove: () => {} },
+        processesFor: () => ({ add: () => {}, remove: () => {} }),
       });
       const context = {
         agent: "fake",

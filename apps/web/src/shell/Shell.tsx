@@ -15,7 +15,7 @@ import {
   SidebarMissions,
   useMissionsNeedPerson,
 } from "../missions";
-import { AllCloneNotices } from "../projects";
+import { AllCloneNotices, RelocateFolder } from "../projects";
 import { observe, useWaitingUpdate } from "../update";
 import { TerminalPane, TerminalCommands, useFolderCommands } from "../terminals";
 import { WorktreeDialogs } from "../worktrees/SessionWorktree";
@@ -539,7 +539,7 @@ function useFocusRescue(
 }
 
 function AskingTerminals({ session }: { session: Session | null }) {
-  return <TerminalPane session={session} ask={useAsk(session)} />;
+  return <TerminalPane session={session} ask={useAsk(session)} RelocateFolder={RelocateFolder} />;
 }
 
 export function Shell({

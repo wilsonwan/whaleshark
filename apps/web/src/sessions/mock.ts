@@ -2092,6 +2092,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       Promise.resolve(
         folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),
       ),
+    projectMissing: async () => ok(false),
+    relocateProject: async () => failed("This folder is still here."),
     async holdsSomethingToTrust(id) {
       const project = state.projects.find((candidate) => candidate.id === id);
       return ok(project !== undefined && folders.holdsInstructions(project.path));
@@ -2255,6 +2257,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     setAgentSecret,
     ...mockUsage(agents),
+    computerUse: () =>
+      Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),
     diagnostics: ({ range }) =>
       Promise.resolve(ok(sampleDiagnostics(range, sample.sessions, Date.now()))),
     exportRecord: (hours) => Promise.resolve(ok({ text: '{"whaleshark":"record"}\n', hours })),

@@ -22,6 +22,7 @@ export const browserKeys = [
   { keys: "F5", name: "Reload browser", action: "reload" },
   { keys: "Ctrl+R", name: "Reload browser", action: "reload" },
   { keys: "Ctrl+L", name: "Browser address", action: "address" },
+  { keys: "Ctrl+F", name: "Find on page", action: "find" },
 ] as const;
 
 export function acceptsNative(id: string, place: "browser" | "page") {

@@ -1,3 +1,4 @@
+import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserEndFilm, browserFilmFeature } from "./browser-film.ts";
 import {
   browserAnnounce,
@@ -116,6 +117,7 @@ export type KnownEvent = {
 }[EventName];
 
 export interface ClientOptions {
+  browserPreview?: boolean;
   browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
   /** Counts only together with `browserAct`. */
@@ -245,6 +247,7 @@ export class ClientConnection {
       this.hello.features.push("clientRequests");
       if (options.browserAct) this.hello.features.push("browserActions");
       if (options.browserAct && options.browserFilm) this.hello.features.push(browserFilmFeature);
+      if (options.browserPreview) this.hello.features.push(browserPreviewFeature);
     }
     if (options.visualCheck && unsentBytes) this.hello.features.push("visualChecks");
     if (options.grownItems) this.hello.features.push(grownItemsFeature);

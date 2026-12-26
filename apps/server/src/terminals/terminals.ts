@@ -31,6 +31,7 @@ import {
   type HostHello,
 } from "./host-connection.ts";
 import {
+  terminalVariable,
   maxReadLines,
   maxJobsPerSession,
   parseHostTerminal,
@@ -80,6 +81,7 @@ export interface TerminalsOptions {
 }
 
 interface Entry {
+  shellPid: number | undefined;
   terminal: Terminal;
   exitedAt?: number;
   number: number | undefined;
@@ -168,6 +170,15 @@ export class Terminals {
     const copy = { ...terminal };
     if (copy.job && this.jobs) copy.job = this.jobs.name(copy.target.session!, copy.job);
     return copy;
+  }
+
+  *sessionShells(): Iterable<[number | string, string]> {
+    for (const { shellPid, terminal, number } of this.#entries.values()) {
+      if (number === undefined || terminal.state !== "running" || !terminal.target.session)
+        continue;
+      yield [terminalVariable + "=" + terminal.id, terminal.target.session];
+      if (shellPid !== undefined) yield [shellPid, terminal.target.session];
+    }
   }
 
   /** Every terminal, or a target's, oldest first. */
@@ -503,8 +514,9 @@ export class Terminals {
   }
 
   #add(record: HostTerminal): Entry {
-    const { number, exitedAt, ...terminal } = record;
+    const { shellPid, number, exitedAt, ...terminal } = record;
     const entry: Entry = {
+      shellPid,
       terminal,
       exitedAt,
       number,
@@ -524,8 +536,9 @@ export class Terminals {
       this.#detach(attachment);
       attachment.transfers.close(attachment.transfer);
     }
-    const { number, exitedAt, ...terminal } = record;
+    const { shellPid, number, exitedAt, ...terminal } = record;
     entry.exitedAt = exitedAt;
+    entry.shellPid = shellPid;
     entry.number = number;
     this.#byNumber.set(number, entry);
     if (terminal.exit === undefined) delete entry.terminal.exit;
@@ -550,7 +563,7 @@ export class Terminals {
 
   #update(entry: Entry, record: HostTerminal, now: boolean): void {
     if (this.#entries.get(record.id) !== entry) return;
-    const { number: _, offset: __, exitedAt, ...fields } = record;
+    const { shellPid: _pid, number: _, offset: __, exitedAt, ...fields } = record;
     entry.exitedAt = exitedAt;
     if (fields.exit === undefined) delete entry.terminal.exit;
     Object.assign(entry.terminal, fields, { job: entry.terminal.job });

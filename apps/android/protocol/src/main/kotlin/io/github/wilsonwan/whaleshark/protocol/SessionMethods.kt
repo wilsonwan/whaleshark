@@ -174,6 +174,15 @@ object SessionMethods {
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
     val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val projectMissing = SessionMethod("projects.missing") { it.boolean("missing") }
+    val relocateProject =
+        SessionMethod("projects.relocate") {
+            Relocation(
+                it.string("warning"),
+                it.string("confirm"),
+                it.list("missing") { row -> row.string("folder") },
+            )
+        }
     val projectToTrust = SessionMethod("projects.toTrust") { it.boolean("holds") }
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
@@ -223,6 +232,7 @@ object SessionMethods {
     val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
+    val computerUse = SessionMethod("computer.use", ::readComputerUse)
     val recordReport = SessionMethod("record.report", ::readDiagnosticsReport)
     val recordExport = SessionMethod("record.export", ::readExportedRecord)
     val addFavorite = SessionMethod("favorites.add") { Unit }
@@ -413,6 +423,8 @@ object SessionMethods {
                 projectRepositories,
                 projectPlaces,
                 projectToTrust,
+                projectMissing,
+                relocateProject,
                 renameProject,
                 setTrust,
                 setProjectSecret,
@@ -491,6 +503,7 @@ object SessionMethods {
                 listPorts,
                 usageReport,
                 usageLimits,
+                computerUse,
                 recordReport,
                 recordExport,
                 addFavorite,

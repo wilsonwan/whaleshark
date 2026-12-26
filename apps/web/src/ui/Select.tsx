@@ -13,6 +13,7 @@ export interface SelectItem<Value extends string> {
   disabled?: boolean;
   /** Muted text after the label in the list. The closed control has it in its tooltip and name. */
   note?: string;
+  warning?: string | undefined;
   /** A line under the label in the list, part of the option's accessible name. */
   detail?: string;
   /** A small icon at the end of the option in the list, named by its label. */

@@ -1,7 +1,9 @@
 import { StringDecoder } from "node:string_decoder";
 import { existsSync } from "node:fs";
-import { access, constants, realpath } from "node:fs/promises";
+import { access, constants, realpath, copyFile, open, rename, rm, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { isSystemError } from "./exit.ts";
+import { randomUUID } from "node:crypto";
 import {
   errorCode,
   gitCommitIdSchema,
@@ -215,9 +217,7 @@ export class GitWriter {
 
   commit(params: ParsedParams<"git.commit">): Promise<Result<"git.commit">> {
     return this.#write("git.commit", params.target, async (scene) => {
-      const before = await statusBefore(scene);
-      checkNoOperation(before);
-      checkCommit(before, false);
+      await prepareCommit(scene, !!params.all);
       const commit = await commitStaged(scene, params.message);
       return { commit, status: await statusAfter(scene) };
     });
@@ -410,7 +410,7 @@ export class GitWriter {
     if (commit) {
       if (commit.all) {
         await verify();
-        await stageAll(step("git.stage"));
+        await prepareCommit(step("git.stage"), true);
       }
       await verify();
       committed(await commitStaged(step("git.commit"), commit.message, `refs/heads/${branch}`));
@@ -600,6 +600,12 @@ export function onlyLeftOut({ counts, entries }: GitRepository) {
 }
 
 export function checkCommit(before: GitRepository, all: boolean) {
+  if (all && !before.complete && before.counts.staged === 0) {
+    throw new MethodError(
+      errorCode.tooLarge,
+      "The repository has too many changes to check what is staged. Stage files first, or use a terminal.",
+    );
+  }
   if (
     before.counts.staged === 0 &&
     (!all || (before.counts.unstaged === 0 && before.counts.untracked === 0))
@@ -735,6 +741,39 @@ async function branchExists(scene: Scene, branch: string) {
     overflow: "cut",
   });
   return heads.stdout.length > 0;
+}
+
+async function prepareCommit(scene: Scene, all: boolean) {
+  const index = join(scene.repository.gitDir, "index");
+  const lock = index + ".lock";
+  const temporary = index + "-" + randomUUID();
+  if (all) {
+    const handle = await open(lock, "wx").catch((error: unknown) => {
+      if (isSystemError(error) && error.code === "EEXIST")
+        throw new MethodError(errorCode.gitBusy, writeBusyMessage);
+      throw error;
+    });
+    await handle.close();
+  }
+  try {
+    const before = await statusBefore(scene);
+    checkNoOperation(before);
+    checkCommit(before, all);
+    if (!all || before.counts.staged > 0) return;
+    try {
+      await copyFile(index, temporary, constants.COPYFILE_EXCL);
+    } catch (error) {
+      if (!isSystemError(error) || error.code !== "ENOENT") throw error;
+    }
+    await stageAll({ ...scene, run: (command) => scene.run({ ...command, indexFile: temporary }) });
+    await rename(temporary, index);
+  } finally {
+    if (all) {
+      await unlink(lock);
+      await rm(temporary, { force: true });
+      await rm(temporary + ".lock", { force: true });
+    }
+  }
 }
 
 const nul = Buffer.of(0);

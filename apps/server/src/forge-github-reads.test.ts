@@ -567,3 +567,56 @@ test("continue reviewer logins and teams past five pages", async () => {
   expect(last.teams?.items).toEqual([{ slug: "later" }]);
   expect(last.next).toBeUndefined();
 });
+
+test("the pull and thread reads find both ends of a chain even outside the recent page", async () => {
+  const gh = standIn(root);
+  const current = { ...pull, baseRefName: "grid", isCrossRepository: false };
+  const parent = {
+    ...current,
+    number: 41,
+    title: "Grid",
+    headRefName: "grid",
+    baseRefName: "main",
+    state: "MERGED",
+  };
+  const child = {
+    ...current,
+    number: 43,
+    title: "Colour",
+    headRefName: "colour",
+    baseRefName: "topic",
+    isDraft: true,
+  };
+  gh.answer(none, {
+    Pull: repo({
+      issueOrPullRequest: current,
+      defaultBranchRef: { name: "main" },
+      recent: connection([{ ...child, number: 44, state: "CLOSED" }, current], "next"),
+    }),
+    Threads: repo({
+      pullRequest: { reviewThreads: connection() },
+      parent: connection([parent]),
+      child: connection([child]),
+    }),
+    Chain: repo({ child: connection() }),
+    Bodies: answer({ nodes: [comment] }),
+  });
+  const result = await gh.forge.readPullRequestFull(repository, 42, gh.request());
+  expect(result.chain).toEqual([
+    { number: 41, title: "Grid", state: "merged" },
+    { number: 42, title: result.title, state: "open" },
+    { number: 43, title: "Colour", state: "draft" },
+  ]);
+  const queries = gh
+    .api()
+    .filter(({ args }) => args[1] === "graphql")
+    .map(({ input }) => JSON.parse(input));
+  expect(queries[0].query).toContain("recent: pullRequests");
+  expect(queries[1].query.match(/states:\[OPEN,MERGED\]/g)).toHaveLength(2);
+  expect(queries[1].variables).toMatchObject({ parent: "grid", child: "topic" });
+  expect(queries[2].variables).toEqual({
+    owner: repository.owner,
+    name: repository.name,
+    child: "colour",
+  });
+});

@@ -7,6 +7,7 @@ import {
   ClientConnection,
   attachmentsUploadParamsSchema,
   byeReason,
+  browserPreviewFeature,
   maxConnectionUploads,
   uploadTimeLimitMs,
   describeIssue,
@@ -347,6 +348,10 @@ export class ServerConnection {
     const attempt = this.#attempt;
     if (attempt?.client.end || attempt?.carrier?.live === false) return;
     return attempt?.connection;
+  }
+
+  get browserPreview() {
+    return this.#attempt?.client.features.includes(browserPreviewFeature);
   }
 
   get browser() {
@@ -908,6 +913,7 @@ export class ServerConnection {
         browserRead: browser.read,
         browserAct: browser.act,
         browserFilm: browser.film,
+        browserPreview: true,
         grownItems: true,
         visualCheck: draw && ((params, signal) => this.#checkVisual(attempt, draw, params, signal)),
         portForwardStreams: { schedule: (work) => setImmediate(work) },

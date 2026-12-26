@@ -1,7 +1,9 @@
 import { statfsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { StatementSync } from "node:sqlite";
 import { errorCode, type MethodName } from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
+import { PendingStops } from "./pending-stops.ts";
 import { MeasuredDatabase } from "./record/statements.ts";
 
 const mebibyte = 1024 * 1024;
@@ -46,6 +48,20 @@ export class PatientDatabase extends MeasuredDatabase {
   #timer: NodeJS.Timeout | undefined;
   #waiting = false;
   #nested = false;
+  #stops?: PendingStops;
+
+  recoverStops(limit: number, recover: (ids: Set<string>) => void): void {
+    const path = this.location();
+    if (!this.#disk || !path) return recover(new Set());
+    const stops = new PendingStops(join(dirname(path), "pending-stops"), this.#disk.log);
+    recover(stops.load(limit));
+    this.#stops = stops;
+    if (!this.#waiting) stops.clear();
+  }
+
+  saveStops(ids: string[]): boolean {
+    return !this.#waiting || (this.#stops?.save(ids) ?? false);
+  }
 
   watchDisk(disk: DiskWatch): void {
     this.#disk = disk;
@@ -96,7 +112,7 @@ export class PatientDatabase extends MeasuredDatabase {
   override close(): void {
     clearInterval(this.#timer);
     try {
-      if (this.#waiting) super.exec("COMMIT");
+      if (this.#waiting) this.#commitWaiting();
     } finally {
       this.#waiting = false;
       super.close();
@@ -119,11 +135,16 @@ export class PatientDatabase extends MeasuredDatabase {
     this.#disk?.log("The disk is full, so the server keeps what it would write in memory");
   }
 
+  #commitWaiting(): void {
+    super.exec("COMMIT");
+    this.#stops?.clear();
+  }
+
   #writeWaiting(): void {
     clearInterval(this.#timer);
     this.#waiting = false;
     try {
-      super.exec("COMMIT");
+      this.#commitWaiting();
     } catch (error) {
       this.#disk?.fail(error);
       throw error;
@@ -141,6 +162,7 @@ const bringing = [
   "projects.clone",
   "projects.create",
   "projects.rename",
+  "projects.relocate",
   "projects.setChoices",
   "projects.setSecret",
   "projects.setVariables",

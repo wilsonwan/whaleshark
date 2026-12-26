@@ -1075,6 +1075,26 @@ describe("an agent's settings and models", () => {
     expect(picker.queryByRole("button", { name: /^Small/ })).toBeNull();
   });
 
+  test("dragging a model row changes the saved order", async () => {
+    const { user, source } = app(startsWithClaude);
+    const models = await codexDetail(user);
+    const small = models.getByText("Small").closest("li")!;
+    const large = models.getByText("Large").closest("li")!;
+    const drag = { dataTransfer: { types: [], items: [], files: [] } };
+    expect(small.draggable).toBe(true);
+    fireEvent.dragStart(small, drag);
+    expect(fireEvent.dragOver(large, drag)).toBe(false);
+    fireEvent.drop(large, drag);
+    fireEvent.dragEnd(small, drag);
+    await waitFor(() =>
+      expect(source.getState()?.settings?.agentPreferences?.codex?.order).toEqual([
+        "small",
+        "large",
+      ]),
+    );
+    expect(small.nextElementSibling).toBe(large);
+  });
+
   test("a model that was hidden comes back in its saved place", async () => {
     const { user, update, source } = app(startsWithClaude);
     const models = await codexDetail(user);

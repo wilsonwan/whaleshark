@@ -56,7 +56,7 @@ export interface RelayOptions {
   folder: (session: string) => Promise<{ path: string }>;
   trusted: (project: string, session: string) => boolean;
   notice: (session: string, text: string) => void;
-  processes: AgentProcessRecorder;
+  processesFor: (session: string) => AgentProcessRecorder;
   log: (line: string) => void;
   clock: SessionClock;
 }
@@ -420,7 +420,7 @@ export class CommandRelay {
         server: route.id,
         session,
         log,
-        processes: this.#options.processes,
+        processes: this.#options.processesFor(session),
         output: (chunk) => link.read(chunk),
         ended: (notFound) => link.close(notFound ? missing : undefined),
       });

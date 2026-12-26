@@ -121,6 +121,7 @@ describe("the terminal host", () => {
     const terminal = await create(connection);
     expect(terminal).toMatchObject({ state: "running", cols: 80, rows: 24, offset: 0 });
     expect(terminal.id).toMatch(/^[0-9a-f]{8}-1$/);
+    expect(terminal.shellPid).toBe(shellPid(connection, terminal));
     expect(processesWith(`WHALESHARK_TERMINAL=${terminal.id}\0`)).toEqual([
       shellPid(connection, terminal),
     ]);

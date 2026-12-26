@@ -112,6 +112,7 @@ export function FolderDialog({
   picker?: {
     title: string;
     parent?: string;
+    useField?: boolean;
     choose: (path?: string) => void;
     focus: RefObject<HTMLButtonElement | null>;
   };
@@ -562,7 +563,8 @@ export function FolderDialog({
               variant="primary"
               disabled={!live || loading || !listing}
               onClick={() => {
-                if (!pending.current && listing) picker.choose(listing.path);
+                if (!pending.current && listing)
+                  picker.choose(picker.useField && field ? field : listing.path);
               }}
             >
               Use this folder

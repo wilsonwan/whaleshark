@@ -2331,6 +2331,20 @@ const forgeRepository = {
     },
   ],
 };
+const projectsMissing = {
+  params: [{ project: apiId }],
+  result: [{ missing: true }, { missing: false }],
+};
+const projectsRelocate = {
+  params: [
+    { project: apiId, path: "/home/me/api" },
+    { project: apiId, path: "/home/me/api", confirm: "yes" },
+  ],
+  result: [
+    { warning: "The repositories differ.", confirm: "yes", missing: [] },
+    { warning: "", confirm: "", missing: [{ folder: "/home/me/tree" }] },
+  ],
+};
 const projectsToTrust = {
   params: [{ project: apiId }],
   result: [{ holds: true }, { holds: false }],
@@ -5910,6 +5924,20 @@ const deviceExamples = {
 };
 const recordTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const recordExamples = {
+  "computer.use": {
+    params: [{}],
+    result: [
+      {
+        processor: 32,
+        memory: 63,
+        disk: 98,
+        lowDisk: true,
+        lowMemory: false,
+        sessions: [{ session: sessionId, processor: 12, bytes: 250000000 }],
+        other: { processor: 20 },
+      },
+    ],
+  },
   "record.add": {
     params: [
       {
@@ -6850,6 +6878,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("projects.missing", 98211, projectsMissing.params),
+    ...requests("projects.relocate", 98201, projectsRelocate.params),
     ...requests("projects.setChoices", 8322, projectsSetChoices.params),
     ...requests("projects.icons", 8326, projectsIcons.params),
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
@@ -6955,6 +6985,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("record.add", 9460, recordExamples["record.add"].params),
     ...requests("record.export", 9465, recordExamples["record.export"].params),
+    ...requests("computer.use", 39480, recordExamples["computer.use"].params),
     ...requests("record.report", 9480, recordExamples["record.report"].params),
     ...requests("record.receiver", 31220, recordExamples["record.receiver"].params),
     ...requests("record.setReceiver", 31223, recordExamples["record.setReceiver"].params),
@@ -7064,6 +7095,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(98211, projectsMissing.result),
+    ...replies(98201, projectsRelocate.result),
     ...replies(8322, projectsSetChoices.result),
     ...replies(8326, projectsIcons.result),
     ...replies(230, clonesSubscribe.result),
@@ -7162,6 +7195,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...replies(9460, recordExamples["record.add"].result),
     ...replies(9465, recordExamples["record.export"].result),
+    ...replies(39480, recordExamples["computer.use"].result),
     ...replies(9480, recordExamples["record.report"].result),
     ...replies(31220, recordExamples["record.receiver"].result),
     ...replies(31223, recordExamples["record.setReceiver"].result),
@@ -8155,6 +8189,8 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "projects.missing": projectsMissing,
+  "projects.relocate": projectsRelocate,
   "projects.setChoices": projectsSetChoices,
   "projects.icons": projectsIcons,
   "clones.subscribe": clonesSubscribe,

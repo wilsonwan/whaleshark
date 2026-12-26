@@ -22,7 +22,7 @@ import { listFor } from "./navigation";
 import { useForge } from "./reads";
 import { date, elapsed, resultTone } from "./Rows";
 import { PullTools } from "./PullActions";
-import { asksYou, isReady, mergeBlockers, mergeCaveats } from "./row-words";
+import { asksYou, isReady, mergeBlockers, mergeCaveats, waitingFor } from "./row-words";
 
 const NeedsYou = states["needs-you"][0];
 type Check = ForgePullRequest["checks"]["items"][number];
@@ -45,19 +45,21 @@ function Row({
   title,
   detail,
   after,
+  wrap,
   children,
 }: {
   icon: ReactNode;
   title: string;
   detail?: ReactNode;
   after?: ReactNode;
+  wrap?: boolean;
   children?: ReactNode;
 }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2 px-4 py-2.5">
-      <div className="flex items-center gap-3">
+      <div className={wrap ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
         <span className="shrink-0 [&_svg]:size-4">{icon}</span>
-        <div className="min-w-0 flex-1">
+        <div className={wrap ? "flex-auto basis-40" : "min-w-0 flex-1"}>
           <h3 className="font-medium">{title}</h3>
           {detail && <p className="text-small text-muted">{detail}</p>}
         </div>
@@ -344,14 +346,16 @@ function Merging({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
   if (pull.state === "merged")
     return <Row icon={<GitMerge aria-hidden className="text-github-merged" />} title="Merged" />;
   const allowed = pull.mergeable === "clean" || pull.mergeable === "unstable";
+  const below = waitingFor(pull);
   const caveats = allowed ? mergeCaveats(pull, asked) : [];
+  if (allowed && below) caveats.push(`Merge #${below.number} first`);
   const blockers = pull.mergeable === "blocked" ? mergeBlockers(pull) : [];
   const [title, detail] = caveats.length
     ? ["Can be merged", caveats.join(". ")]
     : blockers.length
       ? ["Can't be merged yet", blockers.join(". ")]
       : mergeTexts[pull.mergeable];
-  const ready = isReady(pull, asked);
+  const ready = !below && isReady(pull, asked);
   const bad = pull.mergeable === "conflicting";
   return (
     <Row
@@ -365,6 +369,7 @@ function Merging({ pull, asked }: { pull: ForgePullRequest; asked: boolean }) {
         )
       }
       title={title}
+      wrap={!!below}
       detail={pull.autoMerge ? detail + ". Automatic merging is on." : detail}
       after={
         step && (

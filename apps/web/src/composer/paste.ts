@@ -44,7 +44,7 @@ export function usePaste(
   draft: Draft,
   capabilities: AgentCapabilities,
   value: string,
-  change: (next: string) => void,
+  change: (next: string, chips: readonly Chip[]) => void,
   disabled: boolean,
 ) {
   const source = useSource();
@@ -66,8 +66,11 @@ export function usePaste(
       return;
     }
     caret.current = start + text.length;
-    draft.remove(chip);
-    change(next);
+    if (chip.state === "uploading") chip.controller.abort();
+    change(
+      next,
+      draft.read().chips.filter((other) => other !== chip),
+    );
     element.focus();
   }
 

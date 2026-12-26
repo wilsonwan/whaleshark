@@ -7,6 +7,7 @@ import { useAgentName, useModelName } from "../new-session";
 import { modeName } from "../permissions";
 import { ProjectIcon } from "../projects";
 import {
+  type Session,
   projectName,
   useMinuteClock,
   useSessionReference,
@@ -93,14 +94,20 @@ function ScriptSection({ script }: { script: string }) {
   );
 }
 
-function Facts({ value, machine }: { value: Detail; machine: string }) {
+function Facts({
+  value,
+  machine,
+  session,
+  project,
+}: {
+  value: Detail;
+  machine: string;
+  session?: Session;
+  project?: string;
+}) {
   const source = useSource();
   const state = useSourceState();
   const { target, createdBy, check } = value;
-  const continued = target.kind === "self" ? whole(source, target.session) : undefined;
-  useSessionReference(continued);
-  const session = continued ? state?.sessions.find((s) => s.id === continued) : undefined;
-  const project = target.kind === "new" ? whole(source, target.project) : session?.project;
   const agent = target.kind === "new" ? target.agent : session?.agent;
   const model = target.kind === "new" ? target.model : session?.model;
   const level = target.kind === "new" ? target.thinkingLevel : undefined;
@@ -215,6 +222,12 @@ export function Automation({
   const now = useMinuteClock();
   const read = useDetail(store, offline ? undefined : row);
   const value = read.value ?? store.known(row.id);
+  const source = useSource();
+  const target = value?.target;
+  const continued = target?.kind === "self" ? whole(source, target.session) : undefined;
+  const { state } = useSessionReference(continued);
+  const session = continued ? state?.sessions.find((s) => s.id === continued) : undefined;
+  const project = target?.kind === "new" ? whole(source, target.project) : session?.project;
   const computer = useMachineName(machine) ?? machine;
   const more = useRef<HTMLButtonElement>(null);
   const { enabled, nextDueAt } = row.data;
@@ -306,11 +319,17 @@ export function Automation({
               <>
                 <Prompt key={value.prompt} text={value.prompt} />
                 <div className="-mx-2.5">
-                  <Runs store={store} row={row} offline={offline} manual={manual} />
+                  <Runs
+                    project={project}
+                    store={store}
+                    row={row}
+                    offline={offline}
+                    manual={manual}
+                  />
                 </div>
               </>
             }
-            aside={<Facts value={value} machine={computer} />}
+            aside={<Facts session={session} project={project} value={value} machine={computer} />}
           />
         </>
       ) : read.error ? (

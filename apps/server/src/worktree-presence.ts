@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { MethodError } from "./method-error.ts";
@@ -63,24 +63,36 @@ export interface MadeWorktree {
   repository: string;
 }
 
+function linkTarget(folder: string, link: string) {
+  const named = /^gitdir: (.+)\n?$/.exec(link)?.[1];
+  return named && resolve(folder, named);
+}
+
 /**
  * The folder Git keeps its record of a worktree in, when the worktree at `folder` is a linked
  * worktree of `repository` marked with `id`, and the record names `folder` in turn; otherwise null,
  * also when it cannot be read unless checking for removal.
+ * With a previous repository, checks its old link against the
+ * record in the new repository before repairing the link.
  */
 export async function linkedRecord(
   worktree: MadeWorktree,
   files: PresenceFiles = systemPresenceFiles,
   purpose: "presence" | "removal" = "presence",
+  previousRepository?: string,
 ): Promise<string | null> {
   try {
     if (!(await files.isFolder(worktree.folder))) return null;
     const path = join(worktree.folder, ".git");
     if (purpose === "removal" && (await files.isFolder(path))) return null;
     const link = await files.readStart(path, maxLinkFileBytes);
-    const named = /^gitdir: (.+)\n?$/.exec(link.toString("utf8"))?.[1];
-    if (named === undefined) return null;
-    const record = await files.realPath(resolve(worktree.folder, named));
+    const target = linkTarget(worktree.folder, link.toString("utf8"));
+    if (!target) return null;
+    const record = await files.realPath(
+      previousRepository && dirname(target) === join(previousRepository, "worktrees")
+        ? join(worktree.repository, "worktrees", basename(target))
+        : target,
+    );
     if (dirname(record) !== join(worktree.repository, "worktrees")) return null;
     const back = await files.readStart(join(record, "gitdir"), maxLinkFileBytes);
     if (resolve(record, back.toString("utf8").trim()) !== join(worktree.folder, ".git")) {
@@ -90,6 +102,33 @@ export async function linkedRecord(
     return mark.toString("utf8") === worktree.id ? record : null;
   } catch (error) {
     if (isSystemError(error) && (purpose === "presence" || error.code === "ENOENT")) return null;
+    throw error;
+  }
+}
+
+export async function repairRecord(worktree: MadeWorktree, previousRepository: string) {
+  if (await linkedRecord(worktree)) return true;
+  const record = await linkedRecord(worktree, systemPresenceFiles, "presence", previousRepository);
+  if (!record) return false;
+  try {
+    const link = await open(
+      join(worktree.folder, ".git"),
+      constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await link.stat();
+      if (!info.isFile() || info.nlink !== 1 || info.size >= maxLinkFileBytes) return false;
+      const target = linkTarget(worktree.folder, await link.readFile("utf8"));
+      if (target !== join(previousRepository, "worktrees", basename(record))) return false;
+      const bytes = Buffer.from(`gitdir: ${record}\n`);
+      await link.write(bytes, 0, bytes.length, 0);
+      await link.truncate(bytes.length);
+    } finally {
+      await link.close();
+    }
+    return (await linkedRecord(worktree)) !== null;
+  } catch (error) {
+    if (isSystemError(error)) return false;
     throw error;
   }
 }

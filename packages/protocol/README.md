@@ -180,6 +180,8 @@ The server also treats any message of a known type other than `hello` before the
 | `projects.bring`          | `address` or `folder`. See [One project on several computers](#one-project-on-several-computers). | `project`, the id of the one that is there, or `clone`, the UUID of the job that brings it.                                       |
 | `projects.places`         | None.                                                                                             | The folders that may become projects. See [Where projects come from](#where-projects-come-from).                                  |
 | `forge.repository`        | `forge`: `github`. `owner` and `name`.                                                            | `repository`: one repository on GitHub. See [Where projects come from](#where-projects-come-from).                                |
+| `projects.missing`        | `project`: a project's id.                                                                        | `missing`: whether its path no longer names a folder.                                                                             |
+| `projects.relocate`       | `project`, `path` and, after a warning, `confirm`.                                                | `warning` and `confirm` are empty after the change. `missing` names the worktree folders Git could not find.                      |
 | `projects.toTrust`        | `project`: a project's id.                                                                        | `holds`: whether its folder holds something to trust. See [Project trust](#project-trust).                                        |
 | `projects.setChoices`     | `project` and one or more of `startAgent`, `startMode` and `icon`.                                | An empty object. See [Choices of a project](#choices-of-a-project).                                                               |
 | `projects.icons`          | `project` and optional `types`.                                                                   | `icons`: the pictures that may be its icon. See [Choices of a project](#choices-of-a-project).                                    |
@@ -494,6 +496,8 @@ A project is a folder on the server's machine, stored by its real path. The serv
 - When two requests add the same folder at the same moment, one succeeds and the other gets `already_added`.
 - The checks have the same limit as a listing: when they are not finished 10 seconds after the request arrived, the request gets `timed_out` and nothing is added. They count towards the 8 listings that run at a time.
 - A folder whose real path holds a control character is still listed and can be opened. It cannot be a project, because a control character takes six bytes in JSON: with 1,000 projects on long paths made of them, the directory's snapshot would not fit in one frame, and no client could subscribe.
+
+With `project-relocation`, ask `projects.missing` before offering to replace a folder. `projects.relocate` refuses a folder that is still there and a replacement that is already added. If it returns a warning, nothing changed. Only after the person agrees, send the same request with the returned `confirm`. The server checks the choice again and keeps the project's id.
 
 `projects.rename` changes a project's name. The name is trimmed, and must then be 1 to 100 characters with no control character, or the request fails with `invalid_params`. An unknown id fails with `not_found`. A name equal to the current one changes nothing: there is no new `seq`, and the reply is the same as for a change.
 
@@ -1909,6 +1913,8 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 
 ### Files that likely hold a secret
 
+With `git-auto-stage`, `git.commit` accepts optional `all: true`. It stages all changes only when nothing is staged, in the same write slot as the commit. The same rule applies to `pullRequests.publish` with `commit.all`.
+
 The server leaves a new file that most likely holds a secret out of `all`, in `git.stage` and in the commit of `pullRequests.publish`, and marks it with `leftOut` in the status. Staging it by its path always works. The writer of a commit text or of a pull request's text never gets the contents of such a file, new or not. When a commit of `all` in `pullRequests.publish` would hold nothing else, no commit is made, and the branch is published as it is.
 
 A file counts by its name, in any case, or by its beginning:
@@ -2073,7 +2079,7 @@ A session can link to several pull requests, see [Session links](#session-links)
 
 The full link has `number`, nullable `url`, `title`, `state`, `head`, `base`, `headCommit`, `checks`, `checkedAt` (milliseconds since the epoch) and `linkedBy`. A branch lookup writes `branch` and publish writes `published`. The other kinds are in [Session links](#session-links). Treat unfamiliar link kinds like any other link. Checks include a `summary`, full `counts` for passed, failed, pending and skipped, up to 100 `items` with a name, state and nullable URL, and a `truncated` flag.
 
-Publish checks the branch, Git state, remote, sign-in and base before writing. Optional `commit` has a `message` as for `git.commit` and a boolean `all`. When true, it stages all changes first. Otherwise it commits only the index. The commit and push share the folder's Git write slot. Another publish of the session gets `git_busy` until the first finishes. Publish reuses an open or draft pull request without editing it. The reply has `created`, the new `commit` id if any, `pushed` with the remote and branch as in `git.push`, and the full `pullRequest`. If a later step fails, the error message says which Git steps succeeded.
+Publish checks the branch, Git state, remote, sign-in and base before writing. Optional `commit` has a `message` as for `git.commit` and a boolean `all`. When true, it stages all changes first if nothing is staged. Otherwise it commits only the index. The commit and push share the folder's Git write slot. Another publish of the session gets `git_busy` until the first finishes. Publish reuses an open or draft pull request without editing it. The reply has `created`, the new `commit` id if any, `pushed` with the remote and branch as in `git.push`, and the full `pullRequest`. If a later step fails, the error message says which Git steps succeeded.
 
 A turn ending refreshes a session with links or one with an upstream on a forge. Refreshes run one at a time per session and concurrent requests share one follow-up. Within 15 seconds of completion the server returns the stored links. A user refresh with `force: true`, a successful session push and a publish bypass that interval. Background errors leave the session and its links unchanged. There is no polling.
 

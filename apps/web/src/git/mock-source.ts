@@ -74,7 +74,7 @@ export type GitCall =
   | { action: "baseFiles"; session: string; params: { commit?: string } }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
-  | { action: "commit"; session: string; params: { message: string } }
+  | { action: "commit"; session: string; params: { message: string; all?: boolean } }
   | { action: "writeMessage"; session: string; params: { staged: boolean } }
   | { action: "switchBranch"; session: string; params: BranchChoice }
   | { action: "startBranch"; session: string; params: { hint: string } };
@@ -222,6 +222,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
 
   const source: MockGitSource = {
     sample: true,
+    canAutoStage: () => true,
     machine: () => machine,
     setMachine: (next) => {
       machine = next;
@@ -359,11 +360,14 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
         repository.upstream = null;
         return ok({ ...withStatus(repository), branch });
       }),
-    commit: (session, message) =>
-      run<CommitResult>({ action: "commit", session, params: { message } }, (repository) => {
-        const outcome = commit(repository, message);
-        return outcome.ok ? ok({ ...withStatus(repository), commit: outcome.value }) : outcome;
-      }),
+    commit: (session, message, all) =>
+      run<CommitResult>(
+        { action: "commit", session, params: { message, ...(all && { all }) } },
+        (repository) => {
+          const outcome = commit(repository, message, all);
+          return outcome.ok ? ok({ ...withStatus(repository), commit: outcome.value }) : outcome;
+        },
+      ),
     fetch: (session) =>
       run<WriteResult>({ action: "fetch", session, params: {} }, (repository) => {
         const outcome = fetch(repository);

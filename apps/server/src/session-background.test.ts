@@ -1,19 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
-import { afterAll, afterEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, expect, onTestFinished, test } from "vite-plus/test";
 import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
+import { PatientDatabase, roomFrom } from "./full-disk.ts";
+import { migrations } from "./migrations.ts";
 import { batchMs } from "./timeline.ts";
 import { Directory } from "./directory.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { backgroundLimitMs } from "./session-background.ts";
 import { forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
-import { idleCloseMs, maxQueued, maxSessions, Sessions, stopTimeoutMs } from "./sessions.ts";
+import {
+  idleCloseMs,
+  maxQueued,
+  maxSessions,
+  sender,
+  Sessions,
+  stopTimeoutMs,
+} from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import {
   MemoryProcesses,
@@ -46,12 +55,12 @@ function addPicture(db: DatabaseSync, since: number) {
   return id;
 }
 
-function setup(db = memoryDatabase()) {
+function setup(db = memoryDatabase(), folder?: { holds: boolean }) {
   db.prepare("INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
     projectId,
     "Payments API",
     "/srv/api",
-    "trusted",
+    folder ? "ask" : "trusted",
   );
   const clock = new TestClock();
   const directory = new Directory();
@@ -72,6 +81,7 @@ function setup(db = memoryDatabase()) {
     projects,
     modes: new AgentModes([agent.adapter], log),
     defaultMode: () => "full-access",
+    holdsSomethingToTrust: async () => folder?.holds ?? true,
     log,
     rawLog: { write: log },
     environment: () => Promise.resolve({}),
@@ -601,6 +611,34 @@ test("a message that the agent did nothing with yet is given again", async () =>
   expect(h.agent.last().turns[0]).toMatch(/may not have reached you:\n\nPaint the fence$/);
 });
 
+test("a restart continues an accepted turn without repeating its message or picture", async () => {
+  const { db, id, done, sessions, clock, report } = await inTurn();
+  done();
+  const picture = addPicture(db, clock.now());
+  sessions.send({ session: id, text: "Paint the fence", attachments: [picture] });
+  await tick();
+  report({ type: "turn-accepted" });
+  await sessions.close();
+  const next = await restart(db);
+  expect(next.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+  expect(next.agent.last().turnAttachments).toEqual([[]]);
+});
+
+test("a restart continues without repeating a steer and picture the agent took", async () => {
+  const { db, id, done, send, sessions, clock, report, agent } = await inTurn();
+  done();
+  await send(id, "Paint the fence");
+  report({ type: "turn-accepted" });
+  const picture = addPicture(db, clock.now());
+  sessions.send({ session: id, text: "In green", attachments: [picture], delivery: "steer" });
+  const { key } = agent.last().steers[0]!;
+  report({ type: "message-taken", key });
+  await sessions.close();
+  const next = await restart(db);
+  expect(next.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+  expect(next.agent.last().turnAttachments).toEqual([[]]);
+});
+
 test("a server that crashes in the middle of turns again and again begins one turn", async () => {
   const { db, id } = await inTurn();
   await restart(db, goOnAfterMs - 1);
@@ -648,6 +686,34 @@ test("a turn goes on after each stop that the server was told to make, and once 
     expect((await restart(db)).data(id).state).toBe(state);
 });
 
+test("a restart while waiting for folder trust keeps the next message and its file", async () => {
+  const folder = { holds: false };
+  const first = setup(memoryDatabase(), folder);
+  const id = await first.running();
+  first.report({ type: "reference", reference: "conversation" });
+  first.done();
+  folder.holds = true;
+  const picture = addPicture(first.db, first.clock.now());
+  first.sessions.send({ session: id, text: "Paint it like this", attachments: [picture] });
+  await tick();
+  expect(first.data(id).request?.kind).toBe("trust");
+  const next = await restart(first.db);
+  const request = next.data(id).request;
+  expect(request?.kind).toBe("trust");
+  next.sessions.answer({
+    session: id,
+    request: request!.id,
+    answer: { kind: "trust", trusted: true },
+  });
+  await tick();
+  expect(next.agent.last().options.reference).toBe("conversation");
+  expect(next.agent.last().turns).toEqual([
+    expect.stringMatching(/may not have reached you:\n\nPaint it like this$/),
+  ]);
+  expect(next.agent.last().turnAttachments).toMatchObject([[{ name: "fence.png" }]]);
+  expect(next.notices(id).join(" ")).not.toContain("without an answer");
+});
+
 test("an agent that had not named its conversation starts again with the same message and its attachments", async () => {
   const { db, sessions, clock } = setup();
   const { id } = sessions.start({ project: projectId, agent: "test" }).session;
@@ -680,6 +746,40 @@ test("a person who writes before it goes on does not take the message away that 
     ),
   ]);
 });
+
+test.each([false, true])(
+  "a second restart keeps both messages and the picture while the agent opens (has reference: %s)",
+  async (hasReference) => {
+    const { db, sessions, clock, report } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    const picture = addPicture(db, clock.now());
+    sessions.send({ session: id, text: "Paint the fence", attachments: [picture] });
+    await tick();
+    if (hasReference) report({ type: "reference", reference: "conversation" });
+    await sessions.close();
+    const h = await restart(db, 0);
+    let release = () => {};
+    h.agent.failures.hold = new Promise<void>((resolve) => (release = resolve));
+    await h.send(id, "In green");
+    expect(h.agent.opens.held).toBe(1);
+    const closing = h.sessions.close();
+    release();
+    await closing;
+    expect(h.agent.opened.flatMap(({ turns }) => turns)).toEqual([]);
+    const next = await restart(db);
+    expect(next.agent.last().turns).toEqual([
+      expect.stringContaining("Paint the fence\n\nIn green"),
+    ]);
+    expect(next.agent.last().turns[0]?.match(/From Whaleshark/g)).toHaveLength(1);
+    expect(next.agent.last().turnAttachments).toMatchObject([[{ name: "fence.png" }]]);
+    next.report({ type: "reference", reference: "conversation" });
+    next.report({ type: "turn-accepted" });
+    await next.sessions.close();
+    const continued = await restart(db);
+    expect(continued.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+    expect(continued.agent.last().turnAttachments).toEqual([[]]);
+  },
+);
 
 test("a message whose attachment is gone is given again without it", async () => {
   const { db, sessions, clock } = setup();
@@ -716,6 +816,57 @@ test("a turn stopped before the crash is not told of", async () => {
   await h.send(id, "Go on");
   expect(h.agent.last().turns).toEqual(["Go on"]);
 });
+
+test.each(["a hold", "background work", "a running child"])(
+  "a full-disk stop of %s survives a crash after the turn ends",
+  async (kind) => {
+    const folder = mkdtempSync(join(dataDir, "stop-"));
+    const file = join(folder, "server.db");
+    let free = roomFrom;
+    const watch = { free: () => free, log: () => {}, fail: (error: unknown) => failed.push(error) };
+    const db = new PatientDatabase(file);
+    onTestFinished(() => db.close());
+    for (const migration of migrations) migration.run(db);
+    db.watchDisk(watch);
+    const h = setup(db);
+    const id = await h.running();
+    h.report({ type: "reference", reference: "conversation" });
+    const parent = h.agent.last();
+    if (kind === "a running child") {
+      const signal = new AbortController().signal;
+      const start = {
+        project: projectId,
+        agent: "test",
+        [sender]: { session: id, signal, childStart: { parent: id } },
+      };
+      await h.send(h.sessions.start(start).session.id);
+    } else if (kind === "a hold") {
+      h.sessions.setHold(id, { reason: "Waiting", until: h.clock.now() + 60_000 });
+      free = 0;
+    } else h.runs({});
+    parent.options.report({ type: "turn-ended", outcome: "done" });
+    expect(h.data(id).state).toBe(kind === "a hold" ? "working" : "done");
+    free = 0;
+    const stopped = h.sessions.stop({ session: id });
+    if (kind === "a running child") {
+      expect(h.agent.last().interrupts).toBe(1);
+      h.report({ type: "turn-ended", outcome: "interrupted" });
+    }
+    await stopped;
+    if (kind !== "a running child") expect(parent.closes).toBe(1);
+
+    const recovered = join(folder, "recovered.db");
+    copyFileSync(file, recovered);
+    free = roomFrom;
+    const next = new PatientDatabase(recovered);
+    onTestFinished(() => next.close());
+    next.watchDisk(watch);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const after = await restart(next);
+      expect(after.agent.opened).toHaveLength(0);
+    }
+  },
+);
 
 test("a stop before it goes on holds, also over another restart", async () => {
   const { db, id } = await inTurn();

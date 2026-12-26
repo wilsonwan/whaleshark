@@ -1,8 +1,10 @@
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { flush, result } from "../test/server";
 import { timelineItem } from "../sessions";
 import { connected, id, run, sample, setup, summary } from "./fixtures";
 import { mergeRuns, uncertain, updateAdvice } from "./source";
+import { mockSchedules } from "./mock";
+import { session } from "../test/sessions";
 const signal = new AbortController().signal;
 test("a hundred rows share four read slots, keep what was read and stop on leaving", async () => {
   const rows = Array.from({ length: 101 }, (_, n) => summary(1, String(n).padStart(22, "0")));
@@ -141,4 +143,16 @@ test("a completion summary arriving before the starting reply wins", async () =>
   fake.replyTo("schedules.runNow", result({ run: run(1) }));
   await request;
   expect(store.snapshot().starting.has(id)).toBe(false);
+});
+
+test("sample automations refuse a stale edit in the same millisecond", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  onTestFinished(() => clock.mockRestore());
+  const store = mockSchedules(session("s"));
+  const row = () => [...store.snapshot().rows.values()][0]!;
+  const edit = { id: row().id, ifUpdatedAt: row().data.updatedAt };
+  await store.write(row(), "schedules.update", { ...edit, name: "Second" });
+  await expect(
+    store.write(row(), "schedules.update", { ...edit, name: "Third" }),
+  ).rejects.toMatchObject({ code: "conflict" });
 });

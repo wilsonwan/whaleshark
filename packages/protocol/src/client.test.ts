@@ -13,7 +13,7 @@ const serverHello = (protocol = 1): Hello => ({
   app: { name: "fake-server", version: "9.9.9" },
 });
 
-function setup() {
+function setup(browserPreview = false) {
   const reader = new MessageReader();
   const received: Message[] = [];
   const raw: Uint8Array[] = [];
@@ -23,6 +23,13 @@ function setup() {
   const unreadable: string[] = [];
   const leftOut: number[] = [];
   const client = new ClientConnection({
+    browserPreview,
+    browserRead: browserPreview
+      ? async () => {
+          throw new Error("Unexpected browser read");
+        }
+      : undefined,
+    unsentBytes: browserPreview ? () => 0 : undefined,
     app: { name: "test-client", version: "1.2.3" },
     write(bytes) {
       raw.push(bytes.slice());
@@ -66,8 +73,8 @@ async function failure(promise: Promise<unknown>) {
 }
 
 describe("client connection", () => {
-  test("it sends its preamble and hello first, before any server byte arrives", () => {
-    const { client, raw, received } = setup();
+  test.each([false, true])("hello with browserPreview=%s", (preview) => {
+    const { client, raw, received } = setup(preview);
     client.open();
     expect(raw[0]).toEqual(preamble);
     expect(received).toEqual([
@@ -100,7 +107,9 @@ describe("client connection", () => {
           "git-switch",
           "git-folders",
           "git-commits",
+          "git-auto-stage",
           "review-requests",
+          "pull-chains",
           "github-repositories",
           "github-run-approval",
           "hub",
@@ -140,6 +149,7 @@ describe("client connection", () => {
           "go-on",
           "sessions-go-on",
           "project-places",
+          "project-relocation",
           "skills",
           "project-choices",
           "folder-commands",
@@ -151,6 +161,8 @@ describe("client connection", () => {
           "suggest-name",
           "missions",
           "start-anew",
+          "computer-use",
+          ...(preview ? ["clientRequests", "browserPreview"] : []),
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

@@ -202,6 +202,9 @@ export function routed(
       subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
+    projectMissing: (id) => entity(id, (s, key) => s.projectMissing(key)),
+    relocateProject: (id, path, confirm) =>
+      entity(id, (s, key) => s.relocateProject(key, path, confirm)),
     holdsSomethingToTrust: (id) => entity(id, (s, key) => s.holdsSomethingToTrust(key)),
     setProjectChoices: (id, change) => entity(id, (s, key) => s.setProjectChoices(key, change)),
     listProjectIcons: (id) => entity(id, (s, key) => s.listProjectIcons(key)),
@@ -309,6 +312,19 @@ export function routed(
               results: reply.value.results.map((item) => ({
                 ...item,
                 session: translate.key(item.session),
+              })),
+            })
+          : reply;
+      }),
+    computerUse: (machine) =>
+      call(machine, async (source, { translate }) => {
+        const reply = await source.computerUse();
+        return reply.ok
+          ? ok({
+              ...reply.value,
+              sessions: reply.value.sessions.map((row) => ({
+                ...row,
+                session: translate.key(row.session),
               })),
             })
           : reply;
@@ -453,6 +469,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     ...source,
     cleanupPlan: (signal) => source.cleanupPlan(machine, signal),
     cleanUp: (selection) => source.cleanUp(machine, selection),
+    computerUse: () => source.computerUse(machine),
     diagnostics: (params) => source.diagnostics(machine, params),
     exportRecord: (hours) => source.exportRecord(machine, hours),
     recordReceiver: () => source.recordReceiver(machine),

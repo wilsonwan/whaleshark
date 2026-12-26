@@ -436,6 +436,60 @@ describe("git.unstage", () => {
 });
 
 describe("git.commit", () => {
+  test("automatic commit refuses incomplete status before replacing a staged edit", async () => {
+    write(repo, "a.txt", "base");
+    write(repo, "z.txt", "base");
+    commitAll(env, repo);
+    write(repo, "a.txt", "changed");
+    write(repo, "z.txt", "prepared");
+    git(env, repo, "add", "z.txt");
+    write(repo, "z.txt", "later");
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in
+      *" status "*)
+        "$real" "$@" -- a.txt
+        head -c ${maxStatusOutputBytes} /dev/zero | tr '\\0' x
+        exit 0;;
+    esac`,
+    );
+    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
+    await expect(scene.call("git.commit", { message: "Save", all: true })).rejects.toMatchObject({
+      code: errorCode.tooLarge,
+    });
+    expect(git(env, repo, "show", ":z.txt")).toBe("prepared");
+  });
+
+  test("automatic commit leaves another writer's index lock alone", async () => {
+    write(repo, "a.txt", "new");
+    const lock = join(repo, ".git", "index.lock");
+    writeFileSync(lock, "busy");
+    expect(await failure(open().call("git.commit", { message: "Save", all: true }))).toMatchObject({
+      code: errorCode.gitBusy,
+    });
+    expect(readFileSync(lock, "utf8")).toBe("busy");
+  });
+
+  test("automatic commit stages changes only when needed and leaves out new secrets", async () => {
+    write(repo, "a.txt", "new");
+    write(repo, ".env", "KEY=1");
+    await open().call("git.commit", { message: "Save", all: true });
+    expect(git(env, repo, "show", "--name-only", "--format=", "HEAD")).toBe("a.txt\n");
+  });
+
+  test("automatic commit keeps a newly staged version and leaves later edits alone", async () => {
+    const scene = open();
+    write(repo, "a.txt", "prepared");
+    expect((await scene.status()).repository?.counts.staged).toBe(0);
+    git(env, repo, "add", "a.txt");
+    write(repo, "a.txt", "later");
+    await scene.call("git.commit", { message: "Save", all: true });
+    expect(git(env, repo, "show", "HEAD:a.txt")).toBe("prepared");
+    expect((await scene.status()).repository?.counts.unstaged).toBe(1);
+  });
+
   test("commits what is staged with the message as it is, and gives the id and the status", async () => {
     write(repo, "a.txt", "x\n");
     write(repo, "b.txt", "x\n");

@@ -661,3 +661,11 @@ test("data waits for room, and is not sent once it is called off or the connecti
   await late;
   expect(write).not.toHaveBeenCalled();
 });
+
+test("a browser preview needs support from both peers", () => {
+  const options = { ...filmHandlers, browserPreview: true };
+  const features = ["clientRequests", "browserPreview"];
+  expect(setup(filmHandlers, false, features).client.features).not.toContain("browserPreview");
+  expect(setup(options, false, ["clientRequests"]).client.features).not.toContain("browserPreview");
+  expect(setup(options, false, features).client.features).toContain("browserPreview");
+});

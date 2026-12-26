@@ -193,4 +193,51 @@ class FailedEndTest : ConversationFixture() {
         assertNull(found(message, failure.copy(signedOut = ItemContent.SignedOut(null))))
         assertNull(found(message, ItemContent.TurnEnd(TurnOutcome.STOPPED, null)))
     }
+
+    @Test
+    fun choosingAnotherPlaceWaitsForAYesWhenHistoryDiffers() = runTest {
+        val fake = failed {
+            drop()
+            features = listOf(PROJECT_RELOCATION)
+            folders[null] = folderResult("/new")
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+            answers("projects.relocate") { params ->
+                val confirmed = params["confirm"]?.jsonPrimitive?.content == "checked"
+                buildJsonObject {
+                    put("warning", if (confirmed) "" else "Different history")
+                    put("confirm", if (confirmed) "" else "checked")
+                    putJsonArray("missing") {
+                        if (confirmed) addJsonObject { put("folder", "/lost") }
+                    }
+                }
+            }
+            connect()
+        }
+        tag("relocate").performClick()
+        settle()
+        tag("place-use").performClick()
+        settle()
+        compose.onNodeWithText("Different history").assertExists()
+        assertEquals(
+            "/new",
+            fake.params("projects.relocate").single()["path"]?.jsonPrimitive?.content,
+        )
+        tag("relocate-confirm").performClick()
+        settle()
+        compose.onNodeWithText("Worktrees not found: /lost").assertExists()
+        tag("relocate").assertDoesNotExist()
+    }
+
+    @Test
+    fun olderServersNeverGetFolderChecks() = runTest {
+        val fake = failed {
+            drop()
+            features = emptyList()
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+            connect()
+        }
+        tag("relocate").assertDoesNotExist()
+        assertTrue(fake.params("projects.missing").isEmpty())
+        assertTrue(fake.params("projects.relocate").isEmpty())
+    }
 }

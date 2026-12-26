@@ -451,8 +451,17 @@ internal class ComposerState(
         }
     }
 
-    fun stop(connection: Connected, hold: SessionHold?) {
-        write(connection, Operation.STOP, { it.running && it.hold == hold }) { stop(id) }
+    fun stopHolds(session: EntityData.Session, children: List<SessionRow>) = buildMap {
+        session.hold?.let { put(id, it) }
+        for (child in children) {
+            if (child.session.running) child.session.hold?.let { put(child.id, it) }
+        }
+    }
+
+    fun stop(connection: Connected, holds: Map<String, SessionHold>) {
+        fun allowed(session: EntityData.Session) =
+            session.running && stopHolds(session, machine.shownDirectory().subagents(id)) == holds
+        write(connection, Operation.STOP, ::allowed) { stop(id) }
     }
 
     fun switch(connection: Connected, mode: PermissionMode) {

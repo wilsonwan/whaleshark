@@ -1,3 +1,5 @@
+import { useDesktop } from "../connection";
+import { canDropFiles, dropFiles } from "../composer";
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRight } from "lucide-react";
 import {
@@ -236,7 +238,7 @@ function archiveQuestion(
     title: only
       ? "Archive this session and its subagents?"
       : "Archive these sessions and their subagents?",
-    description: `Archiving ${only ? sessionTitle(only) : countSessions(going.length)} also archives all ${only ? "its" : "their"} unarchived subagents. Known unarchived subagents: ${along.size}.${lost ? " Some parent sessions could not be found." : ""}`,
+    description: `Archiving ${only ? sessionTitle(only) : countSessions(going.length)} also archives all ${only ? "its" : "their"} unarchived subagents. Known unarchived subagents: ${along.size}.${lost ? " Some parent sessions could not be found." : ""} Archiving removes pull request watches. Undo won’t restore them.`,
   };
 }
 
@@ -304,6 +306,7 @@ export { ProjectSessions } from "./ProjectSessions";
 
 export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
   const source = useSource();
+  const desktop = useDesktop();
   const state = useSourceState();
   const now = useMinuteClock();
   const history = useHistory();
@@ -797,6 +800,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       ),
     snooze: (session, section, until) => perform(actionTarget(session, section), "snooze", until),
     archive: (session, section) => archiveSession(actionTarget(session, section)),
+    canDrop: (session, items) =>
+      !!desktop.droppedPath &&
+      canDropFiles(source.forMachine?.(session.machine) ?? source, session, items),
+    drop: (session, files) => {
+      if (!desktop.droppedPath) return;
+      handlers.open(session);
+      void dropFiles(source.forMachine?.(session.machine) ?? source, session, files);
+    },
     open: (session) => {
       clearSelection();
       openSession(source, session);

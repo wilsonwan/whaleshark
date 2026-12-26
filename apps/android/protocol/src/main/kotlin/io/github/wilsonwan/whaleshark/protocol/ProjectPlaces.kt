@@ -61,3 +61,23 @@ fun projectToTrust(project: String) =
         SessionMethods.projectToTrust,
         buildJsonObject { put("project", entityId(project)) },
     )
+
+const val PROJECT_RELOCATION = "project-relocation"
+
+data class Relocation(val warning: String, val confirm: String, val missing: List<String>)
+
+fun projectMissing(project: String) =
+    SessionCall(
+        SessionMethods.projectMissing,
+        buildJsonObject { put("project", entityId(project)) },
+    )
+
+fun relocateProject(project: String, path: String, confirm: String? = null) =
+    SessionCall(
+        SessionMethods.relocateProject,
+        buildJsonObject {
+            put("project", entityId(project))
+            put("path", path)
+            if (confirm != null) put("confirm", confirm)
+        },
+    )

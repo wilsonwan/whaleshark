@@ -423,11 +423,15 @@ function commitId(seed: string): string {
   return id.slice(0, 40);
 }
 
-export function commit(repository: MockRepository, message: string): Outcome<string> {
+export function commit(repository: MockRepository, message: string, all = false): Outcome<string> {
   const trimmed = message.trim();
   if (trimmed === "") return failed("Write a commit message first.", errorCode.invalidParams);
   const operation = checkNoOperation(repository);
   if (operation) return failed(operation.message, operation.code);
+  if (all && !standings(repository).some((standing) => standing.staged !== null)) {
+    const staged = stage(repository, { all: true });
+    if (!staged.ok) return staged;
+  }
   const found = standings(repository);
   if (!found.some((standing) => standing.staged !== null)) {
     return failed("Nothing is staged. Stage files first.", errorCode.nothingToCommit);

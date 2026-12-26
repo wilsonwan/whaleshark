@@ -186,7 +186,7 @@ export async function usageReport(
     const [, , session, seq, projectId, agentId, model, input, output, read, write, cost] = row;
     if ((agent && agent !== agentId) || (project && project !== projectId)) return;
     const modelKey = agentId + ":" + (model ?? "");
-    sessions.add(agentId + ":" + session);
+    sessions.add(session);
     const key = by === "session" ? session : by === "project" ? projectId : modelKey;
     const groupId = by === "session" ? agentId + ":" + session : key;
     let group = groups.get(groupId);

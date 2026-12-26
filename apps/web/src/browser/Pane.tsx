@@ -1,9 +1,12 @@
 import { useSavedSetting } from "../saved-settings";
+import { Find } from "./Find";
+import { useShowsDark } from "../theme";
+import { PageSize } from "./PageSize";
 import { ArrowLeft, ArrowRight, RotateCw, X, PanelTopOpen } from "lucide-react";
 import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { browserKeys } from "../commands";
 import { commandBindings, nativeCommand } from "../commands/native";
-import { matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortcuts";
+import { eventKey, matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortcuts";
 import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
@@ -17,7 +20,12 @@ import { messages, type DesktopBrowser, type View, type Target } from "./desktop
 
 const browserBindings = browserKeys.map(({ keys, action }) => {
   const combo = parseShortcut(keys);
-  return { ...combo, code: shortcutCode(combo.key), release: action === "address" };
+  return {
+    ...combo,
+    code: shortcutCode(combo.key),
+    release: action === "address" || action === "find",
+    commandF: action === "find",
+  };
 });
 
 export function Pane({
@@ -52,6 +60,9 @@ export function Pane({
   useListAgentsWhenShown(owner, session);
   const { list } = useAgentList(owner);
   const input = useRef<HTMLInputElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  const [finding, setFinding] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
   const [edit, setEdit] = useState<string>();
@@ -96,10 +107,20 @@ export function Pane({
     input.current?.focus();
     input.current?.select();
   }
+  function closeFind() {
+    setFinding(false);
+    if (active) pane?.control(active, "focus");
+  }
+  const escape = useEffectEvent(() => (finding ? closeFind() : focus()));
   function run(index: number, v?: View) {
     const action = browserKeys[index]?.action;
     if (action === "address") focus();
-    else if (action === "reload" && again) void submit(last);
+    else if (action === "find") {
+      if (!ready || !v?.find || !pane?.find) return;
+      setFinding(true);
+      findInput.current?.focus();
+      findInput.current?.select();
+    } else if (action === "reload" && again) void submit(last);
     else if (action && v && v.state !== "loading") pane?.control(v, action);
   }
   const runShortcut = useEffectEvent(run);
@@ -118,7 +139,7 @@ export function Pane({
         return;
       }
       if (overlayOpen()) return;
-      if (event.shortcut === "escape") focus();
+      if (event.shortcut === "escape") escape();
       else if (event.shortcut >= app.length) runShortcut(event.shortcut - app.length, event);
       else {
         const combo = registered[event.shortcut];
@@ -130,8 +151,15 @@ export function Pane({
       off();
     };
   }, [machine, session, route, pane, shortcuts]);
+  const app = useShowsDark() ? "dark" : "light";
+  useLayoutEffect(() => {
+    const preview = active?.preview;
+    if (active && preview && active.scheme !== (preview.scheme === "app" ? app : preview.scheme))
+      pane?.preview(active, preview, app);
+  }, [active, app, pane]);
   const viewId = active?.view,
     load = active?.load;
+  useLayoutEffect(() => setFinding(false), [viewId, load, ready]);
   const placeView = useEffectEvent(() => {
     if (!pane || !body.current || !active || !ready) return;
     return placeNative(body.current, (rect) => pane.place(active, rect));
@@ -163,6 +191,14 @@ export function Pane({
       data-browser-pane=""
       className="flex min-h-0 flex-1 flex-col bg-sheet"
       onKeyDown={(event) => {
+        if (overlayOpen() || !event.currentTarget.contains(event.target as Node)) return;
+        const inBar = bar.current?.contains(event.target as Node);
+        if (finding && inBar && event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeFind();
+          return;
+        }
         if (event.key === "Escape" && event.target === input.current) {
           event.preventDefault();
           setEdit(undefined);
@@ -170,14 +206,25 @@ export function Pane({
           return;
         }
         if (event.defaultPrevented) return;
-        const index = browserKeys.findIndex(({ keys }) => matchesShortcut(event, keys));
-        if (index < 0 || overlayOpen() || !event.currentTarget.contains(event.target as Node))
+        const index =
+          event.metaKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.shiftKey &&
+          eventKey(event) === "f"
+            ? browserKeys.findIndex(({ action }) => action === "find")
+            : browserKeys.findIndex(({ keys }) => matchesShortcut(event, keys));
+        if (index < 0) return;
+        if (
+          browserKeys[index]?.action === "find" &&
+          (!inBar || !ready || !active?.find || !pane?.find || event.nativeEvent.isComposing)
+        )
           return;
         event.preventDefault();
         if (!event.repeat) run(index, active);
       }}
     >
-      <div className="shrink-0 border-b border-line px-2 pb-2">
+      <div ref={bar} className="shrink-0 border-b border-line px-2 pb-2">
         <div className="flex items-center gap-1">
           <IconButton
             label="Back"
@@ -219,6 +266,14 @@ export function Pane({
               }}
             />
           </form>
+          {pane && active?.preview && (
+            <PageSize
+              key={active.view}
+              preview={active.preview}
+              scale={active.scale}
+              change={(next) => pane.preview(active, next, app)}
+            />
+          )}
           <IconButton
             label="Focus browser"
             icon={<PanelTopOpen />}
@@ -237,6 +292,9 @@ export function Pane({
             }}
           />
         </div>
+        {finding && ready && active?.find && pane?.find && (
+          <Find input={findInput} find={pane.find} view={active} close={closeFind} />
+        )}
         <div className="flex min-h-7 items-center justify-between gap-2">
           <Switch
             label="Share with agent"
@@ -306,7 +364,7 @@ export function Pane({
             <Revealed controls text={view.title} />
           </div>
         )}
-        {status && (
+        {status && !(view?.preview && view.state === "loaded") && (
           <p role="status" className="text-muted">
             {status}
           </p>

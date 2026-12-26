@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { agentRunning } from "../sessions/current";
+import type { RelocateFolder as FolderRecovery } from "../projects";
 import type { Session } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -359,7 +360,15 @@ function Body({
   );
 }
 
-export function GitView({ session, branch }: { session: Session; branch?: string }) {
+export function GitView({
+  session,
+  branch,
+  RelocateFolder,
+}: {
+  session: Session;
+  branch?: string;
+  RelocateFolder: typeof FolderRecovery;
+}) {
   const source = useGitSource();
   useSyncExternalStore(source.subscribeConnection, source.machine, source.machine);
   const store = gitStoreFor(source, session.id, branch);
@@ -395,6 +404,16 @@ export function GitView({ session, branch }: { session: Session; branch?: string
         snapshot={snapshot}
         connected={connected}
         agent={agent}
+      />
+      <RelocateFolder
+        key={`relocate-${session.id}`}
+        project={session.project}
+        missing={
+          snapshot.status.kind === "failed" &&
+          snapshot.status.failure.code === "not_found" &&
+          !session.worktree
+        }
+        refresh={store.retry}
       />
     </div>
   );

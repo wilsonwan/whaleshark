@@ -40,6 +40,7 @@ import io.github.wilsonwan.whaleshark.protocol.archivedSessions
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
+import io.github.wilsonwan.whaleshark.protocol.computerUse
 import io.github.wilsonwan.whaleshark.protocol.diagnosticsReport
 import io.github.wilsonwan.whaleshark.protocol.editQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.exportRecord as exportCall
@@ -408,6 +409,9 @@ class SessionActions(
     suspend fun usageLimits(connection: Connected, refresh: Boolean) =
         withContext(dispatcher) { client.call(limitsCall(refresh), writeOn = connection) }
 
+    suspend fun readComputerUse(connection: Connected) =
+        withContext(dispatcher) { client.call(computerUse(), writeOn = connection) }
+
     suspend fun diagnostics(connection: Connected, range: ReportRange, zone: String) =
         withContext(dispatcher) {
             client.call(diagnosticsReport(range, zone), writeOn = connection)
@@ -503,6 +507,8 @@ class SessionActions(
                             "projects.bring",
                             "projects.places",
                             "projects.toTrust",
+                            "projects.missing",
+                            "projects.relocate",
                         )
             )
             client.call(call, writeOn = connection)

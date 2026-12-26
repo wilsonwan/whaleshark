@@ -94,6 +94,13 @@ export class Builds {
     this.#stopPrune?.();
   }
 
+  /** Undefined when some folders could not be checked. */
+  keptIds(): Set<string> | undefined {
+    const scan = new StoredFileScan(this.#options, "builds");
+    const kept = this.#kept(scan);
+    return scan.complete ? new Set(kept.map(({ id }) => id)) : undefined;
+  }
+
   /** Throws a `MethodError` when the build is gone or cannot be checked. */
   find(id: string): StoredBuild {
     const scan = new StoredFileScan(this.#options, "builds");
@@ -103,10 +110,10 @@ export class Builds {
         errorCode.internal,
         "Cannot check this build right now. Try again later.",
       );
-    const item = kept && this.#itemOf(kept)?.content;
-    if (!kept || item?.state !== "ready")
+    const visible = kept && this.#visible(kept);
+    if (!kept || !visible)
       throw new MethodError(errorCode.notFound, "This build is not kept any more.");
-    return { ...kept, app: item.app, file: this.#fileOf(kept) };
+    return { ...kept, ...visible, file: this.#fileOf(kept) };
   }
 
   /** Fewer than `length` bytes come only at the end of the file. */
@@ -213,6 +220,16 @@ export class Builds {
     return content && { ...item, time: (body as { time: number }).time, content };
   }
 
+  #visible(build: Kept) {
+    const own = this.#itemOf(build)?.content;
+    if (own?.state === "ready") return { session: build.session, app: own.app };
+    for (const session of this.#options.store.buildSessions(build.id)) {
+      const item = this.#itemOf({ session, id: build.id });
+      if (item) return { session, app: item.content.app };
+    }
+    return undefined;
+  }
+
   async #keep(
     build: Pick<Kept, "id" | "session">,
     size: number,
@@ -247,7 +264,7 @@ export class Builds {
     if (!record || record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
     const scan = new StoredFileScan(this.#options, "builds");
-    const kept = this.#kept(scan, session);
+    const kept = this.#ready(scan, session);
     const replaced = kept.filter(
       (each) => each.session === session && this.#itemOf(each)?.content.app === build.app,
     );
@@ -281,10 +298,12 @@ export class Builds {
   /** Takes builds away in one step with `add`, which adds to the timeline of `session`. */
   #end(ended: ReadonlyMap<Kept, Ended>, session?: string, add?: () => void): void {
     const { clock, timeline } = this.#options;
-    const items = [...ended].flatMap(([build, state]) => {
-      const item = this.#itemOf(build);
-      return item ? [{ item, state, timeline: timeline(build.session) }] : [];
-    });
+    const items = [...ended].flatMap(([{ id }, state]) =>
+      this.#options.store.buildSessions(id).flatMap((owner) => {
+        const item = this.#itemOf({ session: owner, id });
+        return item ? [{ item, state, timeline: timeline(owner) }] : [];
+      }),
+    );
     const timelines = new Set(items.map((each) => each.timeline));
     if (session !== undefined) timelines.add(timeline(session));
     Timeline.commitAll([...timelines], () => {
@@ -295,11 +314,17 @@ export class Builds {
     for (const build of ended.keys()) this.#remove(build);
   }
 
+  #ready(scan: StoredFileScan, offering?: string): Kept[] {
+    return this.#kept(scan, offering).filter((build) => {
+      if (this.#visible(build) || this.#options.store.hasLeftBuild(build.id)) return true;
+      this.#remove(build);
+      return false;
+    });
+  }
+
   #prune(): void {
     const scan = new StoredFileScan(this.#options, "builds");
-    const kept = this.#kept(scan);
-    const offered = kept.filter((build) => this.#itemOf(build)?.content.state === "ready");
-    for (const build of kept) if (!offered.includes(build)) this.#remove(build);
+    const offered = this.#ready(scan);
     if (scan.complete) this.#end(new Map(this.#surplus(offered, 0)));
   }
 }

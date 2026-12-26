@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   closeSync,
   existsSync,
   openSync,
@@ -16,7 +17,7 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { fullBelow, PatientDatabase, roomFrom } from "./full-disk.ts";
 import { migrations } from "./migrations.ts";
-import { git, pathWith, write, writeGitWrapper } from "./git-test-support.ts";
+import { git, pathWith, write, writeGitWrapper, commitAll } from "./git-test-support.ts";
 import { MoveFiles } from "./git-move-files.ts";
 import { TestClock } from "./test-sessions.ts";
 import { waitForStep } from "./worktree-test-support.ts";
@@ -500,6 +501,29 @@ describe("move verification", () => {
       expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe(
         kind === "same length" ? "later" : "draft",
       );
+    },
+  );
+
+  test.each([true, false])(
+    "a permission change at the destination keeps the original private file (tracked: %s)",
+    async (tracked) => {
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "private", "draft");
+      if (tracked) {
+        commitAll(env, repo);
+        write(repo, "a.txt", "edit");
+      }
+      chmodSync(join(repo, "private"), 0o600);
+      atPhase(scene, "applied", () => {
+        const folder = worktreeList().find((path) => path !== repo)!;
+        chmodSync(join(folder, "private"), 0o644);
+      });
+      await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+        message: expect.stringContaining("pending"),
+      });
+      expect(readFileSync(join(repo, "private"), "utf8")).toBe("draft");
+      expect(privateRefs()).not.toBe("");
     },
   );
 

@@ -36,6 +36,7 @@ export type GivenInput =
       origin?: QueuedEntry["origin"];
       report?: string;
       key?: string;
+      replacingDenial?: boolean;
       quotes?: QuoteLink[];
       text: string;
       attachments: readonly StoredAttachment[];
@@ -81,6 +82,7 @@ export interface Turn {
   told: Map<string, GoBack[]>;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
+  messageSeq?: number;
   compact: boolean;
   firstChildTurn: boolean;
   firstTitle?: { title: string; message?: string };
@@ -94,8 +96,6 @@ export interface Turn {
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
   untaken?: GivenInput;
-  /** What the person wants done instead of what they denied, when their no ends the turn. */
-  instead?: string;
   /** The agent began it by itself. */
   own: boolean;
   suggestion?: string;

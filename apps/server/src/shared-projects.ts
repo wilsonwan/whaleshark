@@ -1,3 +1,4 @@
+import { rememberFolders } from "./project-relocation.ts";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -214,21 +215,30 @@ export class SharedProjects {
     this.#join();
   }
 
+  relocated(id: string) {
+    return this.#read(
+      () => this.#options.projects.inOrder().filter((project) => project.id === id),
+      id,
+    );
+  }
+
   #readNew(): Promise<void> {
     return this.#read(() =>
       this.#options.projects.inOrder().filter(({ id }) => !this.#addresses.has(id)),
     );
   }
 
-  #read(which: () => StoredProject[]): Promise<void> {
+  #read(which: () => StoredProject[], relocated?: string): Promise<void> {
     const { runGit, clock, log } = this.#options;
     this.#reading = this.#reading
       .then(async () => {
         this.#readAt = clock.now();
-        const origins = await readOrigins(which(), { runGit, clock });
+        const selected = which();
+        const origins = await readOrigins(selected, { runGit, clock });
+        await rememberFolders(this.#options, origins.keys());
         for (const [{ id }, origin] of origins)
           this.#addresses.set(id, origin === null ? null : readAddress(origin));
-        this.#join();
+        this.#join(relocated);
       })
       .catch((error: unknown) => {
         log(`Could not read where the projects come from: ${String(error)}`);
@@ -240,7 +250,7 @@ export class SharedProjects {
    * Gives each project what it shares. Of several clones of one repository here, the one added first
    * is the shared one. Of several folders with one name and no address, nobody can tell which.
    */
-  #join(): void {
+  #join(relocated?: string): void {
     const { projects } = this.#options;
     const all = projects.inOrder();
     const known = new Set(all.map(({ id }) => id));
@@ -261,7 +271,10 @@ export class SharedProjects {
       if (now?.key !== undefined) taken.add(now.key);
       const next = projects.setShared(project.id, now);
       if (now?.key === undefined || now.apart) continue;
-      if (before?.key !== now.key || before.apart) this.#meet(next, kept);
+      if (before?.key === now.key && !before.apart) continue;
+      if (project.id === relocated) {
+        for (const value of this.#values) this.#give(value.list, next, value.here(next));
+      } else this.#meet(next, kept);
     }
   }
 

@@ -23,6 +23,7 @@ import {
   HostReader,
   parseServerMessage,
   preamble,
+  terminalVariable,
   terminalsLogName,
   terminalsSocketName,
   type HostError,
@@ -330,7 +331,7 @@ export class TerminalHost {
           ...request.env,
           TERM: "xterm-256color",
           COLORTERM: "truecolor",
-          WHALESHARK_TERMINAL: id,
+          [terminalVariable]: id,
         },
         clock: this.#clock,
         onOutput: () => this.#scheduleFlush(),
@@ -339,6 +340,7 @@ export class TerminalHost {
     } catch {
       throw new RequestError(errorCode.internal, "The shell could not be started.");
     }
+    if (terminal.pid !== undefined) record.shellPid = terminal.pid;
     this.#terminals.set(id, terminal);
     this.#byNumber.set(number, terminal);
     this.#options.log(

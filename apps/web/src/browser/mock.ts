@@ -58,6 +58,8 @@ export function sampleBrowser(source: SessionSource) {
         if (action === "dismiss" && views.get(key(view)) === view)
           publish({ ...view, state: "empty", address: "", title: "", sharing: undefined });
       },
+      closeTab() {},
+      preview() {},
       place() {},
     },
     async list(target) {

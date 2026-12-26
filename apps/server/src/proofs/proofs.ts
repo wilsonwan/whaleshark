@@ -112,6 +112,19 @@ export class Proofs {
     this.#stopPrune?.();
   }
 
+  missing(session: string, id: string, shows: ProofShows): boolean {
+    if (shows.kind === "prototype" || !safeName.test(id)) return false;
+    const folder = this.#folderOf({ session, id });
+    const names = shows.kind === "comparison" ? ["before", "after"] : [shows.kind];
+    const scan = new StoredFileScan(this.#options, "proofs");
+    return names.some(
+      (name) =>
+        scan.inspect(
+          () => statSync(join(folder, name), { throwIfNoEntry: false }) === undefined,
+        ) === true,
+    );
+  }
+
   /** Undefined when the session has no such picture. */
   picture(session: string, item: string, picture: ProofPicture): Buffer | undefined {
     const proof = { id: item, session };
@@ -272,7 +285,7 @@ export class Proofs {
     if (!record || record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
     const scan = new StoredFileScan(this.#options, "proofs");
-    const kept = this.#kept(scan);
+    const kept = this.#ready(scan, proof);
     this.#end(scan.complete ? this.#surplus(kept, proof) : [], proof.session, () =>
       timeline(proof.session).addNow(
         proof.id,
@@ -315,13 +328,23 @@ export class Proofs {
     for (const proof of ended) this.#remove(proof);
   }
 
-  #prune(): void {
-    const scan = new StoredFileScan(this.#options, "proofs");
+  #ready(scan: StoredFileScan, added?: Named): Kept[] {
     const ready: Kept[] = [];
     for (const proof of this.#kept(scan)) {
-      if (this.#itemOf(proof)?.content.state === "ready") ready.push(proof);
+      if (
+        proof.id === added?.id ||
+        this.#itemOf(proof)?.content.state === "ready" ||
+        this.#options.store.hasLeftProof(proof.session, proof.id)
+      )
+        ready.push(proof);
       else this.#remove(proof);
     }
+    return ready;
+  }
+
+  #prune(): void {
+    const scan = new StoredFileScan(this.#options, "proofs");
+    const ready = this.#ready(scan);
     if (scan.complete) this.#end(this.#surplus(ready));
   }
 }

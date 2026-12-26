@@ -278,6 +278,9 @@ test("archive confirms known descendants and leaves a busy tree intact", async (
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   const dialog = await screen.findByRole("dialog", { name: /Archive this session/ });
   expect(dialog.textContent).toContain("Known unarchived subagents: 2");
+  expect(dialog.textContent).toContain(
+    "Archiving removes pull request watches. Undo won’t restore them.",
+  );
   expect(dialog.textContent).toContain("Some parent sessions could not be found");
   expect(archive).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Archive" }));

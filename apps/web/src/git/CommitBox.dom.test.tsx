@@ -58,12 +58,10 @@ test("the message is written once when the page opens, and one button then commi
   await waitFor(() => expect(field().value).toBe("Add the discount code"));
   await user.click(await findButton("Commit and push"));
   await findButton("Open a PR");
-  expect(calls("stage", "commit", "push").map((call) => call.action)).toEqual([
-    "stage",
-    "commit",
-    "push",
+  expect(calls("stage", "commit", "push").map((call) => call.action)).toEqual(["commit", "push"]);
+  expect(calls("commit")).toMatchObject([
+    { params: { message: "Add the discount code", all: true } },
   ]);
-  expect(calls("commit")).toMatchObject([{ params: { message: "Add the discount code" } }]);
   expect(calls("writeMessage")).toHaveLength(1);
   expect(within(tools()).queryByRole("textbox", { name: "Commit message" })).toBeNull();
 });

@@ -289,7 +289,8 @@ class SessionExamplesTest {
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
-                                value is PullDetail && it.name == "requestedTeams" ->
+                                value is PullDetail &&
+                                    it.name in listOf("requestedTeams", "chain") ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail && it.name == "checks" ->
                                     fields.obj("checks")["items"]
@@ -554,6 +555,13 @@ class SessionExamplesTest {
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
             "projects.places" -> projectPlaces()
+            "projects.missing" -> projectMissing(p.str("project"))
+            "projects.relocate" ->
+                relocateProject(
+                    p.str("project"),
+                    p.str("path"),
+                    p["confirm"]?.jsonPrimitive?.content,
+                )
             "projects.toTrust" -> projectToTrust(p.str("project"))
             "projects.bring" -> {
                 val address = p["address"]?.jsonPrimitive?.content
@@ -847,12 +855,11 @@ class SessionExamplesTest {
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
-                if (p["staged"]?.jsonPrimitive?.boolean == true) null
-                else
-                    gitWriteMessage(
-                        session(),
-                        p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
-                    )
+                gitWriteMessage(
+                    session(),
+                    p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
+                    p.getValue("staged").jsonPrimitive.boolean,
+                )
             "git.status",
             "git.diff" -> {
                 val target = target()
@@ -892,6 +899,7 @@ class SessionExamplesTest {
             "schedules.runs" ->
                 listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
+            "computer.use" -> computerUse()
             "record.report" ->
                 diagnosticsReport(
                     ReportRange.entries.single { it.wire == p.str("range") },
@@ -1050,6 +1058,8 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "projects.missing",
+                "projects.relocate",
                 "projects.bring",
                 "projects.setApart",
                 "projects.setChoices",
@@ -1196,6 +1206,7 @@ class SessionExamplesTest {
                 "git.writeMessage",
                 "usage.report",
                 "usage.limits",
+                "computer.use",
                 "record.report",
                 "record.export",
                 "favorites.add",
@@ -1255,7 +1266,21 @@ class SessionExamplesTest {
                         )
                     is ListedRepository -> assertEquals(raw["repository"], listed(result))
                     is ProjectPlaces -> compareFields(raw, result)
-                    is Boolean -> assertEquals(raw["holds"], JsonPrimitive(result))
+                    is Relocation -> {
+                        assertEquals(raw.str("warning"), result.warning)
+                        assertEquals(raw.str("confirm"), result.confirm)
+                        assertEquals(
+                            raw.getValue("missing").jsonArray.map { it.jsonObject.str("folder") },
+                            result.missing,
+                        )
+                    }
+                    is Boolean ->
+                        assertEquals(
+                            raw[
+                                if (method == SessionMethods.projectMissing) "missing"
+                                else "holds"],
+                            JsonPrimitive(result),
+                        )
                     is Phones.Lists ->
                         assertEquals(
                             Phones.readChanged(Event("phones.changed", raw))!!.connected,
@@ -1317,6 +1342,23 @@ class SessionExamplesTest {
                     is ExportedRecord -> {
                         assertEquals(raw.str("text"), result.text)
                         assertEquals(raw["hours"]?.jsonPrimitive?.double, result.hours)
+                    }
+                    is ComputerUse -> {
+                        assertEquals(raw.num("processor"), result.processor)
+                        assertEquals(raw.num("memory"), result.memory)
+                        assertEquals(raw.num("disk"), result.disk)
+                        assertEquals(raw.flag("lowDisk"), result.lowDisk)
+                        assertEquals(raw.flag("lowMemory"), result.lowMemory)
+                        val row = raw.objects("sessions").single()
+                        assertEquals(row.str("session"), result.sessions.single().first)
+                        assertEquals(
+                            ResourceShare(row.num("processor"), row.num("bytes")),
+                            result.sessions.single().second,
+                        )
+                        assertEquals(
+                            ResourceShare(raw.obj("other").num("processor"), null),
+                            result.other,
+                        )
                     }
                     is DictationBegin -> compareFields(raw, result)
                     is RecommendedModel -> compareFields(raw, result)
@@ -1689,6 +1731,8 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "projects.missing",
+                "projects.relocate",
                 "forge.repositories",
                 "forge.repository",
                 "projects.rename",
