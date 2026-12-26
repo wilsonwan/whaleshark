@@ -526,6 +526,20 @@ describe("Dictation page", () => {
       line("Sound goes to build-linux and no further.");
     });
 
+    test("the summary shows differing earlier choices until a shared choice is made", async () => {
+      writeSavedSetting("dictation.computer", "session");
+      writeSavedSetting("dictation.cloud", true, build);
+      writeSavedSetting("dictation.provider", "groq", build);
+      const { user } = await open();
+      act(() => openSettings("speech"));
+      await screen.findByText("Varies by computer");
+      await user.click(screen.getByText("Varies by computer"));
+      await user.click(button("A cloud service"));
+      expect(readSavedSetting("dictation.with")).toBe("cloud");
+      await user.click(button("Back to Dictation and voice"));
+      expect(screen.queryByText("Varies by computer")).toBeNull();
+    });
+
     test("what an earlier version kept is shown until the person chooses, and then kept with the change", async () => {
       writeSavedSetting("dictation.computer", build);
       writeSavedSetting("dictation.cloud", true, build);
@@ -889,6 +903,27 @@ describe("Word list page", () => {
       expect(screen.getByText("Update the server to edit these words.")).toBeTruthy();
       expect(button("Edit Earth")).toBeTruthy();
       expect(button("Delete Earth")).toBeTruthy();
+    },
+  );
+
+  test.each([false, true])(
+    "choosing a folder keeps the path back through Dictation (%s)",
+    async (viaDictation) => {
+      const source = createMockSource({ projects: [project("p", "Example")], sessions: [] });
+      const { user } = renderApp({ source, dictation: mock() });
+      act(() => openSettings("speech"));
+      const speech = within(await screen.findByRole("group", { name: "Dictation and voice" }));
+      await user.click(speech.getByText(viaDictation ? "Dictation" : "Word list"));
+      if (viaDictation) await user.click(await screen.findByRole("button", { name: "Edit…" }));
+      await user.click(select());
+      await user.click(await screen.findByRole("option", { name: "Example" }));
+      await screen.findByText("No words yet.");
+      if (viaDictation) {
+        await user.click(button("Back to Dictation"));
+        await screen.findByRole("group", { name: "Dictation" });
+      }
+      await user.click(button("Back to Dictation and voice"));
+      await screen.findByRole("group", { name: "Dictation and voice" });
     },
   );
 

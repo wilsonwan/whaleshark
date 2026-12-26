@@ -25,7 +25,7 @@ describe.each(systems)("on $system", ({ platform, windows }) => {
     const names = pages()
       .getAllByRole("button")
       .map((button) => button.textContent);
-    expect(names).toHaveLength(windows ? 18 : 17);
+    expect(names).toHaveLength(windows ? 15 : 14);
     expect(names.includes("Windows")).toBe(windows);
     expect(dialog.queryByText(/port forwarding/i)).toBeNull();
   });

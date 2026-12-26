@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -56,9 +55,7 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
     val voice = LocalVoice.current
     val sessionId = machine?.let { retain { it.entry.id } }
     val states = machines.map { it.state() }
-    val able = machines.filterIndexed { index, _ ->
-        (states[index] as? Connected)?.features?.contains("dictation") == true
-    }
+    val able = machines.thatDictate(states)
     Page("Dictation", back, Modifier.testTag("dictation-settings")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             if (able.isEmpty()) {
@@ -121,7 +118,7 @@ private fun DictateWithRows(
     voice: VoiceSettings,
     dictateWays: List<PickEntry>,
 ) {
-    val used = machines.map { voice.engine(it.computer) }.distinct()
+    val used = machines.dictationEngines(voice)
     val engine = used.singleOrNull()
     val service = voice.service ?: used.find { it in cloudProviders } ?: cloudProviders.first()
     val way =

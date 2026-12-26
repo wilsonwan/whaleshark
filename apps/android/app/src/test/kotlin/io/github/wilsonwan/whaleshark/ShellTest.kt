@@ -402,8 +402,11 @@ abstract class ShellFixture(
             tag("manage-$page").performScrollTo().performClick()
         else {
             tap("settings-open")
-            tag("settings-list").performScrollToNode(hasTestTag("settings-$page"))
-            tap("settings-$page")
+            val parent = settingsEntries.find { it.id == page }?.parent
+            val first = parent ?: page
+            tag("settings-list").performScrollToNode(hasTestTag("settings-$first"))
+            tap("settings-$first")
+            if (parent != null) tap("$parent-$page")
         }
     }
 

@@ -268,7 +268,10 @@ class KeptListScreenTest : ShellFixture() {
 
     private fun sendFromList(saved: EntityData.Session) = runTest {
         val fake =
-            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("old")))
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("old", agent = saved.agent)),
+            )
         fake.features = listOf(MESSAGE_KEYS)
         supply(fake)
         KeptLists { app.noBackupFilesDir }.write("m", list("old" to saved).forTheList())

@@ -36,6 +36,7 @@ internal class SettingsEntry(
     val icon: ImageVector,
     val words: String,
     val place: Boolean = false,
+    val parent: String? = null,
 )
 
 /** About stands by itself, under a line. */
@@ -51,11 +52,19 @@ internal val settingsEntries =
             "theme colours colour color mode light dark system full screen sessions message size code font",
         ),
         SettingsEntry(
+            "speech",
+            "Dictation and voice",
+            "This phone",
+            LineIcons.mic,
+            "speech",
+        ),
+        SettingsEntry(
             "dictation",
             "Dictation",
             "This phone",
             LineIcons.mic,
             "voice speech microphone cloud model key clean up try download",
+            parent = "speech",
         ),
         SettingsEntry(
             "word-list",
@@ -63,6 +72,7 @@ internal val settingsEntries =
             "This phone",
             LineIcons.bookA,
             "dictation words vocabulary terms spelling names heard as",
+            parent = "speech",
         ),
         SettingsEntry(
             "read-aloud",
@@ -70,6 +80,7 @@ internal val settingsEntries =
             "This phone",
             LineIcons.volume2,
             "speech voice speak listen text to speech tts kokoro speed code blocks sample",
+            parent = "speech",
         ),
         SettingsEntry(
             "conversation",
@@ -77,6 +88,7 @@ internal val settingsEntries =
             "This phone",
             LineIcons.audioLines,
             "talk pause answers read full first part speech",
+            parent = "speech",
         ),
         SettingsEntry(
             "notifications",
@@ -92,7 +104,14 @@ internal val settingsEntries =
             LineIcons.lockKeyhole,
             "lock unlock fingerprint screen lock hide titles privacy",
         ),
-        SettingsEntry("key", "Phone key", "This phone", LineIcons.keyRound, "ssh public key copy"),
+        SettingsEntry(
+            "key",
+            "This phone's key",
+            "Connections",
+            LineIcons.keyRound,
+            "phone key ssh public key copy by hand",
+            parent = "connections",
+        ),
         SettingsEntry(
             "agents",
             "Agents",
@@ -141,7 +160,7 @@ internal val settingsEntries =
             "About",
             ABOUT,
             LineIcons.info,
-            "version copy check for updates now release notes what's new connections server getting started help report a problem bug issue details source code github project licence license mit open source licences licenses legal notices",
+            "storage space diagnostics version copy check for updates now release notes what's new connections server getting started help report a problem bug issue details source code github project licence license mit open source licences licenses legal notices",
         ),
         SettingsEntry(
             "projects",
@@ -164,7 +183,7 @@ internal val settingsEntries =
 /** The entries whose words hold every word of [query], or the pages when it is blank. */
 internal fun settingsMatches(query: String, sharesSettings: Boolean = false): List<SettingsEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (terms.isEmpty()) return settingsEntries.filter { !it.place }
+    if (terms.isEmpty()) return settingsEntries.filter { !it.place && it.parent == null }
     return settingsEntries.filter { entry ->
         val delivery =
             if (sharesSettings && entry.id == "new-sessions")
@@ -281,6 +300,7 @@ internal fun ConnectionsPage(
     actions: ConnectionActions,
     others: OtherComputers?,
     shell: Shell,
+    phoneKey: () -> Unit,
     byHand: (ListedComputer) -> Unit,
 ) {
     var asksFor by remember { mutableStateOf<List<ListedComputer>?>(null) }
@@ -312,6 +332,12 @@ internal fun ConnectionsPage(
             ConnectionRows(sources, machines, dialogs, actions)
             others?.let { YourOtherComputers(it, ::connect) }
             ShareSwitch()
+            NavRow(
+                "This phone's key",
+                "connections-key",
+                "Only for a computer you connect by hand",
+                onClick = phoneKey,
+            )
         }
     }
 }

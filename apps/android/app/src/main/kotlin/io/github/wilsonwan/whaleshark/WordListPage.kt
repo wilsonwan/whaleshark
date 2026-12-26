@@ -173,9 +173,7 @@ private class Editing(val entry: WordListTerm?) {
 @Composable
 internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() -> Unit)?) {
     val states = machines.map { it.state() }
-    val able = machines.filterIndexed { index, _ ->
-        (states[index] as? Connected)?.features?.contains("dictation") == true
-    }
+    val able = machines.thatDictate(states)
     var computer by rememberSaveable { mutableStateOf(machine?.entry?.id) }
     var project by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }

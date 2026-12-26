@@ -32,6 +32,7 @@ export type SettingsPage =
   | "about"
   | "licence"
   | "licences"
+  | "speech"
   | "dictation"
   | "read-aloud"
   | "conversation"
@@ -59,6 +60,7 @@ export interface Overlays {
   fileMode: boolean;
   lastSettings: SettingsPage | null;
   settings: SettingsPage | null;
+  settingsParents?: readonly SettingsPage[] | undefined;
   /**
     A single setting the page brings into view, focuses and highlights. `at` tells repeated finds
     apart; `because` is a line the page shows to say why it was opened.
@@ -108,6 +110,7 @@ function publish(next: Overlays) {
   current = {
     ...next,
     lastSettings,
+    settingsParents: next.settings ? next.settingsParents : current.settingsParents,
     wordList: next.settings ? next.wordList : current.wordList,
     settings: inSettings() ? lastSettings : null,
   };
@@ -198,7 +201,10 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 
 let settingsInvoker: HTMLElement | null = null;
 /** A page that opened by itself, and the page that Settings returns to the next time. */
-let passing: { page: SettingsPage; before: SettingsPage | null } | null = null;
+let passing: {
+  page: SettingsPage;
+  before: Pick<Overlays, "lastSettings" | "settingsParents" | "wordList">;
+} | null = null;
 const inSettings = () => currentView(getHistory()).kind === "settings";
 const requests = new WeakMap<View, Overlays>();
 
@@ -212,11 +218,12 @@ subscribeHistory(() => {
         ...closed,
         settings: current.lastSettings ?? "general",
         wordList: current.wordList,
+        settingsParents: current.settingsParents,
       },
     );
   } else if (view.kind !== "settings" && current.settings) {
     if (passing && current.settings === passing.page)
-      current = { ...current, settings: null, lastSettings: passing.before };
+      current = { ...current, settings: null, ...passing.before };
     passing = null;
     publish(closed);
   }
@@ -239,7 +246,7 @@ export function openSettings(page?: SettingsPage, setting?: string, because?: st
   visitSettings({
     ...closed,
     settings: page ?? current.lastSettings ?? "general",
-    ...(!page && { wordList: current.wordList }),
+    ...(!page && { wordList: current.wordList, settingsParents: current.settingsParents }),
     ...(setting !== undefined && {
       setting: { name: setting, at: ++finds, ...(because !== undefined && { because }) },
     }),
@@ -248,18 +255,40 @@ export function openSettings(page?: SettingsPage, setting?: string, because?: st
 
 /** Opens a page that the person did not choose, so Settings does not return to it. */
 export function openSettingsOnce(page: SettingsPage) {
-  const before = passing ? passing.before : current.lastSettings;
+  const { lastSettings, settingsParents, wordList } = current;
+  const before = passing?.before ?? { lastSettings, settingsParents, wordList };
   openSettings(page);
   passing = { page, before };
 }
 
 export function openWordList(machine: string, project: string | null, route: string | undefined) {
-  visitSettings({ ...closed, settings: "word-list", wordList: { machine, project, route } });
+  visitSettings({
+    ...(current.settings === "word-list" ? current : closed),
+    settings: "word-list",
+    wordList: { machine, project, route },
+  });
 }
 
-export function showSettingsPage(page: SettingsPage) {
-  if (current.settings !== null && current.settings !== page)
+export function showSettingsPage(page: SettingsPage, parent?: "speech" | "about" | "dictation") {
+  if (current.settings === null) return;
+  if (parent)
+    publish({
+      ...closed,
+      settings: page,
+      settingsParents: [...(current.settingsParents ?? []), parent],
+    });
+  else if (current.settings !== page || current.settingsParents)
     publish({ ...closed, settings: page });
+}
+
+export function backToSettings(page: SettingsPage, row: string) {
+  const parents = current.settingsParents?.slice(0, -1);
+  publish({
+    ...closed,
+    settings: page,
+    setting: { name: row, at: ++finds },
+    ...(parents?.length && { settingsParents: parents }),
+  });
 }
 
 export function closeSettings() {

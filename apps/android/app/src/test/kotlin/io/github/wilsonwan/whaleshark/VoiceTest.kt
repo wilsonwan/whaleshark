@@ -198,6 +198,23 @@ class DictationPageTest : ComputersFixture() {
         }
 
     @Test
+    fun differentEarlierChoicesAreShownUntilOneIsChosenForAll() = runTest {
+        pair()
+        val kiln = shell.machines.value!!.single { it.entry.id == "kiln" }
+        app.getSharedPreferences("voice", 0)
+            .edit()
+            .putString("engine.${kiln.computer}", "groq")
+            .commit()
+        app.voice.load()
+        openSettings("speech")
+        settle()
+        tag("speech-dictation").assertTextContains("Varies by computer")
+        app.voice.chooseModel()
+        settle()
+        tag("speech-dictation").assertTextContains("Model on the session’s computer")
+    }
+
+    @Test
     fun theTrialStopsBeingOfferedWhenTheSessionComputerDisconnects() = runTest {
         val machines = pair()
         app.voice.chooseModel()

@@ -31,7 +31,7 @@ import { ModelList } from "./ModelList";
 import { Transcription } from "./Transcription";
 import { SpeechRows, useSpeechPlaces, type SpeechPlaces } from "./SpeechPlace";
 import { localMachine } from "../desktop/server";
-import { openSettings } from "../shell/overlays";
+import { showSettingsPage } from "../shell";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { computerOf } from "../machines";
 import { useSavedSetting } from "../saved-settings/store";
@@ -128,7 +128,9 @@ function OptionsGroup({ children }: { children?: ReactNode }) {
       <SettingsRow
         name="Word list"
         description="Words to spell right, yours and each folder's"
-        control={() => <Button onClick={() => openSettings("word-list")}>Edit…</Button>}
+        control={() => (
+          <Button onClick={() => showSettingsPage("word-list", "dictation")}>Edit…</Button>
+        )}
       />
       {children}
       <SendRecordingsRow />

@@ -74,7 +74,7 @@ interface Places {
   sentence: string;
 }
 
-function usePlaces({ kind, cloudComputer, modelComputer }: VoiceChoice): Places {
+export function useReadingPlaces({ kind, cloudComputer, modelComputer }: VoiceChoice): Places {
   const { machines } = useMachines();
   const active = machines.filter((machine) => machine.active);
   const rows = oncePerComputer(active, isConnected).toSorted(
@@ -128,7 +128,7 @@ export function ReadAloudPage() {
   const tools = useReadAloud();
   const session = useSessionMachine();
   const choice = useVoiceChoice();
-  const places = usePlaces(choice);
+  const places = useReadingPlaces(choice);
   const { kind } = choice;
   const source =
     kind === "device" || !places.machine ? undefined : tools?.sourceFor(places.machine.id);
