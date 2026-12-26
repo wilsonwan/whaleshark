@@ -1,5 +1,6 @@
 import type { HostKey } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { platformFor, type Platform } from "../platform";
 import type { ConnectFailure } from "../server-state";
 import type { AskpassServer } from "./askpass-server";
 import { directSeconds, sshCarrier } from "./carrier";
@@ -21,7 +22,14 @@ beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
-function setup(options: { entry?: Partial<MachineEntry>; known?: HostKey[]; hub?: boolean } = {}) {
+function setup(
+  options: {
+    entry?: Partial<MachineEntry>;
+    known?: HostKey[];
+    hub?: boolean;
+    platform?: Platform;
+  } = {},
+) {
   const { spawn, spawned } = fakeSpawn();
   const machine: MachineEntry = {
     ...entry,
@@ -37,7 +45,8 @@ function setup(options: { entry?: Partial<MachineEntry>; known?: HostKey[]; hub?
   const askpass = { program: "/run/ws/askpass", socket: "/run/ws/a.sock", token: "a".repeat(64) };
   const open = sshCarrier({
     entry: () => machine,
-    openssh: async () => ({ ok: true }),
+    platform: options.platform,
+    openssh: async () => ({ ok: true, program: "ssh" }),
     control: (id) => ({ ok: true, path: `/run/ws/${id}.ctl` }),
     hint: async () => undefined,
     spawn,
@@ -175,6 +184,33 @@ describe("the first that lets this device in", () => {
     });
     expect(t.spawned.at(-1)!.args).toContain(`ControlPath=/run/ws/${entry.id}-1.ctl`);
   });
+
+  test.each(["linux", "win32"] as const)(
+    "setup uses the learned address where an old server answered on %s",
+    async (os) => {
+      const t = setup({
+        platform: platformFor(os),
+        entry: { ways: [tailnet], identityFile: undefined },
+      });
+      await t.attempt();
+      await t.ends("host", noAnswer);
+      t.at(tailnet.address).child.end(2);
+      await settle();
+      expect(t.seen.failures).toEqual([{ state: "not-installed", reason: "old" }]);
+
+      await t.open.setup(async (deps, live) => {
+        const result = await deps.transport.open("setup", {
+          kind: "person",
+          person: false,
+          shared: live,
+        });
+        expect(result.ok && result.start()).toBeTruthy();
+      });
+      const args = t.spawned.at(-1)!.args;
+      expect(args).toContain(`HostName=${tailnet.address}`);
+      expect(args.join(" ")).toContain(`-p ${tailnet.port} `);
+    },
+  );
 
   test("ends the attempt too when no server runs there", async () => {
     const t = setup();
