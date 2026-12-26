@@ -1,8 +1,9 @@
 import { handledShortcut } from "../test/keys";
-import { BackgroundPill } from "../background";
+import { useBackground } from "../background";
 import { maxMessageAttachments } from "@whaleshark/protocol";
 import { sessionDraft } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
+import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { setupUser, useFastClock } from "../test/fast-clock";
@@ -16,6 +17,7 @@ import { ok, SourceProvider, useSourceState } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
+import { Popover } from "../ui/Popover";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Browser } from "./Browser";
 import { forwardAddress } from "./forward-address";
@@ -1126,12 +1128,28 @@ test("a background port waits for a remote forward and lets the person retry a f
     return action === "load" && ++loads > 1;
   });
   const desktop = readDesktop({ browser: { request, onChange: () => {}, onView: () => {} } });
+  const working = { ...session, background: [entry] };
+  const items: [] = [];
+  function Background() {
+    const [open, setOpen] = useState(false);
+    const background = useBackground(working, items, null, open, () => setOpen(false));
+    return (
+      <Popover
+        label="Running in the background"
+        open={open}
+        onOpenChange={setOpen}
+        trigger={<button type="button">{background?.running} running</button>}
+      >
+        {background?.list}
+      </Popover>
+    );
+  }
   render(
     <MachinesProvider store={workspace.store}>
       <SetupProvider desktop={desktop}>
         <TooltipProvider>
           <SourceProvider source={source}>
-            <BackgroundPill session={{ ...session, background: [entry] }} />
+            <Background />
           </SourceProvider>
         </TooltipProvider>
       </SetupProvider>

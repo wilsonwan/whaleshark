@@ -1,3 +1,4 @@
+import { unsentAnswerCount } from "./answering";
 import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -94,7 +95,7 @@ function holdAnswers(source: ReturnType<typeof start>["source"]) {
 }
 
 describe("the card", () => {
-  test("shows only while the session needs you, in the conversation where the agent asked, and leaves the focus alone", async () => {
+  test("shows only while the session needs you, beside the composer, and leaves the focus alone", async () => {
     const { source } = start([session("a", { state: "working" })]);
     await open();
     expect(queryCard()).toBeNull();
@@ -103,7 +104,7 @@ describe("the card", () => {
     ask(source, asking(approvalRequest()));
     const region = await screen.findByRole("region", { name: "Run this command?" });
     expect(document.activeElement).toBe(composer);
-    expect(screen.getByRole("region", { name: "Conversation" }).contains(region)).toBe(true);
+    expect(screen.getByRole("region", { name: "Conversation" }).contains(region)).toBe(false);
     act(() => source.put({ sessions: [session("a", { state: "working" })] }));
     expect(queryCard()).toBeNull();
   });
@@ -1026,7 +1027,7 @@ describe("several requests", () => {
     await open();
     expect(card("Run this command?")).toBeTruthy();
     expect(screen.queryByText("pnpm build")).toBeNull();
-    expect(screen.getByText("Waiting for you")).toBeTruthy();
+    expect(screen.getAllByText("Waiting for you")).toHaveLength(2);
     source.write("a", {
       ...openItem(first),
       outcome: "answered",
@@ -1306,37 +1307,128 @@ describe("a written answer that nothing took", () => {
   });
 });
 
-describe("a card out of view", () => {
-  test("a button says what is asked and goes to it, and is gone while its choices are in view", async () => {
-    let top = 900;
-    const measure = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockImplementation(function (this: HTMLElement) {
-        if (this.matches("[data-request-card]")) return new DOMRect(0, top, 500, 200);
-        if (this.matches("[data-card-actions]")) return new DOMRect(0, top + 160, 500, 40);
-        if (this.matches('[aria-label="Conversation"]')) return new DOMRect(0, 0, 800, 600);
-        return new DOMRect();
-      });
-    onTestFinished(() => measure.mockRestore());
-    const { user } = start([asking(approvalRequest())]);
-    await open();
-    const away = () => screen.queryByRole("button", { name: /^Needs you/ });
-    expect(away()).toBeTruthy();
-    top = 200;
-    await user.click(away()!);
-    expect(document.activeElement).toBe(card("Run this command?"));
-    expect(away()).toBeNull();
-    const scrolledTo = (next: number) => {
-      top = next;
-      fireEvent.scroll(screen.getByRole("region", { name: "Conversation" }));
-    };
-    scrolledTo(-100);
-    expect(away()).toBeNull();
-    scrolledTo(-190);
-    expect(away()).toBeTruthy();
-    scrolledTo(450);
-    expect(away()).toBeTruthy();
-    scrolledTo(400);
-    expect(away()).toBeNull();
+test("the conversation link opens the same card without scrolling to a floating button", async () => {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      notify: () => void;
+      constructor(notify: () => void) {
+        this.notify = notify;
+      }
+      observe(element: Element) {
+        observers.set(element, this.notify);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
   });
+  const { user } = start([asking(approvalRequest())]);
+  await open();
+  const region = card("Run this command?");
+  const title = within(region).getByRole("button", { name: "Run this command?" });
+  await user.click(title);
+  const conversation = card("Conversation");
+  let top = 0;
+  Object.defineProperties(conversation, {
+    clientHeight: { get: () => (title.getAttribute("aria-expanded") === "true" ? 300 : 500) },
+    scrollHeight: { value: 1000 },
+    scrollTop: {
+      get: () => top,
+      set: (next: number) => {
+        top = Math.min(1000 - conversation.clientHeight, next);
+      },
+    },
+  });
+  const resize = () => act(() => observers.get(conversation)!());
+  resize();
+  expect(top).toBe(500);
+  const focus = vi.spyOn(region, "focus");
+  fireEvent.scroll(conversation);
+  await user.click(within(conversation).getByRole("button", { name: /^Show request:/ }));
+  resize();
+  expect(top).toBe(700);
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  fireEvent.wheel(conversation, { deltaY: -100 });
+  conversation.scrollTop = 125;
+  fireEvent.scroll(conversation);
+  await user.click(title);
+  resize();
+  expect(top).toBe(125);
+  fireEvent.scroll(conversation);
+  expect(screen.queryByRole("button", { name: /^Needs you/ })).toBeNull();
+  await user.click(within(conversation).getByRole("button", { name: /^Show request:/ }));
+  resize();
+  expect(conversation.scrollTop).toBe(125);
+  expect(document.activeElement).toBe(region);
+  expect(title.getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelectorAll("[data-request-card]")).toHaveLength(1);
+});
+
+test("cycling and following the second line preserve separate drafts, and a message answers neither", async () => {
+  const { user, source } = start([asking(questionRequest("r1"))]);
+  source.write("a", openItem(questionRequest("r2")));
+  const answer = vi.spyOn(source, "answer");
+  const send = vi.spyOn(source, "send");
+  await open();
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+  await user.type(field(), "First");
+  await user.click(screen.getByRole("button", { name: "1 of 2 · Next request" }));
+  expect(field().value).toBe("");
+  await user.type(field(), "Second");
+  expect(unsentAnswerCount(source, "local")).toBe(2);
+  await user.click(screen.getByRole("button", { name: "2 of 2 · Next request" }));
+  expect(field().value).toBe("First");
+  await user.click(
+    within(card("Conversation")).getAllByRole("button", { name: /^Show request:/ })[1]!,
+  );
+  expect(field().value).toBe("Second");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Meanwhile{Enter}");
+  expect(send).toHaveBeenCalledOnce();
+  expect(answer).not.toHaveBeenCalled();
+  expect(field().value).toBe("Second");
+});
+
+test("digits choose in a focused single-choice question without sending or intercepting text", async () => {
+  const { user, source } = start([asking(questionRequest())]);
+  const answer = vi.spyOn(source, "answer");
+  await open();
+  const region = card("Sample agent has 2 questions");
+  expect([...region.querySelectorAll("kbd")].map((key) => key.textContent)).toEqual(["1", "2"]);
+  const radios = within(region).getAllByRole("radio");
+  region.focus();
+  await user.keyboard("2");
+  expect(radios[1]!.getAttribute("aria-checked")).toBe("true");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "1");
+  expect(radios[1]!.getAttribute("aria-checked")).toBe("true");
+  const field = within(region).getByRole("textbox", { name: "Your answer" });
+  await user.type(field, "2");
+  expect(field).toHaveProperty("value", "2");
+  expect(radios[1]!.getAttribute("aria-checked")).toBe("false");
+  await user.click(within(region).getAllByRole("checkbox")[0]!);
+  await user.keyboard("1");
+  expect(field).toHaveProperty("value", "2");
+  expect(answer).not.toHaveBeenCalled();
+});
+
+test.each([9, 10])("the last numbered option is nine, with %i choices", async (size) => {
+  const request = questionRequest();
+  const first = request.questions[0];
+  const options = Array.from({ length: size - 1 }, (_, at) => ({
+    label: String(at + 2),
+    description: null,
+  }));
+  const { user } = start([
+    asking({ ...request, questions: [{ ...first, options: [first.options[0], ...options] }] }),
+  ]);
+  await open();
+  const region = card("Sample agent has a question");
+  expect(region.querySelectorAll("kbd").length).toBe(size === 9 ? 9 : 0);
+  region.focus();
+  await user.keyboard("9");
+  expect(within(region).getAllByRole("radio")[8]!.getAttribute("aria-checked")).toBe(
+    String(size === 9),
+  );
 });

@@ -1,6 +1,6 @@
 import { RelocateFolder } from "../projects";
 import { TriangleAlert } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { useMinuteClock } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -108,6 +108,8 @@ export function FailedEnd({ id, error, why }: { id: string; error: string; why?:
   return <End id={id} reason={why ?? unknownReason} error={error} />;
 }
 
+export const DockedLimit = createContext<string | null>(null);
+
 /** A turn that a usage limit stopped. */
 export function LimitEnd({
   id,
@@ -121,12 +123,19 @@ export function LimitEnd({
   const now = useMinuteClock();
   const again = useSendAgain();
   const waits = usable(resetsAt) && resetsAt > now;
+  const docked = useContext(DockedLimit) === id && (waits || !usable(resetsAt));
   const goesOn = again?.end === id && again.scheduled;
   return (
     <End
       id={id}
       waits={waits}
-      reason={`${limitWords(resetsAt, now)}${goesOn ? " This session goes on by itself then." : ""}`}
+      reason={
+        docked
+          ? goesOn
+            ? "This session goes on by itself then."
+            : "Turn failed"
+          : `${limitWords(resetsAt, now)}${goesOn ? " This session goes on by itself then." : ""}`
+      }
       error={error}
     />
   );

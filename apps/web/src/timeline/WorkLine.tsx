@@ -38,26 +38,8 @@ export function WorkLine({
   const waiting = useWaitingSteps();
   const now = live ? activityOf(steps, waiting) : null;
   const told = workWords(steps, waiting);
-  const words = now ? (
-    <>
-      <span className="min-w-0 truncate">
-        {now.verb}
-        {now.subject ? (
-          <>
-            {" "}
-            <span className="font-code text-meta">
-              <Revealed text={now.subject} />
-            </span>
-          </>
-        ) : null}
-        {now.others ? ` and ${now.others} more` : null}
-      </span>
-      <span aria-hidden>
-        <Elapsed start={since} step={now.start} />
-      </span>
-    </>
-  ) : live ? (
-    <Working since={since} />
+  const words = live ? (
+    <ActivityWords now={now} since={since} />
   ) : (
     <span className="flex min-w-0">
       {told.words && (
@@ -91,5 +73,35 @@ export function WorkLine({
         className={cx("size-3.5 shrink-0 transition-[rotate]", open && "rotate-90")}
       />
     </button>
+  );
+}
+
+export function ActivityWords({
+  now,
+  since,
+}: {
+  now: ReturnType<typeof activityOf>;
+  since: number | undefined;
+}) {
+  return now ? (
+    <>
+      <span className="min-w-0 truncate">
+        {now.verb}
+        {now.subject ? (
+          <>
+            {" "}
+            <span className="font-code text-meta">
+              <Revealed text={now.subject} />
+            </span>
+          </>
+        ) : null}
+        {now.others ? ` and ${now.others} more` : null}
+      </span>
+      <span aria-hidden>
+        <Elapsed start={since} step={now.start} />
+      </span>
+    </>
+  ) : (
+    <Working since={since} />
   );
 }

@@ -163,12 +163,13 @@ function optionNamed(root: ParentNode, label: string): HTMLElement | null {
   return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
 }
 
-const requestCard = 'main[aria-label="Main"] [data-view="session"] [data-request-card]';
+const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
+const requestCard = `${sessionViewSelector} [data-request-card]`;
 
-function requestTitle(root: ParentNode): string | null {
+export function requestTitle(root: ParentNode): string | null {
   const card = root.querySelector(requestCard);
   if (!card) return null;
-  const heading = card.ownerDocument.getElementById(card.getAttribute("aria-labelledby")!);
+  const heading = card.querySelector(`[id="${card.getAttribute("aria-labelledby")}"]`);
   return heading?.textContent ?? null;
 }
 
@@ -333,14 +334,12 @@ function stopButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
 }
 
-const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
-
 const modelReply = "Running the model fake-large at the thinking level high.";
 
 /** The first row of the waiting messages above the composer of the kind. */
-function queueRow(root: ParentNode, kind: "steer" | "follow-up"): HTMLElement | null {
+export function queueRow(root: ParentNode, kind: "steer" | "follow-up"): HTMLElement | null {
   return root.querySelector<HTMLElement>(
-    `${sessionViewSelector} ul[aria-label="Queued messages"] li[data-kind="${kind}"]`,
+    `${sessionViewSelector} ul[aria-label="Queued messages"] li[data-kind="${kind}"]:not([hidden] *)`,
   );
 }
 
@@ -1143,6 +1142,14 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
   } else await untilDone("the declined secret request to finish");
 }
 
+export function backgroundHoldShown(root: ParentNode) {
+  return (
+    root
+      .querySelector(`${sessionViewSelector} [data-activity]`)
+      ?.textContent?.includes("In the background: pnpm build in the background until ") ?? false
+  );
+}
+
 async function checkAgentTools() {
   await sendFromComposer("tools-message");
   await until(
@@ -1162,6 +1169,7 @@ async function checkAgentTools() {
     () =>
       smokeSessionState(document) === "Working" &&
       marked() === true &&
+      backgroundHoldShown(document) &&
       agentReplyShown(document, "keep_working gave"),
     "the background mark and the hold reply",
     turnTimeoutMs,
@@ -1173,6 +1181,7 @@ async function checkAgentTools() {
     () =>
       smokeSessionState(document) === "Done" &&
       marked() === false &&
+      !backgroundHoldShown(document) &&
       userMessageCount(document, "tools-release") === 1,
     "the background mark to go",
     turnTimeoutMs,

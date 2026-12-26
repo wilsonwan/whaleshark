@@ -2,7 +2,7 @@ import { savedSettingsFeature } from "@whaleshark/protocol";
 import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
 import { withNotes, joinExcerpts } from "./excerpts";
-import { HeldMessages } from "./HeldMessages";
+import { HeldMessages, heldRows } from "./HeldMessages";
 import { tooLong } from "./length";
 import { useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
@@ -68,7 +68,7 @@ import {
   useConversationSession,
   useStartConversation,
 } from "../conversation";
-import { WaitingForConnection } from "./WaitingForConnection";
+import { Revealed } from "../ui/Revealed";
 import { WaitingMessages } from "./WaitingMessages";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
@@ -448,14 +448,53 @@ export function Composer({
     if (dictation && !micBusy(dictation)) draft.update({ dictation: undefined });
     startConversation?.();
   };
-  const snoozed = session.limitWait?.action === "snooze";
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [heldBusy, setHeldBusy] = useState(false);
+  const [expanded, setExpanded] = useState<string>();
+  const request = session.state === "needs-you" ? session.request.id : undefined;
+  const local = heldRows(held, entries);
+  const total = entries.length + local.length;
+  const folds =
+    request !== undefined &&
+    total > 0 &&
+    local.every((row) => row.state === "waiting") &&
+    !queueBusy &&
+    !heldBusy;
+  const open = expanded === request;
+  const first = entries[0] ?? local[0];
+  const waits =
+    entries.length && local.length
+      ? "agent and connection"
+      : entries.length
+        ? "agent"
+        : "connection";
 
   return (
     <div className="flex flex-col">
       {children}
-      {snoozed && <p className="box-row text-muted">Snoozed until the limit resets.</p>}
       <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
+      {folds && first && (
+        <button
+          type="button"
+          className="box-row flex min-h-7 min-w-0 items-center gap-1.5 text-left text-small text-muted hover:text-primary"
+          aria-expanded={open}
+          onClick={() => setExpanded(open ? undefined : request)}
+        >
+          <ChevronDown
+            aria-hidden
+            className={open ? "size-3.5 shrink-0 rotate-180" : "size-3.5 shrink-0"}
+          />
+          <span className="shrink-0">
+            {total} waiting for the {waits} ·
+          </span>
+          <span className="min-w-0 truncate">
+            <Revealed text={first.text || "Attachment"} />
+          </span>
+        </button>
+      )}
       <WaitingMessages
+        folded={folds && !open}
+        onBusy={setQueueBusy}
         key={JSON.stringify(["waiting", machine, id])}
         session={session}
         queue={queue}
@@ -468,6 +507,8 @@ export function Composer({
         onDone={() => field.current?.focus()}
       />
       <HeldMessages
+        folded={folds && !open}
+        onBusy={setHeldBusy}
         key={JSON.stringify(["held", machine, id])}
         unsent={unsent}
         messages={held}
@@ -477,11 +518,6 @@ export function Composer({
         onChange={() => void unsent.send(source)}
         onDone={() => field.current?.focus()}
       />
-      {offline && (
-        <div className="box-row">
-          <WaitingForConnection />
-        </div>
-      )}
       <DictationBar draft={draft} bar={dictation} />
       {conversing && (
         <ConversationPanel

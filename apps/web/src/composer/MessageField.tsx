@@ -176,6 +176,16 @@ export function MessageField({
     if (!element) return;
     const resize = () => fitMessage(element);
     resize();
+    if (typeof ResizeObserver !== "undefined") {
+      let width = element.clientWidth;
+      const observer = new ResizeObserver(() => {
+        if (width === element.clientWidth) return;
+        width = element.clientWidth;
+        resize();
+      });
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, [field, appearance]);

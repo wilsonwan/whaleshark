@@ -13,9 +13,13 @@ import {
   type Session,
 } from "../sessions";
 import { openTask, showTask } from "../subagents";
-import { StopSubagent, type SubagentItem, useFeed, useSubagentStop } from "../timeline";
+import {
+  StopSubagent,
+  type SubagentItem,
+  type TimelineItem,
+  type useSubagentStop,
+} from "../timeline";
 import { cx } from "../ui/classes";
-import { Popover } from "../ui/Popover";
 import { Revealed } from "../ui/Revealed";
 import { backgroundRows, isRunning, ranFor, shownRows, type BackgroundRow } from "./rows";
 
@@ -215,15 +219,16 @@ function BackgroundList({
 
 const noChildren: readonly Session[] = [];
 
-/** Counts what runs beside the conversation, and lists it. */
-export function BackgroundPill({ session }: { session: Session }) {
+export function useBackground(
+  session: Session,
+  items: readonly TimelineItem[],
+  stopTask: ReturnType<typeof useSubagentStop>,
+  open: boolean,
+  onLeave: () => void,
+) {
   const state = useSourceState();
-  const { view, feed } = useFeed(session.id);
-  const stopTask = useSubagentStop(session, feed, view.reloads);
-  const [open, setOpen] = useState(false);
   const [kept, setKept] = useState<readonly BackgroundRow[]>([]);
   const children = families(state?.sessions).descendants.get(session.id) ?? noChildren;
-  const { items } = view.timeline;
   const tasks = useMemo(
     () => items.filter((item): item is SubagentItem => item.kind === "subagent"),
     [items],
@@ -236,36 +241,9 @@ export function BackgroundPill({ session }: { session: Session }) {
   useEffect(() => {
     setKept((before) => (open ? shownRows(before, rows) : []));
   }, [open, rows]);
-  const running = shown.filter(isRunning).length;
-  if (session.archivedAt !== null || shown.length === 0) return null;
-  return (
-    <div
-      data-background
-      className="pointer-events-none absolute inset-x-0 bottom-2 z-10 flex justify-center"
-    >
-      <Popover
-        label="Running in the background"
-        size="large"
-        align="center"
-        open={open}
-        onOpenChange={setOpen}
-        trigger={
-          <button
-            type="button"
-            className="floating-layer pointer-events-auto flex h-7 items-center gap-2 rounded-full px-3 text-small text-muted hover:bg-hover"
-          >
-            {running > 0 && <span aria-hidden className="size-1.5 rounded-full bg-accent" />}
-            {running > 0 ? `${running} running` : "Nothing runs now"}
-          </button>
-        }
-      >
-        <BackgroundList
-          session={session}
-          rows={shown}
-          stopTask={stopTask}
-          onLeave={() => setOpen(false)}
-        />
-      </Popover>
-    </div>
-  );
+  if (session.archivedAt !== null || !shown.length) return null;
+  return {
+    running: shown.filter(isRunning).length,
+    list: <BackgroundList session={session} rows={shown} stopTask={stopTask} onLeave={onLeave} />,
+  };
 }

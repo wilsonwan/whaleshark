@@ -175,15 +175,27 @@ export class Answering {
   }
 }
 
-const kept = new WeakMap<SessionSource, Map<string, Answering>>();
+const kept = new WeakMap<SessionSource, Map<string, Set<Answering>>>();
+
+export function separateApproval(
+  source: SessionSource,
+  place: string,
+  first: Placed,
+  other: Placed,
+) {
+  return [...(kept.get(source)?.get(place) ?? [])].some(
+    (entry) => entry.isAbout(other) && !entry.isAbout(first),
+  );
+}
 
 export function unsentAnswerCount(source: SessionSource, machine: string) {
   const own = source.forMachine?.(machine);
   let count = 0;
   for (const view of new Set([source, own])) {
     if (!view) continue;
-    for (const answer of kept.get(view)?.values() ?? [])
-      if (answer.machine === machine && answer.hasUnsentWriting) count++;
+    for (const group of kept.get(view)?.values() ?? [])
+      for (const answer of group)
+        if (answer.machine === machine && answer.hasUnsentWriting) count++;
   }
   return count;
 }
@@ -199,10 +211,11 @@ export function answeringOf(
   session: string,
   request: Placed,
 ): Answering {
-  const bySession = kept.get(source) ?? new Map<string, Answering>();
+  const bySession = kept.get(source) ?? new Map<string, Set<Answering>>();
   kept.set(source, bySession);
-  const held = bySession.get(place);
-  if (held?.isAbout(request)) return held;
+  const group = bySession.get(place) ?? new Set<Answering>();
+  const held = [...group].find((entry) => entry.isAbout(request));
+  if (held) return held;
   let tracked = false;
   const machine = machineOf(source.getConnection());
   const messageBox = () =>
@@ -212,7 +225,8 @@ export function answeringOf(
   const answering = new Answering(machine, request, messageBox, () => {
     if (tracked) return;
     tracked = true;
-    bySession.set(place, answering);
+    group.add(answering);
+    bySession.set(place, group);
     const stops = [source.subscribe(check), source.subscribeConnection(check)];
     function check() {
       if (!ready(source.getConnection())) {
@@ -222,11 +236,34 @@ export function answeringOf(
       const state = source.getState();
       if (!state) return;
       const current = state.sessions.find((entry) => entry.id === session)?.request;
-      if (current && answering.isAbout(current)) return;
+      if (current && (answering.isAbout(current) || current.seq < request.seq)) return;
+      finish();
+    }
+    function finish() {
+      group.delete(answering);
       for (const stop of stops) stop();
-      if (bySession.get(place) === answering) bySession.delete(place);
+      if (!group.size) bySession.delete(place);
       answering.close();
     }
+    const oldest = source.getState()?.sessions.find((entry) => entry.id === session)?.request;
+    if (oldest && oldest.seq < request.seq)
+      stops.push(
+        source.subscribeTimeline(session, {
+          item(item) {
+            if (item.kind === "request" && item.request === request.id && item.outcome !== "open")
+              finish();
+          },
+          reload(page) {
+            if (
+              page.items.some(
+                (item) =>
+                  item.kind === "request" && item.request === request.id && item.outcome !== "open",
+              )
+            )
+              finish();
+          },
+        }),
+      );
   });
   return answering;
 }

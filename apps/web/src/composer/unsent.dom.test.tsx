@@ -25,7 +25,7 @@ import {
   queueEntry,
   startApp,
 } from "../test/agents";
-import { session } from "../test/sessions";
+import { needing, session } from "../test/sessions";
 import { renderApp } from "../test/app";
 import {
   changeLeftText,
@@ -1380,4 +1380,17 @@ test("a changed agent returns offline instructions in their original order", asy
   await act(async () => source.reconnect());
   expect(field().value).toBe("First\nSecond\nThird");
   expect(source.send).not.toHaveBeenCalled();
+});
+
+test("an approval leaves uncertain delivery and manual resend visible on an older server", async () => {
+  const { source, user } = start(undefined, []);
+  await openSession();
+  source.send.mockResolvedValueOnce(noAnswer);
+  await write(user, "Lost");
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  act(() => source.put({ sessions: [needing("a")] }));
+  expect(screen.queryByText(/waiting for the connection/i)).toBeNull();
+  expect(rows()[0]?.textContent).toContain("May not have arrived");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Send again" }));
+  expect(source.send).toHaveBeenCalledTimes(2);
 });

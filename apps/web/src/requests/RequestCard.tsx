@@ -48,6 +48,7 @@ import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
 import {
   ready,
+  sentenceOf,
   useConnection,
   useSource,
   type AgentCapabilities,
@@ -496,7 +497,7 @@ function FileRequest({
   const tick = { checked: allowed, disabled, onCheckedChange: onChange };
   const one = details.subject.kind === "edit" && details.subject.changes.length === 1;
   return (
-    <li data-request={request} className="flex min-w-0 flex-col gap-1 py-1.5">
+    <li tabIndex={-1} data-request={request} className="flex min-w-0 flex-col gap-1 py-1.5">
       {one ? null : (
         <Checkbox
           {...tick}
@@ -642,6 +643,9 @@ function TogetherAsk({
   );
 }
 
+const numbered = (question: Question) =>
+  !question.multiple && question.options.length > 0 && question.options.length <= 9;
+
 function QuestionView({
   capabilities,
   question,
@@ -666,11 +670,20 @@ function QuestionView({
   const textId = useId();
   const options = question.options.map((option, index) => ({
     value: String(index),
-    label: option.label,
+    label: numbered(question) ? (
+      <>
+        <kbd aria-hidden className="mr-1.5 rounded-mark bg-fill-strong px-1 text-meta text-muted">
+          {index + 1}
+        </kbd>
+        {option.label}
+      </>
+    ) : (
+      option.label
+    ),
     description: option.description,
   }));
   return (
-    <div className="flex min-w-0 flex-col gap-2.5">
+    <div data-question="" className="flex min-w-0 flex-col gap-2.5">
       <p className="font-medium wrap-anywhere" title={question.header || undefined}>
         <span id={textId}>{question.text}</span>
         {question.multiple ? <span className="font-normal text-muted"> Choose any</span> : null}
@@ -997,8 +1010,9 @@ function useRequestDetails(
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
   const missing = !known;
+  const connected = ready(connection);
   useEffect(() => {
-    if (!missing) return;
+    if (!missing || !connected) return;
     let current = true;
     void source.requestDetails(session, id).then((outcome) => {
       if (!current) return;
@@ -1011,7 +1025,7 @@ function useRequestDetails(
     return () => {
       current = false;
     };
-  }, [source, session, id, key, attempt, missing]);
+  }, [source, session, id, key, attempt, missing, connected]);
   const retry = useCallback(() => {
     setLoaded(null);
     setAttempt((count) => count + 1);
@@ -1022,7 +1036,7 @@ function useRequestDetails(
     details: known ?? (held?.status === "loaded" ? held.request : null),
     failure: held?.status === "failed" ? held.message : null,
     retry,
-    connected: ready(connection),
+    connected,
   };
 }
 
@@ -1147,14 +1161,17 @@ function useArrivals(
   return { body, settled };
 }
 
-/** The request a session waits with, at its place in the conversation. */
 export function RequestCard({
   session,
   request: summary,
   known,
   waiting = alone,
   row,
+  reveal,
+  nextRequest,
 }: {
+  nextRequest?: ReactNode;
+  reveal?: { id: string } | null;
   session: Session;
   request: RequestSummary;
   /** Its details, when the conversation holds them. */
@@ -1175,6 +1192,24 @@ export function RequestCard({
     [source, place, session.id, id, seq],
   );
   const state = useSyncExternalStore(answering.subscribe, answering.read);
+  const root = focus.ref;
+  const shown = useRef<typeof reveal>(null);
+  useLayoutEffect(() => {
+    if (!reveal || shown.current === reveal) return;
+    if (!state.open) {
+      answering.update({ open: true });
+      return;
+    }
+    shown.current = reveal;
+    const card = root.current;
+    if (!card) return;
+    card.scrollTop = 0;
+    const file = card.querySelector<HTMLElement>(`[data-request="${CSS.escape(reveal.id)}"]`);
+    const body = card.querySelector<HTMLElement>("[data-card-body]");
+    if (file && body)
+      body.scrollTop += file.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    (file ?? card).focus({ preventScroll: true });
+  }, [answering, reveal, root, state.open]);
   const left = answering.asked(waiting);
   const asked = left.length ? left : waiting;
   const several = asked.length > 1 || state.taken.size > 0 ? asked : alone;
@@ -1233,7 +1268,9 @@ export function RequestCard({
     ? togetherTitle(files)
     : details
       ? requestTitle(details, session.agentName)
-      : arrivalWords[kind];
+      : !connected && session.state === "needs-you" && session.request.id === id
+        ? sentenceOf(session).text
+        : arrivalWords[kind];
 
   const parts: Parts = (body, actions, foot) => (
     <>
@@ -1243,6 +1280,7 @@ export function RequestCard({
         className={cx(
           "-mx-1 flex max-h-[max(--spacing(24),45cqh)] min-w-0 flex-col gap-2 overflow-y-auto px-1 py-0.5",
           wide && "[contain:inline-size]",
+          reveal !== undefined && "min-h-14",
         )}
       >
         {body}
@@ -1261,6 +1299,37 @@ export function RequestCard({
       row={row}
       tabIndex={-1}
       data-request-card=""
+      besideTitle={nextRequest}
+      onKeyDown={(event) => {
+        if (
+          !open ||
+          reply.busy ||
+          details?.kind !== "question" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          !/^[1-9]$/.test(event.key)
+        )
+          return;
+        const target = event.target;
+        if (
+          !(target instanceof HTMLElement) ||
+          target.closest("input, textarea, select, [contenteditable], [role=textbox]")
+        )
+          return;
+        const section = target.closest("[data-question]");
+        const index = section
+          ? [...event.currentTarget.querySelectorAll("[data-question]")].indexOf(section)
+          : details.questions.findIndex(numbered);
+        const question = details.questions[index];
+        const option = Number(event.key) - 1;
+        if (!question || !numbered(question) || !question.options[option]) return;
+        event.preventDefault();
+        answering.choose(question, index, [option]);
+      }}
       icon={several.length ? filesIcons[filesKind(files[0]!)!] : iconOf(details, kind)}
       title={<Revealed text={title} />}
       summary={folded && !open ? <Revealed text={folded} /> : null}
@@ -1268,11 +1337,13 @@ export function RequestCard({
       onOpenChange={(next) => keep(() => answering.update({ open: next }))}
       className={cx(
         "outline-offset-2",
-        wide
-          ? "w-full max-w-160"
-          : details?.kind === "approval"
-            ? "w-full max-w-140"
-            : "w-fit max-w-[min(100%,--spacing(140))]",
+        reveal !== undefined
+          ? "min-h-0 w-full overflow-y-auto overscroll-contain select-text [&>h2]:shrink-0 [&>div]:min-h-0 [&>div>:not([data-card-body])]:shrink-0"
+          : wide
+            ? "w-full max-w-160"
+            : details?.kind === "approval"
+              ? "w-full max-w-140"
+              : "w-fit max-w-[min(100%,--spacing(140))]",
       )}
     >
       {several.length ? (
@@ -1285,7 +1356,9 @@ export function RequestCard({
           instead={saysInstead ? instead : null}
         />
       ) : details === null ? (
-        parts(<LoadingLine failure={failure} onRetry={retry} />)
+        connected ? (
+          parts(<LoadingLine failure={failure} onRetry={retry} />)
+        ) : null
       ) : details.kind === "approval" && details.installs ? (
         <ToolsAsk details={details} reply={reply} parts={parts} />
       ) : details.kind === "approval" ? (

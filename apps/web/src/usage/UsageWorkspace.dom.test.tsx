@@ -504,6 +504,8 @@ test("the composer follows server actions and a cleared wait without sending or 
     );
     const snoozed = screen.queryByText("Snoozed until the limit resets.");
     expect(!!snoozed).toBe(action === "snooze");
+    const activity = document.querySelector("[data-activity]")!;
+    expect(activity.textContent).toContain(action === "none" ? "Usage limit reached" : "13:00");
   }
   act(() =>
     source.put({ sessions: [session("s", { state: "working", snoozedUntil: T0 + hour })] }),

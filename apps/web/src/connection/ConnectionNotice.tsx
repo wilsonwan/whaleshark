@@ -24,7 +24,7 @@ import { KeyHelp } from "./KeyHelp";
 import { noticeText, type NoticeText } from "./status";
 import { reasonOf, refusalOf, refusalWords, type Refusal } from "./words";
 
-function Retry({
+export function Retry({
   id,
   refusal,
   label = refusal ? refusalWords[refusal].button : "Try again",
