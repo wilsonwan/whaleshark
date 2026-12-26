@@ -250,6 +250,48 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun newFromADeletedChatJoinsTheQuestionOnAnotherDevice() = runTest {
+        val fake = show()
+        openFromMenu()
+        fake.replaceAside("s", "Which port?")
+        repeat(3) { settle() }
+        text("Side chat deleted").assertIsDisplayed()
+        tag("another-side-chat").performClick()
+        repeat(3) { settle() }
+        assertEquals("side-2", fake.sideChats.of("s")?.get("id")?.jsonPrimitive?.content)
+        await(hasText("Which port?") and inSheet)
+        tag("stop-side-chat").assertExists()
+        fake.answerAside("side-2", "Port 4100.")
+        repeat(3) { settle() }
+        await(hasText("Port 4100."))
+    }
+
+    @Test
+    fun concurrentReplacementOpensTheWinningChat() = runTest {
+        val fake = show()
+        openFromMenu()
+        askAside("Why?")
+        fake.answerAside("side-1", "Because.")
+        repeat(3) { settle() }
+        val reply = fake.hold("sideChats.open")
+        fake.failNext("sideChats.open", "conflict", "The side chat has changed.")
+        tag("side-chat-menu").performClick()
+        tag("new-side-chat").performClick()
+        repeat(3) { settle() }
+        fake.replaceAside("s", "Which port?")
+        repeat(3) { settle() }
+        reply.complete(Unit)
+        repeat(3) { settle() }
+        assertEquals(null, fake.params("sideChats.open").last()["fresh"])
+        await(hasText("Which port?") and inSheet)
+        tag("undo-new-side-chat").assertDoesNotExist()
+        fake.answerAside("side-2", "Port 4100.")
+        repeat(3) { settle() }
+        askAside("And now?")
+        assertEquals(JsonPrimitive("side-2"), fake.params("sideChats.send").last()["chat"])
+    }
+
+    @Test
     fun aNewOneCanBeUndoneAndADeletedOneToo() = runTest {
         val fake = show()
         openFromMenu()
@@ -260,6 +302,7 @@ class SideChatTest : ConversationFixture() {
         tag("side-chat-menu").performClick()
         tag("new-side-chat").performClick()
         repeat(3) { settle() }
+        assertEquals(JsonPrimitive("side-1"), fake.params("sideChats.open").last()["replace"])
         text("Port 4100.").assertDoesNotExist()
         tag("undo-new-side-chat").performClick()
         repeat(3) { settle() }

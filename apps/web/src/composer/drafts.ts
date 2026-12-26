@@ -680,17 +680,19 @@ export function dropMachineUploads(machine: string) {
 }
 
 /** Lets go of a connection's drafts, which come back from the store when it is used again. */
-export function closeMachineDrafts(machine: string, keepRecordings = false) {
+export function closeMachineDrafts(machine: string, keepInterrupted = false) {
   dropMachineUploads(machine);
   const previous = drafts.get(machine);
   drafts.delete(machine);
   forgetCorrections(machine);
-  if (!keepRecordings || !previous) return;
+  if (!keepInterrupted || !previous) return;
   for (const [session, draft] of previous) {
-    const recordings = draft.read().chips.filter((chip) => chip.state === "failed" && chip.clip);
-    if (!recordings.length) continue;
+    const interrupted = draft
+      .read()
+      .chips.filter((chip) => chip.state === "failed" && (chip.clip || chip.paste));
+    if (!interrupted.length) continue;
     const reopened = draftFor(session, machine);
-    reopened.update({ chips: [...reopened.read().chips, ...recordings] });
+    reopened.update({ chips: bothChips(interrupted, reopened.read().chips) });
   }
 }
 

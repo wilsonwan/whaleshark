@@ -79,6 +79,7 @@ export const quotePlacesFeature = "quote-places";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
 export const queueActionsFeature = "queue-actions";
@@ -137,6 +138,7 @@ export const supportedFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  replaceSideChatFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionsFeature,
@@ -262,6 +264,7 @@ export const androidAppName = "whaleshark-android";
  * and how their sessions start, and gets one from another computer with `projects.bring`.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `device-input`: it takes touches, keys and text for a device that it shows.
@@ -369,6 +372,7 @@ export const serverFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  replaceSideChatFeature,
   terminalReadFeature,
   devicesFeature,
   deviceInputFeature,

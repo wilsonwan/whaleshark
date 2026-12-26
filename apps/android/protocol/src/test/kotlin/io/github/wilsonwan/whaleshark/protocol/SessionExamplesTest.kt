@@ -846,7 +846,7 @@ class SessionExamplesTest {
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
-            "sideChats.open" -> SideChats.open(session(), "fresh" in p)
+            "sideChats.open" -> SideChats.open(session(), p["replace"]?.jsonPrimitive?.content)
             "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))

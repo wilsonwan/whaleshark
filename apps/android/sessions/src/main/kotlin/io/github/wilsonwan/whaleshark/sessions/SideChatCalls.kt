@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.sessions
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
+import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SideChats
@@ -17,8 +18,10 @@ internal constructor(private val client: SessionClient, private val worker: Coro
             else client.call(call(), writeOn = source)
         }
 
-    suspend fun open(source: Connected, session: String, fresh: Boolean = false) =
-        on(source) { SideChats.open(session, fresh) }
+    suspend fun open(source: Connected, session: String, replace: String? = null) =
+        if (replace != null && REPLACE_SIDE_CHAT !in source.features)
+            SessionResult.Failure("Update the server to replace a side chat.")
+        else on(source) { SideChats.open(session, replace) }
 
     suspend fun send(
         source: Connected,

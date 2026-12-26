@@ -131,6 +131,7 @@ describe("client connection", () => {
           "say-instead",
           "shared-projects",
           "side-chats",
+          "replace-side-chat",
           "queue-edits",
           "queue-revisions",
           "queue-actions",

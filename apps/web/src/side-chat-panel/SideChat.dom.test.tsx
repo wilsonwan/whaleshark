@@ -1,8 +1,9 @@
 import { writeSavedSetting } from "../saved-settings";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
-import { failed, noCapabilities, ok } from "../sessions";
+import { useSideChat } from "./use-side-chat";
+import { SourceProvider, failed, noCapabilities, ok } from "../sessions";
 import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
 import {
   createMockSource,
@@ -179,6 +180,40 @@ test("a question that did not go out stays in the box", async () => {
   await user.type(await box(), "Why?{Enter}");
   expect(await within(await panel()).findByText("Still answering")).toBeTruthy();
   expect((await box()).value).toBe("Why?");
+});
+
+test("a concurrent replacement opens the winning chat without Undo", async () => {
+  const source = createMockSource({ projects: [], sessions: [session("a")] });
+  const open = source.openSideChat;
+  const first = await open("a");
+  if (!first.ok) throw new Error(first.failure.message);
+  await source.askSideChat(first.value.id, "Why?");
+  await source.stopSideChat(first.value.id);
+  const stop = source.subscribeTimeline(first.value.id, { item: () => {}, reload: () => {} });
+  const { result } = renderHook(() => useSideChat("a"), {
+    wrapper: ({ children }) => <SourceProvider source={source}>{children}</SourceProvider>,
+  });
+  await waitFor(() => expect(result.current.chat?.id).toBe(first.value.id));
+  const pending = deferred<void>();
+  vi.spyOn(source, "openSideChat").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return open(...args);
+  });
+  await act(async () => {
+    const renewal = result.current.renew();
+    const next = await open("a", first.value.id);
+    if (!next.ok) throw new Error(next.failure.message);
+    await source.askSideChat(next.value.id, "Which port?");
+    pending.resolve();
+    await renewal;
+  });
+  stop();
+  expect(result.current.chat).toMatchObject({ working: true, deleted: false });
+  expect(result.current.replaced).toBeUndefined();
+  await act(async () => {
+    await result.current.stop();
+    expect(await result.current.ask("And now?", [])).toBe(true);
+  });
 });
 
 test("a rejected Undo keeps an answer that finished while waiting", async () => {

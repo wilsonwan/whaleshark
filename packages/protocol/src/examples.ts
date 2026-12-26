@@ -3160,7 +3160,10 @@ const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
 const ofSideChat = [{ chat: sideChat.id }];
 const sideChatExamples = {
   "sideChats.open": {
-    params: [{ session: sessionId }, { session: sessionId, fresh: true as const }],
+    params: [
+      { session: sessionId },
+      { session: sessionId, fresh: true as const, replace: sideChat.id },
+    ],
     result: sideChats.map((chat) => ({ chat })),
   },
   "sideChats.send": {

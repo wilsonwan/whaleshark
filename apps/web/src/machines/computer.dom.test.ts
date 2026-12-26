@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { draftFor } from "../composer";
+import { draftFor, mostSavedCharacters } from "../composer";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { fakeMachines, forgeId, anvilId, localSummary, sshSummary } from "../test/machines";
 import { computerOf, connectionTo, oncePerComputer } from "./computer";
@@ -40,6 +40,29 @@ test("an interrupted recording stays with its draft across disconnect, but not d
   machines.set([]);
   expect(draft().read().chips).toEqual([]);
 });
+
+test.each([5001, mostSavedCharacters + 1])(
+  "an upload interrupted away from the composer keeps all %i pasted characters on reconnect",
+  (size) => {
+    const connected = { ...forge(server), route: 1 };
+    const machines = follow(connected);
+    const controller = new AbortController();
+    const text = "x".repeat(size);
+    const file = { name: "Pasted text.txt", size, kind: "file" } as const;
+    const paste = { id: "paste", text, lines: 1, start: 4, end: 4, into: "See here" };
+    const draft = () => draftFor("a", forgeId);
+    draft().update({ text: paste.into, chips: [{ state: "uploading", file, paste, controller }] });
+    const reconnect = { ...connected, route: 2 };
+    machines.set([{ ...reconnect, active: false }]);
+    expect(controller.signal.aborted).toBe(true);
+    machines.set([reconnect]);
+    const back = draft().read();
+    expect(back.text).toBe("See here");
+    expect(back.chips).toHaveLength(1);
+    expect(back.chips[0]?.state).toBe("failed");
+    expect(back.chips[0]?.paste).toEqual(paste);
+  },
+);
 
 const stored = (key: string) => localStorage.getItem("whaleshark.setting." + key);
 
