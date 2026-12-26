@@ -38,7 +38,7 @@ export function FilesProvider({ source, children }: { source?: FilesSource; chil
   }, [stores]);
   return <FilesContext.Provider value={stores}>{children}</FilesContext.Provider>;
 }
-export function useFiles(id: string, branch?: string) {
+export function useFiles(id: string, branch: string | undefined) {
   const status = useConnection();
   const stores = useContext(FilesContext)!;
   return { store: stores(machineOf(status), id, branch), connection: connectionId(status) };
