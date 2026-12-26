@@ -908,6 +908,99 @@ describe("the queue", () => {
     expect(texts()).toEqual(["Two", "Three"]);
   });
 
+  test("Undo remains available after losing the removal reply", async () => {
+    const { source } = startQueue(three(), "working");
+    const reply = deferred<Outcome<void>>();
+    source.unqueue.mockReturnValueOnce(reply.promise);
+    await openQueue();
+    fireEvent.click(rowButton(rows()[1]!, "Remove")!);
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    act(() => source.disconnect());
+    await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+    expect(texts()).toEqual(["One", "Undo", "Three"]);
+    fireEvent.click(rowButton(rows()[1]!, "Undo")!);
+    await act(async () => source.reconnect());
+    expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+  });
+
+  test("when Undo expires a lost removal reply does not hide a message still queued", async () => {
+    const { source } = startQueue(three(), "working");
+    source.unqueue.mockResolvedValueOnce(failed(appFailures.timeout));
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    expect(texts()).toEqual(["One", "Undo", "Three"]);
+    await act(async () => vi.advanceTimersByTime(undoTime));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo while offline after confirmed removal waits for reconnect", async () => {
+    const { source } = startQueue(three(), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    act(() => source.disconnect());
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(source.restoreQueued).not.toHaveBeenCalled();
+    await act(async () => source.reconnect());
+    expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    expect(field().value).toBe("");
+  });
+
+  test.each(["queued", "next turn"])(
+    "a lost restore reply does not duplicate the message (%s)",
+    async (state) => {
+      const { source } = startQueue(three(), "working");
+      const reply = deferred<Outcome<void>>();
+      source.restoreQueued.mockReturnValueOnce(reply.promise);
+      await openQueue();
+      await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+      await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+      await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+      await act(async () => source.setQueue("a", three()));
+      act(() => source.disconnect());
+      await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+      if (state === "next turn") {
+        await act(async () => {
+          source.setQueue("a", [three()[0]!, three()[2]!]);
+          source.write("a", { id: "f2", kind: "user", text: "Two", time: Date.now() });
+        });
+      }
+      await act(async () => source.reconnect());
+      expect(texts()).toEqual(state === "queued" ? ["One", "Two", "Three"] : ["One", "Three"]);
+      expect(field().value).toBe("");
+    },
+  );
+
+  test.each(["removed", "still queued", "expired"])(
+    "Undo checks the queue after a lost removal reply (%s)",
+    async (state) => {
+      const { source } = startQueue(three(), "working");
+      const reply = deferred<Outcome<void>>();
+      source.unqueue.mockReturnValueOnce(reply.promise);
+      await openQueue();
+      fireEvent.click(rowButton(rows()[1]!, "Remove")!);
+      fireEvent.click(rowButton(rows()[1]!, "Undo")!);
+      if (state !== "still queued")
+        await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+      source.restoreQueued.mockImplementationOnce(async () => {
+        if (state === "expired") return failure("Too late.");
+        source.setQueue("a", three());
+        return done();
+      });
+      act(() => source.disconnect());
+      await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+      expect(source.restoreQueued).not.toHaveBeenCalled();
+      await act(async () => source.reconnect());
+      if (state === "still queued") expect(source.restoreQueued).not.toHaveBeenCalled();
+      else expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+      if (state === "expired") expect(field().value).toBe("Two");
+      else {
+        expect(texts()).toEqual(["One", "Two", "Three"]);
+        expect(field().value).toBe("");
+      }
+    },
+  );
+
   test("a message that cannot be put back keeps its words in the box", async () => {
     const { user, source } = startQueue(three(), "working");
     source.restoreQueued.mockResolvedValueOnce(failure("Too late."));

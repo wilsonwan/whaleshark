@@ -2,7 +2,9 @@ import { queueActionsFeature, queueEditsFeature } from "@whaleshark/protocol";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import {
   agentRunning,
+  appFailures,
   hasFeature,
+  mayHaveArrived,
   moved,
   putBack,
   ready,
@@ -20,7 +22,8 @@ import { tooLong } from "./length";
 import {
   changeLeftText,
   keepEdit,
-  keepWords,
+  machineOf,
+  uploaded,
   unsavedText,
   type Draft,
   editDraft,
@@ -28,7 +31,7 @@ import {
   type KeptWhy,
 } from "./drafts";
 import type { useQueue } from "./queue";
-import { useRemovals, type Removal } from "./removals";
+import { inConversation, useRemovals, waitForQueue, type Removal } from "./removals";
 import { useReorder } from "./reorder";
 import { waitingWord } from "./waiting-word";
 import { EditedRow, RemovedRow, rowTextLimit, WaitingRow, type RowActions } from "./WaitingRow";
@@ -187,9 +190,32 @@ export function WaitingMessages({
     const { entry, removed } = removal;
     drop(entry.id);
     expect((all) => putBack(all, removals, entry.id));
-    if (!(await removed).ok) return;
+    const recover = (failure: string) => {
+      const { text, chips } = draft.read();
+      draft.update({
+        text: [text, entry.text].filter(Boolean).join("\n"),
+        chips: [...chips, ...uploaded(entry.attachments)],
+        failure,
+      });
+    };
+    const connected = async () =>
+      (await waitForQueue(source)) && machineOf(source.getConnection()) === machineOf(connection);
+    const result = await removed;
+    if (!result.ok && !mayHaveArrived(result.failure)) return;
+    if (!(await connected())) return recover(appFailures.connection_lost);
+    if (!result.ok) {
+      const current = await source.queue(session.id);
+      if (!current.ok) return recover(current.failure.message);
+      if (current.value.some(({ id }) => id === entry.id)) return;
+    }
     const outcome = await run(entry, () => source.restoreQueued(session.id, entry.id));
-    if (!outcome.ok) keepWords(draft, entry.text, { failure: outcome.failure.message });
+    if (outcome.ok) return;
+    if (mayHaveArrived(outcome.failure) && (await connected())) {
+      const current = await source.queue(session.id);
+      if (current.ok && current.value.some(({ id }) => id === entry.id)) return;
+      if (await inConversation(source, session.id, entry)) return;
+    }
+    recover(outcome.failure.message);
   };
 
   useEffect(() => {
@@ -250,8 +276,10 @@ export function WaitingMessages({
                   key={`removed ${entry.id}`}
                   onUndo={() => void undo(removal)}
                   onEnd={() => {
-                    expect((all) => all.filter(({ id }) => id !== entry.id));
                     drop(entry.id);
+                    void removal.removed.then(({ ok }) => {
+                      if (ok) expect((all) => all.filter(({ id }) => id !== entry.id));
+                    });
                   }}
                 />
               );

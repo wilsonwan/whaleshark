@@ -462,6 +462,29 @@ test("paste recovery returns an expired offline upload after restart", async () 
   expect(source.send).toHaveBeenCalledOnce();
 });
 
+test("an offline message stays in the draft across restart when the outbox write fails", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await user.type(field(), "Keep this");
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await user.keyboard("{Enter}");
+  expect(writes.mock.calls[0]?.[0]).toMatch(/^whaleshark\.unsent\./);
+  writes.mockRestore();
+  expect.soft(field().value).toBe("Keep this");
+  expect.soft(waiting()).toBeNull();
+  expect.soft(screen.queryByText(/could not be saved/)).toBeTruthy();
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = start();
+  await openSession();
+  expect(field().value).toBe("Keep this");
+  expect(next.source.send).not.toHaveBeenCalled();
+});
+
 test("a held message pastes inline offline and can take a pasted file after reconnecting", async () => {
   const { user, source } = start();
   await openSession();
