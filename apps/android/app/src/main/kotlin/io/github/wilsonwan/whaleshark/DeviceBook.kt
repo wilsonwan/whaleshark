@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.BuildOpening
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
@@ -26,12 +27,17 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonPrimitive
 
-/** The way to the devices of a computer. Without [runs] none of them can be seen now. */
-internal class DeviceWay(val label: String, val runs: Boolean, val open: () -> Unit)
+internal class DeviceWay(
+    val label: String,
+    val open: () -> Unit,
+    val watch: (() -> Unit)?,
+    val desktop: (() -> Unit)?,
+)
 
 private val legacyRunningId = Regex("emulator-[0-9]+:(Whaleshark_[a-f0-9]{8})")
 
@@ -80,7 +86,7 @@ internal class DeviceBook(val machine: MachineSessions) {
     val buildDevices = mutableStateMapOf<String, String>()
 
     /**
-     * The emulator that the person started in the list of a session, which shows it once it runs.
+     * The device that the person started in the list of a session, which shows it once it runs.
      */
     val awaited = mutableStateMapOf<String, String>()
 
@@ -112,6 +118,11 @@ internal class DeviceBook(val machine: MachineSessions) {
 
     fun find(id: String): Device? = list?.devices?.find { it.id == id }
 
+    fun desktops(connection: Connected?) =
+        isLive(connection) && AGENT_DESKTOPS in connection?.features.orEmpty()
+
+    fun isDesktop(id: String) = known[id]?.kind == DeviceKind.DESKTOP
+
     fun name(id: String) = known[id]?.name ?: "Device"
 
     /** The screen of the device [id]. The same one as before when that was the last. */
@@ -137,7 +148,11 @@ internal class DeviceBook(val machine: MachineSessions) {
     /** Ends what [take] began, and an agent goes on at once. */
     fun giveBack(id: String, connection: Connected?) {
         letGo(id)
-        if (connection != null && DEVICE_USE in connection.features)
+        if (
+            connection != null &&
+                DEVICE_USE in connection.features &&
+                (!isDesktop(id) || AGENT_DESKTOPS in connection.features)
+        )
             machine.scope.launch { calls.giveBack(connection, id) }
     }
 
@@ -147,20 +162,39 @@ internal class DeviceBook(val machine: MachineSessions) {
     }
 
     /** The way to the page of [session], or null where no device runs and none can be added. */
-    fun way(session: String, connection: Connected?, openPage: () -> Unit): DeviceWay? {
-        val ready = ready(connection)
+    fun way(
+        session: String,
+        connection: Connected?,
+        openSession: Boolean,
+        openPage: () -> Unit,
+    ): DeviceWay? {
+        val desktops = desktops(connection) && openSession
+        val current = ready(connection)
+        val ready = current.filter { it.kind != DeviceKind.DESKTOP }
         val canMake = isLive(connection) && (list?.emulators ?: list?.setup) != null
-        if (ready.isEmpty() && !canMake && !takesPhones(connection)) return null
+        if (ready.isEmpty() && !canMake && !takesPhones(connection) && !desktops) return null
         val used = ready.find { it.use?.session == session }
         val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
-        return DeviceWay(if (only != null) "Device" else "Devices", ready.isNotEmpty()) {
+        fun open(id: String?) {
+            if (id == null) shown.remove(session) else show(session, id)
+            openPage()
+        }
+        val watch = {
             val pending = awaited[session]
             val device =
                 if (pending != null) ready.find { it.id == pending || it.offId == pending }
                 else used ?: ready.find { it.id == shown[session] } ?: only
-            if (device == null) shown.remove(session) else show(session, device.id)
-            openPage()
+            open(device?.id)
         }
+        val desktop =
+            if (desktops) current.find { it.kind == DeviceKind.DESKTOP && it.session == session }
+            else null
+        return DeviceWay(
+            if (desktops || only == null) "Devices" else "Device",
+            if (desktops) ({ open(null) }) else watch,
+            watch.takeIf { ready.isNotEmpty() },
+            desktop?.let { { open(it.id) } },
+        )
     }
 
     /** Keeps [list] up to date until it is cancelled. */
@@ -191,19 +225,31 @@ internal class DeviceBook(val machine: MachineSessions) {
         while (true) {
             val before = changes.get()
             val reply = calls.watch(connection)
-            if (reply is Success)
-                if (changes.get() == before) learn(connection, reply.value) else again.trySend(Unit)
+            if (reply !is Success) {
+                delay(2_000)
+                continue
+            }
+            if (changes.get() == before) learn(connection, reply.value) else again.trySend(Unit)
             again.receive()
         }
     }
 
     private fun learn(connection: Connected, next: DeviceList) {
-        val others = next.without(ownMark)
+        val filtered =
+            if (AGENT_DESKTOPS in connection.features) next
+            else
+                next.copy(
+                    devices = next.devices.filter { it.kind != DeviceKind.DESKTOP },
+                    desktopSetup = null,
+                )
+        val others = filtered.without(ownMark)
         val before = list
         val moved = others.movedSince(before)
         Snapshot.withMutableSnapshot {
             source = connection
             list = others
+            if (AGENT_DESKTOPS !in connection.features)
+                for ((session, id) in shown.toMap()) if (isDesktop(id)) shown.remove(session)
             for (device in others.devices) {
                 val previous = known.put(device.id, device)
                 val opening = device.opened ?: continue

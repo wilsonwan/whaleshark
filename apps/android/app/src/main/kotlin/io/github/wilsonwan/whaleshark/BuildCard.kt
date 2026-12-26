@@ -164,7 +164,7 @@ private fun ReadyBuild(
     if (connection != null) features = connection.features
     val devices =
         if (desk?.openPage == null || BUILDS !in features) emptyList()
-        else desk.machine.devices.list?.devices.orEmpty()
+        else desk.machine.devices.list?.devices.orEmpty().filter { it.kind != DeviceKind.DESKTOP }
     val emulators = desk?.machine?.devices?.list?.emulators
     val takers = devices.filter { it.takesBuilds(emulators) }
     val live = desk?.machine?.devices?.isLive(connection) == true

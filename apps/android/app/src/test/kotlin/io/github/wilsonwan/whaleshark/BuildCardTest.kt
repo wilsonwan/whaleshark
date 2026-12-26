@@ -101,7 +101,7 @@ class BuildCardTest : ShellFixture() {
         put("state", state)
     }
 
-    private suspend fun TestScope.enter(state: String = "ready", builds: Boolean = true) {
+    private suspend fun TestScope.enter(state: String = "ready", builds: Boolean = true, desktop: Boolean = false) {
         fake =
             FakeMachine(
                 backgroundScope,
@@ -109,6 +109,7 @@ class BuildCardTest : ShellFixture() {
                 mapOf("s1" to listOf(item(state))),
             )
         fake.devices.offer()
+        if (desktop) fake.features = fake.features + "agent-desktops"
         fake.devices.add(PIXEL, "Pixel 9", "off")
         if (builds) fake.builds.offer(mapOf("b1" to file))
         fake.connect()
@@ -171,6 +172,15 @@ class BuildCardTest : ShellFixture() {
             .isNotEmpty()
 
     private fun line(text: String) = tag("build-line").assertTextEquals(text)
+
+    @Test
+    fun aDesktopDoesNotTakeAnAndroidBuild() = runTest {
+        enter(desktop = true)
+        fake.devices.add("desktop/one", "Editor", kind = "desktop")
+        fake.devices.removed(PIXEL)
+        settle()
+        tag("open-build").assertDoesNotExist()
+    }
 
     @Test
     fun aBuildOpensOnADeviceAndTheCardSaysHowItGoes() = runTest {

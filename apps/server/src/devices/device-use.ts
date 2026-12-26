@@ -5,6 +5,7 @@ import {
   type DeviceUse as ShownUse,
 } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
+import { desktopId } from "./desktops.ts";
 import { DeviceRefused } from "./platform.ts";
 
 /** How long after the last touch of the person the agent goes on. */
@@ -146,7 +147,8 @@ export class DeviceUses {
 
   /**
    * Does the work once no person and no other agent uses the device. Rejects with `DeviceBusy` after
-   * a minute outside an explicit takeover, and with the reason of the signal when that fires first.
+   * a minute outside an explicit takeover, unless a person holds a desktop. Cancellation always
+   * ends the wait.
    */
   async run<T>(
     device: string,
@@ -161,10 +163,11 @@ export class DeviceUses {
     const turn = (attempt: () => Use | DeviceBusy) =>
       this.#turn(
         signal,
-        () => {
+        (busy) => {
           const now = this.#options.clock.now();
           if (use.taken) until = now + maxWaitMs;
-          return until - now;
+          const person = busy.session === undefined && desktopId(device);
+          return person ? personMs : until - now;
         },
         () => {
           check();
@@ -207,7 +210,7 @@ export class DeviceUses {
   /** Asks again whenever something changed. `attempt` takes the turn at once when it is free. */
   async #turn(
     signal: AbortSignal,
-    timeLeft: () => number,
+    timeLeft: (busy: DeviceBusy) => number,
     attempt: () => Use | DeviceBusy,
   ): Promise<Use> {
     for (;;) {
@@ -215,7 +218,7 @@ export class DeviceUses {
       const got = attempt();
       if (!(got instanceof DeviceBusy)) return got;
       const { clock } = this.#options;
-      const left = timeLeft();
+      const left = timeLeft(got);
       if (left <= 0) throw got;
       const next = new Promise<void>((resolve) => {
         const go = () => {

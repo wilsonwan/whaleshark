@@ -69,7 +69,7 @@ private fun GiveBack(hold: DeviceHold, modifier: Modifier = Modifier) =
     )
 
 @Composable
-private fun KeyboardButton(typing: DeviceTyping) {
+internal fun KeyboardButton(typing: DeviceTyping, show: (Boolean) -> Unit = {}) {
     val field = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -83,6 +83,7 @@ private fun KeyboardButton(typing: DeviceTyping) {
             "device-keyboard",
             active = open,
         ) {
+            show(!open)
             if (open) focus.clearFocus()
             else {
                 field.requestFocus()

@@ -29,9 +29,10 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowDialog
 
-internal fun testPng(width: Int, height: Int): ByteArray {
+internal fun testPng(width: Int, height: Int, draw: (Bitmap) -> Unit = {}): ByteArray {
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     bitmap.eraseColor(Color.rgb(40, 120, 160))
+    draw(bitmap)
     val out = ByteArrayOutputStream()
     bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
     return out.toByteArray()

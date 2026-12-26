@@ -11,8 +11,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -21,6 +24,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
@@ -181,11 +185,10 @@ private fun WholePicture(
     var attempt by remember(picture) { mutableIntStateOf(0) }
     val drawing = store.drawing(picture, fullRoom, attempt)
     val zoom = remember(picture) { PictureZoom() }
-    val scope = rememberCoroutineScope()
     LaunchedEffect(current, zoom) {
         if (current) snapshotFlow { zoom.zoomed }.collect { zooming(it) } else zoom.reset()
     }
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), Alignment.Center) {
+    Box(Modifier.fillMaxSize().clipToBounds(), Alignment.Center) {
         when (drawing) {
             Drawing.Waiting ->
                 CircularProgressIndicator(
@@ -206,39 +209,56 @@ private fun WholePicture(
                     }
                 }
             is Drawing.Shown -> {
-                val room = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                val size = drawing.size.toSize()
-                val whole = minOf(room.width / size.width, room.height / size.height)
-                SideEffect {
-                    zoom.room = room
-                    zoom.fitted = size * whole
-                }
                 val label = remember(picture) { "Picture, ${revealHidden(picture.name).text}" }
-                Image(
-                    drawing.image,
-                    label,
-                    Modifier.fillMaxSize()
-                        .testTag("picture-whole")
-                        .semantics {
-                            stateDescription = if (zoom.zoomed) "Zoomed in" else "Whole picture"
-                            onClick(if (zoom.zoomed) "Show the whole picture" else "Zoom in") {
-                                scope.launch { zoom.toggle() }
-                                true
-                            }
-                        }
-                        .pointerInput(zoom) {
-                            detectTapGestures(onDoubleTap = { scope.launch { zoom.toggle(it) } })
-                        }
-                        .zooms(zoom)
-                        .graphicsLayer {
-                            scaleX = zoom.scale
-                            scaleY = zoom.scale
-                            translationX = zoom.offset.x
-                            translationY = zoom.offset.y
-                        },
-                    contentScale = ContentScale.Fit,
-                )
+                ZoomablePicture(drawing.image, drawing.size, label, zoom, Modifier.testTag("picture-whole"))
             }
         }
+    }
+}
+
+@Composable
+internal fun ZoomablePicture(
+    image: ImageBitmap,
+    pixels: IntSize,
+    label: String,
+    zoom: PictureZoom,
+    modifier: Modifier,
+    control: Modifier? = null,
+    tap: (() -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(tap)
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        val room = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        val size = pixels.toSize()
+        val whole = minOf(room.width / size.width, room.height / size.height)
+        SideEffect {
+            zoom.room = room
+            zoom.fitted = size * whole
+            zoom.change(room.center, Offset.Zero, 1f)
+        }
+        val gestures = control ?: Modifier.semantics {
+            stateDescription = if (zoom.zoomed) "Zoomed in" else "Whole picture"
+            onClick(if (zoom.zoomed) "Show the whole picture" else "Zoom in") {
+                scope.launch { zoom.toggle() }
+                true
+            }
+        }.pointerInput(zoom) {
+            detectTapGestures(
+                onDoubleTap = { scope.launch { zoom.toggle(it) } },
+                onTap = { latest?.invoke() },
+            )
+        }.zooms(zoom)
+        Image(
+            image,
+            label,
+            modifier.fillMaxSize().then(gestures).graphicsLayer {
+                scaleX = zoom.scale
+                scaleY = zoom.scale
+                translationX = zoom.offset.x
+                translationY = zoom.offset.y
+            },
+            contentScale = ContentScale.Fit,
+        )
     }
 }

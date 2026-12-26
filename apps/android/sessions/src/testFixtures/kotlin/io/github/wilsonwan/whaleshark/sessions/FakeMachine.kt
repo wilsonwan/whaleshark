@@ -601,6 +601,7 @@ class FakeMachine(
     fun drop() = disconnect(MachineState.Idle)
 
     fun disconnect(state: MachineState) {
+        devices.attached.clear()
         mutableState.value = state
         peer?.streamClosed()
         peer = null

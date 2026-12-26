@@ -168,12 +168,6 @@ private fun entity(value: JsonElement, path: String) =
 
 private fun Fields.id() = readMissionId(required("id"), at("id"))
 
-private fun Fields.texts(key: String, count: Int, max: Int): List<String> {
-    val values = array(key)
-    if (values.size > count) invalid(at(key), "unexpected number of entries")
-    return values.mapIndexed { i, value -> readText(value, "${at(key)}[$i]", max) }
-}
-
 internal fun readSessionMission(value: JsonElement, path: String): SessionMission {
     val f = Fields(readObject(value, path), path)
     return SessionMission(f.id(), f.nullable("part", ::readMissionId))

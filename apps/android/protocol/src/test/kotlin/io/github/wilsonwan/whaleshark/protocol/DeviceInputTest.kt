@@ -5,6 +5,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DeviceInputTest {
+    @Test
+    fun pointerWheelAndModifiersUseNetworkOrder() {
+        assertArrayEquals(bytes(8, 4, 128, 0, 255, 255), DeviceInputs.pointer(4, .5f, 1f))
+        assertArrayEquals(bytes(9, 1, 0, 0, 255, 227), DeviceInputs.keysym(0xffe3, true))
+        assertArrayEquals(bytes(9, 0, 0, 0, 255, 233), DeviceInputs.keysym(0xffe9, false))
+        assertArrayEquals(
+            bytes(4, 0, 0, 64, 0, 255, 128, 16, 0),
+            DeviceInputs.scroll(-1f, .25f, -.5f, 20f),
+        )
+    }
+
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
 
     @Test
