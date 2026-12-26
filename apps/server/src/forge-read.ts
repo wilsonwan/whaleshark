@@ -393,9 +393,10 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     },
     "forge.fileDiff": async (params: ParsedParams<"forge.fileDiff"> & Reader) => {
       const { forge, repo, filesFor } = await resolve(params);
-      const { number, path } = params;
-      return filesFor(params).load("forge.fileDiff", path, (request) =>
-        forge.readFileDiff(repo, number, path, request),
+      const { number, path, since, comparison } = params;
+      const range = since && comparison ? { since, head: comparison.headCommit } : undefined;
+      return filesFor(params).load("forge.fileDiff", JSON.stringify([path, since]), (request) =>
+        forge.readFileDiff(repo, number, path, request, range),
       );
     },
     "forge.startText": async (params: ParsedParams<"forge.startText">) => {

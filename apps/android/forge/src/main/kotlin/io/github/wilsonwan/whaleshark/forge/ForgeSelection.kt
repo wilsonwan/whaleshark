@@ -16,6 +16,7 @@ data class Selection(
     val files: ChangedFiles? = null,
     val path: String? = null,
     val diff: ForgeDiff? = null,
+    val since: String? = null,
     val runId: String? = null,
     val requestedJob: String? = null,
     val run: RunDetail? = null,

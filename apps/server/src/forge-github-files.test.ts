@@ -238,3 +238,35 @@ test("a missing patch is distinct from binary, incomplete, oversized, undecodabl
   for (const code of ["forge_failed", "forge_no_permission", "too_large"])
     await expect(read()).rejects.toMatchObject({ code });
 });
+
+test("blob IDs survive paging and missing or malformed IDs leave files readable", () => {
+  const blob = "d".repeat(40);
+  const page = changedFiles([{ ...row, sha: blob }, row, { ...row, sha: "bad" }], 1, 3);
+  expect(page.items.map((file) => file.blob)).toEqual([blob, undefined, undefined]);
+});
+
+test("only compare descendants, falling back to the pull patch for rewritten history or missing files", async () => {
+  const gh = standIn(root);
+  const range = { since: "a".repeat(40), head: "b".repeat(40) };
+  const compare = "repos/acme/widget/compare/" + range.since + "..." + range.head;
+  const files = [{ ...row, patch: "@@ -1 +1 @@\n-seen\n+new" }];
+  gh.answer(
+    { json: [row] },
+    {
+      [compare]: [
+        { json: { status: "ahead", files } },
+        { json: { status: "diverged", files } },
+        { json: { status: "behind", files } },
+        { status: 404, code: 1 },
+        { json: { status: "ahead", files: [] } },
+      ],
+    },
+  );
+  const read = () => gh.forge.readFileDiff(repository, 42, path, gh.request(), range);
+  expect((await read()).diff.hunks?.[0]?.lines[0]?.text).toBe("seen");
+  for (const fallback of ["history", "history", "history", "unavailable"]) {
+    const result = await read();
+    expect(result.fallback).toBe(fallback);
+    expect(result.diff.hunks?.[0]?.lines[0]?.text).toBe("old");
+  }
+});

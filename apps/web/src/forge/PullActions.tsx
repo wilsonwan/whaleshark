@@ -1,4 +1,9 @@
-import { methods, type ForgePullRequest, type ForgeThread } from "@whaleshark/protocol";
+import {
+  methods,
+  type ForgeChangedFile,
+  type ForgePullRequest,
+  type ForgeThread,
+} from "@whaleshark/protocol";
 import { FormPlace, ItemEdits, Slot } from "./ItemFrame";
 import {
   useEffectEvent,
@@ -49,9 +54,8 @@ export const PullTools = createContext<{
   mergeStep?: { label: ReactNode; primary?: boolean; disabled: boolean; run: () => void };
   /** The comments of the review you started, which GitHub does not have yet. */
   waiting: PullDraft["comments"];
-  /** The paths you ticked at the newest commit. */
-  reviewed: ReadonlySet<string>;
-  setReviewed: (path: string, reviewed: boolean) => void;
+  review: (file: ForgeChangedFile) => { reviewed: boolean; since?: string };
+  setReviewed: (file: ForgeChangedFile, reviewed: boolean) => void;
 } | null>(null);
 
 const labels = {
@@ -64,8 +68,6 @@ const labels = {
   setAutoMerge: ["Enable automatic merging", "Automatic merging enabled."],
   reply: ["Post reply", "Reply posted."],
 } as const;
-
-const nothing: ReadonlySet<string> = new Set();
 
 export function PullActions({
   pull: p,
@@ -336,15 +338,25 @@ export function PullActions({
           : undefined;
   const comments = pending?.draft.comments ?? [];
   const started = comments.length > 0 || !!pending?.draft.body;
-  const reviewed =
-    entry.reviewed?.commit === p.headCommit && entry.reviewed.base === p.base
-      ? entry.reviewed.paths
-      : nothing;
-  function setReviewed(path: string, ticked: boolean) {
-    const paths = new Set(reviewed);
-    if (ticked) paths.add(path);
+  const marks = entry.reviewed?.base === p.base ? entry.reviewed.paths : undefined;
+  function fileReview(file: ForgeChangedFile) {
+    const mark = marks?.get(file.oldPath ?? file.path);
+    if (!mark?.blob || !file.blob) return { reviewed: mark?.commit === p.headCommit };
+    const deleted = file.change === "deleted";
+    if (mark.deleted === deleted && (deleted || mark.blob === file.blob)) return { reviewed: true };
+    return { reviewed: false, since: mark.commit };
+  }
+  function setReviewed(file: ForgeChangedFile, ticked: boolean) {
+    const paths = new Map(marks);
+    const path = file.oldPath ?? file.path;
+    if (ticked)
+      paths.set(path, {
+        commit: p.headCommit,
+        blob: file.blob,
+        deleted: file.change === "deleted",
+      });
     else paths.delete(path);
-    entry.reviewed = { commit: p.headCommit, base: p.base, paths };
+    entry.reviewed = { base: p.base, paths };
     update();
   }
   const close = () =>
@@ -365,7 +377,7 @@ export function PullActions({
         viewed: () => viewed(true),
         mergeStep: mergeStep && { ...mergeStep, disabled },
         waiting: comments.filter((c) => c.commit === p.headCommit && c.base === p.base),
-        reviewed,
+        review: fileReview,
         setReviewed,
       }}
     >

@@ -246,15 +246,34 @@ fun forgePullRequest(target: FileTarget, number: Int, refresh: Boolean? = null) 
         },
     )
 
+internal val fileId = Regex("(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})")
+
+data class FileComparison(val repository: ForgeRepository, val pull: ForgePull)
+
+private fun JsonObjectBuilder.comparison(value: FileComparison?) {
+    if (value == null) return
+    putJsonObject("comparison") {
+        put("base", value.pull.base)
+        put("headCommit", value.pull.headCommit)
+        putJsonObject("repository") {
+            put("forge", value.repository.forge)
+            put("owner", value.repository.owner)
+            put("name", value.repository.name)
+        }
+    }
+}
+
 fun forgeChangedFiles(
     target: FileTarget,
     number: Int,
     cursor: String? = null,
     refresh: Boolean? = null,
+    comparison: FileComparison? = null,
 ) =
     SessionCall(
         Forge.changedFiles,
         buildJsonObject {
+            comparison(comparison)
             target(target)
             number(number)
             cursor?.let { put("cursor", it.checked(512)) }
@@ -262,10 +281,22 @@ fun forgeChangedFiles(
         },
     )
 
-fun forgeFileDiff(target: FileTarget, number: Int, path: String, refresh: Boolean? = null) =
+fun forgeFileDiff(
+    target: FileTarget,
+    number: Int,
+    path: String,
+    refresh: Boolean? = null,
+    comparison: FileComparison? = null,
+    since: String? = null,
+) =
     SessionCall(
         Forge.fileDiff,
         buildJsonObject {
+            comparison(comparison)
+            if (since != null) {
+                require(comparison != null && fileId.matches(since))
+                put("since", since)
+            }
             target(target)
             number(number)
             require(forgePath(path))

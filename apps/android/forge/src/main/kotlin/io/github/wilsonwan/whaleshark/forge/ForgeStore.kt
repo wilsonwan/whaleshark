@@ -381,6 +381,7 @@ class ForgeStore(
             !shown.leaving &&
             shown.form == null &&
             shown.question == null &&
+            shown.selection.since == null &&
             patch.hidden == null &&
             patch.diff.path == shown.selection.path &&
             Part.DIFF !in shown.busy &&
@@ -1260,7 +1261,7 @@ class ForgeStore(
             selected.path != null -> {
                 view = view.copy(anchor = null, visit = view.visit + 1)
                 cancel(Part.DIFF, Part.EXPAND)
-                selected = selected.copy(path = null, diff = null)
+                selected = selected.copy(path = null, diff = null, since = null)
                 return true
             }
             selected.runId != null && view.tab == ForgeTab.PULLS -> {
@@ -1475,6 +1476,7 @@ class ForgeStore(
                                     pull = pull,
                                     section = old.section,
                                     path = old.path.takeIf { same },
+                                    since = old.since.takeIf { same && comparison() != null },
                                     runId = check?.run,
                                     requestedJob = check?.job,
                                     log = old.log.takeIf { same && check != null },
@@ -1504,16 +1506,24 @@ class ForgeStore(
         if (Part.FILES !in view.busy) selected.files?.next?.let { files(it) }
     }
 
+    private fun comparison(): FileComparison? {
+        if ("forge-since-look" !in connection?.features.orEmpty()) return null
+        return FileComparison(view.repository ?: return null, selected.pull?.summary ?: return null)
+    }
+
     private fun files(cursor: String? = null, refresh: Boolean = false) {
         val number = selected.pull?.summary?.number ?: return
         val old = selected.files.takeIf { cursor != null }
         read(
             Part.FILES,
-            forgeChangedFiles(target, number, cursor, true.takeIf { refresh }),
+            forgeChangedFiles(target, number, cursor, true.takeIf { refresh }, comparison()),
             { files(cursor, refresh) },
         ) { page ->
             val remaining = 3000 - (old?.items?.size ?: 0) - (old?.unreadable ?: 0).toInt()
-            val items = old?.items.orEmpty() + page.items.take(remaining)
+            val batch = page.items.take(remaining)
+            val items =
+                old?.items.orEmpty() +
+                    if (comparison() != null) batch else batch.map { it.copy(blob = null) }
             val paths = mutableSetOf<String>()
             if (items.any { !paths.add(it.path) }) {
                 if (cursor != null || !refresh) files(refresh = true)
@@ -1546,12 +1556,13 @@ class ForgeStore(
         view = view.copy(proposalRevision = view.proposalRevision + 1)
     }
 
-    fun openFile(path: String) {
+    fun openFile(path: String, since: String? = null) {
         if (!canReadChild()) return
         if (selected.files?.items?.none { it.path == path } != false) return
         retireProposal()
         view = view.copy(anchor = null, visit = view.visit + 1)
-        selected = selected.copy(path = path, diff = null)
+        selected =
+            selected.copy(path = path, diff = null, since = since.takeIf { comparison() != null })
         diff(path)
     }
 
@@ -1559,14 +1570,19 @@ class ForgeStore(
         val summary = selected.pull?.summary ?: return
         read(
             Part.DIFF,
-            forgeFileDiff(target, summary.number, path, true),
+            forgeFileDiff(target, summary.number, path, true, comparison(), selected.since),
             { diff(path) },
         ) { result ->
             if (
                 result.diff.path == path && selected.pull?.summary?.headCommit == summary.headCommit
             ) {
-                selected = selected.copy(diff = result)
-                if (result.hidden == null) view = view.copy(inspected = summary.headCommit)
+                selected =
+                    selected.copy(
+                        diff = result,
+                        since = selected.since.takeIf { result.fallback == null },
+                    )
+                if (result.hidden == null && selected.since == null)
+                    view = view.copy(inspected = summary.headCommit)
             } else problem(Part.DIFF, "The file changed.") { diff(path) }
         }
     }

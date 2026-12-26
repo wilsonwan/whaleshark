@@ -568,7 +568,9 @@ export const forgeMethods = {
       .refine(({ items, unreadable }) => items.length + unreadable <= 100),
   },
   "forge.fileDiff": {
-    params: fileItem.extend({ path: forgeFilePathSchema }),
+    params: fileItem
+      .extend({ path: forgeFilePathSchema, since: headCommit.optional() })
+      .refine(({ since, comparison }) => !since || !!comparison),
     result: forgeFileDiffSchema,
   },
   "forge.startText": {

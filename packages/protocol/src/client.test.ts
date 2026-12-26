@@ -101,6 +101,7 @@ describe("client connection", () => {
           "forge-comparison",
           "forge-confirmation",
           "github-revert",
+          "forge-since-look",
           "saved-settings",
           "new-folder",
           "other-computers",

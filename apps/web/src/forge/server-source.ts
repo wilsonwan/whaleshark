@@ -1,5 +1,6 @@
 import {
   forgeRevertFeature,
+  forgeSinceLookFeature,
   methods,
   errorCode,
   type Params,
@@ -82,7 +83,14 @@ export function createForgeServerSource(
     comments: (p) => request("forge.comments", { ...p, target }),
     comment: (p) => request("forge.comment", { ...p, target }),
     choices: (p) => request("forge.choices", { ...p, target }),
-    changedFiles: (p) => request("forge.changedFiles", { ...p, target }),
+    async changedFiles(p) {
+      const reply = await request("forge.changedFiles", { ...p, target });
+      if (!reply.ok || announces(forgeSinceLookFeature)) return reply;
+      return ok({
+        ...reply.value,
+        items: reply.value.items.map(({ blob: _blob, ...file }) => file),
+      });
+    },
     fileDiff: (p) => request("forge.fileDiff", { ...p, target }),
     startText: (p) => request("forge.startText", { ...p, target }),
     runs: (p) => request("forge.runs", { ...p, target }),

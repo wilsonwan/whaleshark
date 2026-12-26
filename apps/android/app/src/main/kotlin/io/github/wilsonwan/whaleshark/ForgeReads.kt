@@ -57,22 +57,39 @@ internal fun LazyListScope.commitItems(pull: PullDetail, now: Long) {
     }
 }
 
-/** Where the phone keeps that a file of [pull] was looked at, for its current head commit. */
-internal fun viewedKey(pull: PullDetail, path: String) =
-    "${pull.summary.number}@${pull.summary.headCommit}/$path"
+internal data class FileLook(val head: String, val blob: String?, val deleted: Boolean) {
+    fun matches(current: FileLook) =
+        if (blob == null || current.blob == null) head == current.head
+        else deleted == current.deleted && (deleted || blob == current.blob)
+}
+
+internal data class LookKey(
+    val repository: ForgeRepository?,
+    val number: Int?,
+    val base: String?,
+    val path: String,
+)
+
+private fun Browser.lookKey(file: ChangedFile): LookKey {
+    val pull = selection.pull?.summary
+    return LookKey(repository, pull?.number, pull?.base, file.oldPath ?: file.path)
+}
+
+private fun PullDetail.look(file: ChangedFile) =
+    FileLook(summary.headCommit, file.blob, file.change == ChangeKind.DELETED)
 
 internal fun LazyListScope.fileItems(
     store: ForgeStore,
     view: Browser,
     enabled: Boolean,
-    viewed: MutableMap<String, Boolean>,
+    viewed: MutableMap<LookKey, FileLook>,
 ) {
     val files = view.selection.files
     val pull = view.selection.pull
     val shown = files?.items.orEmpty()
     if (pull != null && shown.isNotEmpty())
         item(key = "files-viewed", contentType = "progress") {
-            val seen = shown.count { viewed[viewedKey(pull, it.path)] == true }
+            val seen = shown.count { viewed[view.lookKey(it)]?.matches(pull.look(it)) == true }
             Column(
                 Modifier.padding(horizontal = 4.dp, vertical = 6.dp).testTag("files-viewed"),
                 Arrangement.spacedBy(8.dp),
@@ -92,17 +109,29 @@ internal fun LazyListScope.fileItems(
     itemsIndexed(shown, key = { _, f -> "file-${f.path}" }, contentType = { _, _ -> "file" }) {
         i,
         file ->
-        val key = pull?.let { viewedKey(it, file.path) }
+        val key = view.lookKey(file)
+        val current = pull?.look(file)
+        val previous = viewed[key]
+        val seen = current != null && previous?.matches(current) == true
+        val changed = !seen && previous?.blob != null && current?.blob != null
         FileRow(
             file,
             "file-$i",
             enabled,
-            seen = key != null && viewed[key] == true,
-            onSeen = key?.let { k -> { viewed[k] = viewed[k] != true } },
+            seen = seen,
+            changed = changed,
+            onSeen =
+                current?.let { look ->
+                    { if (seen) viewed.remove(key) else viewed[key] = look }
+                },
         ) {
-            if (key != null) viewed[key] = true
+            if (!seen && !changed && current != null) viewed[key] = current
             store.openFile(file.path)
         }
+        if (changed)
+            ForgeButton("Only what is new", "file-$i-new", enabled = enabled) {
+                store.openFile(file.path, previous.head)
+            }
     }
     item {
         ForgeStatus(store, view, Part.FILES, enabled)
@@ -127,6 +156,7 @@ private fun FileRow(
     tag: String,
     enabled: Boolean,
     seen: Boolean,
+    changed: Boolean,
     onSeen: (() -> Unit)?,
     open: () -> Unit,
 ) {
@@ -177,6 +207,12 @@ private fun FileRow(
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 15.sp,
                 )
+                if (changed)
+                    Text(
+                        "Changed since you looked",
+                        color = palette[ColorTokens.statusWorking],
+                        fontSize = 12.sp,
+                    )
                 if (below.isNotEmpty())
                     Text(
                         fileLabel(below),
@@ -231,7 +267,12 @@ internal fun DiffPane(
     val s = view.selection
     val diff = s.diff
     val rows =
-        remember(diff, s.pull?.threads) { diff?.diff?.rows(s.pull?.threads.orEmpty()).orEmpty() }
+        remember(diff, s.pull?.threads, s.since) {
+            diff
+                ?.diff
+                ?.rows(if (s.since == null) s.pull?.threads.orEmpty() else emptyList())
+                .orEmpty()
+        }
     val words = rememberChangedWords(remember(diff) { listOfNotNull(diff?.diff) })
     val inOrder = remember(words) { words.firstOrNull().orEmpty().flatten() }
     val interactive = enabled && store.canChoose(view)
@@ -243,6 +284,18 @@ internal fun DiffPane(
         item {
             Column(Modifier.padding(horizontal = pageEdge).padding(bottom = 8.dp)) {
                 Text(fileLabel(s.path.orEmpty()), inlineContent = marks)
+                when (diff?.fallback) {
+                    "history" ->
+                        ForgeQuiet(
+                            "Earlier commit no longer in this pull request. Showing the whole change."
+                        )
+                    "unavailable" ->
+                        ForgeQuiet("Cannot compare these commits. Showing the whole change.")
+                }
+                if (s.since != null)
+                    ForgeButton("Whole change", "whole-change", enabled = enabled) {
+                        s.path?.let { store.openFile(it) }
+                    }
                 ForgeStatus(store, view, Part.DIFF, enabled)
                 ForgeStatus(store, view, Part.EXPAND, enabled)
                 if (!enabled && diff != null) Text("Showing previous data")

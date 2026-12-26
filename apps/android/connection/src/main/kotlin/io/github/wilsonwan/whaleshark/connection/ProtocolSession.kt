@@ -189,6 +189,7 @@ internal class ProtocolSession(
             NEW_FOLDER,
             "review-requests",
             "pull-chains",
+            "forge-since-look",
             GITHUB_REPOSITORIES,
             "github-run-approval",
             SHARED_PROJECTS,
