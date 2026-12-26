@@ -802,6 +802,7 @@ class SessionExamplesTest {
                     p["fast"]?.jsonPrimitive?.boolean,
                     p["ultracode"]?.jsonPrimitive?.boolean,
                 )
+            "sessions.suggestName" -> suggestName(session(), p.str("title"))
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.keep" -> keepSession(session(), p.flag("kept"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
@@ -1151,6 +1152,7 @@ class SessionExamplesTest {
                 "sessions.sendQueued",
                 "sessions.restoreQueued",
                 "sessions.answer",
+                "sessions.suggestName",
                 "sessions.rename",
                 "sessions.keep",
                 "sessions.pin",
@@ -1427,6 +1429,7 @@ class SessionExamplesTest {
                                     "projects.clone" -> "clone"
                                     "sessions.worktree" -> "sessionFolder"
                                     "sessions.copy" -> "session"
+                                    "sessions.suggestName" -> "title"
                                     "devices.openBuild",
                                     "devices.start",
                                     "devices.create",

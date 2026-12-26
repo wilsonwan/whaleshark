@@ -37,6 +37,7 @@ internal val announcedFeatures =
         "quote-places",
         "keep-runs",
         "manual-wake",
+        "suggest-name",
         "agent-fields",
         "github-sign-in",
         "github-tool",

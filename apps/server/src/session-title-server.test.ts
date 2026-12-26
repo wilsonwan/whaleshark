@@ -76,8 +76,15 @@ describe("Claude Code titles", () => {
       .toBe("Task " + text);
     expect(await turn(client, session, "Something else")).toBe("done");
     expect(changes(client, session).at(-1)?.title).toBe("Task " + text);
-    await stop(server);
     expect(calls()).toHaveLength(1);
+    const before = "Task " + text;
+    const { title } = await client.client.call("sessions.suggestName", { session, title: before });
+    expect(title).toContain("Something else");
+    expect((await entityData(client, "session", session)).title).toBe(title);
+    await client.client.call("sessions.rename", { session, title: before, expected: title });
+    expect((await entityData(client, "session", session)).title).toBe(before);
+    await stop(server);
+    expect(calls()).toHaveLength(2);
     const [call] = calls();
     expect(dirname(call.folder)).toBe(dataDir);
     expect(call).toMatchObject({ files: [], mode: 0o700 });
@@ -112,8 +119,12 @@ describe("Claude Code titles", () => {
     expect(await turn(client, session, text)).toBe("done");
     await server.waitForLog(new RegExp("could not write the title of session " + session));
     expect(changes(client, session).at(-1)?.title).toBe(text);
+    await expect(
+      client.client.call("sessions.suggestName", { session, title: text }),
+    ).rejects.toThrow(/writer did not answer/);
+    expect((await entityData(client, "session", session)).title).toBe(text);
     await stop(server);
-    expect(calls()).toHaveLength(1);
+    expect(calls()).toHaveLength(2);
     expect(server.stderr()).not.toMatch(/The original message/);
   });
 

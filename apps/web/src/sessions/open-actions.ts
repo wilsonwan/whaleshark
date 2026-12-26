@@ -9,7 +9,7 @@ export type OpenSessionAction = "archive" | "snooze" | "pin";
 
 interface Handler {
   /** Acts as the row menu of the session does: asking first and offering Undo. `pin` also unpins. */
-  act: (id: string, action: OpenSessionAction, until?: number) => void;
+  act: (id: string, action: OpenSessionAction | "suggest", until?: number) => void;
 }
 
 let handler: Handler | null = null;
@@ -37,7 +37,7 @@ export function actOnOpenSession(action: OpenSessionAction, until?: number) {
 }
 
 /** Acts on a session as its row menu does, showing the sidebar so its Undo can be reached. */
-export function actAsRow(id: string, action: OpenSessionAction, until?: number) {
+export function actAsRow(id: string, action: OpenSessionAction | "suggest", until?: number) {
   showSidebar();
   handler?.act(id, action, until);
 }

@@ -459,6 +459,7 @@ private fun AwayMark(name: String) {
 @Composable
 internal fun RowFailure(actions: RowActions?) {
     val message = actions?.failure ?: return
+    val brief = actions.failedAction == RowAction.SUGGEST
     Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             message,
@@ -466,6 +467,8 @@ internal fun RowFailure(actions: RowActions?) {
                 .heightIn(max = 88.dp)
                 .verticalScroll(rememberScrollState())
                 .semantics { liveRegion = LiveRegionMode.Polite },
+            maxLines = if (brief) 1 else Int.MAX_VALUE,
+            overflow = if (brief) TextOverflow.Ellipsis else TextOverflow.Clip,
             color = MaterialTheme.colorScheme.error,
         )
         IconAction(LineIcons.x, "Dismiss", "dismiss-row-failure", onClick = actions::dismissFailure)

@@ -172,6 +172,11 @@ test("a refused key leaves the first words and only the reason reaches the log",
   await expect.poll(() => h.logs.join("\n")).toContain("refused the key");
   expect(h.title(session)).toBe("Keep these words");
   expect(api.requests).toBe(1);
+  await expect(h.sessions.suggestName({ session, title: "Keep these words" })).rejects.toThrow(
+    "refused the key",
+  );
+  expect(h.title(session)).toBe("Keep these words");
+  expect(api.requests).toBe(2);
   expect(JSON.stringify([h.logs, h.sessions.read({ sessions: [session] })])).not.toContain(key);
 });
 
@@ -263,6 +268,29 @@ test("the connection survives agent selection; only a matching endpoint can use 
   expect(await state()).toEqual({ keySet: false, canWriteTitles: true });
   expect(api.requests).toBe(5);
   expect(JSON.stringify(h.logs)).not.toContain(key);
+});
+
+test("suggesting uses the chosen model once and rejects an unusable answer without a fallback", async () => {
+  const own = vi.fn(async () => "Fallback");
+  const write = vi.fn(async (_options: TitleOptions) => "  ");
+  const h = await setup({ ...fakeAdapterWith({}), title: write }, { title: own });
+  await h.set(selected);
+  const session = await h.start();
+  const title = "Before";
+  h.sessions.rename({ session, title });
+  h.sessions.send({ session, text: "New work" });
+  await expect(h.handlers["sessions.suggestName"]({ session, title }, h.call)).rejects.toThrow(
+    "usable name",
+  );
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      model: "fake-large",
+      thinkingLevel: "high",
+      text: expect.stringContaining("New work"),
+    }),
+  );
+  expect(own).not.toHaveBeenCalled();
+  expect(h.title(session)).toBe(title);
 });
 
 test("by default all four operations use the session adapter without overrides", async () => {
@@ -426,6 +454,9 @@ test.each(["agent", "project"])(
       expect(h.sessions.read({ sessions: [session] }).sessions[0]!.data.request?.kind).toBe(
         "trust",
       ),
+    );
+    await expect(h.sessions.suggestName({ session, title: value })).rejects.toThrow(
+      "cannot go to the title writer",
     );
     expect(title).not.toHaveBeenCalled();
     expect(h.title(session)).toBe(value);

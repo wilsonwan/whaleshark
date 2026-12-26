@@ -12,6 +12,7 @@ import {
   goOnFeature,
   keepRunsFeature,
   manualWakeFeature,
+  suggestNameFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -75,6 +76,7 @@ function sampleConnection(id: string, name: string): MachineState {
       goOnFeature,
       keepRunsFeature,
       manualWakeFeature,
+      suggestNameFeature,
       sayInsteadFeature,
       newFolderFeature,
       gitFoldersFeature,

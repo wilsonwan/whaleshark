@@ -1453,6 +1453,7 @@ function serverHandlers(
     "sessions.sendQueued": (params) =>
       sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
+    "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),

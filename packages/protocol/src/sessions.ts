@@ -440,7 +440,16 @@ export const sessionTitleSchema = z
     `expected 1 to ${maxTitleLength} characters once trimmed, with no control character and no unpaired surrogate`,
   );
 
+export const suggestNameFeature = "suggest-name";
+
+export const sessionsSuggestNameParamsSchema = z.object({
+  session: entityIdSchema,
+  title: sessionTitleSchema,
+});
+export const sessionsSuggestNameResultSchema = z.object({ title: sessionTitleSchema });
+
 export const sessionsRenameParamsSchema = z.object({
+  expected: sessionTitleSchema.optional(),
   session: entityIdSchema,
   title: sessionTitleSchema,
 });

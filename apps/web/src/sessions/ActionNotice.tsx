@@ -96,10 +96,20 @@ function NoticeBody({
     >
       <CircleAlert aria-hidden className="mt-1.5 size-4 shrink-0 stroke-[1.75] text-error" />
       <div className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">
-        <p className="text-primary">
-          Could not {failure.action} "<bdi>{cut(failure.title, titleLimit)}</bdi>"
+        {failure.action !== "suggest a new name for" && (
+          <p className="text-primary">
+            Could not {failure.action} "<bdi>{cut(failure.title, titleLimit)}</bdi>"
+          </p>
+        )}
+        <p
+          className={
+            failure.action === "suggest a new name for"
+              ? "truncate text-small text-error"
+              : "text-small text-muted"
+          }
+        >
+          {cut(failure.message, messageLimit)}
         </p>
-        <p className="text-small text-muted">{cut(failure.message, messageLimit)}</p>
       </div>
       <IconButton label="Dismiss" icon={<X />} onClick={onDismiss} />
     </div>

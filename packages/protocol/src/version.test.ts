@@ -89,6 +89,7 @@ describe("compatibility", () => {
       "quote-places",
       "keep-runs",
       "manual-wake",
+      "suggest-name",
       "missions",
       "start-anew",
     ]);

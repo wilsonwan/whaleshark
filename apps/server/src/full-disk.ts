@@ -152,6 +152,7 @@ const bringing = [
   "sessions.compact",
   "sessions.editQueued",
   "sessions.moveToWorktree",
+  "sessions.suggestName",
   "sessions.rename",
   "sessions.send",
   "sessions.start",

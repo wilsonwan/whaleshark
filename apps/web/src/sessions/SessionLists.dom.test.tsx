@@ -940,6 +940,7 @@ describe("row actions", () => {
         ...places,
         "Pin",
         "Rename",
+        "Suggest a new name",
         "Mark as unread",
         "Move to worktree…",
         "Details",
@@ -950,6 +951,7 @@ describe("row actions", () => {
         ...places,
         "Pin",
         "Rename",
+        "Suggest a new name",
         "Mark as read",
         "Snooze",
         "Archive",
@@ -976,6 +978,7 @@ describe("row actions", () => {
       expect(menuItems()).toEqual([
         ...places,
         "Rename",
+        "Suggest a new name",
         "Mark as unread",
         "Wake now",
         "Archive",
@@ -985,7 +988,14 @@ describe("row actions", () => {
       await closeMenu(user);
       await user.click(screen.getByRole("button", { name: /^Archived/ }));
       await openMenu("Gone");
-      expect(menuItems()).toEqual([...places, "Rename", "Mark as unread", "Unarchive", "Details"]);
+      expect(menuItems()).toEqual([
+        ...places,
+        "Rename",
+        "Suggest a new name",
+        "Mark as unread",
+        "Unarchive",
+        "Details",
+      ]);
     });
 
     test("a place opens the session with its tab, and says how much is there", async () => {

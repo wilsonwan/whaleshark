@@ -246,6 +246,8 @@ object SessionMethods {
     val moveQueued = SessionMethod("sessions.moveQueued") { Unit }
     val sendQueued = SessionMethod("sessions.sendQueued") { Unit }
     val restoreQueued = SessionMethod("sessions.restoreQueued") { Unit }
+    val suggestName =
+        SessionMethod("sessions.suggestName") { it.text("title", Limits.MAX_TITLE_LENGTH) }
     val rename = SessionMethod("sessions.rename") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
@@ -451,6 +453,7 @@ object SessionMethods {
                 moveQueued,
                 sendQueued,
                 restoreQueued,
+                suggestName,
                 rename,
                 pin,
                 keep,

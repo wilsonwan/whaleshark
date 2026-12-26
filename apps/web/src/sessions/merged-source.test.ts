@@ -121,6 +121,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     pin: [],
     unpin: [],
     rename: ["title"],
+    suggestName: ["title"],
     snooze: [999],
     wake: [],
     archive: [],
@@ -327,6 +328,25 @@ test("each directory resumes its own cursor, resyncs gaps, and keeps stale rows 
   expect(state().sessions[0]).toBe(first);
   expect(state().sessions[1]?.id).toBe(forgeId + "/replacement");
   expect(state().archivedCount).toBeNull();
+});
+
+test("a suggestion and Undo use the id on the owning computer", async () => {
+  const { source, b } = await live();
+  const owner = source.forMachine(forgeId);
+  const pending = owner.suggestName(key, "Before");
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "sessions.suggestName",
+    params: { session: raw, title: "Before" },
+  });
+  b.replyTo("sessions.suggestName", result({ title: "After" }));
+  expect(await pending).toEqual(ok("After"));
+  const undo = owner.rename(key, "Before", "After");
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "sessions.rename",
+    params: { session: raw, title: "Before", expected: "After" },
+  });
+  b.replyTo("sessions.rename", result({}));
+  expect(await undo).toEqual(ok(undefined));
 });
 
 test("a links request goes to the session's own machine with its id there", async () => {
