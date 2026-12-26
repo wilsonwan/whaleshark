@@ -94,6 +94,7 @@ export const cutOffNotice = (cut: CutOff) =>
 const byAgent = new Set<string | undefined>(["agent", "thinking", "tool", "subagent", "request"]);
 
 interface CutItem {
+  seq?: number;
   kind?: string;
   text?: string;
   startsTurn?: boolean;
@@ -101,7 +102,11 @@ interface CutItem {
   attachments?: readonly { id: string }[];
 }
 
+type Recovery = { seq: number } & ({ accepted: true } | { prefix: CutMessage });
+
 export interface CutMessage {
+  seq?: number;
+  combined?: true;
   text: string;
   attachments: string[];
 }
@@ -110,7 +115,10 @@ export interface CutMessage {
  * What the last turn of `items` was in the middle of. `message` is what began it, unless the agent
  * did something with it, also when a restart gave it again.
  */
-export function lastTurn(items: readonly CutItem[]): { asked: boolean; message?: CutMessage } {
+export function lastTurn(
+  items: readonly CutItem[],
+  recovery?: Recovery,
+): { asked: boolean; message?: CutMessage } {
   const start = items.findLastIndex(({ kind, startsTurn }) => kind === "user" || startsTurn);
   const asked = items
     .slice(Math.max(start, 0))
@@ -125,7 +133,21 @@ export function lastTurn(items: readonly CutItem[]): { asked: boolean; message?:
     );
   if (!message || isAnswered) return { asked };
   const attachments = message.attachments?.map(({ id }) => id) ?? [];
-  return { asked, message: { text: message.text ?? "", attachments } };
+  const text = message.text ?? "";
+  if (recovery && recovery.seq === message.seq) {
+    if ("accepted" in recovery) return { asked };
+    const { prefix } = recovery;
+    return {
+      asked,
+      message: {
+        seq: message.seq,
+        combined: true,
+        text: prefix.text + "\n\n" + text,
+        attachments: [...prefix.attachments, ...attachments],
+      },
+    };
+  }
+  return { asked, message: { seq: message.seq, text, attachments } };
 }
 
 const lostWords = "The last turn began with this message, which may not have reached you:";
@@ -162,6 +184,23 @@ export class CutOffStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+  }
+
+  saveRecovery(session: string, recovery: Recovery): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
+      .run("turn-recovery:" + session, JSON.stringify(recovery));
+  }
+
+  recovery(session: string): Recovery | undefined {
+    const value = this.#db
+      .prepare("SELECT value FROM settings WHERE name = ?")
+      .get("turn-recovery:" + session)?.value;
+    return typeof value === "string" ? (JSON.parse(value) as Recovery) : undefined;
+  }
+
+  clearRecovery(session: string): void {
+    this.#db.prepare("DELETE FROM settings WHERE name = ?").run("turn-recovery:" + session);
   }
 
   /** Reads what the last run of the server left. */

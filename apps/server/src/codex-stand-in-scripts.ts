@@ -937,6 +937,10 @@ export const standInScripts: Record<string, StandInScript> = {
     });
     await finish(player);
   },
+  async "accepted-exit"(player) {
+    await begin(player, "accepted-exit");
+    await player.exit(1);
+  },
   async "usage-exit"(player) {
     await begin(player, "usage-exit");
     await usage(player, 3);

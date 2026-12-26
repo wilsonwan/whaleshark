@@ -76,6 +76,9 @@ export function deleteProjectRecords(
   run(`DELETE FROM settings WHERE name IN (
     SELECT 'queue-quotes:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${ofProject})
   )`);
+  run(
+    `DELETE FROM settings WHERE name IN (SELECT 'turn-recovery:' || id FROM sessions WHERE project_id = ?)`,
+  );
   run(`DELETE FROM queue_entries WHERE session_id IN (${ofProject})`);
   run(`DELETE FROM timeline_items WHERE session_id IN (${ofProject})`);
   run(

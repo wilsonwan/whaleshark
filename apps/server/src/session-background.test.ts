@@ -601,6 +601,34 @@ test("a message that the agent did nothing with yet is given again", async () =>
   expect(h.agent.last().turns[0]).toMatch(/may not have reached you:\n\nPaint the fence$/);
 });
 
+test("a restart continues an accepted turn without repeating its message or picture", async () => {
+  const { db, id, done, sessions, clock, report } = await inTurn();
+  done();
+  const picture = addPicture(db, clock.now());
+  sessions.send({ session: id, text: "Paint the fence", attachments: [picture] });
+  await tick();
+  report({ type: "turn-accepted" });
+  await sessions.close();
+  const next = await restart(db);
+  expect(next.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+  expect(next.agent.last().turnAttachments).toEqual([[]]);
+});
+
+test("a restart continues without repeating a steer and picture the agent took", async () => {
+  const { db, id, done, send, sessions, clock, report, agent } = await inTurn();
+  done();
+  await send(id, "Paint the fence");
+  report({ type: "turn-accepted" });
+  const picture = addPicture(db, clock.now());
+  sessions.send({ session: id, text: "In green", attachments: [picture], delivery: "steer" });
+  const { key } = agent.last().steers[0]!;
+  report({ type: "message-taken", key });
+  await sessions.close();
+  const next = await restart(db);
+  expect(next.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+  expect(next.agent.last().turnAttachments).toEqual([[]]);
+});
+
 test("a server that crashes in the middle of turns again and again begins one turn", async () => {
   const { db, id } = await inTurn();
   await restart(db, goOnAfterMs - 1);
@@ -680,6 +708,40 @@ test("a person who writes before it goes on does not take the message away that 
     ),
   ]);
 });
+
+test.each([false, true])(
+  "a second restart keeps both messages and the picture while the agent opens (has reference: %s)",
+  async (hasReference) => {
+    const { db, sessions, clock, report } = setup();
+    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    const picture = addPicture(db, clock.now());
+    sessions.send({ session: id, text: "Paint the fence", attachments: [picture] });
+    await tick();
+    if (hasReference) report({ type: "reference", reference: "conversation" });
+    await sessions.close();
+    const h = await restart(db, 0);
+    let release = () => {};
+    h.agent.failures.hold = new Promise<void>((resolve) => (release = resolve));
+    await h.send(id, "In green");
+    expect(h.agent.opens.held).toBe(1);
+    const closing = h.sessions.close();
+    release();
+    await closing;
+    expect(h.agent.opened.flatMap(({ turns }) => turns)).toEqual([]);
+    const next = await restart(db);
+    expect(next.agent.last().turns).toEqual([
+      expect.stringContaining("Paint the fence\n\nIn green"),
+    ]);
+    expect(next.agent.last().turns[0]?.match(/From Whaleshark/g)).toHaveLength(1);
+    expect(next.agent.last().turnAttachments).toMatchObject([[{ name: "fence.png" }]]);
+    next.report({ type: "reference", reference: "conversation" });
+    next.report({ type: "turn-accepted" });
+    await next.sessions.close();
+    const continued = await restart(db);
+    expect(continued.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+    expect(continued.agent.last().turnAttachments).toEqual([[]]);
+  },
+);
 
 test("a message whose attachment is gone is given again without it", async () => {
   const { db, sessions, clock } = setup();

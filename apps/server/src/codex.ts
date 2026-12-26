@@ -778,6 +778,7 @@ class CodexSession implements AdapterSession {
     if (typeof started !== "string" || started === "" || started.length > maxTurnIdLength) {
       return this.#giveUp(unreadableAnswerText);
     }
+    this.#report({ type: "turn-accepted" });
     this.#started(turn, started);
   }
 

@@ -663,6 +663,7 @@ describe("open", () => {
       expect(events).toEqual([
         { type: "reference", reference: "thread-1" },
         { type: "commands", commands: [] },
+        { type: "turn-accepted" },
         { type: "point", point: { after: "turn-1" } },
         { type: "turn-ended", outcome: "done" },
       ]);
