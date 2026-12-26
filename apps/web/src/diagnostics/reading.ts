@@ -22,10 +22,10 @@ export function standingOf({ connection, settings }: SettingsTarget): Standing {
 export interface Reading {
   target: SettingsTarget;
   standing: Standing;
-  /** Undefined until it has answered for the first time. */
+  /** Only the answer for the current range and connection. */
   report: DiagnosticsReport | undefined;
   failure: string | undefined;
-  /** Whether what is shown is of another time than the one chosen, which is on its way. */
+  /** Waiting for the current answer. */
   stale: boolean;
 }
 
@@ -80,7 +80,7 @@ export function useReadings(targets: readonly SettingsTarget[], range: ReportRan
     return {
       target,
       standing,
-      report: answer?.outcome.ok ? answer.outcome.value : undefined,
+      report: current && answer.outcome.ok ? answer.outcome.value : undefined,
       failure:
         current && !answer.outcome.ok && answer.outcome.failure.code !== "not_found"
           ? answer.outcome.failure.message

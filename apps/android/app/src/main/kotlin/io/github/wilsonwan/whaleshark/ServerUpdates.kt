@@ -317,16 +317,28 @@ internal fun NeedsNewerServer(
     }
 
 @Composable
-internal fun UpdateAll(machines: List<Machine>) {
+internal fun UpdateAll(machines: List<Machine>, inReport: Boolean = false) {
     val older = machines.filter { machine ->
         key(machine.entry.id) { machine.updateStage() }
             .let {
-                it is UpdateStage.Older && !it.asks || it is UpdateStage.Failed && !it.asks
+                it is UpdateStage.Older && !it.asks ||
+                    !inReport && it is UpdateStage.Failed && !it.asks
             }
     }
-    if (machines.size < 2) return
+    if (inReport)
+        for (machine in machines) {
+            if (older.size >= 2 && machine in older) continue
+            key(machine.entry.id) { UpdateHere({ it.entry.id == machine.entry.id }) }
+        }
     if (older.size < 2) {
-        Spacer(Modifier.height(touchTarget + 20.dp))
+        if (!inReport && machines.size >= 2) Spacer(Modifier.height(touchTarget + 20.dp))
+        return
+    }
+    val label =
+        if (inReport && older.size != machines.size) "Update ${older.size} servers"
+        else "Update all"
+    if (inReport) {
+        UpdateTogether(older, label)
         return
     }
     Row(
@@ -339,8 +351,13 @@ internal fun UpdateAll(machines: List<Machine>) {
             Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
         )
-        Action("Update all", "server-update-all", look = Look.FILLED) {
-            older.forEach { it.updates.update() }
-        }
+        UpdateTogether(older, label)
+    }
+}
+
+@Composable
+private fun UpdateTogether(older: List<Machine>, label: String) {
+    Action(label, "server-update-all", look = Look.FILLED) {
+        older.forEach { it.updates.update() }
     }
 }

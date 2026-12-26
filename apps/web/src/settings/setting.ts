@@ -164,7 +164,16 @@ function unavailable(target: SettingsTarget): string {
 export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
   const targets = useTargets(own);
   const { all: whole, several } = useScope();
-  const all = whole && !own;
+  return useTargetSetting(setting, targets, whole && !own, several, own);
+}
+
+export function useTargetSetting<Value>(
+  setting: Setting<Value>,
+  targets: readonly SettingsTarget[],
+  all = true,
+  several = targets.length > 1,
+  own: Own = false,
+) {
   useSyncExternalStore(
     subscribe,
     () => version,

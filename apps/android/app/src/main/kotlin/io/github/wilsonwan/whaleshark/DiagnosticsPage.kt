@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -32,9 +31,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
-private const val ABOUT_DIAGNOSTICS = "What was slow or failed. Each computer keeps its own record."
+private const val ABOUT_DIAGNOSTICS = "What was slow or failed on your computers lately."
 private const val SHOWN_AT_FIRST = 6
-private const val OLD_ANSWER = 0.6f
 private const val CLOCK_PERIOD = 60_000L
 private val sideRoom = 20.dp
 private val twoColumns = 600.dp
@@ -93,7 +91,7 @@ internal fun DiagnosticsPage(
     val state = remember { DiagnosticsState(scope) }
     val one = machines.find { it.entry.id == chosen }
     val shown = one?.let(::listOf) ?: machines
-    val sources = shown.map { key(it.entry.id) { it.diagnosticsSource() } }
+    val sources = machines.map { key(it.entry.id) { it.diagnosticsSource() } }
     LifecycleResumeEffect(state) { onPauseOrDispose { state.leave() } }
     LifecycleResumeEffect(sources, range) {
         state.observe(sources, range)
@@ -106,8 +104,10 @@ internal fun DiagnosticsPage(
             pulled = true
             state.observe(sources, range, refresh = true)
         }
-    val readings = sources.map { state.reading(it, range) }
+    val all = sources.map { state.reading(it, range) }
+    val readings = all.filter { one == null || it.source.id == one.entry.id }
     val off = readings.isNotEmpty() && readings.all { it.source.standing == Standing.OFF }
+    val canSave = all.any { it.source.standing != Standing.OFF }
     val agent = rememberAskAgent(machines, ask)
     Page("Diagnostics", back, Modifier.testTag("diagnostics")) {
         PullArea(refresh, Modifier.weight(1f).fillMaxWidth()) {
@@ -135,7 +135,7 @@ internal fun DiagnosticsPage(
                         ) {
                             chosen = it
                         }
-                        if (!off)
+                        if (canSave)
                             Segments(
                                 ReportRange.entries.map { Segment(it.label, "range-${it.wire}") },
                                 range.ordinal,
@@ -145,17 +145,16 @@ internal fun DiagnosticsPage(
                             ) {
                                 range = ReportRange.entries[it]
                             }
-                        if (off)
-                            Text(
-                                "The record is off, so there is nothing to show.",
-                                Modifier.padding(horizontal = sideRoom, vertical = 12.dp)
-                                    .testTag("record-off"),
-                            )
-                        else {
-                            for (reading in readings) QuietLine(reading)
-                            Report(state, readings, range, shown, split, agent, open)
+                        Report(state, readings, range, shown, split, agent, open) {
+                            QuietLines(all, machines, off)
+                            RecordPart(machines)
+                            if (canSave)
+                                SaveRecord(
+                                    all,
+                                    range,
+                                    Modifier.padding(horizontal = sideRoom, vertical = 8.dp),
+                                )
                         }
-                        RecordPart(shown) { if (!off) SaveRecord(readings, range, it) }
                     }
                 }
             }
@@ -163,25 +162,39 @@ internal fun DiagnosticsPage(
     }
 }
 
-/** A computer that has nothing to show, and why. */
 @Composable
-private fun QuietLine(reading: DiagnosticsReading) {
-    val source = reading.source
-    val line =
-        when {
-            source.standing == Standing.AWAY -> "${source.name} is not connected."
-            source.standing == Standing.TOO_OLD ->
-                "The server on ${source.name} is too old to say what was slow or failed."
-            source.standing == Standing.OFF -> "The record on ${source.name} is off."
-            reading.failure != null -> "${source.name} could not be read. ${reading.failure}"
-            else -> return
+private fun QuietLines(
+    readings: List<DiagnosticsReading>,
+    machines: List<Machine>,
+    off: Boolean,
+) {
+    if (off)
+        Text(
+            "The record is off, so there is nothing to show.",
+            Modifier.padding(horizontal = sideRoom, vertical = 12.dp).testTag("record-off"),
+        )
+    for ((reason, group) in readings.groupBy { it.source.standing to it.failure }) {
+        val (standing, failure) = reason
+        val names = group.map { it.source.name }.joined()
+        val many = group.size > 1
+        val line =
+            when {
+                standing == Standing.AWAY ->
+                    "$names ${if (many) "are" else "is"} offline and left out."
+                standing == Standing.TOO_OLD ->
+                    "$names ${if (many) "have" else "has"} an older server that cannot report this. " +
+                        if (many) "Update them." else "Update it."
+                standing == Standing.OFF && !off -> "The record is off on $names."
+                failure != null -> "$names could not be read. $failure"
+                else -> continue
+            }
+        Column(Modifier.padding(horizontal = sideRoom, vertical = 4.dp)) {
+            Caption(line)
+            if (standing == Standing.TOO_OLD) {
+                val ids = group.map { it.source.id }
+                UpdateAll(machines.filter { it.entry.id in ids }, inReport = true)
+            }
         }
-    Column(
-        Modifier.padding(horizontal = sideRoom, vertical = 4.dp)
-            .testTag("diagnostics-without-${source.id}")
-    ) {
-        Caption(line)
-        if (source.standing == Standing.TOO_OLD) UpdateHere({ it.entry.id == source.id })
     }
 }
 
@@ -194,35 +207,37 @@ private fun Report(
     split: Boolean,
     agent: AskAgent,
     open: (Machine, String) -> Unit,
+    record: @Composable () -> Unit,
 ) {
     val reports = readings.mapNotNull { reading ->
         reading.report?.let { ComputerReport(reading.source.id, reading.source.name, it) }
     }
-    val late = readings.filter { it.stale && it.report == null }.map { it.source.name }
-    if (late.isNotEmpty())
-        Caption(
-            if (reports.isEmpty()) "Reading the record…" else "Still reading ${late.joined()}…",
-            Modifier.padding(horizontal = sideRoom, vertical = 4.dp)
-                .testTag("diagnostics-reading")
-                .semantics { liveRegion = LiveRegionMode.Polite },
-        )
-    if (reports.isEmpty()) return
     val merged = remember(reports.map { it.report to it.name }) { merge(reports) }
     val times = rememberTimeWords()
     val words = remember(times) { DiagnosticsWords(times.zone, times.hours24) }
     val several = machines.size > 1
-    val old = readings.any { it.stale && it.report != null }
+    val late = readings.filter { it.stale }.map { it.source.name }
     val room = Modifier.padding(horizontal = sideRoom)
-    Column(if (old) Modifier.alpha(OLD_ANSWER) else Modifier) {
-        if (merged.empty) {
+    if (merged.findings.isNotEmpty() || reports.isNotEmpty() && late.isEmpty()) {
+        if (merged.empty)
             Text(
                 "Nothing was recorded in this time.",
                 room.padding(vertical = 12.dp).testTag("diagnostics-empty"),
             )
-            return@Column
+        else {
+            Group("What happened")
+            Findings(merged, several, range, words, agent)
         }
-        Group("Worth a look")
-        Findings(merged, several, range, words, agent)
+    }
+    if (late.isNotEmpty())
+        Caption(
+            if (reports.isEmpty()) "Reading the record…" else "Still reading ${late.joined()}…",
+            room.padding(vertical = 4.dp).testTag("diagnostics-reading").semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+    record()
+    Column {
         if (merged.columns.any { it.parts.total > 0 }) {
             Group("Where the time went")
             TimeColumns(merged.columns, range, words, split, room.padding(top = 8.dp))
@@ -270,9 +285,11 @@ private fun Findings(
                 (if (several) " on ${merged.young.joined()}" else "") +
                 "."
     val now = clock(CLOCK_PERIOD)
+    val period =
+        if (range == ReportRange.UPDATE) "since the update" else "in the last ${range.label}"
     if (merged.findings.isEmpty())
         Text(
-            tooYoung?.let { "Nothing failed. $it" } ?: "Nothing failed or got slower.",
+            tooYoung?.let { "Nothing failed. $it" } ?: "Nothing failed or was slow $period.",
             room.testTag("nothing-found"),
         )
     val shown = if (all) merged.findings else merged.findings.take(SHOWN_AT_FIRST)
@@ -508,31 +525,52 @@ private fun Turn(
         }
 }
 
-/** A switch for the record of each computer, and [save] under them. */
 @Composable
-private fun RecordPart(machines: List<Machine>, save: @Composable (Modifier) -> Unit) {
-    Group("The record")
-    for (machine in machines) key(machine.entry.id) {
-        val target = machine.settingsTarget()
-        val on = target?.settings?.keepRecord
-        if (on != null) {
-            val targets = SettingsTargets(listOf(target), all = false, several = false)
-            val several = machines.size > 1
-            SwitchRow(
-                "Keep a record of what happened" + if (several) " on ${machine.name}" else "",
-                if (several) "keep-record-${machine.entry.id}" else "keep-record",
-                on,
-                "Times, counts and errors only. No messages, names or code. Turning it off deletes it",
-                enabled = targets.enabled,
-            ) {
-                targets.save(SettingsChange(keepRecord = it))
-            }
-            for (failure in targets.failures) Box(
-                Modifier.padding(horizontal = sideRoom, vertical = 4.dp)
-            ) {
-                MessageLine(failure)
-            }
+private fun RecordPart(machines: List<Machine>) {
+    val available = connectedTargets(machines).filter { it.settings.keepRecord != null }
+    if (available.isEmpty()) return
+    val targets = SettingsTargets(available, all = true, several = machines.size > 1)
+    val on = available.all { it.settings.keepRecord == true }
+    val mixed = !on && available.any { it.settings.keepRecord == true }
+    val names = available.map { it.machine.name }.joined()
+    var asking by
+        remember(available.map { it.machine.entry.id }, names, on) {
+            mutableStateOf(false)
         }
+    Group("The record")
+    SwitchRow(
+        "Keep a record of what happened",
+        "keep-record",
+        on,
+        if (mixed) "Some records are off. Switch on for all connected computers."
+        else "On all connected computers.",
+        enabled = targets.enabled,
+    ) {
+        if (it) targets.save(SettingsChange(keepRecord = true)) else asking = true
     }
-    save(Modifier.padding(horizontal = sideRoom, vertical = 8.dp))
+    if (asking)
+        Confirm(
+            "Turn off recording and delete the record on $names?",
+            "Turn off and delete",
+            { asking = false },
+        ) {
+            asking = false
+            if (targets.enabled) targets.save(SettingsChange(keepRecord = false))
+        }
+    val room = Modifier.padding(horizontal = sideRoom, vertical = 4.dp)
+    for (failure in targets.failures) Box(room) { MessageLine(failure) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Action(
+        "How this works",
+        "record-help",
+        room.semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+    ) {
+        expanded = !expanded
+    }
+    if (expanded)
+        Caption(
+            "Each computer keeps times, counts and errors. No messages, names or code. " +
+                "Turning the record off deletes it. Saving includes all available records.",
+            room,
+        )
 }

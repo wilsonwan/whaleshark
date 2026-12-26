@@ -46,10 +46,6 @@ internal fun Machine.diagnosticsSource(): DiagnosticsSource {
     return DiagnosticsSource(entry.id, name, sessions, connection, standing)
 }
 
-/**
- * What is known of a computer. [report] may be of another time than the one chosen, which is then
- * on its way, and [stale] says so.
- */
 internal class DiagnosticsReading(
     val source: DiagnosticsSource,
     val report: DiagnosticsReport?,
@@ -83,7 +79,7 @@ internal class DiagnosticsState(
 
     /**
      * Asks those of [sources] that were not asked for [range] on their connection, or all of them
-     * with [refresh]. The last answers stay until new ones arrive.
+     * with [refresh]. Only answers for the selected range and connection are shown.
      */
     fun observe(sources: List<DiagnosticsSource>, range: ReportRange, refresh: Boolean = false) {
         for (source in sources) if (source.standing == Standing.OFF) answers.remove(source.id)
@@ -149,7 +145,7 @@ internal class DiagnosticsState(
         val failure = answer?.result as? SessionResult.Failure
         return DiagnosticsReading(
             source,
-            (answer?.result as? SessionResult.Success)?.value,
+            (answer?.result as? SessionResult.Success)?.value?.takeIf { current },
             failure?.takeIf { current && it.code != "not_found" }?.message,
             stale = source.standing == Standing.ASK && !current,
         )

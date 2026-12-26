@@ -314,22 +314,32 @@ const isOlder = ({ update }: MachineSummary) =>
   (update?.state === "older" || update?.state === "failed") && !update.asks;
 
 /** Updates every older server at the same time. Nothing while there are fewer than two. */
-export function UpdateAll() {
+export function UpdateAll({ only }: { only?: readonly (string | null)[] }) {
   const { setup } = useDesktop();
   const { machines } = useMachines();
-  if (!setup || machines.length < 2) return null;
-  const older = machines.filter(isOlder);
-  if (older.length < 2) return <div aria-hidden className="h-11.5" />;
+  const older = machines.filter(
+    (row) => isOlder(row) && (!only || (row.update?.state === "older" && only.includes(row.id))),
+  );
+  if (!setup) return null;
+  const group = older.length >= 2;
+  const separate = only
+    ?.filter((id) => !group || !older.some((row) => row.id === id))
+    .map((id) => <UpdateHere key={id} machine={id} />);
+  if (!group)
+    return separate ?? (machines.length < 2 ? null : <div aria-hidden className="h-11.5" />);
   return (
     <div className="flex items-center gap-3 px-3.5 py-1.5">
-      <span className="min-w-0 flex-1 text-small text-muted">{older.length} older servers</span>
+      {!only && (
+        <span className="min-w-0 flex-1 text-small text-muted">{older.length} older servers</span>
+      )}
       <Button
         onClick={() => {
           for (const { id } of older) void setup.update(id);
         }}
       >
-        Update all
+        {only && only.length !== older.length ? `Update ${older.length} servers` : "Update all"}
       </Button>
+      {separate}
     </div>
   );
 }
