@@ -34,6 +34,7 @@ import {
 } from "./model";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
+import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
@@ -363,6 +364,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "compaction":
       content = <CompactionLine item={item} />;
+      break;
+    case "session-move":
+      content = <MoveLine item={item} />;
       break;
     case "agent-switch":
       content = <AgentSwitchLine item={item} />;

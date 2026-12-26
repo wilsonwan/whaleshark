@@ -929,6 +929,13 @@ export class SessionStore {
       .run(queueLinksKey(session, id), JSON.stringify(links));
   }
 
+  queueLinks(session: string, id: string) {
+    const value = this.db
+      .prepare("SELECT value FROM settings WHERE name = ?")
+      .get(queueLinksKey(session, id))?.value;
+    return typeof value === "string" ? quoteLinksSchema.parse(JSON.parse(value)) : undefined;
+  }
+
   #takeQueueLinks(session: string, id: string) {
     const value = this.db
       .prepare("DELETE FROM settings WHERE name = ? RETURNING value")

@@ -175,6 +175,7 @@ describe("client connection", () => {
           "manual-wake",
           "suggest-name",
           "delete-session",
+          "session-move",
           "missions",
           "start-anew",
           "computer-use",

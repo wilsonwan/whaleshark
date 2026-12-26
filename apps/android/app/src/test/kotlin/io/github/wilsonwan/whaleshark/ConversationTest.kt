@@ -279,6 +279,11 @@ class ConversationTest {
         show { key(index.intValue) { Shown(examples[index.intValue]) } }
         for ((i, item) in examples.withIndex()) {
             compose.runOnIdle { index.intValue = i }
+            val move = item.content as? ItemContent.SessionMove
+            if (move != null) {
+                await(hasText(move.moveWords()))
+                continue
+            }
             val id = item.seq.toInt()
             if (item.content is ItemContent.Agent) {
                 await(hasText(agents.getValue(id), substring = true))

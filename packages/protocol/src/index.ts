@@ -94,3 +94,5 @@ export * from "./version.ts";
 export * from "./worktrees.ts";
 export * from "./forward-frames.ts";
 export * from "./forward-streams.ts";
+export * from "./session-move.ts";
+export * from "./session-move-methods.ts";

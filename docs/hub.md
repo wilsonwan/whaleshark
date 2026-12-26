@@ -15,7 +15,8 @@ A hub can also lead your devices to a computer that they cannot reach directly. 
 [switch it on](#reach-a-computer-through-the-hub).
 
 It can also bring your computers together, so that
-[one may work on another](#let-your-computers-work-for-each-other). That is off as well.
+[one may work on another](#let-your-computers-work-for-each-other). That is off as well. Once they are
+linked, you can [move a session to another computer](move-a-session.md).
 
 The hub also makes the links with which [someone can watch a session](guests.md) in a browser. That is
 off too, until you switch it on.

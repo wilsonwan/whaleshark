@@ -79,8 +79,12 @@ const askedSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("modes"), claims: z.array(z.unknown()).max(maxClaimsAtOnce) }),
 ]);
 const saidSchema = z.discriminatedUnion("is", [
-  z.object({ is: z.literal("open"), link: z.int().min(1).max(1000) }),
-  z.object({ is: z.literal("here") }),
+  z.object({
+    is: z.literal("open"),
+    moves: z.literal(true).optional(),
+    link: z.int().min(1).max(1000),
+  }),
+  z.object({ is: z.literal("here"), moves: z.literal(true).optional() }),
   /** Its person ended the link here. */
   z.object({ is: z.literal("ended") }),
   /** Where it can be reached now. */

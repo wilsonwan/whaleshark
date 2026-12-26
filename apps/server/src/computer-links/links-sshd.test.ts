@@ -111,7 +111,7 @@ describe.skipIf(withoutSshd)("Linked computers", { timeout: 90_000 }, () => {
       key: Buffer.from(thief.publicKey).toString("base64"),
     });
     expect(admitted.state).toBe("admitted");
-    const opened = 'WHALESHARK-HUB 1 open\n{"is":"open","link":1}\n';
+    const opened = 'WHALESHARK-HUB 1 open\n{"is":"open","link":1,"moves":true}\n';
     const said = async (command: string | undefined, input: string) =>
       (await thief.run(command, { input })).stdout.replace(/^\{"is":"at",.*\n/m, "");
     for (const command of ["link", "id", "hub-take", "attach", "sh -c 'echo ran'", undefined])

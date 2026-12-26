@@ -1,3 +1,4 @@
+import { MoveItem } from "../session-move";
 import {
   deleteSessionFeature,
   keepRunsFeature,
@@ -259,6 +260,7 @@ export function RowMenuItems({
       ) : (
         <WorktreeItems session={session} invoker={invoker} />
       )}
+      <MoveItem session={session} invoker={invoker} busy={busy} enter={enter} />
       <MenuItem
         icon={<Info />}
         end={

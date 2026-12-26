@@ -46,6 +46,7 @@ import { HubWay } from "./hub-way.ts";
 import { PeerLine } from "./peer-line.ts";
 import { NowhereError } from "./sharing.ts";
 import { LinkStore, type From, type To } from "./store.ts";
+import type { MoveStream } from "./move-stream.ts";
 import { Taker } from "./taker.ts";
 import { Visitors, type VisitorsOptions } from "./visitors.ts";
 import { inWindows, otherHome, peerProblem } from "./words.ts";
@@ -84,6 +85,11 @@ export type LinkedWork = Omit<AwayWorkOptions, "clock" | "log" | "linked" | "her
   };
 
 export interface ComputerLinksOptions {
+  moves?: {
+    receive: (computer: string, stream: MoveStream) => Promise<void>;
+    changed: () => void;
+    ready: () => boolean;
+  };
   id: string;
   dataDir: string;
   uid: number;
@@ -161,6 +167,7 @@ export class ComputerLinks {
       shares: () => !!this.#store.kept.shares,
     });
     this.#taker = new Taker({
+      ...(options.moves && { move: options.moves.receive, ready: options.moves.ready }),
       run: (computer, asked, signal) => this.#visitors.run(computer, asked, signal),
       modes: (computer, claims) => this.#visitors.modes(computer, claims),
       all: (computer) => this.#visitors.all(computer),
@@ -265,7 +272,22 @@ export class ComputerLinks {
     };
   }
 
+  destination(computer: string) {
+    const { uses, to, hub } = this.#store.kept;
+    const line = this.#lines.get(computer);
+    const peer = to.find((one) => one.computer === computer);
+    if (!uses || !line || !peer || hub !== this.#options.hub.id) return;
+    return { name: peer.name, supported: line.supportsMoves, transfer: line.transfer.bind(line) };
+  }
+
+  source(computer: string) {
+    if (!this.#mayUseThis(computer)) return;
+    const { from, most } = this.#store.kept;
+    return { name: from.find((one) => one.computer === computer)!.name, most };
+  }
+
   #changed(): void {
+    this.#options.moves?.changed();
     if (!this.#followers.size) return;
     const state = this.#state();
     for (const follower of this.#followers) follower(state);

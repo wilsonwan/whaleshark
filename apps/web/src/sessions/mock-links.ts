@@ -185,6 +185,8 @@ export function mockLinks(
   return {
     links: (async (method, params) => answer(method, params)) as SessionSource["links"],
     setLinks: set,
+    read: (session: string) => held.get(session),
+    receive: (session: string, links: SessionLinks) => held.set(session, links),
     holds: ({ session, repository, number }: Params<"pullRequests.watch">) =>
       held.get(session)?.pulls.find(same({ repository: { ...repository, host: "" }, number })),
     setWatch(

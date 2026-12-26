@@ -35,7 +35,9 @@ export function mockGoingBack({
   const notHere = () =>
     failed<never>("The session cannot go back to this message.", errorCode.notAllowed);
   const boundary = (session: string) =>
-    items(session).findLastIndex((item) => item.kind === "agent-switch");
+    items(session).findLastIndex(
+      (item) => item.kind === "agent-switch" || item.kind === "session-move",
+    );
   const place = (session: string, item: string) =>
     items(session).findIndex(
       ({ id, kind }, index) => id === item && kind === "user" && index > boundary(session),

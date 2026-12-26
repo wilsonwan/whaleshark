@@ -296,6 +296,7 @@ export class Timeline {
     const content = parsed.data;
     if (
       content.kind === "user" ||
+      content.kind === "session-move" ||
       content.kind === "agent-switch" ||
       content.kind === "page" ||
       content.kind === "build" ||

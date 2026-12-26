@@ -1,3 +1,4 @@
+import { MoveStatus } from "../session-move";
 import { BackgroundPill } from "../background";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -108,15 +109,22 @@ function Conversation({ session, coordinates }: { session: Session; coordinates:
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} />
             <Fragment key={session.id}>
-              <Composer
-                session={session}
-                to={coordinates ? "the coordinator" : undefined}
-                onSent={() => timeline.current?.followEnd()}
-              >
-                <WorktreeNotice session={session} />
-                <CopyNotice session={session.id} />
-                {conversing ? null : <PlayerBar session={session.id} />}
-              </Composer>
+              <MoveStatus session={session}>
+                {(dismiss) => (
+                  <Composer
+                    session={session}
+                    to={coordinates ? "the coordinator" : undefined}
+                    onSent={() => {
+                      dismiss();
+                      timeline.current?.followEnd();
+                    }}
+                  >
+                    <WorktreeNotice session={session} />
+                    <CopyNotice session={session.id} />
+                    {conversing ? null : <PlayerBar session={session.id} />}
+                  </Composer>
+                )}
+              </MoveStatus>
             </Fragment>
           </div>
         </div>

@@ -49,6 +49,7 @@ export {
   type WorktreeDetails,
 } from "./data";
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
+export { mockNetwork } from "./mock-network";
 export { moved, putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
@@ -58,6 +59,7 @@ export { linkIssue, rememberIssue, useIssueLink } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
 export type { ArchivePart } from "./merged-archive";
 export {
+  moving,
   arrange,
   sectionOf,
   sessionOrder,

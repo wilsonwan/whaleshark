@@ -111,6 +111,7 @@ describe("compatibility", () => {
       "keep-runs",
       "manual-wake",
       "suggest-name",
+      "session-move",
       "delete-session",
       "missions",
       "start-anew",

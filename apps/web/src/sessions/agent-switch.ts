@@ -1,9 +1,11 @@
 import { errorCode } from "@whaleshark/protocol";
 import { isPermissionMode, permissionModes, startingMode } from "../permissions";
 import type { Agent } from "./data";
-import type { Session } from "./model";
+import { moving, type Session } from "./model";
 
 export function switchBlock(session: Session, startAnew = false) {
+  if (moving(session))
+    return { code: errorCode.sessionBusy, message: "Wait for the move to finish." };
   if (session.state === "needs-you")
     return { code: errorCode.sessionBusy, message: "Answer the open request before switching" };
   if (session.hold)

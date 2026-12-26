@@ -114,6 +114,7 @@ internal fun ConversationItem(
             }
             is ItemContent.Request -> RequestRecord(content) { open(row.key) }
             is ItemContent.AgentSwitch -> Mark(LineIcons.refreshCw, content.words())
+            is ItemContent.SessionMove -> MoveLine(content)
             is ItemContent.ToolRun,
             is ItemContent.Subagent,
             is ItemContent.Thinking -> Unit

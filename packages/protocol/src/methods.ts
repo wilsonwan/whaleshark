@@ -1,3 +1,4 @@
+import { sessionMoveMethods } from "./session-move-methods.ts";
 import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
@@ -286,7 +287,7 @@ export interface MethodSpec {
 }
 
 /**
- * A server answers exactly these methods, and a client checks each result against its entry.
+ * A client checks each result against its entry.
  * Objects drop the fields they do not know.
  */
 export const methods = {
@@ -654,6 +655,7 @@ export const methods = {
   },
   ...scheduleMethods,
   ...missionMethods,
+  ...sessionMoveMethods,
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;

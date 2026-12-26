@@ -1,5 +1,5 @@
 import { agentRunning } from "./current";
-import { folderOwner, type Session } from "./model";
+import { moving, folderOwner, type Session } from "./model";
 import {
   branchInstructionsSchema,
   branchPrefixSchema,
@@ -68,6 +68,7 @@ export function moveReason(source: SessionSource, session: Session, busy?: Reado
   const row = state?.sessions.find((s) => s.id === session.id && s.machine === session.machine);
   if (
     !row ||
+    moving(row) ||
     row.project !== session.project ||
     row.archivedAt !== null ||
     folderOwner(row, state?.sessions).worktree

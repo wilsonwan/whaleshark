@@ -135,18 +135,21 @@ export const sessionsSetModeParamsSchema = z.object({
 export const sessionsSetModeResultSchema = z.object({});
 
 /** `null` is the agent's default model, or the model's default level. */
-export const sessionsSetModelParamsSchema = z
+export const modelChoiceSchema = z
   .object({
-    session: entityIdSchema,
     model: modelIdSchema.nullable(),
     thinkingLevel: thinkingLevelIdSchema.nullable(),
-    fast: z.boolean().optional(),
-    ultracode: z.boolean().optional(),
   })
   .refine((params) => params.thinkingLevel === null || params.model !== null, {
     path: ["thinkingLevel"],
     message: "expected a model with a thinking level",
   });
+
+export const sessionsSetModelParamsSchema = modelChoiceSchema.safeExtend({
+  session: entityIdSchema,
+  fast: z.boolean().optional(),
+  ultracode: z.boolean().optional(),
+});
 
 export const sessionsSetModelResultSchema = z.object({});
 
@@ -293,9 +296,8 @@ export const sessionsRestoreQueuedParamsSchema = z.object({
 
 export const sessionsRestoreQueuedResultSchema = z.object({});
 
-export const sessionsStopParamsSchema = z.object({
-  session: entityIdSchema,
-});
+export const oneSessionSchema = z.object({ session: entityIdSchema });
+export const sessionsStopParamsSchema = oneSessionSchema;
 
 export const sessionsStopResultSchema = z.object({});
 
@@ -526,7 +528,7 @@ export const sessionsMarkReadParamsSchema = z.object({
 
 export const sessionsMarkReadResultSchema = z.object({});
 
-export const sessionsDeleteParamsSchema = z.object({ session: entityIdSchema });
+export const sessionsDeleteParamsSchema = oneSessionSchema;
 export const sessionsDeleteResultSchema = z.object({});
 
 export const sessionsMarkUnreadParamsSchema = z.object({

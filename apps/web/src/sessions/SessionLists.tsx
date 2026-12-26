@@ -1173,7 +1173,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           open={menuOpen}
           anchor={menu.anchor}
           onClose={() => setMenu((current) => (current ? { ...current, open: false } : null))}
-          finalFocus={() => (menu.renaming ? false : (focusTarget(menu.id, menu.index) ?? true))}
+          finalFocus={() =>
+            menu.renaming || document.activeElement?.closest('[role="dialog"]')
+              ? false
+              : (focusTarget(menu.id, menu.index) ?? true)
+          }
         >
           {chosen.length > 1 && selection.has(menu.id) ? (
             <SelectionMenuItems applicable={offered} busy={acting} act={actOnSelection} />

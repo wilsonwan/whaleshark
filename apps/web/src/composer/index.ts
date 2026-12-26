@@ -8,6 +8,7 @@ export { ExcerptChips } from "./ExcerptChips";
 export {
   Draft,
   draftFor,
+  moveDraft,
   hiddenKeyText,
   keepWords,
   machineOf,

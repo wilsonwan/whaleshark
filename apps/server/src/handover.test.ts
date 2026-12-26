@@ -65,6 +65,7 @@ test("the record quotes selected values in order, including revised items and no
   add({ kind: "newer", text: "private" });
   add({ ...agent, text: 42 });
   add(sample("compaction"));
+  add(sample("session-move"));
   const tools = (itemExamples as KnownItem[]).filter((i) => i.kind === "tool");
   for (const [index, kind] of ["command", "edit", "read", "search", "fetch", "other"].entries())
     add({

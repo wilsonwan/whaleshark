@@ -467,6 +467,10 @@ internal fun ShellScreen(shell: Shell) {
                 ::openProject,
                 { connection, id -> machineOf(connection)?.let { openSession(it, id) } },
                 { connection, row, to -> machineOf(connection)?.let { openPlace(it, row, to) } },
+                { connection ->
+                    machineOf(connection)?.sessions?.projects?.add(opensSession = false)
+                    show("projects", connection = connection)
+                },
             ),
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
     ) {
@@ -605,6 +609,14 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    MovedDrafts(sources)
+                    if (opened != null && sessions != null && bare() && pending == null)
+                        key(sessions.machineId, opened) {
+                            FollowMove(sessions, opened, sources, seen) { destination, id ->
+                                if (session == opened && selected == sessions.machineId && bare())
+                                    machineOf(destination)?.let { openSession(it, id) }
+                            }
+                        }
                     val sessionsMenu =
                         rowMenu(sources) { id, row, to ->
                             all.find { it.entry.id == id }?.let { openPlace(it, row, to) }

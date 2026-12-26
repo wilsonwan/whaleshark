@@ -1,3 +1,4 @@
+import { sessionMoveItems, sessionMoveItemSchema } from "@whaleshark/protocol";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -191,6 +192,8 @@ test("reads what people and agents wrote, and nothing else", () => {
     outcome: "answered",
     answers: [{ chosen: [], written: "Deep turquoise" }],
   });
+  for (const line of sessionMoveItems)
+    write("a", { ...sessionMoveItemSchema.parse(line), name: "hidden" });
   expect(places("hidden")).toEqual([]);
   expect(places("colour")).toEqual(["a:5"]);
   expect(places("turquoise")).toEqual(["a:5"]);

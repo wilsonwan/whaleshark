@@ -5,7 +5,11 @@ import android.app.Application
 import android.os.Bundle
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.MoveChoice
+import io.github.wilsonwan.whaleshark.protocol.MoveTicket
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedForge
@@ -90,6 +94,30 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         app.unregisterActivityLifecycleCallbacks(end)
         assertNotEquals(before, appRun)
         settle()
+    }
+
+    @Test
+    fun moveRetryRestoresChoicesWithoutStartingAgain() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.features += SESSION_MOVE
+        fake.failNext("sessions.startMove", "session_busy", "Try again.")
+        openList(fake)
+        settle()
+        fun machine() = checkNotNull(shell.machines.value?.single()?.sessions)
+        val choice = MoveSelection("22222222-2222-4222-8222-222222222222", "folder", "fake", false)
+        val ticket =
+            MoveTicket(
+                "a".repeat(64),
+                System.currentTimeMillis() + 600_000,
+                MoveChoice("fake", null, null, PermissionMode.ASK),
+            )
+        compose.runOnIdle {
+            machine().moving.start(checkNotNull(machine().connection), "s", choice, ticket)
+        }
+        settle()
+        endAndReturn()
+        assertEquals(choice, machine().moving.previous("s"))
+        assertEquals(1, fake.params("sessions.startMove").size)
     }
 
     private suspend fun TestScope.longConversation(): FakeMachine {

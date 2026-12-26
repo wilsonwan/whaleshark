@@ -377,16 +377,16 @@ class BuildCardTest : ShellFixture() {
         tap("cancel-install")
         gate.complete(Unit)
         until { words() == "Quick add" }
-        assertEquals(1, phone.abandoned.size)
+        until { phone.abandoned.size == 1 }
         phone.full = true
         tap("install-build")
         until { words() == "This phone could not store the build. Try again." }
-        assertEquals(2, phone.abandoned.size)
+        until { phone.abandoned.size == 2 }
         phone.full = false
         fake.builds.drop("b1")
         tap("install-build")
         until { words() == "This build is not kept any more." }
-        assertEquals(3, phone.abandoned.size)
+        until { phone.abandoned.size == 3 }
         assertTrue(phone.committed.isEmpty())
     }
 

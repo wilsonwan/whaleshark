@@ -1,0 +1,350 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.hub.LinkedPicture
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.delay
+
+internal const val MOVE_LABEL = "Move to another computer…"
+
+internal fun List<Machine>.otherMachines(source: MachineSessions): List<Machine> {
+    val here = find { it.entry.id == source.machineId }?.serverId
+    return filter { it.entry.id != source.machineId && (here == null || it.serverId != here) }
+        .distinctBy { it.computer }
+}
+
+private data class MoveDestination(
+    val machine: Machine,
+    val connection: Connected?,
+    val folders: List<Project>,
+    val obstacle: String?,
+    val link: Boolean,
+)
+
+@Composable
+private fun destination(
+    machine: Machine,
+    source: String,
+    folder: EntityData.Project,
+    links: LinkedPicture,
+): MoveDestination {
+    val connection = machine.state() as? Connected
+    val id = machine.serverId
+    val directory = machine.directory()
+    val folders = directory.projects().filter { folder.matchesMove(it.data) }
+    val issue = id?.let { links.moveObstacle(source, it) }
+    val obstacle =
+        when {
+            connection == null -> "Not connected"
+            id == null || machine.sessions?.moving?.supports(connection) != true ->
+                "Update the server"
+            issue != null -> issue
+            directory.cursor == null -> "Reading folders…"
+            folders.isEmpty() -> "Folder not found"
+            else -> null
+        }
+    return MoveDestination(
+        machine,
+        connection,
+        folders,
+        obstacle,
+        issue != null &&
+            obstacle == issue &&
+            source !in links.old &&
+            id !in links.old &&
+            source !in links.looking &&
+            id !in links.looking,
+    )
+}
+
+@Composable
+internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit) {
+    val machines = LocalServers.current
+    if (target == null) {
+        Text("Connect to this computer to move the session.")
+        return
+    }
+    val source = target.machine
+    val here = machines.find { it.sessions === source }
+    val id = here?.serverId
+    val folder = source.shownDirectory().project(row.session.project)
+    if (id == null || folder == null) {
+        Text("Connect to this computer to move the session.")
+        return
+    }
+    if (row.session.move.blocksWriting || row.session.archivedAt != null) {
+        Text(row.session.move?.statusWords() ?: "The session is archived.")
+        return
+    }
+    val connection = target.connection
+    if (!source.moving.supports(connection)) {
+        Text("Update the server to move this session.")
+        return
+    }
+    val picture = LocalHub.current?.linked?.picture?.collectAsState()?.value ?: LinkedPicture()
+    val others =
+        machines.otherMachines(source).map {
+            key(it.entry.id) { destination(it, id, folder, picture) }
+        }
+    val settings = LocalOpenSettings.current
+    val doors = LocalProjectDoors.current
+    val previous = source.moving.previous(row.id)
+    var picked by rememberSaveable { mutableStateOf(previous?.computer) }
+    val available = others.filter { it.obstacle == null }
+    val selected =
+        if (picked != null) available.find { it.machine.computer == picked }
+        else
+            available.find { it.machine.computer == row.session.move?.computer?.computer }
+                ?: available.firstOrNull()
+    SheetGroup(Modifier.selectableGroup()) {
+        for (place in others) {
+            val machine = place.machine
+            val chosen = place == selected
+            SheetRow(
+                machine.name,
+                "move-to-${machine.entry.id}",
+                chooses(chosen, place.obstacle == null) { picked = machine.computer },
+                selected = chosen,
+                detail = place.obstacle,
+            )
+            if (place.link)
+                Action("Link them", "move-link-${machine.entry.id}") {
+                    dismiss()
+                    settings("hub")
+                }
+            else if (place.obstacle == "Folder not found")
+                Action("Add the folder there", "move-add-${machine.entry.id}") {
+                    dismiss()
+                    doors?.addFolder?.invoke(machine.entry.id)
+                }
+        }
+    }
+    var retry by remember { mutableIntStateOf(0) }
+    val holder = rememberSaveableStateHolder()
+    val inspection by
+        key(source, connection, row.id, row.session, retry) {
+            produceState<SessionResult<MoveInspection>?>(null) {
+                value = source.moving.ask(connection, SessionMoves.inspect(row.id))
+            }
+        }
+    val result = inspection
+    val preview = (result as? SessionResult.Success)?.value
+    when {
+        result == null -> Text("Checking the session…")
+        result is SessionResult.Failure -> MoveProblem(result.displayMessage()) { retry++ }
+        preview is MoveRefused -> MoveProblem(preview.message) { retry++ }
+        preview is MovePreview && selected != null ->
+            holder.SaveableStateProvider(selected.machine.computer) {
+                MoveOptions(row, target, id, selected, preview, dismiss) { retry++ }
+            }
+    }
+}
+
+@Composable
+private fun MoveDetails(title: String, details: String) {
+    Column(Modifier.padding(horizontal = rowPadding)) {
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Text(
+            details,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
+private fun MoveProblem(message: String, retry: () -> Unit) {
+    FailureLine("$message The session is still here.", "move-retry", retry)
+}
+
+@Composable
+private fun MoveOptions(
+    row: SessionRow,
+    target: RowTarget,
+    here: String,
+    place: MoveDestination,
+    preview: MovePreview,
+    dismiss: () -> Unit,
+    retry: () -> Unit,
+) {
+    val machine = place.machine
+    val there = machine.serverId ?: return
+    val remote = machine.sessions ?: return
+    val connection = place.connection ?: return
+    val previous = target.machine.moving.previous(row.id)?.takeIf { it.computer == there }
+    var folder by rememberSaveable { mutableStateOf(previous?.folder) }
+    val project = place.folders.singleOrNull() ?: place.folders.find { it.id == folder }
+    if (place.folders.size > 1) {
+        Text("Choose the folder on ${machine.name}")
+        SheetGroup(Modifier.selectableGroup()) {
+            for (item in place.folders) SheetRow(
+                item.data.path,
+                "move-folder-${item.id}",
+                chooses(item == project) { folder = item.id },
+                selected = item == project,
+            )
+        }
+    }
+    if (project == null) return
+    val repo = preview.repository
+    var include by rememberSaveable { mutableStateOf(previous?.code ?: true) }
+    val code = include && repo != null && repo.problem == null
+    val bytes = preview.total(code)
+    MoveDetails(if (code) "Conversation and code" else "Conversation", preview.summary(code))
+    repo?.problem?.let { Text(it) }
+    if (repo != null && repo.problem == null)
+        SheetGroup {
+            SheetRow(
+                "Take the code",
+                "move-code",
+                toggles(code) { include = it },
+                trailing = { Switch(code, null) },
+            )
+        }
+    if (repo != null && !code) Text("Code stays here.")
+    MoveDetails("Staying here", preview.leftBehind())
+    if (bytes > MAX_SESSION_MOVE_BYTES) {
+        Text(
+            "The move is over 1 GB ($bytes bytes). " +
+                if (code && preview.bytes <= MAX_SESSION_MOVE_BYTES) "Leave the code here."
+                else "Reduce the size before trying again."
+        )
+        return
+    }
+    val agents = remote.agents.listed(connection)
+    val ready = agents.orEmpty().filter { it.state == AgentState.READY }
+    var chosen by rememberSaveable { mutableStateOf(previous?.agent) }
+    var refused by remember { mutableStateOf<String?>(null) }
+    val current = ready.find {
+        it.id == row.session.agent && refused == null && (chosen == null || chosen == it.id)
+    }
+    val agent = current ?: ready.find { it.id == chosen && it.id != refused }
+    if (current == null) {
+        if (ready.isEmpty()) {
+            Text(if (agents == null) "Checking agents…" else "Set up an agent on ${machine.name}.")
+            Action("Try again", "move-agents") { remote.agents.refresh(connection) }
+            return
+        }
+        Text("Choose a ready agent")
+        if (refused != null) MoveProblem("That agent isn’t ready.", retry)
+        SheetGroup(Modifier.selectableGroup()) {
+            for (item in ready) SheetRow(
+                item.displayName,
+                "move-agent-${item.id}",
+                chooses(item == agent, item.id != refused) { chosen = item.id },
+                selected = item == agent,
+            )
+        }
+    }
+    if (agent == null) return
+    val wanted = row.session.wantedForMove(agent.id)
+    if (wanted == null) {
+        Text("Choose a permission mode here before moving.")
+        return
+    }
+    key(connection, here, row.id, project.id, wanted, code, bytes) {
+        val offer by
+            produceState<SessionResult<MoveOffer>?>(null) {
+                val call = SessionMoves.expect(here, row.id, project.id, wanted, code, bytes)
+                while (true) {
+                    val result = remote.moving.ask(connection, call)
+                    value = result
+                    val ticket = (result as? SessionResult.Success)?.value as? MoveTicket ?: break
+                    val remaining =
+                        ticket.expires - System.currentTimeMillis() - connection.clockAhead
+                    delay(remaining.coerceAtLeast(30_000L))
+                }
+            }
+        val answer = offer
+        val reply = (answer as? SessionResult.Success)?.value
+        when {
+            answer == null -> Text("Checking ${machine.name}…")
+            answer is SessionResult.Failure -> MoveProblem(answer.displayMessage(), retry)
+            reply is MoveRefused -> {
+                MoveProblem(reply.message, retry)
+                val settings = LocalOpenSettings.current
+                val doors = LocalProjectDoors.current
+                when (reply.reason) {
+                    MoveReason.LINK ->
+                        Action("Link them", "move-link") {
+                            dismiss()
+                            settings("hub")
+                        }
+                    MoveReason.PROJECT ->
+                        Action("Add the folder there", "move-add") {
+                            dismiss()
+                            doors?.addFolder?.invoke(machine.entry.id)
+                        }
+                    MoveReason.AGENT ->
+                        LaunchedEffect(reply) {
+                            refused = agent.id
+                            chosen = null
+                            remote.agents.update(connection)
+                        }
+                    MoveReason.SPACE ->
+                        Text(
+                            if (code) "Free space on ${machine.name} or leave the code here."
+                            else "Free space on ${machine.name}."
+                        )
+                    else -> Unit
+                }
+            }
+            reply is MoveTicket -> {
+                val actual = reply.chosen
+                if (actual.mode > wanted.mode || actual.agent != wanted.agent) {
+                    MoveProblem("The agent or permissions changed.", retry)
+                } else {
+                    MoveDetails(
+                        "On ${machine.name}",
+                        listOf(
+                                agent.displayName,
+                                actual.model ?: "Default model",
+                                actual.thinkingLevel ?: "Default thinking",
+                                actual.mode.wire.modeName(),
+                            )
+                            .joinToString("\n"),
+                    )
+                    val moving = target.machine.moving
+                    Action(
+                        "Move",
+                        "confirm-move",
+                        Modifier.fillMaxWidth(),
+                        enabled = !moving.busy(row.id),
+                        look = Look.FILLED,
+                    ) {
+                        val directory = target.machine.link.directory.snapshot.value
+                        if (
+                            remote.connection === connection &&
+                                target.machine.connection === target.connection &&
+                                directory.cursor?.epoch == target.epoch &&
+                                directory.session(row.id)?.data == row.session &&
+                                System.currentTimeMillis() + connection.clockAhead < reply.expires
+                        ) {
+                            moving.start(
+                                target.connection,
+                                row.id,
+                                MoveSelection(there, project.id, agent.id, code),
+                                reply,
+                            )
+                            dismiss()
+                        } else retry()
+                    }
+                }
+            }
+        }
+    }
+}

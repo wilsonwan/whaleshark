@@ -57,6 +57,7 @@ private val tiles = SessionView.entries - SessionView.LINKED
 internal enum class MenuStep(val title: String?) {
     MAIN(null),
     ARCHIVE("Archive this session and its subagents?"),
+    MOVE("Move to another computer"),
     ANEW("Start the agent anew"),
     DELETE("Delete session?"),
     RENAME("Rename"),
@@ -123,7 +124,9 @@ internal fun SessionMenu(
     val enabled =
         target != null &&
             target.connection === target.machine.connection &&
-            !target.machine.rowActions.busy(row.id)
+            !target.machine.rowActions.busy(row.id) &&
+            !row.session.move.blocksWriting &&
+            !target.machine.moving.busy(row.id)
     val agent = target?.let { it.machine.agents.agent(it.connection, row.session.agent) }
     fun submit(action: RowAction, title: String = "", until: Long? = null) {
         dismiss()
@@ -133,6 +136,7 @@ internal fun SessionMenu(
     val canStart =
         controls != null &&
             target != null &&
+            !row.session.move.blocksWriting &&
             START_ANEW in target.connection.features &&
             row.session.switchBlock(startAnew = true) == null &&
             !controls.busy(Operation.AGENT)
@@ -154,6 +158,7 @@ internal fun SessionMenu(
                     dismiss,
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                     { go(MenuStep.FOLDER) },
+                    { go(MenuStep.MOVE) },
                 ) {
                     when (it) {
                         RowAction.ARCHIVE ->
@@ -209,6 +214,7 @@ internal fun SessionMenu(
                         dismiss()
                     }
                 }
+            MenuStep.MOVE -> Rows { MoveSheet(row, target, dismiss) }
             MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
             MenuStep.DELETE ->
                 Rows {
@@ -259,6 +265,7 @@ private fun ColumnScope.Main(
     dismiss: () -> Unit,
     anew: (() -> Unit)?,
     promote: () -> Unit,
+    move: () -> Unit,
     choose: (RowAction?) -> Unit,
 ) {
     val original = target?.row ?: row
@@ -368,6 +375,13 @@ private fun ColumnScope.Main(
                     dismiss()
                     share()
                 }
+            if (
+                target != null &&
+                    section != Section.ARCHIVED &&
+                    target.machine.moving.supports(target.connection) &&
+                    LocalServers.current.otherMachines(target.machine).isNotEmpty()
+            )
+                MenuRow(MOVE_LABEL, LineIcons.arrowRight, "menu-move", enabled, choose = move)
             if (anew != null)
                 MenuRow(
                     "Start the agent anew",

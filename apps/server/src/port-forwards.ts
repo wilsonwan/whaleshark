@@ -52,6 +52,10 @@ export class PortForwards {
     }
   }
 
+  count(session: string) {
+    return [...this.#slots].filter((slot) => slot.session === session).length;
+  }
+
   #refusal(session: string | undefined) {
     if (session === undefined) return;
     const { sessions } = this.#options;

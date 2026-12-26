@@ -393,6 +393,7 @@ describe("Dictation page", () => {
 
   describe("where dictation runs", () => {
     const build = "000000000001";
+    const buildServer = "00000000-0000-4000-8000-000000000001";
     const voice = (engines = true) =>
       createMockDictationSource({ ticker: () => () => {}, engines });
     const computer = () => screen.getByRole("combobox", { name: "Computer" });
@@ -454,7 +455,7 @@ describe("Dictation page", () => {
       );
       await user.click(button("Set it up"));
       expect(document.activeElement).toBe(button("Add key"));
-      expect(readSavedSetting("dictation.cloudComputer")).toBe(build);
+      expect(readSavedSetting("dictation.cloudComputer")).toBe(buildServer);
       expect(readSavedSetting("dictation.modelComputer")).toBeNull();
       await user.click(button("Add key"));
       const keyDialog = await screen.findByRole("dialog", { name: "Add the OpenAI key" });
@@ -536,8 +537,8 @@ describe("Dictation page", () => {
       expect(computer().textContent).toBe("build-linux");
       await user.click(button("A cloud service"));
       expect(readSavedSetting("dictation.service")).toBe("groq");
-      expect(readSavedSetting("dictation.cloudComputer")).toBe(build);
-      expect(readSavedSetting("dictation.provider", build)).toBe("groq");
+      expect(readSavedSetting("dictation.cloudComputer")).toBe(buildServer);
+      expect(readSavedSetting("dictation.provider", buildServer)).toBe("groq");
     });
   });
 });

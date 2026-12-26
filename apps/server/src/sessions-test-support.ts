@@ -46,6 +46,8 @@ export function setup(
     capabilities?: Partial<AgentCapabilities>;
     defaultMode?: PermissionMode;
     reopenMode?: (mode: PermissionMode) => { mode: PermissionMode; text: string } | undefined;
+    mission?: SessionsOptions["mission"];
+    away?: SessionsOptions["away"];
     turnEnded?: (session: string) => void;
     signInSeen?: SessionsOptions["signInSeen"];
     computerName?: SessionsOptions["computerName"];
@@ -79,6 +81,8 @@ export function setup(
   });
   const attachments = testAttachments(db, clock, options.attachments);
   const sessions = new Sessions({
+    ...(options.mission && { mission: options.mission }),
+    ...(options.away && { away: options.away }),
     ...(options.turnEnded ? { turnEnded: options.turnEnded } : {}),
     ...(options.computerName && { computerName: options.computerName }),
     ...(options.holdsSomethingToTrust && {

@@ -80,7 +80,12 @@ export function readerRows(
   let lastAnswer: TimelineItem | undefined;
   const finalAnswers = new Set<TimelineItem>();
   for (const item of items) {
-    if (startsTurn(item) || item.kind === "turn-end" || item.kind === "agent-switch") {
+    if (
+      startsTurn(item) ||
+      item.kind === "turn-end" ||
+      item.kind === "agent-switch" ||
+      item.kind === "session-move"
+    ) {
       if (lastAnswer) finalAnswers.add(lastAnswer);
       lastAnswer = undefined;
     }
@@ -95,12 +100,12 @@ export function readerRows(
   }
   for (const item of items) {
     let label: string | undefined;
-    if (startsTurn(item) || item.kind === "agent-switch") {
+    if (startsTurn(item) || item.kind === "agent-switch" || item.kind === "session-move") {
       finish();
       if (item.kind === "user") {
         label = divider(previous, item.turn, names);
         previous = item.turn;
-      } else if (item.kind === "agent-switch") {
+      } else if (item.kind === "agent-switch" || item.kind === "session-move") {
         previous = undefined;
         lastModel = null;
       }

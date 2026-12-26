@@ -266,7 +266,12 @@ internal class ComposerState(
         val entry = editing
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
         fun ready(row: EntityData.Session) =
-            !dictating && !reserved && row.agent == agent && draft === sent && sent.sendable
+            !row.move.blocksWriting &&
+                !dictating &&
+                !reserved &&
+                row.agent == agent &&
+                draft === sent &&
+                sent.sendable
         if (entry != null && !held.changes) {
             val revision = machine.drafts.editRevision(key)
             fun eligible(row: EntityData.Session) =
@@ -313,6 +318,7 @@ internal class ComposerState(
                 replaces = replaces,
                 accepted = accepted,
             ) {
+                machine.moving.sent(id, row.move)
                 if (draft === sent) draft = Draft()
                 machine.drafts.endEdit(key)
                 input.moveCaret(draft.text.length)
@@ -610,7 +616,7 @@ internal class ComposerState(
             val session =
                 if (away) session().takeIf { machine.connection === connection }
                 else live(connection)
-            return session?.let(allowed) == true
+            return session != null && !session.move.blocksWriting && allowed(session)
         }
         if (busy(operation) || !eligible()) return false
         val dialog = contextFor

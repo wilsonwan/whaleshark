@@ -19,6 +19,9 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   type FolderCommand,
+  type SessionMove,
+  type SessionMoveItem,
+  sessionMoveItemSchema,
   itemContentSchema,
   maxAgentTextLength,
   maxEarlierAgents,
@@ -765,7 +768,7 @@ export class Sessions implements ToolSessions {
       fail: this.#escalate,
       apply: (session, title) => {
         const live = this.#lookup(session);
-        if (!live) return;
+        if (!live || this.#claims.get(session)?.computer) return;
         if (live.record.titleByUser) {
           options.log(
             `Dropped the agent's title for session ${session} because the user renamed it`,
@@ -1076,6 +1079,7 @@ export class Sessions implements ToolSessions {
     session,
     item,
   }: ParsedParams<"sessions.stopSubagent">): Promise<Result<"sessions.stopSubagent">> {
+    this.checkComputerMove(session);
     const live = this.#get(session);
     if (this.#store.itemKind(session, item) !== "subagent") {
       throw new MethodError(errorCode.notFound, "No such subagent in this session");
@@ -1164,6 +1168,7 @@ export class Sessions implements ToolSessions {
     session,
     id,
   }: ParsedParams<"sessions.stopBackground">): Promise<Result<"sessions.stopBackground">> {
+    this.checkComputerMove(session);
     const live = this.#get(session);
     const key = live.background.runningKey(id);
     const { adapter } = live;
@@ -1775,6 +1780,7 @@ export class Sessions implements ToolSessions {
   }
 
   unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const source = activeSender(params);
     const entry = this.#queued(live, params.entry);
@@ -1802,6 +1808,7 @@ export class Sessions implements ToolSessions {
   }
 
   editQueued(params: ParsedParams<"sessions.editQueued">): Result<"sessions.editQueued"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const entry = this.#queued(live, params.entry);
     if (entry.origin)
@@ -1827,6 +1834,7 @@ export class Sessions implements ToolSessions {
   }
 
   moveQueued(params: ParsedParams<"sessions.moveQueued">): Result<"sessions.moveQueued"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const entry = this.#queued(live, params.entry);
     this.#refuseHanded(entry, "moved");
@@ -1842,6 +1850,7 @@ export class Sessions implements ToolSessions {
 
   /** Puts back an entry that `unqueue` removed, with all that belongs to it. */
   restoreQueued(params: ParsedParams<"sessions.restoreQueued">): Result<"sessions.restoreQueued"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     if (live.queue.some(({ id }) => id === params.entry)) return {};
     const now = this.#clock.now();
@@ -1954,6 +1963,7 @@ export class Sessions implements ToolSessions {
     session,
     title,
   }: ParsedParams<"sessions.suggestName">): Promise<Result<"sessions.suggestName">> {
+    this.checkComputerMove(session);
     const live = this.#get(session);
     const { agent, project } = live.record;
     this.#expectTitle(live, title);
@@ -1998,6 +2008,7 @@ export class Sessions implements ToolSessions {
 
   /** Sets the title as the user's own. A title the user set is never replaced automatically. */
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     if (params.expected !== undefined) this.#expectTitle(live, params.expected);
     if (live.record.title !== params.title || !live.record.titleByUser) {
@@ -2020,6 +2031,7 @@ export class Sessions implements ToolSessions {
 
   /** Puts a session that a run of an automation started among the person's sessions, or takes it out. */
   keep({ session, kept }: ParsedParams<"sessions.keep">): Result<"sessions.keep"> {
+    this.checkComputerMove(session);
     const live = this.#get(session);
     if (!live.record.schedule)
       throw new MethodError(
@@ -2032,6 +2044,7 @@ export class Sessions implements ToolSessions {
 
   /** Snoozes for up to 366 days or until woken, or wakes the session. */
   snooze(params: ParsedParams<"sessions.snooze">): Result<"sessions.snooze"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const { until } = params;
     if (until === null) {
@@ -2048,6 +2061,7 @@ export class Sessions implements ToolSessions {
 
   /** Continues a session by itself a minute after its usage limit resets, or takes that back. */
   goOn(params: ParsedParams<"sessions.goOn">): Result<"sessions.goOn"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const { record } = live;
     const resetsAt = record.limit?.resetsAt ?? null;
@@ -2088,8 +2102,9 @@ export class Sessions implements ToolSessions {
   async archive(
     params: ParsedParams<"sessions.archive">,
     inArchiveTransaction?: () => void,
+    moved?: SessionMoveItem,
   ): Promise<Result<"sessions.archive">> {
-    this.#refuseClaim(params.session);
+    if (!moved) this.#refuseClaim(params.session);
     const root = this.#get(params.session);
     const source = activeSender(params);
     const { archived } = params;
@@ -2098,7 +2113,7 @@ export class Sessions implements ToolSessions {
     const group = archived ? randomUUID() : root.record.archiveGroup;
     const affected: Live[] = [];
     for (const id of this.#tree(params.session)) {
-      this.#refuseClaim(id);
+      if (!moved) this.#refuseClaim(id);
       const live = this.#get(id);
       if (
         archived
@@ -2122,16 +2137,32 @@ export class Sessions implements ToolSessions {
     const change = archived
       ? { archivedAt: this.#clock.now(), archiveGroup: group, snoozedUntil: null }
       : { archivedAt: null, archiveGroup: null };
-    const publish = inTransaction(this.#options.db, () => {
-      for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
+    const save = () => {
+      if (moved) root.timeline.addNow(group!, moved, this.#clock.now());
+      for (const live of affected)
+        this.#store.updateSession({
+          ...live.record,
+          ...change,
+          ...(moved && live === root && { seq: root.timeline.seq }),
+        });
       if (!archived)
         for (const live of affected) restored(this.#options.db, live.record.id, this.#clock.now());
       inArchiveTransaction?.();
       if (archived) for (const live of affected) clearWatches(this.#options.db, live.record.id);
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
-    });
+    };
+    let publish: ReturnType<typeof save>;
+    if (moved) {
+      root.timeline.commit(() => {
+        publish = save();
+      });
+      root.record.seq = root.timeline.seq;
+      const { name, computer, session } = moved;
+      this.#computerMoves.set(params.session, { name, computer, session, step: "done" });
+    } else publish = inTransaction(this.#options.db, save);
     publish?.();
+    if (!archived) this.#computerMoves.delete(params.session);
     for (const live of affected) {
       live.record = { ...live.record, ...change };
       this.#put(live);
@@ -2294,6 +2325,7 @@ export class Sessions implements ToolSessions {
   }
 
   checkTerminalCreation(session: string, job: boolean, command?: FolderCommand) {
+    this.checkComputerMove(session);
     if (this.#removals.get(folderOwner(this.#options.db, session))?.terminals === "close")
       throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
     if (command) {
@@ -2641,6 +2673,7 @@ export class Sessions implements ToolSessions {
       this.#heldArchived.delete(id);
       this.#removed.get(id)?.dispose();
       this.#removed.delete(id);
+      this.#computerMoves.delete(id);
       try {
         rmSync(this.#modelDefaultsFile(id), { force: true });
       } catch (error) {
@@ -2659,6 +2692,7 @@ export class Sessions implements ToolSessions {
 
   /** The adapter gets the answer after the reply, once the answer is committed. */
   answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
+    this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const turn = scopesOf(live).find(({ requests }) => requests.has(params.request));
     const source = activeSender(params);
@@ -3797,6 +3831,18 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Woke session ${id}: its snooze ended`);
   }
 
+  #moveState(record: SessionRecord): SessionMove | undefined {
+    const current = this.#computerMoves.get(record.id);
+    if (current || !record.archiveGroup || record.archivedAt === null) return current;
+    const item = this.#store.item(record.id, record.archiveGroup);
+    if (!item) return;
+    const line = sessionMoveItemSchema.safeParse(JSON.parse(item.body)).data;
+    if (line?.direction === "to") {
+      const { name, computer, session } = line;
+      return { step: "done", name, computer, session };
+    }
+  }
+
   #entity(record: SessionRecord, seq: number): Result<"sessions.get">["sessions"][number] {
     const live = this.#find(record.id);
     const data = live
@@ -3809,6 +3855,10 @@ export class Sessions implements ToolSessions {
           undefined,
           this.#restingLines.read(record),
         ).data;
+    if (!live) {
+      const move = this.#moveState(record);
+      if (move) data.move = move;
+    }
     return { kind: "session", id: record.id, seq, data };
   }
 
@@ -3970,18 +4020,146 @@ export class Sessions implements ToolSessions {
     if (this.#schedules?.hasDelivery(id)) throw changeInProgress();
   }
 
+  readonly #computerMoves = new Map<string, SessionMove>();
+
+  checkComputerMove(id: string) {
+    if (this.#claims.get(id)?.computer) throw changeInProgress();
+  }
+
+  moveLive(id: string, packing = false) {
+    const live = this.#get(id);
+    let changing = false;
+    try {
+      const claimed = packing && this.#claims.get(id)?.computer;
+      if (!claimed) this.#refusePendingChange(id);
+      this.#refuseSource(live);
+      this.#refuseProjectRemoval(live.record.project);
+      if (!claimed) this.#checkSwitch(id, "move");
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      changing = true;
+    }
+    return {
+      changing: changing || !!live.replacing || live.record.archivedAt !== null,
+      question: openRequests(live).length > 0,
+      turn: !!(live.turn || live.hold),
+      background: live.background.running.length,
+    };
+  }
+
+  moveRefusal(
+    id: string,
+  ): Extract<Result<"sessions.inspectMove">, { state: "refused" }> | undefined {
+    const live = this.#get(id);
+    const { parent, startedBy } = live.record;
+    if (parent)
+      return {
+        state: "refused",
+        reason: "subagent",
+        message: "A subagent cannot move separately.",
+      };
+    if (startedBy && readAwaySession(startedBy))
+      return {
+        state: "refused",
+        reason: "away",
+        message: "Another computer asked for this session.",
+      };
+    if (this.#options.mission?.(id, parent))
+      return {
+        state: "refused",
+        reason: "mission",
+        message: "This session belongs to a project coordinator.",
+      };
+    const state = this.moveLive(id);
+    if (state.question)
+      return { state: "refused", reason: "question", message: "Answer the open question first." };
+    if (state.turn)
+      return { state: "refused", reason: "turn", message: "Wait for the turn to finish." };
+    if (state.changing)
+      return {
+        state: "refused",
+        reason: "changing",
+        message: "Wait for the session to finish changing or unarchive it first.",
+      };
+    try {
+      this.#checkSwitch(id, "anew");
+      for (const key of this.#tree(id)) if (this.#options.away?.running(key)) throw busySubagents();
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      return {
+        state: "refused",
+        reason: "subagent-running",
+        message: "Wait for the subagents to finish.",
+      };
+    }
+  }
+
+  async moveChoice(
+    wanted: ParsedParams<"sessions.expectMove">["wanted"],
+    checks: Pick<AgentChecks, "get">,
+  ) {
+    const { agent, model, thinkingLevel } = wanted;
+    const adapter = this.adapter(agent);
+    const { modes, models } = this.#options;
+    if ((await checks.get(adapter)).state !== "ready") return;
+    const mode = chooseMode(
+      modes.offered(agent).map((one) => one.mode),
+      wanted.mode,
+    );
+    if (!mode) return;
+    if (model && adapter.capabilities.models) {
+      for (const level of new Set([thinkingLevel, null])) {
+        try {
+          await models.checkChoice(adapter, model, level);
+          return { agent, mode, model, thinkingLevel: level };
+        } catch (error) {
+          if (!(error instanceof MethodError && error.code === errorCode.modelUnavailable))
+            throw error;
+        }
+      }
+    }
+    return { agent, mode, model: null, thinkingLevel: null };
+  }
+
+  claimComputerMove(id: string) {
+    const { project, mode } = this.#get(id).record;
+    const release = this.#claimTreeMove([...this.#tree(id)], true);
+    return { release, project, mode };
+  }
+
+  showMove(id: string, state?: SessionMove) {
+    if (state) this.#computerMoves.set(id, state);
+    else this.#computerMoves.delete(id);
+    this.#put(this.#get(id));
+  }
+
+  publishMove(id: string) {
+    for (const key of this.#tree(id)) {
+      if (this.#find(key)) continue;
+      const live = this.#get(key);
+      if (live.record.archivedAt === null) this.#sessions.set(key, live);
+      else this.#countArchived(1);
+      this.#put(live);
+    }
+    this.#queuedEverywhere = this.#store.queuedCount();
+  }
+
   claimMove(id: string) {
     this.#refusePendingChange(id);
     const live = this.#moveOwner(id);
     if (live.turn || live.hold) throw changeInProgress();
     this.#checkSwitch(id, "move");
+    return this.#claimTreeMove([id]);
+  }
+
+  #claimTreeMove(ids: string[], computer = false) {
     let resolve!: () => void;
     const done = new Promise<void>((release) => {
       resolve = release;
     });
-    this.#claims.set(id, { done, move: true, cancel: resolve });
+    for (const id of ids) this.#claims.set(id, { done, move: true, computer, cancel: resolve });
     return () => {
-      this.#claims.delete(id);
+      for (const id of ids) this.#claims.delete(id);
       resolve();
       this.#schedules?.resumeMoves();
     };
@@ -4052,7 +4230,10 @@ export class Sessions implements ToolSessions {
     if (!this.#closed) this.#drain(live);
   }
 
-  #claims = new Map<string, { done: Promise<void>; cancel: () => void; move?: boolean }>();
+  #claims = new Map<
+    string,
+    { done: Promise<void>; cancel: () => void; move?: boolean; computer?: boolean }
+  >();
   #closing = new Map<string, Promise<void>>();
 
   #refuseClaim(id: string) {
@@ -5330,7 +5511,8 @@ export class Sessions implements ToolSessions {
    */
   async startAfresh(id: string): Promise<boolean> {
     const live = this.#get(id);
-    if (worksOrRuns(live) || openRequests(live).length) return false;
+    if (this.#claims.get(id)?.computer || worksOrRuns(live) || openRequests(live).length)
+      return false;
     try {
       this.#checkSwitch(id);
     } catch (error) {
@@ -5793,11 +5975,12 @@ export class Sessions implements ToolSessions {
 
   /** Wakes the session that started work on another computer. */
   reportFromAway(child: string, starter: string, report: { text: string; notice: string }): void {
-    this.#push(child, this.#get(starter), report);
+    if (!this.#claims.get(starter)?.computer) this.#push(child, this.#get(starter), report);
   }
 
   /** Shows a run of work on another computer in the session that started it, or its next state. */
   showAwayRun(starter: string, content: Subagent, run?: AwayRun) {
+    if (this.#claims.get(starter)?.computer) return run;
     const live = this.#get(starter);
     const now = this.#clock.now();
     const next = { ...live.record };
@@ -6546,7 +6729,12 @@ export class Sessions implements ToolSessions {
   }
   watchReady(id: string) {
     const live = this.#get(id);
-    return !live.hold && live.record.archivedAt === null && !this.#closed;
+    return (
+      !this.#claims.get(id)?.computer &&
+      !live.hold &&
+      live.record.archivedAt === null &&
+      !this.#closed
+    );
   }
   async reportWatch(session: string, text: string, delivery: WatchDelivery) {
     await this.inWorktree(
@@ -6596,6 +6784,7 @@ export class Sessions implements ToolSessions {
     changes: { pulls?: readonly NewPullLink[]; issues?: readonly NewIssueLink[] },
     mode: LinkMode,
   ) {
+    this.checkComputerMove(session);
     const { secrets } = this.#get(session);
     const { db } = this.#options;
     const { links } = this.#store;
@@ -6625,6 +6814,7 @@ export class Sessions implements ToolSessions {
     this.publishLinks(session);
   }
   removeLink(session: string, kind: LinkKind, key: LinkKey) {
+    this.checkComputerMove(session);
     this.#get(session);
     const { links } = this.#store;
     const id = kind === "pullRequest" ? links.pull(session, key)?.id : undefined;
@@ -6648,6 +6838,8 @@ export class Sessions implements ToolSessions {
       live.suggestion,
       line,
     );
+    const move = this.#moveState(live.record);
+    if (move) data.move = move;
     if (live.turn && live.turn.askedAt === undefined) data.workingSince = live.turn.workingSince;
     const shared = this.#options.shared?.(live.record.id);
     if (shared) data.shared = shared;
@@ -6964,6 +7156,7 @@ export class Sessions implements ToolSessions {
   }
 
   #notice(live: Live, text: string, report?: string, accepted?: () => void) {
+    if (this.#claims.get(live.record.id)?.computer) return;
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       accepted?.();

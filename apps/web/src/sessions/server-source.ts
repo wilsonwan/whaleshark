@@ -48,6 +48,8 @@ import {
   forgeComparisonFeature,
   goingBackFeature,
   startAnewFeature,
+  sessionMoveFeature,
+  sessionMoveMethods,
   maxBranchHintCharacters,
   maxDataBytes,
   maxArchivedPageSessions,
@@ -187,6 +189,7 @@ function sessionOf(
     id,
     machine: server.machine ?? "local",
     project: data.project,
+    ...(data.move && { move: data.move }),
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
     ...(data.schedule && { schedule: data.schedule }),
@@ -1422,6 +1425,8 @@ export function createServerSource(
     value: (result: Result<M>) => T,
     timeoutMs?: number,
   ): Promise<Outcome<T>> {
+    if (Object.hasOwn(sessionMoveMethods, method) && !announces(sessionMoveFeature))
+      return failed("Update Whaleshark to move a session.", errorCode.unsupported);
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
@@ -1857,6 +1862,11 @@ export function createServerSource(
     wake: (session) => call("sessions.snooze", { session, until: null }, done),
     goOn: (session, on) => call("sessions.goOn", { session, on }, done),
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
+    inspectMove: (session) => call("sessions.inspectMove", { session }, (result) => result),
+    expectMove: (params) => call("sessions.expectMove", params, (result) => result),
+    startMove: (params) => call("sessions.startMove", params, done),
+    stopMove: (session) => call("sessions.stopMove", { session }, done),
+    reclaimMove: (session) => call("sessions.reclaimMove", { session }, done),
     deleteSession: (session) => call("sessions.delete", { session }, done),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session) => call("sessions.markRead", { session }, done),

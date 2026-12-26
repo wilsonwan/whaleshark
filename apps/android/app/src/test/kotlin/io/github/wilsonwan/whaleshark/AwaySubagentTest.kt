@@ -97,6 +97,30 @@ class AwaySubagentTest : ConversationFixture() {
     }
 
     @Test
+    fun moveLinesOpenEvenAnArchivedSessionAndExplainWhenDisconnected() = runTest {
+        val lamp =
+            openBeside(
+                rowAt = { seq ->
+                    example(87).changed {
+                        put("seq", seq)
+                        put("rev", seq)
+                        put("computer", LAMP)
+                        put("name", "Lamp")
+                        put("session", "there")
+                    }
+                }
+            )
+        tag("move-line").assertTextContains("Moved from Lamp · Code didn’t come along")
+        press("move-line")
+        assertEquals(listOf("l/there"), opened)
+        lamp.drop()
+        settle()
+        press("move-line")
+        compose.onNodeWithText("Lamp is not connected.").assertExists()
+        assertEquals(1, opened.size)
+    }
+
+    @Test
     fun theLineNamesTheComputerAndOpensTheSessionThere() = runTest {
         openBeside("there")
         tag("subagents").assertContentDescriptionEquals("Subagent: Try it on Lamp, Lamp, Running")

@@ -20,6 +20,8 @@ import {
   protocolMajor,
   readTrace,
   serverFeatures,
+  sessionMoveFeature,
+  sessionMoveMethods,
   type EventData,
   type EventName,
   type Hello,
@@ -173,7 +175,9 @@ export class ServerConnection {
       protocol: protocolMajor,
       features: serverFeatures.filter(
         (feature) =>
-          feature !== folderCommandsFeature || options.handlers.offersFolderCommands?.() !== false,
+          (feature !== sessionMoveFeature || !!options.handlers.offersSessionMoves?.()) &&
+          (feature !== folderCommandsFeature ||
+            options.handlers.offersFolderCommands?.() !== false),
       ),
       app: { name: options.app.name, version: options.app.version },
     };
@@ -353,7 +357,10 @@ export class ServerConnection {
 
   #request(request: Request): void {
     const { id, method } = request;
-    if (!isMethodName(method)) {
+    if (
+      !isMethodName(method) ||
+      (Object.hasOwn(sessionMoveMethods, method) && !this.#features.includes(sessionMoveFeature))
+    ) {
       return this.#replyError(id, {
         code: errorCode.unknownMethod,
         message: `The server has no method called ${quote(method, 64)}`,

@@ -745,6 +745,17 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - `sessions.rename`, `sessions.pin`, `sessions.snooze`, `sessions.archive`, `sessions.markRead` and `sessions.markUnread` fail with `not_found` when no session has the id. One that changes nothing makes no directory change. Each that archives or unarchives a session is followed by the `machine`'s change, before the reply. The server logs each archive, unarchive and snooze woken by its time, and never a title or a query.
 - A turn cut by a server stop or crash is settled when the server next starts: its open items close, an `interrupted` turn end is added, and the session is `stopped`. Nothing resumes on its own; the next send starts a new turn.
 
+### Moving a session to another computer
+
+Only a person in an app can move a session. Offer “Move to another computer…” when both computers are connected and announce `session-move`, and `computerLinks.subscribe` shows the old one may use the other. Hide it on `unknown_method`.
+
+1. Ask the old computer for `sessions.inspectMove` with `session`. Show the refusal for `turn`, `subagent-running`, `question`, `changing`, `subagent`, `mission`, `away` or `guest`. On either computer `busy` means two moves are underway.
+2. Show what `stays`. A null `repository` means no Git, a null `ignored` means no count. When `repository.problem` is present, show its message and offer only the conversation with `code: false`. Add `repository.bytes` to the conversation's `bytes` only with code. Above 1 GB (1,000,000,000 bytes), show the size and offer to leave the code if that fits.
+3. Call `sessions.expectMove` there with the old `computer` and `session`, local `project`, `wanted`, `code` and total `bytes`. On `project`, add or choose the project. On `agent`, choose a ready one. On `link`, check both switches. On `space`, free space or retry without code. Show `chosen`. Null model or level means its default. Neither the old mode nor the receiver's limit may be exceeded.
+4. On “Move”, call `sessions.startMove` here with `session`, destination `computer`, `code` and `ticket`. The ticket binds that request to this receiver once for ten minutes (`expires` in epoch milliseconds). Never log it. The server checks again and continues after disconnect.
+5. Start, stop and reclaim reply with `{}`. Follow the session's `move` in the directory, also after a lost reply. While `packing`, `sending` or `unpacking`, show `bytes` of `total`. Call `sessions.stopMove` with `session` before arrival. Writes stay blocked through `unknown` while the server checks again. Only then can a person reclaim with `sessions.reclaimMove` and `session`. Conflicts fail with `session_busy`.
+6. On `failed`, show the message and keep working here. Handle the refusals above, `size` with its byte count, `ticket` by asking again, `stopped` or another failure (`failed`). On `done`, open `session` on `computer`. The archived original and the new session have a `session-move` item (`to` and `from` respectively) with the other computer, session and `code`. Older readers see an unknown item. Clear a failed `move` when the person writes again or starts another move. Keep `done` on the archived session until it is unarchived.
+
 ### Switching agents
 
 A client calls `sessions.switchAgent` with the session id and a different agent id.

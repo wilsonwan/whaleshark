@@ -1,3 +1,4 @@
+import { sessionMoveItems, sessionMoveItemSchema, timelineItemSchema } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { SessionStore } from "./session-store.ts";
 import { memoryDatabase } from "./test-connection.ts";
@@ -205,4 +206,17 @@ test("a final suffix follows only the last page of a streamed message", () => {
     streaming: false,
     text: JSON.parse(pages.at(-1)!.body).text + "!",
   });
+});
+
+test("only the server adds move lines and every field survives storage", () => {
+  const { db, timeline, clock } = setup();
+  const store = new SessionStore(db);
+  const a = timeline("a");
+  for (const raw of sessionMoveItems) {
+    const content = sessionMoveItemSchema.parse(raw);
+    expect(a.add(raw.id, content, clock.now())).toContain("only the server adds");
+    a.commit(() => a.addNow(raw.id, content, clock.now()));
+    const stored = store.item("a", raw.id)!;
+    expect(timelineItemSchema.parse(JSON.parse(stored.body))).toMatchObject(content);
+  }
 });
