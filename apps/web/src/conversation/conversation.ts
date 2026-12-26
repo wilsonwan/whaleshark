@@ -444,7 +444,11 @@ export function createConversation(options: ConversationOptions) {
       if (state.ended) return;
       const spoken = spokenRequest(request);
       if (!interrupted) {
-        interrupted = { request: request.id, messages: buffered.splice(0), finishing };
+        interrupted = {
+          request: request.id,
+          messages: buffered.filter((message) => message.complete),
+          finishing,
+        };
         finishing = undefined;
       } else interrupted.request = request.id;
       drop();

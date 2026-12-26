@@ -91,6 +91,7 @@ export class WordLists {
     this.#parts = parts;
     this.#saved = saved;
     this.#clock = clock;
+    this.#personal();
     saved.onTaken(followedLists.words, () => this.#changed(null, this.#personal().length));
   }
 
@@ -100,6 +101,27 @@ export class WordLists {
       const entry = wordListTermSchema.safeParse(value);
       return entry.success && partOf(entry.data.term) === part ? [entry.data] : [];
     });
+    const ids = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const { id } of terms) {
+      if (ids.has(id)) duplicates.add(id);
+      ids.add(id);
+    }
+    if (duplicates.size) {
+      const repairs = new Map<string, WordListTerm>();
+      for (const entry of terms) {
+        if (!duplicates.has(entry.id)) continue;
+        const part = partOf(entry.term);
+        entry.id = part;
+        repairs.set(part, entry);
+      }
+      if (!this.#parts.db.isTransaction) {
+        const saved = inTransaction(this.#parts.db, () =>
+          this.#saved.change(followedLists.words, repairs),
+        );
+        this.#saved.tell(saved);
+      }
+    }
     terms.sort((a, b) => b.updated - a.updated || (a.id < b.id ? -1 : 1));
     return withoutClashes(terms.slice(0, wordListLimit));
   }
@@ -143,17 +165,17 @@ export class WordLists {
   /** A project's terms first, then the personal ones that they do not name or hear. */
   withPersonal<T extends Spelling>(local: readonly T[]): (T | WordListTerm)[] {
     const personal = this.#terms(null);
-    const names = new Set(local.map((entry) => entry.term.toLowerCase()));
     const reserved = new Set([
-      ...names,
+      ...local.map((entry) => entry.term.toLowerCase()),
       ...local.flatMap((entry) => entry.heardAs.map((value) => value.toLowerCase())),
     ]);
     return [
       ...local,
       ...personal
-        .filter((entry) => !names.has(entry.term.toLowerCase()))
+        .filter((entry) => !reserved.has(entry.term.toLowerCase()))
         .map((entry) => ({
           ...entry,
+          personal: true,
           heardAs: entry.heardAs.filter((value) => !reserved.has(value.toLowerCase())),
         })),
     ];
@@ -213,7 +235,10 @@ export class WordLists {
       const count = terms.length + (current ? 0 : 1);
       if (project === null) {
         const parts = new Map<string, unknown>();
-        if (current) parts.set(partOf(current.term), null);
+        if (current && partOf(current.term) !== partOf(term)) {
+          entry.id = randomUUID();
+          parts.set(partOf(current.term), null);
+        }
         saved = this.#saved.change(followedLists.words, parts.set(partOf(term), entry));
         return { project, entry, count };
       }

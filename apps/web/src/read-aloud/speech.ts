@@ -110,6 +110,8 @@ export function spokenUnits(
   return units;
 }
 
+type ReadingPart = SpokenUnit & { index: number };
+
 /**
  * Units in groups that fit one reading: each group's text, its units joined by line breaks,
  * within the server's limit. A unit longer than the limit is cut at sentences.
@@ -118,23 +120,23 @@ export function readingGroups(
   units: readonly SpokenUnit[],
   limit = maxReadAloudTextLength,
   maxLines = 500,
-): SpokenUnit[][] {
-  const fitted = units.flatMap((unit) => {
-    if (unit.text.length <= limit) return [unit];
-    const parts: SpokenUnit[] = [];
+): ReadingPart[][] {
+  const fitted = units.flatMap((unit, index) => {
+    if (unit.text.length <= limit) return [{ ...unit, index }];
+    const parts: ReadingPart[] = [];
     let rest = unit.text;
     while (rest.length > limit) {
       const window = rest.slice(0, limit);
       const cut = Math.max(window.lastIndexOf(". "), window.lastIndexOf(" "));
       const at = cut > 0 ? cut + 1 : limit;
-      parts.push({ text: rest.slice(0, at).trim(), leaf: unit.leaf });
+      parts.push({ text: rest.slice(0, at).trim(), leaf: unit.leaf, index });
       rest = rest.slice(at).trim();
     }
-    if (rest) parts.push({ text: rest, leaf: unit.leaf });
+    if (rest) parts.push({ text: rest, leaf: unit.leaf, index });
     return parts;
   });
-  const groups: SpokenUnit[][] = [];
-  let group: SpokenUnit[] = [];
+  const groups: ReadingPart[][] = [];
+  let group: ReadingPart[] = [];
   let length = 0;
   for (const unit of fitted) {
     if (group.length && (length + unit.text.length + 1 > limit || group.length >= maxLines)) {

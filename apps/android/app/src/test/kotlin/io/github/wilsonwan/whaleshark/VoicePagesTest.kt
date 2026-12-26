@@ -210,6 +210,29 @@ class VoicePagesTest : ShellFixture() {
     }
 
     @Test
+    fun aConflictClosesAnOpenWordAndLeavesOtherWordsEditable() = runTest {
+        val mars = term("shared", "Mars")
+        val earth = term("unique", "Earth")
+        terms = listOf(mars, earth)
+        open("word-list")
+        press("word-shared")
+        tag("delete-word").assertExists()
+        listed(term("shared", "Venus"), mars, earth)
+        tag("delete-word").assertDoesNotExist()
+        press("word-unique")
+        press("delete-word")
+        assertEquals("unique", fake.params("dictation.removeTerm").single().string("id"))
+    }
+
+    @Test
+    fun duplicateWordIdsFromAnOlderServerCannotBeEdited() = runTest {
+        terms = listOf(term("shared", "Mars"), term("shared", "Venus"))
+        open("word-list")
+        compose.onNodeWithText("Update the server to edit these words.").assertExists()
+        tag("word-shared").assertDoesNotExist()
+    }
+
+    @Test
     fun aWordIsAddedOnlyWhenTheServerCanTakeIt() = runTest {
         open("word-list")
         compose.onNodeWithText("No words yet.").assertExists()

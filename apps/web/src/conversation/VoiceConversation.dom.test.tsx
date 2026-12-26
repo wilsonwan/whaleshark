@@ -347,6 +347,39 @@ test("without a voice, its button leads to the Read aloud settings", async () =>
   expect(getOverlays().settings).toBe("read-aloud");
 });
 
+test("a voice conversation sends the other computer's project words to dictation", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  let chunk!: (samples: Int16Array) => void;
+  const here = createMockDictationSource({
+    ticker: () => () => {},
+    microphone: {
+      start: async (_device, emit) => {
+        chunk = emit;
+        return async () => {};
+      },
+      inputs: async () => [],
+      watchInputs: () => () => {},
+    },
+  });
+  const remote = "000000000001";
+  const there = workspace.tools.get(remote)!.dictation;
+  workspace.tools.get("local")!.dictation = here;
+  const term = { term: "pytest", heardAs: ["pie test"] };
+  await there.addTerm({ project: "whaleshark", ...term });
+  const begin = vi.spyOn(here, "begin");
+  await openSession(remote + "/s09");
+  await user.click(talk());
+  await waitFor(() => expect(chunk).toBeDefined());
+  await act(async () => {
+    for (const piece of chunks(joined(hush(600), voice(1200)))) chunk(piece);
+  });
+  await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+  expect(begin.mock.calls[0]![1]).toMatchObject({ engine: "local", terms: [term] });
+  expect(begin.mock.calls[0]![1]).not.toHaveProperty("project");
+});
+
 describe("on the New session page", () => {
   async function setupNew() {
     const workspace = createWorkspace({});
