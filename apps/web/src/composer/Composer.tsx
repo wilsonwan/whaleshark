@@ -27,6 +27,7 @@ import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
   hasFeature,
+  mayHaveArrived,
   newKey,
   useConnection,
   useSource,
@@ -365,12 +366,12 @@ export function Composer({
         showPending();
       }
       const here = machineOf(source.getConnection()) === machine;
-      if (!outcome.ok) {
+      if (!outcome.ok && !mayHaveArrived(outcome.failure)) {
         draft.update({
           taking: null,
           failure: outcome.failure.message,
         });
-      } else if (action === "send" && here && canSend()) {
+      } else if (outcome.ok && action === "send" && here && canSend()) {
         const files = entry.attachments ?? [];
         deliver({ text: entry.text, delivery: "start", excerpts: [], files });
       } else {
@@ -379,6 +380,10 @@ export function Composer({
         draft.update({
           text,
           chips: [...uploaded(entry.attachments), ...draft.read().chips],
+          ...(!outcome.ok && {
+            failure: `${outcome.failure.message}.`,
+            uncertainRemoval: true,
+          }),
           taking: null,
         });
       }

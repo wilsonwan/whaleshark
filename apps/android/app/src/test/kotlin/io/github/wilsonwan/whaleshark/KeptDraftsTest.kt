@@ -47,6 +47,92 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun aRecoveredMessageKeepsItsQueueWarningAfterReload() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.connect()
+        fake.setQueue("s", listOf(queued(text = "Follow")))
+        val drafts = load()
+        val machine = owner(fake, drafts)
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        val controls = checkNotNull(machine.composer)
+        val connection = checkNotNull(machine.connection)
+        val queue = machine.queue.current(controls, connection) as SessionResult.Success
+        val held = fake.hold("sessions.unqueue")
+        controls.unqueue(connection, "fake", queue.value.single(), QueueAction.EDIT)
+        testScheduler.runCurrent()
+        fake.drop()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        val warning = checkNotNull(drafts.warnings[inSession])
+        assertTrue(warning.contains("Check the queue"))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        val again = load()
+        assertEquals("Follow", again[inSession].text)
+        assertEquals(warning, again.warnings[inSession])
+    }
+
+    private fun recovered() =
+        load().also {
+            it[inSession] = Draft("Follow", uncertainRemoval = true)
+            it.warnings[inSession] = UNCERTAIN_REMOVAL
+        }
+
+    private fun assertRecovered(drafts: Drafts) {
+        assertEquals("Follow", drafts[inSession].text)
+        assertEquals(UNCERTAIN_REMOVAL, drafts.warnings[inSession])
+        assertTrue(drafts[inSession].uncertainRemoval)
+    }
+
+    @Test
+    fun recoveredMessageKeptForLaterStillWarnsAfterReload() = runBlocking {
+        val drafts = recovered()
+        assertNull(drafts.exchange(inSession))
+        assertNull(drafts.warnings[inSession])
+        val again = load()
+        assertNull(again.exchange(inSession, again.kept(inSession).single()))
+        assertRecovered(again)
+        assertRecovered(load())
+    }
+
+    @Test
+    fun recoveredMessageStillWarnsAfterCancellingASentEdit() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.connect()
+        val drafts = recovered()
+        val machine = owner(fake, drafts)
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        val controls = checkNotNull(machine.composer)
+        controls.editSent("one", ItemContent.User("Earlier"))
+        assertNull(controls.failure)
+        assertEquals("Earlier", controls.draft.text)
+        controls.stopEditing()
+        assertRecovered(drafts)
+    }
+
+    @Test
+    fun recoveredMessageSetAsideSurvivesReload() {
+        val drafts = recovered()
+        assertTrue(drafts.beginEdit(inSession, "one", Draft("Earlier"), sent = true))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        val again = load()
+        assertNull(again.warnings[inSession])
+        again.dropEdit(inSession)
+        assertRecovered(again)
+    }
+
+    @Test
+    fun recoveredMessageStillWarnsAfterUndoingGoBack() {
+        val drafts = recovered()
+        drafts.giveBack(inSession, Draft("Returned"), undoable = true)
+        drafts.takeBack(inSession)
+        assertRecovered(drafts)
+    }
+
+    @Test
     fun aCompleteTemporaryDraftIsDiscarded() {
         DraftFiles { phone.root }.write(SavedDraft(inSession, "unfinished"))
         val temporary = folder.resolve("draft1.tmp")

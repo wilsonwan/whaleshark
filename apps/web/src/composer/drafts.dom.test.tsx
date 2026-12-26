@@ -306,6 +306,15 @@ describe("after the app starts again", () => {
     });
   });
 
+  test("stopping a sent edit keeps the recovered draft's queue warning", () => {
+    a().update({ text: "Follow", uncertainRemoval: true });
+    editSent(a(), "item", { text: "Earlier" });
+    expect(a().read().text).toBe("Earlier\nFollow");
+    stopEditingSent(a());
+    reload();
+    expect(a().read()).toMatchObject({ text: "Follow", uncertainRemoval: true });
+  });
+
   test("a message that takes the place of a sent one still does, with the files of that one", () => {
     const sent = { ...file, id: "sent" };
     editSent(a(), "item", { text: "Said before", attachments: [sent] });

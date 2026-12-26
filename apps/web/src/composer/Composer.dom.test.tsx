@@ -1899,6 +1899,50 @@ describe("attachments", () => {
   });
 
   const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
+  test.each(["Edit", "Send now"])(
+    "on an older server, %s recovers the message and files after a lost removal reply",
+    async (action) => {
+      const { source, user } = startApp({ sessions: [session("a")], features: [] });
+      source.setQueue("a", [queued]);
+      source.unqueue.mockImplementationOnce(async () => {
+        source.setQueue("a", []);
+        return failed(appFailures.connection_lost);
+      });
+      await openSession();
+      await screen.findByText("+2 attachments");
+      await user.click(control(action));
+      expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
+      expect(messageField().value).toBe("Follow");
+      await chip(/dot.png.*ready/);
+      await chip(/notes.txt.*ready/);
+      expect(screen.getByText(/Check the queue before resending/)).toBeTruthy();
+      expect(source.send).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a recovered draft still warns after reopening when the message remains queued", async () => {
+    const start = () => {
+      const app = startApp({ sessions: [session("a")], features: [] });
+      app.source.setQueue("a", [queued]);
+      return app;
+    };
+    const { source, user } = start();
+    source.unqueue.mockResolvedValueOnce(failed(appFailures.connection_lost));
+    await openSession();
+    await user.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(screen.getByText(/Check the queue before resending/)).toBeTruthy();
+    cleanup();
+    resetDrafts();
+    const reopened = start();
+    await openSession();
+    await screen.findByText("+2 attachments");
+    expect(messageField().value).toBe("Follow");
+    await chip(/dot.png.*ready/);
+    expect(screen.queryByText(/Check the queue before resending/)).toBeTruthy();
+    await reopened.user.type(messageField(), "!");
+    expect(screen.queryByText(/Check the queue before resending/)).toBeNull();
+  });
+
   test("on an older server, Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
     const { source, user } = startApp({
       sessions: [session("a"), session("b")],

@@ -150,6 +150,7 @@ interface DraftState {
   dictation?: Bar;
   insertion?: Insertion;
   text: string;
+  uncertainRemoval?: true;
   taking: "edit" | "send" | null;
   chips: readonly Chip[];
   failure: string | null;
@@ -159,7 +160,7 @@ interface DraftState {
 
 type SavedPart = Pick<
   DraftState,
-  "text" | "excerpts" | "issue" | "from" | "base" | "chips" | "replaces"
+  "text" | "excerpts" | "issue" | "from" | "base" | "chips" | "replaces" | "uncertainRemoval"
 >;
 
 function restoredPaste(text: string, id = newKey()): PastedText {
@@ -192,7 +193,8 @@ function reopened(saved: SavedDraft | null): SavedPart {
     return since > oldest ? { state: "ready", file, since, paste } : gone(file, paste);
   });
   for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
-  return { text, excerpts, issue, from, base, replaces, chips };
+  const uncertainRemoval = saved?.uncertainRemoval;
+  return { text, excerpts, issue, from, base, replaces, chips, uncertainRemoval };
 }
 
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
@@ -231,6 +233,7 @@ function messageToSave(state: DraftState) {
     from,
     base,
     replaces,
+    uncertainRemoval: state.uncertainRemoval,
     ...(state.failure === hiddenKeyText && { hidden: true as const }),
     ...(pending.length && { pending }),
     ...(files.length && { files }),
@@ -343,6 +346,7 @@ export class Draft {
       from: mine.from ?? theirs.from,
       base: mine.base ?? theirs.base,
       replaces: mine.replaces ?? theirs.replaces,
+      uncertainRemoval: mine.uncertainRemoval ?? theirs.uncertainRemoval,
       chips: bothChips(mine.chips, theirs.chips),
     };
   }
@@ -407,6 +411,7 @@ export class Draft {
       ...(change.text !== undefined && {
         ...(!change.text && { issue: undefined, from: undefined, base: undefined }),
         insertion: undefined,
+        uncertainRemoval: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
       }),
       ...(change.failure !== undefined && { note: undefined }),

@@ -38,6 +38,7 @@ export interface SavedMessage {
   /** Whether a key in it was masked. */
   hidden?: true;
   pending?: { id: string; pasted: string }[];
+  uncertainRemoval?: true;
   /**
    * `since` is when the server had the file, in milliseconds since the epoch. A file of a message
    * that was sent, which `again` tells, does not go away.
@@ -214,6 +215,7 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     project: string(value.project),
     ...(replaces && { replaces }),
     ...(value.hidden === true && { hidden: true }),
+    ...(value.uncertainRemoval === true && { uncertainRemoval: true }),
     files,
   };
 }

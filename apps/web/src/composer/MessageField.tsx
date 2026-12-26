@@ -89,8 +89,11 @@ export function MessageField({
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
   const source = useSource();
-  const { chips, taking, failure, note, insertion, excerpts, dictation, kept, replaces } =
-    draft.read();
+  const state = draft.read();
+  const { chips, taking, failure, note, insertion, excerpts, dictation, kept, replaces } = state;
+  const warning = state.uncertainRemoval
+    ? [failure, "Check the queue before resending."].filter(Boolean).join(" ")
+    : failure;
   const paste = usePaste(
     field,
     draft,
@@ -485,9 +488,9 @@ export function MessageField({
         )}
       </div>
       <div aria-live="polite" className="empty:hidden">
-        {failure ? (
+        {warning ? (
           <p className="px-3 text-small text-error wrap-anywhere">
-            <Revealed text={failure} />
+            <Revealed text={warning} />
           </p>
         ) : null}
         {note && <p className="px-3 text-small text-muted">{note}</p>}

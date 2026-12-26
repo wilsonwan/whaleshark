@@ -12,8 +12,9 @@ const lines = (...texts: string[]) => texts.filter(Boolean).join("\n");
 /** Puts the words and files of a sent message back into the box, above what is written there. */
 export function putBack(draft: Draft, { text, attachments }: SentWords) {
   const restoration = newKey();
-  const { text: written, chips } = draft.read();
+  const { text: written, chips, uncertainRemoval } = draft.read();
   draft.update({
+    uncertainRemoval,
     text: lines(text, written),
     chips: [...sentAgain(restoration, attachments), ...chips],
     failure: null,
@@ -26,9 +27,10 @@ export function takeOut(
   draft: Draft,
   { text: words, restoration }: Pick<Replaced, "text" | "restoration">,
 ) {
-  const { text, chips } = draft.read();
+  const { text, chips, uncertainRemoval } = draft.read();
   if ((words || !restoration) && text !== words && !text.startsWith(words + "\n")) return;
   draft.update({
+    uncertainRemoval,
     text: words ? text.slice(words.length + 1) : text,
     chips: chips.filter(
       (chip) =>

@@ -32,6 +32,7 @@ internal data class SavedText(
     val files: List<SavedFile>,
     val excerpts: List<Excerpt> = emptyList(),
     val pending: List<String> = emptyList(),
+    val uncertainRemoval: Boolean = false,
 ) {
     fun draft(queued: Boolean = false) =
         Draft(
@@ -41,6 +42,7 @@ internal data class SavedText(
                     if (queued && it.pasted == null) UploadChip(it.attachment) else UploadChip(it)
                 } + pending.map(::UploadChip),
             excerpts = excerpts,
+            uncertainRemoval = uncertainRemoval,
         )
 
     /** With every key in it masked, as nothing else is written to the phone. */
@@ -72,6 +74,7 @@ internal data class SavedDraft(
     val replaces: String? = null,
     val kept: List<KeptMessage> = emptyList(),
     val revision: Long? = null,
+    val uncertainRemoval: Boolean = false,
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -146,6 +149,7 @@ internal class DraftFiles(folder: () -> File) {
         put("session", draft.key.session)
         put("text", draft.text)
         put("hidden", draft.hidden)
+        if (draft.uncertainRemoval) put("uncertainRemoval", true)
         put("edits", draft.edits)
         draft.revision?.let { put("revision", it) }
         put("replaces", draft.replaces)
@@ -196,6 +200,7 @@ internal class DraftFiles(folder: () -> File) {
                     )
                 },
                 row["revision"]?.jsonPrimitive?.content?.toLong(),
+                uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
             )
         return row.needed("at").toLong() to draft
     }
@@ -269,6 +274,7 @@ internal fun SavedText.encode() = buildJsonObject {
     put("excerpts", encodeExcerpts(excerpts))
     put("files", encodeFiles(files))
     putPending(pending)
+    if (uncertainRemoval) put("uncertainRemoval", true)
 }
 
 private fun JsonObjectBuilder.putPending(pending: List<String>) {
@@ -279,7 +285,13 @@ private fun pending(row: JsonObject) =
     row["pending"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
 
 internal fun savedText(row: JsonObject) =
-    SavedText(row.needed("text"), files(row), excerpts(row), pending(row))
+    SavedText(
+        row.needed("text"),
+        files(row),
+        excerpts(row),
+        pending(row),
+        row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+    )
 
 /** Leaves the old file whole when the new one cannot be written. */
 internal fun File.writeAtOnce(text: String) {

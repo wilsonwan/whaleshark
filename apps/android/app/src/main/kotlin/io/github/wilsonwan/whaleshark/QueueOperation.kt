@@ -22,9 +22,11 @@ internal fun Failure.sendFailure(draft: Draft) =
         else -> displayMessage()
     }
 
+internal const val UNCERTAIN_REMOVAL = "$LOST_REPLY Check the queue before resending."
+
 internal fun Failure.removalFailure() =
     when {
-        replyLost -> "${displayMessage()} Check the queue before resending."
+        replyLost -> UNCERTAIN_REMOVAL
         code == ErrorCodes.ALREADY_SENT -> "That message was already sent to the agent."
         code == ErrorCodes.NOT_FOUND -> "That message is no longer waiting."
         else -> displayMessage()
@@ -84,7 +86,9 @@ internal class QueueOperation(
                 connection,
                 eligible = { eligible(dispatch = true) },
                 onLost = {
-                    if (needsDraft) recovery = message
+                    if (needsDraft)
+                        recovery =
+                            Draft(message.text, chips = message.chips, uncertainRemoval = true)
                     owner.warnOfLostReply(it.removalFailure())
                 },
             ) {
