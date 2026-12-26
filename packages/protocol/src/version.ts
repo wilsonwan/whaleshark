@@ -51,7 +51,7 @@ import {
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
-import { sideChatsFeature } from "./side-chats.ts";
+import { quickRepliesFeature, sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
@@ -156,6 +156,7 @@ export const supportedFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  quickRepliesFeature,
   replaceSideChatFeature,
   queueEditsFeature,
   queueRevisionsFeature,
@@ -290,6 +291,8 @@ export const androidAppName = "whaleshark-android";
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
+ * `quick-replies`: sessions.send and sessions.sendQueued accept quickReply to request a reply
+ * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
@@ -412,6 +415,7 @@ export const serverFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  quickRepliesFeature,
   replaceSideChatFeature,
   terminalReadFeature,
   devicesFeature,

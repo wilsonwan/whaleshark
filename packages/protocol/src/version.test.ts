@@ -80,6 +80,7 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "quick-replies",
       "replace-side-chat",
       "terminal-read",
       "devices",

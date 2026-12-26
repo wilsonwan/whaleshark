@@ -136,6 +136,7 @@ describe("on the real server", () => {
           agentPreferences: {},
           onlyModels: {},
           onlyHere: [],
+          quickReplies: {},
           promptSuggestions: true,
           keepAwake: true,
           keepRecord: true,

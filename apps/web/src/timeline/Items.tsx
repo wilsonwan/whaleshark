@@ -1,3 +1,4 @@
+import { QuickReply } from "../sessions";
 import { useScheduleLabel } from "../schedules/Links";
 import { OriginLine, useOrigin } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
@@ -134,6 +135,7 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
         </div>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
       </div>
+      <QuickReply message={item.id} />
       <MessageMeta item={item} now={now} />
     </article>
   );

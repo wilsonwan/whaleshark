@@ -1,3 +1,4 @@
+import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { BackgroundPill } from "../background";
 import { ConversationSchedules } from "../schedules";
@@ -69,7 +70,9 @@ export function SessionView({
         <ConversationSchedules.Provider
           value={{ machine: session.machine, store: source.schedules }}
         >
-          <Conversation session={session} coordinates={coordinates} />
+          <QuickReplies key={id} session={id}>
+            <Conversation session={session} coordinates={coordinates} />
+          </QuickReplies>
         </ConversationSchedules.Provider>
       </DevicesSession.Provider>
     </ConversationProject.Provider>

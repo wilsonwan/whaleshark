@@ -11,7 +11,8 @@ import {
 import type { AdapterEvent, AdapterSession, AgentAdapter, UsageEvent } from "../adapter.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
-import { TextCleaner } from "../clean-text.ts";
+import { conversationOf, openCopy } from "./open-copy.ts";
+import { QuickReplies } from "./quick-replies.ts";
 import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
@@ -22,7 +23,6 @@ import { settlement, type TurnOutcome } from "../turn-outcome.ts";
 import { closed, Timeline, type SessionClock } from "../timeline.ts";
 import { TimelineFeed, type TimelineListener } from "../timeline-feed.ts";
 import type { SessionTools } from "../tools/endpoint.ts";
-import { releasing } from "../tools/releasing.ts";
 import type { UsageHistory, UsageTurn } from "../usage/history.ts";
 import { scrubbedError, type AgentVariableValues } from "../variables.ts";
 import { hasSideChats } from "./agent.ts";
@@ -78,6 +78,7 @@ export interface SideChatsOptions {
   source: (session: string) => SideChatSource;
   usage: UsageHistory;
   tools: SessionTools;
+  emptyTools: SessionTools;
   toolNames: ReadonlySet<string>;
   /** It never rejects. */
   environment: () => Promise<AgentEnvironment>;
@@ -91,10 +92,6 @@ export interface SideChatsOptions {
   fail: (error: unknown) => void;
 }
 
-/** What a session's agent knows, also when it went back and has not gone on yet. */
-const conversationOf = ({ reference, copyOf }: SideChatSource["session"]) =>
-  reference === undefined ? copyOf : { reference };
-
 const gone = () => new MethodError(errorCode.notFound, "This side chat no longer exists.");
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -104,6 +101,7 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : S
  * the tools that only read, and what it says never reaches the session.
  */
 export class SideChats {
+  readonly quick: QuickReplies;
   #options: SideChatsOptions;
   #live = new Map<string, Live>();
   #closing = new Set<Promise<void>>();
@@ -111,6 +109,7 @@ export class SideChats {
 
   constructor(options: SideChatsOptions) {
     this.#options = options;
+    this.quick = new QuickReplies(options);
     this.#forgetDeleted(options.clock.now());
   }
 
@@ -127,6 +126,7 @@ export class SideChats {
 
   /** Lets go of the chats of a session that no longer exists. */
   forget(session: string): void {
+    this.quick.cancel(session);
     for (const live of this.#live.values()) {
       if (live.record.session !== session || this.#options.store.chat(live.record.id)) continue;
       void this.#letGo(live);
@@ -289,6 +289,7 @@ export class SideChats {
 
   /** Ends what the chats of a session do, for a session that is archived or loses its folder. */
   async closeSession(session: string): Promise<void> {
+    this.quick.cancel(session);
     const closing = [...this.#live.values()]
       .filter((live) => live.record.session === session)
       .map((live) => {
@@ -310,6 +311,7 @@ export class SideChats {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#closing.add(this.quick.close());
     for (const live of this.#live.values()) {
       const { turn } = live;
       void this.#letGo(live);
@@ -500,60 +502,32 @@ export class SideChats {
 
   async #open(live: Live, generation: number): Promise<AdapterSession | undefined> {
     const options = this.#options;
-    const { id } = live.record;
     const source = this.#usable(live.record.session);
     const { session } = source;
     if (!live.record.reference) {
       this.#checkStart(source);
       if (live.record.agent !== session.agent) this.#save(live, { agent: session.agent });
     }
-    const { agent, reference } = live.record;
+    const { agent } = live.record;
     const adapter = this.#adapter(agent);
     if (!adapter || !hasSideChats(adapter)) throw new Error("This agent cannot have a side chat.");
     live.copiedAt = session.seq;
     live.reference = undefined;
-    const inherited = await options.environment();
-    const trusted = await source.trusted();
-    if (generation !== live.generation) return undefined;
-    const variables = options.variables(agent);
-    const ofProject = options.projectVariables(session.project);
-    live.secrets.addVariables(generation, [...variables.secrets, ...ofProject.secrets]);
-    const granted = options.tools.grant(id);
-    const same = session.agent === agent;
-    try {
-      const opened = await adapter.open({
-        sessionId: id,
-        folder: source.folder,
-        mode: "ask",
-        model: same ? session.model : null,
-        thinkingLevel: same ? session.thinkingLevel : null,
-        ...(same && session.fast && { fast: true }),
-        trusted,
-        reference,
-        ...(reference === undefined && { copyOf: conversationOf(session) }),
-        usageSoFar: reference ? live.record.usageSoFar : options.usage.soFar(session.id),
-        onlyTools: true,
-        tools: granted.tools,
-        report: (event) => {
-          if (event.type === "exited") granted.revoke();
-          if (event.type === "reference") options.store.addCopy(agent, event.reference);
-          if (generation === live.generation && !this.#closed) this.#report(live, event);
-          if (event.type === "exited" && live.exitWhileOpening !== event)
-            live.secrets.forget(generation);
-        },
-        drop: (reason) =>
-          options.log(`Dropped an event in side chat ${id}: ${live.secrets.scrub(reason)}`),
-        rawLog: (line) => options.rawLog.write(id, live.secrets.scrub(line)),
-        log: (line) => options.log(live.secrets.scrub(line)),
-        clean: new TextCleaner(live.secrets),
-        env: { ...inherited, ...variables.env, ...ofProject.env },
-        processes: options.processesFor(session.id),
-      });
-      return releasing(opened, granted.revoke, () => live.secrets.forget(generation));
-    } catch (error) {
-      granted.revoke();
-      throw error;
-    }
+    return openCopy(
+      options,
+      source,
+      adapter,
+      options.tools,
+      live.record,
+      live.secrets,
+      generation,
+      () => generation === live.generation && !this.#closed,
+      (event) => {
+        this.#report(live, event);
+        if (event.type === "exited" && live.exitWhileOpening !== event)
+          live.secrets.forget(generation);
+      },
+    );
   }
 
   async #ask(live: Live, turn: Turn, text: string): Promise<void> {

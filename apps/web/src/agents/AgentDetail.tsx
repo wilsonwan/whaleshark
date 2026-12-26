@@ -1,3 +1,5 @@
+import { quickReplyDefault } from "@whaleshark/protocol";
+import { SwitchSetting } from "../settings";
 import { ChevronRight } from "lucide-react";
 import { useMemo } from "react";
 import { canRun } from "../new-session/choose";
@@ -90,6 +92,21 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
           }}
           shared="Which models agents show is the same on all your computers."
           disabled={locked}
+        />
+      )}
+      {agent.capabilities.sideChat && agent.capabilities.steer && settings?.quickReplies && (
+        <SwitchSetting
+          own
+          name="Quick replies while it works"
+          description="Codex and Pi read the whole conversation again for each quick reply, which can cost much more."
+          setting={{
+            id: "quickReplies",
+            read: ({ quickReplies }) =>
+              quickReplies && (quickReplies[agent.id] ?? quickReplyDefault(agent.id)),
+            change: (enabled) => ({
+              quickReplies: { ...settings.quickReplies, [agent.id]: enabled },
+            }),
+          }}
         />
       )}
       {agent.capabilities.models ? (

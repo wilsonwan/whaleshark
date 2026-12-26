@@ -964,7 +964,7 @@ describe("an agent's settings and models", () => {
     version: null,
     message: null,
     modes: [{ mode: "ask", enforcedBy: "agent" }],
-    capabilities: { ...noCapabilities, models: true },
+    capabilities: { ...noCapabilities, models: true, steer: true, sideChat: true },
   });
   const model = (id: string, name: string, isDefault = false): Model => ({
     id,
@@ -1037,6 +1037,16 @@ describe("an agent's settings and models", () => {
     await user.click(page.getByRole("switch", { name: "Show Small in the picker" }));
     await user.click(page.getByRole("button", { name: /^Agents on / }));
     await page.findByText(/1 of 2 models shown/);
+  });
+
+  test("quick replies start off for Codex and can be enabled independently", async () => {
+    const { user, source } = app();
+    const page = await codexDetail(user);
+    const toggle = page.getByRole("switch", { name: "Quick replies while it works" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(page.getByText(/Codex and Pi read the whole conversation/)).toBeTruthy();
+    await user.click(toggle);
+    await waitFor(() => expect(source.getState()?.settings?.quickReplies).toEqual({ codex: true }));
   });
 
   const startsWithClaude = {

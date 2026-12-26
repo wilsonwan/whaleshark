@@ -324,6 +324,7 @@ export const sampleSettings: MachineSettings = {
   snoozeUntilLimit: false,
   agentPreferences: {},
   onlyModels: {},
+  quickReplies: {},
   promptSuggestions: true,
   archiveAfterMerge: "off",
   keepAwake: true,

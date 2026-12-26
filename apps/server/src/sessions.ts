@@ -33,6 +33,7 @@ import {
   maxNoticeLength,
   maxMessageAttachmentBytes,
   maxMessageAttachments,
+  startsWithCommand,
   maxMessageLength,
   subagentLimits,
   maxQueryWords,
@@ -139,6 +140,8 @@ import {
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
+import { hasSideChats } from "./side-chats/agent.ts";
+import { quickNote, type QuickReplies } from "./side-chats/quick-replies.ts";
 import { boundedPlan } from "./plan.ts";
 import {
   closed,
@@ -405,6 +408,8 @@ export interface SessionsOptions {
   modeChanged?: (id: string) => void;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
+  quickReplies?: () => QuickReplies | undefined;
+  quickEnabled?: (agent: string) => boolean;
   sideChatWorking?: (session: string) => boolean;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
@@ -427,6 +432,7 @@ export interface AwayWork {
   modeChanged(id: string): void;
 }
 
+export const quickMessage = Symbol("quick message");
 const deferredDenial = Symbol("deferred denial");
 
 interface TurnStart {
@@ -1552,6 +1558,7 @@ export class Sessions implements ToolSessions {
       [jobDelivery]?: JobDelivery;
       [watchDelivery]?: WatchDelivery;
       [cutting]?: () => Cut;
+      [quickMessage]?: true;
       [deferredDenial]?: true;
     },
   ): TurnStart {
@@ -1743,8 +1750,11 @@ export class Sessions implements ToolSessions {
     );
     if (source)
       source.delivery = { delivery: kind === "steer" ? "steered" : "queued", entry: entry.id };
-    if (kind === "steer" && live.turn)
+    if (kind === "steer" && live.turn) {
+      if (params[quickMessage] && !source && !schedule && !job && !watch && !told)
+        (live.turn.quickMessages ??= new Set()).add(entry.id);
       this.#handSteer(live, live.turn, entry.id, text, attachments);
+    }
     return {};
   }
 
@@ -1827,6 +1837,7 @@ export class Sessions implements ToolSessions {
       this.#store.editEntry(live.record.id, entry.id, params.text, revision + 1, params.quotes);
       if (entry.watch) this.#releaseWatch(live, entry.id);
     });
+    this.#options.quickReplies?.()?.edited(live.record.id, entry.id);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Changed the queued message ${entry.id} in session ${live.record.id}`);
@@ -1877,7 +1888,7 @@ export class Sessions implements ToolSessions {
   }
 
   /** The person's own order to send an entry now makes it the person's message. */
-  sendQueued(params: ParsedParams<"sessions.sendQueued">): TurnStart {
+  sendQueued(params: ParsedParams<"sessions.sendQueued">, quick = false): TurnStart {
     this.#refuseClaim(params.session);
     const live = this.#get(params.session);
     this.#refuseSource(live);
@@ -1932,6 +1943,7 @@ export class Sessions implements ToolSessions {
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
     this.#put(live);
+    if (quick && !entry.origin) (turn.quickMessages ??= new Set()).add(entry.id);
     this.#handSteer(live, turn, entry.id, text, attachments);
     return {};
   }
@@ -2529,6 +2541,7 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer };
+      this.#options.quickReplies?.()?.end(live.record.id);
       try {
         live.adapter?.interrupt();
       } catch (error) {
@@ -3342,6 +3355,7 @@ export class Sessions implements ToolSessions {
       this.#store.insertSession(next);
       this.#points.copy(session, id, all.turns[index + 1]?.turn ?? record.seq + 1);
       this.proofs.copy(session, id);
+      this.#options.quickReplies?.()?.copy(session, id);
       this.#store.updateSession({ ...next, state: this.#points.restingState(id) });
       this.#points.setHead(next, false);
       this.#store.endWorktreeTurn(this.#store.session(id)!, now);
@@ -5514,6 +5528,7 @@ export class Sessions implements ToolSessions {
     live.referenceReported = true;
     if (reference === live.record.reference) return;
     this.#changeReference(live, reference);
+    this.#options.quickReplies?.()?.referenced(live.record.id);
     this.#options.log(`Stored the agent's reference for session ${live.record.id}`);
   }
 
@@ -5896,6 +5911,7 @@ export class Sessions implements ToolSessions {
     if (live.usageTurn) live.usageTurn.at = now;
     for (const resume of turn.copyWaiters ?? []) resume();
     live.turn = undefined;
+    this.#options.quickReplies?.()?.end(live.record.id);
     live.restsAfterOwnTurn = turn.own;
     if (!turn.own) live.restedAt = now;
     this.#files?.turnEnded(live.record.id);
@@ -6482,7 +6498,39 @@ export class Sessions implements ToolSessions {
     this.#options.attachments.hold(turn, ids(attachments));
     try {
       const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);
-      turn.startedIn.steer(id, prompt, this.#handed(attachments));
+      const session = live.record.id;
+      const adapter = this.adapter(live.record.agent);
+      const canReply = () =>
+        live.turn === turn && !turn.stop && !turn.requests.size && !live.beside?.requests.size;
+      const quick =
+        turn.quickMessages?.delete(id) &&
+        !entry.origin &&
+        !entry.schedule &&
+        !entry.job &&
+        !entry.watch &&
+        canReply() &&
+        !startsWithCommand(text) &&
+        (text.trim() || attachments.length) &&
+        hasSideChats(adapter) &&
+        adapter.capabilities.steer &&
+        this.#options.quickEnabled?.(adapter.id) &&
+        characters(quickNote + prompt) <= maxMessageLength
+          ? this.#options.quickReplies?.()
+          : undefined;
+      const files = this.#handed(attachments);
+      turn.startedIn.steer(id, quick ? quickNote + prompt : prompt, files);
+      if (quick && canReply())
+        quick.ask(session, {
+          message: id,
+          text,
+          files,
+          canReply,
+          progress: () => ({
+            step: live.record.plan?.find((step) => step.state === "doing")?.text,
+            tool: live.timeline.runningTool()?.slice(0, 500),
+            last: this.#store.lastAgentMessage(session)?.text.slice(-1000),
+          }),
+        });
       this.#options.log(
         `Handed the queued message ${id} of session ${live.record.id} to its agent`,
       );

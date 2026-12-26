@@ -1791,11 +1791,40 @@ describe("the timeline in the app", () => {
       });
       const region = await open();
       const listener = (): TimelineListener => ({
+        quickReply: (reply) => listeners.forEach((one) => one.quickReply?.(reply)),
         item: (item) => listeners.forEach((one) => one.item(item)),
         reload: (page) => listeners.forEach((one) => one.reload(page)),
       });
       return { source, region, listener };
     }
+
+    test("a quick reply grows below its message without moving a reader who scrolled up", async () => {
+      const { region, listener } = await openReloadable([
+        agentDraft("a1", "Working"),
+        userDraft("u1", "Why?"),
+      ]);
+      const sizes = { scrollHeight: 2000, clientHeight: 500 };
+      fakeScroll(region, sizes);
+      region.scrollTop = 1500;
+      fireEvent.scroll(region);
+      fireEvent.wheel(region, { deltaY: -100 });
+      region.scrollTop = 300;
+      fireEvent.scroll(region);
+      for (const text of ["Passed", "Passed on."]) {
+        sizes.scrollHeight += 100;
+        act(() =>
+          listener().quickReply!({
+            session: "a",
+            message: "u1",
+            text,
+            complete: text.endsWith("."),
+          }),
+        );
+        await nextFrame();
+        expect(articles(region).at(-1)!.textContent).toContain("Quick reply · " + text);
+        expect(region.scrollTop).toBe(300);
+      }
+    });
 
     test("replaces the items with its page, goes to the end and follows, and says nothing", async () => {
       const { region, listener } = await openReloadable([

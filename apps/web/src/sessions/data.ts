@@ -89,6 +89,7 @@ export interface MachineSettings {
   agentPreferences?: AgentPreferences;
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
+  quickReplies?: Record<string, boolean>;
   promptSuggestions?: boolean;
   archiveAfterMerge?: ArchiveAfterMerge;
   keepAwake?: boolean;
@@ -126,6 +127,7 @@ export type SettingsChange = {
   | { subagentDepth: number }
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
+  | { quickReplies: Record<string, boolean> }
   | { promptSuggestions: boolean }
   | { archiveAfterMerge: ArchiveAfterMerge }
   | { keepAwake: boolean }
@@ -267,6 +269,7 @@ export type ConnectionStatus =
     };
 
 export interface TimelineListener {
+  quickReply?: (reply: EventData<"quickReplies.changed">) => void;
   item: (item: TimelineItem) => void;
   /**
     Called at most once, before the subscribe returns, with the end of the conversation when the

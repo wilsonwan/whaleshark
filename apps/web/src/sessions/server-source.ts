@@ -57,6 +57,7 @@ import {
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
+  quickRepliesFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -313,6 +314,7 @@ function cutQuery(text: string): string {
 }
 
 interface Follow {
+  replies: Map<string, EventData<"quickReplies.changed">>;
   release?: () => void;
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
@@ -658,6 +660,7 @@ export function createServerSource(
           snoozeUntilLimit,
           agentPreferences,
           onlyModels,
+          quickReplies,
           promptSuggestions,
           archiveAfterMerge,
           keepAwake,
@@ -692,6 +695,7 @@ export function createServerSource(
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
+          ...(quickReplies && announces(quickRepliesFeature) && { quickReplies }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(archiveAfterMerge !== undefined &&
             announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
@@ -827,6 +831,11 @@ export function createServerSource(
   function followTimeline(session: string, follow: Follow) {
     clearTimeout(follow.retryTimer);
     if (connection === undefined || closed) return;
+    for (const [message, reply] of follow.replies) {
+      follow.replies.delete(message);
+      for (const listener of follow.listeners)
+        listener.quickReply?.({ ...reply, text: "", complete: true });
+    }
     const generation = ++follow.generation;
     const on = connection;
     follow.state = "subscribing";
@@ -1380,6 +1389,15 @@ export function createServerSource(
       if (follow) judgeTimeline(event.data.session, follow, event.data);
       return;
     }
+    if (event.kind === "event" && event.name === "quickReplies.changed") {
+      const follow = follows.get(event.data.session);
+      if (follow) {
+        if (event.data.text) follow.replies.set(event.data.message, event.data);
+        else follow.replies.delete(event.data.message);
+        for (const listener of follow.listeners) listener.quickReply?.(event.data);
+      }
+      return;
+    }
     if (event.kind === "event" && event.name === "sideChats.changed") {
       for (const listener of sideChats.get(event.data.id) ?? []) listener(event.data);
       return;
@@ -1629,6 +1647,8 @@ export function createServerSource(
         session,
         text,
         ...(delivery !== "start" && { delivery }),
+        ...(delivery === "steer" &&
+          hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
         ...(key && { key }),
@@ -2028,7 +2048,17 @@ export function createServerSource(
     moveQueued: async (session, entry, before) =>
       leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
     sendQueued: async (session, entry) =>
-      leftQueue(await call("sessions.sendQueued", { session, entry }, () => undefined)),
+      leftQueue(
+        await call(
+          "sessions.sendQueued",
+          {
+            session,
+            entry,
+            ...(hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
+          },
+          () => undefined,
+        ),
+      ),
     restoreQueued: (session, entry) =>
       call("sessions.restoreQueued", { session, entry }, () => undefined),
     listModels: (agent, refresh) =>
@@ -2289,6 +2319,7 @@ export function createServerSource(
         const items = new FollowedItems();
         if (before) items.start(before.page);
         follow = {
+          replies: new Map(),
           listeners: new Set([entry]),
           cursor: before?.cursor,
           items,
@@ -2310,6 +2341,8 @@ export function createServerSource(
         followTimeline(session, follow);
       }
       const followed = follow;
+      if (listener.quickReply)
+        for (const reply of follow.replies.values()) listener.quickReply(reply);
       if (followed.cursor) listener.held?.(followed.items.page());
       return () => {
         if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;

@@ -124,6 +124,17 @@ words, hold them and press **Side chat**.
   answer of Codex and Pi costs more. The side chat says so before you ask.
 - Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.
 
+## Quick replies
+
+When you choose **Send now** on the desktop, the agent gets your message right away. While it
+works, a copy of the conversation can give a short **Quick reply** under your message. The copy
+cannot use tools. Its answer stays out of the agent’s conversation and counts in **Usage**.
+
+In **Settings → Agents**, choose an agent and turn **Quick replies while it works** on or off.
+It starts on for Claude Code and OpenCode. It starts off for Codex and Pi because each copy reads
+the whole conversation again, which can cost much more. With quick replies off, a line under a
+waiting message shows what the agent is doing.
+
 ## Listen to an answer
 
 On the phone, press **Read aloud** below an answer, beside **Copy** and **Share**. The first time,

@@ -1,4 +1,11 @@
-import { queueActionsFeature, queueEditsFeature } from "@whaleshark/protocol";
+import { QuickReply } from "../sessions";
+import { WaitingProgress } from "./WaitingProgress";
+import {
+  startsWithCommand,
+  quickReplyDefault,
+  queueActionsFeature,
+  queueEditsFeature,
+} from "@whaleshark/protocol";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import {
   agentRunning,
@@ -10,6 +17,7 @@ import {
   ready,
   useConnection,
   useSource,
+  useSourceState,
   type AgentCapabilities,
   type Outcome,
   type QueueEntry,
@@ -75,6 +83,12 @@ export function WaitingMessages({
   const canAct = hasFeature(connection, queueActionsFeature);
   const { entries, failure, expect, reread } = queue;
   const running = agentRunning(session);
+  const quick = useSourceState()?.settings?.quickReplies;
+  const enabled =
+    capabilities.sideChat &&
+    capabilities.steer &&
+    quick &&
+    (quick[session.agent] ?? quickReplyDefault(session.agent));
   const { removals, add, drop } = useRemovals();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [editing, setEditing] = useState<{ entry: QueueEntry; draft: Draft }>();
@@ -297,6 +311,17 @@ export function WaitingMessages({
               />
             ) : (
               <WaitingRow
+                below={
+                  running &&
+                  entry.kind !== "unknown" &&
+                  !entry.from &&
+                  !startsWithCommand(entry.text) && (
+                    <QuickReply
+                      message={entry.id}
+                      fallback={!enabled && <WaitingProgress session={session} entry={entry} />}
+                    />
+                  )
+                }
                 key={entry.id}
                 entry={entry}
                 busy={busy.has(entry.id) || taking.pending.has(entry.id)}

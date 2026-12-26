@@ -56,7 +56,7 @@ function readGrant() {
   }
   let only: string[] | undefined;
   if ("only" in grant) {
-    if (!Array.isArray(grant.only) || !grant.only.length || grant.only.length > 50) return;
+    if (!Array.isArray(grant.only) || grant.only.length > 50) return;
     const names: unknown[] = grant.only;
     if (!names.every((name) => typeof name === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(name)))
       return;
@@ -97,6 +97,7 @@ export function holdTo(
     try {
       active = pi.getActiveTools();
     } catch {
+      if (!allowed.size) return answer("0");
       active = [];
     }
     if (active.some((name) => !allowed.has(name))) return answer("0");
@@ -121,6 +122,7 @@ export default function register(pi: Pi) {
   try {
     const grant = readGrant();
     if (grant) {
+      if (grant.only?.length === 0) return holdTo(pi, grant.only, answer);
       pi.registerMcpServer("whaleshark", {
         url: grant.url,
         headers: { Authorization: "Bearer " + grant.token },

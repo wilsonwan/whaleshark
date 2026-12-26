@@ -47,6 +47,7 @@ const items = "SELECT body FROM side_chat_items WHERE chat_id = ?";
 
 export class SideChatStore implements TimelineStore {
   readonly db: DatabaseSync;
+  #nextUsage = -1;
   #insertItem: StatementSync;
   #itemKind: StatementSync;
   #updateItem: StatementSync;
@@ -132,7 +133,9 @@ export class SideChatStore implements TimelineStore {
     const row = this.db
       .prepare("SELECT min(turn_seq) AS first FROM usage WHERE session_id = ?")
       .get(session);
-    return Math.min(0, Number(row?.first ?? 0)) - 1;
+    const seq = Math.min(this.#nextUsage, Number(row?.first ?? 0) - 1);
+    this.#nextUsage = seq - 1;
+    return seq;
   }
 
   quoteLinks(chat: string, text: string, links?: QuoteLink[]) {

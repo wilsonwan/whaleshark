@@ -37,11 +37,13 @@ function wordText({ kind }: SubagentWord) {
 
 export function WaitingRow({
   entry,
+  below,
   busy,
   dragged,
   actions,
 }: {
   entry: QueueEntry;
+  below?: React.ReactNode;
   busy: boolean;
   dragged: boolean;
   /** Null for a message the agent already has, or of a kind this app does not know. */
@@ -128,6 +130,7 @@ export function WaitingRow({
           <IconButton label="Remove" icon={<X />} disabled={busy} onClick={actions.remove} />
         )}
       </div>
+      {below}
     </li>
   );
 }

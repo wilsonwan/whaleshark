@@ -31,7 +31,7 @@ import type {
   ModelSwitch,
   SubagentStop,
 } from "./adapter.ts";
-import { letsThrough, OnlyToolsError } from "./adapter.ts";
+import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -305,8 +305,10 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
         args: program.args,
         env: open.env,
         cwd: open.folder,
+        signal: open.openingSignal,
         clock,
       });
+      open.openingSignal?.throwIfAborted();
       if (version === undefined) throw new Error(unreadableVersionText);
       const minimum = minimumVersions.claudecode;
       if (compareVersions(version, minimum) < 0) {
@@ -319,7 +321,12 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       const session = new ClaudeCodeSession(open, program, clock, (advertised) => {
         cancelsQueued = advertised;
       });
-      if (open.onlyTools) await session.checkOnlyTools();
+      if (open.onlyTools)
+        await prepareCopy(
+          open.openingSignal,
+          () => session.close(),
+          () => session.checkOnlyTools(),
+        );
       return session;
     },
     async check({ env, signal }) {
@@ -499,7 +506,10 @@ class ClaudeCodeSession implements AdapterSession {
       ...(only && only.options),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
-      hooks: { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
+      hooks:
+        only && !tools?.preAllowed.length
+          ? only.options.hooks
+          : { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized", ...(only && only.extraArgs) },
       systemPrompt: { type: "preset", preset: "claude_code" },
