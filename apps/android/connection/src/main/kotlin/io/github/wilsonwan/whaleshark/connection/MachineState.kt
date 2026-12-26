@@ -30,7 +30,10 @@ sealed interface MachineState {
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState
 
-    /** Only [MachineConnection.connect] ends this state. */
+    /**
+     * Waits for [MachineConnection.connect] or a new grant of access through
+     * [MachineConnection.admitted].
+     */
     data class NeedsPerson(val reason: NeedsPersonReason) : MachineState
 
     data class NotInstalled(val reason: NotInstalledReason, val nextCheckAt: Long) : MachineState

@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
 
 private val preferred = listOf("ssh-ed25519", "ecdsa-", "ssh-rsa")
 
-private fun ListedComputer.keys(): List<HostKey> =
+internal fun ListedComputer.keys(): List<HostKey> =
     hostKeys
         .mapNotNull { readHostKey(it.type, it.encoded) }
         .sortedBy { key -> preferred.indexOfFirst { key.type.startsWith(it) } }

@@ -81,6 +81,7 @@ data class HubPicture(
     val problems: Map<String, JoinProblem> = emptyMap(),
     /** Where the hub leads this phone, or null while it does not. */
     val way: HubRoute? = null,
+    val withDevices: Map<String, MachineState.Connected> = emptyMap(),
 )
 
 /**
@@ -127,6 +128,11 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
                 waiting.keys.toSet(),
                 problems,
                 way(),
+                talking()
+                    .filterValues { it.has(Hub.DEVICES) }
+                    .mapValues {
+                        checkNotNull(it.value.connected)
+                    },
             )
     }
 
@@ -300,6 +306,16 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     suspend fun remove(computer: NamedComputer): Boolean {
         val hub = choice.state.value.used?.let { talking()[it] } ?: return false
         return hub.tell(Hub.remove(computer))
+    }
+
+    suspend fun <T> deviceCall(
+        computer: String,
+        connected: MachineState.Connected,
+        call: SessionCall<T>,
+    ): SessionResult<T> {
+        val one = talking()[computer] ?: return SessionResult.Failure(AWAY)
+        if (one.connected !== connected || !one.has(Hub.DEVICES)) return SessionResult.Failure(AWAY)
+        return one.answer(call)
     }
 
     /** Makes one change to the MCP servers of the hub, on the [computer] that has to know. */

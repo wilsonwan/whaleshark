@@ -57,6 +57,27 @@ class MachineStateTest {
     private suspend fun FakePhone.next() = attempts.receive()
 
     @Test
+    fun admissionRetriesSignInQuietlyButNeverAChangedKey() = phoneTest { phone ->
+        val machine = phone.machine()
+        machine.start()
+        val reasons =
+            listOf(HostKeyUnknown(HOME), NeedsPersonReason.KeyNotKnown, SignInNeeded, AuthRejected)
+        for (reason in reasons) {
+            phone.next().end(AttachResult.NeedsPerson(reason))
+            phone.settle()
+            machine.admitted()
+            phone.settle()
+            assertEquals(MachineState.Connecting(false), machine.state.value)
+        }
+        phone.next().end(AttachResult.NeedsPerson(changedHome))
+        phone.settle()
+        machine.admitted()
+        phone.settle()
+        phone.noAttempt()
+        assertEquals(MachineState.NeedsPerson(changedHome), machine.state.value)
+    }
+
+    @Test
     fun nothingIsTriedUntilTheAppAsks() = phoneTest { phone ->
         val machine = phone.machine()
         machine.networkChanged()

@@ -4,12 +4,14 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.computers.JoinResult
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.PhoneKey
 import io.github.wilsonwan.whaleshark.connection.SignInResult
 import io.github.wilsonwan.whaleshark.protocol.Access
 import io.github.wilsonwan.whaleshark.protocol.AccessOpening
 import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedAddress
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.ListedKey
@@ -70,7 +72,10 @@ class YourOtherComputersTest : ShellFixture() {
     }
 
     /** A phone that is connected to Lathe, and has [others] on its list. */
-    private suspend fun TestScope.open(vararg others: ListedComputer): FakeMachine {
+    private suspend fun TestScope.open(
+        vararg others: ListedComputer,
+        hub: HubDeviceServer? = null,
+    ): FakeMachine {
         app.signIn = {
             signIns.incrementAndGet()
             SignInResult.Success
@@ -78,6 +83,10 @@ class YourOtherComputersTest : ShellFixture() {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), machine(LATHE, "Lathe")))
         fake.features += Computers.FEATURE
+        if (hub != null) {
+            fake.features += listOf(Hub.FEATURE, Hub.DEVICES)
+            hub.install(fake)
+        }
         fake.answers("computers.subscribe") {
             buildJsonObject { put("computer", listed(LATHE, "Lathe").json()) }
         }
@@ -101,6 +110,7 @@ class YourOtherComputersTest : ShellFixture() {
         compose.runOnIdle { for (one in others) app.shared.computers.saw(one) }
         openSettings("connections")
         awaitSent(fake, "access.subscribe")
+        if (hub != null) compose.runOnIdle { app.hub.choice.choose(LATHE) }
         return fake
     }
 
@@ -169,6 +179,138 @@ class YourOtherComputersTest : ShellFixture() {
     private fun pinOf(name: String): HostKey? {
         val entry = shell.machines.value!!.single { it.name == name }.entry
         return app.engine.knownHosts.find(entry.id, entry.addresses.first())
+    }
+
+    private suspend fun approvedHub(vararg descriptions: ListedComputer) =
+        HubDeviceServer(LATHE, KILN, shell.testDeviceKey()).also {
+            it.approved = true
+            it.descriptions = descriptions.toList()
+        }
+
+    @Test
+    fun approvalFindsAndPinsTheComputerWithoutAnAccessRequest() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        val server = approvedHub(kiln, listed(PRESS, "Press").copy(hostKeys = emptyList()))
+        server.approved = false
+        val fake = open(hub = server)
+        compose.waitUntil(10000) {
+            flush()
+            app.hub.devices?.status != null
+        }
+        assertTrue(fake.sent("hub.deviceComputers").isEmpty())
+        server.approved = true
+        awaitSent(fake, "hub.deviceComputers")
+        compose.waitUntil(10000) {
+            flush()
+            "Kiln" in saved() && signIns.get() > 0
+        }
+        assertEquals(listOf("Kiln", "Lathe"), saved())
+        assertEquals(app.offered, pinOf("Kiln"))
+        assertTrue(fake.sent("access.ask").isEmpty())
+        tag("trust").assertDoesNotExist()
+    }
+
+    @Test
+    fun aHubCannotReplaceTheRememberedKeyOrStartASignIn() = runTest {
+        app.engine.knownHosts.remember(KILN, mapOf(kilnAddress to otherKey))
+        val fake = open(hub = approvedHub(listed(KILN, "Kiln")))
+        awaitSent(fake, "hub.deviceComputers")
+        awaitNode(hasTestTag("hub-key-changed"))
+        assertEquals(setOf(otherKey), app.engine.knownHosts.remembered(KILN))
+        assertEquals(listOf("Lathe"), saved())
+        assertEquals(0, signIns.get())
+        tap("hub-key-changed")
+        tag("host0").assert(hasText("kiln.example"))
+        awaitNode(hasText(otherKey.fingerprint, substring = true))
+        compose.onNodeWithText(app.offered.fingerprint, substring = true).assertExists()
+        assertEquals(0, signIns.get())
+    }
+
+    @Test
+    fun aNewAddressForTheSameComputerGetsTheKnownKey() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        val server = approvedHub(kiln)
+        val fake = open(hub = server)
+        awaitSent(fake, "hub.deviceComputers")
+        awaitSaved("Kiln")
+        val id = shell.connectionTo(KILN)
+        val moved = Address("new.example", 22)
+        server.descriptions = listOf(kiln.copy(addresses = listOf(ListedAddress(moved.host, 22))))
+        compose.waitUntil(10000) {
+            flush()
+            shell.machines.value.orEmpty().any { it.entry.id == id && moved in it.entry.addresses }
+        }
+        assertEquals(app.offered, app.engine.knownHosts.find(checkNotNull(id), moved))
+        assertEquals(listOf("Kiln", "Lathe"), saved())
+    }
+
+    @Test
+    fun aFullComputerMakingRoomRetriesAtTheSameSequence() = runTest {
+        val server = approvedHub(listed(KILN, "Kiln"))
+        server.problem = "Full"
+        server.applied = 1
+        val fake = open(hub = server)
+        app.signIn = {
+            signIns.incrementAndGet()
+            if (server.problem == null) SignInResult.Success else SignInResult.Rejected
+        }
+        awaitSent(fake, "hub.deviceComputers")
+        compose.waitUntil(10000) {
+            flush()
+            signIns.get() > 0 && fake.sent("hub.deviceComputers").size >= 2
+        }
+        val before = signIns.get()
+        server.problem = null
+        compose.waitUntil(10000) {
+            flush()
+            signIns.get() > before
+        }
+        assertTrue(fake.sent("access.ask").isEmpty())
+    }
+
+    @Test
+    fun theSavedKeyWinsEvenWhenTheHubListsAnotherOneFirst() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        app.engine.knownHosts.remember(KILN, mapOf(kilnAddress to app.offered))
+        val keys = listed(KILN, "Kiln", otherKey).hostKeys + kiln.hostKeys
+        val fake = open(hub = approvedHub(kiln.copy(hostKeys = keys)))
+        awaitSent(fake, "hub.deviceComputers")
+        awaitSaved("Kiln")
+        assertEquals(app.offered, pinOf("Kiln"))
+        tag("hub-key-changed").assertDoesNotExist()
+    }
+
+    @Test
+    fun aDifferentKeyAtTheAddressStopsBeforeAuthentication() = runTest {
+        val fake = open(hub = approvedHub(listed(KILN, "Kiln", otherKey)))
+        awaitSent(fake, "hub.deviceComputers")
+        awaitSaved("Kiln")
+        compose.waitUntil(10000) {
+            val state = shell.machines.value!!.find { it.name == "Kiln" }?.connection?.state?.value
+            state is MachineState.NeedsPerson
+        }
+        assertEquals(otherKey, pinOf("Kiln"))
+        assertEquals(0, signIns.get())
+    }
+
+    @Test
+    fun aWaitingRequestCanBeApprovedAtTheHubAfterCheckingItsNumber() = runTest {
+        val server = HubDeviceServer(LATHE, KILN, Access.random())
+        val fake = open(hub = server)
+        val number = asks(fake)
+        awaitNode(hasTestTag("access-hub"))
+        compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
+        tag("access-hub").performScrollTo().performClick()
+        compose
+            .onNodeWithText("Let Workbench in on Lathe and barge?", substring = true)
+            .assertExists()
+        compose.onNodeWithText(number, substring = true).assertExists()
+        assertTrue(fake.sent("hub.approveDevice").isEmpty())
+        tap("confirm")
+        awaitSent(fake, "access.answer")
+        assertEquals(JsonPrimitive("Workbench"), fake.sent("hub.approveDevice").single()["name"])
+        assertTrue(fake.sent("phones.letIn").isEmpty())
+        assertTrue(fake.sent("hub.deviceComputers").isEmpty())
     }
 
     @Test
@@ -445,6 +587,7 @@ class YourOtherComputersTest : ShellFixture() {
     fun aDeviceThatAsksIsLetInOnlyByThePerson() = runTest {
         val fake = open()
         val number = asks(fake)
+        tag("access-hub").assertDoesNotExist()
         compose.onNodeWithText("Workbench wants to use Lathe").assertExists()
         compose.onNodeWithText(number).assertExists()
         assertEquals(emptyList<Any>(), fake.sent("phones.letIn"))

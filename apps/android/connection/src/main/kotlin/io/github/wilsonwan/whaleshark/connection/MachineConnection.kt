@@ -151,6 +151,8 @@ internal constructor(
     private sealed interface Command {
         data object Connect : Command
 
+        data object Admitted : Command
+
         data object Start : Command
 
         data object Close : Command
@@ -376,6 +378,9 @@ internal constructor(
      */
     fun connect() = tell(Command.Connect)
 
+    /** Retries a missing first key or a refused sign-in quietly. Never retries a changed key. */
+    fun admitted() = tell(Command.Admitted)
+
     /**
      * Says that a change started the server, or is about to. For a minute from the last call, or
      * until the server answers, one that does not run counts as starting.
@@ -409,7 +414,7 @@ internal constructor(
 
     /**
      * Ends the connection or the attempt, and tries no more. [directory] is kept, and so is a
-     * [state] that only [connect] ends.
+     * [state] that waits for the person.
      */
     fun close() = tell(Command.Close)
 
@@ -558,6 +563,15 @@ internal constructor(
                             expectStart(command)
                             null
                         }
+                        Command.Admitted -> {
+                            val reason = (rest.state as? MachineState.NeedsPerson)?.reason
+                            Step.Attempt(false).takeIf {
+                                reason is NeedsPersonReason.HostKeyUnknown ||
+                                    reason == NeedsPersonReason.KeyNotKnown ||
+                                    reason == NeedsPersonReason.SignInNeeded ||
+                                    reason == NeedsPersonReason.AuthRejected
+                            }
+                        }
                         Command.Connect -> personAttempt()
                         Command.Start ->
                             Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
@@ -626,6 +640,7 @@ internal constructor(
                         }
                         Command.Connect ->
                             if (person || session != null) null else stopFor(personAttempt())
+                        Command.Admitted,
                         Command.Start -> null
                         Command.Close -> stopFor(idle())
                         Command.NetworkChanged -> {

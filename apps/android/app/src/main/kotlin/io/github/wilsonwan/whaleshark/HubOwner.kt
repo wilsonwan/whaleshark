@@ -26,6 +26,9 @@ import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.saved.SettingsStorage
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
@@ -55,6 +58,9 @@ internal class HubOwner(
 ) {
     val choice = HubChoice(storage, app.shared)
     val computers = HubComputers(scope, choice)
+    var devices by mutableStateOf<HubDevices?>(null)
+        private set
+
     val linked = LinkedComputers(scope, choice, LinkedNotes(storage), computers)
     private val guestNames = GuestNames(storage)
     val desk = GuestDesk(GuestLinks(scope, choice) { app.shared.app }, guestNames, scope)
@@ -95,6 +101,20 @@ internal class HubOwner(
         app.watch.alsoFromHub = { choice.seen.takeIf { choice.state.value.used != null } }
         app.watch.changes = changes
         loaded.complete(Unit)
+        scope.launch {
+            combine(choice.state, computers.picture) { chosen, picture ->
+                    val hub = chosen.used ?: return@combine null
+                    if (picture.states[hub]?.members == null) return@combine null
+                    picture.withDevices[hub]?.let { hub to it }
+                }
+                .distinctUntilChanged()
+                .collectLatest { selected ->
+                    devices = selected?.let { (hub, connection) ->
+                        HubDevices(hub, connection, computers, shell) { app.shared.app }
+                    }
+                    devices?.follow()
+                }
+        }
         scope.launch {
             choice.state.collect {
                 stopped = null
@@ -139,6 +159,8 @@ internal class HubOwner(
             )
         }
     }
+
+    suspend fun ownKey() = shell.keys.ownPublicKey()
 
     private fun machine(computer: String) =
         shell.machines.value.orEmpty().find { it.serverId == computer }

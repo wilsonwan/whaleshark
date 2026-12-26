@@ -179,6 +179,7 @@ internal fun HubPage(
     var changing by rememberSaveable { mutableStateOf(false) }
     var turningOff by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    val switches = remember(owner) { DeviceSwitches(owner) }
     val hub = chosen.computer
     val name = hub?.let { owner.nameOf(it, listed) } ?: ANOTHER
     val states = machines.associate { it.entry.id to key(it.entry.id) { it.state() } }
@@ -189,7 +190,11 @@ internal fun HubPage(
             machines.mapNotNull { m -> m.serverId?.let { NamedComputer(it, m.name) } }
     fun choose(computer: String?) {
         changing = false
-        scope.launch { owner.computers.choose(computer) }
+        scope.launch {
+            val members = picture.withDevices.keys.filter { it != hub }
+            val leaving = if (hub == computer) emptyList() else members + listOfNotNull(hub)
+            switches.change(hub, leaving, false) { owner.computers.choose(computer) }
+        }
     }
     Page("Hub", back, Modifier.testTag("hub")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
@@ -212,7 +217,13 @@ internal fun HubPage(
                 if (hub != null && chosen.here)
                     Used(owner, name, machines.find { it.serverId == hub }, connect)
                 if (hub != null && chosen.here) {
-                    Computers(owner, hub, machines, picture, known)
+                    val devices = owner.devices
+                    val machine = machines.find { it.serverId == hub }
+                    if (devices?.hub == hub && machine != null)
+                        key(devices) {
+                            HubDeviceRows(devices, machine, picture, switches)
+                        }
+                    Computers(owner, hub, machines, picture, known, switches)
                     Reaching(owner, hub, machines, picture, known)
                     WorkOnOthers(owner, NamedComputer(hub, name), picture, known)
                     GuestSettings(owner, name, machines)
@@ -226,6 +237,7 @@ internal fun HubPage(
                         changing = true
                     }
             }
+            switches.problem?.let { HubProblem(it) }
             picture.states
                 .filterKeys { it != hub }
                 .firstNotNullOfOrNull { (computer, state) ->
@@ -237,7 +249,9 @@ internal fun HubPage(
             McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
             Group("What the hub can see")
             HubWords(
-                "The titles and short texts of these notices, and which computer sent them. It cannot open your other computers or answer for you."
+                if (owner.devices == null)
+                    "The titles and short texts of these notices, and which computer sent them. It cannot open your other computers or answer for you."
+                else "The titles and short texts of notices, and which computer sent them."
             )
             HubWords(
                 "When MCP servers run on it: also what the agents on your computers send to these servers, and what the servers return."
@@ -259,6 +273,7 @@ internal fun HubPage(
                 }
         }
     }
+    switches.preview?.let { KeepDevices(it) }
     if (turningOff)
         Confirm(
             "Turn off the hub on all your devices?\n\nYour computers forget the way to $name, and $name lets them in no more. One that is not connected now does so when it is next connected." +
@@ -448,6 +463,7 @@ private fun Computers(
     machines: List<Machine>,
     picture: HubPicture,
     known: List<NamedComputer>,
+    switches: DeviceSwitches,
 ) {
     val now = clock(MINUTE)
     val scope = rememberCoroutineScope()
@@ -493,7 +509,11 @@ private fun Computers(
             { removing = null },
         ) {
             removing = null
-            scope.launch { owner.linked.remove(computer) }
+            scope.launch {
+                switches.change(hub, listOf(computer.computer), false) {
+                    owner.linked.remove(computer)
+                }
+            }
         }
     }
 }

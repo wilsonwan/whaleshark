@@ -1807,7 +1807,13 @@ internal fun ShellScreen(shell: Shell) {
                     store.viewing?.let { key(it) { PictureViewer(store, it) } }
                 }
             }
-            PromptDialogs(shell.prompts, shell::expected)
+            PromptDialogs(shell.prompts, shell::expected) { computer ->
+                val saved = shell.connectionTo(computer.id)
+                if (saved == null) {
+                    shell.reviewing = computer
+                    show("settings", "connections", "$ADD_LISTED${computer.id}")
+                } else show("settings", "connections", "connection", "edit", connection = saved)
+            }
             val asked by shell.prompts.pending.collectAsState()
             if (asked.isEmpty()) app?.others?.let { AccessDialog(it.answering) }
         }

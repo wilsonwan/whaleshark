@@ -16,18 +16,42 @@ import androidx.core.net.toUri
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.SignInQuestion
 import io.github.wilsonwan.whaleshark.connection.findTailscaleLink
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 
 @Composable
 internal fun PromptDialogs(
     queue: PromptQueue,
     /** The fingerprints that the list has for a connection, or none. */
     expected: (connection: String) -> Set<String> = { emptySet() },
+    review: (ListedComputer) -> Unit = {},
 ) {
     val pending by queue.pending.collectAsState()
     val prompt = pending.firstOrNull() ?: return
     CoverConversation()
     key(prompt) {
         when (prompt) {
+            is Prompt.Changed -> {
+                val name = prompt.computer.name
+                val close = { queue.dismiss(prompt) }
+                AlertDialog(
+                    onDismissRequest = close,
+                    title = { Text(ConnectionRefusal.HOST_KEY_CHANGED.sentence(name)) },
+                    text = {
+                        Text(
+                            "The hub sent a different host key for $name. This phone kept the saved key. Review it in Connections?\n\n" +
+                                prompt.computer.fingerprints().joinToString("\n"),
+                            Modifier.verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        Action(ConnectionRefusal.HOST_KEY_CHANGED.button, "hub-key-changed") {
+                            close()
+                            review(prompt.computer)
+                        }
+                    },
+                    dismissButton = { Action("Cancel", "cancel", onClick = close) },
+                )
+            }
             is Prompt.Trust -> {
                 val question = prompt.question
                 val listed = expected(question.connectionId)

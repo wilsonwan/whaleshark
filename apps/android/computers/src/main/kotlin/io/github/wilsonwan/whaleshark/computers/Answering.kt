@@ -37,6 +37,7 @@ data class AccessCard(
     val step: Step = Step.ASKED,
     /** Why a computer did not let it in, after the person said yes. */
     val problems: List<Failure> = emptyList(),
+    val targets: List<String> = emptyList(),
 ) {
     enum class Step {
         ASKED,
@@ -68,7 +69,6 @@ internal constructor(
         val offered = mutableSetOf<ComputerLink>()
         val own = Access.random()
         var card: AccessCard? = null
-        var covers = emptyList<String>()
         var opening: AccessOpening? = null
         var over = false
         var working = false
@@ -185,7 +185,6 @@ internal constructor(
             val problems = others.map { AccessOutcome.Problem(it, AccessOutcome.OTHER_KEY) }
             return answerAll(one, AccessOutcome(false, problems = problems))
         }
-        one.covers = covers
         one.opening = opening
         one.card =
             AccessCard(
@@ -193,6 +192,7 @@ internal constructor(
                 opening.name,
                 opening.number(value),
                 covers.map { linkTo(it)?.computer?.name.orEmpty() },
+                targets = covers,
             )
         publish()
     }
@@ -203,35 +203,70 @@ internal constructor(
         }
     }
 
+    /** [approve] returns a message for the person on failure. */
+    fun approveAt(
+        id: String,
+        hub: String,
+        members: List<String> = emptyList(),
+        approve: suspend (AccessOpening) -> String?,
+    ) {
+        val card = heard[id]?.card ?: return
+        if (hub !in card.targets || linkTo(hub) == null) return
+        admit(id, listOf(hub), card.targets.filter { it in members && it != hub }) { _, opening ->
+            approve(opening)
+        }
+    }
+
     /** The person's answer to the card [id]. */
     fun answer(id: String, letIn: Boolean) {
         val one = heard[id] ?: return
         val card = one.card?.takeIf { it.step == AccessCard.Step.ASKED } ?: return
-        val opening = one.opening ?: return
-        if (letIn) one.card = card.copy(step = AccessCard.Step.LETTING_IN) else finish(one)
-        publish()
-        scope.launch {
-            if (letIn) letIn(one, card, opening) else answerAll(one, AccessOutcome(false))
+        if (!letIn) {
+            finish(one)
+            publish()
+            scope.launch { answerAll(one, AccessOutcome(false)) }
+            return
+        }
+        admit(id, card.targets) { target, opening ->
+            val result = linkTo(target)?.request(Phones.letIn(opening.key, opening.name, app()))
+            if (result == null) "It is not connected now." else result.problem
         }
     }
 
-    private suspend fun letIn(one: Heard, card: AccessCard, opening: AccessOpening) {
-        val failures = coroutineScope {
-            one.covers
-                .mapIndexed { index, id ->
-                    async {
-                        val result =
-                            linkTo(id)?.request(Phones.letIn(opening.key, opening.name, app()))
-                        val problem =
-                            if (result == null) "It is not connected now." else result.problem
-                        problem?.let { id to AccessCard.Failure(card.computers[index], it) }
+    private fun admit(
+        id: String,
+        targets: List<String>,
+        viaHub: List<String> = emptyList(),
+        approve: suspend (String, AccessOpening) -> String?,
+    ) {
+        val one = heard[id] ?: return
+        val card = one.card?.takeIf { it.step == AccessCard.Step.ASKED } ?: return
+        val opening = one.opening ?: return
+        one.card = card.copy(step = AccessCard.Step.LETTING_IN)
+        publish()
+        scope.launch {
+            val failures =
+                targets
+                    .map { target ->
+                        async {
+                            val name = card.computers[card.targets.indexOf(target)]
+                            approve(target, opening)?.let { target to AccessCard.Failure(name, it) }
+                        }
                     }
-                }
-                .awaitAll()
-                .filterNotNull()
-                .toMap()
+                    .awaitAll()
+                    .filterNotNull()
+                    .toMap()
+            val done = if (failures.isEmpty()) targets + viaHub else targets - failures.keys
+            complete(one, card, done, failures)
         }
-        val done = one.covers.filter { it !in failures }
+    }
+
+    private suspend fun complete(
+        one: Heard,
+        card: AccessCard,
+        done: List<String>,
+        failures: Map<String, AccessCard.Failure>,
+    ) {
         val problems =
             one.computers
                 .filter { it !in done }
