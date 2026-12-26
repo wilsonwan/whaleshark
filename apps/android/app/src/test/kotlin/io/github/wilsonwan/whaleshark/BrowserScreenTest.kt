@@ -74,6 +74,25 @@ class BrowserScreenTest : ShellFixture() {
         get() = pages.made.last()
 
     @Test
+    fun aShortWindowKeepsThePageMenu() = runTest {
+        enter()
+        go("3000")
+        for (width in listOf(600, 320)) {
+            org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h420dp")
+            compose.activityRule.scenario.recreate()
+            settle()
+            tag("menu-Browser").assertWidthIsEqualTo(touchTarget).assertIsDisplayed()
+        }
+        tag("browser-picture").assertDoesNotExist()
+        tap("menu-Browser")
+        tag("browser-width").assertExists()
+        tag("browser-picture").assertExists()
+        tap("browser-close")
+        settle()
+        tag("browser-page").assertDoesNotExist()
+    }
+
+    @Test
     fun aProgramOfTheSessionOpensWithATapAndOnlyThroughItsPort() = runTest {
         enter()
         assertControls()

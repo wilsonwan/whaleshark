@@ -119,6 +119,24 @@ class MissionsTest : ShellFixture() {
         tag("overview-list").performScrollToNode(hasTestTag(name)).let { tag(name) }
 
     @Test
+    fun overviewWaitsForTheSessionOwner() = runTest {
+        val fake = open()
+        fake.change(FakeMachine.session("chat"))
+        settle()
+        val machine = shell.machines.value!!.single()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme { OverChat("overview", machine.source(), "chat", {}, {}, {}) }
+            }
+        }
+        settle()
+        compose.onNodeWithText("Loading project…").assertExists()
+        fake.change(member("chat"))
+        settle()
+        tag("overview").assertExists()
+    }
+
+    @Test
     fun theListLeadsToTheChatAndItsOverview() = runTest {
         open()
         tag("session-mine").assertExists()
@@ -270,6 +288,50 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun savingMemoryKeepsLaterWordsAndUsesTheSavedTime() = runTest {
+        val fake = open()
+        overview()
+        go("overview-RULES")
+        scrollTo("change-index.md").performClick()
+        settle()
+        val refresh = fake.hold("missions.readFile")
+        val gate = fake.hold("missions.writeFile")
+        scrollTo("edit-index.md").performTextReplacement("One")
+        scrollTo("save-index.md").performClick()
+        settle()
+        scrollTo("edit-index.md").performTextReplacement("One more")
+        gate.complete(Unit)
+        settle()
+        val saved =
+            fake.missions.detail("shop")!!["files"]!!.jsonArray.single().jsonObject["updatedAt"]
+        scrollTo("edit-index.md").assertTextContains("One more")
+        scrollTo("save-index.md").assertIsNotEnabled()
+        refresh.complete(Unit)
+        settle()
+        scrollTo("save-index.md").performClick()
+        settle()
+        assertEquals(saved, fake.params("missions.writeFile").last()["ifUpdatedAt"])
+    }
+
+    @Test
+    fun savingRulesKeepsLaterWords() = runTest {
+        val fake = open()
+        overview()
+        go("overview-RULES")
+        scrollTo("change-rules").performClick()
+        settle()
+        val gate = fake.hold("missions.update")
+        tag("edit-rules").performTextReplacement("One")
+        go("save-rules")
+        tag("edit-rules").performTextReplacement("One more")
+        gate.complete(Unit)
+        settle()
+        tag("edit-rules").assertTextContains("One more")
+        go("save-rules")
+        assertEquals(2, fake.params("missions.update").size)
+    }
+
+    @Test
     fun editingRulesKeepsTheDraftWhenAnotherDeviceChangesThem() = runTest {
         val fake = open()
         overview()
@@ -410,6 +472,19 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun aNewProjectKeepsItsGoalAcrossPanes() = runTest {
+        open()
+        go("place-MISSIONS", "project-new")
+        tag("project-goal").performTextInput("Book a lesson")
+        for (width in listOf(840, 400)) {
+            org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h900dp")
+            compose.activityRule.scenario.recreate()
+            settle()
+            tag("project-goal").assertTextContains("Book a lesson")
+        }
+    }
+
+    @Test
     fun aNewProjectNeedsLittleAndStartsAtOnce() = runTest {
         val fake = open()
         go("place-MISSIONS", "project-new", "project-send")
@@ -433,7 +508,13 @@ class MissionsTest : ShellFixture() {
         val machine = shell.machines.value!!.single()
         compose.runOnUiThread {
             compose.activity.setContent {
-                WhalesharkTheme { NewMission(listOf(machine.source()), null) { _, _ -> } }
+                WhalesharkTheme {
+                    val draft =
+                        androidx.compose.runtime.remember {
+                            MissionDraft(originalComputer = machine.entry.id)
+                        }
+                    NewMission(listOf(machine.source()), draft, null) { _, _ -> }
+                }
             }
         }
         settle()

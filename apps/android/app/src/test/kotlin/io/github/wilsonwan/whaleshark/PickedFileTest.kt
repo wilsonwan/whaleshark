@@ -203,7 +203,10 @@ class PickedFileTest {
         assertThrows(IllegalArgumentException::class.java) {
             FileProvider.getUriForFile(app, authority, outside)
         }
-        emptyFolder(app.cacheDir, "captures")
+        val abandoned = File.createTempFile("photo-", ".jpg", folder)
+        assertTrue(abandoned.setLastModified(1))
+        captureFolder(app.cacheDir)
+        assertFalse(abandoned.exists())
         assertFalse(previous.exists())
         assertTrue(outside.exists())
     }

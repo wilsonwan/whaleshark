@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.MAX_MCP_SERVERS
+import io.github.wilsonwan.whaleshark.protocol.McpServer
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpAccess
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpDraft
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpField
@@ -31,7 +32,7 @@ private val side = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
  * The text that is typed. It stays while the phone turns or folds, but it is in no saved state,
  * because a person can type a key in the wrong field.
  */
-private class McpForm(start: McpDraft, val expectedHub: String?) {
+private class McpForm(start: McpDraft, val expectedHub: String?, val original: McpServer?) {
     var draft by mutableStateOf(start)
     var checked by mutableStateOf(false)
     var more by mutableStateOf(start.fields.isNotEmpty())
@@ -50,19 +51,24 @@ internal fun McpFormPage(
     leave: () -> Unit,
 ) {
     val origin = machine.sessions ?: return
-    val old = origin.mcpList()?.servers?.find { it.id == id }
+    val list = origin.mcpList()
+    val old = list?.servers?.find { it.id == id }
+    if (id != null && old == null) {
+        Page("Edit", back) {
+            if (list == null) ConnectionStatus(machine.state())
+            else Quiet(LineIcons.plug, "This server is no longer on ${origin.name}.")
+        }
+        return
+    }
     val used = LocalHub.current?.choice?.state?.collectAsState()?.value?.used
-    val form = retain { McpForm(old?.draft() ?: origin.mcp.copied ?: McpDraft(), used) }
+    val form =
+        retain(origin, id) {
+            McpForm(old?.draft() ?: origin.mcp.copied ?: McpDraft(), used, old)
+        }
     val target = machines.find { it.entry.id == form.local } ?: machine
     val sessions = target.sessions ?: origin
     val book = sessions.mcp
     val servers = sessions.mcpList()?.servers.orEmpty()
-    if (id != null && old == null) {
-        Page("Edit", back) {
-            Quiet(LineIcons.plug, "This server is no longer on ${sessions.name}.")
-        }
-        return
-    }
     val hubBook = LocalHub.current?.mcp
     DisposableEffect(book) {
         origin.mcp.copied = null
@@ -102,7 +108,7 @@ internal fun McpFormPage(
         val found = check()
         if (found.fields.isNotEmpty() || found.inputs.keys.any { it in inMore }) form.more = true
         if (!found.none) return
-        if (hub == null || hubBook == null) return book.save(draft, old, leave)
+        if (hub == null || hubBook == null) return book.save(draft, form.original, leave)
         hubBook.add(hub, draft.definition(), form.computers) {
             leave()
             hub.machine?.sessions?.mcp?.offer(it)

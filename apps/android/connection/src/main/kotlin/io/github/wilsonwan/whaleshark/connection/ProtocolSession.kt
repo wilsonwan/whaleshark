@@ -64,6 +64,7 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
@@ -196,6 +197,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         AUTOMATION_NOTICES,
         MISSIONS,
         MISSION_EDITS,
+        MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,
         AGENT_UPDATES,

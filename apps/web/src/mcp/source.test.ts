@@ -1,6 +1,6 @@
 import { definition } from "./definition";
 import { expect, test, vi } from "vite-plus/test";
-import { liveSource, restart } from "../test/server";
+import { connectedState, liveSource, restart } from "../test/server";
 import { mockMcp, sampleDirectory } from "./mock";
 import {
   outcome,
@@ -13,6 +13,30 @@ import {
   type Bridge,
 } from "./source";
 import { failed, ok } from "../sessions";
+
+test.each([true, false])(
+  "a rename guards only the name with mcp-edits support (%s)",
+  async (checked) => {
+    const directory = sampleDirectory();
+    const { source, fake } = await liveSource({
+      entities: [{ kind: "mcp", id: "machine", seq: 1, data: directory }],
+    });
+    fake.setState(connectedState(1, "0.0.0", checked ? ["mcp-edits"] : []));
+    const target = { connection: source.getConnection(), directory: source.getState()!.mcp! };
+    const params = { id: "docs", name: "papers" };
+    const sent = source.changeMcp!(target, { method: "mcp.update", params });
+    expect(fake.requests.at(-1)?.params).toEqual(
+      checked ? { ...params, ifUnchanged: { name: "docs" } } : params,
+    );
+    fake.replyTo("mcp.update", {
+      outcome: "error",
+      code: "changed",
+      message: "Changed elsewhere.",
+    });
+    expect((await sent).ok).toBe(false);
+    source.close();
+  },
+);
 
 test("sync distinguishes missing, empty, populated and reset, and writes only to the reviewed connection", async () => {
   const { source, fake } = await liveSource();

@@ -827,6 +827,7 @@ private fun QuestionGroup(
                                 agent.images,
                                 agent.files,
                                 request to index,
+                                request.photoDestination(index),
                                 { !request.busy && request.attachmentAgent() == agent },
                                 menu,
                                 { menu = it },

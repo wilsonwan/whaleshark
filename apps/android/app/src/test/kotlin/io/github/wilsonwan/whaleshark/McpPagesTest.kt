@@ -4,12 +4,14 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
 import android.view.WindowManager.LayoutParams.FLAG_SECURE
+import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMcp
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.net.InetAddress
 import java.net.Socket
 import java.net.URLDecoder
@@ -108,6 +110,39 @@ class McpPagesTest : ShellFixture() {
                 )
             it.getInputStream().readBytes().decodeToString()
         }
+    }
+
+    @Test
+    fun aRestoredEditWaitsForItsProgram() = runTest {
+        val fake = open()
+        val machine = shell.machines.value!!.single()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme { McpFormPage(machine, listOf(machine), "m0", null) {} }
+            }
+        }
+        flush()
+        servers.has("files", ScriptedMcp.program())
+        fake.change(servers.entity())
+        flush()
+        tag("mcp-name").assertTextContains("files")
+        tag("mcp-program").assertTextContains("npx")
+    }
+
+    @Test
+    fun aRenameSendsOnlyTheNameAfterAnOutsideChange() = runTest {
+        servers.has("files", ScriptedMcp.program())
+        val fake = open()
+        tap("mcp-m0")
+        tap("mcp-edit")
+        type("mcp-name", "papers")
+        val other = ScriptedMcp()
+        other.has("files", enabled = false)
+        fake.change(other.entity())
+        flush()
+        tap("mcp-save")
+        flush()
+        assertEquals(setOf("id", "name"), fake.only("mcp.update").keys)
     }
 
     @Test

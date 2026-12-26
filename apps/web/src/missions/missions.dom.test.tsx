@@ -1,12 +1,12 @@
 import { reviewOf, resetReviews } from "../proofs";
 import { markWords } from "../test/selection";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { createMockSource, project, session, useFakeClock } from "../test/sessions";
 import { showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
-import { agentWith } from "../test/agents";
+import { agentWith, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
 import { friendsSource, missionId } from "../test/missions";
 
@@ -126,6 +126,71 @@ test("a decision that the person sees differently begins a message to the coordi
   );
   await app.user.click(differing.getByRole("button", { name: "Keep" }));
   expect(await screen.findByRole("button", { name: "3 small decisions" })).toBeTruthy();
+});
+
+test("the sample rejects a memory write based on an old timestamp", async () => {
+  const store = friendsSource().missions!;
+  const file = { id: missionId, name: "index.md" };
+  const { updatedAt } = await store.call("missions.readFile", file);
+  const edit = { ...file, ifUpdatedAt: updatedAt, text: "One" };
+  await store.call("missions.writeFile", edit);
+  await expect(store.call("missions.writeFile", { ...edit, text: "Two" })).rejects.toMatchObject({
+    code: "conflict",
+  });
+});
+
+test("another memory save waits for the timestamp of the first", async () => {
+  const app = await open();
+  await tab(app, /^Rules/);
+  await app.user.click(await screen.findByRole("button", { name: "Change Memory" }));
+  const field = screen.getByRole("textbox", { name: "Memory" });
+  const store = app.source.missions!;
+  const read = { id: missionId, name: "index.md" };
+  const { updatedAt } = await store.call("missions.readFile", read);
+  const refresh = deferred<{ name: string; text: string; updatedAt: number }>();
+  const call = store.call;
+  const sent = vi
+    .spyOn(store, "call")
+    .mockImplementationOnce(call)
+    .mockReturnValueOnce(refresh.promise);
+  fireEvent.change(field, { target: { value: "One" } });
+  await act(async () => {
+    fireEvent.click(button("Save"));
+    fireEvent.change(field, { target: { value: "One more" } });
+  });
+  expect(sent).toHaveBeenCalledWith("missions.readFile", read);
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  const saved = await call("missions.readFile", read);
+  expect(saved.updatedAt).not.toBe(updatedAt);
+  await act(async () => refresh.resolve(saved));
+  await app.user.click(button("Save"));
+  expect(sent).toHaveBeenCalledWith("missions.writeFile", {
+    ...read,
+    text: "One more",
+    ifUpdatedAt: saved.updatedAt,
+  });
+});
+
+test.each(["Rules", "Memory"])("saving %s keeps later typing", async (name) => {
+  const app = await open();
+  const { user, source } = app;
+  await tab(app, /^Rules/);
+  await user.click(await screen.findByRole("button", { name: `Change ${name}` }));
+  const field = screen.getByRole("textbox", { name });
+  fireEvent.change(field, { target: { value: "One" } });
+  await act(async () => {
+    fireEvent.click(button("Save"));
+    fireEvent.change(field, { target: { value: "One more" } });
+  });
+  expect(screen.getByDisplayValue("One more")).toBeTruthy();
+  await user.click(button("Save"));
+  const store = source.missions!;
+  if (name === "Rules")
+    expect((await store.call("missions.get", { id: missionId })).mission.rules).toBe("One more");
+  else
+    expect((await store.call("missions.readFile", { id: missionId, name: "index.md" })).text).toBe(
+      "One more",
+    );
 });
 
 test("the rules and the memory can be read and changed", async () => {
@@ -347,6 +412,31 @@ test.each(["Ask about this", "Ask in side chat"])(
     );
   },
 );
+
+test.each(["Start", "Save"])("%s prevents edits until the project is saved", async (action) => {
+  const source =
+    action === "Save"
+      ? friendsSource()
+      : createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  if (action === "Save") {
+    await user.click(sidebar().getByRole("button", { name: title }));
+    await user.click(await screen.findByRole("button", { name: "Project menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  } else {
+    await user.click(sidebar().getByRole("button", { name: "Projects" }));
+    await user.click(await screen.findByRole("button", { name: "New project" }));
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Kite school");
+  }
+  const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
+  await user.clear(goal);
+  await user.type(goal, "Book a lesson");
+  vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
+  await user.click(button(action));
+  expect(button(action).hasAttribute("disabled")).toBe(true);
+  await user.type(goal, " later");
+  expect(goal.value).toBe("Book a lesson");
+});
 
 test("renaming a project keeps the goal saved on another device", async () => {
   const { user, source } = await open();

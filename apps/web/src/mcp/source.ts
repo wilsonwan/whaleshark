@@ -2,6 +2,8 @@ import { methods, type McpServer, type McpSwitch, type Params } from "@whaleshar
 import { validMachine, type RequestOutcome } from "../desktop/server";
 import { type ConnectionStatus, failed, ok, type Outcome } from "../sessions";
 
+export { definition } from "./definition";
+
 export interface Directory {
   servers: McpServer[];
   switches: McpSwitch[];

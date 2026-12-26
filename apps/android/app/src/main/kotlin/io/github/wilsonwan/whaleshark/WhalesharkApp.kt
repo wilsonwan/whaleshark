@@ -245,7 +245,7 @@ open class WhalesharkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        captures = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "captures") }
+        captures = scope.async(Dispatchers.IO) { captureFolder(cacheDir) }
         val videos = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "proof-videos") }
         proofVideos = ProofVideos { videos.await() }
         shared = sharedSettings(scope, this)

@@ -236,8 +236,12 @@ export class McpList {
     return this.#listed(server);
   }
 
-  update(params: ParsedParams<"mcp.update">) {
+  update({ ifUnchanged, ...params }: ParsedParams<"mcp.update">) {
     const old = this.#get(params.id);
+    for (const key of ["name", "enabled", "transport"] as const) {
+      if (ifUnchanged?.[key] !== undefined && !isDeepStrictEqual(old[key], ifUnchanged[key]))
+        throw new MethodError(errorCode.changed, "This server changed elsewhere. Open it again.");
+    }
     const server = { ...old, ...params, updatedAt: Date.now() };
     const { id, name, enabled, transport, updatedAt } = server;
     this.#checkName(name, id);

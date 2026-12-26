@@ -28,7 +28,8 @@ function Words({
   save: (text: string, from: number, original: string) => Promise<boolean>;
 }) {
   const [written, write] = useState<string>();
-  const [from, setFrom] = useState({ version, text });
+  const [from, setFrom] = useState({ version, text, saved: false });
+  const waiting = from.saved && version === from.version && version !== 0;
   const count = Array.from(written ?? "").length;
   if (written === undefined)
     return (
@@ -45,7 +46,7 @@ function Words({
           aria-label={`Change ${label}`}
           disabled={disabled}
           onClick={() => {
-            setFrom({ version, text });
+            setFrom({ version, text, saved: false });
             write(text);
           }}
         >
@@ -58,7 +59,13 @@ function Words({
       className="flex min-w-0 flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void save(written, from.version, from.text).then((saved) => saved && write(undefined));
+        if (disabled || waiting) return;
+        const since = text === from.text ? version : from.version;
+        void save(written, since, from.text).then((saved) => {
+          if (!saved) return;
+          setFrom({ text: written, version: since, saved: true });
+          write((current) => (current === written ? undefined : current));
+        });
       }}
     >
       <textarea
@@ -77,7 +84,12 @@ function Words({
         </p>
       )}
       <div className="flex gap-2">
-        <Button type="submit" size="small" variant="primary" disabled={disabled || count > limit}>
+        <Button
+          type="submit"
+          size="small"
+          variant="primary"
+          disabled={disabled || waiting || count > limit}
+        >
           Save
         </Button>
         <Button size="small" variant="quiet" onClick={() => write(undefined)}>
@@ -215,7 +227,7 @@ function MemoryFile({
         version={read.updatedAt}
         empty="Nothing yet."
         limit={limit}
-        disabled={disabled || busy}
+        disabled={disabled || busy || read.updatedAt !== updatedAt}
         save={async (text, ifUpdatedAt) =>
           !!(await call("missions.writeFile", { id: mission, name, text, ifUpdatedAt }))
         }

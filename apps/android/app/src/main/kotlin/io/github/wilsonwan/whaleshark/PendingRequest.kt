@@ -100,6 +100,17 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     val instead = InsteadBox(composer, this)
     private val saved =
         AnswerKey(machine.machineId, composer.id, checkNotNull(composer.epoch), summary)
+
+    fun photoDestination(index: Int) =
+        listOf(
+            saved.machine,
+            saved.session,
+            saved.request,
+            saved.epoch,
+            saved.at.toString(),
+            index.toString(),
+        )
+
     var sheet by mutableStateOf<RequestDetails.Secret?>(null)
         private set
 

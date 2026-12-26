@@ -12,6 +12,7 @@ import {
   type Target,
   type Bridge,
   type Directory,
+  definition,
 } from "../mcp/source";
 import type { FollowSlots } from "./follow-slots";
 import { FollowedItems, KeptTimelines } from "./kept-timelines";
@@ -34,6 +35,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   checkedSessionActionsFeature,
+  mcpEditsFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -2514,6 +2516,18 @@ export function createServerSource(
           return bridge
             ? await signIn(bridge, owner, action)
             : failed("Update the desktop app to sign in.");
+        if (action.method === "mcp.update" && announces(mcpEditsFeature)) {
+          const { params } = action;
+          const row = target.directory.servers.find((server) => server.id === params.id);
+          if (!row) return failed(stale);
+          const { name, enabled, transport } = definition(row);
+          const ifUnchanged = {
+            ...(params.name !== undefined && { name }),
+            ...(params.enabled !== undefined && { enabled }),
+            ...(params.transport !== undefined && { transport }),
+          };
+          action = { ...action, params: { ...params, ifUnchanged } };
+        }
         if (!methods[action.method].params.safeParse(action.params).success)
           return failed("Invalid MCP settings. Check the fields.");
         const reply = await ask(action.method, action.params, { connection: on });
