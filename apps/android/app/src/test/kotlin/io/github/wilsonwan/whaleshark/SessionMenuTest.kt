@@ -98,6 +98,9 @@ class SessionMenuTest : ShellFixture() {
         text("Until I wake it").assertDoesNotExist()
         choose("For 3 hours")
         tap("snoozed")
+        val until = fake.params("sessions.snooze").single()["until"]!!.jsonPrimitive.long
+        val clock = TimeWords(java.time.ZoneId.systemDefault(), hours24 = false).clock(until)
+        tag("session-s1").assert(hasContentDescription(clock, substring = true))
         more("s1")
         text("Unpin").assertDoesNotExist()
         choose("Wake now")

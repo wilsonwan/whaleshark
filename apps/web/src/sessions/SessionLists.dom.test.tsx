@@ -261,6 +261,12 @@ describe("rows", () => {
     await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
     expect(row("Tonight").textContent).toContain("until 18:00");
     expect(row("Monday").textContent).toContain("until Mon 09:00");
+    expect(
+      screen.getByRole("button", { name: /^Tonight,/, description: /until 18:00/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Monday,/, description: /until Mon 09:00/ }),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^Archived/ }));
     expect(row("Gone").textContent).toContain("2h");
   });
