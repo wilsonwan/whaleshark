@@ -4,6 +4,7 @@ import {
   constants,
   fchmodSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -13,7 +14,8 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
-import { preparePrivateFolder } from "./backup.ts";
+import { dirname } from "node:path";
+import { preparePrivateFolder, syncFile } from "./backup.ts";
 import { isSystemError, osReason } from "./exit.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -124,6 +126,7 @@ export function finishPartial(
   try {
     const { size } = fstatSync(fd);
     if (size !== expected) throw new Error(`its file holds ${size} bytes, not ${expected}`);
+    fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
@@ -132,4 +135,9 @@ export function finishPartial(
     chmodSync(newFolder, 0o700);
   }
   renameSync(partial, file);
+  syncFile(dirname(file));
+  if (newFolder !== undefined) {
+    syncFile(dirname(newFolder));
+    syncFile(dirname(dirname(newFolder)));
+  }
 }

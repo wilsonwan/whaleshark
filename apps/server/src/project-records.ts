@@ -126,6 +126,8 @@ function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: st
   run(`UPDATE queue_entries SET sender = NULL WHERE sender IN (${selected})`);
   run(`UPDATE timeline_items SET child_id = NULL WHERE child_id IN (${selected})`);
   run(`DELETE FROM pending_subagent_reports WHERE parent_id IN (${selected})`);
+  if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='outgoing_moves'").get())
+    run(`DELETE FROM outgoing_moves WHERE session IN (${selected})`);
   run(`DELETE FROM worktree_moves WHERE session_id IN (${selected})`);
   run(
     `DELETE FROM settings WHERE name IN (SELECT 'instead:' || id FROM sessions WHERE id IN (${selected}))`,

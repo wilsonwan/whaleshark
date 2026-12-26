@@ -683,7 +683,7 @@ export class Timeline {
         !all &&
         !ending &&
         entry.lastWritten !== undefined &&
-        now - entry.lastWritten < largeItemIntervalMs &&
+        isWithin(this.#options.clock, entry.lastWritten, largeItemIntervalMs) &&
         jsonBytes(fitted.content) > largeItemBytes
       ) {
         continue;
@@ -800,7 +800,7 @@ export class Timeline {
           if (!this.#failed) this.#options.fail(error);
         }
       },
-      Math.max(at - clock.now(), 0),
+      Math.min(largeItemIntervalMs, Math.max(at - clock.now(), 0)),
     );
   }
 

@@ -371,7 +371,7 @@ describe("an upload", () => {
 
 describe("a recording", () => {
   test("is a WAV upload asked for as audio, with its length; the same WAV without the ask is a file", async () => {
-    const { upload, client, attachments } = setup();
+    const { upload, client, attachments, folder } = setup();
     const wav = recording(80_000);
     const asked = upload({ name: "note.wav", size: wav.length, transfer: 1, audio: true });
     client.send(1, wav);
@@ -385,6 +385,13 @@ describe("a recording", () => {
     expect(Buffer.from(attachments.read(audio.id).data, "base64")).toEqual(Buffer.from(wav));
     expect(attachments.read(audio.id).mediaType).toBe("audio/wav");
 
+    writeFileSync(join(folder, audio.id, "note.wav"), "");
+    await expect(attachments.readPart(audio.id, 0, 10)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(() => attachments.read(audio.id)).toThrow(
+      expect.objectContaining({ code: "not_found" }),
+    );
     const plain = upload({ name: "note.wav", size: wav.length, transfer: 2 });
     client.send(2, wav);
     const file = await stored(plain.outcome, plain.settled);
@@ -1060,4 +1067,28 @@ describe("attachments copied on the machine", () => {
     ]);
     expect(readFileSync(h.attachments.handed(h.store.all())[0]!.path)).toEqual(bytes);
   });
+});
+
+const synced = vi.hoisted(() => new Array<number>());
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return {
+    ...fs,
+    fsyncSync(fd: number) {
+      fs.fsyncSync(fd);
+      synced.push(fs.fstatSync(fd).ino);
+    },
+  };
+});
+
+test("an upload waits for its bytes and both folders before reporting success", async () => {
+  const { upload, client, folder, dataDir } = setup();
+  const sent = upload({ name: "file.txt", size: text.length, transfer: 1 });
+  synced.length = 0;
+  client.send(1, text);
+  const attachment = await stored(sent.outcome, sent.settled);
+  const own = join(folder, attachment.id);
+  expect(synced).toEqual(
+    [join(own, attachment.name), own, folder, dataDir].map((path) => statSync(path).ino),
+  );
 });

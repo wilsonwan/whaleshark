@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Attachment } from "@whaleshark/protocol";
@@ -52,7 +52,9 @@ describe("attachments on messages", () => {
       };
       store.insert({ ...attachment, file: attachment.name, since: context.clock.now() });
       mkdirSync(join(dataDir, "attachments", id), { recursive: true });
-      writeFileSync(join(dataDir, "attachments", id, attachment.name), "x");
+      const file = join(dataDir, "attachments", id, attachment.name);
+      writeFileSync(file, "");
+      truncateSync(file, size);
       return attachment;
     };
     const stateOf = (attachment: Attachment) => store.get(attachment.id)?.state;
@@ -417,35 +419,43 @@ describe("attachments on messages", () => {
     );
   });
 
-  test("a message waits in the queue if its attachment is missing", async () => {
-    const context = attached();
-    const file = context.pending();
-    const id = await context.running();
-    context.sessions.send({
-      session: id,
-      text: "later",
-      delivery: "queue",
-      attachments: [file.id],
-    });
-    rmSync(context.path(file));
-    context.attachments.prune();
-    context.report({ type: "turn-ended", outcome: "done" });
-    await tick();
-    expect(context.sessions.queue({ session: id }).entries).toEqual([
-      expect.objectContaining({ text: "later", attachments: [file] }),
-    ]);
-    expect(context.last().turnAttachments).toHaveLength(1);
-    const [entry] = context.sessions.queue({ session: id }).entries;
-    const retry = () => context.sessions.sendQueued({ session: id, entry: entry!.id });
-    expect(refusalOf(retry)).toEqual({
-      code: "failed",
-      message: "The attachment could not be read",
-    });
-    writeFileSync(context.path(file), "x");
-    retry();
-    await tick();
-    expect(context.last().turnAttachments.at(-1)).toEqual([context.handed(file)]);
-  });
+  test.each(["missing", "short"])(
+    "a message waits in the queue if its attachment is %s",
+    async (when) => {
+      const context = attached();
+      const file = context.pending();
+      const id = await context.running();
+      context.sessions.send({
+        session: id,
+        text: "later",
+        delivery: "queue",
+        attachments: [file.id],
+      });
+      if (when === "missing") rmSync(context.path(file));
+      else writeFileSync(context.path(file), "");
+      context.attachments.prune();
+      context.report({ type: "turn-ended", outcome: "done" });
+      await tick();
+      expect(context.items(id).at(-1)).toMatchObject({
+        kind: "notice",
+        text: expect.stringContaining("attachment"),
+      });
+      expect(context.sessions.queue({ session: id }).entries).toEqual([
+        expect.objectContaining({ text: "later", attachments: [file] }),
+      ]);
+      expect(context.last().turnAttachments).toHaveLength(1);
+      const [entry] = context.sessions.queue({ session: id }).entries;
+      const retry = () => context.sessions.sendQueued({ session: id, entry: entry!.id });
+      expect(refusalOf(retry)).toEqual({
+        code: "failed",
+        message: "The attachment could not be read",
+      });
+      writeFileSync(context.path(file), Buffer.alloc(file.size));
+      retry();
+      await tick();
+      expect(context.last().turnAttachments.at(-1)).toEqual([context.handed(file)]);
+    },
+  );
 
   test("a missing file cannot be sent before pruning either", async () => {
     const context = attached();
