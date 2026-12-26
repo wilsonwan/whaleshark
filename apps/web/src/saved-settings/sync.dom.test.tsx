@@ -277,3 +277,15 @@ test("a connected computer cannot replace shortcuts or receive the ones chosen h
   await quiet();
   expect(sent(server)).toEqual([[["theme", "dark"]]]);
 });
+
+test("kept filters follow the person from one computer to another", async () => {
+  const filters = [
+    { name: "Ready", filter: { draft: false, sort: "comments", labels: ["ship"] } },
+  ] as const;
+  const key = "forge.pullRequestFilters";
+  await connect([setting(key, filters)]);
+  expect(readSavedSetting(key)).toEqual(filters);
+  const second = await connect([], "studio");
+  await quiet();
+  expect(sent(second).flat()).toContainEqual([key, filters]);
+});

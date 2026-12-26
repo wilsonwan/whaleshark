@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.saved
 
+import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.SettingStamp
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -32,6 +34,44 @@ class SharedSettingsTest {
     private fun TestScope.quiet() {
         advanceTimeBy(QUIET + 1.milliseconds)
         runCurrent()
+    }
+
+    @Test
+    fun filtersFromDesktopKeepTheirTypesAndStayWithTheirList() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        val pulls = Settings.pullRequestFilters
+        val issues = Settings.issueFilters
+        val value =
+            Json.parseToJsonElement(
+                """[{"name":"Next","filter":{"labels":["missing"],"draft":false,"sort":"comments","query":"book"}}]"""
+            )
+        kiln.savedSettings.keep(pulls.name, value, NOW)
+        kiln.emit(kiln.savedSettings.changed(pulls.name))
+        quiet()
+        val item =
+            KeptFilter(
+                "Next",
+                ForgeFilter(
+                    labels = listOf("missing"),
+                    draft = false,
+                    sort = "comments",
+                    query = "book",
+                ),
+            )
+        assertEquals(listOf(item), phone[pulls])
+        assertNull(issues.read(value))
+        val twenty = List(20) { KeptFilter("Name $it", ForgeFilter(author = "@me")) }
+        for (setting in listOf(pulls, issues)) {
+            assertEquals(twenty, setting.read(setting.write(twenty))?.value)
+            assertNull(setting.read(setting.write(twenty + KeptFilter("More", ForgeFilter()))))
+            assertNull(setting.read(setting.write(listOf(twenty.first(), twenty.first()))))
+        }
+        phone[issues] = twenty
+        quiet()
+        assertEquals(issues.write(twenty), kiln.savedSettings[issues.name])
+        assertEquals(value, kiln.savedSettings[pulls.name])
     }
 
     @Test

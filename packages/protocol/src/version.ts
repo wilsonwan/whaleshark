@@ -63,6 +63,7 @@ export const forgeSinceLookFeature = "forge-since-look";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
+export const keptFiltersFeature = "kept-filters";
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitStatusPagesFeature = "git-status-pages";
@@ -110,6 +111,7 @@ export const supportedFeatures: readonly string[] = [
   forgeRevertFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
+  keptFiltersFeature,
   newFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
@@ -214,7 +216,8 @@ export const androidAppName = "whaleshark-android";
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
- * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
+ * the settings that follow a person, with the `savedSettings.*` methods. `kept-filters`: the Forge lists share named filters.
+ * `new-folder`: it makes the
  * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
@@ -333,6 +336,7 @@ export const serverFeatures: readonly string[] = [
   forgeRevertFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
+  keptFiltersFeature,
   newFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,

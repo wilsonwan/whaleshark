@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.saved
 
+import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -106,6 +107,8 @@ object Settings {
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
 
+    val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
+    val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
     val theme = word("theme", "system", "system", "light", "dark")
     val askArchive = yesNo("ask.archive", true)
     val waitForEnd = yesNo("sessions.waitForEnd", false)
@@ -220,6 +223,8 @@ object Settings {
                 theme,
                 askArchive,
                 waitForEnd,
+                issueFilters,
+                pullRequestFilters,
                 fetchFirst,
                 sidebarOrder,
                 pinnedFolders,

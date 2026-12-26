@@ -2,6 +2,7 @@ import {
   defaultBranchPrefix,
   favoritesEntityId,
   firstMetStamp,
+  savedSettings,
   settingsEntityId,
   type PriceRow,
   type SavedSetting,
@@ -363,4 +364,27 @@ test("what was chosen while the clock was days ahead stays, and a later choice r
   carry(right, other);
   expect([right, other].map(({ values }) => values().branchPrefix)).toEqual(["coral/", "coral/"]);
   expect(other.models()).toEqual(["large"]);
+});
+
+test("kept filters reach subscribed sessions and another computer, including a removal", () => {
+  const one = computer();
+  const two = computer();
+  const entry = {
+    name: "forge.issueFilters",
+    value: [{ name: "Morning", filter: { sort: "created", labels: ["triage"] } }],
+    stamp: { at: start, count: 0, by: "a" },
+  };
+  one.put([entry]);
+  carry(one, two);
+  const restored = (settings: SavedSetting[]) =>
+    savedSettings["forge.issueFilters"].read(
+      settings.findLast((item) => item.name === entry.name)?.value,
+    );
+  expect(restored(two.sent)).toEqual(entry.value);
+  expect(restored(computer(two.db).kept())).toEqual(entry.value);
+  const removed = { ...entry, value: [], stamp: { ...entry.stamp, count: 1 } };
+  two.put([removed]);
+  carry(one, two);
+  expect(restored(one.sent)).toEqual([]);
+  expect(restored(one.kept())).toEqual([]);
 });

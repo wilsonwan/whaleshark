@@ -56,6 +56,9 @@ In the desktop app, **PRs**, **Issues** and **Runs** are lists. What waits for y
 what is yours, then the rest, and at the end what was merged or closed last. Each filter that is on
 stands under the search. Press it to clear it.
 
+In **Filters**, choose **Keep these filters** and give them a name to use the same search, filters and
+order in any folder. You can keep 20 for issues and 20 for pull requests, and press a name to use it.
+
 What you choose opens beside the list, or in its place in a small window. In a large window the first
 one is already there. It counts as read only once you open or use it.
 
