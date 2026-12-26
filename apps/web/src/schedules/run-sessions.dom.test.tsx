@@ -101,6 +101,48 @@ test("the list holds the person's own sessions and none that a run started", asy
   expect(inSidebar("run")).toBe(true);
 });
 
+test("an archived failed run is found after reopening with an empty directory", async () => {
+  const { user, fake, know } = await begin({});
+  act(() => entry().click());
+  await know();
+  await act(async () => {
+    fake.replyTo("schedules.runs", result({ runs: [started(1, "past")], more: false }));
+    await flush();
+  });
+  await act(async () => {
+    fake.replyTo(
+      "sessions.get",
+      result({
+        epoch: "e",
+        sessions: [
+          sessionEntity("past", 1, { schedule: id, created: 2, state: "error", archivedAt: 3 }),
+        ],
+        missing: [],
+      }),
+    );
+    await flush();
+  });
+  expect(button(/^Review builds, /).textContent).toContain("Last run failed");
+  await user.click(screen.getByRole("combobox", { name: "Show" }));
+  await user.click(await screen.findByRole("option", { name: "Last run failed" }));
+  expect(button(/^Review builds, /).dataset["tone"]).toBe("failed");
+});
+
+test("a failed agent turn shows in the list and under Last run failed", async () => {
+  const { user, change, know } = await begin({
+    previous: { schedule: id, created: 0, state: "error" },
+    latest: { schedule: id, created: 2, state: "error" },
+  });
+  act(() => entry().click());
+  await know();
+  expect(button(/^Review builds, /).textContent).toContain("Last run failed");
+  await user.click(screen.getByRole("combobox", { name: "Show" }));
+  await user.click(await screen.findByRole("option", { name: "Last run failed" }));
+  expect(button(/^Review builds, /).dataset["tone"]).toBe("failed");
+  await change("latest", { schedule: id, created: 2, state: "done" });
+  expect(screen.queryByRole("button", { name: /^Review builds, / })).toBeNull();
+});
+
 test("a run that waits is marked at Automations and on its automation, and not in the list", async () => {
   const { change, know } = await begin({ mine: {}, run: { schedule: id, state: "working" } });
   expect(entry().querySelector('[data-mark="working"]')).toBeTruthy();

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { linksSocketName, memberGreeting } from "../hub/program.ts";
 import { TestClock } from "../test-sessions.ts";
 import { maxLinesPerMinute, Taker } from "./taker.ts";
-import { linkVersion, maxLinkLineBytes, silentMs } from "./wire.ts";
+import { linkVersion, maxLinkLineBytes, silentMs, type News } from "./wire.ts";
 
 const lineId = "a".repeat(32);
 let folder: string;
@@ -16,6 +16,7 @@ let clock: TestClock;
 let taker: Taker;
 let isAllowed: boolean;
 let moves: boolean;
+let news: News[];
 let left: string[];
 let told: [string, unknown[]][];
 let addresses: { address: string; port: number }[];
@@ -25,6 +26,7 @@ beforeEach(async () => {
   clock = new TestClock();
   isAllowed = true;
   moves = false;
+  news = [];
   left = [];
   told = [];
   addresses = [];
@@ -44,7 +46,7 @@ beforeEach(async () => {
     ended: (computer) => left.push(computer),
     run: async () => ({ text: "{}" }),
     modes: (computer, claims) => told.push([computer, claims]),
-    all: () => ({ news: [], isWhole: true }),
+    all: () => news,
   });
   await taker.open(true);
 });
@@ -85,6 +87,24 @@ test("a later version of the other computer gets the version that both know", as
   await expect
     .poll(lamp.got)
     .toBe(`{"is":"open","link":${linkVersion}}\n{"is":"told","count":0}\n{"is":"here"}\n`);
+});
+
+test("a slower reader receives all the reports before the inventory ends", async () => {
+  news = Array.from({ length: 201 }, (_, index) => ({
+    session: String(index),
+    starter: "parent",
+    title: "Job",
+    state: "done",
+    agent: "test",
+    mode: "ask",
+    hops: 0,
+    at: 1,
+    report: "x".repeat(8000),
+  }));
+  const lamp = await call();
+  lamp.say('{"link":2}\n');
+  await expect.poll(() => lamp.got().endsWith('{"is":"told","count":201}\n')).toBe(true);
+  expect(lamp.got().split('"is":"news"')).toHaveLength(202);
 });
 
 test("an earlier version of the other computer hears nothing that it does not know", async () => {

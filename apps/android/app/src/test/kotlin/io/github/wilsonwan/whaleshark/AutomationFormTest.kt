@@ -378,6 +378,26 @@ class AutomationFormTest : ShellFixture() {
     }
 
     @Test
+    fun keepingPermissionsKeepsTheFolderChosenElsewhere() = runTest {
+        val fake = open()
+        edit("report")
+        press("automation-permissions")
+        tap("automation-mode-auto")
+        settle()
+        fake.change(
+            fake.schedules.edit("report", mapOf("target" to ScriptedSchedules.newSession("q")))
+        )
+        settle()
+        press("automation-keep")
+        settle()
+        tap("automation-save")
+        settle()
+        val target = fake.schedules.detail(id("report"))!!.getValue("target").jsonObject
+        assertEquals(JsonPrimitive("auto"), target["mode"])
+        assertEquals(JsonPrimitive("q"), target["project"])
+    }
+
+    @Test
     fun aChangeMadeElsewhereIsSaidAndNotOverwritten() = runTest {
         val fake = open()
         edit("report")

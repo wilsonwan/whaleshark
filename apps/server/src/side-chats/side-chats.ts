@@ -442,13 +442,18 @@ export class SideChats {
     this.#options.store.update(live.record);
   }
 
+  #discardStaleCopy(live: Live, seq: number): void {
+    if ((live.agent || live.opening) && !live.record.reference && live.copiedAt !== seq)
+      void this.#letGo(live);
+  }
+
   /** Has the agent open for the next question, as a fresh copy when nothing was asked yet. */
   #ready(live: Live): void {
     this.#rest(live);
     if (live.turn) return;
     const { seq, copyOf } = this.#options.source(live.record.session).session;
     if (!live.record.reference && copyOf && !copyOf.upTo) return;
-    if (live.agent && !live.record.reference && live.copiedAt !== seq) void this.#letGo(live);
+    this.#discardStaleCopy(live, seq);
     if (!live.agent && !live.opening) void this.#start(live).catch(() => {});
   }
 
@@ -554,7 +559,9 @@ export class SideChats {
   async #ask(live: Live, turn: Turn, text: string): Promise<void> {
     try {
       while (!live.record.reference) {
-        const fork = this.#usable(live.record.session).beginCopy();
+        const source = this.#usable(live.record.session);
+        this.#discardStaleCopy(live, source.session.seq);
+        const fork = source.beginCopy();
         if (!(fork instanceof Promise)) {
           turn.finishCopy = fork;
           break;

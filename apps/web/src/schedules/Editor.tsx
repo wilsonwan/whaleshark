@@ -63,6 +63,7 @@ interface Target {
   fast: boolean;
   worktree?: boolean | undefined;
   base?: Base | undefined;
+  fetch?: boolean | undefined;
   hint: string;
 }
 
@@ -72,7 +73,7 @@ export interface Written {
   enabled?: boolean;
   prompt?: string;
   time?: Chosen;
-  target?: Target;
+  target?: Partial<Target>;
   script?: string;
   useScript?: boolean;
 }
@@ -161,7 +162,7 @@ export function Editor({
     state?.sessions.filter(
       (s) => here(s) && !s.parent && s.archivedAt === null && offerable.includes(s.id),
     ) ?? [];
-  const place: Target = own.target ?? {
+  const place: Target = {
     kind: initial?.kind ?? draft?.target ?? "new",
     session: saved,
     project: start ? whole(source, start.project) : undefined,
@@ -173,8 +174,9 @@ export function Editor({
     worktree: start ? !!start.worktree : draft?.worktree,
     base: start?.worktree?.base,
     hint: start?.worktree?.hint ?? "",
+    ...own.target,
   };
-  const aim = (values: Partial<Target>) => edit({ target: { ...place, ...values } });
+  const aim = (values: Partial<Target>) => edit({ target: { ...own.target, ...values } });
   const { kind, mode, hint } = place;
   const lastProject = projects.find((p) => p.id === memory.project)?.id;
   const project = place.project ?? lastProject ?? projects[0]?.id;
@@ -226,7 +228,11 @@ export function Editor({
   const [fetchFirst] = useSavedSetting("newSession.fetchFirst");
   const initialBase = (value: Base | undefined) =>
     value?.kind === "remote" ? { ...value, fetch: fetchFirst } : value;
-  const base = place.base ?? initialBase(bases?.default);
+  const branch = place.base ?? initialBase(bases?.default);
+  const base =
+    branch?.kind === "remote" && place.fetch !== undefined
+      ? { ...branch, fetch: place.fetch }
+      : branch;
   const script = own.script ?? original?.check?.script ?? draft?.script ?? "";
   const useScript = own.useScript ?? (!!original?.check || !!draft?.script);
   const text = useScript ? preserve(script, original?.check?.script) : undefined;
@@ -267,6 +273,7 @@ export function Editor({
         ...(sentModel && { model: sentModel }),
         ...(level && { thinkingLevel: level }),
         ...(fast && { fast }),
+        ...(start?.agent === entry.id && start.ultracode && { ultracode: true }),
         ...(worktree && base && { worktree: { base, ...(hint && { hint }) } }),
       };
     }
@@ -344,7 +351,7 @@ export function Editor({
               }))}
               value={project ?? null}
               onValueChange={(project) =>
-                aim({ project, worktree: undefined, base: undefined, hint: "" })
+                aim({ project, worktree: undefined, base: undefined, fetch: undefined, hint: "" })
               }
             />
           </Line>
@@ -385,15 +392,18 @@ export function Editor({
                   fast={fast}
                   arrow
                   disabled={false}
-                  onPick={(next) =>
+                  onPick={(next) => {
+                    const reset = !start || next.agent !== agent;
                     aim({
-                      agent: next.agent,
-                      model: next.model,
-                      level: next.level,
-                      fast: next.fast,
-                      mode: next.agent === agent ? mode : undefined,
-                    })
-                  }
+                      ...(reset && {
+                        agent: next.agent,
+                        mode: next.agent === agent ? mode : undefined,
+                      }),
+                      ...((reset || next.model !== model) && { model: next.model }),
+                      ...((reset || next.level !== level) && { level: next.level }),
+                      ...((reset || next.fast !== fast) && { fast: next.fast }),
+                    });
+                  }}
                   retryAgents={reload}
                   retryModels={models.reload}
                 />
@@ -426,13 +436,15 @@ export function Editor({
                         bases={bases}
                         value={base}
                         disabled={false}
-                        onChange={(value) => aim({ base: initialBase(value ?? undefined) })}
+                        onChange={(value) =>
+                          aim({ base: initialBase(value ?? undefined), fetch: undefined })
+                        }
                       />
                       {base.kind === "remote" && (
                         <Checkbox
                           label="Fetch first"
                           checked={base.fetch !== false}
-                          onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
+                          onCheckedChange={(fetch) => aim({ fetch })}
                         />
                       )}
                       {hint || hinting ? (

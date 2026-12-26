@@ -6,7 +6,7 @@ import type { GitRepository } from "@whaleshark/protocol";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { goOnAfterMs } from "../cut-off.ts";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
-import { stopTimeoutMs } from "../sessions.ts";
+import { sender, stopTimeoutMs } from "../sessions.ts";
 import { tick } from "../tools/test-secrets.ts";
 import { pushedBase } from "./away-start.ts";
 import { awayMs } from "./away-work.ts";
@@ -382,7 +382,7 @@ test("the report of a subagent on another computer does not free a session that 
   const session = await h.start();
   h.lamp.db.prepare("UPDATE sessions SET guided_away = 1 WHERE id = ?").run(h.lamp.caller);
   const { lamp, away } = restarted(h.lamp.db);
-  const { news } = h.visitors.all(lampId);
+  const news = h.visitors.all(lampId);
   const done = { ...news[0]!, state: "done" as const, at: news[0]!.at + 1, report: "Built" };
   away.said(deskId, { is: "news", news: done });
   await tick();
@@ -473,6 +473,28 @@ test("an archived session cannot be deleted while its subagent works on another 
     "A subagent is still working",
   );
 });
+
+test.each([true, false])(
+  "an archived child stops blocking its parent after reconnecting with many remote sessions (old peer %s)",
+  async (old) => {
+    const h = world();
+    const first = await h.start("session_start");
+    const starter = h.desk.data(first).startedBy!;
+    const from = { [sender]: { session: starter, signal: new AbortController().signal } };
+    for (let i = 0; i < 200; i++)
+      h.desk.sessions.start({ project: "p", agent: "test", mode: "ask", ...from });
+    const session = await h.start();
+    h.breaks();
+    await h.finish(session);
+    await h.desk.sessions.archive({ session, archived: true });
+    expect(h.lamp.sessions.moveRefusal(h.lamp.caller)?.reason).toBe("subagent-running");
+    h.comesBack(old);
+    await tick();
+    expect(h.lamp.sessions.moveRefusal(h.lamp.caller)?.reason).not.toBe("subagent-running");
+    expect(h.away.running(h.lamp.caller)).toBe(0);
+    expect(h.run()).toMatchObject({ status: "stopped" });
+  },
+);
 
 test("a subagent that ended and was archived while its computer was away counts as ended", async () => {
   const h = world();

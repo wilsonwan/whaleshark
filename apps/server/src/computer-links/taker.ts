@@ -159,6 +159,7 @@ class TakenLine {
   #version = 0;
   #isOver = false;
   #told = "";
+  readonly #inventory = new Map<string, News>();
   #watch: unknown;
   #minute = { from: 0, lines: 0 };
 
@@ -225,7 +226,8 @@ class TakenLine {
   }
 
   tell(news: News): void {
-    if (this.#version >= toolsVersion) this.#send({ is: "news", news });
+    if (this.#inventory.has(news.session)) this.#inventory.set(news.session, news);
+    else if (this.#version >= toolsVersion) this.#send({ is: "news", news });
   }
 
   #greet(version: number | undefined): void {
@@ -238,9 +240,22 @@ class TakenLine {
     });
     void this.#tellAddresses();
     if (this.#version < toolsVersion) return;
-    const { news, isWhole } = this.#options.all();
-    for (const one of news) this.tell(one);
-    if (isWhole) this.#send({ is: "told", count: news.length });
+    for (const news of this.#options.all()) this.#inventory.set(news.session, news);
+    this.#sendInventory(this.#inventory.size);
+  }
+
+  #sendInventory(count: number): void {
+    const { socket } = this.#options;
+    for (const [id, news] of this.#inventory) {
+      if (this.#isOver || socket.destroyed) return;
+      if (socket.writableNeedDrain) {
+        socket.once("drain", () => this.#sendInventory(count));
+        return;
+      }
+      this.#inventory.delete(id);
+      this.#send({ is: "news", news });
+    }
+    this.#send({ is: "told", count });
   }
 
   #ask({ id, ...asked }: Extract<Asked, { do: "ask" }>): void {
