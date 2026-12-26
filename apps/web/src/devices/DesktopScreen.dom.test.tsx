@@ -12,7 +12,7 @@ import {
   type Device,
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { beforeAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showToolsTab } from "../shell";
 import { getLayout } from "../layout";
 import { handledShortcut } from "../test/keys";
@@ -259,7 +259,12 @@ function measure(canvas: HTMLCanvasElement) {
 }
 
 const chrome = process.env.CHROME_BIN ?? "google-chrome";
-test.runIf(spawnSync(chrome, ["--version"]).status === 0).each([
+const hasChrome = spawnSync(chrome, ["--version"]).status === 0;
+// Its first start on a computer is slow, and must not count towards the first of these tests.
+beforeAll(() => {
+  if (hasChrome) spawnSync(chrome, ["--headless", "--no-first-run", "--dump-dom", "about:blank"]);
+});
+test.runIf(hasChrome).each([
   [1920, 1080, 1],
   [2560, 1440, 1],
   [3840, 2160, 1],
