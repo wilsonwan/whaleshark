@@ -3276,6 +3276,9 @@ const sideChat = {
   costsMore: false,
   deleted: false,
 };
+const quickReplies = [
+  { session: sessionId, message: sideChat.id, text: "Passed on.", complete: true },
+];
 const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
 const ofSideChat = [{ chat: sideChat.id }];
 const sideChatExamples = {
@@ -7649,6 +7652,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...quickReplies.map((data) => ({ type: "event", name: "quickReplies.changed", data })),
     ...sideChats.map((data) => ({ type: "event", name: "sideChats.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
@@ -8742,6 +8746,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
+  "quickReplies.changed": quickReplies,
   "sideChats.changed": sideChats,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,

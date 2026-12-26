@@ -9,6 +9,8 @@ import {
   fileViewsFeature,
   answerAttachmentsFeature,
   grownItemsFeature,
+  quickRepliesFeature,
+  quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
   maxTimelineSubscriptions,
@@ -102,6 +104,7 @@ import { FolderFiles } from "./going-back/folder-files.ts";
 import { PointStore } from "./going-back/store.ts";
 import { workingTrees } from "./going-back/working-tree.ts";
 import { Reading } from "./side-chats/reading.ts";
+import { Catalogue } from "./tools/catalogue.ts";
 import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
@@ -121,7 +124,7 @@ import { genAi } from "./record/genai.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { recordHandlers } from "./record/handlers.ts";
 import { RecordReceiver } from "./record/receiver.ts";
-import { activeSender, maxQueued, Sessions } from "./sessions.ts";
+import { quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
@@ -686,6 +689,8 @@ function serverHandlers(
     modeChanged: (id) => browser.withdrawControl(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
+    quickReplies: () => sideChats?.quick,
+    quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
     closeTerminals: async (id, removal) => {
       await Promise.all([
@@ -870,6 +875,11 @@ function serverHandlers(
     adapters: options.adapters,
     source: (session) => sessions.sideChatSource(session),
     usage: sessions.usage,
+    emptyTools: parts.tools.serve({
+      catalogue: new Catalogue([]),
+      sessions: () => sessions,
+      clock: sessionClock,
+    }),
     tools: parts.tools.serve({
       catalogue: sideChatCatalogue,
       sessions: () => sessions,
@@ -1051,9 +1061,14 @@ function serverHandlers(
       );
     return sessions.start(params);
   }
-  function send(params: ParsedParams<"sessions.send">) {
+  function send(params: ParsedParams<"sessions.send">, call?: Call) {
     if (missions.toldInstead(params)) return {};
-    const deliver = () => sessions.send(params).pending ?? {};
+    const deliver = () =>
+      sessions.send(
+        params.quickReply && call?.features?.includes(quickRepliesFeature)
+          ? { ...params, [quickMessage]: true }
+          : params,
+      ).pending ?? {};
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
       params.session,
@@ -1620,8 +1635,15 @@ function serverHandlers(
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
     "sessions.moveQueued": (params) => sessions.moveQueued(params),
-    "sessions.sendQueued": (params) =>
-      sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
+    "sessions.sendQueued": (params, call) =>
+      sessions.inWorktree(
+        params.session,
+        () =>
+          sessions.sendQueued(
+            params,
+            params.quickReply && call?.features?.includes(quickRepliesFeature),
+          ).pending ?? {},
+      ),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params),
@@ -1756,7 +1778,16 @@ function serverHandlers(
             takesGrown,
           )
         : sessions.subscribe(params, sendItems, takesGrown);
-      call.subscribe(stream, subscription.unsubscribe);
+      const stop =
+        !ofSideChat && call.features?.includes(quickRepliesFeature)
+          ? chats.quick.subscribe(params.session, (data) =>
+              call.sendEvent("quickReplies.changed", data),
+            )
+          : undefined;
+      call.subscribe(stream, () => {
+        stop?.();
+        subscription.unsubscribe();
+      });
       return subscription.result;
     },
     "timeline.unsubscribe": (params, call) => {

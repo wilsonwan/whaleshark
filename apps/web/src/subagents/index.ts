@@ -8,3 +8,4 @@ export {
 } from "./entries";
 export { SubagentsView } from "./SubagentsView";
 export { showTask } from "./shown-task";
+export { activity } from "./activity";

@@ -20,7 +20,7 @@ import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
 import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
 import { onlyToolsRules, permissions, type Rule } from "./opencode-permissions.ts";
 import { onlyToolsProblem } from "./opencode-only-tools.ts";
-import { OnlyToolsError } from "./adapter.ts";
+import { prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type {
   AdapterCapabilities,
   AdapterAttachment,
@@ -196,7 +196,12 @@ export function openCodeAdapter({
         const server = await startOpenCode(program, open, clock, onExit, signal, !!mcp.token);
         return new OpenCodeSession(open, server, clock, capabilities, mcp);
       });
-      if (tools && open.onlyTools) await session.prepare(tools.preAllowed);
+      if (tools && open.onlyTools)
+        await prepareCopy(
+          open.openingSignal,
+          () => session.close(),
+          () => session.prepare(tools.preAllowed),
+        );
       return session;
     },
   };
@@ -1327,8 +1332,9 @@ class OpenCodeAdapterSession implements AdapterSession {
 
   async prepare(names: readonly string[]): Promise<void> {
     try {
-      this.#connection = await this.#connect(new AbortController().signal, (exit) =>
-        this.#connection?.exited(exit),
+      this.#connection = await this.#connect(
+        this.#open.openingSignal ?? new AbortController().signal,
+        (exit) => this.#connection?.exited(exit),
       );
       await this.#connection.prepare(names);
     } catch (error) {

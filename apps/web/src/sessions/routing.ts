@@ -267,6 +267,9 @@ export function routed(
     subscribeTimeline(whole, listener) {
       return subscribe(whole, (target, id) =>
         target.source.subscribeTimeline(id, {
+          quickReply: (reply) => {
+            if (!target.retired.aborted) listener.quickReply?.({ ...reply, session: whole });
+          },
           item: (item) => {
             if (!target.retired.aborted) listener.item(target.translate.item(item));
           },

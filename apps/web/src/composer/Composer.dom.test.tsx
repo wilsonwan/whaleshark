@@ -515,7 +515,7 @@ describe("the queue", () => {
     const longFull = `${"y".repeat(fullTextLimit)}tail`;
     const { source } = startQueue(
       [
-        queueEntry("s1", "steer", "Go left"),
+        queueEntry("s1", "steer", "/src/main.ts is the wrong file"),
         queueEntry("f1", "follow-up", "a‮b"),
         queueEntry("f2", "follow-up", longRow),
         queueEntry("f3", "follow-up", longFull),
@@ -525,8 +525,10 @@ describe("the queue", () => {
     );
     await openQueue();
     const [steer, hidden, long, longer, unknown] = rows();
-    expect(steer!.textContent).toContain("Go left");
+    expect(steer!.textContent).toContain("/src/main.ts is the wrong file");
     expect(steer!.textContent).toContain("Waiting for the agent");
+    expect(steer!.textContent).toContain("Working · your message is next");
+    expect(hidden!.textContent).toContain("your message waits for the end");
     expect(rowButtons(steer!)).toEqual([]);
     expect(rowButtons(hidden!)).toEqual(["Move, 2 of 5", "Edit", "Send now", "Remove"]);
     expect(hidden!.querySelector("[data-hidden-character='U+202E']")).not.toBeNull();

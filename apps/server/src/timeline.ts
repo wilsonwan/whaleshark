@@ -468,10 +468,16 @@ export class Timeline {
     return [...this.#subagents.values()].some((entry) => entry.open);
   }
 
+  runningTool() {
+    for (const entry of this.#keys.values()) {
+      if (entry === finished || entry.content.kind !== "tool" || !isOpen(entry.content)) continue;
+      const { tool } = entry.content;
+      return tool.kind === "command" ? tool.command : tool.kind === "other" ? tool.name : tool.kind;
+    }
+  }
+
   hasRunningTool(): boolean {
-    return [...this.#keys.values()].some(
-      (entry) => entry !== finished && entry.content.kind === "tool" && isOpen(entry.content),
-    );
+    return this.runningTool() !== undefined;
   }
 
   runningSubagent(id: string): string | undefined {

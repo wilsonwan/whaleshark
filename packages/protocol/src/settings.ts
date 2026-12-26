@@ -6,6 +6,7 @@ import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   agentPreferencesSchema,
+  quickRepliesSchema,
   type AgentPreferences,
   onlyModelsSchema,
   type OnlyModels,
@@ -89,6 +90,7 @@ export type SettingsValues = {
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
   onlyModels?: OnlyModels;
+  quickReplies?: Record<string, boolean>;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
   keepRecord?: boolean;
@@ -157,6 +159,7 @@ export const settingsUpdateParamsSchema = z
     agentPreferences: agentPreferencesSchema.optional(),
     /** Replaces the lists of every agent. */
     onlyModels: onlyModelsSchema.optional(),
+    quickReplies: quickRepliesSchema.optional(),
     promptSuggestions: z.boolean().optional(),
     keepAwake: z.boolean().optional(),
     keepRecord: z.boolean().optional(),
@@ -193,6 +196,7 @@ export const settingsUpdateParamsSchema = z
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||
       params.onlyModels !== undefined ||
+      params.quickReplies !== undefined ||
       params.promptSuggestions !== undefined ||
       params.keepAwake !== undefined ||
       params.keepRecord !== undefined ||

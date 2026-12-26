@@ -55,3 +55,7 @@ export const skillsListResultSchema = z.object({
 });
 
 export type SkillsListResult = z.output<typeof skillsListResultSchema>;
+
+export function startsWithCommand(text: string) {
+  return /^\s*\/[^\s/]+(?:\s|$)/u.test(text);
+}

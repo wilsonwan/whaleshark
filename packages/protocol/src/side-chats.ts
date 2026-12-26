@@ -3,6 +3,11 @@ import { entityIdSchema } from "./directory.ts";
 import { quoteLinksSchema } from "./timeline.ts";
 import { messageTextSchema } from "./sessions.ts";
 
+export const maxQuickReplyLength = 8192;
+export const quickRepliesFeature = "quick-replies";
+
+export const quickReplyDefault = (agent: string) => agent === "claudecode" || agent === "opencode";
+
 export const sideChatsFeature = "side-chats";
 
 /**
@@ -52,6 +57,14 @@ export const sideChatMethods = {
 };
 
 export const sideChatEvents = {
+  "quickReplies.changed": {
+    data: z.object({
+      session: entityIdSchema,
+      message: entityIdSchema,
+      text: z.string().max(maxQuickReplyLength),
+      complete: z.boolean(),
+    }),
+  },
   /** A side chat's new state, sent to a connection that subscribed to its timeline. */
   "sideChats.changed": { data: sideChatSchema },
 };

@@ -108,6 +108,7 @@ const defaultSettings = {
   agentPreferences: {},
   onlyModels: {},
   onlyHere: [],
+  quickReplies: {},
   promptSuggestions: true,
   keepAwake: true,
   keepRecord: true,

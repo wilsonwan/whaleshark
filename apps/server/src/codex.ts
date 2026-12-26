@@ -28,7 +28,7 @@ import type {
   ModelSwitch,
   SubagentStop,
 } from "./adapter.ts";
-import { letsThrough, OnlyToolsError } from "./adapter.ts";
+import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -202,8 +202,10 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
         args: program.args,
         env: open.env,
         cwd: open.folder,
+        signal: open.openingSignal,
         clock,
       });
+      open.openingSignal?.throwIfAborted();
       if (version === undefined) throw new Error(unreadableVersionText);
       if (compareVersions(version, minimumVersions.codex) < 0) {
         throw new Error(tooOldText(formatVersion(version), formatVersion(minimumVersions.codex)));
@@ -213,7 +215,12 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
       );
       open.tools?.listToolsOnce?.();
       const session = await CodexSession.start(open, program, clock);
-      if (open.onlyTools) await session.prepare();
+      if (open.onlyTools)
+        await prepareCopy(
+          open.openingSignal,
+          () => session.close(),
+          () => session.prepare(),
+        );
       return session;
     },
     async check({ env, signal }) {
