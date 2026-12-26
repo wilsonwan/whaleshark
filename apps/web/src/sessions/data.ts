@@ -79,6 +79,7 @@ export interface MachineSettings {
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
   updateByItself?: boolean;
+  updateAgents?: boolean;
   priceOverrides?: PriceRow[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
@@ -129,6 +130,7 @@ export type SettingsChange = {
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
+  | { updateAgents: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
   | { titleApi: TitleApi | null }

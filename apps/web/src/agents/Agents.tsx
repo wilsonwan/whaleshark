@@ -1,3 +1,6 @@
+import { useUpdateAll } from "./UpdateAll";
+import { agentUpdatesFeature } from "@whaleshark/protocol";
+import { SwitchSetting, updateAgents } from "../settings";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ConnectionNotice, directorySummary, toneDot } from "../connection";
 import { localMachine } from "../desktop/server";
@@ -5,6 +8,7 @@ import { inSentence, useMachineName } from "../machines/name";
 import { listModels } from "../new-session";
 import { listAgents, useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
+  hasFeature,
   SourceProvider,
   useConnection,
   useSource,
@@ -141,6 +145,7 @@ function AgentList({
   const connecting = connection.source === "server" && connection.state.state === "connecting";
   const { list, reload } = useAgentList(source);
   const [selection, select] = useState<Selection | null>(null);
+  const automatic = useSetting(updateAgents, true);
   const preferences = useSetting(agentPreferences, true);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -149,6 +154,7 @@ function AgentList({
   }, [focus]);
 
   const agents = list.status === "listed" ? list.agents : [];
+  const updates = useUpdateAll(setups, agents);
   const listed = agents.find((agent) => agent.id === page);
   const [lastShown, setLastShown] = useState(listed);
   if (listed && listed !== lastShown) setLastShown(listed);
@@ -208,10 +214,11 @@ function AgentList({
     if (list.status === "loading") return <p role="status">Loading agents…</p>;
     if (failure) return failure;
     if (page !== null) return <p>{name} does not list this agent.</p>;
+    const supported = hasFeature(connection, agentUpdatesFeature);
     const missing = agents.filter((agent) => agent.state === "missing");
     const installed = agents.filter((agent) => agent.state !== "missing");
-    if (installed.length === 0 && missing.length > 0)
-      return (
+    const cards =
+      installed.length === 0 && missing.length > 0 ? (
         <section aria-label={`No agents on ${name} yet`} className="flex flex-col gap-5 pt-3">
           <div className="text-center">
             <h3 className="text-title">No agents on {name} yet</h3>
@@ -241,12 +248,27 @@ function AgentList({
             ))}
           </ul>
         </section>
-      );
+      ) : null;
     return (
       <SettingsPageBody>
-        <SettingsGroup label={`Installed on ${name}`}>{installed.map(row)}</SettingsGroup>
-        {missing.length > 0 && (
-          <SettingsGroup title="Not installed">{missing.map(row)}</SettingsGroup>
+        {supported && automatic.value !== undefined && (
+          <SettingsGroup>
+            <SwitchSetting
+              setting={updateAgents}
+              own
+              name="Update agents by itself while nothing is running"
+            />
+          </SettingsGroup>
+        )}
+        {cards ?? (
+          <>
+            <SettingsGroup label={`Installed on ${name}`} actions={updates}>
+              {installed.map(row)}
+            </SettingsGroup>
+            {missing.length > 0 && (
+              <SettingsGroup title="Not installed">{missing.map(row)}</SettingsGroup>
+            )}
+          </>
         )}
       </SettingsPageBody>
     );
@@ -345,7 +367,16 @@ function AgentRow({
         {said && <p className="text-small text-muted">{said}</p>}
       </div>
       {!missing && (
-        <span className="shrink-0 text-small text-muted">
+        <span
+          className={cx(
+            "shrink-0 text-small",
+            !off && agent.state === "ready" && !agent.signInUnknown
+              ? "text-done"
+              : !off && agent.state === "outdated"
+                ? "text-appr-badge-fg"
+                : "text-muted",
+          )}
+        >
           {off ? "Turned off" : stateWords(agent)}
         </span>
       )}

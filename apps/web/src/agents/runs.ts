@@ -7,6 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { listAgents, refreshAgents } from "../new-session/agents";
 import {
+  type Agent,
   type SessionSource,
   type SetupEvent,
   type SetupSnapshot,
@@ -74,6 +75,7 @@ export class Setups {
   #version = 0;
   #runs = new Map<string, Run>();
   #starting?: PendingStart;
+  #batch?: { refresh: boolean };
   #failures = new Map<string, InstallFailure>();
   /** Installs that ended, by agent, until the list of agents shows what they did. */
   #settling = new Map<string, Run>();
@@ -131,7 +133,7 @@ export class Setups {
 
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
-    if (this.#listeners.size === 1) {
+    if (!this.#unsubscribe) {
       const stopEvents = this.source.subscribeSetup(this.#event);
       const stopConnection = this.source.subscribeConnection(this.#connect);
       this.#unsubscribe = () => {
@@ -143,17 +145,35 @@ export class Setups {
     else if (this.#connection !== undefined) this.refresh();
     return () => {
       this.#listeners.delete(listener);
-      if (this.#listeners.size === 0) {
-        this.#unsubscribe?.();
-        this.#read = undefined;
-        this.#early.clear();
-        this.#starting?.lost();
-        this.#starting = undefined;
-        for (const run of this.#runs.values())
-          if (run.summary.action === "signIn") forgetOwner(run);
-      }
+      this.#release();
     };
   };
+
+  #release() {
+    if (this.#listeners.size || this.#batch) return;
+    this.#unsubscribe?.();
+    this.#unsubscribe = undefined;
+    this.#read = undefined;
+    this.#early.clear();
+    this.#starting?.lost();
+    this.#starting = undefined;
+    for (const run of this.#runs.values()) if (run.summary.action === "signIn") forgetOwner(run);
+  }
+
+  async updateAll(agents: readonly Agent[]) {
+    if (this.#batch) return;
+    const batch = { refresh: false };
+    this.#batch = batch;
+    try {
+      for (const agent of agents) {
+        if (!(await this.start({ agent: agent.id, action: "install" }, true))) break;
+      }
+    } finally {
+      this.#batch = undefined;
+      this.#release();
+      if (batch.refresh && this.#listeners.size) this.refresh();
+    }
+  }
 
   active() {
     return [...this.#runs.values()].filter(
@@ -302,6 +322,10 @@ export class Setups {
   }
 
   refresh = () => {
+    if (this.#batch) {
+      this.#batch.refresh = true;
+      return;
+    }
     if (this.#read || this.#connection === undefined || this.#current() !== this.#connection)
       return;
     const read: Read = { active: this.active(), ended: new Set() };

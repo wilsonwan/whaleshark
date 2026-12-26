@@ -1,3 +1,5 @@
+import type { DatabaseSync } from "node:sqlite";
+import { DailyUpdates } from "./daily.ts";
 import { randomUUID } from "node:crypto";
 import { basename, dirname } from "node:path";
 import {
@@ -29,6 +31,9 @@ import { SetupSteps } from "./steps.ts";
 type Peer = Pick<Call, "transfers" | "sendEvent">;
 type Start = ParsedParams<"agents.setupStart">;
 interface Options {
+  db: DatabaseSync;
+  adapters: readonly AgentAdapter[];
+  enabled: () => boolean;
   sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
   checks: Pick<AgentChecks, "get" | "forget" | "saw">;
   signInEnvironment: SignInEnvironment;
@@ -50,6 +55,7 @@ interface Active {
   /** Whether it replaces an agent that is there, which no session may be using. */
   update: boolean;
   previous: CheckedAgent;
+  automatic: boolean;
   /** Whether its starter has the reply. */
   admitted?: boolean;
   ending?: boolean;
@@ -63,8 +69,7 @@ interface Active {
 }
 
 interface Ended {
-  run: SetupRun;
-  log?: string;
+  run: SetupRun & { log?: string };
   owner?: WeakRef<Transfers>;
   timer: unknown;
 }
@@ -105,8 +110,19 @@ export class AgentSetups {
   #ended = new Map<string, Ended>();
   #closed = false;
 
+  readonly daily: DailyUpdates;
+
   constructor(options: Options) {
     this.#options = options;
+    this.daily = new DailyUpdates({
+      ...options,
+      busy: () =>
+        this.busy ||
+        this.#managing.size > 0 ||
+        options.adapters.some(({ id }) => options.sessions.hasRunningTurn(id)),
+      attempt: async (agent) => !!(await this.#start({ agent, action: "install" })),
+    });
+    this.daily.schedule();
   }
 
   connect(peer: Peer) {
@@ -164,6 +180,10 @@ export class AgentSetups {
   }
 
   async start(params: Start, call: Call) {
+    return (await this.#start(params, call))!;
+  }
+
+  async #start(params: Start, call?: Call) {
     const { checks, sessions, environments, home, clock } = this.#options;
     const { agent, action } = params;
     const adapter = sessions.adapter(agent);
@@ -172,6 +192,11 @@ export class AgentSetups {
       throw unsupported(action);
     const [previous, environment] = await Promise.all([checks.get(adapter), environments.get()]);
     const { state } = previous;
+    if (
+      !call &&
+      (state !== "outdated" || this.daily.failed(agent, previous.version) || !this.daily.idle)
+    )
+      return;
     if (install && (state === "ready" || state === "signed-out"))
       throw new MethodError(
         errorCode.invalidParams,
@@ -185,7 +210,7 @@ export class AgentSetups {
     const signIn = install ? undefined : this.#options.signInEnvironment(agent, environment);
     const program = setupProgram(adapter, params, signIn?.lookup ?? environment, state);
     const env = signIn?.env ?? installEnvironment(environment, home, program.env);
-    if (this.#closed || !this.#peers.has(call.transfers))
+    if (this.#closed || (call && !this.#peers.has(call.transfers)))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
     if (this.#managing.has(agent)) throw busy("This agent is being set up.");
@@ -217,16 +242,19 @@ export class AgentSetups {
       update: state !== "missing",
       previous,
       privateInput: params.apiKey,
-      owner: call.transfers,
+      owner: call?.transfers,
+      automatic: !call,
     };
     this.#active.set(run.id, active);
-    call.afterReply(() => {
+    const admit = () => {
       if (!this.#active.has(run.id)) return;
       active.admitted = true;
       if (active.run.waiting) this.#changed(active.run);
       if (install) this.#installNext();
       else this.#launch(active);
-    });
+    };
+    if (call) call.afterReply(admit);
+    else admit();
     return { run };
   }
 
@@ -411,13 +439,14 @@ export class AgentSetups {
       this.#ended.delete(oldest.run.id);
     }
     const timer = clock.setTimeout(() => this.#ended.delete(run.id), 10 * 60_000);
+    const listed = failed ? { ...summary, log: text } : summary;
     this.#ended.set(run.id, {
-      run: summary,
-      ...(failed && { log: text }),
+      run: listed,
       owner: active.owner && new WeakRef(active.owner),
       timer,
     });
     log(`Ended setup ${run.id} ${summary.state} exit ${exitCode} check ${summary.check}`);
+    if (install) this.daily.ended(listed, active.previous.version, active.automatic);
     this.#changed(summary);
     this.#installNext();
   }
@@ -449,14 +478,21 @@ export class AgentSetups {
       .map(({ run, output }) =>
         run.action === "install" ? { ...run, text: output?.text ?? "" } : run,
       );
-    const ended = Array.from(this.#ended.values(), ({ run, log }) =>
-      log === undefined ? run : { ...run, log },
+    const ended = Array.from(this.#ended.values(), ({ run }) => run);
+    const saved = this.daily.failures.filter(
+      (failure) =>
+        !ended.some((run) => run.id === failure.id) &&
+        !active.some(({ run }) => run.agent === failure.agent),
     );
-    return { runs: [...runs, ...ended], ...(waiting.length > 0 && { waiting }) };
+    return {
+      runs: [...runs, ...[...saved, ...ended].slice(-maxEndedSetups)],
+      ...(waiting.length > 0 && { waiting }),
+    };
   }
 
   shutdown() {
     this.#closed = true;
+    this.daily.close();
     for (const active of this.#active.values()) {
       active.process?.close();
       active.install?.close();

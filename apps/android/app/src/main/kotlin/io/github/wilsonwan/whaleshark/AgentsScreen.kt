@@ -17,8 +17,10 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -44,7 +46,11 @@ internal fun AgentState.status(): Status {
         }
     return Status(
         words,
-        if (this == AgentState.READY) ColorTokens.statusDone else ColorTokens.textMuted,
+        when (this) {
+            AgentState.READY -> ColorTokens.statusDone
+            AgentState.OUTDATED -> ColorTokens.statusApprBadgeFg
+            else -> ColorTokens.textMuted
+        },
     )
 }
 
@@ -109,11 +115,32 @@ internal fun AgentsScreen(
                 val failure = setups.failure
                 if (failure != null) Action("Try again", "setup-retry") { setups.refresh() }
                 if (listed.isEmpty()) Text("No agents on $name.")
+                val automatic = machine.directory().settings()?.updateAgents
+                val settings = sessions.serverSettings
                 LazyColumn(
                     Modifier.testTag("agent-list"),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     if (failure != null) item { MessageLine(failure) }
+                    if (AGENT_UPDATES in connection.features) {
+                        if (automatic != null)
+                            item {
+                                SwitchRow(
+                                    "Update agents by itself while nothing is running",
+                                    "update-agents",
+                                    automatic,
+                                    enabled = !settings.saving,
+                                ) {
+                                    settings.save(SettingsChange(updateAgents = it))
+                                }
+                                settings.failure?.let { MessageLine(it) }
+                            }
+                        val updates = setups.updates(listed)
+                        if (updates.size >= 2)
+                            item {
+                                UpdateAll(setups, connection, updates)
+                            }
+                    }
                     items(listed, key = { it.id }) { agent ->
                         AgentRow(
                             agent,
@@ -202,4 +229,12 @@ private fun AgentFacts(
 /** The agents last read, kept so that an open agent page stays while the list is read again. */
 private class LastList {
     var agents: List<Agent>? = null
+}
+
+@Composable
+internal fun UpdateAll(setups: AgentSetups, connection: Connected, updates: List<Agent>) {
+    if (AGENT_UPDATES in connection.features && updates.size >= 2)
+        Action("Update all", "agents-update-all", Modifier.padding(horizontal = 16.dp)) {
+            setups.updateAll(connection, updates)
+        }
 }

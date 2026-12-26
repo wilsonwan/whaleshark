@@ -386,6 +386,7 @@ function serverHandlers(
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
+      if (params.updateAgents !== undefined) setups.daily.schedule();
       if (params.keepAwake !== undefined) awake?.update();
       if (params.keepRecord !== undefined) record.keep(params.keepRecord);
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
@@ -1142,6 +1143,9 @@ function serverHandlers(
     rawLog.close();
   });
   const setups = new AgentSetups({
+    db: parts.db,
+    adapters: options.adapters,
+    enabled: () => settings.values.updateAgents === true,
     signInEnvironment,
     models,
     dataDir: parts.dataDir,

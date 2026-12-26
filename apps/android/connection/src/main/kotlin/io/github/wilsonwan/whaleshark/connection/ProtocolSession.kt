@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
@@ -164,6 +165,7 @@ internal class ProtocolSession(
             MISSIONS,
             START_ANEW,
             COMPUTER_USE,
+            AGENT_UPDATES,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,

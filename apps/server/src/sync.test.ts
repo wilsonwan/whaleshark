@@ -139,6 +139,7 @@ describe("on the real server", () => {
           keepAwake: true,
           keepRecord: true,
           updateByItself: true,
+          updateAgents: false,
         },
       },
       {

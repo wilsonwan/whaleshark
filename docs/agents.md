@@ -25,6 +25,13 @@ every app that is connected shows it. With more than one, the next waits for the
 needs Node.js. If the computer has none, or one that is too old, Whaleshark gets one that only Pi
 uses.
 
+With two or more updates, press **Update all**. Whaleshark skips agents at work and goes on if one
+fails.
+
+Turn on **Update agents by itself while nothing is running** on a computer to try once a day, when
+no session or Whaleshark update is running. If an update fails, the agent says why and Whaleshark
+leaves that version for you to try again.
+
 If an install fails, it says why. Press **Try again** when you have done what it says. **Details**
 shows the command and what the installer wrote.
 

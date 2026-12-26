@@ -1356,11 +1356,11 @@ describe("the models of an agent", () => {
 describe("the agents of several computers", () => {
   const long = "a computer with a name that is much too long for a small tab";
 
-  async function start({ away = false } = {}) {
+  async function start({ away = false, updates = false } = {}) {
     const local = localSummary(connectedState(1), { name: "desk" });
     const state = away
       ? ({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId } as const)
-      : connectedState(1, "1", [], forgeId);
+      : connectedState(1, "1", updates ? ["agent-updates"] : [], forgeId);
     const machines = fakeMachines([local, sshSummary(forgeId, long, undefined, { state })]);
     const a = fakeServer(local.state);
     const b = fakeServer(state);
@@ -1386,6 +1386,40 @@ describe("the agents of several computers", () => {
   const tab = (name: RegExp) => screen.getByRole("tab", { name });
   const chosen = () =>
     screen.getAllByRole("tab").map((each) => each.getAttribute("aria-selected") === "true");
+
+  test.each([false, true])(
+    "only the chosen computer with agent updates receives the requests, returning before the reply: %s",
+    async (returnEarly) => {
+      const { user, a, b, answer } = await start({ updates: true });
+      const old = { ...target, state: "outdated" as const, setup: sampleSetup };
+      const agents = [old, { ...old, id: "other", name: "Other" }];
+      await answer(a, agents);
+      act(() => openSettings("agents"));
+      await waitFor(() => expect(a.waiting()).toContain("agents.setupRuns"));
+      await act(async () => a.replyTo("agents.setupRuns", result({ runs: [] })));
+      expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
+      expect(screen.queryByRole("switch", { name: /Update agents/ })).toBeNull();
+      await user.click(tab(/much too long/));
+      await answer(b, agents);
+      await act(async () => b.replyTo("agents.setupRuns", result({ runs: [] })));
+      await user.click(await screen.findByRole("button", { name: "Update all" }));
+      const pending = () => b.requests.find(({ method }) => method === "agents.setupStart")?.params;
+      expect(pending()).toEqual({ agent: "future", action: "install" });
+      await user.click(tab(/^desk,/));
+      if (returnEarly) await user.click(tab(/much too long/));
+      expect(b.waiting()).not.toContain("agents.setupRuns");
+      const refusal = {
+        outcome: "error" as const,
+        code: "session_busy",
+        message: "A session is working.",
+      };
+      await act(async () => b.replyTo("agents.setupStart", refusal));
+      expect(pending()).toEqual({ agent: "other", action: "install" });
+      await act(async () => b.replyTo("agents.setupStart", refusal));
+      if (returnEarly) expect(b.waiting()).toContain("agents.setupRuns");
+      expect(a.waiting()).not.toContain("agents.setupStart");
+    },
+  );
 
   test("each has a tab that says whether it is connected, and the chosen one stays while Settings is open", async () => {
     const { user, a, b, answer } = await start();
@@ -1438,4 +1472,42 @@ describe("the agents of several computers", () => {
     await user.click(notice.getByRole("button", { name: "Try again" }));
     expect(machines.mocks.retry).toHaveBeenCalledWith(forgeId);
   });
+});
+
+test("Update all leaves a busy agent's reason on its row and continues with the other updates", async () => {
+  const old = { ...target, state: "outdated" as const, setup: sampleSetup };
+  const source = sample([
+    old,
+    { ...old, id: "second", name: "Second" },
+    { ...old, id: "manual", setup: undefined },
+    { ...target, id: "third" },
+  ]);
+  const start = vi
+    .spyOn(source, "setupStart")
+    .mockResolvedValueOnce(
+      failed("A session of Future is working. Wait for it to finish.", "session_busy"),
+    );
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  const toggle = await screen.findByRole("switch", {
+    name: "Update agents by itself while nothing is running",
+  });
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
+  await user.click(toggle);
+  expect(save.mock.calls[0]?.[0]).toMatchObject({ updateAgents: true });
+  await user.click(button("Update all"));
+  expect(start.mock.calls.map(([params]) => params.agent)).toEqual(["future", "second"]);
+  expect(screen.getByText(/A session of Future is working/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
+});
+
+test("automatic updates can be changed before any agent is installed", async () => {
+  const source = sample([{ ...target, state: "missing", setup: sampleSetup }]);
+  const save = vi.spyOn(source, "updateSettings");
+  const { user } = renderApp({ source });
+  act(() => openSettings("agents"));
+  await screen.findByRole("heading", { name: /No agents on/ });
+  await user.click(screen.getByRole("switch", { name: /Update agents/ }));
+  expect(save.mock.calls[0]?.[0]).toMatchObject({ updateAgents: true });
 });

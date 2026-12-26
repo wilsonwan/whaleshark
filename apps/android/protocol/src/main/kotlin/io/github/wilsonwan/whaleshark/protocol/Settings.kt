@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val AGENT_UPDATES = "agent-updates"
+
 /** What new sessions start with. A null [model] or [thinkingLevel] is the agent's default. */
 data class NewSessionAgent(
     val agent: String,
@@ -138,6 +140,7 @@ data class SettingsChange(
     val keepRecord: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val updateByItself: Boolean? = null,
+    val updateAgents: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val allowPortForwardStreams: Boolean? = null,
     /** Replaces every agent's preferences. */
@@ -197,6 +200,7 @@ data class SettingsChange(
         keepRecord?.let { put("keepRecord", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         updateByItself?.let { put("updateByItself", it) }
+        updateAgents?.let { put("updateAgents", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

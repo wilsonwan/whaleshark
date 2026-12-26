@@ -164,6 +164,7 @@ describe("client connection", () => {
           "missions",
           "start-anew",
           "computer-use",
+          "agent-updates",
           ...(preview ? ["clientRequests", "browserPreview"] : []),
         ],
         app: { name: "test-client", version: "1.2.3" },

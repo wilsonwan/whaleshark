@@ -303,6 +303,7 @@ export const sampleSettings: MachineSettings = {
   subagentsRunning: 4,
   subagentDepth: 4,
   allowPortForwardStreams: true,
+  updateAgents: false,
   defaultPermissionMode: "full-access",
   projectsFolder: null,
   defaultProjectTrust: "ask",

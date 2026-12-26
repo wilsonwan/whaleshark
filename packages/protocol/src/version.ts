@@ -57,6 +57,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  * change that cannot be made by growth alone.
  */
 export const protocolMajor = 1;
+export const agentUpdatesFeature = "agent-updates";
 
 export const forgeSinceLookFeature = "forge-since-look";
 export const forgeComparisonFeature = "forge-comparison";
@@ -167,6 +168,7 @@ export const supportedFeatures: readonly string[] = [
   missionsFeature,
   startAnewFeature,
   computerUseFeature,
+  agentUpdatesFeature,
 ];
 
 /**
@@ -385,6 +387,7 @@ export const serverFeatures: readonly string[] = [
   missionsFeature,
   startAnewFeature,
   computerUseFeature,
+  agentUpdatesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

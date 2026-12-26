@@ -122,6 +122,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
     private var revision = 0L
     private val pendingEnds = mutableMapOf<String, SetupRun>()
     private val errors = mutableStateMapOf<String, String>()
+    private val queued = mutableStateSetOf<String>()
     private val launching = mutableStateSetOf<String>()
     private val settling = mutableStateSetOf<String>()
     private val failures = mutableStateMapOf<String, InstallFailure>()
@@ -187,6 +188,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
             }
         }
         errors.clear()
+        queued.clear()
         launching.clear()
         settling.clear()
         failures.clear()
@@ -390,6 +392,7 @@ internal class AgentSetups(private val machine: MachineSessions) {
     fun installWords(agent: Agent): String? {
         val run = running(agent.id)?.takeIf { it.action == INSTALL }
         return when {
+            agent.id in queued -> "Waiting…"
             run == null && agent.id !in launching && agent.id !in settling -> null
             run != null && run.id in stopping -> "Stopping…"
             run?.waiting == true ->
@@ -419,6 +422,13 @@ internal class AgentSetups(private val machine: MachineSessions) {
 
     fun sending(id: String) = id in sending
 
+    fun updates(agents: List<Agent>) = agents.filter {
+        it.state == AgentState.OUTDATED &&
+            it.unattended &&
+            it.setup?.install?.command != null &&
+            blocked(it.id, INSTALL) == null
+    }
+
     fun stopping(id: String) = id in stopping
 
     fun blocked(agent: String, action: SetupAction, ignorePending: Boolean = false): String? {
@@ -426,8 +436,10 @@ internal class AgentSetups(private val machine: MachineSessions) {
         return when {
             !ready || connection == null || connection !== machine.connection ->
                 "Waiting for setup status."
-            running(agent) != null || agent in launching || pending?.agent == agent ->
-                "Setup is already running for this agent."
+            running(agent) != null ||
+                agent in queued ||
+                agent in launching ||
+                pending?.agent == agent -> "Setup is already running for this agent."
             action == INSTALL &&
                 !queues(agent) &&
                 (active.values.any { it.action == INSTALL } || pending?.action == INSTALL) ->
@@ -483,28 +495,34 @@ internal class AgentSetups(private val machine: MachineSessions) {
 
     /** On an older server the installer may ask, so there its page opens. */
     fun install(source: Connected, agent: Agent) {
-        if (agent.unattended) launch(source, agent.id)
+        if (agent.unattended) updateAll(source, listOf(agent))
         else {
             review(source, agent, INSTALL)
             view?.takeIf { it.run == null && it.action == INSTALL }?.let { start(it, "") { true } }
         }
     }
 
-    private fun launch(source: Connected, agent: String) {
-        if (source !== connection || blocked(agent, INSTALL) != null) return
-        launching.add(agent)
-        failures.remove(agent)
-        machine.scope.launch {
-            val result =
-                machine.actions.setup(source, setupStart(agent, INSTALL, null)) {
-                    source === connection
+    fun updateAll(source: Connected, agents: List<Agent>) {
+        if (source !== connection) return
+        val ids = agents.map { it.id }.filter { blocked(it, INSTALL) == null }
+        queued.addAll(ids)
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            for (agent in ids) {
+                if (source !== connection) return@launch
+                queued.remove(agent)
+                launching.add(agent)
+                failures.remove(agent)
+                val result =
+                    machine.actions.setup(source, setupStart(agent, INSTALL, null)) {
+                        source === connection
+                    }
+                if (source !== connection) return@launch
+                launching.remove(agent)
+                when (result) {
+                    is Success -> if (result.value.id !in active) change(result.value)
+                    is Failure -> failures[agent] = InstallFailure(failed(null, null, result), "")
+                    null -> Unit
                 }
-            if (source !== connection) return@launch
-            launching.remove(agent)
-            when (result) {
-                is Success -> if (result.value.id !in active) change(result.value)
-                is Failure -> failures[agent] = InstallFailure(failed(null, null, result), "")
-                null -> Unit
             }
         }
     }
