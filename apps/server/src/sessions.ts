@@ -812,8 +812,8 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Settles every session stored as `working` or `needs-you`, whose turn a server stop or crash
-   * cut, as interrupted, each in its own transaction. `goOnAfterRestart` lets those go on that may.
+   * Cancels outstanding requests and marks unfinished turns as interrupted, each session in its
+   * own transaction. `goOnAfterRestart` lets those go on that may.
    */
   recover(): void {
     const { db } = this.#options;
@@ -830,9 +830,9 @@ export class Sessions implements ToolSessions {
       const cancelled: { id: string; kind: string }[] = [];
       const compactions: string[] = [];
       let returned: string[] = [];
+      const recovery = record.state === "needs-you" && this.#cutOff.recovery(record.id);
+      const resting = recovery && "resting" in recovery && recovery.resting;
       inTransaction(this.#options.db, () => {
-        this.usage.settle(record.id, now);
-        this.#store.endWorktreeTurn(record, now);
         let seq = record.seq;
         for (const item of this.#store.openItems(record.id)) {
           const closedItem = closeStored(item, ++seq);
@@ -840,6 +840,13 @@ export class Sessions implements ToolSessions {
           if (closedItem.request) cancelled.push(closedItem.request);
           if (closedItem.compaction) compactions.push(closedItem.compaction);
         }
+        if (resting) {
+          this.#store.updateSession({ ...record, state: resting, seq });
+          this.#cutOff.clearRecovery(record.id);
+          return;
+        }
+        this.usage.settle(record.id, now);
+        this.#store.endWorktreeTurn(record, now);
         const rev = ++seq;
         const id = randomUUID();
         const turnEnd = fitContent({ kind: "turn-end", outcome: "interrupted" }).content;
@@ -883,6 +890,7 @@ export class Sessions implements ToolSessions {
         this.#logClosed(record.id, request.id, request.kind, "cancelled");
       }
       for (const trigger of compactions) this.#logCompaction(record.id, trigger, "cancelled");
+      if (resting) continue;
       this.#options.log(`Recorded the turn of session ${record.id} as interrupted`);
       this.#logReturned(record.id, returned);
     }
@@ -4979,6 +4987,7 @@ export class Sessions implements ToolSessions {
         at,
       ).seq;
       next.seq = live.timeline.seq;
+      if (becomes && !live.turn) this.#cutOff.saveRecovery(next.id, { resting: live.record.state });
       if (becomes) next.unread = afterActivity(next.unread, next.seq);
       this.#store.updateSession(next);
     });
@@ -5056,6 +5065,7 @@ export class Sessions implements ToolSessions {
     const state = live.turn ? "working" : (resting?.state ?? "working");
     const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : state };
     live.timeline.commit(() => {
+      if (!open && !live.turn) this.#cutOff.clearRecovery(next.id);
       settings?.write();
       if ("answers" in closing) {
         const sent = closing.answers.flatMap(
@@ -5471,7 +5481,8 @@ export class Sessions implements ToolSessions {
       if (outcome.kind === "stopped") this.#cutOff.clearInstead(next.id);
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
-      this.#cutOff.clearRecovery(next.id);
+      if (next.state === "needs-you") this.#cutOff.saveRecovery(next.id, { resting: state });
+      else this.#cutOff.clearRecovery(next.id);
       if (turn.compact) this.#cutOff.endCompaction(next.id);
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
@@ -5886,6 +5897,7 @@ export class Sessions implements ToolSessions {
       }
       next.seq = live.timeline.seq;
       if (input.kind === "message") messageSeq = goesOn ? left?.message?.seq : next.seq;
+      if (next.state === "needs-you") this.#cutOff.clearRecovery(next.id);
       if (recoveryPrefix)
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);

@@ -517,6 +517,46 @@ test("a turn that the restart itself began and cut off is not begun again", asyn
   expect(h.agent.opened).toHaveLength(0);
 });
 
+test.each(["before", "after"])(
+  "a background approval opened %s a failure cannot restart the turn after a crash",
+  async (when) => {
+    const h = setup();
+    const id = await h.running();
+    h.report({ type: "reference", reference: "conversation" });
+    h.runs({ kind: "subagent" });
+    if (when === "before") h.report(asks("a"));
+    h.report({ type: "turn-ended", outcome: "failed", error: "No more today" });
+    if (when === "after") h.report(asks("a"));
+    expect(h.data(id)).toMatchObject({ state: "needs-you", request: { kind: "approval" } });
+
+    const next = await restart(h.db);
+    expect(next.data(id)).toMatchObject({ state: "error", request: null });
+    expect(next.agent.opened).toHaveLength(0);
+    expect(next.items(id).filter(({ kind }) => kind === "turn-end")).toMatchObject([
+      { outcome: "failed" },
+    ]);
+    expect(next.items(id).find(({ kind }) => kind === "request")).toMatchObject({
+      outcome: "cancelled",
+    });
+  },
+);
+
+test("a new turn cut off with an older background approval still goes on", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.report({ type: "reference", reference: "conversation" });
+  h.runs({ kind: "subagent" });
+  h.report(asks("a"));
+  h.report({ type: "turn-ended", outcome: "failed", error: "No more today" });
+  await h.send(id, "more");
+  const next = await restart(h.db);
+  expect(next.data(id)).toMatchObject({ state: "working", request: null });
+  expect(next.items(id).filter(({ kind }) => kind === "turn-end")).toMatchObject([
+    { outcome: "failed" },
+    { outcome: "interrupted" },
+  ]);
+});
+
 test("nothing goes on that was stopped by the person, archived, or stopped at a limit or by an error", async () => {
   const stopped = setup();
   const id = await stopped.running();

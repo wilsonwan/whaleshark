@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
-import { maxMessageLength, maxNoticeLength, type SessionBackground } from "@whaleshark/protocol";
+import {
+  maxMessageLength,
+  maxNoticeLength,
+  type SessionBackground,
+  type SessionState,
+} from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
 
 /**
@@ -107,7 +112,9 @@ interface CutItem {
   attachments?: readonly { id: string }[];
 }
 
-type Recovery = { seq: number } & ({ accepted: true } | { prefix: CutMessage });
+type Recovery =
+  | { resting: SessionState }
+  | ({ seq: number } & ({ accepted: true } | { prefix: CutMessage }));
 
 export interface CutMessage {
   seq?: number;
@@ -141,7 +148,7 @@ export function lastTurn(
   if (!message || isAnswered) return { asked };
   const attachments = message.attachments?.map(({ id }) => id) ?? [];
   const text = message.text ?? "";
-  if (recovery && recovery.seq === message.seq) {
+  if (recovery && "seq" in recovery && recovery.seq === message.seq) {
     if ("accepted" in recovery) return { asked };
     const { prefix } = recovery;
     return {
