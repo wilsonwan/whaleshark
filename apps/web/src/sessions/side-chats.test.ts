@@ -21,7 +21,7 @@ const chat: SideChat = {
 function connected() {
   const fake = fakeServer();
   const source = createServerSource(fake.server);
-  fake.setState(connectedState(1));
+  fake.setState(connectedState(1, undefined, ["replace-side-chat"]));
   fake.requests.length = 0;
   return { fake, source };
 }
@@ -45,14 +45,14 @@ test.each([true, false])(
 test("each side chat call reaches the server with the chat's id", async () => {
   const { fake, source } = connected();
   const opened = source.openSideChat("s1");
-  void source.openSideChat("s1", true);
+  void source.openSideChat("s1", "c1");
   void source.askSideChat("c1", "Why?");
   void source.stopSideChat("c1");
   void source.deleteSideChat("c1");
   void source.restoreSideChat("c1");
   expect(fake.requests.map(({ method, params }) => [method, params])).toEqual([
     ["sideChats.open", { session: "s1" }],
-    ["sideChats.open", { session: "s1", fresh: true }],
+    ["sideChats.open", { session: "s1", fresh: true, replace: "c1" }],
     ["sideChats.send", { chat: "c1", text: "Why?" }],
     ["sideChats.stop", { chat: "c1" }],
     ["sideChats.delete", { chat: "c1" }],
@@ -60,6 +60,14 @@ test("each side chat call reaches the server with the chat's id", async () => {
   ]);
   fake.reply(result({ chat }));
   expect(await opened).toEqual(ok(chat));
+});
+
+test("an older server never gets an unchecked replacement", async () => {
+  const { fake, source } = connected();
+  fake.setState(connectedState(2));
+  fake.requests.length = 0;
+  expect(await source.openSideChat("s1", "c1")).toMatchObject({ ok: false });
+  expect(fake.requests).toEqual([]);
 });
 
 test("a chat's new state reaches only those who watch that chat", () => {
@@ -113,6 +121,10 @@ test("a side chat of one of several machines keeps that machine in its ids", asy
   await source.deleteSideChat(id);
   expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ id, deleted: true }));
   expect(await source.restoreSideChat(id)).toMatchObject({ ok: true, value: { id } });
+  expect(await source.openSideChat(opened.value.session, id)).toMatchObject({
+    ok: true,
+    value: { empty: true },
+  });
 });
 
 test("undo in a sample session leaves a newer question alone", async () => {
@@ -120,9 +132,13 @@ test("undo in a sample session leaves a newer question alone", async () => {
   const first = await source.openSideChat("s1");
   if (!first.ok) throw new Error(first.failure.message);
   await source.askSideChat(first.value.id, "Why?");
-  const second = await source.openSideChat("s1", true);
+  const second = await source.openSideChat("s1", first.value.id);
   if (!second.ok) throw new Error(second.failure.message);
   await source.askSideChat(second.value.id, "When?");
+  expect(await source.openSideChat("s1", first.value.id)).toMatchObject({
+    ok: false,
+    failure: { code: "conflict" },
+  });
   expect(await source.restoreSideChat(first.value.id)).toMatchObject({
     ok: false,
     failure: { code: "conflict" },

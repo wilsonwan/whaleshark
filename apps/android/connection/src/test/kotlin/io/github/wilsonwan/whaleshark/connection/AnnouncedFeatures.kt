@@ -36,6 +36,7 @@ internal val announcedFeatures =
         "dictation-recommend",
         "say-instead",
         "side-chats",
+        "replace-side-chat",
         "file-names",
         "file-views",
         "go-on",

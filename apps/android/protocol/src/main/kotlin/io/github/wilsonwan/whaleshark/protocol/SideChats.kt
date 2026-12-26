@@ -5,6 +5,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val SIDE_CHATS = "side-chats"
+const val REPLACE_SIDE_CHAT = "replace-side-chat"
 
 /** A chat beside a session. Its [id] takes the place of a session's to read its timeline. */
 data class SideChat(
@@ -44,15 +45,18 @@ object SideChats {
     internal val methods = listOf(opened, sent, stopped, deleted, restored)
 
     /**
-     * Gives the side chat of a session, or makes one, and readies its agent. A [fresh] one takes
-     * the place of the one there is, which is deleted.
+     * Gives the side chat of a session, or makes one, and readies its agent. When given, [replace]
+     * must name the current chat.
      */
-    fun open(session: String, fresh: Boolean = false) =
+    fun open(session: String, replace: String? = null) =
         SessionCall(
             opened,
             buildJsonObject {
                 put("session", entityId(session))
-                if (fresh) put("fresh", true)
+                if (replace != null) {
+                    put("fresh", true)
+                    put("replace", entityId(replace))
+                }
             },
         )
 

@@ -22,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
@@ -314,11 +315,20 @@ class FakeMachine(
 
     /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
     fun haveSideChats() {
-        features = features + SIDE_CHATS
+        features = features + SIDE_CHATS + REPLACE_SIDE_CHAT
         capabilities("sideChat")
     }
 
     private suspend fun tell(chat: JsonObject) = emit(Event("sideChats.changed", chat))
+
+    suspend fun replaceAside(session: String, text: String) {
+        val before = checkNotNull(sideChats.of(session)).string("id")
+        val id = sideChats.open(session, true).string("id")
+        tell(checkNotNull(sideChats[before]))
+        append(id, "user") { put("text", text) }
+        sideChats.mark(id, "empty", false)
+        tell(sideChats.mark(id, "working", true))
+    }
 
     /** Answers the open question of a side chat. */
     suspend fun answerAside(chat: String, text: String) {

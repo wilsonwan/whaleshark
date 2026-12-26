@@ -88,8 +88,11 @@ function setup({
     const handler = handlers[name] as (params: object, from: typeof call) => unknown;
     return (await handler(params, call)) as Result<N>;
   };
-  const open = async (session: string, fresh?: true) => {
-    const { chat } = await ask("sideChats.open", { session, ...(fresh && { fresh }) });
+  const open = async (session: string, replace?: string) => {
+    const { chat } = await ask("sideChats.open", {
+      session,
+      ...(replace && { fresh: true, replace }),
+    });
     await tick();
     return chat;
   };
@@ -368,7 +371,7 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   const first = await open(id);
   await send(first.id);
   agent.report(done);
-  const second = await open(id, true);
+  const second = await open(id, first.id);
   expect(second.id).not.toBe(first.id);
   await expect(ask("sideChats.send", { chat: first.id, text: "?" })).rejects.toMatchObject({
     code: "not_found",
@@ -385,6 +388,25 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   await send(third.id);
   await ask("sideChats.delete", { chat: third.id });
   await expect(items(first.id)).rejects.toMatchObject({ code: "not_found" });
+});
+
+test("a stale replacement leaves another device's question running", async () => {
+  const { agent, ask, open, send, items, session } = setup();
+  const id = await session();
+  const phone = await open(id);
+  const desktop = await open(id);
+  const next = { session: id, fresh: true };
+  const { chat } = await ask("sideChats.open", { ...next, replace: desktop.id });
+  await send(chat.id);
+  await expect(ask("sideChats.open", { ...next, replace: phone.id })).rejects.toMatchObject({
+    code: "conflict",
+  });
+  expect(await open(id)).toMatchObject({ id: chat.id, working: true });
+  agent.report(says("Still here."));
+  agent.report(done);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "agent", text: "Still here." });
+  const { chat: fromOldApp } = await ask("sideChats.open", next);
+  expect(fromOldApp.id).not.toBe(chat.id);
 });
 
 test("undo leaves a newer chat answering its question", async () => {
@@ -405,6 +427,18 @@ test("undo leaves a newer chat answering its question", async () => {
   await expect(undo()).rejects.toMatchObject({ code: "conflict" });
 });
 
+test("a follower sees an answer finish between opening and subscribing", async () => {
+  const { agent, ask, open, send, session, states } = setup();
+  const id = await session();
+  const chat = await open(id);
+  await send(chat.id);
+  expect(await open(id)).toMatchObject({ id: chat.id, working: true });
+  agent.report(says("Done."));
+  agent.report(done);
+  await ask("timeline.subscribe", { session: chat.id });
+  expect(states()).toEqual([{ ...chat, empty: false, working: false }]);
+});
+
 test("a follower is told of each change of the chat", async () => {
   const { agent, ask, open, send, session, states } = setup();
   const chat = await open(await session());
@@ -418,6 +452,7 @@ test("a follower is told of each change of the chat", async () => {
     deleted,
   }));
   expect(seen).toEqual([
+    { working: false, empty: true, deleted: false },
     { working: true, empty: false, deleted: false },
     { working: false, empty: false, deleted: false },
     { working: false, empty: false, deleted: true },

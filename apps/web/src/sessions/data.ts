@@ -682,10 +682,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
-    question. With `fresh` a new one takes its place. Its id takes the place of a session's in
-    `fetchTimeline` and `subscribeTimeline`.
+    question. Replacement succeeds only if `replace` matches the current chat's id. Use the
+    chat's id in place of the session's in `fetchTimeline` and `subscribeTimeline`.
   */
-  openSideChat: (session: string, fresh?: boolean) => Promise<Outcome<SideChat>>;
+  openSideChat: (session: string, replace?: string) => Promise<Outcome<SideChat>>;
   askSideChat: (chat: string, text: string, quotes?: QuoteLink[]) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;

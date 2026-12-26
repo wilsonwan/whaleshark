@@ -34,6 +34,7 @@ import type {
 import {
   changedSettingsFeature,
   changedVariablesFeature,
+  replaceSideChatFeature,
   replaceVariableFeature,
   conversationSearchFeature,
   faviconFeature,
@@ -2023,8 +2024,14 @@ export function createServerSource(
       call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
     copySession: (session, item) =>
       call("sessions.copy", { session, item }, (made) => made.session),
-    openSideChat: (session, fresh) =>
-      call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
+    openSideChat: (session, replace) =>
+      replace && !announces(replaceSideChatFeature)
+        ? Promise.resolve(failed("Update the server to replace a side chat."))
+        : call(
+            "sideChats.open",
+            replace ? { session, fresh: true, replace } : { session },
+            ({ chat }) => chat,
+          ),
     askSideChat: (chat, text, quotes) =>
       call(
         "sideChats.send",

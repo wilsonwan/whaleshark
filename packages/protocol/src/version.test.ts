@@ -74,6 +74,7 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "replace-side-chat",
       "terminal-read",
       "devices",
       "device-input",

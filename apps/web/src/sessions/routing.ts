@@ -171,9 +171,12 @@ export function routed(
       }),
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
-    openSideChat: (id, fresh) =>
+    openSideChat: (id, replace) =>
       entity(id, async (s, key, { translate }) => {
-        const chat = await s.openSideChat(key, fresh);
+        const target = replace && splitId(replace);
+        if (replace && (!target || translate.key(target.id) !== replace))
+          return failed(missingMachine);
+        const chat = await s.openSideChat(key, target ? target.id : undefined);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
     askSideChat: (id, ...args) => entity(id, (s, key) => s.askSideChat(key, ...args)),

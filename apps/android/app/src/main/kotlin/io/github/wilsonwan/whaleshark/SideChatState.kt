@@ -138,6 +138,10 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         taking = false
         return when (result) {
             is SessionResult.Failure -> {
+                if (replaces != null && result.code == "conflict")
+                    machine.connection?.let {
+                        return open(it)
+                    }
                 failure = result.displayMessage()
                 null
             }
@@ -246,10 +250,10 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     /** Starts a new chat in the place of this one. */
     fun renew() {
         val connection = machine.connection ?: return
-        val before = chat?.takeUnless { it.empty || it.deleted }?.id
+        val before = chat?.takeUnless { it.empty || it.deleted }?.id ?: return ready(connection)
         openedAt = machine.clock.markNow()
         launch {
-            take(before) { machine.actions.sideChats.open(connection, session, fresh = true) }
+            take(before) { machine.actions.sideChats.open(connection, session, replace = before) }
         }
     }
 

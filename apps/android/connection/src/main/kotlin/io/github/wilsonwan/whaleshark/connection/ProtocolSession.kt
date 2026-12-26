@@ -70,6 +70,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
+import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
@@ -181,6 +182,7 @@ internal class ProtocolSession(
             SPEECH_RECOMMENDATION,
             SAY_INSTEAD,
             SIDE_CHATS,
+            REPLACE_SIDE_CHAT,
             FILE_NAMES,
             FILE_VIEWS,
             GO_ON,

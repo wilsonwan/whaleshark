@@ -71,11 +71,13 @@ export function mockSideChats(
     change(chats.get(chat.id)!, { deleted: true });
   }
   return {
-    openSideChat(session, fresh) {
+    openSideChat(session, replace) {
       const refused = refusal(session);
       if (refused) return Promise.resolve(failed(refused, errorCode.notAllowed));
       const open = current(session);
-      if (open && !fresh) return Promise.resolve(ok(open));
+      if (replace && open?.id !== replace)
+        return Promise.resolve(failed("The side chat has changed.", errorCode.conflict));
+      if (open && !replace) return Promise.resolve(ok(open));
       if (open) remove(open);
       const chat: SideChat = {
         id: `side-${++made}`,

@@ -132,10 +132,12 @@ export class SideChats {
     return this.#live.has(id) || this.#options.store.chat(id) !== undefined;
   }
 
-  open({ session, fresh }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
+  open({ session, fresh, replace }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
     const source = this.#usable(session);
     const { store, clock } = this.#options;
     const current = store.ofSession(session);
+    if (fresh && replace && current?.id !== replace)
+      throw new MethodError(errorCode.conflict, "The side chat has changed.");
     if (current && !fresh) {
       const live = this.#get(current.id);
       this.#ready(live);
@@ -254,6 +256,7 @@ export class SideChats {
       takesGrown && !params.whole,
     );
     live.listeners.add(changed);
+    changed(this.#shown(live));
     this.#rest(live);
     return {
       result,
