@@ -83,6 +83,13 @@ sealed interface ItemContent {
     data class Thinking(val text: String, val streaming: Boolean) : ItemContent
 
     /** [leftOut] counts the earlier entries the handover to [to] leaves out. */
+    data class SessionMove(
+        val direction: MoveDirection,
+        val computer: NamedComputer,
+        val session: String,
+        val code: Boolean,
+    ) : ItemContent
+
     data class AgentSwitch(val from: SwitchedAgent, val to: SwitchedAgent, val leftOut: Long) :
         ItemContent
 
@@ -472,6 +479,13 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 f.boolean("streaming"),
             )
         "thinking" -> ItemContent.Thinking(f.string("text"), f.boolean("streaming"))
+        SESSION_MOVE ->
+            ItemContent.SessionMove(
+                f.enum("direction"),
+                f.namedComputer(),
+                f.text("session", ProtocolLimits.MAX_ENTITY_ID_LENGTH),
+                f.boolean("code"),
+            )
         "agent-switch" ->
             ItemContent.AgentSwitch(
                 readSwitched(f.fields("from")),

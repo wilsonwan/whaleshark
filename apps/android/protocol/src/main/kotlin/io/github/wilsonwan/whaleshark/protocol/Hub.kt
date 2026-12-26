@@ -146,12 +146,6 @@ object Hub {
 
     private fun Fields.optionalCount(key: String) = if (key in json) count(key) else null
 
-    private fun Fields.named() =
-        NamedComputer(
-            matching("computer", serverId),
-            plainName("name", Limits.MAX_MACHINE_NAME_LENGTH),
-        )
-
     private fun readLink(f: Fields) =
         HubLink(
             if ("key" in f.json) f.matching("key", key) else null,
@@ -162,7 +156,7 @@ object Hub {
         )
 
     private fun readMember(f: Fields): HubMember {
-        val (computer, name) = f.named()
+        val (computer, name) = f.namedComputer()
         val lastAt = if (f.required("lastAt") is JsonNull) null else f.count("lastAt")
         return HubMember(computer, name, f.matching("key", key), lastAt)
     }
@@ -188,7 +182,7 @@ object Hub {
             if ("link" in f.json) readLink(f.fields("link")) else null,
             if ("members" in f.json) f.list("members", read = ::readMember) else null,
             f.optionalText("problem", MAX_MESSAGE_LENGTH),
-            f.list("removed") { it.named() },
+            f.list("removed") { it.namedComputer() },
             if ("mcp" in f.json) f.list("mcp", max = MAX_MCP_SERVERS, read = HubMcp::readShared)
             else null,
             if ("mcpBefore" in f.json) HubMcp.readBefore(f, "mcpBefore") else emptyList(),
@@ -338,3 +332,9 @@ object Hub {
             null
         }
 }
+
+internal fun Fields.namedComputer() =
+    NamedComputer(
+        matching("computer", serverId),
+        plainName("name", Limits.MAX_MACHINE_NAME_LENGTH),
+    )

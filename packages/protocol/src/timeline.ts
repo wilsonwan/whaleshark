@@ -1,3 +1,4 @@
+import { sessionMoveItemSchema } from "./session-move.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import {
@@ -580,6 +581,7 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   pageItemSchema,
   buildItemSchema,
   proofItemSchema,
+  sessionMoveItemSchema,
   z.object({
     kind: z.literal("agent-switch"),
     from: switchAgent,

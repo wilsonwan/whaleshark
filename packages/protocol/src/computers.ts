@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { maxMachineIconLength, maxMachineNameLength, serverIdSchema } from "./directory.ts";
-import { boundedText } from "./messages.ts";
-import { controlCharacter } from "./projects.ts";
+import { plainNameSchema } from "./names.ts";
+export { plainNameSchema };
 
 /**
  * A server that announces it tells how other devices reach its computer, with the `computers.*`
@@ -22,14 +22,6 @@ export const hostKeySchema = z.object({
 export type HostKey = z.output<typeof hostKeySchema>;
 /** The host keys that a connection accepts, and no other. */
 export const pinnedKeysSchema = z.array(hostKeySchema).min(1).max(maxHostKeys);
-
-const invisible = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-/** One short line that shows as it is: no control or invisible character, and no edge of blanks. */
-export const plainNameSchema = (max: number) =>
-  boundedText(max).refine(
-    (text) => !controlCharacter.test(text) && !invisible.test(text) && text.trim() === text,
-    "expected one line of visible text",
-  );
 
 /** A user as a computer names its own, also one of a Windows domain. */
 export const listedUserSchema = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.@+-]{0,63}$/);

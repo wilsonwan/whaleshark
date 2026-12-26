@@ -364,6 +364,8 @@ export const TimelineEntry = memo(function TimelineEntry({
     case "compaction":
       content = <CompactionLine item={item} />;
       break;
+    case "session-move":
+      return null;
     case "agent-switch":
       content = <AgentSwitchLine item={item} />;
       break;

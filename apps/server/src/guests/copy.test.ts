@@ -1,3 +1,4 @@
+import { sessionMoveItems, sessionMoveItemSchema } from "@whaleshark/protocol";
 import { itemContentSchema, type ItemContent, type TimelineItem } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { GivenSecrets } from "../given-secrets.ts";
@@ -394,4 +395,9 @@ test("a very long answer is cut and says so", () => {
 
 test("characters that turn text around or cannot be seen are left out", () => {
   expect(shown(agent("a\u202Eb\u0007c\nd\te"))?.text).toBe("abc\nd\te");
+});
+
+test("neither move line is shown to a guest", () => {
+  for (const line of sessionMoveItems)
+    expect(shown(sessionMoveItemSchema.parse(line))).toBeUndefined();
 });

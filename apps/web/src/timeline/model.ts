@@ -184,6 +184,7 @@ export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
 export type TimelineItem =
   | AgentSwitch
+  | Extract<ProtocolItem, { kind: "session-move" }>
   | SubagentItem
   | (ItemFields & { kind: "notice"; text: string; startsTurn?: true })
   | PageItem
