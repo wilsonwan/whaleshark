@@ -1,12 +1,14 @@
-import { writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
+import { goOnAfterMs } from "./cut-off.ts";
 import { fullBelow, roomFrom } from "./full-disk.ts";
 import {
   addProject,
   connect,
   dataDir,
+  home,
   known,
   refusal,
   start,
@@ -86,3 +88,47 @@ test("a turn can be stopped while the disk is full, and stopping the server writ
   await stop(server);
   expect(writtenState(session)).toBe("stopped");
 });
+
+test("a stop on a full disk survives a crash before space returns", async () => {
+  leave(roomFrom);
+  const server = await start("filling-disk", { WHALESHARK_FAKE_PACED: "1" });
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "slow" });
+  await waitForAgentItem(client, session);
+  leave(0);
+  await client.client.call("sessions.stop", { session });
+  await waitForState(client, session, "stopped");
+  server.child.kill("SIGKILL");
+  await server.exited;
+  expect(writtenState(session)).toBe("working");
+
+  leave(roomFrom);
+  await start("worktree-cleanup");
+  const later = await connect();
+  const before = await items(later, session);
+  writeFileSync(join(home, "advance"), String(goOnAfterMs + 1));
+  await later.client.call("ping", {});
+  expect(await items(later, session)).toEqual(before);
+  const snapshot = await later.client.call("directory.subscribe", {});
+  const entity = snapshot.entities.find((each) => each.kind === "session" && each.id === session);
+  expect(entity?.data).toMatchObject({ state: "stopped" });
+}, 30_000);
+
+test("a failed stop write warns the person and still stops the turn", async () => {
+  leave(roomFrom);
+  await start("filling-disk", { WHALESHARK_FAKE_PACED: "1" });
+  const client = await connect();
+  const session = await startSession(client);
+  await client.client.call("sessions.send", { session, text: "slow" });
+  await waitForAgentItem(client, session);
+  leave(0);
+  unlinkSync(join(dataDir, "pending-stops"));
+  const result = await refusal(client.client.call("sessions.stop", { session }));
+  await waitForState(client, session, "stopped");
+  expect(result).toMatchObject({
+    code: "storage_full",
+    message:
+      "The agent stopped, but it may start again if the server restarts before there is space on the disk.",
+  });
+}, 30_000);

@@ -4,6 +4,7 @@ import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/de
 import { linkOf, newsOf } from "./missions/link.ts";
 import { existsSync, realpathSync } from "node:fs";
 import { osReason } from "./exit.ts";
+import { PatientDatabase } from "./full-disk.ts";
 import { isInside } from "./folders.ts";
 import {
   defaultSubagentSettings,
@@ -245,6 +246,13 @@ import { itemEvents, cutByStop, besideTheTurn, mayChangeFiles } from "./reported
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
+
+function stopNotSaved() {
+  return new MethodError(
+    errorCode.storageFull,
+    "The agent stopped, but it may start again if the server restarts before there is space on the disk.",
+  );
+}
 
 /** The most archived sessions held in memory that no timeline subscriber follows. */
 export const maxHeldArchived = 100;
@@ -791,7 +799,14 @@ export class Sessions implements ToolSessions {
    * cut, as interrupted, each in its own transaction. `goOnAfterRestart` lets those go on that may.
    */
   recover(): void {
+    const { db } = this.#options;
+    if (db instanceof PatientDatabase) db.recoverStops(maxSessions, (ids) => this.#recover(ids));
+    else this.#recover(new Set());
+  }
+
+  #recover(stops: Set<string>): void {
     this.#cutOff.load();
+    for (const id of stops) this.#cutOff.recoverStop(id);
     for (const { id: sessionId } of this.#store.interrupted()) {
       const record = this.#store.session(sessionId)!;
       const now = this.#clock.now();
@@ -823,7 +838,7 @@ export class Sessions implements ToolSessions {
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
-        const stopping = this.#cutOff.isStopping(record.id);
+        const stopping = stops.has(record.id) || this.#cutOff.isStopping(record.id);
         const compacted = this.#cutOff.endCompaction(record.id);
         if (canGoOn && !compacted && !compactions.includes("manual"))
           this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
@@ -831,7 +846,13 @@ export class Sessions implements ToolSessions {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
           const hears = parent.state === "done" || this.#cutOff.left(parent.id)?.turn !== undefined;
-          if (!stopping && hears && !parent.parent && parent.archivedAt === null)
+          if (
+            !stopping &&
+            hears &&
+            !parent.parent &&
+            parent.archivedAt === null &&
+            !stops.has(parent.id)
+          )
             this.#cutOff.addChild(parent.id, record.id, title);
           else {
             const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
@@ -2212,7 +2233,7 @@ export class Sessions implements ToolSessions {
     const titles: string[] = [];
     let count = 0;
     try {
-      this.#markStopping(tree);
+      const saved = this.#markStopping(tree, params.session);
       const running = tree.flatMap((id) => {
         const live = this.#find(id);
         return live && worksOrRuns(live) ? [{ id, depth: this.#depth(live.record) }] : [];
@@ -2236,6 +2257,7 @@ export class Sessions implements ToolSessions {
         while (characters(summary()) > maxNoticeLength) titles.pop();
         this.#notice(this.#get(params.session), summary());
       }
+      if (!saved) throw stopNotSaved();
       return {};
     } finally {
       for (const id of tree) this.#stopping.delete(id);
@@ -2248,13 +2270,20 @@ export class Sessions implements ToolSessions {
     this.#ceiling(caller, this.#mode(live));
   }
 
-  #markStopping(ids: readonly string[]) {
-    inTransaction(this.#options.db, () => {
+  #markStopping(ids: readonly string[], root?: string) {
+    const { db } = this.#options;
+    return inTransaction(db, () => {
+      const stopping = new Set<string>();
       for (const id of ids) {
-        const turn = this.#find(id)?.turn;
+        const live = this.#find(id);
+        const turn = live?.turn;
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
+        if (!live || !worksOrRuns(live)) continue;
+        stopping.add(id);
+        if (live.record.parent) stopping.add(root ?? live.record.parent);
       }
+      return !(db instanceof PatientDatabase) || db.saveStops([...stopping]);
     });
   }
 
@@ -2327,7 +2356,7 @@ export class Sessions implements ToolSessions {
           this.#starting.delete(start);
         }
       }
-      this.#markStopping(ids);
+      const saved = this.#markStopping(ids);
       const running = ids.flatMap((id) => {
         const live = this.#find(id);
         if (!live) return [];
@@ -2337,6 +2366,7 @@ export class Sessions implements ToolSessions {
       });
       for (const { live } of running.sort((a, b) => b.depth - a.depth)) await this.#stopOne(live);
       this.#finishStopping(ids);
+      if (!saved) throw stopNotSaved();
       for (const id of ids) {
         const live = this.#find(id);
         if (live && live.record.continueAt !== null) this.#change(live, { continueAt: null });
