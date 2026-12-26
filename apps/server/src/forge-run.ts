@@ -297,11 +297,12 @@ export class GhRunner {
   async withinDeadline<T>(
     request: ForgeRequest,
     work: (signal: AbortSignal) => Promise<T>,
-    download = false,
+    kind: "api" | "download" | "local" = "api",
   ): Promise<T> {
     const { clock } = this.#options;
     request.signal.throwIfAborted();
-    this.checkLimit();
+    if (kind !== "local") this.checkLimit();
+    const download = kind === "download";
     const remaining = request.startedAt + (download ? logDeadlineMs : timeLimitMs) - clock.now();
     const expired = download ? logTimeout : timedOut;
     if (remaining <= 0) throw expired();
@@ -328,10 +329,14 @@ export class GhRunner {
    * `GitHubToolNeeded` where the server can get one.
    */
   program(request: ForgeRequest): Promise<Program> {
-    return this.withinDeadline(request, async (signal) => {
-      const env = environment(await untilAborted(this.#options.environment(), signal));
-      return { command: await this.#program(env, signal, configFolders(env)), env };
-    });
+    return this.withinDeadline(
+      request,
+      async (signal) => {
+        const env = environment(await untilAborted(this.#options.environment(), signal));
+        return { command: await this.#program(env, signal, configFolders(env)), env };
+      },
+      "local",
+    );
   }
 
   /**
@@ -343,8 +348,10 @@ export class GhRunner {
   ): Promise<{ command: string; protocol: "https" | "ssh" } | undefined> {
     try {
       const program = await this.program(request);
-      const { stdout } = await this.withinDeadline(request, (signal) =>
-        this.#logged("gitProtocol", () => execute(program, gitProtocolArgs, signal)),
+      const { stdout } = await this.withinDeadline(
+        request,
+        (signal) => this.#logged("gitProtocol", () => execute(program, gitProtocolArgs, signal)),
+        "local",
       );
       return {
         command: program.command,
@@ -463,7 +470,7 @@ export class GhRunner {
           this.#slots.release(!!sink);
         }
       },
-      !!sink,
+      sink ? "download" : "api",
     );
   }
 
@@ -479,8 +486,10 @@ export class GhRunner {
       const probe = { startedAt: clock.now(), signal: shared };
       try {
         return await this.#logged("version", async () => {
-          const output = await this.withinDeadline(probe, (signal) =>
-            execute({ command, env }, ["--version"], signal),
+          const output = await this.withinDeadline(
+            probe,
+            (signal) => execute({ command, env }, ["--version"], signal),
+            "local",
           );
           checkVersion(output, folders);
           if (ours) tool.renew();
