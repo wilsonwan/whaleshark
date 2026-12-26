@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -37,6 +38,14 @@ internal class ComputerSpeaker(private val voice: Voice, private val output: Sou
 
     private suspend fun speak(text: String) = coroutineScope {
         saying = coroutineContext.job
+        for (part in speechParts(text, ProtocolLimits.MAX_READ_ALOUD_TEXT_LENGTH)) {
+            ensureActive()
+            speakPart(part)
+        }
+        output.finish()
+    }
+
+    private suspend fun speakPart(text: String) = coroutineScope {
         val sounds = Channel<Sound>(1)
         launch {
             val utterance = voice.say(text)
@@ -48,7 +57,6 @@ internal class ComputerSpeaker(private val voice: Voice, private val output: Sou
             }
         }
         for (sound in sounds) output.play(sound)
-        output.finish()
     }
 
     override fun stop() {

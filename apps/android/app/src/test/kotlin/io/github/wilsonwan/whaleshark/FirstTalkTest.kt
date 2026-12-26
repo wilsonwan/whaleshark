@@ -337,6 +337,7 @@ class FirstTalkTest {
     }
 }
 
+@RunWith(RobolectricTestRunner::class)
 class ComputerSpeakerTest {
     private val output = FakeSpeakers()
 
@@ -356,6 +357,43 @@ class ComputerSpeakerTest {
                     closed++
                 }
             }
+    }
+
+    @Test
+    fun aLongAnswerIsSpokenInOrderWithinTheComputerLimit() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        FakeReadAloud(fake)
+        fake.connect()
+        val machine =
+            MachineSessions(
+                fake,
+                "desk",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+            )
+        testScheduler.runCurrent()
+        val speaker = ComputerSpeaker(ServerVoice(machine, ReadingVoice.Model("heart")), output)
+        output.quick = true
+        val answer = "a".repeat(20_000) + "b"
+        assertTrue(speaker.say(answer))
+        val parts = fake.params("readAloud.start").map { it.getValue("text").jsonPrimitive.content }
+        assertTrue(parts.all { it.length <= ProtocolLimits.MAX_READ_ALOUD_TEXT_LENGTH })
+        assertEquals(answer, parts.joinToString(""))
+        assertEquals(parts.size, output.played.size)
+    }
+
+    @Test
+    fun stoppingALongAnswerSkipsTheRemainingParts() = runTest {
+        val voice = Lines()
+        val speaker = ComputerSpeaker(voice, output)
+        val reading = launch { speaker.say("a".repeat(20_001)) }
+        testScheduler.runCurrent()
+        assertEquals(1, output.played.size)
+        speaker.stop()
+        reading.join()
+        assertEquals(1, voice.closed)
+        assertEquals(listOf("play", "flush"), output.said)
     }
 
     @Test
