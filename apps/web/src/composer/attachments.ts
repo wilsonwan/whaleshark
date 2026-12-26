@@ -19,6 +19,15 @@ export function sizeText(bytes: number) {
   return `${value.toLocaleString("en-GB", { maximumFractionDigits: 1 })} ${mib ? "MiB" : "KiB"}`;
 }
 
+export function attachmentLimit(all: readonly Chip[], adding?: number) {
+  const chips = usableChips(all);
+  if (chips.length + (adding === undefined ? 0 : 1) > maxMessageAttachments)
+    return `A message takes at most ${maxMessageAttachments} attachments.`;
+  if (chips.reduce((sum, chip) => sum + chip.file.size, adding ?? 0) > maxMessageAttachmentBytes)
+    return `The limit for a message is ${sizeText(maxMessageAttachmentBytes)}.`;
+  return undefined;
+}
+
 export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
   const chips = usableChips(all);
   if (all.some((chip) => chip.state === "gone" && chip.paste))
@@ -35,7 +44,7 @@ export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
   ) {
     return "Choose an agent that takes these attachments or remove them.";
   }
-  return undefined;
+  return attachmentLimit(chips);
 }
 
 export function fileKind(type: string) {
@@ -43,17 +52,14 @@ export function fileKind(type: string) {
 }
 
 function refusal(all: readonly Chip[], file: FileInfo, capabilities: AgentCapabilities) {
-  const chips = usableChips(all);
-  if (chips.length >= maxMessageAttachments)
-    return `A message takes at most ${maxMessageAttachments} attachments.`;
+  const problem = attachmentLimit(all, file.size);
+  if (problem) return problem;
   if (Array.from(file.name).length > maxAttachmentNameLength)
     return `A name can have at most ${maxAttachmentNameLength} characters.`;
   const image = file.kind === "image";
   const limit = image ? maxImageBytes : maxFileBytes;
   if (file.size > limit)
     return `The limit for ${image ? "an image" : "a file"} is ${sizeText(limit)}.`;
-  if (file.size + chips.reduce((sum, chip) => sum + chip.file.size, 0) > maxMessageAttachmentBytes)
-    return `The limit for a message is ${sizeText(maxMessageAttachmentBytes)}.`;
   if (image ? !capabilities.images : !capabilities.files)
     return `The agent does not take ${image ? "images" : "files"}.`;
   return null;

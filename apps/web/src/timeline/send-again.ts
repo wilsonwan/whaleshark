@@ -62,15 +62,11 @@ export function sendAgain(
         },
       }),
     async send() {
-      const done = repeated
-        ? await source.send(
-            session.id,
-            repeated.text,
-            "start",
-            repeated.attachments?.map(({ id }) => id),
-            true,
-          )
-        : await source.send(session.id, goOnText, "start");
+      const args: Parameters<SessionSource["send"]> = repeated
+        ? [session.id, repeated.text, "start", repeated.attachments?.map(({ id }) => id), true]
+        : [session.id, goOnText, "start"];
+      if (repeated?.quotes?.length) args.push(undefined, undefined, repeated.quotes);
+      const done = await source.send(...args);
       return done.ok ? null : done.failure.message;
     },
   };

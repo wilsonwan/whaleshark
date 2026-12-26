@@ -1,6 +1,9 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import {
   maxMessageLength,
+  maxMessageAttachments,
+  maxMessageAttachmentBytes,
+  maxFileBytes,
   pendingAttachmentKeepMs,
   type Attachment,
   attachmentSchema,
@@ -32,6 +35,7 @@ import {
   newSessionKey,
   resetDrafts,
 } from "./drafts";
+import { blockedBy } from "./attachments";
 import { editSent, stopEditingSent } from "./put-back";
 
 const machine = "local";
@@ -127,6 +131,45 @@ describe("paste recovery", () => {
       const back = a().read().chips[0];
       expect(back?.state).toBe("failed");
       expect(back?.paste?.text).toBe(text);
+    },
+  );
+
+  test.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "a completed paste replaces the pending copy with follow=%s and room for text=%s",
+    (follow, room) => {
+      const other = new Draft({ machine, session: "a" });
+      const chip = {
+        state: "uploading",
+        file: { name: file.name, kind: file.kind, size: 5001 },
+        controller: new AbortController(),
+        paste: paste("a".repeat(5001)),
+      } as const;
+      a().update({ chips: [chip] });
+      other.follow();
+      expect(other.read().chips[0]?.state).toBe("failed");
+      const write = vi.spyOn(Storage.prototype, "setItem");
+      if (!room)
+        write.mockImplementationOnce(() => {
+          throw new DOMException("Full", "QuotaExceededError");
+        });
+      a().finish(chip, { state: "ready", file });
+      write.mockRestore();
+      expect(a().pasteOmitted).toBe(!room);
+      if (follow) other.follow();
+      other.update({ text: "Explain" });
+      expect(blockedBy(other.read().chips)).toBeUndefined();
+      expect(other.read().chips.map((c) => c.state)).toEqual(["ready"]);
+      reload();
+      expect(
+        a()
+          .read()
+          .chips.map((c) => c.state),
+      ).toEqual(["ready"]);
     },
   );
 
@@ -1142,5 +1185,43 @@ test.each(["reconnect", "delete", "replace"])(
     if (action === "reconnect") machines.set([reconnect]);
     resetDrafts();
     expect(draft().read().text).toBe(action === "reconnect" ? "Unsent" : "");
+  },
+);
+
+test("a failed review comment save still merges the other window on retry", () => {
+  vi.useFakeTimers();
+  onTestFinished(restoreRealTimers);
+  const other = new Draft({ machine, session: "a" });
+  const write = localStorage.setItem.bind(localStorage);
+  const limit = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (value.length > 500) throw new DOMException("Full", "QuotaExceededError");
+    write(key, value);
+  });
+  const words = "abc".repeat(200);
+  a().update({ text: words });
+  other.update({ text: "short" });
+  expect(a().saveExcerpt({ kind: "comments", source: "review", text: "change" })).toBe(false);
+  limit.mockRestore();
+  vi.advanceTimersByTime(2000);
+  reload();
+  expect(a().read()).toMatchObject({ text: words + "\nshort", excerpts: [] });
+});
+
+test.each(["count", "size"])(
+  "editing a sent message checks the combined attachment %s",
+  (limit) => {
+    const sizes =
+      limit === "count"
+        ? Array<number>(maxMessageAttachments).fill(1)
+        : [maxFileBytes, maxFileBytes, maxMessageAttachmentBytes - 2 * maxFileBytes];
+    const extra = { state: "ready", file } as const;
+    a().update({ chips: [extra] });
+    editSent(a(), "sent", {
+      text: "Before",
+      attachments: sizes.map((size, i) => ({ ...file, size, id: String(i) })),
+    });
+    expect(blockedBy(a().read().chips)).toMatch(limit === "count" ? /at most 10/ : /50 MiB/);
+    a().remove(extra);
+    expect(blockedBy(a().read().chips)).toBeUndefined();
   },
 );

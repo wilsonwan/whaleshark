@@ -106,6 +106,30 @@ class UnsentMessagesTest {
             .items
             .mapNotNull { item -> (item.content as? ItemContent.User)?.let { item.id to it.text } }
 
+    @Test fun tryingAgainKeepsTheQuoteLink() = retryQuote(trust = false)
+
+    @Test fun trustingAndSendingAgainKeepsTheQuoteLink() = retryQuote(trust = true)
+
+    @Test fun tryingAgainOnAnOlderServerKeepsOnlyTheWords() = retryQuote(false, false)
+
+    private fun retryQuote(trust: Boolean, supported: Boolean = true) = runTest {
+        if (supported) open(QUOTE_PLACES) else open()
+        val message = ItemContent.User("> Same\n\nWhy?", quotes = listOf(QuoteLink("a1", 1, 0, 6)))
+        val connection = checkNotNull(owner.connection)
+        if (trust) controls.trustAndSendAgain(connection, "p", message)
+        else controls.sendAgain(connection, message)
+        rest()
+        val sent = sends.single()
+        assertEquals(message.text, sent.getValue("text").jsonPrimitive.content)
+        if (supported) {
+            val quote = sent.getValue("quotes").jsonArray.single().jsonObject
+            assertEquals("a1", quote.getValue("item").jsonPrimitive.content)
+            assertEquals(1L, quote.getValue("seq").jsonPrimitive.long)
+            assertEquals(0, quote.getValue("start").jsonPrimitive.int)
+            assertEquals(6, quote.getValue("end").jsonPrimitive.int)
+        } else assertFalse("quotes" in sent)
+    }
+
     private fun blockWrites() {
         val folder = phone.root.resolve("outbox")
         assertTrue(folder.renameTo(phone.root.resolve("saved")))
