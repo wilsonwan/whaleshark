@@ -1,4 +1,5 @@
 import {
+  sessionMoveFeature,
   fileViewsFeature,
   gitFoldersFeature,
   gitCommitsFeature,
@@ -48,6 +49,7 @@ import {
   failed,
   appFailures,
   type Outcome,
+  mockNetwork,
   missingMachine,
   splitId,
 } from "../sessions";
@@ -84,6 +86,7 @@ function sampleConnection(id: string, name: string): MachineState {
       manualWakeFeature,
       suggestNameFeature,
       deleteSessionFeature,
+      sessionMoveFeature,
       sayInsteadFeature,
       newFolderFeature,
       noFolderFeature,
@@ -116,7 +119,14 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
             connectedBefore: true,
           }
         : sampleConnection(id, name);
-    return { id, kind: i ? "ssh" : "local", name, active: true, state };
+    return {
+      id,
+      ...(desktopServer ? {} : { serverId: "00000000-0000-4000-8000-00000000000" + i }),
+      kind: i ? "ssh" : "local",
+      name,
+      active: true,
+      state,
+    };
   });
   if (client) rows = [];
   else if (desktopServer) rows = rows.slice(0, 1);
@@ -151,7 +161,11 @@ function sampleMachines(desktopServer?: Desktop["server"], client = false) {
   return desktop;
 }
 
-function samplePart(row: MachineSummary, store: ReturnType<typeof createMachinesStore>) {
+function samplePart(
+  network: ReturnType<typeof mockNetwork>,
+  row: MachineSummary,
+  store: ReturnType<typeof createMachinesStore>,
+) {
   const index = store.get().machines.indexOf(row);
   const sample = sampleSet(Date.now(), row.name);
   const linkedSessions = new Set(["s01", "s02", "s05", "s06", "s09", "s11", "s20"]);
@@ -170,7 +184,11 @@ function samplePart(row: MachineSummary, store: ReturnType<typeof createMachines
   const folder = sampleFolder();
   const source = createMockSource(
     { ...sample, sessions, projects, scripts, timelines, queues },
-    { filePaths: sampleFilePaths(folder), forgeLinksByNumber: true },
+    {
+      computer: { network, id: row.serverId!, name: row.name },
+      filePaths: sampleFilePaths(folder),
+      forgeLinksByNumber: true,
+    },
   );
   let status: Extract<ConnectionStatus, { source: "server" }> = {
     source: "server",
@@ -362,10 +380,11 @@ export function createWorkspace(desktop: Desktop) {
     : undefined;
   store.sample = sample;
   const tools = new Map<string, Tools>();
+  const network = mockNetwork();
   const merged = mergedSource(store, (row, slots) => {
     const { id } = row;
     if (sample) {
-      const part = samplePart(row, store);
+      const part = samplePart(network, row, store);
       tools.set(id, bindTools(id, part, part.source));
       return part.source;
     }

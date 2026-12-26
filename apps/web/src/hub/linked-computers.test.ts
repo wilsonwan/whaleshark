@@ -2,7 +2,7 @@ import {
   computerLinksFeature,
   computerLinksMethods,
   type ComputerLinks,
-  type MethodName,
+  type RequestMethodName,
   type Params,
 } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -33,7 +33,7 @@ async function linkedPair() {
 }
 
 const ids = (list: readonly { computer: string }[]) => list.map(({ computer }) => computer);
-const methods = (computer: { linkRequests: () => { method: MethodName }[] }) =>
+const methods = (computer: { linkRequests: () => { method: RequestMethodName }[] }) =>
   computer.linkRequests().map(({ method }) => method.replace("computerLinks.", ""));
 
 test("nothing is on or linked before the person says so", async () => {

@@ -870,3 +870,29 @@ export function resetDrafts() {
   drafts.clear();
   forgetCorrections();
 }
+
+export function moveDraft(from: Draft, to: Draft, project: string) {
+  const { text, excerpts, chips } = from.read();
+  if (!text && !excerpts.length && !chips.length) return;
+  const files = chips.filter((chip) => !chip.paste);
+  const pasted = chips.flatMap((chip) => (chip.paste ? [chip.paste.text] : []));
+  const current = to.read();
+  const quotes = joinExcerpts(current.excerpts, excerpts);
+  const words = joined(current.text, text, ...pasted);
+  const separate = tooLong(words, quotes);
+  to.belongsTo(project);
+  to.update({
+    text: separate ? joined(current.text, text) : words,
+    excerpts: quotes,
+    chips: separate
+      ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]
+      : current.chips,
+    note: files.length
+      ? (files.length === 1 ? files[0]!.file.name : files.length + " files") +
+        " stayed in the draft on the other computer."
+      : current.note,
+  });
+  if (to.savingFailed || to.pasteOmitted) return;
+  for (const chip of chips) if (chip.paste && chip.state === "uploading") chip.controller.abort();
+  from.update({ text: "", excerpts: [], chips: files, replaces: undefined });
+}

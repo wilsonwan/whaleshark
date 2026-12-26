@@ -645,7 +645,9 @@ export function Timeline({
   );
 
   const machine = machineOf(connection);
-  const switched = all.findLast((item) => item.kind === "agent-switch");
+  const switched = all.findLast(
+    (item) => item.kind === "agent-switch" || item.kind === "session-move",
+  );
   useLayoutEffect(() => {
     if (!switched || !feed) return;
     const draft = sessionDraft(source, session.id);

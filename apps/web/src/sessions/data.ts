@@ -562,6 +562,13 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Continues the session by itself once its usage limit resets, or takes that back. */
   goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
+  inspectMove: (session: string) => Promise<Outcome<Result<"sessions.inspectMove">>>;
+  expectMove: (
+    params: Params<"sessions.expectMove">,
+  ) => Promise<Outcome<Result<"sessions.expectMove">>>;
+  startMove: (params: Params<"sessions.startMove">) => Promise<Outcome<void>>;
+  stopMove: (session: string) => Promise<Outcome<void>>;
+  reclaimMove: (session: string) => Promise<Outcome<void>>;
   deleteSession: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */

@@ -1,6 +1,6 @@
 import { Check, Circle, CircleAlert, CirclePlay, Square } from "lucide-react";
 import { cx } from "../ui/classes";
-import { requestLabels, type Session, type SummaryKind } from "./model";
+import { moving, requestLabels, type Session, type SummaryKind } from "./model";
 import { displayTitle } from "./title";
 
 const stateLabels = {
@@ -18,6 +18,10 @@ export function TitleText({ title }: { title: string }) {
 
 /** The state as words, with the request kind for a session that needs the user. */
 export function stateText(session: Session): string {
+  if (moving(session))
+    return session.move?.step === "unknown"
+      ? "Checking the move"
+      : "Moving to " + session.move?.name;
   return session.state === "needs-you"
     ? `Needs you: ${requestLabels[session.request.kind]}`
     : stateLabels[session.state];
@@ -71,6 +75,8 @@ export interface Sentence {
 
 /** What a session says for itself in one line. `waiting` is the request of a subagent of it. */
 export function sentenceOf(session: Session, waiting?: SummaryKind): Sentence {
+  if (moving(session)) return { text: stateText(session), tone: "quiet" };
+  if (session.move?.step === "failed") return { text: session.move.message, tone: "failed" };
   const { line } = session;
   if (session.state === "needs-you")
     return { text: line?.kind === "request" ? line.text : stateText(session), tone: "asks" };

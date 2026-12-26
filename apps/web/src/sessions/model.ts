@@ -72,6 +72,7 @@ export const sessionStates = ["needs-you", "error", "working", "done", "stopped"
 export type SessionState = (typeof sessionStates)[number];
 
 interface SessionFields {
+  move?: SessionEntity["data"]["move"];
   machine: string;
   id: string;
   parent?: string | null;
@@ -227,4 +228,8 @@ export function arrange(sessions: readonly Session[], now: number): Arranged {
 /** By last activity, newest first. */
 export function byLastActivity(sessions: readonly Session[]): Session[] {
   return [...sessions].sort((a, b) => b.lastActivity - a.lastActivity || byId(a, b));
+}
+
+export function moving({ move }: Session) {
+  return !!move && move.step !== "failed" && move.step !== "done";
 }

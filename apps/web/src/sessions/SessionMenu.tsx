@@ -59,7 +59,8 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
           const opened = toPane.current;
           toSideChat.current = false;
           toPane.current = false;
-          if (opened || headerRename() === id) return false;
+          if (document.activeElement?.closest('[role="dialog"]') || opened || headerRename() === id)
+            return false;
           return field ?? button.current ?? true;
         }}
         trigger={

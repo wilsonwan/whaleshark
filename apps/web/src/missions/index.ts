@@ -1,3 +1,4 @@
+export { openById } from "./act";
 export { MissionMenu } from "./MissionMenu";
 export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";

@@ -86,9 +86,20 @@ const toOf = (links: Links, { uses, takes }: LinkPair) =>
 const fromOf = (links: Links, { uses, takes }: LinkPair) =>
   links.get(takes)?.state.from.find(({ computer }) => computer === uses);
 
+export function linkedRoute(
+  from: ComputerLinks | undefined,
+  to: ComputerLinks | undefined,
+  pair: LinkPair,
+) {
+  const route = from?.to.find((entry) => entry.computer === pair.takes);
+  return route &&
+    route.state !== "new" &&
+    to?.from.find((entry) => entry.computer === pair.uses)?.key === route.key
+    ? route
+    : undefined;
+}
 function isLinked(links: Links, pair: LinkPair): boolean {
-  const to = toOf(links, pair);
-  return !!to && to.state !== "new" && fromOf(links, pair)?.key === to.key;
+  return !!linkedRoute(links.get(pair.uses)?.state, links.get(pair.takes)?.state, pair);
 }
 
 /** Whether another address or host key, which this app may know, can open the line again. */

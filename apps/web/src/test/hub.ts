@@ -8,7 +8,7 @@ import {
   type ComputerLinks,
   type HubMember,
   type HubState,
-  type MethodName,
+  type RequestMethodName,
   type Params,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop";
@@ -57,7 +57,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
   const connection = isLocal ? "local" : `00000000000${index}`;
   const states = new Set<(state: ServerState) => void>();
   const events = new Set<(event: ServerEventMessage) => void>();
-  const asked: { method: MethodName; params: unknown }[] = [];
+  const asked: { method: RequestMethodName; params: unknown }[] = [];
   let count = 1;
   let state: ServerState = connectedState(1, "1.0.0", hubFeatures, connection);
   let hub: HubState = { hub: null, stays: "on", removed: [] };
@@ -75,7 +75,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
   let keys = 0;
   const without = <T extends { computer: string }>(list: readonly T[], computer: string) =>
     list.filter((one) => one.computer !== computer);
-  const answers: Partial<Record<MethodName, (params: never) => object>> = {
+  const answers: Partial<Record<RequestMethodName, (params: never) => object>> = {
     "hub.subscribe": () => hub,
     "hub.key": () => ({ key: keyOf(index) }),
     "hub.admit": ({ computer, name: given, key, again }: Params<"hub.admit">) => {
@@ -230,7 +230,7 @@ export function testComputer(index: number, name: string, isLocal = false) {
       asked.filter(
         ({ method }) => method.startsWith("computerLinks.") && method !== "computerLinks.subscribe",
       ),
-    of: (method: MethodName) =>
+    of: (method: RequestMethodName) =>
       asked.filter((one) => one.method === method).map(({ params }) => params),
     summary: (): MachineSummary =>
       isLocal

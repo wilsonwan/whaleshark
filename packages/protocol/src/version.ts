@@ -1,3 +1,4 @@
+import { sessionMoveFeature } from "./session-move.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
@@ -192,6 +193,7 @@ export const supportedFeatures: readonly string[] = [
   manualWakeFeature,
   suggestNameFeature,
   deleteSessionFeature,
+  sessionMoveFeature,
   missionsFeature,
   startAnewFeature,
   computerUseFeature,

@@ -1,0 +1,355 @@
+import { moveSourceRefusals, moveDestinationRefusals } from "@whaleshark/protocol";
+import { project, session } from "../test/sessions";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { draftFor, uploaded } from "../composer";
+import {
+  createMockSource,
+  sampleAgents,
+  createWorkspace,
+  currentView,
+  getHistory,
+  renderApp,
+  showView,
+} from "../test/app";
+import { machinesConnected } from "../test/connections";
+import { useFastClock } from "../test/fast-clock";
+import { appFailures, failed, ok } from "../sessions";
+import { getOverlays } from "../shell";
+
+const id = "local/s16";
+const button = (name: string) => screen.getByRole("button", { name });
+beforeEach(useFastClock);
+async function setup() {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace, width: 480 });
+  const { source } = workspace;
+  await machinesConnected(source, 2);
+  await act(async () => showView({ kind: "session", id }));
+  const remote = source.forMachine!("000000000001");
+  const start = vi.spyOn(source.forMachine!("local"), "startMove");
+  const invite = vi.spyOn(remote, "expectMove");
+  async function dialog() {
+    await user.click(button("Session menu"));
+    await user.click(await screen.findByRole("menuitem", { name: "Move to another computer…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Move to another computer" });
+    await waitFor(() => expect(dialog.textContent).not.toContain("Checking"));
+    return within(dialog);
+  }
+  return { user, source, remote, invite, start, dialog, workspace };
+}
+test("the receiving computer invites the original session and the draft follows it once", async () => {
+  const { user, source, dialog, invite, start } = await setup();
+  const from = draftFor(id, "local");
+  act(() => from.update({ text: "Follow up tomorrow" }));
+  const panel = await dialog();
+  expect(panel.getByText(/3 commits not pushed, 5 changed files/)).toBeTruthy();
+  expect(panel.getByText("34 MB")).toBeTruthy();
+  expect(panel.getByText("Not connected")).toBeTruthy();
+  expect(panel.queryByRole("combobox")).toBeNull();
+  await user.click(button("Move"));
+  expect(invite).toHaveBeenCalledWith(
+    expect.objectContaining({
+      session: "s16",
+      project: "000000000001/api-gateway",
+      bytes: 34000000,
+      code: true,
+    }),
+  );
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({ session: id, ticket: expect.any(String) }),
+  );
+  expect(await screen.findByText(/Packing ·/)).toBeTruthy();
+  expect(from.read().text).toBe("Follow up tomorrow");
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  await act(async () => vi.advanceTimersByTime(1750));
+  expect(screen.getByText(/Sending 17 MB of 34 MB/)).toBeTruthy();
+  await act(async () => vi.advanceTimersByTime(2400));
+  expect(screen.getByText(/Unpacking ·/)).toBeTruthy();
+  await act(async () => vi.advanceTimersByTime(950));
+  const rows = source.getState()!.sessions;
+  const old = rows.find((row) => row.id === id)!;
+  expect(old.archivedAt).not.toBeNull();
+  const next = rows.find((row) => row.title === old.title && row.archivedAt === null)!;
+  expect(currentView(getHistory())).toMatchObject({ id: next.id });
+  expect(draftFor(next.id, next.machine).read().text).toBe("Follow up tomorrow");
+  expect(from.read().text).toBe("");
+  await user.click(
+    within(screen.getByRole("main")).getByRole("button", { name: "Moved from workstation" }),
+  );
+  expect(currentView(getHistory())).toMatchObject({ id });
+  await user.click(
+    within(screen.getByRole("main")).getByRole("button", { name: "Moved to build-linux" }),
+  );
+  expect(currentView(getHistory())).toMatchObject({ id: next.id });
+});
+test("a refusal keeps the session here, retry can omit code, and Stop restores the draft", async () => {
+  const { user, dialog, invite, start } = await setup();
+  invite.mockResolvedValueOnce(
+    ok({ state: "refused", reason: "space", message: "Not enough space." }),
+  );
+  await dialog();
+  await user.click(button("Move"));
+  expect(start).not.toHaveBeenCalled();
+  expect(screen.getByText(/Not enough space. The session is still here/)).toBeTruthy();
+  await user.click(button("Try again"));
+  await user.click(await screen.findByRole("checkbox", { name: "Include my code" }));
+  await user.click(button("Move"));
+  expect(invite).toHaveBeenLastCalledWith(expect.objectContaining({ bytes: 2000000, code: false }));
+  await user.click(await screen.findByRole("button", { name: "Stop" }));
+  await waitFor(() =>
+    expect(screen.getByText(/Move stopped. The session is still here/)).toBeTruthy(),
+  );
+});
+
+test("the dialog keeps keyboard focus after the menu closes", async () => {
+  const { dialog, user } = await setup();
+  await dialog();
+  await act(async () => vi.advanceTimersByTime(350));
+  expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(button("Session menu")));
+});
+test("moving while reading another session carries the draft without opening the destination", async () => {
+  const { source, user, dialog } = await setup();
+  const draft = draftFor(id, "local");
+  act(() => draft.update({ text: "Save this" }));
+  await dialog();
+  await user.click(button("Move"));
+  await act(async () => showView({ kind: "session", id: "local/s13" }));
+  await act(async () => vi.advanceTimersByTime(5100));
+  const move = source.getState()!.sessions.find((row) => row.id === id)?.move;
+  expect(currentView(getHistory())).toMatchObject({ id: "local/s13" });
+  if (move?.step !== "done") throw Error("Move did not finish");
+  expect(draftFor("000000000001/" + move.session, "000000000001").read().text).toBe("Save this");
+});
+test("a move that might have arrived needs an explicit choice before writing here", async () => {
+  const row = session("old", {
+    move: { step: "unknown", name: "Studio", computer: crypto.randomUUID() },
+  });
+  const source = createMockSource({ projects: [project("p1")], sessions: [row] });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: row.id }));
+  expect(screen.getByText(/two copies/)).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  await user.click(button("Use it here again"));
+  expect(await screen.findByRole("textbox", { name: "Message" })).toBeTruthy();
+});
+test("a line with no code explains a disconnected destination", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("old")],
+    timelines: {
+      old: [
+        {
+          kind: "session-move",
+          id: "line",
+          time: 1,
+          computer: crypto.randomUUID(),
+          session: "after",
+          direction: "to",
+          name: "Studio",
+          code: false,
+        },
+      ],
+    },
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "old" }));
+  expect(screen.getByText(/without code/)).toBeTruthy();
+  await user.click(button("Moved to Studio"));
+  expect(screen.getByText("Studio is not connected.")).toBeTruthy();
+});
+test("the code can take the move over the limit, and ignored paths never appear", async () => {
+  const { user, source, dialog } = await setup();
+  const preview = await source.inspectMove(id);
+  if (!preview.ok || preview.value.state !== "ready" || !preview.value.repository)
+    throw Error("Inspection failed");
+  vi.spyOn(source.forMachine!("local"), "inspectMove").mockResolvedValue(
+    ok({
+      ...preview.value,
+      repository: { ...preview.value.repository, bytes: 1200000000, ignored: null },
+    }),
+  );
+  const panel = await dialog();
+  expect(panel.getByText(/1.20 GB/)).toBeTruthy();
+  expect(panel.getByText(/ignored files/)).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(panel.getByRole("checkbox"));
+  expect(button("Move").hasAttribute("disabled")).toBe(false);
+});
+test("a missing agent requires choosing a ready one and drops the old model", async () => {
+  const { remote, dialog, user, invite } = await setup();
+  const replacement = { ...sampleAgents[0]!, id: "other", name: "Other agent" };
+  vi.spyOn(remote, "listAgents").mockResolvedValue(ok([replacement, sampleAgents[2]!]));
+  const panel = await dialog();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(await panel.findByRole("combobox", { name: "Agent" }));
+  await user.click(await screen.findByRole("option", { name: "Other agent" }));
+  await user.click(button("Move"));
+  expect(invite).toHaveBeenCalledWith(
+    expect.objectContaining({
+      wanted: expect.objectContaining({ agent: "other", model: null, thinkingLevel: null }),
+    }),
+  );
+});
+test.each(moveSourceRefusals)(
+  "the source explains %s before requesting a ticket",
+  async (reason) => {
+    const { dialog, source, invite } = await setup();
+    vi.spyOn(source.forMachine!("local"), "inspectMove").mockResolvedValue(
+      ok({ state: "refused", reason, message: "Cannot move because of " + reason }),
+    );
+    const panel = await dialog();
+    expect(panel.getByRole("alert").textContent).toContain(reason);
+    expect(button("Move").hasAttribute("disabled")).toBe(true);
+    expect(invite).not.toHaveBeenCalled();
+  },
+);
+test.each(moveDestinationRefusals)("a %s refusal never starts the move", async (reason) => {
+  const { dialog, user, invite, start } = await setup();
+  invite.mockResolvedValue(ok({ state: "refused", reason, message: "Check " + reason + "." }));
+  await dialog();
+  await user.click(button("Move"));
+  expect(screen.getByText("Check " + reason + ". The session is still here.")).toBeTruthy();
+  expect(start).not.toHaveBeenCalled();
+});
+
+test("Link them opens Hub and does not invite the other computer", async () => {
+  const { user, dialog, workspace, invite } = await setup();
+  workspace.store.sample = false;
+  const panel = await dialog();
+  await user.click(panel.getByRole("button", { name: /Link them/ }));
+  expect(getOverlays().settings).toBe("hub");
+  expect(invite).not.toHaveBeenCalled();
+});
+test("the missing folder action opens Add folder on the receiving computer", async () => {
+  const { source, user, dialog } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    projects: state.projects.filter((p) => p.machine === "local"),
+  });
+  const panel = await dialog();
+  await user.click(panel.getByRole("button", { name: /Add the folder there/ }));
+  expect(getOverlays().addMachine).toBe("000000000001");
+});
+test("two matching folders require a choice of path", async () => {
+  const { source, user, dialog, invite } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    projects: [...state.projects, { ...folder, id: "000000000001/another", path: "/work/other" }],
+  });
+  const panel = await dialog();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(await panel.findByRole("combobox", { name: "Folder" }));
+  await user.click(await screen.findByRole("option", { name: "/work/other" }));
+  await user.click(button("Move"));
+  expect(invite).toHaveBeenCalledWith(expect.objectContaining({ project: "000000000001/another" }));
+});
+test("a lost reply to Start is not proof that the session stayed here", async () => {
+  const { start, user, dialog } = await setup();
+  start.mockResolvedValueOnce(failed(appFailures.connection_lost));
+  await dialog();
+  await user.click(button("Move"));
+  expect(start).toHaveBeenCalledOnce();
+  expect(await screen.findByText(/check both computers/)).toBeTruthy();
+  expect(screen.queryByText(/still here/)).toBeNull();
+});
+
+test("quotes and pasted words follow the draft while uploads stay with the original", async () => {
+  const { source, user, dialog } = await setup();
+  const old = draftFor(id, "local");
+  const quote = { kind: "quote" as const, source: "You", text: "Check this" };
+  const file = { id: "file", kind: "file" as const, name: "notes.txt", mediaType: null, size: 12 };
+  act(() =>
+    old.update({
+      text: "Please read",
+      excerpts: [quote],
+      chips: uploaded([file, { ...file, id: "paste", pasted: "Pasted words" }]),
+    }),
+  );
+  await dialog();
+  await user.click(button("Move"));
+  await act(async () => vi.advanceTimersByTime(5100));
+  const move = source.getState()!.sessions.find((s) => s.id === id)?.move;
+  if (move?.step !== "done") throw Error("Move did not finish");
+  const draft = draftFor("000000000001/" + move.session, "000000000001").read();
+  expect(draft.text).toContain("Pasted words");
+  expect(draft.excerpts).toEqual([quote]);
+  expect(draft.chips).toEqual([]);
+  expect(old.read()).toMatchObject({ text: "", excerpts: [], chips: [{ file }] });
+  expect(screen.getByText(/notes.txt stayed/)).toBeTruthy();
+});
+test("a local refusal can be closed or cleared by sending", async () => {
+  const { user, dialog, invite } = await setup();
+  invite.mockResolvedValue(ok({ state: "refused", reason: "busy", message: "Busy." }));
+  await dialog();
+  await user.click(button("Move"));
+  await user.click(button("Dismiss move notice"));
+  expect(screen.queryByText(/Busy. The session/)).toBeNull();
+  await dialog();
+  await user.click(button("Move"));
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello{Enter}");
+  expect(screen.queryByText(/Busy. The session/)).toBeNull();
+});
+test("closing the server failure hides that failure only", async () => {
+  const move = {
+    step: "failed" as const,
+    reason: "failed" as const,
+    computer: crypto.randomUUID(),
+    name: "Desk",
+    message: "First.",
+  };
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("old", { move })],
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "old" }));
+  await user.click(button("Dismiss move notice"));
+  expect(screen.queryByText(/First. The session/)).toBeNull();
+  act(() => source.put({ sessions: [session("old", { move: { ...move, message: "Second." } })] }));
+  expect(screen.getByText(/Second. The session/)).toBeTruthy();
+});
+test.each(["The folder there is another repository.", "Busy."])(
+  "retry remembers folder and agent after %s",
+  async (message) => {
+    const { user, dialog, invite, remote, source } = await setup();
+    const local = source.forMachine!("local");
+    const state = local.getState()!;
+    const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
+    vi.spyOn(local, "getState").mockReturnValue({
+      ...state,
+      projects: [...state.projects, { ...folder, id: "000000000001/another", path: "/work/other" }],
+    });
+    vi.spyOn(remote, "listAgents").mockResolvedValue(
+      ok([{ ...sampleAgents[0]!, id: "agent2", name: "Other agent" }]),
+    );
+    invite.mockResolvedValue(ok({ state: "refused", reason: "project", message }));
+    await dialog();
+    for (const [name, value] of [
+      ["Folder", "/work/other"],
+      ["Agent", "Other agent"],
+    ] as const) {
+      await user.click(screen.getByRole("combobox", { name }));
+      await user.click(await screen.findByRole("option", { name: value }));
+    }
+    if (message === "Busy.")
+      await user.click(screen.getByRole("checkbox", { name: "Include my code" }));
+    await user.click(button("Move"));
+    await user.click(button("Try again"));
+    expect((await screen.findByRole("combobox", { name: "Folder" })).textContent).toContain(
+      "/work/other",
+    );
+    expect(screen.getByRole("combobox", { name: "Agent" }).textContent).toContain("Other agent");
+    expect(
+      screen.getByRole("checkbox", { name: "Include my code" }).getAttribute("aria-checked"),
+    ).toBe("false");
+  },
+);
