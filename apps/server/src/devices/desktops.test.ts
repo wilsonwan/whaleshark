@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { inflateSync } from "node:zlib";
 import {
   agentDesktopsFeature,
+  desktopControlFeature,
   DevicePictures,
   encodeDataFrame,
   encodeDesktopInput,
@@ -71,9 +72,9 @@ function setup() {
     rmSync(dataDir, { recursive: true, force: true });
   });
   const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices, noBuilds) };
-  function connect(modern = true) {
+  function connect(modern = true, control = false) {
     const client = setupConnection({ handlers });
-    client.hello(modern ? [agentDesktopsFeature] : []);
+    client.hello(modern ? [agentDesktopsFeature, ...(control ? [desktopControlFeature] : [])] : []);
     let id = 0;
     const call = async (method: string, params: unknown = {}) => {
       client.request(++id, method, params);
@@ -213,6 +214,13 @@ test("agent work starts its session desktop and keeps it until the last use ends
   expect(close).toHaveBeenCalledOnce();
 });
 
+function buttonsExtension() {
+  const extension = Buffer.alloc(16);
+  extension[3] = 1;
+  extension.writeInt32BE(-316, 12);
+  return extension;
+}
+
 async function handshake(socket: Socket, size = [0, 2, 0, 1]) {
   socket.write("RFB 003.008\n");
   expect((await readExactly(socket, 12)).toString()).toBe("RFB 003.008\n");
@@ -223,7 +231,9 @@ async function handshake(socket: Socket, size = [0, 2, 0, 1]) {
   const header = Buffer.alloc(24);
   header.set(size);
   socket.write(header);
-  expect((await readExactly(socket, 36))[20]).toBe(2);
+  const formats = await readExactly(socket, 40);
+  expect(formats[20]).toBe(2);
+  expect(formats.readInt32BE(36)).toBe(-316);
 }
 
 test.skipIf(process.platform !== "linux")(
@@ -247,6 +257,7 @@ test.skipIf(process.platform !== "linux")(
     const size = [15, 0, 8, 112];
     peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, ...size, 255, 255, 255, 33));
     expect(await readExactly(peer, 10)).toEqual(Buffer.of(3, 0, 0, 0, 0, 0, ...size));
+    peer.write(buttonsExtension());
     peer.write(Buffer.of(0, 0, 0, 1, 14, 255, 8, 111, 0, 1, 0, 1, 0, 0, 0, 0, 7, 8, 9, 255));
     const picture = await photo;
     expect([picture.width, picture.height]).toEqual([3840, 2160]);
@@ -442,3 +453,94 @@ async function clipboard(peer: Socket, send: (bytes: Uint8Array) => void) {
   expect((await readExactly(peer, 12))[8]).toBe(8);
   expect(await offered()).toBe("old\0");
 }
+
+test.skipIf(process.platform !== "linux")(
+  "control belongs to one attached view until give back or detach, even across an idle minute",
+  async () => {
+    const { service, clock, socket, connect } = setup();
+    const server = createServer();
+    onTestFinished(() => {
+      server.close();
+    });
+    server.listen(socket);
+    await once(server, "listening");
+    const device = await service.start("one");
+    const attach = async (control: boolean) => {
+      const client = connect(true, control);
+      const connected = once(server, "connection");
+      await client.call("devices.attach", { device, transfer: 1, quality: "high" });
+      const peer = (await connected)[0] as Socket;
+      onTestFinished(() => {
+        peer.destroy();
+      });
+      await handshake(peer);
+      await readExactly(peer, 10);
+      const request = (action: string) => client.call("devices.control", { transfer: 1, action });
+      return { peer, request, client };
+    };
+    const old = await attach(false);
+    expect(await old.request("take")).toMatchObject({ error: { code: "unsupported" } });
+    old.client.send(encodeDesktopInput({ type: "pointer", buttons: 8, x: 0, y: 0 }));
+    const first = await attach(true);
+    const second = await attach(true);
+    expect(await first.request("copy")).toHaveProperty("error");
+    expect(await first.request("take")).toMatchObject({ result: {} });
+    expect(await second.request("take")).toMatchObject({ error: { code: "conflict" } });
+    expect(await second.request("copy")).toHaveProperty("error");
+    const touches = service.rows()[0]?.use;
+    expect(touches?.person).toEqual({});
+    old.client.send(encodeDesktopInput({ type: "pointer", buttons: 1, x: 0, y: 0 }));
+    await second.client.call("devices.giveBack", { device });
+    first.peer.write(Buffer.of(3, 0, 0, 0, 0, 0, 0, 3, 111, 108, 100));
+    await vi.waitFor(async () =>
+      expect(await first.request("copy")).toMatchObject({ result: { text: "old" } }),
+    );
+    const pointer = (buttons: number) =>
+      first.client.send(encodeDesktopInput({ type: "pointer", x: 1, y: 0, buttons }));
+    pointer(9);
+    expect(await readExactly(first.peer, 6)).toEqual(Buffer.of(5, 1, 0, 1, 0, 0));
+    first.peer.write(buttonsExtension());
+    first.peer.write(
+      Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0),
+    );
+    await vi.waitFor(() => expect(first.client.data).toHaveLength(2));
+    for (const buttons of [8, 25, 16, 0]) pointer(buttons);
+    expect(await readExactly(first.peer, 27)).toEqual(
+      Buffer.concat([
+        Buffer.of(5, 128, 0, 1, 0, 0, 1),
+        Buffer.of(5, 129, 0, 1, 0, 0, 3),
+        Buffer.of(5, 128, 0, 1, 0, 0, 2),
+        Buffer.of(5, 0, 0, 1, 0, 0),
+      ]),
+    );
+    const work = vi.fn(async () => true);
+    const run = () => service.run("one", "tap", new AbortController().signal, work);
+    const waiting = Promise.all([run(), run()]);
+    await delay(0);
+    clock.advance(90000);
+    expect(
+      await service.run("one", "look", new AbortController().signal, async () => "visible"),
+    ).toBe("visible");
+    await delay(0);
+    expect(service.rows()[0]?.use?.person).toEqual({});
+    expect(work).not.toHaveBeenCalled();
+    first.peer.write(Buffer.of(3, 0, 0, 0, 255, 255, 255, 252, 31, 0, 0, 1));
+    await readExactly(first.peer, 28);
+    first.client.send(encodeDeviceInput({ type: "text", text: "一" }));
+    await readExactly(first.peer, 44);
+    pointer(1);
+    await first.client.call("devices.giveBack", { device });
+    expect((await readExactly(first.peer, 12))[8]).toBe(8);
+    expect(await waiting).toEqual([true, true]);
+    pointer(0);
+    expect(await readExactly(first.peer, 6)).toEqual(Buffer.of(5, 0, 0, 1, 0, 0));
+    expect(old.peer.readableLength).toBe(0);
+    expect(await second.request("take")).toMatchObject({ result: {} });
+    const again = run();
+    await delay(0);
+    expect(work).toHaveBeenCalledTimes(2);
+    await second.client.call("devices.detach", { transfer: 1 });
+    expect(await again).toBe(true);
+    expect(await second.request("take")).toHaveProperty("error");
+  },
+);

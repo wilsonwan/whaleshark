@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import type { Session } from "../sessions";
+import { chooseDevice, sessionDesktop } from "./chosen";
 
 let current: string | null = null;
 const listeners = new Set<() => void>();
@@ -19,3 +21,8 @@ export function moveDevicesOut(session: string | null): void {
 
 /** The session whose devices have a window of their own. */
 export const useMovedOut = () => useSyncExternalStore(subscribe, () => current);
+
+export function chooseDesktopHere(session: Session) {
+  if (current === session.id) moveDevicesOut(null);
+  chooseDevice(session, sessionDesktop);
+}

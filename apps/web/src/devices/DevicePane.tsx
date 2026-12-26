@@ -10,6 +10,7 @@ import { useAttach } from "../composer";
 import { hasFeature, useConnection, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { Bar } from "./Bar";
+import { DesktopScreen } from "./DesktopScreen";
 import { DeviceScreen, type ScreenHandle } from "./DeviceScreen";
 import { DeviceUseLine } from "./DeviceUseLine";
 import { photograph } from "./photo";
@@ -44,7 +45,8 @@ export function DevicePane({
   const [isTaking, setTaking] = useState(false);
   const attach = useAttach(session);
   const connection = useConnection();
-  const takesInput = hasFeature(connection, deviceInputFeature);
+  const desktop = device.kind === "desktop";
+  const takesInput = !desktop && hasFeature(connection, deviceInputFeature);
   const take = async () => {
     setTaking(true);
     const name = `Screen of ${device.name}.png`;
@@ -76,14 +78,18 @@ export function DevicePane({
         )}
         {end}
       </Bar>
-      <DeviceScreen
-        ref={screen}
-        port={port}
-        device={device}
-        takesInput={takesInput}
-        onLive={setLive}
-      />
-      {hasFeature(connection, deviceUseFeature) && (
+      {desktop ? (
+        <DesktopScreen port={port} device={device} />
+      ) : (
+        <DeviceScreen
+          ref={screen}
+          port={port}
+          device={device}
+          takesInput={takesInput}
+          onLive={setLive}
+        />
+      )}
+      {!desktop && hasFeature(connection, deviceUseFeature) && (
         <DeviceUseLine
           use={device.use}
           session={session}

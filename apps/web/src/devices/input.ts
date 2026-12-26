@@ -25,7 +25,7 @@ const stepPixels = 100;
 const stepLines = 3;
 const maxBytesPerCharacter = 3;
 
-function pieces(text: string): string[] {
+export function pieces(text: string): string[] {
   const length = Math.floor(maxDeviceTextBytes / maxBytesPerCharacter);
   const found: string[] = [];
   for (let from = 0; from < text.length;) {
@@ -35,6 +35,21 @@ function pieces(text: string): string[] {
     from = to;
   }
   return found;
+}
+
+export function placeOf(screen: HTMLElement, event: MouseEvent) {
+  const box = screen.getBoundingClientRect();
+  return { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
+}
+
+export function wheel(screen: HTMLElement, event: WheelEvent): DeviceInput {
+  const step = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? stepPixels : stepLines;
+  return {
+    type: "scroll",
+    ...placeOf(screen, event),
+    right: event.deltaX / step,
+    down: event.deltaY / step,
+  };
 }
 
 /**
@@ -48,24 +63,14 @@ export function listenToPerson(
   act: (input: DeviceInput) => void,
 ): () => void {
   const fingers = new Map<number, number>();
-  const placeOf = (event: MouseEvent) => {
-    const box = screen.getBoundingClientRect();
-    return { x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
-  };
   const touch = (event: PointerEvent, phase: DeviceTouchPhase) => {
     const finger = fingers.get(event.pointerId);
-    if (finger !== undefined) act({ type: "touch", phase, finger, ...placeOf(event) });
+    if (finger !== undefined) act({ type: "touch", phase, finger, ...placeOf(screen, event) });
   };
   const freeFinger = () => {
     const used = new Set(fingers.values());
     return Array.from({ length: maxDeviceFingers }, (_, n) => n).find((n) => !used.has(n));
   };
-  const send = () => {
-    const text = field.value;
-    field.value = "";
-    for (const piece of pieces(text)) act({ type: "text", text: piece });
-  };
-
   const listening = new AbortController();
   const { signal } = listening;
   screen.addEventListener(
@@ -100,9 +105,7 @@ export function listenToPerson(
     (event) => {
       if (event.ctrlKey) return;
       event.preventDefault();
-      const step = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? stepPixels : stepLines;
-      const [right, down] = [event.deltaX / step, event.deltaY / step];
-      act({ type: "scroll", ...placeOf(event), right, down });
+      act(wheel(screen, event));
     },
     { signal, passive: false },
   );
@@ -119,6 +122,21 @@ export function listenToPerson(
     },
     { signal },
   );
+  listenToText(field, act, signal);
+  return () => listening.abort();
+}
+
+export function listenToText(
+  field: HTMLTextAreaElement,
+  act: (input: DeviceInput) => void,
+  signal: AbortSignal,
+) {
+  const send = () => {
+    const text = field.value;
+    field.value = "";
+    for (const piece of pieces(text)) act({ type: "text", text: piece });
+  };
+
   field.addEventListener(
     "input",
     (event) => {
@@ -127,5 +145,4 @@ export function listenToPerson(
     { signal },
   );
   field.addEventListener("compositionend", send, { signal });
-  return () => listening.abort();
 }

@@ -54,7 +54,7 @@ function progressOf(device: Device, list: DeviceList): string {
 }
 
 const canOpen = (list: DeviceList) => (device: Device) =>
-  device.state === "ready" ||
+  (device.kind !== "desktop" && device.state === "ready") ||
   (device.kind === "emulator" && !device.isStopping && !list.emulators?.problem);
 
 /** A build that the agent offers at `time`, with what it takes to try it. */

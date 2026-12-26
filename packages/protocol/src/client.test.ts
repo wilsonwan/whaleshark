@@ -151,6 +151,8 @@ describe("client connection", () => {
           "held-messages",
           "queued-file-reuse",
           "queue-actions",
+          "agent-desktops",
+          "desktop-control",
           "devices",
           "device-input",
           "device-use",

@@ -1,3 +1,4 @@
+import { chooseDesktopHere, useSessionDesktop } from "../devices";
 import { goOnFeature } from "@whaleshark/protocol";
 import { SelectionArea } from "../composer";
 import {
@@ -8,6 +9,7 @@ import {
   FileDiff,
   ListTree,
   MessageSquare,
+  Monitor,
   Square,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -265,10 +267,19 @@ function useFacts(session: Session) {
   };
 }
 
-function Content({ session, facts }: { session: Session; facts: ReturnType<typeof useFacts> }) {
+function Content({
+  session,
+  facts,
+  close,
+}: {
+  session: Session;
+  facts: ReturnType<typeof useFacts>;
+  close: () => void;
+}) {
   const { plan, totals, whole, subagents, links, limit } = facts;
   const withoutFolder = isWithoutFolder(useSourceState(), session.project);
   const working = openSteps(plan);
+  const desktop = useSessionDesktop(session);
   return (
     <>
       {plan && working && (
@@ -278,6 +289,19 @@ function Content({ session, facts }: { session: Session; facts: ReturnType<typeo
       )}
       <Group>
         <Where session={session} />
+        {desktop && (
+          <LineButton
+            icon={<Monitor />}
+            onClick={() => {
+              close();
+              chooseDesktopHere(session);
+              showToolsTab("device");
+            }}
+            end={desktop.use?.person ? "In use" : "Watch"}
+          >
+            Linux desktop
+          </LineButton>
+        )}
         {!withoutFolder && <Branch session={session} />}
         {!withoutFolder && totals && <Changes totals={whole ? totals : null} />}
         {session.schedule && <StartedByAutomation id={session.schedule} />}
@@ -360,7 +384,7 @@ export function SessionSummary({
   };
   const content = (
     <SelectionArea session={session} close={() => setOver(false)}>
-      <Content session={session} facts={facts} />
+      <Content session={session} facts={facts} close={() => setOver(false)} />
     </SelectionArea>
   );
   return (

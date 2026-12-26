@@ -127,7 +127,7 @@ export function encodeDesktopInput(input: DesktopInput): Uint8Array {
   const bytes = new Uint8Array(6);
   const view = new DataView(bytes.buffer);
   if (input.type === "pointer") {
-    bytes.set([kind.pointer, input.buttons & 7]);
+    bytes.set([kind.pointer, input.buttons & 31]);
     writePlace(view, 2, input);
   } else {
     bytes.set([kind.keysym, Number(input.down)]);
@@ -139,7 +139,7 @@ export function encodeDesktopInput(input: DesktopInput): Uint8Array {
 export function decodeDesktopInput(data: Uint8Array): DesktopInput | undefined {
   if (data.length < 6) return;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (data[0] === kind.pointer && data[1]! <= 7)
+  if (data[0] === kind.pointer && data[1]! <= 31)
     return { type: "pointer", buttons: data[1]!, ...readPlace(view, 2) };
   if (data[0] === kind.keysym && data[1]! <= 1 && view.getUint32(2))
     return { type: "keysym", down: !!data[1], keysym: view.getUint32(2) };

@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { PanelRight, PictureInPicture2, X } from "lucide-react";
 import { openSession, SourceProvider, useSource, type Session, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { OwnWindow } from "../ui/OwnWindow";
+import { sessionDesktop, useChosenDevice } from "./chosen";
 import { DeviceProvider } from "./context";
 import { DeviceView } from "./DeviceView";
 import { moveDevicesOut, useMovedOut } from "./moved-out";
@@ -52,7 +53,6 @@ export function DeviceWindow({
   /** Shows the devices beside the conversation that is open. */
   showTab: () => void;
 }) {
-  const source = useSource();
   const sessions = useSourceState()?.sessions;
   const movedOut = useMovedOut();
   const session = sessions?.find(({ id }) => id === movedOut);
@@ -61,6 +61,30 @@ export function DeviceWindow({
     if (isGone) moveDevicesOut(null);
   }, [isGone]);
   if (!session) return null;
+  return (
+    <WindowForSession
+      key={session.id}
+      session={session}
+      devices={devicesOf(session.machine)}
+      showTab={showTab}
+    />
+  );
+}
+
+function WindowForSession({
+  session,
+  devices,
+  showTab,
+}: {
+  session: Session;
+  devices: DeviceSource | undefined;
+  showTab: () => void;
+}) {
+  const source = useSource();
+  const choice = useChosenDevice(session);
+  const [initialWidth] = useState(() =>
+    choice === sessionDesktop ? Math.min(1280, screen.availWidth) : width,
+  );
   const close = () => moveDevicesOut(null);
   const moveBack = () => {
     close();
@@ -70,11 +94,11 @@ export function DeviceWindow({
   };
   return (
     <SourceProvider source={source.forMachine?.(session.machine) ?? source}>
-      <DeviceProvider source={devicesOf(session.machine)}>
+      <DeviceProvider source={devices}>
         <OwnWindow
           name="whaleshark-device"
           title="Device · Whaleshark"
-          width={width}
+          width={initialWidth}
           height={Math.min(height, screen.availHeight - spareHeight)}
           onClose={close}
         >

@@ -6163,6 +6163,13 @@ const deviceExamples = {
     ],
     result: [{}],
   },
+  "devices.control": {
+    params: [
+      { transfer: 1, action: "take" },
+      { transfer: 1, action: "copy" },
+    ],
+    result: [{}, { text: "Hello" }],
+  },
   "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
   "devices.start": {
     params: [{ device: "avd:Pixel_9" }, { device: "avd:Tall_phone" }],
