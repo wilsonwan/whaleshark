@@ -313,6 +313,7 @@ private fun ConversationBody(
                     Composer(
                         controls,
                         session,
+                        subagents?.children.orEmpty(),
                         machine,
                         state,
                         room,

@@ -289,6 +289,26 @@ class ComposerTest : ConversationFixture() {
     }
 
     @Test
+    fun stopConfirmsChildWork() = runTest {
+        val machine =
+            open(0) {
+                change(FakeMachine.session("s").sessionData { put("state", "working") })
+                change(heldChild(5))
+            }
+        stop.performClick()
+        settle()
+        assertTrue(machine.params("sessions.stop").isEmpty())
+        tag("confirm").assertExists()
+        machine.change(heldChild(6))
+        settle()
+        tag("confirm").assertDoesNotExist()
+        stop.performClick()
+        tag("confirm").performClick()
+        settle()
+        assertEquals(1, machine.params("sessions.stop").size)
+    }
+
+    @Test
     fun stopConfirmsOnlyTheHoldItShowed() = runTest {
         val reason = "🦈".repeat(ProtocolLimits.MAX_HOLD_REASON_LENGTH - 1) + "\u202e"
         fun held(until: Long) =
