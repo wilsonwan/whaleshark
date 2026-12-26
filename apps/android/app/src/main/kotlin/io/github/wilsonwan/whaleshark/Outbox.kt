@@ -40,6 +40,7 @@ internal data class UnsentMessage(
     /** Matching items seen before sending without a key, or null without a current view. */
     val before: Set<String>? = null,
     val sentWithKey: Boolean = false,
+    val replaceThrough: Long? = null,
 ) {
     val text
         get() = content.excerpts.with(content.text)
@@ -202,6 +203,7 @@ internal class OutboxFiles(folder: () -> File) {
                 put("archived", message.archived)
                 put("hidden", message.hidden || masked != message.content)
                 put("replaces", message.replaces)
+                message.replaceThrough?.let { put("replaceThrough", it) }
                 if (message.sentWithKey) put("sentWithKey", true)
                 message.before?.let { ids -> putJsonArray("before") { ids.forEach { add(it) } } }
             }
@@ -224,6 +226,7 @@ internal class OutboxFiles(folder: () -> File) {
                     message.text("replaces"),
                     message["before"]?.jsonArray?.map { id -> id.jsonPrimitive.content }?.toSet(),
                     message.text("sentWithKey") == "true",
+                    message.text("replaceThrough")?.toLongOrNull(),
                 )
             }
 }

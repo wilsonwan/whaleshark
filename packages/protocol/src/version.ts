@@ -19,7 +19,7 @@ import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
-import { goingBackFeature } from "./going-back.ts";
+import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import { conversationSearchFeature, sessionSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
@@ -166,6 +166,7 @@ export const supportedFeatures: readonly string[] = [
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  guardedEditsFeature,
   quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
@@ -288,6 +289,7 @@ export const androidAppName = "whaleshark-android";
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
+ * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
@@ -390,6 +392,7 @@ export const serverFeatures: readonly string[] = [
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  guardedEditsFeature,
   quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,

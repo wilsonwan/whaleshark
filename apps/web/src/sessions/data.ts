@@ -621,6 +621,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     /** The person's earlier message it takes the place of, with all that came after it. */
     replaces?: string,
     quotes?: QuoteLink[],
+    replaceThrough?: number,
   ) => Promise<Outcome<void>>;
   /** What can be done from the person's messages. None from a server that cannot go back. */
   sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
@@ -706,8 +707,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listPages: (session: string) => Promise<Outcome<Page[]>>;
   /** Makes an earlier version of a page the newest one again, as a new version. Gives the page. */
   restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
-  /** The current timeline sequence, absent until the subscription has caught up. */
-  timelinePosition: (session: string) => number | undefined;
+  /** The current cursor once caught up, or the last visible item’s sequence even while offline. */
+  timelinePosition: (session: string, boundary?: "visible") => number | undefined;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.

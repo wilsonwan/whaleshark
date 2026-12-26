@@ -41,6 +41,7 @@ internal val announcedFeatures =
         "go-on",
         "sessions-go-on",
         "going-back",
+        "guarded-edits",
         "quote-places",
         "keep-runs",
         "manual-wake",

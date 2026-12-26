@@ -743,6 +743,125 @@ class UnsentMessagesTest {
         assertNotEquals(first, keys().last())
     }
 
+    private suspend fun user(id: String, seq: Int, rev: Int = seq) {
+        machine.publish(
+            "s",
+            buildJsonObject {
+                put("id", id)
+                put("seq", seq)
+                put("rev", rev)
+                put("time", System.currentTimeMillis())
+                put("kind", "user")
+                put("text", id)
+            },
+        )
+    }
+
+    @Test
+    fun anOlderServerKeepsAMessageRestoredBehindTheCursor() = runTest {
+        open()
+        user("u1", 1, 8)
+        rest()
+        editSent("u1", "better words")
+        away()
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        user("u2", 3, 3)
+        back()
+        assertTrue(sends.isEmpty())
+        assertEquals("better words", controls.draft.text)
+        assertTrue(controls.failure.orEmpty().contains("Send again"))
+    }
+
+    @Test
+    fun anOlderServerChecksPastAPageOfWorkInTheSameTurn() = runTest {
+        for (newTurn in listOf(false, true)) {
+            open()
+            user("u1", 1)
+            rest()
+            editSent("first words", "better words")
+            away()
+            assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+            rest()
+            if (newTurn)
+                machine.publish(
+                    "s",
+                    buildJsonObject {
+                        put("id", "next")
+                        put("seq", 2)
+                        put("rev", 2)
+                        put("time", 2)
+                        put("kind", "notice")
+                        put("startsTurn", true)
+                        put("text", "Started")
+                    },
+                )
+            repeat(50) { machine.write("s", "work") }
+            back()
+            assertEquals(if (newTurn) emptyList() else listOf("better words"), texts())
+            if (newTurn) assertTrue(controls.failure.orEmpty().contains("Send again"))
+        }
+    }
+
+    @Test
+    fun anInterruptedTimelineCheckKeepsTheEditPending() = runTest {
+        open(features = emptyArray())
+        editSent("first words", "better words")
+        away()
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        val pending = held.single()
+        val gate = machine.stall("timeline.fetch")
+        back()
+        assertTrue(sends.isEmpty())
+        away()
+        gate.complete(Unit)
+        rest()
+        assertEquals(listOf(pending), held)
+        assertNull(controls.failure)
+        follow()
+        back()
+        assertEquals(listOf("better words"), texts())
+        assertEquals("u1", sends.single().getValue("replaces").jsonPrimitive.content)
+    }
+
+    @Test
+    fun aNewerTurnKeepsAnOfflineEditUntilSendAgain() = runTest {
+        open()
+        user("u1", 1)
+        rest()
+        editSent("u1", "better words")
+        away()
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        user("u2", 2)
+        machine.write("s", "Done")
+        follow()
+        back()
+        assertTrue(sends.isEmpty())
+        assertEquals("better words", controls.draft.text)
+        assertEquals("u1", controls.replacing)
+        assertTrue(controls.failure.orEmpty().contains("Send again"))
+    }
+
+    @Test
+    fun aGuardedEditKeepsItsPositionOverARestart() = runTest {
+        open(MESSAGE_KEYS, GUARDED_EDITS)
+        machine.write("s", "Answer")
+        rest()
+        editSent("first words", "better words")
+        away()
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        follow()
+        machine.failNext("sessions.send", "not_allowed", "Send again")
+        back()
+        assertEquals("1", sends.single().getValue("replaceThrough").jsonPrimitive.content)
+        assertEquals("u1", controls.replacing)
+        assertEquals("better words", controls.draft.text)
+        assertEquals("Send again", controls.failure)
+    }
+
     private fun editSent(text: String, to: String) {
         val file = Attachment("f1", AttachmentKind.FILE, "plan.txt", 4, null)
         controls.draft = Draft("half a thought")

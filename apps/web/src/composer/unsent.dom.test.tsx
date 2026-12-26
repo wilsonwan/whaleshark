@@ -897,3 +897,121 @@ test("a message in the place of an earlier one waits as such, also over a restar
     }),
   );
 });
+
+test("a newer turn keeps an offline edit in the box until Send again", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => void source.write("a", { id: "m1", kind: "user", text: "Fix", time: 1 }));
+  act(() => editSent(sessionDraft(source, "a"), "m1", { text: "Fix" }));
+  act(() => source.disconnect());
+  await write(user, " that");
+  act(() => {
+    void source.write("a", { id: "m2", kind: "user", text: "More", time: 2 });
+    void source.write("a", {
+      id: "m3",
+      kind: "agent",
+      text: "Done",
+      time: 3,
+      author: "Agent",
+      model: null,
+      streaming: false,
+    });
+  });
+  await act(async () => source.reconnect());
+  expect(source.send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Fix that");
+  expect(screen.getByText(/Send again/)).toBeTruthy();
+  await user.type(field(), "{Enter}");
+  expect(source.send.mock.calls[0]?.[6]).toBe("m1");
+});
+
+test("a replacement carries the last seen position over a restart", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => void source.write("a", { id: "m1", kind: "user", text: "Fix", time: 1 }));
+  const position = source.timelinePosition("a");
+  expect(position).toBeGreaterThan(0);
+  act(() => editSent(sessionDraft(source, "a"), "m1", { text: "Fix" }));
+  act(() => source.disconnect());
+  await write(user, " that");
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = start(undefined, [messageKeysFeature, "guarded-edits"]);
+  await waitFor(() => expect(next.source.send.mock.calls[0]?.[8]).toBe(position));
+});
+
+test("an interrupted timeline check keeps the edit pending across a restart", async () => {
+  const { user, source } = start(undefined, []);
+  await openSession();
+  act(() => editSent(sessionDraft(source, "a"), "m1", { text: "Fix" }));
+  act(() => source.disconnect());
+  await write(user, " that");
+  const place = { session: "a", machine: machineOf(source.getConnection()) };
+  const pending = readUnsent(place).messages;
+  vi.spyOn(source, "fetchTimeline").mockImplementationOnce(async () => {
+    source.disconnect();
+    throw new Error(appFailures.connection_lost);
+  });
+  await act(async () => source.reconnect());
+  expect(source.send).not.toHaveBeenCalled();
+  expect(readUnsent(place).messages).toEqual(pending);
+  expect(screen.queryByText(/newer messages/)).toBeNull();
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = start(undefined, []);
+  await waitFor(() => expect(next.source.send.mock.calls[0]?.[6]).toBe("m1"));
+});
+
+test.each([false, true])(
+  "an older server checks past a page of tools for a new turn (%s)",
+  async (newTurn) => {
+    const { user, source } = start();
+    await openSession();
+    act(() => void source.write("a", { id: "m1", kind: "user", text: "Fix", time: 1 }));
+    act(() => editSent(sessionDraft(source, "a"), "m1", { text: "Fix" }));
+    act(() => source.disconnect());
+    await write(user, " that");
+    const fetch = vi
+      .spyOn(source, "fetchTimeline")
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "tool",
+            kind: "tool",
+            seq: 3,
+            rev: 3,
+            time: 3,
+            tool: { kind: "command", command: "pwd", output: null, exitCode: null },
+            status: "running",
+            duration: null,
+          },
+        ],
+        hasOlder: true,
+      })
+      .mockResolvedValueOnce({
+        items: [
+          { id: "m1", kind: "user", text: "Fix", seq: 1, rev: 1, time: 1 },
+          ...(newTurn
+            ? [
+                {
+                  id: "n",
+                  kind: "notice" as const,
+                  text: "Started",
+                  startsTurn: true as const,
+                  seq: 2,
+                  rev: 2,
+                  time: 2,
+                },
+              ]
+            : []),
+        ],
+        hasOlder: false,
+      });
+    await act(async () => source.reconnect());
+    expect(source.send).toHaveBeenCalledTimes(newTurn ? 0 : 1);
+    expect(fetch).toHaveBeenCalledWith("a", 3);
+    if (newTurn) expect(screen.getByText(/Send again/)).toBeTruthy();
+  },
+);

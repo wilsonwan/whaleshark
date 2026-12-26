@@ -684,6 +684,7 @@ class SessionActions(
             again: Boolean = false,
             key: String? = null,
             replaces: String? = null,
+            replaceThrough: Long? = null,
             quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
@@ -692,7 +693,17 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again, key, replaces, places(quotes)),
+                    sendMessage(
+                        session,
+                        text,
+                        delivery,
+                        ids,
+                        again,
+                        key,
+                        replaces,
+                        replaceThrough,
+                        places(quotes),
+                    ),
                     writeOn = connection,
                     work = sending,
                 )

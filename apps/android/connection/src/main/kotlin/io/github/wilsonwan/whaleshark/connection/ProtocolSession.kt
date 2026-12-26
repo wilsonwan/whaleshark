@@ -41,6 +41,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
+import io.github.wilsonwan.whaleshark.protocol.GUARDED_EDITS
 import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.Guests
 import io.github.wilsonwan.whaleshark.protocol.Hello
@@ -185,6 +186,7 @@ internal class ProtocolSession(
             GO_ON,
             SESSIONS_GO_ON,
             GOING_BACK,
+            GUARDED_EDITS,
             QUOTE_PLACES,
             KEEP_RUNS,
             MANUAL_WAKE,

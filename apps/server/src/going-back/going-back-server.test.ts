@@ -35,6 +35,7 @@ import {
   turn,
   useSessionServers,
   waitForState,
+  waitForEmptyQueue,
 } from "../test-session-server.ts";
 import type { ProtocolClient } from "../test-support.ts";
 
@@ -800,4 +801,88 @@ test("starting anew leaves earlier messages visible but only later ones can be c
   await goBack(client, session, "remember two");
   expect(await turn(client, session, "remember three")).toBe("done");
   expect((await words(client, session)).at(-1)).toBe("I know: remember three");
+});
+
+test("a newer turn survives a pending edit until the person sends again", async () => {
+  const { client, session } = await begin("remember one");
+  const replaces = await message(client, session, "remember one");
+  const position = async () =>
+    Math.max(...known(await timeline(client, session)).map((item) => item.seq));
+  const edit = { session, replaces, text: "remember better", replaceThrough: await position() };
+  await turnWithFiles(await connect(), session, "remember two");
+  const before = await words(client, session);
+  expect(await refusal(client.client.call("sessions.send", edit))).toMatchObject({
+    code: "not_allowed",
+    message: expect.stringContaining("Send again"),
+  });
+  expect(await words(client, session)).toEqual(before);
+  await client.client.call("sessions.send", { ...edit, replaceThrough: await position() });
+  expect(await words(client, session)).not.toContain("remember two");
+});
+
+test("a pending edit leaves a newer turn running", async () => {
+  const { client, session } = await begin("remember one");
+  const original = known(await timeline(client, session)).find((item) => item.kind === "user")!;
+  const other = await connect();
+  await other.client.call("sessions.send", { session, text: "slow" });
+  await waitForState(other, session, "working");
+  expect(
+    await refusal(
+      client.client.call("sessions.send", {
+        session,
+        text: "remember better",
+        replaces: original.id,
+        replaceThrough: original.seq,
+      }),
+    ),
+  ).toMatchObject({ code: "not_allowed" });
+  expect((await entityData(other, "session", session)).state).toBe("working");
+  await other.client.call("sessions.stop", { session });
+});
+
+test("a pending edit keeps a newer steer and its answer in the same turn", async () => {
+  await start();
+  const client = await connect();
+  const other = await connect();
+  const session = await startSession(client, claudeCodeId, undefined, "full-access");
+  await client.client.call("sessions.send", { session, text: "steer" });
+  await vi.waitFor(
+    async () =>
+      expect(known(await timeline(client, session)).some((item) => item.kind === "tool")).toBe(
+        true,
+      ),
+    30000,
+  );
+  const before = known(await timeline(client, session));
+  const replaces = await message(client, session, "steer");
+  const replaceThrough = Math.max(...before.map((item) => item.seq));
+  await other.client.call("sessions.send", { session, text: "Also reply blue", delivery: "steer" });
+  await waitForEmptyQueue(other, session);
+  const after = await words(client, session);
+  expect(after).toContain("Also reply blue");
+  expect(
+    await refusal(
+      client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
+    ),
+  ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
+  expect(await words(client, session)).toEqual(after);
+});
+
+test("Undo restores messages beyond the last item visible to an offline editor", async () => {
+  const { client, session } = await begin("remember one", "remember two");
+  const replaces = await message(client, session, "remember one");
+  await goBack(client, session, "remember two", { keepFiles: true });
+  const replaceThrough = Math.max(
+    ...known(await timeline(client, session)).map((item) => item.seq),
+  );
+  const other = await connect();
+  await other.client.call("sessions.undoGoBack", { session, keepFiles: true });
+  const restored = await words(other, session);
+  expect(restored).toContain("remember two");
+  expect(
+    await refusal(
+      client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
+    ),
+  ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
+  expect(await words(other, session)).toEqual(restored);
 });
