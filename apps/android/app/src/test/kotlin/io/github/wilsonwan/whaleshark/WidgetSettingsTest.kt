@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Intent
+import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 private const val PLACED = 7
 
@@ -58,6 +60,26 @@ class WidgetSettingsTest {
             compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag(tag).performScrollTo().performClick()
+    }
+
+    @Test
+    fun aFailedSaveRestoresTheSwitchAndAllowsAnotherTry() {
+        val blocked = File(app.noBackupFilesDir, "widget-choices.new")
+        assertTrue(blocked.mkdir())
+        open(place(SessionsWidget::class.java)).use {
+            val tag = "widget-rows-FINISHED"
+            tap(tag)
+            compose.waitUntil(5000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowToast.getTextOfLatestToast() == "Could not save widget settings."
+            }
+            compose.onNodeWithTag(tag).assertIsOff()
+            assertTrue(kept.isEmpty())
+            assertTrue(blocked.delete())
+            tap(tag)
+            compose.waitUntil(10000) { WidgetRows.FINISHED in kept[PLACED]?.rows.orEmpty() }
+            compose.onNodeWithTag(tag).assertIsOn()
+        }
     }
 
     @Test

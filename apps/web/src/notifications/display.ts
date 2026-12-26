@@ -105,7 +105,7 @@ export function changeLines(
 ) {
   const [first = "", ...more] = machines.map((name) => visible(name, 60));
   const where = more.length > 2 ? `${first} and ${more.length} more` : [first, ...more].join(", ");
-  const parts = [visible(text, 200), cause === "hub-changed" ? "" : where].filter(Boolean);
+  const parts = [visible(text, 200), cause === "hub-changed" && text ? "" : where].filter(Boolean);
   return { title: shorten(visible(title, 100), 100), body: shorten(parts.join(" · "), 200) };
 }
 

@@ -12,6 +12,7 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -186,6 +187,52 @@ class WidgetViewsTest {
         get() = RuntimeEnvironment.getApplication() as ScriptedApp
 
     private fun text(view: View, id: Int) = view.findViewById<TextView>(id).text.toString()
+
+    @Test
+    fun aFailedFeedUpdateNeitherDrawsNorPublishesUnsavedData() = runTest {
+        val manager = shadowOf(AppWidgetManager.getInstance(app))
+        val id = manager.createWidget(SessionsWidget::class.java, R.layout.widget_sessions)
+        val widgets = Widgets(app, hides = { false })
+        val before = WidgetState(Known(listOf(live("a", "1")), 7, true))
+        widgets.write(before)
+        assertTrue(File(app.noBackupFilesDir, "widgets.new").mkdir())
+        val feed = WidgetFeed(widgets, backgroundScope)
+        feed.follow(MutableStateFlow(null))
+        val published = feed.state.first { it != null }
+        assertTrue(text(manager.getViewFor(id), R.id.widget_when).startsWith("Updated "))
+        assertEquals(before, published)
+    }
+
+    @Test
+    fun aFailedWriteKeepsThePreviousSnapshotAndAllowsTheNextUpdate() {
+        val store = WidgetStore(File(app.cacheDir, "snapshot"))
+        val before = WidgetState(Known(listOf(live("a", "1"))))
+        store.write(before)
+        val blocked = File(app.cacheDir, "snapshot.new")
+        assertTrue(blocked.mkdir())
+        assertFalse(store.write(WidgetState()))
+        assertEquals(before, store.read())
+        assertTrue(blocked.delete())
+        store.write(WidgetState())
+        assertEquals(WidgetState(), store.read())
+    }
+
+    @Test
+    fun aFailedRenameDoesNotCountAsASave() {
+        val target = File(app.cacheDir, "directory")
+        assertTrue(target.mkdir())
+        assertFalse(WidgetStore(target).write(WidgetState()))
+        assertFalse(File(app.cacheDir, "directory.new").exists())
+    }
+
+    @Test
+    fun failedChoiceWritesKeepThePreviousChoices() {
+        val choices = WidgetChoiceStore(File(app.cacheDir, "choices"))
+        choices.save(1, WidgetChoice())
+        assertTrue(File(app.cacheDir, "choices.new").mkdir())
+        choices.forget(setOf(1))
+        assertEquals(mapOf(1 to WidgetChoice()), choices.read())
+    }
 
     @Test
     fun widgetRowsMaskKeysInStorageAndOnScreen() {
