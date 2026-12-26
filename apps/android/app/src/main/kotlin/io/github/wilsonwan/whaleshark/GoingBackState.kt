@@ -41,10 +41,6 @@ private val leavingPause = 2.seconds
 internal class GoingBackState(private val machine: MachineSessions, private val session: String) {
     private val key = DraftKey(machine.machineId, session)
 
-    /** By the id of the message. */
-    var points by mutableStateOf<Map<String, MessagePoint>>(emptyMap())
-        private set
-
     /** Whether an answer of the server is awaited. */
     var busy by mutableStateOf(false)
         private set
@@ -58,13 +54,10 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
 
     private var unanswered: Job? = null
 
-    suspend fun load(connection: Connected) {
-        if (GOING_BACK !in connection.features) {
-            points = emptyMap()
-            return
-        }
+    suspend fun load(connection: Connected): Map<String, MessagePoint>? {
+        if (GOING_BACK !in connection.features) return emptyMap()
         val result = machine.actions.goingBack.points(connection, session)
-        if (result is SessionResult.Success) points = result.value.associateBy { it.item }
+        return if (result is SessionResult.Success) result.value.associateBy { it.item } else null
     }
 
     fun dismissQuestion() {
@@ -176,8 +169,8 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
     }
 
     /** Takes the message and all after it out of the conversation, and its words to the box. */
-    fun goBack(item: String, message: ItemContent.User) {
-        val removed = points.keys.dropWhile { it != item }
+    fun goBack(item: String, message: ItemContent.User, messageIds: Set<String>) {
+        val removed = messageIds.dropWhile { it != item }
         fun take() {
             machine.drafts.takeBack(key)
             if (machine.drafts.replaces(key) in removed) machine.drafts.finishReplacement(key)

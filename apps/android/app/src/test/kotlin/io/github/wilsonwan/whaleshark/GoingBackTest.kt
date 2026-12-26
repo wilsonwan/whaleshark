@@ -65,6 +65,45 @@ class GoingBackTest : ConversationFixture() {
         text("New session from here").assertIsDisplayed()
     }
 
+    private suspend fun TestScope.receiveFreshStart(fake: FakeMachine) {
+        val agent = buildJsonObject {
+            put("id", "fake")
+            put("name", "Fake")
+        }
+        fake.publish(
+            "s",
+            buildJsonObject {
+                put("kind", "agent-switch")
+                put("id", "fresh")
+                put("seq", 5)
+                put("rev", 5)
+                put("time", 1)
+                put("from", agent)
+                put("to", agent)
+                put("handover", "Started the agent anew without a summary.")
+                put("leftOut", 0)
+            },
+        )
+        settle()
+        await(hasText("Started the agent anew"))
+    }
+
+    @Test
+    fun startingAnewTakesAwayEarlierChoices() = runTest {
+        val fake = show()
+        receiveFreshStart(fake)
+        val requests = fake.params("sessions.points").size
+        fake.failNext("sessions.points", "session_busy", "Not now")
+        fake.publish("s", row(6))
+        settle()
+        await(hasText("message 6"))
+        repeat(3) { settle() }
+        assertTrue(fake.params("sessions.points").size > requests)
+        hold("message 3")
+        text("Copy").assertIsDisplayed()
+        text("Go back to here").assertDoesNotExist()
+    }
+
     @Test
     fun whatTheAgentCannotDoIsLeftOut() = runTest {
         show(offers(edit = false, goBack = "conversation", copy = false))
@@ -180,7 +219,10 @@ class GoingBackTest : ConversationFixture() {
         assertEquals("u2", sent.getValue("replaces").jsonPrimitive.content)
     }
 
-    private suspend fun TestScope.showWithFile(fileOnly: Boolean = false): FakeMachine {
+    private suspend fun TestScope.showWithFile(
+        fileOnly: Boolean = false,
+        setup: suspend FakeMachine.() -> Unit = {},
+    ): FakeMachine {
         val file = buildJsonObject {
             put("id", "file-1")
             put("kind", "file")
@@ -196,8 +238,49 @@ class GoingBackTest : ConversationFixture() {
                     !fileOnly && i == 4 -> JsonObject(message)
                     else -> row(i)
                 }
-            }
+            },
+            setup = setup,
         )
+    }
+
+    private suspend fun TestScope.editWithFile(): FakeMachine {
+        val fake = showWithFile { features += "start-anew" }
+        hold("message 4")
+        choose("message-edit")
+        return fake
+    }
+
+    @Test
+    fun startingAnewKeepsTheWordsAndFilesWithoutReplacingTheMessage() = runTest {
+        val fake = editWithFile()
+        box.performTextReplacement("better words")
+        val connection = checkNotNull(sessions.connection)
+        fake.failNext("sessions.switchAgent", "session_busy", "Not now")
+        controls.startAnew(connection, "fake", false)
+        repeat(3) { settle() }
+        assertEquals("u4", controls.replacing)
+        controls.startAnew(connection, "fake", false)
+        repeat(3) { settle() }
+        sendNewMessage(fake)
+    }
+
+    @Test
+    fun startingAnewOnTheDesktopKeepsTheEditedWordsAndFileOnThePhone() = runTest {
+        val fake = editWithFile()
+        box.performTextReplacement("better words")
+        receiveFreshStart(fake)
+        sendNewMessage(fake)
+    }
+
+    private fun TestScope.sendNewMessage(fake: FakeMachine) {
+        tag("replaces").assertDoesNotExist()
+        tag("send").performClick()
+        repeat(3) { settle() }
+        val sent = fake.params("sessions.send").single()
+        assertNull(sent["replaces"])
+        assertEquals(JsonPrimitive("better words"), sent["text"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("file-1"))), sent["attachments"])
+        assertEquals(JsonPrimitive(true), sent["again"])
     }
 
     @Test

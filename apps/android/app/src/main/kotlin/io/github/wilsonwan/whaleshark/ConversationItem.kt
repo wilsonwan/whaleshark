@@ -672,6 +672,7 @@ internal fun requestIcon(details: RequestDetails) =
     }
 
 internal fun ItemContent.AgentSwitch.words(): String {
+    if (from.id == to.id) return "Started the agent anew"
     val same = from.name.oneLine() == to.name.oneLine()
     fun name(agent: SwitchedAgent) = agent.name.oneLine() + if (same) " (${agent.id})" else ""
     val left = if (leftOut > 0) ", $leftOut earlier entries left out of the handover" else ""

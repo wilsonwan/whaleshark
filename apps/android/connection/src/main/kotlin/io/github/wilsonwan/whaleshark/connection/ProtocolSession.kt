@@ -64,6 +64,7 @@ import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
+import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
@@ -146,6 +147,7 @@ internal class ProtocolSession(
             SCHEDULES,
             AUTOMATION_NOTICES,
             MISSIONS,
+            START_ANEW,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,

@@ -598,3 +598,23 @@ test("removing the project lets go of the files that were kept", async () => {
   await client.client.call("projects.remove", { id: project });
   await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
 });
+
+test("starting anew leaves earlier messages visible but only later ones can be changed", async () => {
+  const { client, session } = await begin("remember one");
+  await client.client.call("sessions.switchAgent", {
+    session,
+    agent: claudeCodeId,
+    giveSummary: false,
+  });
+  expect(await points(client, session)).toEqual([]);
+  expect(await turn(client, session, "remember two")).toBe("done");
+  expect(await words(client, session)).toEqual([
+    "remember one",
+    "I know: remember one",
+    "remember two",
+    "I know: remember two",
+  ]);
+  await goBack(client, session, "remember two");
+  expect(await turn(client, session, "remember three")).toBe("done");
+  expect((await words(client, session)).at(-1)).toBe("I know: remember three");
+});

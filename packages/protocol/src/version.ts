@@ -38,7 +38,7 @@ import { recordReceiverFeature } from "./record-receiver.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
-import { keepRunsFeature } from "./sessions.ts";
+import { keepRunsFeature, startAnewFeature } from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -135,6 +135,7 @@ export const supportedFeatures: readonly string[] = [
   goingBackFeature,
   keepRunsFeature,
   missionsFeature,
+  startAnewFeature,
 ];
 
 /**
@@ -235,6 +236,7 @@ export const androidAppName = "whaleshark-android";
  * icon, with `projects.setChoices` and `projects.icons`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
+ * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
@@ -320,6 +322,7 @@ export const serverFeatures: readonly string[] = [
   goingBackFeature,
   keepRunsFeature,
   missionsFeature,
+  startAnewFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

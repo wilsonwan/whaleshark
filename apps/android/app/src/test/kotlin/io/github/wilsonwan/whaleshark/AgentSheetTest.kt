@@ -215,6 +215,7 @@ class AgentSheetTest : ConversationFixture() {
         val same =
             ItemContent.AgentSwitch(SwitchedAgent("a", "Same"), SwitchedAgent("b", "Same"), 0)
         assertEquals("Switched from Same (a) to Same (b)", same.words())
+        assertEquals("Started the agent anew", same.copy(to = same.from).words())
     }
 
     @Test

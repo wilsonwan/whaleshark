@@ -53,6 +53,10 @@ should be and what must stay as it is.
   **Jump to latest** takes you to the end.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
 
+When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
+with the next message, including one in the queue. Earlier messages stay above a line, and the
+agent gets a summary only if you choose **Give it a summary**.
+
 ## Ask about a part of an answer
 
 Select some words of an answer. On the phone, hold a word and pull the handles, also across

@@ -503,6 +503,9 @@ export const subagentSchema = z
 export type Subagent = z.output<typeof subagentSchema>;
 
 export const maxHandoverLength = 60_000;
+
+/** An agent-switch with no summary still needs nonempty handover text for older readers. */
+export const noHandover = "Started the agent anew without a summary.";
 const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 
 /** Gathers what happened since the coordinator's last wake-up into one line of the chat. */

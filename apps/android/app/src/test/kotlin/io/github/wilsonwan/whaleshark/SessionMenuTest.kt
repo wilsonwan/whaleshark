@@ -23,6 +23,31 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
+    fun startsAnewOnlyWhenOfferedAndResting() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features += "start-anew"
+        openList(fake)
+        tap("session-s1")
+        loaded("message")
+        for (summary in listOf(false, true)) {
+            compose.onNodeWithContentDescription("Menu").performClick()
+            tag("menu-anew").performScrollTo().performClick()
+            tag("give-summary").assertIsOff()
+            if (summary) choose("Give it a summary")
+            tap("confirm-anew")
+            flush()
+            val params = fake.params("sessions.switchAgent").last()
+            assertEquals(JsonPrimitive(summary), params["giveSummary"])
+            assertEquals(JsonPrimitive("fake"), params["agent"])
+        }
+        fake.play("s1", Turn.QUESTION)
+        flush()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-anew").assertDoesNotExist()
+    }
+
+    @Test
     fun bothEntrancesPinReadSnoozeWakeAndNeedsYou() = runTest {
         val fake = openList()
         tag("session-s1").performTouchInput { longClick() }
@@ -226,8 +251,9 @@ class SessionMenuTest : ShellFixture() {
     fun archivingTheOpenSessionLeavesItAndUndoKeepsTheList() = runTest {
         openList()
         tap("session-s1")
-        awaitTag("conversation")
+        loaded("message")
         compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-anew").assertDoesNotExist()
         tap("menu-Archive")
         flush()
         tag("conversation").assertDoesNotExist()

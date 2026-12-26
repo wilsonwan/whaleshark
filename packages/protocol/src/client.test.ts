@@ -139,6 +139,7 @@ describe("client connection", () => {
           "going-back",
           "keep-runs",
           "missions",
+          "start-anew",
         ],
         app: { name: "test-client", version: "1.2.3" },
       },

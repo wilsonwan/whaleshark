@@ -767,8 +767,8 @@ class SessionActions(
                 writeOn = connection,
             )
 
-        suspend fun switchAgent(session: String, agent: String) =
-            client.call(agentSwitch(session, agent), writeOn = connection)
+        suspend fun switchAgent(session: String, agent: String, giveSummary: Boolean? = null) =
+            client.call(agentSwitch(session, agent, giveSummary), writeOn = connection)
 
         suspend fun addFavorite(favorite: FavoriteModel) =
             client.call(favoriteAdd(favorite), writeOn = connection)

@@ -504,6 +504,21 @@ internal class ComposerState(
         }
     }
 
+    fun startAnew(connection: Connected, agent: String, giveSummary: Boolean) {
+        write(
+            connection,
+            Operation.AGENT,
+            {
+                START_ANEW in connection.features &&
+                    it.agent == agent &&
+                    it.switchBlock(startAnew = true) == null
+            },
+            onSuccess = { if (replacing != null) stopEditing(keep = true) },
+        ) {
+            switchAgent(id, agent, giveSummary)
+        }
+    }
+
     var tooOldToSwitch by mutableStateOf(false)
         private set
 
@@ -558,6 +573,7 @@ internal class ComposerState(
         action: SendAction? = null,
         explain: (SessionResult.Failure) -> String = { it.displayMessage() },
         away: Boolean = false,
+        onSuccess: () -> Unit = {},
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ): Boolean {
         fun eligible(): Boolean {
@@ -578,6 +594,7 @@ internal class ComposerState(
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val result = dispatch(connection, ::eligible, call = call)
+                if (result is SessionResult.Success) onSuccess()
                 if (result is SessionResult.Success && sent != null) {
                     session()?.let { machine.used(connection, it.agent, it.choice) }
                     if (draft === sent) stopEditing()
@@ -615,13 +632,14 @@ private val EntityData.Session.turn
     get() = "$lastActivity\n$suggestion"
 
 /** Why the session cannot go to another agent now, or null. */
-internal fun EntityData.Session.switchBlock() =
+internal fun EntityData.Session.switchBlock(startAnew: Boolean = false) =
     when {
         state == SessionState.NEEDS_YOU -> "Answer the open request before switching."
         hold != null -> "An agent holds this session working. Stop it before switching."
         state == SessionState.WORKING ->
             "Wait for the agent to finish, or stop it, before switching."
-        (queue?.count ?: 0) > 0 -> "Send or remove the queued messages before switching."
+        !startAnew && (queue?.count ?: 0) > 0 ->
+            "Send or remove the queued messages before switching."
         worktree == WorktreeState.MISSING -> "The worktree is missing."
         worktree == WorktreeState.REMOVED -> "The worktree was removed."
         else -> null
