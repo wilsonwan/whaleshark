@@ -12,6 +12,9 @@ import io.github.wilsonwan.whaleshark.protocol.same
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
+internal val Bases.needsFirstCommit
+    get() = current.commit == null && local.isEmpty() && remote.isEmpty() && default == Base.Current
+
 /** Where a session works: in the project's folder, or in a new worktree from a base. */
 internal interface PlaceChoice {
     val machine: MachineSessions

@@ -7603,6 +7603,7 @@ const gitStatus = {
         counts: { conflicted: 0, staged: 2, unstaged: 1, untracked: 0 },
       }),
     },
+    { folder: "/home/ada/code/api/.git", repository: null, gitDirectory: true },
     { folder: "/home/ada/notes", repository: null },
   ],
 };
@@ -8313,6 +8314,7 @@ export const methodExamples: Record<
   "timeline.edits": timelineEdits,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
+  "git.init": { params: gitStatus.params, result: [{}] },
   "git.status": gitStatus,
   "git.diff": gitDiff,
   "git.commits": {

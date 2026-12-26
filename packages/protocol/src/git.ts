@@ -145,9 +145,15 @@ export const gitRepositorySchema = z.object({
 
 export type GitRepository = z.output<typeof gitRepositorySchema>;
 
-export const gitStatusParamsSchema = z.object({ target: gitTargetSchema });
+const statusCursor = z.object({ group: z.int().min(0).max(3), path: gitPathSchema });
+export const gitStatusParamsSchema = z.object({
+  target: gitTargetSchema,
+  after: statusCursor.optional(),
+});
 
 export const gitStatusResultSchema = z.object({
+  next: statusCursor.optional(),
+  gitDirectory: z.literal(true).optional(),
   folder: realPathSchema,
   /** Null when the folder is not inside a Git working tree. */
   repository: gitRepositorySchema.nullable(),

@@ -269,7 +269,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
         ready(source.getConnection())
           ? git.account(refresh)
           : Promise.resolve(failed(appFailures.not_connected)),
-      status: (id) => call(id, (key) => git.status(key)),
+      status: (id, after) => call(id, (key) => git.status(key, after)),
       diff: (id, request) => call(id, (key) => git.diff(key, request)),
       commits: (id, offset) => call(id, (key) => git.commits(key, offset)),
       baseFiles: (id, commit) => call(id, (key) => git.baseFiles(key, commit)),

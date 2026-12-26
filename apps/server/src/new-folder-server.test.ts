@@ -87,9 +87,14 @@ test("without a Git that works the project is a plain folder", async () => {
   mkdirSync(bin);
   writeGitWrapper(bin, env, 'case " $* " in *" init "*) mkdir .git; exit 1;; esac');
   const client = await connected("sessions", { ...env, PATH: `${bin}:${env.PATH}` });
-  const { path } = await create(client, { name: "plain" });
+  const { id, path } = await create(client, { name: "plain" });
   expect(readdirSync(path)).toEqual([]);
   expect((await client.client.call("folders.list", { path })).project).toBeDefined();
+  writeFileSync(join(path, "notes"), "keep");
+  expect((await refusal(client.client.call("git.init", { target: { project: id } }))).code).toBe(
+    "git_failed",
+  );
+  expect(existsSync(join(path, "notes"))).toBe(true);
 });
 
 test("a name in use, a name that is no folder name and a place that takes no folder are refused, with nothing made", async () => {

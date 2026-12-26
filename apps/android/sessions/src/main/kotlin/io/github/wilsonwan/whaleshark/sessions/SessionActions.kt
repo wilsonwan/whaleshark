@@ -30,6 +30,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.StartedFrom
+import io.github.wilsonwan.whaleshark.protocol.StatusCursor
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
@@ -51,6 +52,7 @@ import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
 import io.github.wilsonwan.whaleshark.protocol.gitCommits
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
+import io.github.wilsonwan.whaleshark.protocol.gitInit
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.goOnAfterLimit
 import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
@@ -420,9 +422,12 @@ class SessionActions(
     suspend fun exportRecord(connection: Connected, hours: Int) =
         withContext(dispatcher) { client.call(exportCall(hours), writeOn = connection) }
 
-    suspend fun gitStatus(connection: Connected, session: String) =
+    suspend fun startGit(connection: Connected, target: FileTarget) =
+        withContext(dispatcher) { client.call(gitInit(target), writeOn = connection) }
+
+    suspend fun gitStatus(connection: Connected, session: String, after: StatusCursor? = null) =
         withContext(dispatcher) {
-            client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
+            client.call(statusCall(FileTarget.Session(session), after), writeOn = connection)
         }
 
     suspend fun commits(connection: Connected, session: String, offset: Int) =

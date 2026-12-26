@@ -7,7 +7,12 @@ import type { RunGit } from "./git-run.ts";
 import type { Projects, StoredProject } from "./projects.ts";
 import type { SessionClock } from "./timeline.ts";
 
-const gitLimitMs = 5000;
+export const initGit = {
+  args: ["init", "--quiet"],
+  timeLimitMs: 5000,
+  maxStdout: 0,
+  overflow: "drop" as const,
+};
 
 interface NewFolderOptions {
   home: string;
@@ -32,11 +37,8 @@ export async function createProject(
   const folder = await folders.make(name, parent);
   const failure = await runGit({
     cwd: folder,
-    args: ["init", "--quiet"],
+    ...initGit,
     startedAt: clock.now(),
-    timeLimitMs: gitLimitMs,
-    maxStdout: 0,
-    overflow: "drop",
   }).then(
     ({ code }) => (code === 0 ? undefined : `exit ${code}`),
     (error: unknown) => osReason(error),

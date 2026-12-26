@@ -1,2 +1,2 @@
-export { defaultsChanged, useBases } from "./Bases";
+export { defaultsChanged, needsFirstCommit, useBases } from "./Bases";
 export { useSessionActions, WorktreeItems } from "./SessionWorktree";

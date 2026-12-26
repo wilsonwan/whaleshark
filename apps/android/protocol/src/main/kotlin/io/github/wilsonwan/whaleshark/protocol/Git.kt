@@ -5,7 +5,10 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
+const val GIT_STATUS_PAGES = "git-status-pages"
+const val GIT_INIT = "git-init"
 const val GIT_COMMITS = "git-commits"
 const val GIT_AUTO_STAGE = "git-auto-stage"
 
@@ -63,8 +66,15 @@ data class GitRepository(
     val unlisted: Long,
 )
 
+data class StatusCursor(val group: Long, val path: String)
+
 /** The [repository] is null when the [folder] is not inside a Git working tree. */
-data class GitStatus(val folder: String, val repository: GitRepository?)
+data class GitStatus(
+    val folder: String,
+    val repository: GitRepository?,
+    val gitDirectory: Boolean? = null,
+    val next: StatusCursor? = null,
+)
 
 /** The [status] is null when it could not be read after the change, which was made all the same. */
 data class GitWritten(val status: GitStatus?, val commit: String? = null)
@@ -195,6 +205,13 @@ internal fun readGitStatus(f: Fields) =
     GitStatus(
         f.realPath("folder"),
         f.orNull("repository") { _, _ -> readRepository(f.fields("repository")) },
+        f.optional("gitDirectory") { _, _ -> f.boolean("gitDirectory") },
+        f.optional("next") { _, _ ->
+            val next = f.fields("next")
+            val group = next.count("group")
+            if (group > 3) invalid(next.at("group"), "invalid status group")
+            StatusCursor(group, next.gitPath("path"))
+        },
     )
 
 internal fun readGitDiff(f: Fields) =
@@ -213,8 +230,21 @@ internal fun readGitDiff(f: Fields) =
         "not-utf8",
     )
 
-fun gitStatus(target: FileTarget) =
-    SessionCall(SessionMethods.gitStatus, buildJsonObject { fileTarget(target) })
+fun gitInit(target: FileTarget) =
+    SessionCall(SessionMethods.gitInit, buildJsonObject { fileTarget(target) })
+
+fun gitStatus(target: FileTarget, after: StatusCursor? = null) =
+    SessionCall(
+        SessionMethods.gitStatus,
+        buildJsonObject {
+            fileTarget(target)
+            if (after != null)
+                putJsonObject("after") {
+                    put("group", after.group)
+                    put("path", after.path)
+                }
+        },
+    )
 
 fun gitDiff(
     target: FileTarget,

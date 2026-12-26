@@ -214,6 +214,11 @@ session**, **Not committed** or **Against base branch**. On the phone, choose
 **Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
 file folds it. A changed picture shows before and after.
 
+If the folder is outside a Git repository, press **Start Git here** in **Changes** or in the folder’s
+settings. Your files appear as new, and you can use a worktree once you make the first commit.
+
+For a long list of changed files, press **Show more** to read the next files.
+
 Choose **Commits** to see the commits since the base branch, 50 at a time, with new commits
 appearing at the top as the agent works. Pick one to see what it changed, compared with its first
 parent for a merge.

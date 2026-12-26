@@ -83,6 +83,15 @@ export function useBases(project: string | null, view: "settings" | "new-session
   };
 }
 
+export function needsFirstCommit(bases: Bases) {
+  return (
+    bases.current.commit === null &&
+    !bases.local.length &&
+    !bases.remote.length &&
+    bases.default.kind === "current"
+  );
+}
+
 export function basesFailure(failure: Failure) {
   if (failure.code === "not_a_repository")
     return "This folder does not use Git. Sessions work in the folder itself.";

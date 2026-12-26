@@ -477,7 +477,18 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   const before = a.requests.length;
   expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
   expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
-  void git.status(key);
+  const after = { group: 3, path: "a" };
+  void git.status(key, after);
+  expect(b.requests.find((r) => r.method === "git.status")?.params).toEqual({
+    target: { session: raw },
+    after,
+  });
+  void source.startGit({ session: key });
+  void source.startGit({ project: key });
+  expect(b.requests.filter((r) => r.method === "git.init").map((r) => r.params)).toEqual([
+    { target: { session: raw } },
+    { target: { project: raw } },
+  ]);
   const commit = "a".repeat(40);
   void git.commits(key, 50);
   void git.baseFiles(key, commit);

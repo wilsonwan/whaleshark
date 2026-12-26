@@ -26,6 +26,7 @@ data class Bases(
     val default: Base,
     val truncated: Boolean,
     val worktreeByDefault: Boolean,
+    val insideRepository: Boolean = false,
 ) {
     fun offers(base: Base): Boolean =
         when (base) {
@@ -66,6 +67,7 @@ internal fun readBases(result: Fields): Bases {
         readBase(result.fields("default")),
         result.boolean("truncated"),
         result.fields("defaults").boolean("worktreeByDefault"),
+        result.optional("insideRepository") { _, _ -> result.boolean("insideRepository") } == true,
     )
 }
 

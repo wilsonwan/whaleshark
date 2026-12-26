@@ -324,7 +324,13 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         work.writeWanted()
     }
 
-    fun load() {
+    fun load() = loadStatus(null)
+
+    fun moreChanges() {
+        if (!loading && status?.next != null) loadStatus(status)
+    }
+
+    private fun loadStatus(previous: GitStatus?) {
         val connection = source ?: return
         task?.cancel()
         loading = true
@@ -332,12 +338,22 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (showing && !history) work.wantMessage()
         task =
             machine.scope.launch {
-                val result = machine.actions.gitStatus(connection, session)
+                val result = machine.actions.gitStatus(connection, session, previous?.next)
                 if (machine.connection !== connection) return@launch
                 loading = false
                 when (result) {
                     is SessionResult.Failure -> failure = result.displayMessage()
-                    is SessionResult.Success -> show(result.value)
+                    is SessionResult.Success -> {
+                        val page = result.value
+                        val before = previous?.repository
+                        val now = page.repository
+                        if (before == null || now == null) show(page)
+                        else if (before.root != now.root || before.head != now.head) load()
+                        else {
+                            val entries = (before.entries + now.entries).distinctBy { it.path }
+                            show(page.copy(repository = now.copy(entries = entries)))
+                        }
+                    }
                 }
             }
     }

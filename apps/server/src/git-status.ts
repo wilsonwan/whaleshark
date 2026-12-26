@@ -40,6 +40,7 @@ export async function readStatus(
   folder: string,
   repository: Repository,
   visitPath?: (path: Buffer) => void,
+  after?: Result<"git.status">["next"],
 ): Promise<Result<"git.status"> & { repository: GitRepository }> {
   const output = await run({
     cwd: repository.root,
@@ -56,7 +57,13 @@ export async function readStatus(
   });
   const folders = hiddenFolders(folder, repository.root);
   checkExit(output, { folders });
-  const status = await parseStatus(repository.root, output.stdout, output.cut, visitPath);
+  const { status, next } = await parseStatus(
+    repository.root,
+    output.stdout,
+    output.cut,
+    visitPath,
+    after,
+  );
   const untracked = status.entries.filter((entry) => entry.kind === "untracked");
   const secrets = await likelySecrets(
     repository.root,
@@ -65,7 +72,11 @@ export async function readStatus(
   const left = new Set(secrets.map(String));
   for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
   const operation = await readOperation(run, repository.root, folders);
-  return { folder, repository: { root: repository.root, operation, ...status } };
+  return {
+    folder,
+    repository: { root: repository.root, operation, ...status },
+    ...(next && { next }),
+  };
 }
 
 export async function readOperation(
@@ -160,7 +171,7 @@ function decodeName(bytes: Buffer): string {
   return name;
 }
 
-function byGroupThenPath(a: Candidate, b: Candidate): number {
+function byGroupThenPath(a: Candidate, b: Pick<Candidate, "group" | "path">): number {
   return a.group - b.group || Buffer.compare(a.path, b.path);
 }
 
@@ -184,7 +195,9 @@ async function parseStatus(
   output: Buffer,
   cut: boolean,
   visitPath: (path: Buffer) => void = () => {},
-): Promise<ParsedStatus> {
+  after?: Result<"git.status">["next"],
+) {
+  const cursor = after && { group: after.group, path: Buffer.from(after.path) };
   let start = 0;
   const nextRecord = (): Buffer | undefined => {
     const end = output.indexOf(0, start);
@@ -227,6 +240,7 @@ async function parseStatus(
       };
     }
     intent.length = 0;
+    if (cursor) candidates = candidates.filter((item) => byGroupThenPath(item, cursor) > 0);
     candidates.sort(byGroupThenPath);
   };
   const keep = (
@@ -247,8 +261,10 @@ async function parseStatus(
   for (let record = nextRecord(); record !== undefined; record = nextRecord()) {
     if (candidates.length >= 2 * maxGitStatusEntries) {
       await order();
-      candidates = candidates.slice(0, maxGitStatusEntries);
-      status.truncated = true;
+      if (candidates.length > maxGitStatusEntries) {
+        candidates.length = maxGitStatusEntries;
+        status.truncated = true;
+      }
     }
     const type = String.fromCharCode(record[0] ?? 0);
     if (type === "#") {
@@ -346,5 +362,7 @@ async function parseStatus(
     bytes += size;
     status.entries.push(candidate.entry);
   }
-  return status;
+  const last = candidates[status.entries.length - 1];
+  const next = status.truncated && last ? { group: last.group, path: last.entry.path } : undefined;
+  return { status, next };
 }

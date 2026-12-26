@@ -504,6 +504,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   cancelClone: (...args: [...T, id: string]) => Promise<Outcome<void>>;
   dismissClone: (...args: [...T, id: string]) => void;
 
+  startGit: (target: GitTarget) => Promise<Outcome<void>>;
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
     project: string,

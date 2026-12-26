@@ -84,10 +84,11 @@ class ProjectPageTest : ComputersFixture() {
         assertEquals(listOf(other, missing), app.reading.pinnedFolders)
     }
 
-    private fun bases() = buildJsonObject {
+    private fun bases(commit: String? = "4f2a9c1", nested: Boolean = false) = buildJsonObject {
+        if (nested) put("insideRepository", true)
         putJsonObject("current") {
             put("branch", "main")
-            put("commit", "4f2a9c1")
+            put("commit", commit)
         }
         putJsonArray("local") {}
         putJsonArray("remote") {}
@@ -156,6 +157,45 @@ class ProjectPageTest : ComputersFixture() {
         compose.onNodeWithText("Remove").performClick()
         settle()
         assertEquals(JsonArray(listOf(build, start)), laptop.chosen().last()["commands"])
+    }
+
+    @Test
+    fun plainFolderOnAnOlderServerDoesNotOfferGit() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a"), FakeMachine.settings())) {
+                failNext("worktrees.bases", "not_a_repository", "No Git")
+            }
+        scrollTo("project-trust").assertExists()
+        assertTrue(all.getValue("laptop").params("worktrees.bases").isNotEmpty())
+        tag("start-git").assertDoesNotExist()
+    }
+
+    @Test
+    fun startsGitInTheProject() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a"), FakeMachine.settings())) {
+                features = features + "git-init"
+                failNext("worktrees.bases", "not_a_repository", "No Git")
+                answers("worktrees.bases") { bases(commit = null) }
+                answers("git.init") { buildJsonObject {} }
+            }
+        open("start-git")
+        val params = all.getValue("laptop").params("git.init").single()
+        assertEquals("a", params["target"]!!.jsonObject["project"]!!.jsonPrimitive.content)
+        tag("project-rows").performScrollToNode(hasText(FIRST_COMMIT))
+        tag("start-git").assertDoesNotExist()
+        tag("project-place").assertDoesNotExist()
+    }
+
+    @Test
+    fun insideAnotherRepository() = runTest {
+        shown("laptop" to listOf(atlas("a"), FakeMachine.settings())) {
+            features = features + "git-init"
+            answers("worktrees.bases") { bases(nested = true) }
+        }
+        tag("project-rows").performScrollToNode(hasText(INSIDE_REPOSITORY))
+        tag("start-git").assertDoesNotExist()
+        scrollTo("project-place").assertTextContains("The folder")
     }
 
     @Test

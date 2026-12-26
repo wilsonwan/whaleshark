@@ -108,6 +108,14 @@ describe("the actions", () => {
     expect(await pending).toEqual({ ok: true, value: status });
   });
 
+  test("status sends the cursor for the next page", async () => {
+    const { fake, source } = await connected();
+    const after = { group: 3, path: "file" };
+    const pending = source.status("s1", after);
+    expect(fake.requests[0]?.params).toEqual({ target, after });
+    fake.replyTo("git.status", result<"git.status">(status));
+    await pending;
+  });
   test("a folder that is not a repository gives a status with no repository", async () => {
     const { fake, source } = await connected();
     const pending = source.status("s1");

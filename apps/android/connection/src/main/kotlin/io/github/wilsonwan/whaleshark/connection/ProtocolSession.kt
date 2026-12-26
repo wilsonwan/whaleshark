@@ -35,6 +35,8 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GIT_INIT
+import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
@@ -158,6 +160,8 @@ internal class ProtocolSession(
             GIT_COMMITS,
             GIT_AUTO_STAGE,
             "git-stop",
+            GIT_INIT,
+            GIT_STATUS_PAGES,
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,
