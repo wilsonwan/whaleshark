@@ -52,7 +52,7 @@ class MissionsTest : ShellFixture() {
             }
     }
 
-    private fun FakeMachine.shop(archivedAt: Long? = null) =
+    private fun FakeMachine.shop(archivedAt: Long? = null, blocks: Boolean = false) =
         missions(
             missions.add(
                 "shop",
@@ -73,7 +73,7 @@ class MissionsTest : ShellFixture() {
                 asks =
                     listOf(
                         ask("name", "What is the shop called?", choices = listOf("Kite", "Reef")),
-                        ask("look", "The new cart", look = true, part = "pay"),
+                        ask("look", "The new cart", look = true, part = "pay", blocks = blocks),
                     ),
                 files = mapOf("index.md" to "The shop sells kites."),
                 newDecisions = 1,
@@ -189,6 +189,24 @@ class MissionsTest : ShellFixture() {
         tag("overview").assertDoesNotExist()
         go("place-SESSIONS")
         tag("session-mine").assertExists()
+    }
+
+    @Test
+    fun approvingBlockingWorkAnswersTheCoordinator() = runTest {
+        val fake = open { shop(blocks = true) }
+        overview()
+        scrollTo("ask-good-${id("look")}").performClick()
+        settle()
+        assertEquals(JsonPrimitive("Looks good"), fake.params("missions.answer").single()["text"])
+    }
+
+    @Test
+    fun acceptingWorkThatDoesNotBlockSendsNoWords() = runTest {
+        val fake = open()
+        overview()
+        scrollTo("ask-good-${id("look")}").performClick()
+        settle()
+        assertFalse("text" in fake.params("missions.answer").single())
     }
 
     @Test

@@ -21,6 +21,18 @@ import { BasicFields, check, type Basics, type Problems } from "./Fields";
 import { Failure } from "./rows";
 import { WorkFields, type Work } from "./WorkFields";
 
+function useDraft() {
+  const [basics, setBasics] = useState<Basics>({ title: "", icon: "", goal: "", folders: [] });
+  const [work, setWork] = useState<Work>({
+    worker: null,
+    maxSessions: defaultMissionSessions,
+    endless: false,
+  });
+  const [rules, setRules] = useState(defaultMissionRules);
+  const [more, setMore] = useState(false);
+  return { basics, setBasics, work, setWork, rules, setRules, more, setMore };
+}
+
 export function NewMission({
   machine,
   onComputer,
@@ -34,6 +46,7 @@ export function NewMission({
   onClose: () => void;
 }) {
   const source = useSource();
+  const draft = useDraft();
   const known = useSourceState()?.machines ?? [];
   const computers = machines.includes(machine) ? machines : [machine, ...machines];
   const scope = source.forMachine?.(machine) ?? source;
@@ -50,7 +63,12 @@ export function NewMission({
               }))
             : []
         }
-        onComputer={onComputer}
+        draft={draft}
+        onComputer={(id) => {
+          draft.setBasics({ ...draft.basics, folders: [] });
+          draft.setWork({ ...draft.work, worker: null });
+          onComputer(id);
+        }}
         onClose={onClose}
       />
     </SourceProvider>
@@ -58,12 +76,14 @@ export function NewMission({
 }
 
 function NewMissionDialog({
+  draft,
   machine,
   computers,
   onComputer,
   onClose,
 }: {
   machine: string;
+  draft: ReturnType<typeof useDraft>;
   computers: { value: string; label: string }[];
   onComputer: (machine: string) => void;
   onClose: () => void;
@@ -75,16 +95,9 @@ function NewMissionDialog({
       (row) => !row.withoutFolder && (!source.forMachine || row.machine === machine),
     ) ?? [];
   const from = useStartingAgent();
-  const [basics, setBasics] = useState<Basics>({ title: "", icon: "", goal: "", folders: [] });
-  const [work, setWork] = useState<Work>({
-    worker: null,
-    maxSessions: defaultMissionSessions,
-    endless: false,
-  });
+  const { basics, setBasics, work, setWork, rules, setRules, more, setMore } = draft;
   const [coordinator, setCoordinator] = useState<MissionAgent | null>(null);
   const [mode, setMode] = useState<PermissionMode>();
-  const [rules, setRules] = useState(defaultMissionRules);
-  const [more, setMore] = useState(false);
   const [problems, report] = useState<Problems>({});
   const moreId = useId();
   const titleField = useRef<HTMLInputElement>(null);

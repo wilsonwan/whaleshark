@@ -142,19 +142,19 @@ function changeParts(
   { parts }: { parts: z.output<typeof changedPart>[] },
 ) {
   const mission = server.missions.coordinated(caller);
-  const known = new Map(server.missions.around(caller).parts.map((part) => [part.id, part]));
-  const unknown = parts.find(({ part }) => part !== undefined && !known.has(part));
-  if (unknown) throw new ActionError(errorCode.notFound, `The project has no part ${unknown.part}`);
   const clean = (text: string) => server.scrub(caller, text);
-  return {
-    parts: parts.map(({ part = newId(), state, title, detail, note }) => {
-      const old = known.get(part);
+  const result = server.missions.changeParts(mission.id, (known) =>
+    parts.map(({ part, state, title, detail, note }) => {
+      const id = part ?? newId();
+      const old = known.get(id);
+      if (part !== undefined && !old)
+        throw new ActionError(errorCode.notFound, `The project has no part ${part}`);
       if (state === "dropped") {
-        server.missions.removePart(mission.id, part);
-        return { id: part, state };
+        known.delete(id);
+        return { id, state };
       }
       const next = {
-        id: part,
+        id,
         title: title === undefined ? old!.title : cutString(clean(title), missionLimits.partTitle),
         detail:
           detail === undefined
@@ -164,10 +164,11 @@ function changeParts(
         note: note === undefined ? (old?.note ?? "") : cutString(clean(note), missionLimits.note),
         updatedAt: server.clock.now(),
       };
-      server.missions.changePart(mission.id, next);
-      return { id: part, title: cutString(next.title, 60), state: next.state };
+      known.set(id, next);
+      return { id, title: cutString(next.title, 60), state: next.state };
     }),
-  };
+  );
+  return { parts: result };
 }
 
 const startInput = z.strictObject({

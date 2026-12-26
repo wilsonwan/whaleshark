@@ -44,7 +44,7 @@ export function timeFrom(
   return {
     time: {
       ...start,
-      zone: chosen.zone ?? start.zone,
+      zone: chosen.zone ?? (base.kind === "daily" ? base.zone : start.zone),
       days: days ?? start.days,
       times: [...(chosen.times ?? times ?? hours)],
     },

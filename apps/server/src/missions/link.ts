@@ -6,6 +6,9 @@ export interface MissionLink {
   created: (session: string) => void;
 }
 
+/** Closes the question in the transaction that starts or queues its answer. */
+export const missionAnswer = Symbol("mission answer");
+
 /** Goes with the message that wakes a coordinator. `accepted` runs inside the transaction. */
 export const missionNews = Symbol("mission news");
 export interface NewsDelivery {

@@ -182,7 +182,7 @@ private fun AskRow(view: MissionView, ask: MissionAsk) {
                     enabled = view.able,
                     look = Look.TONAL,
                 ) {
-                    answer(null)
+                    answer(if (ask.blocks) "Looks good" else null)
                 }
         }
         val hint = if (ask.look) "What should be different?" else "Your answer"

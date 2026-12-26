@@ -63,12 +63,13 @@ class ScriptedMissions {
             session: String? = null,
             item: String? = null,
             at: Long = 1,
+            blocks: Boolean = !look,
         ) = buildJsonObject {
             put("id", id(id))
             put("kind", if (look) "look" else "question")
             put("text", text)
             putJsonArray("choices") { choices.forEach(::add) }
-            put("blocks", !look)
+            put("blocks", blocks)
             put("part", part?.let(::id))
             put("session", session)
             put("item", item)
