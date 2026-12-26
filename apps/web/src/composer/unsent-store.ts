@@ -30,6 +30,7 @@ export interface UnsentMessage {
   state: "waiting" | "tried" | "unsure";
   attempt?: "keyed" | { seq: number; queue: readonly string[] };
   project?: string;
+  agent?: string;
   /** Whether it was written for a session that was archived then. */
   archived?: true;
   returnToNew?: true;
@@ -99,6 +100,7 @@ function messageOf(value: unknown): UnsentMessage[] {
       state: row.state as UnsentMessage["state"],
       attempt: attemptOf(row.attempt),
       ...(typeof row.project === "string" && { project: row.project }),
+      ...(typeof row.agent === "string" && { agent: row.agent }),
       ...(row.state === "unsure" && row.returnToNew === true && { returnToNew: true }),
       ...(row.archived === true && { archived: true }),
       ...(row.hidden === true && { hidden: true }),

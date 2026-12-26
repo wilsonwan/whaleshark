@@ -16,6 +16,38 @@ import org.junit.rules.TemporaryFolder
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class UnsentMessagesTest {
+    @Test
+    fun anAgentSwitchDoesNotReturnADeliveredMessage() = runTest {
+        open()
+        val gate = machine.hold("sessions.send")
+        write("only once")
+        away()
+        gate.complete(Unit)
+        app?.cancel()
+        machine.connect()
+        machine.change(FakeMachine.session("s", agent = "other"))
+        follow()
+        assertEquals(1, arrived().size)
+        assertTrue(controls.draft.empty)
+        assertEquals(1, sends.size)
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aMessageForAnotherAgentReturnsToTheDraftAfterRestart() = runTest {
+        open()
+        away()
+        write("First")
+        write("Second")
+        app?.cancel()
+        machine.connect()
+        machine.change(FakeMachine.session("s", agent = "other"))
+        follow()
+        assertTrue(sends.isEmpty())
+        assertEquals("First\n\nSecond", controls.draft.text)
+        assertTrue(held.isEmpty())
+    }
+
     @get:Rule val phone = TemporaryFolder()
 
     private val place = DraftKey("test", "s")

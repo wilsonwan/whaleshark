@@ -1,3 +1,4 @@
+import { expiredAttachmentText, appFailures } from "../sessions";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
@@ -5,7 +6,7 @@ import { connectedState, fakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
 import { getMemory, resetNewSession } from "./memory";
 import { abandonStart, startNewSession } from "./start";
-import { keepTried } from "../composer";
+import { draftFor, newSessionKey, resetDrafts, keepTried } from "../composer";
 
 const request = {
   project: "p1",
@@ -18,6 +19,7 @@ const request = {
 
 afterEach(() => {
   abandonStart();
+  resetDrafts();
   resetNewSession();
 });
 
@@ -91,4 +93,43 @@ test("abandoning ends the start and its listener, and ignores a later answer", a
   await pending;
   expect(getMemory().starting).toBe(false);
   expect(listeners()).toBe(0);
+});
+
+test("a first message keeps the recording when it expires", async () => {
+  const { source } = waitingFor("late");
+  const draft = draftFor(newSessionKey, "local");
+  const clip = { id: "recording", wav: new Uint8Array(2), levels: [], durationMs: 1 };
+  draft.update({
+    chips: [
+      {
+        state: "ready",
+        clip,
+        file: { id: "a", kind: "audio", name: "a.wav", size: 2, mediaType: "audio/wav" },
+      },
+    ],
+  });
+  vi.mocked(source.startSession).mockResolvedValue({
+    outcome: "not-sent",
+    session: "late",
+    failure: { message: expiredAttachmentText },
+  });
+  await startNewSession(source, request, keepTried);
+  expect(draft.read().chips[0]).toMatchObject({ state: "failed", clip });
+});
+
+test("a first message keeps its intended agent when the reply is lost", async () => {
+  const { source } = waitingFor("late");
+  vi.mocked(source.startSession).mockResolvedValue({
+    outcome: "not-sent",
+    session: "late",
+    failure: { message: appFailures.timeout },
+    keyed: true,
+  });
+  const keep = vi.fn(() => true);
+  await startNewSession(source, request, keep);
+  expect(keep).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ agent: request.agent }),
+    source,
+  );
 });

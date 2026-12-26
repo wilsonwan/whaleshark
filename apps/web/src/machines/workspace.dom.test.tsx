@@ -344,8 +344,8 @@ test("an offline message lost before the timeline catches up stays uncertain", a
     machines.set([local, remote]);
   });
   await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
+  expect(await screen.findByText("May not have arrived")).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
-  expect(screen.queryByText("May not have arrived")).toBeTruthy();
 });
 
 test("Find in Changes is available in the sample workspace", async () => {

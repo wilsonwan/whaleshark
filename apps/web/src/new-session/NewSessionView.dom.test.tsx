@@ -553,8 +553,8 @@ describe("sending", () => {
 
   test("a first message without an answer goes again with its key, and not back into a box", async () => {
     const { user, source } = start();
-    const startSession = vi.spyOn(source, "startSession").mockImplementation(async () => {
-      source.put({ sessions: [session("new")] });
+    const startSession = vi.spyOn(source, "startSession").mockImplementation(async ({ agent }) => {
+      source.put({ sessions: [session("new", { agent })] });
       return {
         outcome: "not-sent",
         session: "new",

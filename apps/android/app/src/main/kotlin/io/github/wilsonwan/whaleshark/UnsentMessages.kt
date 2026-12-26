@@ -99,6 +99,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                 state,
                 row.project,
                 archived,
+                agent = row.agent,
                 replaces = replaces,
                 replaceThrough =
                     replaces?.let {
@@ -228,8 +229,9 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val row = directory.session(session)?.data as? EntityData.Session
         if (row?.move.blocksWriting) return false
         val tried = message.state == UnsentState.TRIED
+        val switched = message.agent != null && message.agent != row?.agent
         val keys = MESSAGE_KEYS in connection.features
-        if (tried && (message.hidden || row == null || !keys || !message.sentWithKey))
+        if (tried && (switched || message.hidden || row == null || !keys || !message.sentWithKey))
             return lookFor(place, message, connection, listed = row != null)
         if (row == null) {
             val project = message.project?.let { EntityKey("project", it) }
@@ -262,6 +264,8 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         if (message.hidden) return giveBack(place, message, HIDDEN_IN_DRAFT)
         if (row == null || row.archivedAt != null && !message.archived)
             return giveBack(place, message, ARCHIVED)
+        if (switched)
+            return giveBack(place, message, "The agent changed. Check the message before sending.")
         return hand(place, message, connection, row)
     }
 

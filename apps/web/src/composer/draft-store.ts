@@ -22,6 +22,7 @@ export interface StartedFrom {
 export type DraftFile = Attachment & { restoredBy?: string; note?: string };
 
 export interface SavedDraft extends SavedMessage {
+  evictedPastes?: string[];
   kept?: readonly SavedMessage[];
 }
 
@@ -170,7 +171,7 @@ function parse(raw: string) {
   return draft;
 }
 
-function parseStored(raw: string): SavedDraft | null {
+export function parseStored(raw: string): SavedDraft | null {
   let value: Record<string, unknown> | undefined;
   try {
     value = record(JSON.parse(raw));
@@ -182,7 +183,11 @@ function parseStored(raw: string): SavedDraft | null {
   const kept = Array.isArray(value?.kept)
     ? (value.kept as unknown[]).flatMap((row) => messageOf(record(row)) ?? [])
     : [];
-  return { ...draft, kept };
+  const ids = value?.evictedPastes;
+  const evictedPastes = Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string")
+    : undefined;
+  return { ...draft, kept, evictedPastes };
 }
 
 function messageOf(value: Record<string, unknown> | undefined): SavedMessage | null {
@@ -238,7 +243,7 @@ export function onlyPasteCopiesChanged(previous: string | null, saved: SavedDraf
   if (!before || before.at !== saved.at) return false;
   const withoutCopies = (draft: SavedDraft) =>
     JSON.stringify(draft, (key, value: unknown) =>
-      key === "pending" || key === "pasted" ? undefined : value,
+      key === "pending" || key === "evictedPastes" || key === "pasted" ? undefined : value,
     );
   return withoutCopies(before) === withoutCopies(saved);
 }
@@ -247,6 +252,13 @@ function pasteFiles(draft: Omit<SavedDraft, "at">) {
   return [draft, ...(draft.kept ?? [])].flatMap(
     (message) => message.files?.filter((row) => row.pasted) ?? [],
   );
+}
+
+function evictPending(saved: SavedDraft) {
+  const pending = saved.pending?.pop();
+  if (!pending) return false;
+  (saved.evictedPastes ??= []).push(pending.id);
+  return true;
 }
 
 function dropPasteCopy(kept: string) {
@@ -258,7 +270,7 @@ function dropPasteCopy(kept: string) {
     if (!saved) continue;
     const file = pasteFiles(saved)[0];
     if (file) delete file.pasted;
-    else if (!saved.pending?.pop()) continue;
+    else if (!evictPending(saved)) continue;
     const after = JSON.stringify(saved);
     localStorage.setItem(key, after);
     checkedLengths.delete(key);
@@ -378,6 +390,7 @@ export function writeDraft(
   place: Place,
   draft: Omit<SavedDraft, "at"> | null,
   mode?: { before: string; after: string | null } | "retry",
+  before?: SavedDraft | null,
 ) {
   const key = drafts.keyOf(place);
   try {
@@ -391,8 +404,14 @@ export function writeDraft(
       localStorage.setItem(key, mode.before);
       return { raw: mode.before, omitted: false };
     }
-    const saved = {
-      ...masked({ ...draft, at: Date.now() }),
+    const now = Date.now();
+    const saved: SavedDraft = {
+      ...masked({ ...draft, at: now === before?.at ? now + 1 : now }),
+      evictedPastes: before?.evictedPastes?.filter(
+        (id) =>
+          !draft.pending?.some((row) => row.id === id) &&
+          !draft.files?.some((row) => row.pasteId === id),
+      ),
       kept: draft.kept?.map(masked),
     };
     let raw = JSON.stringify(saved);
@@ -423,7 +442,7 @@ export function writeDraft(
         raw = JSON.stringify(saved);
       }
       while (saved.pending?.length && raw.length > available) {
-        saved.pending.pop();
+        evictPending(saved);
         omitted = true;
         raw = JSON.stringify(saved);
       }
@@ -433,6 +452,7 @@ export function writeDraft(
       try {
         localStorage.setItem(key, raw);
       } catch {
+        while (evictPending(saved));
         saved.pending = undefined;
         omitted = true;
         for (const row of pastes) row.pasted = undefined;

@@ -1,6 +1,7 @@
+import { chosenModel, defaultModel } from "../agent-line";
 import type { AgentLimits, LimitWindow } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
-import { useCapabilities } from "../new-session";
+import { useCapabilities, useModelList } from "../new-session";
 import { ready, useConnection, useSource, type Session, type SessionSource } from "../sessions";
 import { limitRefreshDelay } from "./dashboard";
 
@@ -46,6 +47,8 @@ export function useTightestLimit(session: Session) {
   const source = useSource();
   const connected = ready(useConnection());
   const { limits: hasLimits } = useCapabilities(source, session.agent);
+  const { list } = useModelList(source, session.agent, false);
+  const model = chosenModel(session.agent, session.model) ?? defaultModel(list)?.id ?? null;
   const [held, setHeld] = useState<{ source: SessionSource; agents: readonly AgentLimits[] }>();
   useEffect(() => {
     if (!hasLimits || !connected) return;
@@ -73,7 +76,7 @@ export function useTightestLimit(session: Session) {
   const { windows } = entry.limits;
   if (!windows.length) return null;
   return {
-    tightest: tightestWindow(windows, session.model, Date.now()),
+    tightest: tightestWindow(windows, model, Date.now()),
     windows,
     agent: entry.agent,
   };

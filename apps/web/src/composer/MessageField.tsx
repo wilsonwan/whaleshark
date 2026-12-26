@@ -216,7 +216,14 @@ export function MessageField({
     ) {
       event.preventDefault();
       restore.current = insertion;
-      draft.update({ text: insertion.original, spans: insertion.originalSpans, failure: null });
+      const { recording } = insertion;
+      const chips = draft.read().chips;
+      draft.update({
+        text: insertion.original,
+        spans: insertion.originalSpans,
+        failure: null,
+        ...(recording && { chips: chips.toSpliced(recording.index, 0, recording.chip) }),
+      });
       return;
     }
     if (

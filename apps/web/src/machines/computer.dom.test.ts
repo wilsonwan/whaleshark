@@ -32,7 +32,7 @@ test("an interrupted recording stays with its draft across disconnect, but not d
   const connected = { ...forge(server), route: 1 };
   const machines = follow(connected);
   const controller = new AbortController();
-  const clip = { wav: new Uint8Array([1, 2]), durationMs: 1000, levels: [1] };
+  const clip = { id: "recording", wav: new Uint8Array([1, 2]), durationMs: 1000, levels: [1] };
   const file = { name: "Recording.wav", size: clip.wav.length, kind: "audio" } as const;
   const draft = () => draftFor("a", forgeId);
   const reconnect = { ...connected, route: 2 };
