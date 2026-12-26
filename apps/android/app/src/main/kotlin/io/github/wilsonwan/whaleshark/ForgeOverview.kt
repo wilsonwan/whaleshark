@@ -97,10 +97,15 @@ internal sealed interface ForgeSheet {
 }
 
 /** A row of the list for all projects, with where it comes from and the group it sits in. */
-internal class ForgeEntry(val source: ForgeSource, val row: ForgeRow, val group: String)
+internal class ForgeEntry(
+    val source: ForgeSource,
+    val row: ForgeRow,
+    val group: String,
+    val project: String,
+)
 
 /**
- * The forge lists of every project on every connection. At most four projects are read at a time,
+ * The forge lists of every project on every connection. Each reads up to four projects at a time,
  * and an answer younger than a minute is used again unless a refresh asks for a new one.
  */
 internal class ForgeOverview(
@@ -116,10 +121,10 @@ internal class ForgeOverview(
     )
 
     private val reads = mutableStateMapOf<Key, ForgeRead>()
-    private val loading = mutableStateMapOf<Key, Unit>()
+    private val loading = mutableStateMapOf<Key, Boolean>()
     private val jobs = mutableMapOf<Key, Job>()
     private val logins = mutableMapOf<String, String>()
-    private val gate = Semaphore(4)
+    private val gates = mutableMapOf<String, Semaphore>()
 
     var tab by mutableStateOf(prefs?.getString("tab", null).toTab())
         private set
@@ -157,7 +162,13 @@ internal class ForgeOverview(
     }
 
     fun select(next: ForgeTab) {
-        if (next != tab && sheet is ForgeSheet.Filters) sheet = null
+        if (next != tab) {
+            if (sheet is ForgeSheet.Filters) sheet = null
+            for (key in jobs.keys.filter { it.tab == tab }) {
+                jobs.remove(key)?.cancel()
+                loading.remove(key)
+            }
+        }
         tab = next
         prefs?.edit { putString("tab", next.name) }
     }
@@ -239,108 +250,112 @@ internal class ForgeOverview(
             return
         val connected = source.sessions.link.state.value as? Connected ?: return
         jobs.remove(key)?.cancel()
-        loading[key] = Unit
+        loading[key] = cursor == null
         lateinit var job: Job
         job =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    gate.withPermit {
-                        val eligible = {
-                            isActive && source.sessions.link.state.value === connected
-                        }
-                        val actions = source.sessions.actions
-                        val known = logins[source.machine]
-                        val login =
-                            if (known != null && !fresh) known
-                            else
-                                when (
-                                    val account = actions.forge(connected, forgeAccount(), eligible)
-                                ) {
-                                    is SessionResult.Success -> {
-                                        val name = account.value.login
-                                        if (name == null) logins.remove(source.machine)
-                                        else logins[source.machine] = name
-                                        name
+                    gates
+                        .getOrPut(source.machine) { Semaphore(4) }
+                        .withPermit {
+                            val eligible = {
+                                isActive && source.sessions.link.state.value === connected
+                            }
+                            val actions = source.sessions.actions
+                            val known = logins[source.machine]
+                            val login =
+                                if (tab == ForgeTab.RUNS) null
+                                else if (known != null && !fresh) known
+                                else
+                                    when (
+                                        val account =
+                                            actions.forge(connected, forgeAccount(), eligible)
+                                    ) {
+                                        is SessionResult.Success -> {
+                                            val name = account.value.login
+                                            if (name == null) logins.remove(source.machine)
+                                            else logins[source.machine] = name
+                                            name
+                                        }
+                                        is SessionResult.Failure -> known
                                     }
-                                    is SessionResult.Failure -> known
-                                }
-                        val target = FileTarget.Project(source.project)
-                        val list =
-                            actions.forge(
-                                connected,
-                                forgeList(
-                                    target,
-                                    tab,
-                                    filter,
-                                    cursor,
-                                    limit = 50,
-                                    refresh = fresh.takeIf { it },
-                                ),
-                                eligible,
-                            )
-                        val requested =
-                            if (cursor != null) old?.requested.orEmpty()
-                            else if (
-                                tab == ForgeTab.PULLS &&
-                                    filter.review == null &&
-                                    list is SessionResult.Success
-                            )
-                                (actions.forge(
-                                        connected,
-                                        forgeList(
-                                            target,
-                                            tab,
-                                            filter.copy(review = "requested-from-me"),
-                                            limit = 50,
-                                            refresh = fresh.takeIf { it },
-                                        ),
-                                        eligible,
-                                    ) as? SessionResult.Success)
-                                    ?.value
-                                    ?.items
-                                    ?.map { it.key }
-                                    ?.toSet()
-                                    .orEmpty()
-                            else emptySet()
-                        if (!eligible()) return@withPermit
-                        reads[key] =
-                            when (list) {
-                                is SessionResult.Success -> {
-                                    val page = list.value
-                                    val earlier =
-                                        if (cursor == null) emptyList() else old?.rows.orEmpty()
-                                    val keys = earlier.map { it.key }.toSet()
-                                    val rows = earlier + page.items.filter { it.key !in keys }
-                                    ForgeRead(
-                                            page.repository,
-                                            rows,
-                                            if (filter.review == "requested-from-me")
-                                                rows.mapTo(mutableSetOf()) { it.key }
-                                            else requested,
+                            val target = FileTarget.Project(source.project)
+                            val list =
+                                actions.forge(
+                                    connected,
+                                    forgeList(
+                                        target,
+                                        tab,
+                                        filter,
+                                        cursor,
+                                        limit = 50,
+                                        refresh = fresh.takeIf { it },
+                                    ),
+                                    eligible,
+                                )
+                            val requested =
+                                if (cursor != null) old?.requested.orEmpty()
+                                else if (
+                                    tab == ForgeTab.PULLS &&
+                                        filter.review == null &&
+                                        list is SessionResult.Success
+                                )
+                                    (actions.forge(
+                                            connected,
+                                            forgeList(
+                                                target,
+                                                tab,
+                                                filter.copy(review = "requested-from-me"),
+                                                limit = 50,
+                                                refresh = fresh.takeIf { it },
+                                            ),
+                                            eligible,
+                                        ) as? SessionResult.Success)
+                                        ?.value
+                                        ?.items
+                                        ?.map { it.key }
+                                        ?.toSet()
+                                        .orEmpty()
+                                else emptySet()
+                            if (!eligible()) return@withPermit
+                            reads[key] =
+                                when (list) {
+                                    is SessionResult.Success -> {
+                                        val page = list.value
+                                        val earlier =
+                                            if (cursor == null) emptyList() else old?.rows.orEmpty()
+                                        val keys = earlier.map { it.key }.toSet()
+                                        val rows = earlier + page.items.filter { it.key !in keys }
+                                        ForgeRead(
+                                                page.repository,
+                                                rows,
+                                                if (filter.review == "requested-from-me")
+                                                    rows.mapTo(mutableSetOf()) { it.key }
+                                                else requested,
+                                                login,
+                                                now(),
+                                                null,
+                                                page.next,
+                                                (if (cursor == null) 0 else old?.unreadable ?: 0) +
+                                                    page.unreadable,
+                                                page.capped,
+                                            )
+                                            .also { if (cursor == null) readAfter[key] = writes }
+                                    }
+                                    is SessionResult.Failure ->
+                                        ForgeRead(
+                                            old?.repository,
+                                            old?.rows.orEmpty(),
+                                            old?.requested.orEmpty(),
                                             login,
                                             now(),
-                                            null,
-                                            page.next,
-                                            (if (cursor == null) 0 else old?.unreadable ?: 0) +
-                                                page.unreadable,
-                                            page.capped,
+                                            list,
+                                            old?.next,
+                                            old?.unreadable ?: 0,
+                                            old?.capped ?: false,
                                         )
-                                        .also { if (cursor == null) readAfter[key] = writes }
                                 }
-                                is SessionResult.Failure ->
-                                    ForgeRead(
-                                        old?.repository,
-                                        old?.rows.orEmpty(),
-                                        old?.requested.orEmpty(),
-                                        login,
-                                        now(),
-                                        list,
-                                        old?.next,
-                                        old?.unreadable ?: 0,
-                                        old?.capped ?: false,
-                                    )
-                            }
-                    }
+                        }
                 } finally {
                     if (jobs[key] === job) {
                         jobs.remove(key)
@@ -354,19 +369,33 @@ internal class ForgeOverview(
 
     /**
      * The rows of [sources] for the current tab, grouped and newest first within each group. A
-     * repository that several projects share shows its rows once, from the first of them that is
-     * online, or else from the first of them.
+     * shared repository shows each row once, preferring current runs and online sources.
      */
     fun entries(sources: List<ForgeSource>): List<ForgeEntry> {
         val tab = tab
         return merge(
-                sources.mapNotNull { source -> read(source, tab)?.let { source to it } },
+                sources
+                    .mapNotNull { source -> read(source, tab)?.let { source to it } }
+                    .sortedBy { tab == ForgeTab.RUNS && previous(it.first) },
                 tab,
                 filter().sort,
             ) {
                 it.sessions.link.state.value is Connected
             }
-            .map { (source, row, group) -> ForgeEntry(source, row, group) }
+            .map { (source, row, group) ->
+                val project =
+                    if (tab == ForgeTab.RUNS && previous(source))
+                        "Showing previous data · ${source.projectName}"
+                    else source.projectName
+                ForgeEntry(source, row, group, project)
+            }
+    }
+
+    private fun previous(source: ForgeSource): Boolean {
+        val key = Key(source.machine, source.project, tab, filter())
+        return source.sessions.link.state.value !is Connected ||
+            loading[key] == true ||
+            reads[key]?.failure != null
     }
 
     companion object {

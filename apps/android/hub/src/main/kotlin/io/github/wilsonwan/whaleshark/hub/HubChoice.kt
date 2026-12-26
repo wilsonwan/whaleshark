@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+private const val REPLACEMENT = "replacement"
 private const val HERE = "here"
 private const val REACH = "reach"
 private const val SET_ASIDE = "set-aside"
@@ -45,6 +46,7 @@ data class ChosenHub(
     /** Whether this phone keeps a connection to it. */
     val stay: Boolean = true,
     val reach: Reach = Reach(),
+    val replacement: Boolean = false,
 ) {
     /** The hub that this phone uses. Another device's choice alone never makes it one. */
     val used
@@ -93,6 +95,9 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
     private fun look() {
         if (!loaded) return
         val computer = shared[Settings.hub]
+        val previous = state.value.computer ?: notes[HERE] ?: notes[SET_ASIDE]
+        if (previous != null && previous != computer) note(REPLACEMENT, computer)
+        if (notes[REPLACEMENT] != computer || notes[HERE] == computer) note(REPLACEMENT, null)
         if (notes[HERE] != computer) {
             note(HERE, null)
             note(CURSOR, null)
@@ -108,6 +113,7 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
                 setAside = computer != null && notes[SET_ASIDE] == computer,
                 stay = notes[STAY] != OFF,
                 Reach(leads, notes[REACH] != null, shared[Settings.hubReachOut].toSet()),
+                replacement = notes[REPLACEMENT] != null,
             )
     }
 

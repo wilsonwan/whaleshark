@@ -630,7 +630,7 @@ private fun Left(names: List<String>) {
 internal fun HubLine(owner: HubOwner, open: () -> Unit) {
     val chosen by owner.choice.state.collectAsState()
     val computer = chosen.computer ?: return
-    if (chosen.here || chosen.setAside) return
+    if (!chosen.replacement || chosen.here || chosen.setAside) return
     val listed by LocalSharers.current.settings.computers.entries.collectAsState()
     SlimLine(
         "${owner.nameOf(computer, listed) ?: ANOTHER} is chosen as the hub on another device.",

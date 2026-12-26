@@ -1,3 +1,4 @@
+import { createQueue, type Queue } from "../git";
 import { type SessionSource, type Project, failed, type Outcome } from "../sessions";
 import type { filterFor } from "./Filters";
 import { repositoryKey } from "./navigation";
@@ -22,7 +23,7 @@ export async function readRuns(forge: ForgeSource, params: Request<"runs">) {
 export type Page = Reply<"issues" | "runs" | "pullRequests">;
 export type ListFilter = NonNullable<ReturnType<typeof filterFor>>;
 
-/** At most this many forge lists are read at once, across the Forge page and the sidebar count. */
+/** At most this many forge lists are read at once per computer, across the Forge page and the sidebar count. */
 export const concurrentReads = 4;
 /** An answer younger than this is used again instead of being read anew. */
 export const reuseAnswersMs = 60_000;
@@ -34,6 +35,8 @@ const limitReached =
 const answers = new Map<
   string,
   {
+    source: SessionSource;
+    page?: Page;
     login: Promise<string | null>;
     at: number;
     outcome: Promise<Outcome<Page>>;
@@ -70,24 +73,22 @@ export function loginOn(source: SessionSource, project: Project, refresh: boolea
 }
 
 const limited = new Map<string, number>();
-const waiting: (() => void)[] = [];
-let running = 0;
+const queues = new Map<string, Queue>();
 
 export function forgetForgeAnswers() {
   answers.clear();
+  queues.clear();
   logins.clear();
   limited.clear();
 }
 
-async function inTurn<T>(work: () => Promise<T>) {
-  if (running >= concurrentReads) await new Promise<void>((resolve) => waiting.push(resolve));
-  running++;
-  try {
-    return await work();
-  } finally {
-    running--;
-    waiting.shift()?.();
+function inTurn<T>(machine: string, work: () => Promise<T>) {
+  let queue = queues.get(machine);
+  if (!queue) {
+    queue = createQueue(concurrentReads);
+    queues.set(machine, queue);
   }
+  return queue.run(work, new AbortController().signal);
 }
 
 /**
@@ -103,11 +104,13 @@ export async function readProjectPage(
     account,
     cursor = null,
     refresh = false,
+    previous,
     wanted = () => true,
   }: {
     account?: Promise<string | null>;
     cursor?: string | null;
     refresh?: boolean;
+    previous?: (page: Page | undefined) => void;
     wanted?: () => boolean;
   } = {},
 ): Promise<Outcome<Page>> {
@@ -117,14 +120,17 @@ export async function readProjectPage(
   const kept = answers.get(key);
   const login = account ?? loginOn(source, project, refresh || (!!kept && personal(filter)));
   if (!refresh && kept && Date.now() - kept.at < reuseAnswersMs) {
+    const preview = filter.tab === "runs" && kept.source === source && kept.page;
+    if (preview) previous?.(preview);
     const current = await login;
     if (current && current === (await kept.login)) {
       kept.wanted.add(wanted);
       return kept.outcome;
     }
+    if (preview) previous?.(undefined);
   }
   const sharers = new Set([wanted]);
-  const outcome = inTurn(async (): Promise<Outcome<Page>> => {
+  const outcome = inTurn(project.machine, async (): Promise<Outcome<Page>> => {
     if (![...sharers].some((ask) => ask())) {
       if (answers.get(key)?.wanted === sharers) answers.delete(key);
       return failed("Not read.", "cancelled");
@@ -141,10 +147,13 @@ export async function readProjectPage(
       limited.set(project.machine, Date.now() + limitPauseMs);
     return result;
   });
-  answers.set(key, { login, at: Date.now(), outcome, wanted: sharers });
-  void outcome.then(() => {
+  answers.set(key, { source, login, at: Date.now(), outcome, wanted: sharers });
+  void outcome.then((reply) => {
     const entry = answers.get(key);
-    if (entry?.outcome === outcome) entry.at = Date.now();
+    if (entry?.outcome === outcome) {
+      entry.at = Date.now();
+      if (reply.ok && filter.tab === "runs") entry.page = reply.value;
+    }
   });
   return outcome;
 }

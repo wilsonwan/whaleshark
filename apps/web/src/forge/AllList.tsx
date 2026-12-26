@@ -46,7 +46,14 @@ import { UpdateAfter } from "../connection";
 
 type Result =
   | { state: "reading" }
-  | { state: "read"; page: Page; rows: Row[]; pages: number; login: string | null }
+  | {
+      state: "read";
+      pending?: "checking" | "paging";
+      page: Page;
+      rows: Row[];
+      pages: number;
+      account: Promise<string | null>;
+    }
   | { state: "failed"; failure: Failure };
 
 type Results = Record<string, Result>;
@@ -75,7 +82,26 @@ export function AllList({
   const source = useSource();
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
-  const [results, setResults] = useState<Results>({});
+  const [answers, setResults] = useState<Results>({});
+  const [held, setHeld] = useState<Results>();
+  const results = held ?? answers;
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const element = list.current;
+    if (!element || tab !== "runs") return;
+    const hold = () => setHeld(answers);
+    const release = () => setHeld(undefined);
+    element.addEventListener("pointerdown", hold);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", release);
+    return () => {
+      element.removeEventListener("pointerdown", hold);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("blur", release);
+    };
+  }, [answers, tab]);
   const [loaded, setLoaded] = useState<Fields>();
   const [round, setRound] = useState(firstRound);
   const serial = useRef(0);
@@ -98,49 +124,63 @@ export function AllList({
     { refresh = false, more, quiet }: { refresh?: boolean; more?: Results; quiet?: Results } = {},
   ) {
     clearTimeout(timer.current);
-    const id = ++serial.current;
+    const id = more && tab === "runs" ? serial.current : ++serial.current;
     const filter = filterFor(tab, values);
     if (!filter) return;
     setLoaded(values);
     const targets = projects.filter((p) => {
       if (!more) return true;
       const result = more[p.id];
-      return result?.state === "read" && result.page.next;
+      return result?.state === "read" && !result.pending && result.page.next;
     });
     if (!quiet)
       setResults((previous) => {
         const next: Results = more ? { ...previous } : {};
-        for (const p of targets) next[p.id] = { state: "reading" };
+        for (const p of targets) {
+          const prior = more?.[p.id];
+          next[p.id] =
+            prior?.state === "read" && tab === "runs"
+              ? { ...prior, pending: "paging" }
+              : { state: "reading" };
+        }
         return next;
       });
     async function loadProject(p: Project, filter: ListFilter) {
       const account = loginOn(source, p, refresh || personal(filter));
-      const login = await account;
+      const login = tab === "runs" && !more && !quiet ? null : await account;
       if (serial.current !== id) return;
       const kept = quiet?.[p.id];
-      if (kept?.state === "read" && kept.pages > 1 && login && kept.login === login) return;
+      if (kept?.state === "read" && kept.pages > 1 && login && (await kept.account) === login)
+        return;
       const previous = more?.[p.id];
       const earlier =
-        previous?.state === "read" && login && previous.login === login ? previous : undefined;
+        previous?.state === "read" && login && (await previous.account) === login
+          ? previous
+          : undefined;
+      function publish(result: Result) {
+        if (serial.current === id) setResults((results) => ({ ...results, [p.id]: result }));
+      }
+      function readPage(page: Page, pending?: "checking"): Result {
+        return {
+          state: "read",
+          account,
+          page,
+          pending,
+          pages: (earlier?.pages ?? 0) + 1,
+          rows: [...(earlier?.rows ?? []), ...(page.items as Row[])],
+        };
+      }
       const outcome = await readProjectPage(source, p, filter, {
         account,
         cursor: earlier?.page.next,
         refresh,
+        previous:
+          more || quiet
+            ? undefined
+            : (page) => publish(page ? readPage(page, "checking") : { state: "reading" }),
         wanted: () => serial.current === id,
       });
-      if (serial.current !== id) return;
-      setResults((results) => ({
-        ...results,
-        [p.id]: outcome.ok
-          ? {
-              state: "read",
-              login,
-              page: outcome.value,
-              pages: (earlier?.pages ?? 0) + 1,
-              rows: [...(earlier?.rows ?? []), ...(outcome.value.items as Row[])],
-            }
-          : { state: "failed", failure: outcome.failure },
-      }));
+      publish(outcome.ok ? readPage(outcome.value) : { state: "failed", failure: outcome.failure });
     }
     for (const p of targets) void loadProject(p, filter);
   }
@@ -202,6 +242,7 @@ export function AllList({
   const limits = new Map<string, Failure>();
   const failures: { project: Project; failure: Failure }[] = [];
   let reading = 0;
+  let checking = false;
   let more = false;
   let total = 0;
   for (const p of projects) {
@@ -223,7 +264,9 @@ export function AllList({
     const repository = repositoryKey(result.page.repository);
     if (seen.has(repository)) continue;
     seen.set(repository, p);
-    if (result.page.next) more = true;
+    if (result.pending) reading++;
+    if (result.pending === "checking") checking = true;
+    if (result.page.next && !result.pending) more = true;
     total += result.page.total;
     lists.push({ project: p, total: result.page.total, more: !!result.page.next });
     for (const row of result.rows) own.push({ row, project: p, repository });
@@ -294,14 +337,20 @@ export function AllList({
           <Revealed controls text={failure.message} />
         </p>
       ))}
+      {checking && (
+        <p role="status" className="px-2.5 text-small text-muted">
+          Showing previous data
+        </p>
+      )}
       <RowList
+        listRef={list}
         tab={tab}
         count={rows.length}
         chosen={keyOf(view)}
         previewed={keyOf(preview)}
         groups={groups}
         moreOpen={
-          settled &&
+          (settled || tab === "runs") &&
           more &&
           loaded === fields && (
             <Button onClick={() => load(fields, { more: results })}>Load more</Button>
