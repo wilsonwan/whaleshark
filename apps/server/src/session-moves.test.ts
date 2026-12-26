@@ -1,3 +1,4 @@
+import { deleteSessionRecords } from "./project-records.ts";
 import { MoveProblem } from "./session-move-pack.ts";
 import { MoveSizeError } from "./session-move-stream.ts";
 import { duplexPair } from "node:stream";
@@ -859,3 +860,22 @@ test("a recovery failure is logged and leaves moves unavailable", async () => {
   expect(p.receiver.ready()).toBe(false);
   expect(p.state.log).toHaveBeenCalledWith(expect.stringContaining("storage unavailable"));
 });
+
+test.each(["older", "current"])(
+  "a deleted session leaves no move at restart (%s server)",
+  async (when) => {
+    const p = await waiting();
+    const { db } = p.old;
+    if (when === "older") db.prepare("DELETE FROM sessions WHERE id=?").run(p.session);
+    else {
+      deleteSessionRecords(db, p.session);
+      expect(db.prepare("SELECT * FROM outgoing_moves").get()).toBeUndefined();
+    }
+    await p.restart("sender");
+    expect(db.prepare("SELECT * FROM outgoing_moves").get()).toBeUndefined();
+    if (when === "older")
+      expect(p.state.log).toHaveBeenCalledWith(
+        expect.stringContaining("deleted session " + p.session),
+      );
+  },
+);

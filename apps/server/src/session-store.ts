@@ -20,6 +20,7 @@ import {
   permissionModes,
   permissionModeSchema,
   planStepSchema,
+  proofItemSchema,
   readAwaySession,
   maxPlanSteps,
   worktreeStateSchema,
@@ -1128,13 +1129,19 @@ export class SessionStore {
     );
   }
 
-  hasLeftProof(session: string, id: string): boolean {
-    return (
-      this.db
-        .prepare(`SELECT 1 FROM left_items WHERE session_id = ? AND id = ?
-        AND json_extract(body, '$.kind') = 'proof' AND json_extract(body, '$.state') = 'ready'`)
-        .get(session, id) !== undefined
-    );
+  leftProof(session: string, id: string) {
+    const row = this.db
+      .prepare("SELECT body FROM left_items WHERE session_id=? AND id=?")
+      .get(session, id);
+    return row && proofItemSchema.safeParse(JSON.parse(String(row.body))).data;
+  }
+
+  restoreLeftProof(session: string, id: string): void {
+    this.db
+      .prepare(
+        "UPDATE left_items SET body=json_set(body,'$.state','ready') WHERE session_id=? AND id=?",
+      )
+      .run(session, id);
   }
 
   switchAgent(

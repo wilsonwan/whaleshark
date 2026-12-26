@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import {
   copyFileSync,
   constants,
+  linkSync,
+  lstatSync,
+  type Stats,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -19,7 +22,8 @@ import {
   type ProofPicture,
   type ProofShows,
 } from "@whaleshark/protocol";
-import { preparePrivateFolder } from "../backup.ts";
+import { isSystemError, osReason } from "../exit.ts";
+import { preparePrivateFolder, syncFile } from "../backup.ts";
 import { isScreenshotId, type Screenshots } from "../devices/screenshots.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
@@ -78,11 +82,20 @@ export interface ProofsOptions {
 interface Kept {
   id: string;
   session: string;
-  size: number;
+  files: Stats[];
   keptAt: number;
 }
 
 type Named = Pick<Kept, "id" | "session">;
+
+const fileKey = (file: Stats) => `${file.dev}:${file.ino}`;
+
+function spaceAfter(files: Stats[], counted: Set<string>, space: number): number {
+  const extra = files.filter((file) => !counted.has(fileKey(file)));
+  for (const file of extra) space -= file.size;
+  if (space >= 0) for (const file of extra) counted.add(fileKey(file));
+  return space;
+}
 
 function videoOf(taken: TakenRecording | undefined): [ProofShows, ProofFiles] {
   if (!taken) throw new MethodError(errorCode.notFound, "This session has no such recording.");
@@ -105,11 +118,82 @@ export class Proofs {
   }
 
   start(): void {
+    const copies = this.#options.store.db
+      .prepare(`WITH RECURSIVE copies(id,copied_from) AS (
+        SELECT id,copied_from FROM sessions WHERE copied_from IS NOT NULL
+        UNION SELECT c.id,s.copied_from FROM copies c JOIN sessions s ON s.id=c.copied_from
+        WHERE s.copied_from IS NOT NULL)
+        SELECT id,copied_from FROM copies WHERE id <> copied_from`)
+      .all();
+    for (const row of copies) {
+      try {
+        this.copy(String(row.copied_from), String(row.id), true);
+      } catch (error) {
+        this.#options.log(`Cannot restore proofs of session ${String(row.id)}: ${osReason(error)}`);
+      }
+    }
     this.#stopPrune = pruneHourly(this.#options, () => this.#prune());
   }
 
   stop(): void {
     this.#stopPrune?.();
+  }
+
+  copy(from: string, session: string, restore = false): void {
+    const source = this.#sessionFolder(from);
+    if (!lstatSync(source, { throwIfNoEntry: false })?.isDirectory()) return;
+    let available: number | undefined;
+    const reserve = (size: number) => {
+      if (available === undefined) {
+        const scan = new StoredFileScan(this.#options, "proofs");
+        const counted = new Set<string>();
+        available = this.#limit;
+        for (const proof of this.#kept(scan))
+          available = spaceAfter(proof.files, counted, available);
+        if (!scan.complete)
+          throw new MethodError(errorCode.internal, "Cannot check proof storage right now.");
+      }
+      available -= size;
+      if (available < 0)
+        throw new MethodError(
+          errorCode.storageFull,
+          "There is no room for a copy of these proofs.",
+        );
+    };
+    for (const id of readdirSync(source)) {
+      const proof = { session, id };
+      if (!safeName.test(id) || statSync(this.#folderOf(proof), { throwIfNoEntry: false }))
+        continue;
+      const item = this.#itemOf(proof);
+      const content = item?.content ?? this.#options.store.leftProof(session, id);
+      if (
+        !content ||
+        (content.state === "gone" && (!restore || this.missing(from, id, content.shows)))
+      )
+        continue;
+      const files: ProofFiles = {};
+      for (const name of ["picture", "before", "after", "video"] as const) {
+        const path = join(source, id, name);
+        if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) files[name] = path;
+      }
+      try {
+        this.#keep(proof, files, reserve);
+        if (content.state === "gone" && !this.missing(session, id, content.shows)) {
+          if (!item) {
+            this.#options.store.restoreLeftProof(session, id);
+            continue;
+          }
+          const timeline = this.#options.timeline(session);
+          timeline.commit(() =>
+            timeline.rewrite(item, { ...item.content, state: "ready" }, this.#options.clock.now()),
+          );
+        }
+      } catch (error) {
+        if (restore) this.#remove(proof);
+        else this.removeSessions([session]);
+        throw error;
+      }
+    }
   }
 
   missing(session: string, id: string, shows: ProofShows): boolean {
@@ -119,9 +203,10 @@ export class Proofs {
     const scan = new StoredFileScan(this.#options, "proofs");
     return names.some(
       (name) =>
-        scan.inspect(
-          () => statSync(join(folder, name), { throwIfNoEntry: false }) === undefined,
-        ) === true,
+        scan.inspect(() => {
+          const file = statSync(join(folder, name), { throwIfNoEntry: false });
+          return !file?.isFile() || (shows.kind === "video" && file.size !== shows.size);
+        }) === true,
     );
   }
 
@@ -143,15 +228,19 @@ export class Proofs {
     offset: number,
     length: number,
   ): Promise<Uint8Array> {
+    const missing = new MethodError(errorCode.notFound, "This video is not kept any more.");
     const proof = { id: item, session };
     const content = this.#itemOf(proof)?.content;
-    if (content?.state !== "ready" || content.shows.kind !== "video")
-      throw new MethodError(errorCode.notFound, "This video is not kept any more.");
+    if (content?.state !== "ready" || content.shows.kind !== "video") throw missing;
     if (offset >= content.shows.size)
       throw new MethodError(errorCode.invalidParams, "The offset is after the end of the video.");
     const bytes = new Uint8Array(Math.min(length, content.shows.size - offset));
-    const handle = await open(join(this.#folderOf(proof), "video"));
+    const handle = await open(join(this.#folderOf(proof), "video")).catch((error: unknown) => {
+      if (isSystemError(error) && error.code === "ENOENT") throw missing;
+      throw error;
+    });
     try {
+      if ((await handle.stat()).size !== content.shows.size) throw missing;
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, offset);
       return bytes.subarray(0, bytesRead);
     } finally {
@@ -229,7 +318,7 @@ export class Proofs {
     removeStored(path, () => this.#options.log("Cannot remove the files of a proof."));
   }
 
-  #keep(proof: Named, files: ProofFiles): void {
+  #keep(proof: Named, files: ProofFiles, reserve?: (size: number) => void): void {
     const given = Object.entries(files);
     if (!given.length) return;
     const size = given.reduce((sum, [, bytes]) => sum + sizeOf(bytes), 0);
@@ -240,14 +329,26 @@ export class Proofs {
     preparePrivateFolder(this.#sessionFolder(proof.session), uid, "proofs folder of a session");
     const folder = this.#folderOf(proof);
     mkdirSync(folder, { mode: 0o700 });
-    for (const [name, file] of given)
-      if (typeof file === "string")
-        copyFileSync(
-          file,
-          join(folder, name),
-          constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL,
-        );
-      else writeFileSync(join(folder, name), file, { mode: 0o600, flag: "wx" });
+    for (const [name, file] of given) {
+      const path = join(folder, name);
+      if (typeof file === "string") {
+        if (reserve) {
+          try {
+            linkSync(file, path);
+            continue;
+          } catch (error) {
+            if (!isSystemError(error) || error.code === "EEXIST") throw error;
+            reserve(sizeOf(file));
+          }
+        }
+        copyFileSync(file, path, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
+      } else writeFileSync(path, file, { mode: 0o600, flag: "wx" });
+      syncFile(path);
+    }
+    syncFile(folder);
+    syncFile(this.#sessionFolder(proof.session));
+    syncFile(this.#folder);
+    syncFile(this.#options.dataDir);
   }
 
   /** The proofs that have files, the oldest first. */
@@ -261,8 +362,12 @@ export class Proofs {
           readdirSync(folder).map((name) => statSync(join(folder, name))),
         );
         if (!files) continue;
-        const size = files.reduce((sum, file) => sum + file.size, 0);
-        kept.push({ id, session, size, keptAt: Math.max(0, ...files.map((file) => file.mtimeMs)) });
+        kept.push({
+          id,
+          session,
+          files,
+          keptAt: Math.max(0, ...files.map((file) => file.mtimeMs)),
+        });
       }
     return kept.sort((a, b) => a.keptAt - b.keptAt);
   }
@@ -299,14 +404,19 @@ export class Proofs {
   #surplus(kept: Kept[], added?: Named): Kept[] {
     const { store } = this.#options;
     const isArchived = ({ session }: Kept) => store.session(session)?.archivedAt !== null;
-    const inOrder = [...kept.filter(isArchived), ...kept.filter((each) => !isArchived(each))];
-    let over = inOrder.reduce((sum, { size }) => sum + size, 0) - this.#limit;
+    const priority = (proof: Kept) => (proof.id === added?.id ? 2 : isArchived(proof) ? 0 : 1);
+    const inOrder = kept
+      .map((proof) => ({ proof, priority: priority(proof) }))
+      .sort((a, b) => a.priority - b.priority);
+    const counted = new Set<string>();
+    let space = this.#limit;
     const surplus: Kept[] = [];
-    for (const each of inOrder) {
-      if (over <= 0) break;
-      if (each.id === added?.id) continue;
-      surplus.push(each);
-      over -= each.size;
+    for (const { proof } of inOrder.reverse()) {
+      space = spaceAfter(proof.files, counted, space);
+      if (space < 0) {
+        if (proof.id !== added?.id) surplus.push(proof);
+        space = 0;
+      }
     }
     return surplus;
   }
@@ -334,7 +444,7 @@ export class Proofs {
       if (
         proof.id === added?.id ||
         this.#itemOf(proof)?.content.state === "ready" ||
-        this.#options.store.hasLeftProof(proof.session, proof.id)
+        this.#options.store.leftProof(proof.session, proof.id)?.state === "ready"
       )
         ready.push(proof);
       else this.#remove(proof);

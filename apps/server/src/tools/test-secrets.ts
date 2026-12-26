@@ -52,6 +52,7 @@ export function setup(
     db?: DatabaseSync;
     clock?: TestClock;
     dataDir?: string;
+    copies?: true;
     pages?: SessionsOptions["pages"];
     capabilities?: Partial<AgentCapabilities>;
     promptSuggestions?: boolean;
@@ -77,6 +78,7 @@ export function setup(
   const gates: { close?: Promise<void> } = {};
   const adapter: AgentAdapter = {
     ...test.adapter,
+    copies: options.copies,
     tools: "http",
     async open(openOptions) {
       const session = await test.adapter.open(openOptions);

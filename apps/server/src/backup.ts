@@ -376,7 +376,7 @@ function quickCheckPasses(db: DatabaseSync): boolean {
   }
 }
 
-function syncFile(path: string): void {
+export function syncFile(path: string): void {
   const fd = openSync(path, "r");
   try {
     fsyncSync(fd);

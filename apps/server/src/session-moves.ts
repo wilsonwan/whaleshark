@@ -161,6 +161,12 @@ export class ComputerMoves {
     db.prepare("DELETE FROM incoming_moves WHERE confirmed < ?").run(
       options.clock.now() - keepConfirmedMs,
     );
+    for (const row of db
+      .prepare(
+        "DELETE FROM outgoing_moves WHERE session NOT IN (SELECT id FROM sessions) RETURNING session",
+      )
+      .all())
+      options.log(`Dropped the move of deleted session ${String(row.session)}`);
     for (const row of db.prepare("SELECT details FROM outgoing_moves").all()) {
       const sent = JSON.parse(String(row.details)) as Sent;
       const claim = sessions.claimComputerMove(sent.session);
