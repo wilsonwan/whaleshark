@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/protocol";
 import type { ReportedLimits } from "./adapter.ts";
-import { nextLimitObservation } from "./usage/limits.ts";
+import { nextLimitObservation, startsNewWindow } from "./usage/limits.ts";
 import { isolatedQuery, type ListingOptions } from "./claude-code-models.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import { runProgram } from "./agent-versions.ts";
@@ -194,14 +194,15 @@ export class ClaudeLimits {
 
   #flush() {
     this.#timer = undefined;
-    this.#next = this.#clock.now() + 10_000;
+    const now = this.#clock.now();
+    this.#next = now + 10_000;
     const latest = this.#latest?.();
     const observations = new Map([...this.#pending].map(([id, { order }]) => [id, order]));
-    const windows = [...this.#pending.values()].map(({ window }) => ({
-      ...window,
-      percentUsed:
-        latest?.windows.find((previous) => previous.id === window.id)?.percentUsed ?? null,
-    }));
+    const windows = [...this.#pending.values()].map(({ window }) => {
+      const previous = latest?.windows.find((item) => item.id === window.id);
+      if (!previous || startsNewWindow(previous, window, now)) return window;
+      return { ...window, percentUsed: previous.percentUsed };
+    });
     this.#publish({ plan: null, banked: null, windows, observations });
     this.#pending.clear();
   }

@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createZstdDecompress } from "node:zlib";
 import { piSessionFolder } from "../pi-program.ts";
+import { isWithin, systemSessionClock } from "../timeline.ts";
 import { readDatabase } from "./native-db.ts";
 import { UsageLog, type NativeUsage } from "./native-log.ts";
 
@@ -101,7 +102,7 @@ export class NativeHistory {
     await this.#active;
   }
   async snapshot() {
-    if (Date.now() - this.#updated > 3000)
+    if (!isWithin(systemSessionClock, this.#updated, 3000))
       await Promise.race([this.refresh(), delay(750, undefined, { ref: false })]);
     return { rows: this.rows, scanning: !!this.#active };
   }

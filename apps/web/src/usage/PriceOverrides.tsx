@@ -1,12 +1,12 @@
 import type { PriceRow } from "@whaleshark/protocol";
-import { useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
 import type { SessionSource, SourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
-import { blank, changedPrices, draft, validate, type Draft } from "./prices";
+import { blank, changedPrices, draft, mergeDraft, validate, type Draft } from "./prices";
 import { machineSave } from "../settings/machine-save";
 import { connectionId } from "./usage";
 import { counts } from "./report";
@@ -21,7 +21,7 @@ const labels = {
 };
 
 const saves = machineSave();
-const typed = new WeakMap<SessionSource, { over: string; rows: Draft[] }>();
+const typed = new WeakMap<SessionSource, { saved: Draft[]; rows: Draft[] }>();
 
 export function machineSettings(state: SourceState | null | undefined, machine: string) {
   if (!state) return null;
@@ -45,13 +45,20 @@ export function PriceOverrides({
 }) {
   const { list } = useAgentList(source);
   const over = JSON.stringify(prices);
-  const saved = prices.map(draft);
+  const saved = useMemo(() => prices.map(draft), [prices]);
+  const saving = saves(source);
   const [rows, setRows] = useState(() => {
     const kept = typed.get(source);
-    return kept?.over === over ? kept.rows : saved;
+    if (!kept) return saved;
+    const submitted = saving.read() === "saving" && validate(kept.rows).rows;
+    if (submitted && !changedPrices(prices, submitted).length) return saved;
+    return mergeDraft(kept.saved, kept.rows, saved);
   });
   const changed = JSON.stringify(rows) !== JSON.stringify(saved);
-  const saving = saves(source);
+  useEffect(() => {
+    if (changed) typed.set(source, { saved, rows });
+    else typed.delete(source);
+  }, [source, saved, rows, changed]);
   const pending = useSyncExternalStore(saving.subscribe, saving.read) === "saving";
   const [message, setMessage] = useState("");
   const prefix = useId();
@@ -63,7 +70,6 @@ export function PriceOverrides({
   const options = Array.from(agents, ([value, label]) => ({ value, label }));
   function edit(next: Draft[]) {
     setRows(next);
-    typed.set(source, { over, rows: next });
     setMessage("");
   }
   async function save() {
