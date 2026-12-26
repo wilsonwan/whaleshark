@@ -24,6 +24,7 @@ internal data class IdleReading(
     val revision: Long?,
     val foreground: AppVisibility?,
     val interrupt: Set<String>,
+    val hurried: Boolean = false,
 )
 
 /**
@@ -96,7 +97,11 @@ internal class IdleChecks(
         return fullReply()?.takeIf { current(reading, it) }
     }
 
-    suspend fun await(target: VerifiedTarget, wake: MutableStateFlow<IdleReading?>): IdleReading? {
+    suspend fun await(
+        target: VerifiedTarget,
+        wake: MutableStateFlow<IdleReading?>,
+        serverIdle: suspend () -> Boolean = machine::serverIdle,
+    ): IdleReading? {
         val signals =
             combine(
                 machine.attaches,
@@ -123,7 +128,7 @@ internal class IdleChecks(
             }
             if (changedTarget()) return null
             wake.value?.let { requested ->
-                if (current(requested)) return requested
+                if (current(requested)) return requested.copy(hurried = true)
                 wake.compareAndSet(requested, null)
             }
             if (needsBaseline()) {
@@ -135,11 +140,17 @@ internal class IdleChecks(
                 continue
             }
             val start = read(target, true) ?: continue
-            val interrupted =
-                withTimeoutOrNull(60.seconds) {
+            val interval = 5.seconds
+            var quiet = 0.seconds
+            while (current(start) && wake.value == null) {
+                val idle = serverIdle()
+                if (!current(start) || wake.value != null) break
+                if (idle && quiet >= 60.seconds) return start
+                quiet = if (idle) quiet + interval else 0.seconds
+                withTimeoutOrNull(interval) {
                     signals.first { !current(start) || wake.value != null }
                 }
-            if (interrupted == null && current(start)) return start
+            }
         }
     }
 }

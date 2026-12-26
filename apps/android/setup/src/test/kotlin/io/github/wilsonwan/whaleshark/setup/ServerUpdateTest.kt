@@ -17,6 +17,7 @@ private const val OTHER = "abcdefabcdef"
 
 class ServerUpdateTest : SetupFixture() {
     private val scripts = Scripts()
+    @Volatile private var serverBusy = false
     private lateinit var connections: MachineConnections
     private lateinit var setup: MachineSetup
     private lateinit var update: ServerUpdate
@@ -42,6 +43,7 @@ class ServerUpdateTest : SetupFixture() {
         features: List<String> = emptyList(),
         busy: Boolean = false,
     ) {
+        serverBusy = busy
         val setting = allowed?.let { ""","updateByItself":$it""" }.orEmpty()
         val entities =
             """{"epoch":"e","seq":1,"reset":true,"entities":[
@@ -54,7 +56,7 @@ class ServerUpdateTest : SetupFixture() {
             Reply.Success(
                 it.id,
                 Json.parseToJsonElement(
-                        if (it.method == "server.activity") """{"busy":$busy}""" else entities
+                        if (it.method == "server.activity") """{"busy":$serverBusy}""" else entities
                     )
                     .jsonObject,
             )
@@ -304,6 +306,34 @@ class ServerUpdateTest : SetupFixture() {
             listOf("stage", "install"),
             scripts.calls.filter { it in listOf("stage", "install") },
         )
+    }
+
+    @Test
+    fun aServerInstallHoldsTheStagedUpdate() = loopback {
+        computer(busy = true)
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        assertTrue("stage" in scripts.calls)
+        assertFalse("install" in scripts.calls)
+        stage<UpdateStage.Waiting> { it.keepOpen }
+        update.cancel()
+    }
+
+    @Test
+    fun workStartingDuringStagingAlsoHoldsTheInstallUntilUpdateNow() = loopback {
+        computer()
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        scripts.before = { command, _ -> if (command == "stage") serverBusy = true }
+        update.update()
+        assertFalse("install" in scripts.calls)
+        stage<UpdateStage.Waiting> { it.keepOpen }
+        update.updateNow()
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        assertEquals(1, scripts.calls.count { it == "stage" })
     }
 
     @Test

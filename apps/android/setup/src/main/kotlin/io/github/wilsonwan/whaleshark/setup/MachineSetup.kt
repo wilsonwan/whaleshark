@@ -687,10 +687,11 @@ internal constructor(
                     if (needsIdle)
                         initial ?: idle.read(target, false) ?: throw Stop(idleFailure(target))
                     else null
-                installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
-                    validate(shown, facts, saved != null)
-                }
-                null
+                val installed =
+                    installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
+                        validate(shown, facts, saved != null)
+                    }
+                if (installed) null else stage
             }
         }
 
@@ -706,8 +707,10 @@ internal constructor(
             stamp: IdleReading?,
             ifStopped: Boolean,
             verify: () -> Unit,
-        ) {
+        ): Boolean {
             val subscription = stamp?.let { fresh(it) }
+            if (action == Action.UPDATE && stamp != null && !stamp.hurried && !machine.serverIdle())
+                return false
             install(
                     stage,
                     ifStopped,
@@ -733,6 +736,7 @@ internal constructor(
                     },
                 )
                 .value()
+            return true
         }
 
         private suspend fun waitForIdle(stage: Stage, answer: CompletableDeferred<Outcome>) {
@@ -752,16 +756,19 @@ internal constructor(
                     waiting.wake.value = null
                 }
                 try {
-                    open(false, stage.target) {
-                        if (!idle.current(start)) throw Stop(idleFailure(target), restart = true)
-                        val facts = inspect()
-                        if (!idle.current(start)) throw Stop(idleFailure(target), restart = true)
-                        validate(shown, facts, waking = true)
-                        installChecked(stage, start, ifStopped = false) {
+                    val installed =
+                        open(false, stage.target) {
+                            if (!idle.current(start))
+                                throw Stop(idleFailure(target), restart = true)
+                            val facts = inspect()
+                            if (!idle.current(start))
+                                throw Stop(idleFailure(target), restart = true)
                             validate(shown, facts, waking = true)
+                            installChecked(stage, start, ifStopped = false) {
+                                validate(shown, facts, waking = true)
+                            }
                         }
-                    }
-                    return
+                    if (installed) return
                 } catch (stop: Stop) {
                     if (stop.failure.reason == NeedsPersonReason.SignInNeeded) {
                         synchronized(lock) { if (job.isActive) reusable = stage }
@@ -773,8 +780,8 @@ internal constructor(
                         )
                     }
                     if (!stop.restart || changed) throw stop
-                    running.update { it.copy(step = null, waiting = true) }
                 }
+                running.update { it.copy(step = null, waiting = true) }
             }
         }
 

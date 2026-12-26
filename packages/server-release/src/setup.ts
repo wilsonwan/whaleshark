@@ -64,6 +64,55 @@ report() {
 }
 `;
 
+const publication = `claimPublication() {
+  claim=$program/.handover-$1
+  ln -sT "$$" "$claim" || changed
+  trap 'rm -f -- "$claim"' EXIT
+  for other in "$program"/.handover-*; do
+    [ "$other" != "$claim" ] || continue
+    owner=$(readlink "$other") || continue
+    case "$owner" in ''|*[!0-9]*) continue ;; esac
+    [ ! -d "/proc/$owner" ] || changed
+  done
+}
+`;
+
+const recoverPublication =
+  publication +
+  `needsRecovery() {
+  enabled=
+  running && [ "$target" = ".update-$id" ] && [ "\${#id}" = 12 ] &&
+    [ "$(cat "$job/state" 2>/dev/null)" = download ] || return 1
+  [ ! -e "$job/starts" ] && [ "$(readlink "$job/verdict")" != install ] || return 1
+  [ -e "$unitFile" ] || return 0
+  [ -r "$unitFile" ] || return 1
+  grep -Fq "/.update-$id/run.sh" "$unitFile"
+  case "$?" in 1) return 0 ;; 0) ;; *) return 1 ;; esac
+  enabled=$(systemctl --user is-enabled "$unit" 2>/dev/null)
+  case "$enabled" in enabled|disabled) ;; *) return 1 ;; esac
+  status=$(systemctl --user show --property=ActiveState,Job "$unit" 2>/dev/null) || return 1
+  [ "$status" = ActiveState=inactive ]
+}
+if needsRecovery; then (
+  changed() { exit 0; }
+  claimPublication "probe-$$"
+  needsRecovery || exit 0
+  rm -f -- "$program/.handover-$id"
+  if [ "$enabled" = enabled ]; then
+    if systemctl --user daemon-reload >/dev/null 2>&1; then
+      needsRecovery || exit 0
+      [ "$enabled" = enabled ] && [ ! -L "$job/verdict" ] &&
+        systemctl --user start "$unit" --no-block >/dev/null 2>&1 && exit 0
+    fi
+    [ "$enabled" = enabled ] && systemctl --user disable "$unit" >/dev/null 2>&1
+  fi
+  ln -sT cancel "$job/verdict" 2>/dev/null || [ "$(readlink "$job/verdict")" = cancel ] || exit 0
+  echo "failed $version The service manager there did not take the update." > "$job/result" &&
+    mv -f "$job/result" "$program/.update-result"
+  rm -f -- "$link" && rm -rf -- "$job" "$program/.stage-$id"
+); fi
+`;
+
 const probe =
   common +
   space +
@@ -104,7 +153,7 @@ elif [ -e "$program/current" ] || { [ -d "$program" ] && [ ! -x "$program" ]; };
 else echo current=none
 fi
 if [ -e "$config/systemd/user/whaleshark-server.service" ]; then echo service=yes; else echo service=no; fi
-report
+${recoverPublication}report
 count=0
 for dir in "$program"/[0-9]*; do
   [ -d "$dir" ] && [ ! -L "$dir" ] || continue
@@ -436,19 +485,6 @@ const copied = (from: string) => `mkdir "$stage" && ln -sT "$$" "$stage/.active"
   cp -R -- ${quoted(from)} "$stage/unpack" && mv -T "$stage/unpack" "$bundle" && rm -- "$stage/.active" || {
   rm -rf -- "$stage"
   fail 'The server could not be copied. The disk may be full.'
-}
-`;
-
-const publication = `claimPublication() {
-  claim=$program/.handover-$1
-  ln -sT "$$" "$claim" || changed
-  trap 'rm -f -- "$claim"' EXIT
-  for other in "$program"/.handover-*; do
-    [ "$other" != "$claim" ] || continue
-    owner=$(readlink "$other") || continue
-    case "$owner" in ''|*[!0-9]*) continue ;; esac
-    [ ! -d "/proc/$owner" ] || changed
-  done
 }
 `;
 

@@ -158,7 +158,10 @@ versions=0.9.0
 
 class MachineServerPanelTest : ShellFixture() {
     private val scope by lazy { app.scope + SupervisorJob(app.scope.coroutineContext.job) }
-    private var peer = PanelPeer()
+    private var peer = PanelPeer {
+        if (it.method == "server.activity") Json.parseToJsonElement("""{"busy":false}""").jsonObject
+        else null
+    }
     private val address = Address("test.example", 22)
     private lateinit var machine: MachineConnection
     private lateinit var setup: MachineSetup
