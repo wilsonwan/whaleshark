@@ -1111,6 +1111,15 @@ export class SessionStore {
     };
   }
 
+  readyBuilds(session: string, app: string): string[] {
+    return this.db
+      .prepare(`SELECT id FROM timeline_items WHERE session_id = ?
+        AND json_extract(body, '$.kind') = 'build' AND json_extract(body, '$.app') = ?
+        AND json_extract(body, '$.state') = 'ready'`)
+      .all(session, app)
+      .map((row) => String(row.id));
+  }
+
   buildSessions(id: string): string[] {
     return this.db
       .prepare(`SELECT i.session_id FROM sessions s CROSS JOIN timeline_items i

@@ -36,6 +36,7 @@ async function open(buildBytes?: number) {
     return keep(bytes.length, pieces());
   };
   const h = setup({
+    copies: true,
     pages: { ...testPages, dataDir, readBuild, ...(buildBytes && { buildBytes }) },
   });
   const { builds } = h.sessions;
@@ -153,13 +154,38 @@ test("discarded builds make room before older builds are evicted", async () => {
   expect(h.kept().sort()).toEqual([first, last].map((id) => id + ".apk").sort());
 });
 
+test.each([true, false])(
+  "a new build replaces only the card in the offering conversation (copy: %s)",
+  async (inCopy) => {
+    const { h, build, copy } = await copiedBuild();
+    const offering = inCopy ? copy : h.session;
+    const other = inCopy ? h.session : copy;
+    const next = await h.offered(pantry, offering);
+    expect(h.cards(offering)).toMatchObject([
+      { build, state: "replaced" },
+      { build: next, state: "ready" },
+    ]);
+    expect(h.cards(other)).toMatchObject([{ build, state: "ready" }]);
+    expect(readFileSync(h.builds.find(build).file)).toEqual(testApk());
+    h.report({ type: "turn-ended", outcome: "done" });
+    await h.offered(pantry, other);
+    expect(h.kept()).not.toContain(build + ".apk");
+  },
+);
+
 async function copiedBuild(limit?: number) {
   const h = await open(limit);
   const build = await h.offered();
-  const copy = h.sessions.start({ project: projectId, agent: "test" }).session.id;
+  h.report({ type: "reference", reference: "ses_a" });
+  h.report({ type: "point", point: { before: "msg_one" } });
+  h.report({ type: "turn-ended", outcome: "done" });
+  const { session: copy } = h.sessions.copySession({
+    session: h.session,
+    item: h.items(h.session)[0]!.id,
+  });
   const points = new PointStore(h.db);
   const { seq } = h.cards()[0]!;
-  points.copy(h.session, copy, seq + 1);
+
   return { h, build, copy, points, seq };
 }
 
@@ -199,11 +225,35 @@ test("a copy keeps its build after the original is deleted", async () => {
   expect(() => h.builds.find(build)).toThrow("not kept");
 });
 
+test("a shared build still counts towards the limit when the original replaces it", async () => {
+  const { h, build, copy } = await copiedBuild(testApk().length);
+  const next = await h.offered();
+  expect(h.cards()).toMatchObject([
+    { build, state: "replaced" },
+    { build: next, state: "ready" },
+  ]);
+  expect(h.cards(copy)).toMatchObject([{ build, state: "gone" }]);
+  expect(h.kept()).toEqual([next + ".apk"]);
+});
+
 test("evicting a shared build updates its visible copy", async () => {
   const { h, build, copy, points, seq } = await copiedBuild(testApk().length);
   points.leave(h.session, seq);
   await h.offered(pantry, await h.started());
   expect(h.cards(copy)).toMatchObject([{ build, state: "gone" }]);
+});
+
+test("undo in the original restores the APK after a copy replaces its build", async () => {
+  const { h, build, copy, points, seq } = await copiedBuild();
+  points.leave(h.session, seq);
+  const next = await h.offered(pantry, copy);
+  points.comeBack(h.session, seq, h.sessions);
+  expect(h.cards()).toMatchObject([{ build, state: "ready" }]);
+  expect(readFileSync(h.builds.find(build).file)).toEqual(testApk());
+  expect(h.cards(copy)).toMatchObject([
+    { build, state: "replaced" },
+    { build: next, state: "ready" },
+  ]);
 });
 
 test("undo in a copy notices a build replaced in the original", async () => {

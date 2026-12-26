@@ -8,7 +8,6 @@ import {
   maxBuildAboutLength,
   maxBuildNameLength,
   type BuildItem,
-  type BuildState,
 } from "@whaleshark/protocol";
 import { preparePrivateFolder } from "../backup.ts";
 import type { Files } from "../files-methods.ts";
@@ -57,8 +56,6 @@ interface Kept {
   size: number;
   keptAt: number;
 }
-
-type Ended = Exclude<BuildState, "ready">;
 
 const ending = ".apk";
 const safeName = /^[\w-]+$/;
@@ -274,53 +271,70 @@ export class Builds {
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
     const scan = new StoredFileScan(this.#options, "builds");
     const kept = this.#ready(scan, session);
-    const replaced = kept.filter(
-      (each) => each.session === session && this.#itemOf(each)?.content.app === build.app,
+    const replaced = new Set(store.readyBuilds(session, build.app));
+    const removed = kept.filter(
+      (each) =>
+        replaced.has(each.id) &&
+        store.buildSessions(each.id).length === 1 &&
+        (each.session === session || !store.hasLeftBuild(each.id)),
     );
-    const others = kept.filter((each) => !replaced.includes(each));
-    const ended = new Map<Kept, Ended>(scan.complete ? this.#surplus(others, build.size) : []);
-    for (const each of replaced) ended.set(each, "replaced");
-    this.#end(ended, session, () =>
-      timeline(session).addNow(
-        id,
-        { kind: "build", build: id, platform: "android", state: "ready", ...build },
-        clock.now(),
-      ),
-    );
+    const others = kept.filter((each) => !removed.includes(each));
+    const gone = scan.complete ? this.#surplus(others, build.size) : [];
+    this.#end(gone, {
+      session,
+      replaced,
+      add: () =>
+        timeline(session).addNow(
+          id,
+          { kind: "build", build: id, platform: "android", state: "ready", ...build },
+          clock.now(),
+        ),
+    });
+    for (const each of removed) this.#remove(each);
   }
 
   /** What goes to make room for so many bytes: first what archived sessions hold, the oldest first. */
-  #surplus(kept: readonly Kept[], extra: number): [Kept, Ended][] {
+  #surplus(kept: readonly Kept[], extra: number): Kept[] {
     const { store } = this.#options;
     const isArchived = ({ session }: Kept) => store.session(session)?.archivedAt !== null;
     const inOrder = [...kept.filter(isArchived), ...kept.filter((each) => !isArchived(each))];
     let over = inOrder.reduce((sum, { size }) => sum + size, extra) - this.#limit;
-    const surplus: [Kept, Ended][] = [];
+    const surplus: Kept[] = [];
     for (const each of inOrder) {
       if (over <= 0) break;
-      surplus.push([each, "gone"]);
+      surplus.push(each);
       over -= each.size;
     }
     return surplus;
   }
 
-  /** Takes builds away in one step with `add`, which adds to the timeline of `session`. */
-  #end(ended: ReadonlyMap<Kept, Ended>, session?: string, add?: () => void): void {
+  #end(
+    gone: readonly Kept[],
+    offer?: { session: string; replaced: Set<string>; add: () => void },
+  ): void {
     const { clock, timeline } = this.#options;
-    const items = [...ended].flatMap(([{ id }, state]) =>
+    const items = gone.flatMap(({ id }) =>
       this.#options.store.buildSessions(id).flatMap((owner) => {
+        if (owner === offer?.session && offer.replaced.has(id)) return [];
         const item = this.#itemOf({ session: owner, id });
-        return item ? [{ item, state, timeline: timeline(owner) }] : [];
+        return item ? [{ item, timeline: timeline(owner) }] : [];
       }),
     );
     const timelines = new Set(items.map((each) => each.timeline));
-    if (session !== undefined) timelines.add(timeline(session));
+    if (offer) timelines.add(timeline(offer.session));
     Timeline.commitAll([...timelines], () => {
-      for (const { item, state, timeline: own } of items)
-        own.rewrite(item, { ...item.content, state }, clock.now());
-      add?.();
+      for (const { item, timeline: own } of items)
+        own.rewrite(item, { ...item.content, state: "gone" }, clock.now());
+      if (!offer) return;
+      const { session, replaced, add } = offer;
+      for (const id of replaced) {
+        const item = this.#itemOf({ id, session });
+        if (item)
+          timeline(session).rewrite(item, { ...item.content, state: "replaced" }, clock.now());
+      }
+      add();
     });
-    for (const build of ended.keys()) this.#remove(build);
+    for (const build of gone) this.#remove(build);
   }
 
   #ready(scan: StoredFileScan, offering?: string): Kept[] {
@@ -334,6 +348,6 @@ export class Builds {
   #prune(): void {
     const scan = new StoredFileScan(this.#options, "builds");
     const offered = this.#ready(scan);
-    if (scan.complete) this.#end(new Map(this.#surplus(offered, 0)));
+    if (scan.complete) this.#end(this.#surplus(offered, 0));
   }
 }

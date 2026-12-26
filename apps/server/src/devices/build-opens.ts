@@ -34,7 +34,7 @@ interface Opening {
   device: string;
   /** The id of the device before it started. */
   before: string;
-  build: DeviceBuild;
+  build: DeviceBuild & { seq: number };
   /** Fires when another build is opened there, or the server stops. */
   end: AbortController;
 }
@@ -135,9 +135,10 @@ export class BuildOpens {
     const { signal } = opening.end;
     try {
       const device = await started;
-      signal.throwIfAborted();
       this.#place(opening, device);
+      signal.throwIfAborted();
       await this.#ready(opening);
+      signal.throwIfAborted();
       uses.touched(device);
       this.#tell(opening, { id: build.id, state: "installing" });
       const handle = await open(build.file).catch((error: unknown) => {
@@ -207,7 +208,12 @@ export class BuildOpens {
 
   #place(opening: Opening, device: string): void {
     const other = this.#openings.get(device);
-    if (other === opening) return;
+    if (other === opening || opening.end.signal.aborted) return;
+    if (other && other.build.seq > opening.build.seq) {
+      opening.end.abort();
+      this.#remove(opening);
+      return;
+    }
     other?.end.abort();
     if (this.#openings.get(opening.device) === opening) this.#openings.delete(opening.device);
     opening.device = device;
