@@ -2733,7 +2733,7 @@ A size out of bounds is `invalid_params`. Over a limit of terminals, `terminals.
 
 ## Devices
 
-A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there and, when it announces `device-start`, those that are off. With `device-phones` it also lists real phones, see [Real phones](#real-phones). A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
+A server that announces `devices` shows the screens of the devices of its computer live. It lists the Android emulators that run there and, when it announces `device-start`, those that are off. With `device-phones` it also lists real phones, see [Real phones](#real-phones). With `agent-desktops` on both sides it includes [Linux desktops](#linux-desktops). A client takes every `kind`, `platform` and `state` below, also those that the server does not send yet. The schemas refuse any other, so a new one comes only with a feature flag. Guests have no part in this.
 
 | Method                 | Params                                                                                    | Result                                                                                      |
 | ---------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -2742,7 +2742,7 @@ A server that announces `devices` shows the screens of the devices of its comput
 | `devices.attach`       | `device`: its id. `transfer`: a transfer number the client chooses. `quality`: see below. | An empty object. The screen follows as data frames.                                         |
 | `devices.detach`       | `transfer`.                                                                               | An empty object, also for a transfer the connection does not have.                          |
 | `devices.giveBack`     | `device`: its id.                                                                         | An empty object, also when no agent waits.                                                  |
-| `devices.start`        | `device`: its id.                                                                         | `device`: its id from now on.                                                               |
+| `devices.start`        | `device`: its id, or `session` for a Linux desktop.                                       | `device`: its id from now on.                                                               |
 | `devices.stop`         | `device`: its id.                                                                         | An empty object, once it is off.                                                            |
 | `devices.setAtOnce`    | `count`: 1 to 3.                                                                          | An empty object.                                                                            |
 | `devices.create`       | `settings`: see below.                                                                    | `device`: the id of the new emulator, which is off.                                         |
@@ -2756,14 +2756,14 @@ A server that announces `devices` shows the screens of the devices of its comput
 | `devices.cancelTools`  | None.                                                                                     | An empty object, once nothing is being installed.                                           |
 | `devices.openBuild`    | `build`: its id. Maybe `device`: its id.                                                  | `device`: its id from now on. See [Builds to try](#builds-to-try).                          |
 
-| Event             | Data                                                                                                                                |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `devices.changed` | `tools`, `devices`, `emulators` and `setup`: the whole list, after any change to it. Sent to a connection that listed with `watch`. |
-| `devices.ended`   | `transfer` and `reason`: `gone` when the device stopped, `failed` when its picture cannot be had. The transfer is closed.           |
+| Event             | Data                                                                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devices.changed` | `tools`, `devices`, `emulators`, `setup` and `desktopSetup`: the whole list, after any change to it. Sent to a connection that listed with `watch`. |
+| `devices.ended`   | `transfer` and `reason`: `gone` when the device stopped, `failed` when its picture cannot be had. The transfer is closed.                           |
 
-`tools` is `ready`, `missing` when the computer has no tools for devices, or `failed` when they do not answer. A device has `id`, `name`, `kind` (`emulator` or `phone`), `platform` (`android` or `ios`), maybe `version`, and `state`: `off`, `starting`, `ready`, `unauthorized` when the person has yet to allow it on the device, or `offline`. Only a `ready` device can be attached. The server looks for devices only while a connection watches the list or shows a device, and reads a screen only while a connection shows it. It also looks while it has an emulator to start or one that it started.
+For Android, `tools` is `ready`, `missing` when the computer has no tools for devices, or `failed` when they do not answer. A device has `id`, `name`, `kind` (`emulator`, `phone` or `desktop`), `platform` (`android`, `ios` or `linux`), maybe `version`, and `state`: `off`, `starting`, `ready`, `unauthorized` when the person has yet to allow it on the device, or `offline`. Only a `ready` device can be attached. The server looks for devices only while a connection watches the list or shows a device, and reads a screen only while a connection shows it. It also looks while it has an emulator to start or one that it started.
 
-`quality` is the best the client wants. `high` is at most 1280 pixels long, with up to 60 pictures a second in 4 Mbit/s. `low` is at most 1024 pixels long, with up to 30 pictures a second in 1 Mbit/s. `still` is whole images, at most one a second, for a client that cannot decode the video. The server goes from `high` to `low` when the line falls behind again and again, and to images when the device gives no video. A client therefore takes every size and both sorts of picture on any transfer. It attaches again to get `high` back. A device that could not encode `high` in time stays in `low` for five minutes.
+`quality` is the best the client wants. On Android, `high` is at most 1280 pixels long, with up to 60 pictures a second in 4 Mbit/s. `low` is at most 1024 pixels long, with up to 30 pictures a second in 1 Mbit/s. `still` is whole images, at most one a second, for a client that cannot decode the video. The server goes from `high` to `low` when the line falls behind again and again, and to images when the device gives no video. A client therefore takes every size and both sorts of picture on any transfer. It attaches again to get `high` back. A device that could not encode `high` in time stays in `low` for five minutes.
 
 ### The frames of a screen
 
@@ -2789,7 +2789,24 @@ A server that announces `device-input` takes data frames for what the person doe
 | 6, text    | UTF-8, at most 16 KiB. It goes to the field that has the focus on the device. Text that no key of the device makes, or is over 300 bytes, goes through the device's clipboard, which then gets back its text. |
 | 7, rotate  | Nothing. The screen turns between upright and sideways. A new size follows.                                                                                                                                   |
 
-A place is two numbers of 2 bytes, from 0 at the left and top to 65535 at the right and bottom. The fingers of each transfer are its own. The server lifts those that are down, without a tap, when the transfer ends or its quality changes, and leaves out a finger that never went down. While the server sends images and no video, it does nothing with these frames. `encodeDeviceInput` makes them.
+A place is two numbers of 2 bytes, from 0 at the left and top to 65535 at the right and bottom. The fingers of each transfer are its own. The server lifts those that are down, without a tap, when the transfer ends or its quality changes, and leaves out a finger that never went down. On Android the server ignores these frames while sending whole images. `encodeDeviceInput` makes them.
+
+### Linux desktops
+
+Only Linux servers announce `agent-desktops`. A client must announce it too. Otherwise the server omits desktop rows and `desktopSetup` from both `devices.list` and `devices.changed`, and refuses desktop requests. With an older server, leave out desktop requests and frames.
+
+With the feature in use, `devices.start` takes `{ session }` to start or find the desktop of an open session. It returns `{ device }`, the id for this run. Its row has `kind: "desktop"`, `platform: "linux"`, `state: "ready"`, the session id in `session` and its title in `name`. Use that device id for `devices.attach`, `devices.giveBack` and `devices.stop`. Emulator settings and Android builds do not apply. Each list request checks again for missing programs. If any are missing, `desktopSetup.missing` lists their names and `desktopSetup.command`, when present, is a command for the person to run.
+
+A desktop starts at 1280 × 800. A size change precedes the next full picture. All qualities send whole PNG images (flags 1 and 2) on change, at most 15 a second for `high` and 5 for `low` and `still`. Confirm the data as usual. The server finishes the current image before asking for the latest changes.
+
+Input works in all three qualities. Finger 0 holds the left button, scroll moves the wheel and text may temporarily replace the desktop clipboard to paste Unicode. Rotate and Android Home do nothing. Two more client frames use the same big-endian numbers and places as above. `encodeDesktopInput` makes them. Receivers without the feature skip them.
+
+| First byte | Then                                                                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------------------- |
+| 8, pointer | One byte for all buttons held (1 left, 2 middle, 4 right, added together, 0 for hover), then the 4-byte place. |
+| 9, keysym  | One byte for down (1) or up (0), then the unsigned 4-byte X keysym.                                            |
+
+The server releases held buttons and keys when the transfer ends. The same rules for handing control back to an agent apply as on an emulator.
 
 ### Starting and stopping emulators
 

@@ -952,6 +952,9 @@ function serverHandlers(
   });
   const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
+    ...(process.platform === "linux" && {
+      desktops: { dataDir: parts.dataDir, directory: parts.directory },
+    }),
     notes,
     memory:
       options.memory ??

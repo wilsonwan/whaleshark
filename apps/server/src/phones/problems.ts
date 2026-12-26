@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { PairingRefusal } from "@whaleshark/protocol";
+import { linuxSystems, readLinuxRelease } from "../linux-systems.ts";
 
 export type Refusal = Omit<PairingRefusal, "state">;
 
@@ -14,9 +15,7 @@ function readable(path: string): string {
 
 /** The command that turns the SSH server on, for the systems it is known for. */
 export function sshCommand(osRelease: string): string | undefined {
-  const words = (name: string) =>
-    new RegExp(`^${name}=["']?([^"'\n]*)`, "m").exec(osRelease)?.[1]?.split(" ") ?? [];
-  const systems = [...words("ID"), ...words("ID_LIKE")];
+  const systems = linuxSystems(osRelease);
   if (systems.includes("debian") || systems.includes("ubuntu"))
     return "sudo apt install -y openssh-server && sudo systemctl enable --now ssh";
   if (systems.includes("fedora"))
@@ -27,7 +26,7 @@ export function sshCommand(osRelease: string): string | undefined {
 export function noSsh(name: string, port: number | undefined, osRelease?: string): Refusal {
   if (port !== undefined && port !== 22)
     return { reason: "no-ssh", message: `No SSH server answers on port ${port} of ${name}.` };
-  const command = sshCommand(osRelease ?? readable("/etc/os-release"));
+  const command = sshCommand(osRelease ?? readLinuxRelease());
   return {
     reason: "no-ssh",
     message: command

@@ -4,6 +4,7 @@ import { compatible, featuresInUse, serverFeatures } from "./version.ts";
 describe("compatibility", () => {
   test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
+      "agent-desktops",
       "dictation",
       "portForwardStreams",
       "schedule-checks",

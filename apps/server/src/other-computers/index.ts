@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readLinuxRelease } from "../linux-systems.ts";
 import { userInfo } from "node:os";
 import type { ListedComputer } from "@whaleshark/protocol";
 import type { Transfers } from "../connection.ts";
@@ -60,13 +60,7 @@ export function otherComputers(options: OtherComputersOptions): {
       inWindows: runsInWsl(),
       clock,
       log,
-      osRelease: () => {
-        try {
-          return readFileSync("/etc/os-release", "utf8");
-        } catch {
-          return "";
-        }
-      },
+      osRelease: readLinuxRelease,
     });
   return {
     current: () => {

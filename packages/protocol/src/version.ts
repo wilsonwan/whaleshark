@@ -30,6 +30,7 @@ import { proofsFeature } from "./proofs.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import { deviceToolsFeature } from "./device-tools.ts";
 import {
+  agentDesktopsFeature,
   deviceMakeFeature,
   devicePairFeature,
   devicePhonesFeature,
@@ -313,6 +314,7 @@ export const androidAppName = "whaleshark-android";
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
+ * `agent-desktops`: a Linux server includes session desktops for clients that also announce it.
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
@@ -354,6 +356,7 @@ export const androidAppName = "whaleshark-android";
  * shared for use, with the client method `browser.film`.
  */
 export const serverFeatures: readonly string[] = [
+  agentDesktopsFeature,
   "dictation",
   "portForwardStreams",
   "schedule-checks",

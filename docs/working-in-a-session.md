@@ -429,6 +429,28 @@ when you close it. If the phone asks for it, update **Android System WebView** i
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
 
+## A Linux desktop for a session
+
+A Linux computer can give a session its own screen in memory. It works without a monitor and without
+anyone signed in at the computer. The screen starts at 1280 × 800 and takes the session's name.
+Watching and taking over need an app that supports Linux desktops. The server support comes first.
+
+If programs are missing, the server lists them and, on systems it recognises, gives you one command
+to run on that computer. It never installs them or asks for your password. On Ubuntu or Debian, run
+`sudo apt install tigervnc-standalone-server openbox dbus-daemon`. Ask for the device list again
+after installation.
+
+A session gets one desktop. Up to three can run on the computer if it has enough free memory.
+When you use the mouse, touch the screen or type, the agent waits. Give control back to let it
+continue right away, or leave the controls alone for 30 seconds.
+
+Closing the view lets programs keep running. After 30 minutes without anyone watching or using
+the desktop, it closes. Stopping it, archiving or deleting the session, or stopping the server
+also closes it and ends its programs. Save your work first. Files you saved stay on the computer.
+
+The screen is separate, but programs have the same access to your files as the agent.
+See [What stays private](what-stays-private.md).
+
 ## Use an Android emulator or phone
 
 You can see and use the Android emulators of the session's computer, and the phones that are connected
