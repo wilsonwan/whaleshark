@@ -48,14 +48,12 @@ class KeptCommentsTest {
     }
 
     @Test
-    fun thoseWrittenLongestAgoGoFirst() = runTest {
-        var time = 0L
-        val comments = KeptComments(backgroundScope, app) { time++ }
+    fun noneMakesRoomForAnother() = runTest {
+        val comments = KeptComments(backgroundScope, app)
         repeat(60) { comments.keep("m", "s$it", listOf(comment("$it"))) }
         wait { store.all.size == 60 }
         val again = KeptComments(backgroundScope, app).also { it.load() }
-        assertEquals(emptyList<LineComment>(), again.on("m", "s9"))
-        assertEquals("10", again.on("m", "s10").single().text)
-        wait { store.all.size == 50 }
+        repeat(60) { assertEquals("$it", again.on("m", "s$it").single().text) }
+        assertEquals(60, store.all.size)
     }
 }
