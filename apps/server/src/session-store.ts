@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { requireDurableWrite } from "./full-disk.ts";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
@@ -236,6 +237,13 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
     });
     throw error;
   }
+}
+
+export function inDurableTransaction<T>(db: DatabaseSync, change: () => T): T {
+  return inTransaction(db, () => {
+    requireDurableWrite(db);
+    return change();
+  });
 }
 
 export function folderOwner(db: DatabaseSync, id: string) {
@@ -477,6 +485,13 @@ export class SessionStore {
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       fast INTEGER NOT NULL,
       ultracode INTEGER NOT NULL
+    ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS delayed_queues (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+    ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS worktree_renames (
+      worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+      original TEXT NOT NULL
     ) STRICT`);
     this.#insertSession = db.prepare(
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, started_away, started_away_depth, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -800,6 +815,7 @@ export class SessionStore {
   }
 
   attachWorktree(sessionId: string, worktreeId: string): void {
+    this.#clearRename(worktreeId);
     this.db
       .prepare("UPDATE sessions SET worktree_id = ?, checkout = NULL WHERE id = ?")
       .run(worktreeId, sessionId);
@@ -808,7 +824,47 @@ export class SessionStore {
       .run(sessionId, worktreeId);
   }
 
+  delayQueue(id: string) {
+    this.db.prepare("INSERT OR IGNORE INTO delayed_queues VALUES (?)").run(id);
+  }
+
+  clearDelay(id: string) {
+    return this.db.prepare("DELETE FROM delayed_queues WHERE session_id=?").run(id).changes !== 0;
+  }
+
+  delayedQueues() {
+    return this.db
+      .prepare("SELECT session_id FROM delayed_queues")
+      .all()
+      .map((row) => String(row.session_id));
+  }
+
+  pendingRename(id: string) {
+    const row = this.db
+      .prepare("SELECT original FROM worktree_renames WHERE worktree_id=?")
+      .get(id);
+    return {
+      original: row && String(row.original),
+      resolve: (branch: string) =>
+        inDurableTransaction(this.db, () => {
+          this.#updateBranch(id, branch);
+          this.#clearRename(id);
+        }),
+    };
+  }
+
+  #clearRename(id: string) {
+    this.db.prepare("DELETE FROM worktree_renames WHERE worktree_id=?").run(id);
+  }
+
   setWorktreeBranch(id: string, branch: string): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO worktree_renames SELECT id,branch FROM worktrees WHERE id=?")
+      .run(id);
+    this.#updateBranch(id, branch);
+  }
+
+  #updateBranch(id: string, branch: string) {
     this.db.prepare("UPDATE worktrees SET branch = ? WHERE id = ?").run(branch, id);
     this.db.prepare("UPDATE sessions SET checkout = NULL WHERE worktree_id = ?").run(id);
   }

@@ -293,6 +293,10 @@ export class CutOffStore {
   }
 
   /** Whether something of the session would be cut off now, or was before and is not told yet. */
+  running(session: string): boolean {
+    return this.#running.has(session);
+  }
+
   has(session: string): boolean {
     return this.#left.has(session) || this.#turns.has(session) || this.#running.has(session);
   }

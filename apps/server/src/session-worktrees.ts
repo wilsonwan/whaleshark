@@ -5,7 +5,12 @@ import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { Files } from "./files-methods.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
-import { inTransaction, SessionStore, type StoredWorktree } from "./session-store.ts";
+import {
+  inDurableTransaction,
+  inTransaction,
+  SessionStore,
+  type StoredWorktree,
+} from "./session-store.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -114,7 +119,12 @@ export class SessionWorktrees {
       Promise.all(
         [...left.values()].map(async (records) => {
           for (const stored of records) {
-            const plan = { ...stored, commit: stored.baseCommit };
+            const plan = {
+              ...stored,
+              commit: stored.baseCommit,
+              recoveryProject: stored.project,
+              rename: this.#store.pendingRename(stored.id),
+            };
             if (await this.#rollBack(stored.project, plan)) {
               this.#options.log(
                 `Rolled back the worktree ${stored.id} that a start left unfinished`,
@@ -209,7 +219,7 @@ export class SessionWorktrees {
       ...(wanted.hint === undefined ? {} : { hint: wanted.hint }),
       planned: (plan) => {
         activeSender(params);
-        inTransaction(db, () =>
+        inDurableTransaction(db, () => {
           this.#store.insertWorktree({
             id,
             project: params.project,
@@ -224,8 +234,8 @@ export class SessionWorktrees {
             created: clock.now(),
             removed: null,
             lastTurnEnd: null,
-          }),
-        );
+          });
+        });
       },
       undone: () => this.#forget(id),
     });
@@ -285,10 +295,12 @@ export class SessionWorktrees {
     if (name === undefined) return made.branch;
     try {
       return await worktrees.rename(project, made, name, (branch) =>
-        inTransaction(this.#options.db, () => this.#store.setWorktreeBranch(made.id, branch)),
+        inDurableTransaction(this.#options.db, () => {
+          this.#store.setWorktreeBranch(made.id, branch);
+        }),
       );
     } catch (error) {
-      if (!(error instanceof MethodError)) throw error;
+      if (!(error instanceof MethodError) || error.code === errorCode.storageFull) throw error;
       log(`Kept the first name of a new worktree's branch: ${error.code}`);
       return made.branch;
     }

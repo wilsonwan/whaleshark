@@ -129,6 +129,7 @@ import {
 } from "./requests.ts";
 import {
   folderOwner,
+  inDurableTransaction,
   inTransaction,
   SessionStore,
   type ArchivedRow,
@@ -471,6 +472,7 @@ export class Sessions implements ToolSessions {
   readonly #points: PointStore;
   readonly #cutOff: CutOffStore;
   #goOnTimer: unknown;
+  #waitingDrains = new Map<Live, unknown>();
   /** The holds that show the sessions as working until they go on after a restart. */
   #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
@@ -831,13 +833,17 @@ export class Sessions implements ToolSessions {
    */
   recover(): void {
     const { db } = this.#options;
-    if (db instanceof PatientDatabase) db.recoverStops(maxSessions, (ids) => this.#recover(ids));
-    else this.#recover(new Set());
+    if (db instanceof PatientDatabase)
+      db.recoverStops(maxSessions, (ids, receipts) => this.#recover(ids, receipts), maxQueued);
+    else this.#recover(new Set(), new Set());
   }
 
-  #recover(stops: Set<string>): void {
+  #recover(stops: Set<string>, receipts: Set<string>): void {
     this.#cutOff.load();
-    for (const id of stops) this.#cutOff.recoverStop(id);
+    for (const id of stops) {
+      this.#cutOff.recoverStop(id);
+      this.#store.clearDelay(id);
+    }
     for (const { id: sessionId } of this.#store.interrupted()) {
       const record = this.#store.session(sessionId)!;
       const now = this.#clock.now();
@@ -896,6 +902,12 @@ export class Sessions implements ToolSessions {
           else {
             const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
             this.#recoverNotice(parent, text, now);
+          }
+        }
+        if (receipts.size) {
+          for (const entry of this.#store.queue(record.id)) {
+            if (receipts.has(record.id + ":" + entry.id))
+              this.#store.holdEntry(record.id, entry.id);
           }
         }
         returned = this.#store.steersToFront(record.id);
@@ -1064,7 +1076,7 @@ export class Sessions implements ToolSessions {
       pullRequest: null,
       worktree: worktree === undefined ? null : { ...worktree, state: "ready" },
     };
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
       if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
@@ -1729,7 +1741,7 @@ export class Sessions implements ToolSessions {
       job: job?.id,
       watch: watch?.number,
     };
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
@@ -1816,9 +1828,9 @@ export class Sessions implements ToolSessions {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
     };
-    const { quotes, reused } = inTransaction(this.#options.db, () =>
-      this.#removeQueuedEntry(live, entry, now),
-    );
+    const { quotes, reused } = inDurableTransaction(this.#options.db, () => {
+      return this.#removeQueuedEntry(live, entry, now);
+    });
     const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
     removals.add({ ...removed, quotes, reused }, live.queue, now);
     this.#removed.set(params.session, removals);
@@ -1840,7 +1852,7 @@ export class Sessions implements ToolSessions {
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
     const now = this.#clock.now();
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       const reused = attachments.returnEntry(live.record.id, entry.id, now);
       const kept = attachments.check(
         params.attachments ?? [],
@@ -1867,7 +1879,9 @@ export class Sessions implements ToolSessions {
     if (params.before === entry.id) return {};
     const after = params.before === null ? [] : [this.#queued(live, params.before).id];
     const order = live.queue.map(({ id }) => id);
-    this.#store.orderEntries(live.record.id, placedBefore(order, entry.id, after));
+    inDurableTransaction(this.#options.db, () => {
+      this.#store.orderEntries(live.record.id, placedBefore(order, entry.id, after));
+    });
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Moved the queued message ${entry.id} in session ${live.record.id}`);
@@ -1888,7 +1902,7 @@ export class Sessions implements ToolSessions {
     const { entry } = removed;
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       const kept = attachments.check(
         removed.attachments,
         adapter.id,
@@ -1958,7 +1972,7 @@ export class Sessions implements ToolSessions {
         `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
       );
     const cancelled = live.record.continueAt !== null;
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       this.#store.steerEntry(live.record.id, entry.id);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -2539,7 +2553,8 @@ export class Sessions implements ToolSessions {
         this.#cutOff.clearInstead(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
-        if (!live || !worksOrRuns(live)) continue;
+        const delayed = this.#store.clearDelay(id);
+        if (!live || (!delayed && !worksOrRuns(live))) continue;
         stopping.add(id);
         if (live.record.parent) stopping.add(root ?? live.record.parent);
       }
@@ -3498,7 +3513,7 @@ export class Sessions implements ToolSessions {
     if (this.#closed) return;
     this.#closed = true;
     this.#guard(() => {
-      const cut = [...this.#sessions].filter(([id, { turn }]) => turn || this.#cutOff.has(id));
+      const cut = [...this.#sessions].filter(([id, { turn }]) => turn || this.#cutOff.running(id));
       this.#cutOff.stops(cut.map(([id]) => id));
     });
     for (const claim of this.#claims.values()) claim.cancel();
@@ -3507,6 +3522,8 @@ export class Sessions implements ToolSessions {
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     this.#clock.clearTimeout(this.#goOnTimer);
+    for (const timer of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
+    this.#waitingDrains.clear();
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       for (const request of live.turn?.requests.values() ?? [])
@@ -3665,6 +3682,16 @@ export class Sessions implements ToolSessions {
 
   /** Lets the sessions go on whose turn, or what ran in the background, the restart cut off. */
   goOnAfterRestart(): void {
+    for (const id of this.#store.delayedQueues()) {
+      const live = this.#sessions.get(id);
+      if (
+        live &&
+        live.record.state === "done" &&
+        live.record.archivedAt === null &&
+        !this.#goesOn(live.record)
+      )
+        this.#drain(live);
+    }
     const ids = this.#cutOff.sessions.filter((id) => this.#goesOn(this.#sessions.get(id)?.record));
     if (!ids.length) return;
     for (const id of ids) {
@@ -6188,14 +6215,16 @@ export class Sessions implements ToolSessions {
       limit: undefined,
       guidedFromAway: this.#staysGuided(live, input),
     };
-    this.#cancelIdle(live);
     const parent = next.parent ? this.#get(next.parent) : undefined;
-    live.timeline.beginTurn();
     let run: Turn["run"];
     let removed: string[] = [];
     let cutOff: Turn["cutOff"];
     let messageSeq: number | undefined;
-    Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
+    const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
+    const save = () => {
+      this.#cancelIdle(live);
+      live.timeline.beginTurn();
+      this.#store.clearDelay(next.id);
       if (cut) {
         const result = this.#cut(
           live,
@@ -6317,7 +6346,8 @@ export class Sessions implements ToolSessions {
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
       if (this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
-    });
+    };
+    Timeline.commitAll(timelines, save, entry !== undefined);
     live.record = next;
     if (cut) {
       this.#options.attachments.removeFiles(removed);
@@ -6459,6 +6489,27 @@ export class Sessions implements ToolSessions {
       return;
     const deferred = (error: unknown) => {
       if (!(error instanceof MethodError)) throw error;
+      if (error.code === errorCode.storageFull && !this.#closed && !this.#waitingDrains.has(live)) {
+        this.#store.delayQueue(live.record.id);
+        const version = live.stopVersion;
+        const timer = this.#clock.setTimeout(
+          () =>
+            this.#guard(() => {
+              this.#waitingDrains.delete(live);
+              if (
+                !this.#closed &&
+                this.#sessions.get(live.record.id) === live &&
+                version === live.stopVersion &&
+                live.record.state === "done" &&
+                !live.turn &&
+                live.record.archivedAt === null
+              )
+                this.#drain(live);
+            }),
+          1000,
+        );
+        this.#waitingDrains.set(live, timer);
+      }
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
@@ -6629,6 +6680,8 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
+      const { db } = this.#options;
+      if (db instanceof PatientDatabase) db.saveReceipt(live.record.id, entry.id);
       const links = this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
       this.pages.told(turn.told.get(entry.id));

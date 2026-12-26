@@ -1,6 +1,7 @@
 import { maxSubagents, omissionNotice } from "./subagent-progress.ts";
 import { randomUUID } from "node:crypto";
 import {
+  errorCode,
   itemContentSchema,
   type ApprovalSubject,
   type QuoteLink,
@@ -16,7 +17,13 @@ import {
   keepEnd,
   maxContentBytes,
 } from "./item-size.ts";
-import { inTransaction, type StoredItem, type TimelineStore } from "./session-store.ts";
+import { MethodError } from "./method-error.ts";
+import {
+  inDurableTransaction,
+  inTransaction,
+  type StoredItem,
+  type TimelineStore,
+} from "./session-store.ts";
 
 export interface SessionClock {
   now(): number;
@@ -563,12 +570,20 @@ export class Timeline {
    * what it wrote, and the error is escalated once as well as thrown. The timelines share one
    * database.
    */
-  static commitAll(timelines: readonly Timeline[], change: () => void): void {
+  static commitAll(timelines: readonly Timeline[], change: () => void, durable = false): void {
     const [first] = timelines;
     if (first === undefined) return;
+    const db = first.#options.store.db;
+    const commit = durable ? inDurableTransaction : inTransaction;
+    let started = false;
     try {
-      inTransaction(first.#options.store.db, change);
+      commit(db, () => {
+        started = true;
+        change();
+      });
     } catch (error) {
+      if (!started && error instanceof MethodError && error.code === errorCode.storageFull)
+        throw error;
       for (const timeline of timelines) {
         timeline.#unpublished = [];
         timeline.#jumped = false;
