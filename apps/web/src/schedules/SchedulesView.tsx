@@ -9,7 +9,7 @@ import { askForAutomation } from "../new-session";
 import { useSavedSetting } from "../saved-settings";
 import { useConnection, useSource } from "../sessions";
 import { asksFirst } from "../settings/confirmations";
-import { PageHeader } from "../shell/PageHeader";
+import { PageHeader, useHeaderLayout } from "../shell/PageHeader";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { columnFocus, ListDetail, useListBeside } from "../ui/ListDetail";
@@ -143,6 +143,7 @@ function Empty({
   start: (draft?: Draft) => void;
   ask: () => void;
 }) {
+  useHeaderLayout("empty-automations");
   return (
     <div className="mx-auto flex w-full max-w-280 flex-col gap-4 overflow-y-auto p-4">
       <div className="flex flex-col gap-1">

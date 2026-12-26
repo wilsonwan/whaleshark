@@ -32,7 +32,7 @@ export function ProjectSessions({ entry }: { entry: JoinedProject }) {
     <SettingsGroup title="Sessions">
       <ul
         aria-label={`Sessions in ${entry.name}`}
-        className="mx-3.5 flex flex-col"
+        className="mx-3.5 flex flex-col min-[1920px]:[--sidebar-glyph:--spacing(3)]"
         onKeyDown={(event) => {
           if (event.key === "Escape") event.currentTarget.blur();
         }}

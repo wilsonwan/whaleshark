@@ -36,6 +36,16 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
+  test("the header containing Close is capped at the page width plus its padding on large screens", async () => {
+    renderApp({ width: 3840 });
+    act(() => openSettings("general"));
+    const page = await screen.findByRole("group", { name: "General" });
+    const close = within(page).getByRole("button", { name: "Close" });
+    expect(close.parentElement?.className).toContain(
+      "min-[1920px]:max-w-[calc(920px+11*var(--spacing))]",
+    );
+  });
+
   test("Sessions saves what Send does while the agent works", async () => {
     const { user } = renderApp();
     act(() => openSettings("sessions"));

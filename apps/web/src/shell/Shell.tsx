@@ -90,6 +90,7 @@ import { showProject } from "../projects";
 import { HeaderTitle } from "../sessions";
 import { ProjectSessions, SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
+import { manualWidth } from "../ui/size";
 import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
@@ -519,6 +520,14 @@ function ViewMenu({ children }: { children?: ReactNode }) {
   return <Menu>{children}</Menu>;
 }
 
+const headerColumns: Partial<Record<View["kind"], string>> = {
+  new: "basis-[712px] px-2.5",
+  project: "basis-[712px] px-6",
+  missions: "basis-[712px] px-3.5",
+  usage: "basis-372 px-6.5",
+  session: "conversation-column basis-full px-[calc(16px-1.5*var(--spacing))]",
+};
+
 function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
   switch (view.kind) {
     case "forge":
@@ -673,6 +682,10 @@ export function Shell({
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
   const header = useHeaderPlaces(ViewMenu);
+  const shifted = window.width >= 1920 && header.layout === "shifted-session";
+  const column =
+    window.width >= 1920 &&
+    (header.layout === "empty-automations" ? "basis-280 px-2.5" : headerColumns[view.kind]);
   const cluster = (
     <ControlCluster
       tools={tools}
@@ -712,7 +725,11 @@ export function Shell({
           value={sizes.sidebarWidth}
           min={sizes.sidebar.min}
           max={sizes.sidebar.max}
-          onResize={(width, done) => setSidebarWidth(width, { persist: done })}
+          onResize={(width, done) =>
+            setSidebarWidth(manualWidth(width, sidebarWidths.default, window.width), {
+              persist: done,
+            })
+          }
           onReset={() => setSidebarWidth(sidebarWidths.default)}
         />
       ) : null}
@@ -736,76 +753,92 @@ export function Shell({
             inert={toolsWide || sidebarOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
-            <TopBar desktop={desktop} className="@container">
-              <div
-                className={
-                  instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
-                }
-              >
+            <TopBar
+              desktop={desktop}
+              className={cx("@container", shifted && "relative mr-74 gap-[8px]! px-0!")}
+            >
+              <div className={column ? "flex flex-1 items-center gap-1" : "contents"}>
                 {beside ? null : (
                   <>
                     <HiddenSidebarToggle view={view} />
                     {!small && <HistoryButtons />}
                   </>
                 )}
-                {client && view.kind !== "settings" ? null : shown ? (
-                  <>
-                    <PageTitle
-                      title={<HeaderTitle session={shown.session} />}
-                      belongsTo={
-                        <span className="flex min-w-0 items-baseline gap-2.5">
-                          {shown.owner?.kind === "automation" && (
-                            <AutomationOf
-                              machine={shown.owner.session.machine}
-                              id={shown.owner.id}
-                            />
-                          )}
-                          {shown.owner?.kind === "mission" && (
-                            <MissionOf machine={shown.session.machine} id={shown.owner.id} />
-                          )}
-                          <button
-                            type="button"
-                            className="max-w-full truncate rounded-row hover:text-primary"
-                            onClick={() => showProject(shown.session.project)}
-                          >
-                            {shown.project}
-                          </button>
-                        </span>
+              </div>
+              <div className={column ? cx("flex min-w-0 items-center gap-1", column) : "contents"}>
+                <div
+                  className={
+                    instance?.kind === "other"
+                      ? "flex min-w-0 flex-1 items-center gap-1"
+                      : "contents"
+                  }
+                >
+                  {client && view.kind !== "settings" ? null : shown ? (
+                    <>
+                      <PageTitle
+                        title={<HeaderTitle session={shown.session} />}
+                        belongsTo={
+                          <span className="flex min-w-0 items-baseline gap-2.5">
+                            {shown.owner?.kind === "automation" && (
+                              <AutomationOf
+                                machine={shown.owner.session.machine}
+                                id={shown.owner.id}
+                              />
+                            )}
+                            {shown.owner?.kind === "mission" && (
+                              <MissionOf machine={shown.session.machine} id={shown.owner.id} />
+                            )}
+                            <button
+                              type="button"
+                              className="max-w-full truncate rounded-row hover:text-primary"
+                              onClick={() => showProject(shown.session.project)}
+                            >
+                              {shown.project}
+                            </button>
+                          </span>
+                        }
+                      />
+                    </>
+                  ) : view.kind === "project" ? null : (
+                    <PageTitle title={viewTitle(view)} />
+                  )}
+                  <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
+                </div>
+                {instance?.kind === "other" ? (
+                  <span className="flex max-w-[30%] min-w-0">
+                    <Badge variant="accent">
+                      <span role="note" aria-label={`Instance ${instance.label}`}>
+                        {instance.label}
+                      </span>
+                    </Badge>
+                  </span>
+                ) : null}
+                <div
+                  className={cx(
+                    "flex items-center justify-end gap-1",
+                    instance?.kind === "other" ? "shrink-0" : "flex-1",
+                  )}
+                >
+                  <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
+                  {(!beside || !needsYouListed) && (
+                    <NextRequest
+                      compact
+                      onEmpty={() =>
+                        root.current
+                          ?.querySelector<HTMLElement>('main [data-toggle="sidebar"]')
+                          ?.focus()
                       }
                     />
-                  </>
-                ) : view.kind === "project" ? null : (
-                  <PageTitle title={viewTitle(view)} />
-                )}
-                <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
+                  )}
+                </div>
               </div>
-              {instance?.kind === "other" ? (
-                <span className="flex max-w-[30%] min-w-0">
-                  <Badge variant="accent">
-                    <span role="note" aria-label={`Instance ${instance.label}`}>
-                      {instance.label}
-                    </span>
-                  </Badge>
-                </span>
-              ) : null}
-              <div
-                className={cx(
-                  "flex items-center justify-end gap-1",
-                  instance?.kind === "other" ? "shrink-0" : "flex-1",
-                )}
-              >
-                <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
-                {(!beside || !needsYouListed) && (
-                  <NextRequest
-                    compact
-                    onEmpty={() =>
-                      root.current
-                        ?.querySelector<HTMLElement>('main [data-toggle="sidebar"]')
-                        ?.focus()
-                    }
-                  />
-                )}
-                {tools ? null : cluster}
+              <div className={column ? "flex flex-1 justify-end" : "contents"}>
+                {!tools &&
+                  (shifted ? (
+                    <div className="absolute -right-74 pr-(--bar-inset)">{cluster}</div>
+                  ) : (
+                    cluster
+                  ))}
               </div>
             </TopBar>
             <header.Provider value={header.places}>

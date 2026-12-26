@@ -139,7 +139,7 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-14 shrink-0 items-center gap-1.5 px-3 sm:px-5.5">
+        <div className="mx-auto flex h-14 w-full shrink-0 items-center gap-1.5 px-3 sm:px-5.5 min-[1920px]:max-w-[calc(920px+11*var(--spacing))]">
           <div className={cx(pageColumn, "flex min-w-0 items-center gap-1.5")}>
             {inner && (
               <IconButton

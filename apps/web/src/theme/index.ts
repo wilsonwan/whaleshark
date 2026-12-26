@@ -12,4 +12,4 @@ export {
   useAppearance,
 } from "./appearance";
 export { showsDark, subscribeSystem, systemDark, useShowsDark } from "./scheme";
-export { nextZoom, zoomSteps } from "./zoom";
+export { nextZoom, windowZooms, zoomSteps } from "./zoom";

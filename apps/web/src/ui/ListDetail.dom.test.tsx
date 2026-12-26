@@ -3,7 +3,10 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { bothColumnsFrom, ListDetail, moveAmongRows, useListBeside } from "./ListDetail";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const room = (width: number) =>
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
@@ -48,10 +51,12 @@ function List({ chosen, choose }: { chosen?: string; choose: (name: string) => v
 
 function Page({
   start,
+  width = 400,
   onWidth = ignore,
   canClose,
 }: {
   start?: string;
+  width?: number;
   onWidth?: (width: number, done: boolean) => void;
   canClose?: () => boolean;
 }) {
@@ -62,7 +67,7 @@ function Page({
       list={<List chosen={chosen} choose={choose} />}
       detail={chosen && <Detail name={chosen} onBack={() => choose(undefined)} />}
       empty="Choose a fruit"
-      width={400}
+      width={width}
       widths={widths}
       onWidthChange={onWidth}
       place={chosen}
@@ -140,6 +145,44 @@ test("Escape in a field, below something open, or refused by the page closes not
   press("Escape", document.body);
   expect(canClose).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("heading", { name: "Apple" })).toBeTruthy();
+});
+
+test.each([
+  [1440, 400],
+  [1920, 400],
+  [2560, 480],
+  [3840, 520],
+])("the list follows the window at %i pixels until resized", (windowWidth, expected) => {
+  vi.stubGlobal("innerWidth", windowWidth);
+  room(windowWidth - 420);
+  const onWidth = vi.fn();
+  const { rerender } = render(<Page onWidth={onWidth} />);
+  const handle = screen.getByRole("separator", { name: "Resize fruit" });
+  expect(handle.getAttribute("aria-valuenow")).toBe(String(expected));
+  expect(onWidth).not.toHaveBeenCalled();
+  press("ArrowRight", handle);
+  expect(onWidth).toHaveBeenLastCalledWith(expected + 16, true);
+  rerender(<Page width={350} onWidth={onWidth} />);
+  expect(handle.getAttribute("aria-valuenow")).toBe("350");
+  fireEvent.doubleClick(handle);
+  expect(onWidth).toHaveBeenLastCalledWith(400, true);
+});
+
+test("manual list widths cross the old default and double click still resets", () => {
+  vi.stubGlobal("innerWidth", 2560);
+  room(2100);
+  function Resizable() {
+    const [width, resize] = useState(400);
+    return <Page width={width} onWidth={resize} />;
+  }
+  render(<Resizable />);
+  const handle = screen.getByRole("separator", { name: "Resize fruit" });
+  for (const width of [464, 448, 432, 416, 399, 383]) {
+    press("ArrowLeft", handle);
+    expect(handle.getAttribute("aria-valuenow")).toBe(String(width));
+  }
+  fireEvent.doubleClick(handle);
+  expect(handle.getAttribute("aria-valuenow")).toBe("480");
 });
 
 test("the width changes with the keyboard, keeps the detail its room and returns to the default", () => {

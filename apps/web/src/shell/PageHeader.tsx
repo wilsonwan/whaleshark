@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useLayoutEffect,
   useMemo,
   useState,
   type ComponentType,
@@ -8,7 +9,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+type HeaderLayout = "empty-automations" | "shifted-session" | undefined;
+
 interface HeaderPlaces {
+  setLayout: (layout: HeaderLayout) => void;
   belongsTo: HTMLElement | null;
   buttons: HTMLElement | null;
   Menu: ComponentType<{ children?: ReactNode }>;
@@ -20,8 +24,20 @@ const Places = createContext<HeaderPlaces | null>(null);
 export function useHeaderPlaces(Menu: HeaderPlaces["Menu"]) {
   const [belongsTo, setBelongsTo] = useState<HTMLElement | null>(null);
   const [buttons, setButtons] = useState<HTMLElement | null>(null);
-  const places = useMemo(() => ({ belongsTo, buttons, Menu }), [belongsTo, buttons, Menu]);
-  return { places, setBelongsTo, setButtons, Provider: Places };
+  const [layout, setLayout] = useState<HeaderLayout>();
+  const places = useMemo(
+    () => ({ belongsTo, buttons, Menu, setLayout }),
+    [belongsTo, buttons, Menu],
+  );
+  return { layout, places, setBelongsTo, setButtons, Provider: Places };
+}
+
+export function useHeaderLayout(layout: HeaderLayout) {
+  const setLayout = useContext(Places)?.setLayout;
+  useLayoutEffect(() => {
+    setLayout?.(layout);
+    return () => setLayout?.(undefined);
+  }, [layout, setLayout]);
 }
 
 /** Puts what a page belongs to, its few buttons and the items of its menu in the header above it. */

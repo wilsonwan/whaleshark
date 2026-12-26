@@ -11,7 +11,7 @@ import {
 } from "react";
 import { cx } from "./classes";
 import { ResizeHandle } from "./ResizeHandle";
-import { clamp } from "./size";
+import { clamp, columnWidth, manualWidth } from "./size";
 
 /** The least width that shows both columns, in pixels. Below it the detail takes the list's place. */
 export const bothColumnsFrom = 900;
@@ -104,7 +104,8 @@ export function ListDetail({
   canClose,
 }: ListDetailProps) {
   const root = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState<number>();
+  const [size, setSize] = useState<{ room: number; windowWidth: number }>();
+  const room = size?.room;
   const listUsed = useRef(false);
   const open = detail !== undefined;
   const wide = room !== undefined && (room === 0 || room >= bothColumnsFrom);
@@ -116,7 +117,7 @@ export function ListDetail({
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    const measure = () => setRoom(element.clientWidth);
+    const measure = () => setSize({ room: element.clientWidth, windowWidth: window.innerWidth });
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -151,7 +152,8 @@ export function ListDetail({
   }, [open]);
 
   const max = room ? Math.max(widths.min, room - detailMinWidth) : Number.MAX_SAFE_INTEGER;
-  const shownWidth = clamp(width, widths.min, max);
+  const preferred = columnWidth(width, widths.default, 520, size?.windowWidth ?? 0);
+  const shownWidth = clamp(preferred, widths.min, max);
   return (
     <ListBeside.Provider value={wide}>
       <div ref={root} className="flex min-h-0 min-w-0 flex-1">
@@ -177,7 +179,9 @@ export function ListDetail({
             value={shownWidth}
             min={widths.min}
             max={max}
-            onResize={(next, done) => onWidthChange(Math.round(next), done)}
+            onResize={(next, done) =>
+              onWidthChange(manualWidth(next, widths.default, size?.windowWidth ?? 0), done)
+            }
             onReset={() => onWidthChange(widths.default, true)}
           />
         )}
