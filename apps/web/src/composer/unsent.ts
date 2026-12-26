@@ -37,6 +37,23 @@ const retryMs = 2000;
 const clockGap = 5000;
 
 export type Shown = UnsentMessage | (Omit<UnsentMessage, "state"> & { state: "sent" });
+
+export const placementKey = (message: Shown) => message.originalKey ?? message.key;
+
+export interface Removed {
+  message: UnsentMessage;
+  before: readonly string[];
+  after: readonly string[];
+}
+
+export function restoreIndex(rows: readonly Shown[], { before, after }: Removed) {
+  for (const key of after) {
+    const index = rows.findIndex((row) => placementKey(row) === key);
+    if (index >= 0) return index;
+  }
+  return rows.findLastIndex((row) => before.includes(placementKey(row))) + 1;
+}
+
 /** Whether no server is being asked to take it. */
 export const canChange = ({ state }: Shown) => state === "waiting" || state === "unsure";
 type Settled = (outcome: Outcome<void>) => void;
@@ -161,13 +178,8 @@ class Unsent {
     this.#change((all) => [...all, message]);
   }
 
-  /** Puts a removed message back before the first of `after` that still waits. */
-  putBack(message: UnsentMessage, after: readonly string[]) {
-    this.#change((all) => {
-      const next = after.map((key) => all.findIndex((row) => row.key === key));
-      const at = next.find((index) => index >= 0) ?? all.length;
-      return all.toSpliced(at, 0, message);
-    });
+  putBack(removal: Removed) {
+    this.#change((all) => all.toSpliced(restoreIndex(all, removal), 0, removal.message));
   }
 
   remove(key: string) {
@@ -196,6 +208,7 @@ class Unsent {
     if (problem) return hold(problem);
     const replacement: UnsentMessage = {
       ...row,
+      originalKey: placementKey(row),
       key: newKey(),
       text,
       files,

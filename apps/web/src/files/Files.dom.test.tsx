@@ -24,6 +24,7 @@ import { workingPath } from "./git-path";
 import { hour, needing, session } from "../test/sessions";
 import type { SampleFolder } from "./mock-source";
 import { showToolsTab } from "../shell";
+import { agentItem } from "../test/timeline";
 import { restoreRealTimers } from "../test/timers";
 
 describe("browsing", () => {
@@ -185,7 +186,14 @@ describe("browsing", () => {
   });
 
   test("restores each session's tab, folders, path, scroll and search options", async () => {
-    const { files } = await start({ "a/b/c/d.txt": { text: "test\n".repeat(200) } });
+    const { files, source } = setup({ "a/b/c/d.txt": { text: "test\n".repeat(200) } });
+    act(() =>
+      source.put({
+        sessions: [session("s1", { worktree: { branch: "topic", state: "ready" } }), session("s2")],
+      }),
+    );
+    await openSession("s1");
+    await shortcut("e");
     for (const name of ["a", "b", "c", "d.txt"]) await click(item(new RegExp("^" + name + ",")));
     const code = viewer("a/b/c/d.txt").querySelector("code")!;
     fireEvent.scroll(code.parentElement!, { target: { scrollTop: 1000 } });
@@ -193,6 +201,11 @@ describe("browsing", () => {
     expect(document.activeElement).toBe(field());
     type("test");
     await click(screen.getByRole("button", { name: "Match case" }));
+    await showGitTab();
+    await act(async () => source.write("s1", agentItem(1, "See a/b/c/d.txt")));
+    await screen.findByRole("button", { name: "a/b/c/d.txt" });
+    await click(screen.getByRole("tab", { name: "Files" }));
+    expect(field().value).toBe("test");
     await openSession("s2");
     expect(screen.queryByRole("tree")).toBeNull();
     await shortcut("e");

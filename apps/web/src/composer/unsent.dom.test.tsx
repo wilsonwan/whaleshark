@@ -375,6 +375,61 @@ test("a waiting message is changed in its row, and a removed one comes back to i
 const editField = () =>
   screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit the waiting message" });
 
+test("undo keeps a waiting message ahead of an edited one", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect.soft(rows().map((row) => row.textContent)).toEqual(["Removed·Undo", "Two more"]);
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect.soft(rows().map((row) => row.textContent)).toEqual(["One", "Two more"]);
+  await act(async () => source.reconnect());
+  await waitFor(() => expect(source.send).toHaveBeenCalledTimes(2));
+  expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One", "Two more"]);
+});
+
+test.each([{ before: [] }, { before: ["First"] }])(
+  "undo keeps a waiting message ahead of a new one with $before before it",
+  async ({ before }) => {
+    const { user, source } = start();
+    await openSession();
+    act(() => source.disconnect());
+    for (const text of before) await write(user, text);
+    await write(user, "One");
+    await user.click(within(rows()[before.length]!).getByRole("button", { name: "Remove" }));
+    await write(user, "Two");
+    expect.soft(rows().map((row) => row.textContent)).toEqual([...before, "Removed·Undo", "Two"]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const expected = [...before, "One", "Two"];
+    expect.soft(rows().map((row) => row.textContent)).toEqual(expected);
+    await act(async () => source.reconnect());
+    await waitFor(() => expect(source.send).toHaveBeenCalledTimes(expected.length));
+    expect(source.send.mock.calls.map((call) => call[1])).toEqual(expected);
+  },
+);
+
+test("undo keeps a waiting message behind one still sending in the conversation", async () => {
+  const { user, source } = start();
+  await openSession();
+  source.send.mockImplementationOnce(async () => {
+    source.disconnect();
+    return failed(appFailures.connection_lost);
+  });
+  await write(user, "One");
+  await write(user, "Two");
+  expect(rows().map((row) => row.textContent)).toEqual(["Two"]);
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => source.reconnect());
+  await waitFor(() => expect(source.send).toHaveBeenCalledTimes(3));
+  expect(source.send.mock.calls.slice(1).map((call) => call[1])).toEqual(["One", "Two"]);
+});
+
 test("switching rows keeps the unsaved change in the box", async () => {
   const { user, source } = start();
   await openSession();

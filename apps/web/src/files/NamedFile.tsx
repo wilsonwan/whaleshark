@@ -1,11 +1,18 @@
 import { FileCode, FileImage, FileText } from "lucide-react";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { FileLinkProps } from "../markdown";
+import { folderOwner, useSource } from "../sessions";
 import { openFile, useFiles } from "./context";
 
 /** Words that open the file they name in the folder of `session`, or plain words without one. */
 export function NamedFile({ session, file, children }: FileLinkProps & { session: string }) {
-  const { store, connection } = useFiles(session);
+  const source = useSource();
+  const branch = useSyncExternalStore(source.subscribe, () => {
+    const sessions = source.getState()?.sessions;
+    const row = sessions?.find((candidate) => candidate.id === session);
+    return row && folderOwner(row, sessions).worktree?.branch;
+  });
+  const { store, connection } = useFiles(session, branch);
   const { named } = store;
   const path = useSyncExternalStore(
     named.subscribe,

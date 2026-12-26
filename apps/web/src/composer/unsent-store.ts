@@ -14,6 +14,7 @@ import { withExcerpts, type Excerpt } from "./excerpts";
 export interface UnsentMessage {
   /** Made on this device. The server takes a message with the same key once. */
   key: string;
+  originalKey?: string;
   /** When the person sent it, in milliseconds since the epoch. */
   at: number;
   text: string;
@@ -79,6 +80,7 @@ function messageOf(value: unknown): UnsentMessage[] {
   return [
     {
       key: row.key,
+      ...(typeof row.originalKey === "string" && { originalKey: row.originalKey }),
       at: row.at,
       text: row.text,
       excerpts: excerptsOf(row),
