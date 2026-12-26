@@ -1,6 +1,6 @@
 export { ConnectionButton } from "./ConnectionButton";
 export { ConnectionHelp } from "./ConnectionHelp";
-export { ConnectionNotice } from "./ConnectionNotice";
+export { ConnectionNotice, Retry } from "./ConnectionNotice";
 export { KeyHelp } from "./KeyHelp";
 export { LinuxHere, LinuxLifetime } from "./LinuxHere";
 export { NewerServer } from "./NewerServer";

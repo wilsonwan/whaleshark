@@ -323,10 +323,10 @@ describe("stopping background work", () => {
       name: /Working, working in the background: Build\u202e here/,
     });
     const conversation = screen.getByRole("region", { name: "Conversation" });
-    expect(conversation.textContent).toContain(
-      "In the background: " + hold.reason + " until 12:01",
-    );
-    expect(conversation.querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
+    expect(conversation.textContent).not.toContain("In the background:");
+    const activity = () => document.querySelector("[data-activity]")!;
+    expect(activity().textContent).toContain("In the background: " + hold.reason + " until 12:01");
+    expect(activity().querySelector('[data-hidden-character="U+202E"]')).toBeTruthy();
     act(() => {
       vi.advanceTimersByTime(2 * minute);
     });
@@ -345,8 +345,8 @@ describe("stopping background work", () => {
     expect(
       document.querySelector('[data-view="session"] > div > [aria-live="polite"]')?.textContent,
     ).toContain("Secret requested");
-    expect(conversation.textContent).toContain("In the background: Next step until 12:05");
-    expect(conversation.textContent).not.toContain(hold.reason);
+    expect(activity().textContent).toContain("In the background: Next step until 12:05");
+    expect(activity().textContent).not.toContain(hold.reason);
     expect(stop()).toBeTruthy();
     act(() => source.put({ sessions: [session("a", { state: "done" })] }));
     expect(document.body.textContent).not.toContain("In the background:");

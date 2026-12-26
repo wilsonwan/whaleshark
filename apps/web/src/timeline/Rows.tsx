@@ -76,8 +76,8 @@ export const StepView = memo(function StepView({
 
 export const WorkView = memo(function WorkView({
   row: { steps },
-  working,
-  newest,
+  working = false,
+  newest = false,
   since,
   toggled,
   onToggle,
@@ -85,11 +85,11 @@ export const WorkView = memo(function WorkView({
 }: RowLook & {
   row: WorkRow;
   /** Whether the agent is at work. */
-  working: boolean;
+  working?: boolean;
   /** Whether the conversation ends with these steps. */
-  newest: boolean;
+  newest?: boolean;
   /** When the turn started, in milliseconds since the epoch. */
-  since: number | undefined;
+  since?: number | undefined;
   /** The items whose steps the person opened or closed. */
   toggled: ReadonlyMap<string, boolean>;
   onToggle: (steps: readonly StepRow[], open: boolean) => void;

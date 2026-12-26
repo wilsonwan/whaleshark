@@ -6,7 +6,14 @@ import {
   queueActionsFeature,
   queueEditsFeature,
 } from "@whaleshark/protocol";
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   agentRunning,
   appFailures,
@@ -64,6 +71,8 @@ export function WaitingMessages({
   editNewest,
   onSent,
   onDone,
+  folded,
+  onBusy,
 }: {
   session: Session;
   queue: ReturnType<typeof useQueue>;
@@ -76,6 +85,8 @@ export function WaitingMessages({
   onSent: () => void;
   /** Called when the person is done with a row, to go back to the box. */
   onDone: () => void;
+  folded: boolean;
+  onBusy: (busy: boolean) => void;
 }) {
   const source = useSource();
   const connection = useConnection();
@@ -268,11 +279,18 @@ export function WaitingMessages({
     };
   };
 
+  const protectedRow = !!editing || removals.length > 0 || !!failure || !!dragged;
+  useLayoutEffect(() => {
+    onBusy(protectedRow);
+  }, [onBusy, protectedRow]);
   const rows = putBack(shown, removals);
   if (rows.length === 0 && !failure) return null;
   const stopped = session.state === "stopped" || session.state === "error";
   return (
-    <div className="box-row flex flex-col gap-1">
+    <div
+      hidden={folded && !protectedRow}
+      className="box-row flex flex-col gap-1 [&[hidden]]:hidden"
+    >
       {failure && (
         <p role="alert" className="text-small text-error wrap-anywhere">
           <Revealed text={cut(failure, rowTextLimit)} />

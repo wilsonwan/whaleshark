@@ -1,24 +1,20 @@
-import { Fragment, memo, type ComponentProps, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import type { SessionLinks } from "@whaleshark/protocol";
 import { Suggestion } from "../composer";
-import { RequestCard } from "../requests";
+import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
 import { rowKey } from "./keep-rows";
-import type { RequestItem } from "./model";
+import { RequestButton } from "./RequestButton";
 import { NewsLine, NewsText } from "./NewsLine";
 import { OpenedPulls } from "./OpenedPulls";
 import { placeOf, type RowGroup } from "./row-groups";
 import { StepView, WorkView, type RowLook } from "./Rows";
 import type { StepRow, TimelineRow } from "./work";
 
-/** What only cards show. It can change with every part of an answer. */
 export interface CardFacts {
   session: Session;
   links: SessionLinks | null;
-  /** The open request as the conversation tells it, when it holds its item. */
-  known: RequestItem["details"] | undefined;
-  waiting: ComponentProps<typeof RequestCard>["waiting"];
 }
 
 export const hasCard = ({ rows }: RowGroup) =>
@@ -27,13 +23,10 @@ export const hasCard = ({ rows }: RowGroup) =>
 export const RowGroupView = memo(function RowGroupView({
   group,
   cards,
-  newest,
   target,
   written,
   session,
   machine,
-  working,
-  since,
   toggled,
   onToggle,
   ...look
@@ -41,16 +34,12 @@ export const RowGroupView = memo(function RowGroupView({
   group: RowGroup;
   /** Null for a group without a card, so that it is not drawn again for them. */
   cards: CardFacts | null;
-  /** The row the conversation ends with, when it is in this group. */
-  newest: TimelineRow | null;
   /** The place the person asked to go to, when it is in this group. */
   target: number | null;
   /** The id of the last message the person wrote, when it is in this group. */
   written: string | null;
   session: string;
   machine: string;
-  working: boolean;
-  since: number | undefined;
   toggled: ReadonlyMap<string, boolean>;
   onToggle: (steps: readonly StepRow[], open: boolean) => void;
 }) {
@@ -62,11 +51,13 @@ export const RowGroupView = memo(function RowGroupView({
           cards &&
           request && (
             <div key={`request:${request.id}:${row.seq}`} data-seq={row.seq} className="min-w-0">
-              <RequestCard
-                session={cards.session}
-                request={request}
-                known={cards.known}
-                waiting={cards.waiting}
+              <RequestButton
+                id={request.id}
+                title={
+                  row.item?.kind === "request"
+                    ? requestTitle(row.item.details, cards.session.agentName)
+                    : arrivalWords[request.kind]
+                }
               />
             </div>
           )
@@ -82,16 +73,7 @@ export const RowGroupView = memo(function RowGroupView({
         );
       case "work":
         return (
-          <WorkView
-            key={rowKey(row)}
-            row={row}
-            {...look}
-            working={working}
-            newest={row === newest}
-            since={since}
-            toggled={toggled}
-            onToggle={onToggle}
-          />
+          <WorkView key={rowKey(row)} row={row} {...look} toggled={toggled} onToggle={onToggle} />
         );
       case "news":
         return (

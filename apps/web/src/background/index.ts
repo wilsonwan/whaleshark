@@ -1,1 +1,1 @@
-export { BackgroundPill } from "./BackgroundPill";
+export { useBackground } from "./BackgroundPill";

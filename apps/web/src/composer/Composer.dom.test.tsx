@@ -648,6 +648,59 @@ describe("the queue", () => {
   ];
   const texts = () => rows().map((row) => row.querySelector(".truncate")?.textContent ?? "");
 
+  test("a request folds the queue, except during an edit", async () => {
+    const { user, source } = startQueue(three());
+    await openQueue();
+    const queue = source.getState()!.sessions.find((row) => row.id === "a")!.queue;
+    const ask = () =>
+      act(() => source.put({ sessions: [needing("a", "approval", undefined, { queue })] }));
+    ask();
+    const summary = await screen.findByRole("button", { name: /3 waiting for the agent/ });
+    expect(summary.textContent).toContain("One");
+    expect(list()).toBeNull();
+    await user.click(summary);
+    expect(rows()).toHaveLength(3);
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.type(editor(), " more");
+    act(() => source.put({ sessions: [session("a", { state: "working", queue })] }));
+    ask();
+    expect(editor().value).toBe("One more");
+    expect(document.activeElement).toBe(editor());
+    expect(screen.queryByRole("button", { name: /3 waiting/ })).toBeNull();
+  });
+
+  test("an offline approval keeps its command, names the computer and offers one retry", async () => {
+    const request = requestOf("approval", "a-r");
+    const { user, source } = startApp({
+      sessions: [needing("a")],
+      timelines: { a: [openItem(request)] },
+    });
+    await openSession();
+    const retry = vi.spyOn(source, "retryConnection");
+    act(() => source.disconnect());
+    const status = document.querySelector<HTMLElement>("[data-activity]")!;
+    expect(status.textContent).toContain("test machine. Answer when this computer is back.");
+    const stack = status.parentElement!;
+    expect(stack.classList.contains("max-h-[50cqh]")).toBe(true);
+    const card = screen.getByRole("region", { name: "Run this command?" });
+    expect(stack.contains(card)).toBe(true);
+    expect(card.classList.contains("overflow-y-auto")).toBe(true);
+    expect(stack.contains(field())).toBe(false);
+    expect(card.textContent).toContain("pnpm test");
+    expect(within(card).getByRole("button", { name: "Allow" }).getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+    await user.click(within(status).getByRole("button", { name: "Reconnect" }));
+    expect(retry).toHaveBeenCalledOnce();
+    await user.type(field(), "Later{Enter}");
+    const summary = await screen.findByRole("button", {
+      name: /1 waiting for the connection/,
+    });
+    expect(summary.textContent).toContain("Later");
+    await user.click(summary);
+    expect(screen.getByRole("list", { name: "Messages that are not sent" })).toBeTruthy();
+  });
+
   test("switching rows keeps the unsaved change in the box", async () => {
     const { user } = startQueue(three());
     await openQueue();
@@ -1577,6 +1630,35 @@ describe("attachments", () => {
     fireEvent.click(control("Put in the message"));
     expect(field().value.length).toBe(text.length);
     expect(readDraft(place).saved?.files?.[0]?.file).toEqual(stored);
+  });
+
+  test("the message field shrinks back when its column finishes resizing", async () => {
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        notify: () => void;
+        constructor(notify: () => void) {
+          this.notify = notify;
+        }
+        observe(element: Element) {
+          observers.set(element, this.notify);
+        }
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    startTwo();
+    await openSession();
+    const box = field();
+    Object.defineProperties(box, {
+      clientWidth: { configurable: true, value: 279 },
+      scrollHeight: { configurable: true, value: 32 },
+    });
+    act(() => observers.get(box)!());
+    expect(box.style.height).toBe("32px");
   });
 
   test("the message below a paste grows when the window narrows", async () => {

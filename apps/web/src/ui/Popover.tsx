@@ -9,6 +9,7 @@ export interface PopoverProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   side?: "top" | "bottom";
+  stayAbove?: boolean;
   align?: "start" | "center" | "end";
   size?: "small" | "large";
   children: ReactNode;
@@ -20,6 +21,7 @@ export function Popover({
   open,
   onOpenChange,
   side = "top",
+  stayAbove,
   align = "end",
   size = "small",
   children,
@@ -28,7 +30,13 @@ export function Popover({
     <BasePopover.Root open={open} onOpenChange={onOpenChange}>
       <BasePopover.Trigger render={trigger} />
       <BasePopover.Portal>
-        <BasePopover.Positioner side={side} align={align} sideOffset={6} className="z-50">
+        <BasePopover.Positioner
+          side={side}
+          align={align}
+          collisionAvoidance={stayAbove ? { side: "none", align: "shift" } : undefined}
+          sideOffset={6}
+          className="z-50"
+        >
           <BasePopover.Popup
             aria-label={label}
             className={cx(
