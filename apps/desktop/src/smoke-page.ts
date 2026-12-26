@@ -455,12 +455,13 @@ function backgroundOf(element: HTMLElement): string {
 
 /** Chooses a page of the open settings, whose list is behind a button in a narrow window. */
 async function openSettingsPage(title: string) {
+  const list = () =>
+    document.querySelector<HTMLButtonElement>("[data-settings-page] button[data-settings-picker]");
+  await until(
+    () => settingsPageButton(document, title) !== null || list() !== null,
+    "the settings to open",
+  );
   if (!settingsPageButton(document, title)) {
-    const list = () =>
-      document.querySelector<HTMLButtonElement>(
-        "[data-settings-page] button[data-settings-picker]",
-      );
-    await until(() => list() !== null, "the settings to open");
     list()!.click();
     await until(() => settingsPageButton(document, title) !== null, `the ${title} page's button`);
   }
