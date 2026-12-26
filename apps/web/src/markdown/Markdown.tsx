@@ -320,7 +320,7 @@ export const Markdown = memo(function Markdown({
   Picture,
   FileLink,
 }: {
-  text: string | Block[];
+  text: string;
   formulas?: boolean;
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
   breaks?: boolean;
@@ -332,10 +332,7 @@ export const Markdown = memo(function Markdown({
   /** Draws the words that may name a file. Without it, they are plain words. */
   FileLink?: ComponentType<FileLinkProps>;
 }) {
-  const tree = useMemo(
-    () => (typeof text === "string" ? parseMarkdown(text, formulas, streaming) : text),
-    [text, formulas, streaming],
-  );
+  const tree = useMemo(() => parseMarkdown(text, formulas, streaming), [text, formulas, streaming]);
   const [arriving, setArriving] = useState(text.length <= firstWords);
   useEffect(() => setArriving(true), []);
   return (

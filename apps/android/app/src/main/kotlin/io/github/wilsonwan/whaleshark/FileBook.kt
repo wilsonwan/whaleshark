@@ -68,6 +68,13 @@ internal class FileBook(val path: String, val target: Long? = null, val mark: Bo
     var revision by mutableIntStateOf(0)
         private set
 
+    val fitsInMemory
+        get() = size <= HELD_BYTES
+
+    val contents: CharSequence
+        get() = text
+
+    var raw by mutableStateOf<Boolean?>(if (target != null) true else null)
     var jump by mutableStateOf(target)
     val beyond
         get() = mark && clipped && (target ?: 0) > lines

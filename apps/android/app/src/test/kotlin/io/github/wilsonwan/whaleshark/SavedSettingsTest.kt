@@ -79,7 +79,7 @@ private val sharedPlaces =
     }
 
 /** Settings of the shared list that this app keeps outside the classes of [stateNames]. */
-private val keptElsewhere = setOf("notify.asked")
+private val keptElsewhere = setOf("notify.asked") + FileView.entries.map { it.raw.name }
 
 /**
  * Settings whose value is a number or a text, and what reads aloud, which has a test of its own.
@@ -194,7 +194,7 @@ class SavedSettingsTest {
                 "sidebar.automations" to compared(Place.AUTOMATIONS !in reading.hidden),
                 "notify.asked" to compared(SetupFlags().asks),
                 "shown.gettingStarted" to compared(checkNotNull(start.finished)),
-            )
+            ) + FileView.entries.associate { it.raw.name to compared(it.raw.initial) }
         for ((name, here) in settings) {
             assertEquals("The values of $name", sharedValues(name), here.values)
             assertEquals("The default of $name", sharedInitial(name), here.initial)

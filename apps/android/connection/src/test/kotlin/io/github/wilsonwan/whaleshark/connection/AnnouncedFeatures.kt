@@ -31,6 +31,7 @@ internal val announcedFeatures =
         "say-instead",
         "side-chats",
         "file-names",
+        "file-views",
         "go-on",
         "sessions-go-on",
         "going-back",

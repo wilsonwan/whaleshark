@@ -131,6 +131,7 @@ describe("client connection", () => {
           "build-files",
           "proofs",
           "file-names",
+          "file-views",
           "message-keys",
           "changed-variables",
           "changed-settings",

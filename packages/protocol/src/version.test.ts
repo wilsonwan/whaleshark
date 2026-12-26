@@ -78,6 +78,7 @@ describe("compatibility", () => {
       "build-files",
       "proofs",
       "file-names",
+      "file-views",
       "go-on",
       "sessions-go-on",
       "project-places",

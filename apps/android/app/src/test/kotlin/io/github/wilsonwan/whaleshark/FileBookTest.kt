@@ -7,6 +7,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FileBookTest {
+    @Test
+    fun quotedFieldsAndTableBounds() {
+        for (s in listOf(',', '\t')) {
+            val data = "\uFEFF\"a${s}b\"${s}\"a\"\"b\"\r\n\"two\nlines\"${s}\r${s}last\n"
+            val table = readTable(data, s)
+            assertEquals(
+                listOf(listOf("a${s}b", "a\"b"), listOf("two\nlines", ""), listOf("", "last")),
+                table.rows,
+            )
+            assertFalse(table.more)
+        }
+        val full = "x,".repeat(99) + "x\n" + "y\n".repeat(1999)
+        assertFalse(readTable(full, ',').more)
+        val tall = readTable(full + "z", ',')
+        assertTrue(tall.moreRows)
+        assertEquals(2000, tall.rows.size)
+        val wide = readTable("x,".repeat(100) + "\"a\nb\"\nlast", ',')
+        assertTrue(wide.more)
+        assertFalse(wide.moreRows)
+        assertEquals(100, wide.rows.first().size)
+        assertEquals(listOf("last"), wide.rows.last())
+    }
+
+    @Test
+    fun markedAndRestoredLinesOverrideTheSavedView() {
+        assertEquals(true, FileBook("note.md", 2, true).raw)
+        assertEquals(true, FileBook("note.md", 2).raw)
+        assertNull(FileBook("note.md").raw)
+    }
+
+    @Test
+    fun markdownCanSpanPagesWithinTheReaderLimit() {
+        val long = FileBook("long.md")
+        val first = ProtocolLimits.MAX_FILE_PAGE_BYTES.toLong()
+        val size = first + 6
+        long.accept(page("a".repeat(first.toInt()), next = first).copy(size = size), 0, false)
+        assertEquals(FileView.Markdown, long.view())
+        long.accept(page("\n# End", first).copy(size = size), first, false)
+        assertTrue(long.contents.endsWith("# End"))
+        for (path in listOf("note.md", "map.svg", "a.txt")) {
+            val book = FileBook(path)
+            book.accept(page("large"), 0, false)
+            assertNull(book.view())
+        }
+    }
+
     private fun page(text: String, start: Long = 0, next: Long? = null, version: String = "v") =
         FilePage(version, 5242880, start, next, FileContent(ContentKind.TEXT, text))
 

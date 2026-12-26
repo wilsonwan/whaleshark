@@ -466,7 +466,10 @@ class SessionActions(
         offset: Int = 0,
     ) =
         withContext(dispatcher) {
-            val call = readImage(source, version, offset, svg = source is ImageSource.Reply)
+            val svg =
+                source is ImageSource.Reply ||
+                    source is ImageSource.File && source.path.endsWith(".svg", ignoreCase = true)
+            val call = readImage(source, version, offset, svg = svg)
             client.call(call, writeOn = connection)
         }
 

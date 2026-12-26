@@ -237,6 +237,10 @@ first, then the lines that hold those words. The choices **Match case** and **Re
 appear once you type, and count for the words only. On the phone they are behind the button in the
 field.
 
+For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
+your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
+table, with the first row kept in sight.
+
 ## Commit, push and open a pull request
 
 On the desktop, open **Git** in the tools pane. The message is written for you when you open it. Change

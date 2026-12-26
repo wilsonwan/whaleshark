@@ -69,11 +69,13 @@ export function showFiles() {
 }
 export function searchFiles() {
   const selected = window.getSelection();
-  const code = viewerTarget()?.querySelector("code");
+  const anchor = selected?.anchorNode;
+  const element = anchor instanceof Element ? anchor : anchor?.parentElement;
+  const block = element?.closest("[data-line], [data-leaf]:not(tr), th, td");
   if (
     selected &&
-    code?.contains(selected.anchorNode) &&
-    selected.anchorNode?.parentElement?.closest("[data-line]")?.contains(selected.focusNode) &&
+    block?.contains(selected.focusNode) &&
+    viewerTarget()?.contains(block) &&
     validQuery(selected.toString())
   )
     opened()?.edit(selected.toString());

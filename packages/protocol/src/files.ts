@@ -247,6 +247,7 @@ export const filesFindResultSchema = z.object({
 
 export type FilesFindResult = z.output<typeof filesFindResultSchema>;
 
+export const fileViewsFeature = "file-views";
 export const fileNamesFeature = "file-names";
 export const maxLocatedNames = 100;
 

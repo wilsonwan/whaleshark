@@ -101,6 +101,11 @@ class ServiceVoice internal constructor(service: String, hasModels: Boolean = tr
 
 /** The settings of the shared list that this app has a control for. */
 object Settings {
+    val rawMarkdown = yesNo("files.markdown", false)
+    val rawCsv = yesNo("files.csv", false)
+    val rawTsv = yesNo("files.tsv", false)
+    val rawSvg = yesNo("files.svg", false)
+
     val theme = word("theme", "system", "system", "light", "dark")
     val waitForEnd = yesNo("sessions.waitForEnd", false)
     val fetchFirst = yesNo("newSession.fetchFirst", true)
@@ -251,6 +256,10 @@ object SettingNames {
             "sidebar.width",
             "tools.width",
             "changes.wrap",
+            Settings.rawMarkdown.name,
+            Settings.rawCsv.name,
+            Settings.rawTsv.name,
+            Settings.rawSvg.name,
             "bottom.height",
             "forge.width",
             "automations.width",

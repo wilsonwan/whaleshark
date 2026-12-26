@@ -16,7 +16,7 @@ import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
-import { fileNamesFeature } from "./files.ts";
+import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
@@ -137,6 +137,7 @@ export const supportedFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  fileViewsFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -250,6 +251,7 @@ export const androidAppName = "whaleshark-android";
  * `build-files`: it sends the file of a build with `builds.read`.
  * `proofs`: its agents show their work as items of the kind `proof`. To a client without it, such an
  * item is a notice with its title and advice.
+ * `file-views`: files can be shown as Markdown, tables or drawings with SVG support in `images.read`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -343,6 +345,7 @@ export const serverFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  fileViewsFeature,
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,

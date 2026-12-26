@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -194,6 +195,32 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         settle()
         endAndReturn()
         tag("file-query").assertTextContains("row")
+    }
+
+    @Test
+    fun aMarkdownMatchReturnsToItsRawLineWithoutChangingTheChoice() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        fake.files.list = { fake.files.listing("", listOf("notes.md")) }
+        fake.files.search = { fake.files.matches("notes.md", line = 75) }
+        val lines = (1..200).joinToString("") { "row $it\n" }
+        fake.files.read = { fake.files.page(lines) }
+        openList(fake)
+        openFromMenu("session-files")
+        tag("file-query").performTextInput("row")
+        settle()
+        press("match-0-0")
+        tag("file-raw").assertIsSelected()
+        tag("file-lines").performScrollToIndex(120)
+        settle()
+        endAndReturn()
+        tag("file-raw").assertIsSelected()
+        tag("line-121").assertIsDisplayed()
+        press("back")
+        press("back")
+        press("entry-0")
+        tag("file-shown").assertIsSelected()
     }
 
     @Test

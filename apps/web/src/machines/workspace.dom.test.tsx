@@ -509,6 +509,11 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   void git.getPullRequest(key);
   void files.list(key);
   void files.read(key, "path", 0);
+  void workspace.source.readPicture(key, { kind: "file", id: "map.svg", item: "v" });
+  expect(b.requests.find((r) => r.method === "images.read")?.params).toEqual({
+    source: { kind: "file", session: raw, path: "map.svg", version: "v" },
+    svg: true,
+  });
   void files.search(key, "text", { regex: false, caseSensitive: false });
   const folder = source.listFolder({ hidden: false });
   void source.listAgents();

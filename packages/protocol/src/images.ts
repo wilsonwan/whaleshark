@@ -78,7 +78,7 @@ export const imagesReadParamsSchema = z.object({
   after: z.object({ version: fileVersionSchema, offset: safeCount().min(1) }).optional(),
   /**
    * Whether the client can show an SVG drawing, which it may only ever give to an image element or
-   * to something as closed. It counts for a `reply`.
+   * to something as closed. It counts for a `reply` or, with `file-views`, a `file`.
    */
   svg: z.boolean().optional(),
 });
