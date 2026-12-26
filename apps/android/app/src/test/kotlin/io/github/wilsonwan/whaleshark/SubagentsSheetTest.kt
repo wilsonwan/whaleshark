@@ -83,6 +83,11 @@ class SubagentsSheetTest : ConversationFixture() {
         val machine = open(1, { subagent(1, running) }) { capabilities("stopSubagent") }
         settle()
         openMenuList()
+        press("subagent-i1")
+        compose.activityRule.scenario.recreate()
+        showConversation(machine)
+        settle()
+        press("subagent-back")
         press("stop-i1")
         text("Check the build stops where it is. What it has already changed stays.").assertExists()
         press("cancel-stop")

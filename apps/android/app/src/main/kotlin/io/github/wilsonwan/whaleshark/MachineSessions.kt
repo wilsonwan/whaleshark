@@ -344,7 +344,7 @@ internal class MachineSessions(
                 if (composer !== controls) {
                     composer?.request?.leave()
                     composer?.forgetAnswered()
-                    composer?.input?.focus(false)
+                    composer?.input?.leave()
                     composer?.modelSheet?.close()
                 }
                 if (controls != null && controls.contextFor != row?.agent)

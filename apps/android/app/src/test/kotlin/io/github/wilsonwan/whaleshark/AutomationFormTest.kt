@@ -348,6 +348,7 @@ class AutomationFormTest : ShellFixture() {
         val fake = open()
         edit("report")
         press("automation-form-on")
+        tag("automation-form-on").assertIsOff().assertTextContains("Off")
         assertEquals(FIRST_WORDS, recoverAndAskAgent(fake))
         assertEquals(false, forms[AutomationKey("m", null)]?.enabled)
     }
@@ -462,8 +463,10 @@ class AutomationFormTest : ShellFixture() {
         systemBack()
         settle()
         tag("automation-unsaved").assertExists()
+        tag("automation-on").assertIsOn().assertTextContains("On")
         press("automation-on")
         settle()
+        tag("automation-on").assertIsOff().assertTextContains("Off")
         tap("automation-unsaved")
         settle()
         tag("automation-changed").assertDoesNotExist()

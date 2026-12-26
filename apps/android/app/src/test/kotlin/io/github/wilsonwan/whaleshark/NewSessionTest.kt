@@ -1133,6 +1133,18 @@ class NewSessionTest {
     }
 
     @Test
+    fun closingTheNewSessionClosesItsAddSheet() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val form = owner(fake).newSession
+        form.open(null)
+        form.input.showAdd = true
+        form.close()
+        form.open(null)
+        assertFalse(form.input.showAdd)
+    }
+
+    @Test
     fun aProjectJustMadeStaysTheChosenOneUntilAnotherIsChosen() = runTest {
         val entries = listOf(projectEntry("old", "Old"), FakeMachine.session("s", "old"))
         val fake = FakeMachine(backgroundScope, entries)

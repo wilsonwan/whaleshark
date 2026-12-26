@@ -19,6 +19,45 @@ import org.robolectric.annotation.Config
 
 class SessionMenuTest : ShellFixture() {
     @Test
+    fun subagentsStayOpenAcrossTheSplitLayout() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s2").sessionData { put("parent", "s1") })
+        flush()
+        tap("session-s1")
+        loaded("message")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-subagents").performScrollTo().performClick()
+        tag("subagent-s2").assertExists()
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("message")
+        tag("session-list-grip").assertExists()
+        tag("subagent-s2").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp")
+    fun addStaysOpenAcrossTheSplitLayout() = runTest {
+        openList()
+        tap("session-s1")
+        loaded("message")
+        tap("attach")
+        tag("add-prompt").assertExists()
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("message")
+        tag("session-list-grip").assertExists()
+        tag("add-prompt").assertExists()
+        RuntimeEnvironment.setQualifiers("w400dp-h800dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("message")
+        tag("session-list-grip").assertDoesNotExist()
+        tag("add-prompt").assertExists()
+        tap("close-sheet")
+        tag("add-prompt").assertDoesNotExist()
+    }
+
+    @Test
     fun makeFolderMovesTheSessionOnItsComputer() = runTest {
         val folder = FakeMachine.project().sessionData { put("withoutFolder", true) }
         val row = FakeMachine.session("s1").sessionData { put("pinnedAt", 1) }

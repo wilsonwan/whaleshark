@@ -259,7 +259,8 @@ private fun ConversationBody(
         subagentsShown(directory, id, it, connection, agent?.stopSubagent == true)
     }
     val doors = LocalProjectDoors.current
-    var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
+    var subagentsView by
+        rememberSaveable(stateSaver = SubagentsView.saver) { mutableStateOf<SubagentsView?>(null) }
     val background =
         if (sessions == null || row == null || subagents == null) null
         else

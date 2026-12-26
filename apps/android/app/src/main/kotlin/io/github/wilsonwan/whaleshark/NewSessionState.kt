@@ -388,7 +388,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun close() {
         conversation?.left()
         modelSheet.close()
-        input.focus(false)
+        input.leave()
         opened = false
         machine.models.observe()
     }

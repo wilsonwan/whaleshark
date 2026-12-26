@@ -324,9 +324,9 @@ export function Editor({
           intervalDueAt={intervalDueAt}
           error={errorOf("when")}
         />
-        <Line label="On">
+        <Line label={enabled ? "On" : "Off"}>
           <Switch
-            aria-label="On"
+            aria-label="Run on schedule"
             checked={enabled}
             onCheckedChange={(enabled) => edit({ enabled })}
           />

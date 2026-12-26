@@ -20,6 +20,23 @@ import org.robolectric.annotation.Config
 
 class StartComposerTest : ShellFixture() {
     @Test
+    @Config(qualifiers = "w800dp-h400dp")
+    fun addStaysOpenWhenTheUnfocusedBoxBecomesCompact() = runTest {
+        openList()
+        flush()
+        inBox("message").assertIsNotFocused()
+        inBox("attach").performClick()
+        tag("add-prompt").assertExists()
+        RuntimeEnvironment.setQualifiers("w400dp-h800dp")
+        compose.activityRule.scenario.recreate()
+        loaded("new-session")
+        tag("add-prompt").assertExists()
+        tap("close-sheet")
+        tag("new-session").assertIsNotFocused()
+        tag("add-prompt").assertDoesNotExist()
+    }
+
+    @Test
     fun olderComputerOffersOnlyItsFolders() = runTest {
         openList()
         tap("new-session")

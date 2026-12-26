@@ -87,6 +87,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     var responses by mutableStateOf(emptyList<Response>())
         private set
 
+    var addingTo by mutableStateOf<Int?>(null)
     val picking = mutableStateSetOf<Int>()
     val waitingForFiles
         get() =
@@ -226,6 +227,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (ended) end()
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
+        addingTo = null
         dismiss()
         connect(null)
         responses = emptyList()

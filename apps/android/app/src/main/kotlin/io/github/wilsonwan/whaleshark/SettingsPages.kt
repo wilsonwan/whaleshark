@@ -263,7 +263,7 @@ internal fun UpdateByItself(on: Boolean, enabled: Boolean, change: (Boolean) -> 
         change = change,
     )
 
-private fun onOff(on: Boolean?) = if (on == true) "On" else "Off"
+internal fun onOff(on: Boolean?) = if (on == true) "On" else "Off"
 
 @Composable
 internal fun NewSessionsPage(

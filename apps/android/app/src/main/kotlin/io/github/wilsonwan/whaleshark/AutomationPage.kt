@@ -250,7 +250,7 @@ private fun AutomationFacts(
         if (detail?.script?.approved == false) Notice(OLD_SCRIPT, "automation-old-script")
         val next = automation.data.nextDueAt.takeIf { automation.enabled }
         SwitchRow(
-            "On",
+            onOff(automation.enabled),
             "automation-on",
             automation.enabled,
             when {
