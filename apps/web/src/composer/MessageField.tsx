@@ -268,7 +268,7 @@ export function MessageField({
   return (
     <div className="flex flex-col gap-1.5">
       <div
-        className={`focus-within:composer-surface @container flex flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging || hears ? "border-accent" : "border-line-strong focus-within:border-accent"}`}
+        className={`focus-within:composer-surface @container flex max-h-[calc(var(--composer-height)-var(--spacing)*2)] flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging || hears ? "border-accent" : "border-line-strong focus-within:border-accent"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -315,7 +315,7 @@ export function MessageField({
             field.current?.focus();
           }}
         />
-        <div className="relative flex min-w-0 px-2 pt-1">
+        <div className="relative flex min-h-9 min-w-0 flex-col px-2 pt-1">
           <textarea
             ref={ref}
             aria-label="Message"
@@ -352,7 +352,7 @@ export function MessageField({
             onKeyDownCapture={paste.keyDown}
             onKeyUp={paste.keyUp}
             onKeyDown={onKeyDown}
-            className={`max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
+            className={`max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-h-0 min-w-0 flex-auto resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
           />
           {words.live && (
             <LiveWords

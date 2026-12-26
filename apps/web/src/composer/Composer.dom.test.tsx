@@ -1421,6 +1421,19 @@ describe("suggestions", () => {
     expect(document.activeElement).toBe(messageField());
   });
 
+  test("moving through file suggestions only scrolls the list", async () => {
+    const { source, user } = startApp({ sessions: [session("a")] });
+    vi.spyOn(source, "findFiles").mockResolvedValue(files("one", "two"));
+    await openSession();
+    await user.type(messageField(), "@");
+    const second = await screen.findByRole("option", { name: "two" });
+    const scroll = vi.fn();
+    second.scrollIntoView = scroll;
+    await user.keyboard("{ArrowDown}");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest", container: "nearest" });
+    expect(document.activeElement).toBe(messageField());
+  });
+
   test("without commands a slash sends as text, and a mention works after white space and is inserted only where it fits", async () => {
     const { source, user } = startApp({
       sessions: [session("a")],

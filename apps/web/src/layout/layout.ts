@@ -19,7 +19,7 @@ export const panesInMenuBelowWidth = 440;
 const centreAlone = 560;
 export const toolsWidths = limitsOf(savedSettings["tools.width"]);
 export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
-export const aboveBottomMinHeight = 200;
+export const aboveBottomMinHeight = 400;
 
 /** The folded lists at the end of the sidebar, in their order. */
 export const drawers = ["earlier", "snoozed", "archived"] as const;
@@ -74,10 +74,10 @@ export const sidebarOverlay = (window: WindowSize) => window.width < sidebarOver
 
 export const panesInMenu = (window: WindowSize) => window.width < panesInMenuBelowWidth;
 
-/** True when the sidebar, the centre area at its minimum and the tools pane at its default fit. */
+/** True when the sidebar, the centre area at its minimum and the tools pane at its minimum fit. */
 function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {
   const width = Math.min(state.sidebarWidth, sidebarWidths.default);
-  return window.width >= width + centreMinWidth + toolsWidths.default;
+  return !toolsOverlay(window) && window.width >= width + centreMinWidth + toolsWidths.min;
 }
 
 /** Whether the sidebar is on screen. It gives its place to the tools pane when both do not fit. */
