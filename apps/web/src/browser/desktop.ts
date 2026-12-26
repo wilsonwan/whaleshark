@@ -1,5 +1,11 @@
 import { callable } from "../desktop/callable";
-import { agentIdSchema, entityIdSchema, forwardingDisabledMessage } from "@whaleshark/protocol";
+import {
+  browserPreview,
+  type BrowserPreview,
+  agentIdSchema,
+  entityIdSchema,
+  forwardingDisabledMessage,
+} from "@whaleshark/protocol";
 
 export const reasons = {
   offline: "Connect to forward a port.",
@@ -199,6 +205,9 @@ export const messages = {
   timeout: "The server did not load within 30 seconds.",
 };
 export interface View extends Target {
+  preview?: BrowserPreview;
+  scale?: number;
+  scheme?: "light" | "dark";
   state: keyof typeof messages;
   view: number;
   load: number;
@@ -222,6 +231,8 @@ export interface Hits {
 }
 interface Pane {
   find?: (view: View, text: string, direction: Direction) => Promise<Hits | undefined>;
+  closeTab(target: Target): void;
+  preview(view: View, preview: BrowserPreview, app: "light" | "dark"): void;
   share(view: View, agent: string | null, actions?: boolean): void;
   watch(
     target: Target,
@@ -243,6 +254,9 @@ function isView(value: unknown, target: Target): value is View {
     v.machine === target.machine &&
     v.route === target.route &&
     v.session === target.session &&
+    (v.preview === undefined || browserPreview.safeParse(v.preview).success) &&
+    (v.scale === undefined || (Number.isFinite(v.scale) && v.scale > 0 && v.scale <= 1)) &&
+    (v.scheme === undefined || v.scheme === "light" || v.scheme === "dark") &&
     positive(v.view) &&
     positive(v.load) &&
     typeof v.state === "string" &&
@@ -308,6 +322,14 @@ function readPane(
         current <= total
       )
         return { current, total };
+    },
+    closeTab(target) {
+      if (valid(target)) void send({ ...target, action: "closeTab" });
+    },
+    preview(v, preview, app) {
+      const target = scope(v);
+      if (target && isView(v, target) && v.preview && browserPreview.safeParse(preview).success)
+        void send({ ...target, action: "preview", view: v.view, load: v.load, preview, app });
     },
     share(v, agent, actions) {
       const target = scope(v);

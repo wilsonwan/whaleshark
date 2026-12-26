@@ -1,7 +1,12 @@
-import { expect, test } from "vite-plus/test";
-import { filmSize } from "./film";
+import { runInNewContext } from "node:vm";
+import { expect, test, vi } from "vite-plus/test";
+import { filmSize, studio } from "./film";
 
 test.each([
+  [
+    { width: 1, height: 4096 },
+    { width: 2, height: 1920 },
+  ],
   [
     { width: 800, height: 600 },
     { width: 800, height: 600 },
@@ -36,4 +41,55 @@ test("any page fits what phones play, in its own shape", () => {
       expect(size.width).toBeLessThanOrEqual(width + 1);
       expect(size.width / size.height / (width / height)).toBeCloseTo(1, 1);
     }
+});
+
+test.each([
+  { width: 820, height: 1180 },
+  { width: 1440, height: 900 },
+])("a reduced page fills the chosen frame and still pictures at %o", async (size) => {
+  const frame = { displayWidth: size.width / 2, displayHeight: size.height / 2, close: vi.fn() };
+  const drawImage = vi.fn();
+  const configure = vi.fn();
+  const track = { stop: vi.fn() };
+  const page = runInNewContext(`(${studio.toString()})(size,true); studio`, {
+    size,
+    performance,
+    navigator: {
+      mediaDevices: { getDisplayMedia: async () => ({ getVideoTracks: () => [track] }) },
+    },
+    MediaStreamTrackProcessor: class {
+      readable = new ReadableStream({
+        start(controller) {
+          controller.enqueue(frame);
+        },
+      });
+    },
+    VideoEncoder: class {
+      configure = configure;
+      addEventListener = vi.fn();
+      encode = vi.fn();
+      flush = vi.fn();
+    },
+    VideoFrame: class {
+      close = vi.fn();
+    },
+    OffscreenCanvas: class {
+      width: number;
+      height: number;
+      constructor(width: number, height: number) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext = () => ({ drawImage });
+      convertToBlob = async () => new Blob(["still"]);
+    },
+  }) as { begin(): Promise<void>; next(): Promise<unknown>; finish(): Promise<void> };
+  await page.begin();
+  expect(await page.next()).toEqual({ type: "size", size });
+  expect(configure).toHaveBeenCalledWith(expect.objectContaining(size));
+  expect(await page.next()).toMatchObject({ type: "picture", isImage: true });
+  expect(drawImage).toHaveBeenNthCalledWith(1, frame, 0, 0, size.width, size.height);
+  expect(drawImage).toHaveBeenNthCalledWith(2, expect.anything(), 0, 0, size.width, size.height);
+  await page.finish();
+  expect(drawImage).toHaveBeenNthCalledWith(3, expect.anything(), 0, 0, size.width, size.height);
 });

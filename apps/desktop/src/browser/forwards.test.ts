@@ -1254,6 +1254,7 @@ test.each([true, false])(
     expect(choose("80")).toBeUndefined();
     f.listeners[0]!.bound(43889);
     const first = choose("00080")!;
+    expect(first.preview).toBe(false);
     expect(first.url.href).toBe("http://127.0.0.1:43889/");
     expect(choose("https://localhost:43889/a?x#b")?.url.href).toBe("https://127.0.0.1:43889/a?x#b");
     for (const text of ["http://127.0.0.1/", "43889", "0", "65536", "-1", " 80", "000080"])
@@ -1345,3 +1346,13 @@ test.each(["linux", "win32"] as const)("ports of the server of this computer on 
   if (os === "linux") expect(list).toBeUndefined();
   else expect(list).toMatchObject({ machine: "local", windows: true, reason: "offline" });
 });
+
+test.each([true, false])(
+  "a forwarded page offers the preview negotiated with its computer on Windows=%s",
+  async (windows) => {
+    const f = await fixture(windows, true, ["portForwardStreams", "browserPreview"]);
+    await f.request(create);
+    f.listeners[0]!.bound(43889);
+    expect(f.forwards.select(target, 1, "80")?.preview).toBe(true);
+  },
+);

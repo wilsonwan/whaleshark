@@ -10,6 +10,7 @@ describe("compatibility", () => {
       "clientRequests",
       "browserActions",
       "browserFilm",
+      "browserPreview",
       "project-icons",
       "favicons",
       "dictation-engines",

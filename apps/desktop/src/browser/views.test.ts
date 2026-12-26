@@ -29,8 +29,22 @@ class Guest extends EventEmitter {
   setWebRTCIPHandlingPolicy = vi.fn();
   setZoomMode = vi.fn();
   setZoomFactor = vi.fn();
+  enableDeviceEmulation = vi.fn();
+  disableDeviceEmulation = vi.fn();
+  scheme?: string;
+  startup?: { width: number; height: number; scheme?: string };
+  width = 0;
+  height = 0;
+  debugger = {
+    isAttached: () => true,
+    sendCommand: vi.fn(async (_method: string, media: { features: { value: string }[] }) => {
+      await Promise.resolve();
+      this.scheme = media.features[0]?.value;
+    }),
+  };
   focus = vi.fn(() => this.emit("focus"));
   loadURL = vi.fn(async (url: string) => {
+    this.startup = { width: this.width, height: this.height, scheme: this.scheme };
     this.url = url;
   });
   reload = vi.fn();
@@ -60,7 +74,9 @@ class Native {
   webContents = new Guest();
   setBackgroundColor = vi.fn();
   setVisible = vi.fn();
-  setBounds = vi.fn();
+  setBounds = vi.fn(({ width, height }: { width: number; height: number }) => {
+    Object.assign(this.webContents, { width, height });
+  });
   getBounds = () => ({ x: 0, y: 0, width: 960, height: 540 });
   options: unknown;
   constructor(options: unknown) {
@@ -74,7 +90,14 @@ function partition() {
     setProxy: vi.fn(),
     forceReloadProxyConfig: vi.fn(),
     resolveProxy: vi.fn((url: string) =>
-      [origin, origin.replace("http", "ws")].includes(url) ? "DIRECT" : "PROXY 127.0.0.1:5000",
+      [
+        origin,
+        origin.replace("http", "ws"),
+        "http://127.0.0.1:6060",
+        "ws://127.0.0.1:6060",
+      ].includes(url)
+        ? "DIRECT"
+        : "PROXY 127.0.0.1:5000",
     ),
     setPermissionCheckHandler: vi.fn(),
     setPermissionRequestHandler: vi.fn(),
@@ -163,7 +186,7 @@ function sharing() {
       read({ from: 0, part: "text", generation: "1".repeat(32), session: target.session }, signal),
   };
 }
-function setup(browser?: ServerConnection["browser"]) {
+function setup(browser?: ServerConnection["browser"], preview = true) {
   const win = fakeWindow();
   const route = new AbortController();
   let connected = true;
@@ -172,7 +195,8 @@ function setup(browser?: ServerConnection["browser"]) {
     request: vi.fn(),
     select: vi.fn((_target: Target, c: number, text: string) => {
       const url = address(text, true);
-      if (url && c === 1) return { browser, url, current: () => connected, signal: route.signal };
+      if (url && c === 1)
+        return { browser, preview, url, current: () => connected, signal: route.signal };
     }),
   };
   const b = browsers(win as unknown as BrowserWindow, forwards, 4000);
@@ -516,6 +540,7 @@ test("membership is rechecked after pinning before creating native contents", as
   fromPartition.mockReturnValueOnce(p);
   const current = vi.fn(() => true);
   b.forwards.select.mockReturnValueOnce({
+    preview: false,
     browser: undefined,
     url: new URL(origin),
     current,
@@ -1139,6 +1164,7 @@ test("the page that is shared for use is filmed in the pixels of its screen, and
     { width: 1920, height: 1080 },
     line,
     expect.any(Function),
+    false,
   );
   expect(b.last().filming).toBe(true);
   await expect(begin()).rejects.toMatchObject({ code: "limit_reached" });
@@ -1345,3 +1371,187 @@ test("find reports only the latest page result and stops on clearing or navigati
   await expect(pending).resolves.toBeUndefined();
   expect(wc.stopFindInPage).toHaveBeenCalledTimes(2);
 });
+
+test("a fixed page shrinks inside the pane, keeps its size on reload and starts fresh when reopened", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  const native = b.win.contentView.addChildView.mock.calls[0]![0];
+  const size = { width: 390, height: 844 };
+  const preview = { size, scheme: "dark" };
+  const change = { preview, app: "light" };
+  await b.command("place", { rect });
+  for (const patch of [
+    { view: 0 },
+    { load: 0 },
+    { app: "other" },
+    { preview: { ...preview, size: { width: 4097, height: 100 } } },
+  ])
+    await b.command("preview", { ...change, ...patch });
+  expect(wc.enableDeviceEmulation).not.toHaveBeenCalled();
+  await b.command("preview", change);
+  expect(wc.debugger.sendCommand).toHaveBeenCalledWith("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: "dark" }],
+  });
+  expect(wc.enableDeviceEmulation).toHaveBeenLastCalledWith(
+    expect.objectContaining({ viewSize: size, scale: 96 / 844 }),
+  );
+  expect(native.setBounds).toHaveBeenLastCalledWith({ x: 19, y: 4, width: 46, height: 96 });
+  expect(b.last().scale).toBe(48 / 844);
+  await b.command("reload");
+  wc.finish();
+  b.win.getContentSize = () => [2000, 2000];
+  await b.command("place", { rect: { ...rect, width: 800, height: 900 } });
+  expect(b.last()).toMatchObject({ preview, scale: 1 });
+  expect(wc.enableDeviceEmulation).toHaveBeenLastCalledWith(
+    expect.objectContaining({ viewSize: size, scale: 2 }),
+  );
+  await b.command("preview", { preview: { size: null, scheme: "app" }, app: "light" });
+  expect(wc.disableDeviceEmulation).toHaveBeenCalledOnce();
+  expect(wc.setZoomFactor).toHaveBeenLastCalledWith(2);
+  expect(b.last().scheme).toBe("light");
+  await b.command("preview", change);
+  await b.command("dismiss");
+  await b.request(load);
+  await tick();
+  contents.at(-1)!.finish();
+  expect(b.last().preview).toEqual({ size: null, scheme: "app" });
+});
+
+test("a connection without browser preview ignores size and colour commands", async () => {
+  const b = setup(undefined, false);
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  expect(b.last().preview).toBeUndefined();
+  await b.command("preview", {
+    preview: { size: { width: 390, height: 844 }, scheme: "dark" },
+    app: "light",
+  });
+  expect(wc.debugger.sendCommand).not.toHaveBeenCalled();
+  expect(wc.enableDeviceEmulation).not.toHaveBeenCalled();
+});
+
+test("a film and its pictures use the chosen page size even in a small pane", async () => {
+  const { b, wc, line, begin } = await filmed();
+  const size = { width: 1180, height: 820 };
+  await b.command("preview", { preview: { size, scheme: "light" }, app: "dark" });
+  await begin();
+  expect(filmPage).toHaveBeenCalledWith(wc, size, line, expect.any(Function), true);
+});
+
+test.each([false, true])(
+  "a failed reload keeps the tab's preview until dismissal (dismiss=%s)",
+  async (dismiss) => {
+    const b = setup();
+    await b.request(load);
+    await tick();
+    const wc = contents[0]!;
+    wc.finish();
+    const preview = { size: { width: 390, height: 844 }, scheme: "dark" };
+    await b.command("preview", { preview, app: "light" });
+    await b.command("reload");
+    wc.emit("did-fail-load", {}, -102, "", wc.url, true);
+    await tick();
+    expect(b.last().state).toBe("failed");
+    if (dismiss) await b.command("dismiss");
+    else await b.command("dismiss", { load: 0 });
+    await b.request(load);
+    await tick();
+    const retry = contents.at(-1)!;
+    retry.finish();
+    expect(b.last().preview).toEqual(dismiss ? { size: null, scheme: "app" } : preview);
+    if (!dismiss) {
+      await b.command("place", { rect });
+      expect(retry.enableDeviceEmulation).toHaveBeenCalledWith(
+        expect.objectContaining({ viewSize: preview.size }),
+      );
+    }
+  },
+);
+
+test("rotating a phone ends its film, changing only the colour keeps it running", async () => {
+  const { b, begin, page, line, flushed } = await filmed();
+  const size = { width: 390, height: 844 };
+  const change = (size: { width: number; height: number }, scheme: string) =>
+    b.command("preview", { preview: { size, scheme }, app: "light" });
+  await change(size, "light");
+  await begin();
+  await change(size, "dark");
+  expect(page.finish).not.toHaveBeenCalled();
+  await change({ width: 844, height: 390 }, "dark");
+  expect(page.finish).toHaveBeenCalledOnce();
+  expect(b.last().filming).toBeUndefined();
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
+});
+
+test("a different server in the tab starts at the chosen size and colour before placement", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  contents[0]!.finish();
+  const size = { width: 390, height: 844 };
+  await b.command("preview", { preview: { size, scheme: "dark" }, app: "light" });
+  await b.request({ ...load, text: "http://127.0.0.1:6060/" });
+  await tick();
+  const next = contents[1]!;
+  expect(next.url).toBe("http://127.0.0.1:6060/");
+  expect(next.startup).toEqual({ ...size, scheme: "dark" });
+  next.finish();
+  await b.command("place", { rect });
+  expect(next.enableDeviceEmulation).toHaveBeenCalledWith(
+    expect.objectContaining({ viewSize: size, scale: 96 / 844 }),
+  );
+});
+
+test.each([true, false])(
+  "a forwarded tab keeps its preview across routes unless closed while offline (close=%s)",
+  async (close) => {
+    const b = setup();
+    const machine = "aaaaaaaaaaaa";
+    const remote = { ...load, machine };
+    await b.request(remote);
+    await tick();
+    contents[0]!.finish();
+    const preview = { size: { width: 820, height: 1180 }, scheme: "light" };
+    await b.command("preview", { machine, preview, app: "dark" });
+    b.route.abort();
+    expect(b.last().state).toBe("offline");
+    const stale = {
+      ...target,
+      machine,
+      action: "dismiss",
+      view: b.last().view,
+      load: b.last().load,
+    };
+    if (close) await b.request({ ...target, machine, route: 2, action: "closeTab" });
+    b.forwards.select.mockReturnValueOnce({
+      browser: undefined,
+      preview: true,
+      url: new URL(origin),
+      current: () => true,
+      signal: new AbortController().signal,
+    });
+    await b.request({ ...remote, route: 3 });
+    await tick();
+    contents.at(-1)!.finish();
+    expect(b.last().preview).toEqual(close ? { size: null, scheme: "app" } : preview);
+    if (close) return;
+    await b.request(stale);
+    await b.request({ ...target, machine, action: "closeTab" });
+    expect(contents.at(-1)!.dead).toBe(false);
+    await b.request({ ...remote, route: 3, text: "http://127.0.0.1:6060/" });
+    await tick();
+    expect(b.last().preview).toEqual(preview);
+    await b.request({ ...target, machine, route: 3, action: "closeTab" });
+    expect(contents.at(-1)!.dead).toBe(true);
+    await b.request({ ...remote, route: 3 });
+    await tick();
+    expect(b.last().preview).toEqual({ size: null, scheme: "app" });
+  },
+);

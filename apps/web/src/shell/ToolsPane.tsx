@@ -1,5 +1,5 @@
 import { Button } from "@base-ui/react/button";
-import { Browser, BrowserLabel } from "../browser/Browser";
+import { Browser, useBrowserTab } from "../browser/Browser";
 import { ChangesView } from "../changes";
 import { DeviceTab, useShowsDevices } from "../devices";
 import { FilesView } from "../files";
@@ -318,6 +318,7 @@ export function ToolsPane({
   };
   const arrangement = useArrangement(key);
   const openTabs = arrangement.open.filter((entry) => offered(entry, true));
+  const browser = useBrowserTab(openTabs.includes("browser") ? session : null);
   const lastSelected = openTabs.find((entry) => entry === arrangement.selected);
   const unavailable = (entry: ToolTab) =>
     noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
@@ -349,6 +350,7 @@ export function ToolsPane({
       const next = values[index + 1] ?? values[index - 1];
       if (next) showToolsTab(next);
     }
+    if (entry === "browser") browser.close();
     closeToolTab(key, entry);
   };
   const leave = (entry: ToolTab) => {
@@ -370,7 +372,7 @@ export function ToolsPane({
     return {
       value,
       icon: <TabIcon tab={value} />,
-      label: value === "browser" ? <BrowserLabel session={session} /> : toolTabLabels[value],
+      label: value === "browser" ? browser.label : toolTabLabels[value],
       disabled: !!reason,
       title: reason,
       drag: {

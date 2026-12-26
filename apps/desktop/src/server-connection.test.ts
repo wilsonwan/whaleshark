@@ -108,6 +108,7 @@ describe("hello and states", () => {
         "clientRequests",
         "browserActions",
         "browserFilm",
+        "browserPreview",
         "grown-items",
       ],
       app: { name: "whaleshark-desktop", version: "0.0.0" },

@@ -56,7 +56,7 @@ export function filmSize({ width, height }: Size): Size {
     maxLength / Math.max(width, height),
     Math.sqrt(maxPixels / (width * height)),
   );
-  const even = (length: number) => 2 * Math.ceil(Math.round(length * share) / 2);
+  const even = (length: number) => Math.max(2, 2 * Math.ceil(Math.round(length * share) / 2));
   const size = () => ({ width: even(width), height: even(height) });
   while (coded(size().width) * coded(size().height) > maxCodedPixels) share *= 0.99;
   return size();
@@ -71,7 +71,7 @@ interface Studio {
 }
 
 /** This function runs only in the studio's page, without module bindings. */
-export function studio(most: Size) {
+export function studio(most: Size, fixed = false) {
   const codec = "avc1.640028";
   const framerate = 15;
   const bitrate = 2_500_000;
@@ -105,7 +105,7 @@ export function studio(most: Size) {
   }
   function start(frame: VideoFrame): Size {
     const even = (length: number) => Math.max(2, length - (length % 2));
-    size = { width: even(frame.displayWidth), height: even(frame.displayHeight) };
+    size = fixed ? most : { width: even(frame.displayWidth), height: even(frame.displayHeight) };
     encoder = new VideoEncoder({
       output(chunk) {
         const bytes = new Uint8Array(chunk.byteLength);
@@ -136,7 +136,7 @@ export function studio(most: Size) {
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d", { alpha: false })!;
     const share = Math.min(
-      1,
+      fixed ? Infinity : 1,
       width / (frame.displayWidth & ~1),
       height / (frame.displayHeight & ~1),
     );
@@ -172,7 +172,7 @@ export function studio(most: Size) {
   }
   async function image() {
     if (!shown || !size) return;
-    const share = Math.min(1, imageLength / Math.max(size.width, size.height));
+    const share = fixed ? 1 : Math.min(1, imageLength / Math.max(size.width, size.height));
     const canvas = new OffscreenCanvas(
       Math.round(size.width * share),
       Math.round(size.height * share),
@@ -295,6 +295,7 @@ export function filmPage(
   shown: Size,
   line: FilmLine,
   failed: () => void,
+  fixed = false,
 ): PageFilm {
   const view = isolatedView(studioSession());
   const contents = view.webContents;
@@ -327,7 +328,7 @@ export function filmPage(
   async function begin() {
     try {
       await Promise.race([contents.loadURL(studioUrl), gone]);
-      await run(`(${studio.toString()})(${JSON.stringify(filmSize(shown))})`);
+      await run(`(${studio.toString()})(${JSON.stringify(filmSize(shown))}, ${fixed})`);
       await hold();
       await run("studio.begin()");
     } catch (error) {
