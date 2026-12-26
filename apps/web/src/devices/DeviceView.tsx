@@ -90,6 +90,36 @@ function Devices({
   const choice = useChosenDevice(session);
   useEffect(() => port.watch(setOutcome), [port]);
   const choose = (next: Parameters<typeof chooseDevice>[1]) => chooseDevice(session, next);
+  const [waiting, setWaiting] = useState<{ id: string; name: string; list: DeviceList }>();
+  const current = outcome?.ok ? outcome.value : undefined;
+  const selected = current?.devices.find(
+    (device) => device.id === choice || (choice !== undefined && device.offId === choice),
+  );
+  if (current && selected?.waitsFor && waiting?.id !== selected.id)
+    setWaiting({ id: selected.id, name: selected.name, list: current });
+  const candidates =
+    !selected && waiting && waiting.id === choice
+      ? current?.devices.filter(
+          (device) =>
+            device.kind === "emulator" &&
+            !device.offId &&
+            device.state !== "off" &&
+            device.name === waiting.name &&
+            !waiting.list.devices.some((old) => old.id === device.id && old.name === device.name),
+        )
+      : undefined;
+  const chosen = selected ?? (candidates?.length === 1 ? candidates[0] : undefined);
+  const cancelled =
+    waiting &&
+    waiting.id === choice &&
+    chosen?.state === "off" &&
+    !chosen.waitsFor &&
+    !chosen.isStopping;
+  useEffect(() => {
+    if (cancelled) chooseDevice(session, wholeList);
+    else if (chosen && chosen.id !== choice) chooseDevice(session, chosen.id);
+  }, [choice, chosen, session, cancelled]);
+  if (waiting && waiting.id !== choice) setWaiting(undefined);
   if (!outcome) return <Words {...place}>{null}</Words>;
   if (!outcome.ok)
     return (
@@ -102,9 +132,9 @@ function Devices({
   const list = outcome.value;
   const ready = list.devices.filter(({ state }) => state === "ready");
   const shown = ready.filter(({ kind, use }) => kind === "emulator" || (use && userOf(use).isOwn));
-  const isOnItsWay = list.devices.some(({ id, state }) => id === choice && state !== "ready");
+  const isOnItsWay = chosen && chosen.state !== "ready";
   const device =
-    ready.find(({ id }) => id === choice) ??
+    ready.find(({ id }) => id === chosen?.id) ??
     (choice !== wholeList && !isOnItsWay && shown.length === 1 ? shown[0] : undefined);
   if (!device)
     return (

@@ -136,6 +136,8 @@ export const deviceSchema = z.object({
   /** Only on a phone whose screen is shown: it is off, and the next input turns it on. */
   isAsleep: z.literal(true).optional().catch(undefined),
   use: deviceUseSchema.optional(),
+  /** The stopped id of a running emulator. */
+  offId: deviceIdSchema.optional(),
   /**
    * Only on an emulator that is off and starts as soon as there is room: the device that it waits
    * for to stop.
@@ -242,7 +244,11 @@ export const deviceMethods = {
    * version of Android removes what is on it.
    */
   "devices.change": {
-    params: z.object({ device: deviceIdSchema, settings: emulatorSettingsSchema }),
+    params: z.object({
+      device: deviceIdSchema,
+      settings: emulatorSettingsSchema,
+      expected: emulatorSettingsSchema.optional(),
+    }),
     result: z.object({ device: deviceIdSchema }),
   },
   /** Deletes an emulator of this server with all that is on it, and stops it first. */

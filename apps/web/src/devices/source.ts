@@ -46,7 +46,11 @@ export interface DevicePort {
   /** Makes an emulator, which is off. */
   create(settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
   /** Changes one that the server made. One that runs starts again. */
-  change(device: string, settings: EmulatorSettings): Promise<Outcome<{ device: string }>>;
+  change(
+    device: string,
+    settings: EmulatorSettings,
+    expected: EmulatorSettings | undefined,
+  ): Promise<Outcome<{ device: string }>>;
   delete(device: string): Promise<Outcome<unknown>>;
   /** Pairs with the phone that shows the code, at `address` or wherever the server finds it. */
   pair(code: string, address?: string): Promise<Outcome<{ state: PhonePairing }>>;
@@ -108,7 +112,8 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       start: (device) => call("devices.start", { device }),
       stop: (device) => call("devices.stop", { device }),
       create: (settings) => call("devices.create", { settings }),
-      change: (device, settings) => call("devices.change", { device, settings }),
+      change: (device, settings, expected) =>
+        call("devices.change", { device, settings, expected }),
       delete: (device) => call("devices.delete", { device }),
       pair: (code, address) => call("devices.pair", { code, ...(address && { address }) }),
       openBuild: (build, device) => call("devices.openBuild", { build, ...(device && { device }) }),

@@ -18,3 +18,10 @@ export const emulatorSettingsSchema = z.object({
 
 export type EmulatorSize = (typeof emulatorSizes)[number];
 export type EmulatorSettings = z.output<typeof emulatorSettingsSchema>;
+
+export function sameEmulatorSettings(
+  a: EmulatorSettings | undefined,
+  b: EmulatorSettings,
+): boolean {
+  return a?.size === b.size && a.version === b.version && a.memory === b.memory;
+}

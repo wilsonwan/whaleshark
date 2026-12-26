@@ -1,5 +1,10 @@
 import { useId, useState, type ReactNode } from "react";
-import type { Device, EmulatorSettings, EmulatorSize } from "@whaleshark/protocol";
+import {
+  sameEmulatorSettings,
+  type Device,
+  type EmulatorSettings,
+  type EmulatorSize,
+} from "@whaleshark/protocol";
 import type { Outcome } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
@@ -86,6 +91,7 @@ export function EmulatorDialog({
   close,
 }: EmulatorDialogProps) {
   const [settings, setSettings] = useState<EmulatorSettings>();
+  const [created, setCreated] = useState<string>();
   const [isDeleting, setDeleting] = useState(false);
   const [isBusy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -94,7 +100,7 @@ export function EmulatorDialog({
   const isRunning = device !== undefined && device.state !== "off";
   const shown = versions.slice(0, maxShownVersions);
   if (old && !shown.includes(old.version)) shown.push(old.version);
-  const hasToInstall = !device && !versions.includes(now.version);
+  const hasToInstall = !created && !device && !versions.includes(now.version);
   const { offer, accept, ...installation } = useInstallation(port, now.version, hasToInstall);
   const install = async () => {
     if (await accept(now)) close();
@@ -110,18 +116,23 @@ export function EmulatorDialog({
   };
   const save = async () => {
     if (device) {
-      const changed = await port.change(device.id, now);
+      const changed = await port.change(device.id, now, old);
       if (changed.ok && isRunning) choose(changed.value.device);
       return changed;
     }
-    const made = await port.create(now);
-    if (!made.ok) return made;
-    const started = await port.start(made.value.device);
+    let id = created;
+    if (!id) {
+      const made = await port.create(now);
+      if (!made.ok) return made;
+      id = made.value.device;
+      setCreated(id);
+    }
+    const started = await port.start(id);
     if (started.ok) choose(started.value.device);
     return started;
   };
   const memory = String(now.memory ?? "automatic") as Memory;
-  const isSame = old?.size === now.size && old.version === now.version && old.memory === now.memory;
+  const isSame = sameEmulatorSettings(old, now);
 
   return (
     <Dialog
@@ -164,7 +175,7 @@ export function EmulatorDialog({
             </DialogClose>
             {!hasToInstall ? (
               <Button variant="primary" disabled={isBusy || isSame} onClick={() => void wait(save)}>
-                {device ? "Save" : "Create and start"}
+                {device ? "Save" : created ? "Start again" : "Create and start"}
               </Button>
             ) : installation.hasFailed ? (
               <Button onClick={installation.readAgain}>Try again</Button>
@@ -181,7 +192,8 @@ export function EmulatorDialog({
         )
       }
     >
-      {!isDeleting && (
+      {created && <p>Emulator created.</p>}
+      {!created && !isDeleting && (
         <>
           <Choice
             label="Size"

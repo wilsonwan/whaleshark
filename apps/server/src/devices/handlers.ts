@@ -114,9 +114,9 @@ export function createDeviceHandlers(
         );
       return { device: await answered(devices.starts.create(settings)) };
     },
-    "devices.change": async ({ device, settings }) => {
+    "devices.change": async ({ device, settings, expected }) => {
       android(device);
-      return { device: await answered(devices.starts.change(device, settings)) };
+      return { device: await answered(devices.starts.change(device, settings, expected)) };
     },
     "devices.delete": async ({ device }) => {
       android(device);

@@ -56,8 +56,12 @@ internal constructor(
         on(source, createEmulator(settings))
 
     /** Gives the id that the emulator has from then on. */
-    suspend fun change(source: Connected, id: String, settings: EmulatorSettings) =
-        on(source, changeEmulator(id, settings))
+    suspend fun change(
+        source: Connected,
+        id: String,
+        settings: EmulatorSettings,
+        expected: EmulatorSettings?,
+    ) = on(source, changeEmulator(id, settings, expected))
 
     suspend fun delete(source: Connected, id: String) = on(source, deleteEmulator(id))
 

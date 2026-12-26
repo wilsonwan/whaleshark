@@ -327,10 +327,12 @@ export class AgentDevices {
   }
 
   #look<T>(call: AgentCall, act: DeviceAct, work: (device: Device) => Promise<T>): Promise<T> {
-    const { uses } = this.#options.devices;
-    return this.#with(call, (device) =>
-      uses.look(device.id, call.session, act, () => work(device)),
-    );
+    const { uses, starts } = this.#options.devices;
+    return this.#with(call, async (device) => {
+      const result = await uses.look(device.id, call.session, act, () => work(device));
+      starts.observed(device.id);
+      return result;
+    });
   }
 
   #use<T>(call: ActingCall, act: DeviceAct, work: (device: Device) => Promise<T>): Promise<T> {

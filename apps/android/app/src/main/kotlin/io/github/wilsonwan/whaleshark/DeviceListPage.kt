@@ -99,7 +99,8 @@ internal fun DeviceListPage(
     val name = computer.marked()
     val takesPhones = book.takesPhones(connection)
     val connectPhone = { book.phones.open(session) }
-    val awaited = book.awaited[session]?.takeIf { id -> ready.any { it.id == id } }
+    val awaited =
+        book.awaited[session]?.let { id -> ready.find { it.id == id || it.offId == id }?.id }
     var isInstalling by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(awaited) { awaited?.let(choose) }
     DisposableEffect(desk) { onDispose { desk.problems.clear() } }

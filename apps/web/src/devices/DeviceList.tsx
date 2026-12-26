@@ -1,5 +1,11 @@
 import { useState } from "react";
-import type { Device, DeviceList, DeviceSetup, DeviceUse } from "@whaleshark/protocol";
+import {
+  sameEmulatorSettings,
+  type Device,
+  type DeviceList,
+  type DeviceSetup,
+  type DeviceUse,
+} from "@whaleshark/protocol";
 import { Plus, SlidersHorizontal, Smartphone, Tablet } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
 import { Dialog } from "../ui/Dialog";
@@ -233,12 +239,8 @@ function DeviceRow({
   );
 }
 
-/** The device, or how it was before it stopped or was deleted while its settings show. */
-function useLastFound(devices: Device[], id: string | undefined): Device | undefined {
-  const found = devices.find((device) => device.id === id);
-  const [last, setLast] = useState(found);
-  if (found && found !== last) setLast(found);
-  return found ?? (last?.id === id ? last : undefined);
+function emulatorId({ id, offId }: Device) {
+  return offId ?? id.replace(/^emulator-\d+:(Whaleshark_[a-f0-9]{8})$/, "avd:$1");
 }
 
 export function DeviceRows({
@@ -263,10 +265,21 @@ export function DeviceRows({
   choose: (device: string) => void;
 }) {
   const userOf = useDeviceUser(session);
-  const [form, setForm] = useState<{ number: number; isOpen: boolean; id?: string }>();
-  const edit = (id?: string) =>
-    setForm((last) => ({ number: (last?.number ?? 0) + 1, isOpen: true, ...(id && { id }) }));
-  const edited = useLastFound(list.devices, form?.id);
+  const [form, setForm] = useState<{
+    number: number;
+    isOpen: boolean;
+    device: Device | undefined;
+  }>();
+  const edit = (device?: Device) =>
+    setForm((last) => ({ number: (last?.number ?? 0) + 1, isOpen: true, device }));
+  const identity = form?.device && emulatorId(form.device);
+  const edited = list.devices.find((device) => emulatorId(device) === identity);
+  if (
+    form?.isOpen &&
+    form.device?.settings &&
+    !sameEmulatorSettings(edited?.settings, form.device.settings)
+  )
+    setForm(undefined);
   const { tools, devices, emulators, setup } = list;
   if (tools === "missing") return <NoTools {...{ port, list, computer, canSetUp }} />;
   if (tools === "failed")
@@ -297,7 +310,7 @@ export function DeviceRows({
             <DeviceRow
               key={device.id}
               {...{ port, device, list, userOf, choose }}
-              edit={() => edit(device.id)}
+              edit={() => edit(device)}
             />
           ))}
         </ul>
@@ -330,7 +343,7 @@ export function DeviceRows({
           versions={emulators?.versions ?? []}
           hasMoreVersions={canSetUp && emulators?.hasMoreVersions === true}
           computer={computer}
-          device={form.id === undefined ? undefined : edited}
+          device={edited ?? form.device}
           user={edited?.use && userOf(edited.use)}
           choose={choose}
           isOpen={form.isOpen}

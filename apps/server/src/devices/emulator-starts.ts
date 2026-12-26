@@ -1,4 +1,9 @@
-import type { Device, DeviceList, EmulatorSettings } from "@whaleshark/protocol";
+import {
+  sameEmulatorSettings,
+  type Device,
+  type DeviceList,
+  type EmulatorSettings,
+} from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceRefused, type PlatformEmulators } from "./platform.ts";
@@ -41,6 +46,7 @@ export class StartCancelled extends DeviceRefused {
 }
 
 interface Waiting {
+  controller: AbortController;
   device: string;
   /** The session whose agent asked. Undefined for the person. */
   session: string | undefined;
@@ -52,6 +58,7 @@ interface Waiting {
 }
 
 interface Started {
+  memory: number;
   session: string | undefined;
   usedAt: number;
 }
@@ -66,6 +73,7 @@ const inGigabytes = (bytes: number) => (bytes / 1024 ** 3).toFixed(bytes < 1024 
  */
 export class EmulatorStarts {
   readonly #options: EmulatorStartsOptions;
+  readonly #editing = new Set<string>();
   readonly #waiting: Waiting[] = [];
   readonly #started = new Map<string, Started>();
   #devices: readonly Device[] = [];
@@ -158,11 +166,19 @@ export class EmulatorStarts {
   }
 
   /** Resolves with its id from now on. One that runs stops for it and starts again. */
-  async change(device: string, settings: EmulatorSettings): Promise<string> {
-    return this.#whileOff(device, async (emulators, id, didRun) => {
-      await emulators.change(id, settings);
-      return didRun ? (await this.start(id)).device : id;
-    });
+  async change(
+    device: string,
+    settings: EmulatorSettings,
+    expected?: EmulatorSettings,
+  ): Promise<string> {
+    return this.#whileOff(
+      device,
+      async (emulators, id, didRun) => {
+        await emulators.change(id, settings);
+        return didRun ? (await this.start(id)).device : id;
+      },
+      expected,
+    );
   }
 
   async delete(device: string): Promise<void> {
@@ -176,6 +192,7 @@ export class EmulatorStarts {
   async #whileOff<T>(
     device: string,
     work: (emulators: PlatformEmulators, id: string, didRun: boolean) => Promise<T>,
+    expected?: EmulatorSettings,
   ): Promise<T> {
     const { emulators } = this.#options;
     const { devices } = await this.#follow();
@@ -184,11 +201,18 @@ export class EmulatorStarts {
       if (!row || !emulators) throw new DeviceRefused("This emulator is not there any more.");
       if (!row.settings)
         throw new DeviceRefused("Whaleshark did not make this emulator, so it leaves it as it is.");
-      if (!runs(row)) return await work(emulators, device, false);
-      const off = emulators.offIdOf(device);
+      const running = runs(row);
+      const off = running ? emulators.offIdOf(device) : device;
       if (off === undefined) throw new DeviceRefused("Stop this emulator first.");
-      await emulators.stop(device);
-      return await work(emulators, off, true);
+      if (this.#editing.has(off) || (expected && !sameEmulatorSettings(row.settings, expected)))
+        throw new DeviceRefused("The settings changed. Open them again.");
+      this.#editing.add(off);
+      try {
+        if (running) await emulators.stop(device);
+        return await work(emulators, off, running);
+      } finally {
+        this.#editing.delete(off);
+      }
     } finally {
       this.#rest();
     }
@@ -202,6 +226,7 @@ export class EmulatorStarts {
   giveUp(device: string, session?: string): void {
     const waiting = this.#waiting.find((each) => each.device === device);
     if (!waiting || (session !== undefined && waiting.session !== session)) return;
+    waiting.controller.abort();
     this.#remove(waiting);
     waiting.refuse(new StartCancelled());
     void this.#step();
@@ -219,8 +244,10 @@ export class EmulatorStarts {
   }
 
   async close(): Promise<void> {
-    for (const waiting of this.#waiting.splice(0))
+    for (const waiting of this.#waiting.splice(0)) {
+      waiting.controller.abort();
       waiting.refuse(new DeviceRefused("The server stops."));
+    }
     this.#started.clear();
     this.#rest();
     await this.#options.emulators?.close();
@@ -230,7 +257,13 @@ export class EmulatorStarts {
     let settle: Pick<Waiting, "start" | "refuse"> = { start: () => {}, refuse: () => {} };
     const started = new Promise<string>((start, refuse) => (settle = { start, refuse }));
     started.catch(() => {});
-    const waiting: Waiting = { device, session, started, ...settle };
+    const waiting: Waiting = {
+      controller: new AbortController(),
+      device,
+      session,
+      started,
+      ...settle,
+    };
     this.#waiting.push(waiting);
     return waiting;
   }
@@ -290,6 +323,11 @@ export class EmulatorStarts {
       if (session !== undefined && now - usedAt >= idleMs) this.#end(device);
   }
 
+  observed(device: string): void {
+    const started = this.#started.get(device);
+    if (started) started.usedAt = this.#options.clock.now();
+  }
+
   #markUsed(): void {
     for (const [device, started] of this.#started)
       if (this.#options.isUsed(device)) started.usedAt = this.#options.clock.now();
@@ -335,13 +373,19 @@ export class EmulatorStarts {
     const { emulators, clock } = this.#options;
     if (!emulators) return false;
     try {
-      const blocker = this.#blockerOf(emulators.memoryFor(waiting.device));
+      const memory = emulators.memoryFor(waiting.device);
+      const blocker = this.#blockerOf(memory);
       if (blocker) {
         this.#waitFor(waiting, blocker.id);
         return false;
       }
-      const id = await emulators.start(waiting.device);
-      this.#started.set(id, { session: waiting.session, usedAt: clock.now() });
+      const { signal } = waiting.controller;
+      const id = await emulators.start(waiting.device, signal);
+      if (signal.aborted) {
+        this.#end(id);
+        return true;
+      }
+      this.#started.set(id, { memory, session: waiting.session, usedAt: clock.now() });
       waiting.start(id);
     } catch (error) {
       waiting.refuse(error as Error);
@@ -376,9 +420,13 @@ export class EmulatorStarts {
   /** What is free when that is not enough. One that starts has yet to take its part. */
   #missingMemory(needs: number, running: readonly Device[]): number | undefined {
     const { total, free } = this.#options.memory();
-    const starting = running.filter(({ state }) => state === "starting").length;
-    const left =
-      free === undefined ? total - macKeeps - running.length * needs : free - starting * needs;
+    let left = free ?? total - macKeeps;
+    for (const { id, offId, state } of running) {
+      if (free !== undefined && state !== "starting") continue;
+      left -=
+        this.#started.get(id)?.memory ??
+        (offId && this.#options.emulators ? this.#options.emulators.memoryFor(offId) : needs);
+    }
     return left >= needs ? undefined : Math.max(0, left);
   }
 }

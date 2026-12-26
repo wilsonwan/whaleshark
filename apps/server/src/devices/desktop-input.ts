@@ -34,7 +34,8 @@ export class DesktopControl {
   #down = 0;
   #clipboard = "";
   #paste: string | undefined;
-  readonly #pending: string[] = [];
+  #pasting = false;
+  readonly #pending: { input: DesktopInput | DeviceInput; size: ScreenSize }[] = [];
   #restore: NodeJS.Timeout | undefined;
   #extended = false;
   #ownsClipboard = false;
@@ -73,6 +74,10 @@ export class DesktopControl {
   }
 
   act(input: DesktopInput | DeviceInput, size: ScreenSize) {
+    if (this.#pasting) {
+      this.#pending.push({ input, size });
+      return;
+    }
     if ("x" in input) {
       this.#x = Math.min(size.width - 1, Math.floor(size.width * input.x));
       this.#y = Math.min(size.height - 1, Math.floor(size.height * input.y));
@@ -100,7 +105,7 @@ export class DesktopControl {
         break;
       case "text":
         if (this.#extended && (this.#paste !== undefined || /[^ -~\n\t]/.test(input.text))) {
-          if (this.#pending.push(input.text) === 1) this.#triggerPaste(input.text);
+          this.#triggerPaste(input.text);
         } else
           for (const char of input.text) {
             const code = char.codePointAt(0)!;
@@ -141,7 +146,7 @@ export class DesktopControl {
     } else if (flags & notify) {
       if (flags & utf8) {
         this.#ownsClipboard = false;
-        if (!this.#pending.length) {
+        if (!this.#pasting) {
           this.#paste = undefined;
           clearTimeout(this.#restore);
         }
@@ -159,11 +164,12 @@ export class DesktopControl {
         .replaceAll("\r\n", "\n");
     } else if (flags & request && flags & utf8) {
       this.#offer(this.#paste ?? this.#clipboard);
-      if (this.#pending.length) this.#nextPaste();
+      if (this.#pasting) this.#nextPaste();
     }
   }
 
   #triggerPaste(text: string) {
+    this.#pasting = true;
     this.#ownsClipboard = true;
     this.#paste = text;
     this.#send(notify | utf8);
@@ -178,10 +184,12 @@ export class DesktopControl {
 
   #nextPaste() {
     clearTimeout(this.#restore);
-    this.#pending.shift();
-    const next = this.#pending[0];
-    if (next !== undefined) this.#triggerPaste(next);
-    else this.#restore = setTimeout(() => this.#restoreClipboard(), 500);
+    this.#pasting = false;
+    while (!this.#pasting && this.#pending.length) {
+      const { input, size } = this.#pending.shift()!;
+      this.act(input, size);
+    }
+    if (!this.#pasting) this.#restore = setTimeout(() => this.#restoreClipboard(), 500);
   }
 
   #restoreClipboard() {
@@ -191,6 +199,8 @@ export class DesktopControl {
   }
 
   release() {
+    this.#pending.length = 0;
+    this.#pasting = false;
     clearTimeout(this.#restore);
     this.#restoreClipboard();
     for (const symbol of this.#held) this.#key(symbol, false);
