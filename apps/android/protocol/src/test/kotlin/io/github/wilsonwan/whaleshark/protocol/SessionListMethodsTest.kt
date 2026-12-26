@@ -23,6 +23,16 @@ class SessionListMethodsTest {
     }
 
     @Test
+    fun aSuggestionAndItsUndoNameTheTitleTheyReplace() {
+        val call = suggestName("s", "Before")
+        assertEquals("sessions.suggestName", call.method.name)
+        assertEquals("Before", call.params.str("title"))
+        val next = call.method.result(buildJsonObject { put("title", "After") })
+        assertEquals("After", renameSession("s", "Before", next).params.str("expected"))
+        assertFalse("expected" in renameSession("s", "Before").params)
+    }
+
+    @Test
     fun escapedInputFitsAndNumbersAreSafe() {
         val id = "\u0001".repeat(200)
         val input = "\u000B".repeat(900) + "\"".repeat(100)

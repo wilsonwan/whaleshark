@@ -488,6 +488,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           const section = sectionOf(session, latest.current.now);
           if (action === "archive") handlers.archive(session, section);
           else if (action === "pin") handlers.pin(session);
+          else if (action === "suggest") handlers.suggest(session);
           else if (until !== undefined) handlers.snooze(session, section, until);
         },
       }),
@@ -571,7 +572,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const [undo, setUndo] = useState<{
     targets: readonly MenuState[];
-    action: UndoableAction;
+    action: UndoableAction | "suggest";
+    suggested?: string;
     /** How many of the chosen sessions the action left alone. */
     left: number;
   }>();
@@ -594,12 +596,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       return result;
     });
   }
-  async function undoLast({ targets, action }: NonNullable<typeof undo>) {
+  async function undoLast({ targets, action, suggested }: NonNullable<typeof undo>) {
     setUndo(undefined);
     for (const target of action === "unpin" ? targets.toReversed() : targets) {
       if (!currentRoute(target)) continue;
       const { source: owner, session, id } = target;
-      if (action === "archive") await run(session, "unarchive", () => owner.unarchive(id));
+      if (action === "suggest")
+        await run(session, "rename", () => owner.rename(id, session.title, suggested));
+      else if (action === "archive") await run(session, "unarchive", () => owner.unarchive(id));
       else if (action === "snooze") await run(session, "wake", () => owner.wake(id));
       else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
       else await run(session, "pin", () => owner.pin(id));
@@ -775,6 +779,16 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           ?.focus();
       }
       expand(session.id, next);
+    },
+    suggest: (session) => {
+      const target = actionTarget(session, sectionOf(session, now));
+      void run(session, "suggest a new name for", async () => {
+        const result = await target.source.suggestName(session.id, session.title);
+        if (!result.ok) return result;
+        if (result.value !== session.title && currentRoute(target))
+          setUndo({ targets: [target], action: "suggest", suggested: result.value, left: 0 });
+        return { ok: true, value: undefined };
+      });
     },
     pin: (session) =>
       perform(
@@ -1046,7 +1060,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           role="status"
           className="mx-2 flex items-center justify-between rounded-row bg-fill px-2 py-1 text-small"
         >
-          <span className="min-w-0">{undoText(undo.action, undo.targets.length, undo.left)}</span>
+          <span className="min-w-0">
+            {undo.action === "suggest"
+              ? "Session renamed"
+              : undoText(undo.action, undo.targets.length, undo.left)}
+          </span>
           <Button onClick={() => void undoLast(undo)}>Undo</Button>
         </div>
       )}

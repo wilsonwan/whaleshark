@@ -1680,6 +1680,9 @@ describe("automatic titles", () => {
       const session = start();
       sessions.send({ session, text: " Fix\n  this ", delivery });
       expect(data(session)).toMatchObject({ title: "Fix this", state: "working" });
+      await expect(sessions.suggestName({ session, title: "Fix this" })).rejects.toThrow(
+        "No title writer",
+      );
       await tick();
       report({ type: "turn-ended", outcome: "done" });
       await sessions.close();
@@ -1689,6 +1692,49 @@ describe("automatic titles", () => {
       await next.sessions.close();
     },
   );
+
+  test("a suggestion uses recent messages once and a later rename wins over both the writer and Undo", async ({
+    onTestFinished,
+  }) => {
+    const { sessions, start, data, calls, close, report } = await pendingTitles();
+    onTestFinished(close);
+    const session = start();
+    const title = "Before";
+    sessions.rename({ session, title });
+    await expect(sessions.suggestName({ session, title })).rejects.toThrow("no messages");
+    for (const [text, reply] of [
+      ["Old request", "Old reply"],
+      ["Previous request", "Previous reply"],
+      ["Latest request" + "🐋".repeat(2100), "Latest reply"],
+    ] as const) {
+      sessions.send({ session, text });
+      await tick();
+      report({
+        type: "item-added",
+        key: reply,
+        content: { kind: "agent", author: "Test", model: null, text: reply, streaming: false },
+      });
+      report({ type: "turn-ended", outcome: "done" });
+    }
+    expect(calls).toHaveLength(0);
+    const pending = sessions.suggestName({ session, title });
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0].text.split("\n")).toEqual([
+      expect.stringMatching(/^user: Latest request/),
+      "agent: Latest reply",
+      "user: Previous request",
+      "agent: Previous reply",
+    ]);
+    expect(Array.from(calls[0].text).length).toBeLessThanOrEqual(2000);
+    sessions.rename({ session, title: "Mine" });
+    calls[0].answer("Too late");
+    await expect(pending).rejects.toThrow("name has changed");
+    expect(() => sessions.rename({ session, expected: "Too late", title })).toThrow(
+      "name has changed",
+    );
+    expect(data(session).title).toBe("Mine");
+    expect(calls).toHaveLength(1);
+  });
 
   test("a rename before the send prevents a call and a rename during it wins even with the same text", async ({
     onTestFinished,

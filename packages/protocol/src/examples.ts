@@ -3045,6 +3045,11 @@ const sessionsSend = {
   result: [{}],
 };
 
+const sessionsSuggestName = {
+  params: [{ session: sessionId, title: "Fix the build" }],
+  result: [{ title: "Update the tests" }],
+};
+
 const sessionsRename = {
   params: [
     { session: sessionId, title: "Fix the build" },
@@ -6868,6 +6873,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.moveQueued", 814, sessionsMoveQueued.params),
     ...requests("sessions.sendQueued", 816, sessionsSendQueued.params),
     ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
+    ...requests("sessions.suggestName", 1005, sessionsSuggestName.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.keep", 1015, sessionsKeep.params),
@@ -7075,6 +7081,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(800, sessionsQueue.result),
     ...replies(810, sessionsUnqueue.result),
     ...replies(812, sessionsEditQueued.result),
+    ...replies(1005, sessionsSuggestName.result),
     ...replies(1000, sessionsRename.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1015, sessionsKeep.result),
@@ -8248,6 +8255,7 @@ export const methodExamples: Record<
   "sessions.moveQueued": sessionsMoveQueued,
   "sessions.sendQueued": sessionsSendQueued,
   "sessions.restoreQueued": sessionsRestoreQueued,
+  "sessions.suggestName": sessionsSuggestName,
   "sessions.rename": sessionsRename,
   "sessions.pin": sessionsPin,
   "sessions.keep": sessionsKeep,

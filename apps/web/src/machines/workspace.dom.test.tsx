@@ -35,7 +35,7 @@ import {
   machine as machineEntity,
 } from "../test/server";
 import { createWorkspace } from "./workspace";
-import { savedSettingsFeature, type Entity } from "@whaleshark/protocol";
+import { savedSettingsFeature, type Entity, suggestNameFeature } from "@whaleshark/protocol";
 import { type Desktop } from "../desktop/desktop";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
 import { createServerSource } from "../sessions/server-source";
@@ -184,7 +184,23 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
   await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
   await act(async () => {
     for (const fake of [b, a]) {
-      fake.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }));
+      const canWriteTitles = features.includes(suggestNameFeature) && fake === b;
+      fake.replyTo(
+        "agents.list",
+        result({
+          agents: [{ ...agent("fake", "Fake"), ...(canWriteTitles && { canWriteTitles }) }],
+        }),
+      );
+      const settings: Entity[] = canWriteTitles
+        ? [
+            {
+              kind: "settings",
+              id: "machine",
+              seq: 1,
+              data: { defaultPermissionMode: "ask", defaultProjectTrust: "ask", titleWriter: null },
+            },
+          ]
+        : [];
       fake.subscribed(1, {
         epoch: "e",
         seq: 1,
@@ -198,6 +214,7 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
             data: { name: "Same", path: "/same", ...(fake === b && commands && { commands }) },
           },
           sessionEntity(raw, 1),
+          ...settings,
         ],
       });
     }
@@ -354,6 +371,20 @@ test("Find in Changes uses the other computer's edits", async () => {
   await user.keyboard("{Control>}f{/Control}there");
   await panel.findByText("1 of 1");
   expect(panel.getByText("there", { selector: "mark" })).toBeTruthy();
+});
+
+test("the session menu uses the writer on the computer that owns the session", async () => {
+  const { user, a, b } = await desktopApp([suggestNameFeature]);
+  await user.click(row(key)!);
+  await user.click(button("Session menu"));
+  await user.click(await screen.findByRole("menuitem", { name: "Suggest a new name" }));
+  const method = "sessions.suggestName";
+  expect(a.requests.some((request) => request.method === method)).toBe(false);
+  expect(
+    b.requests.filter((request) => request.method === method).map((request) => request.params),
+  ).toEqual([{ session: raw, title: `Title ${raw}` }]);
+  await act(async () => b.replyTo(method, result({ title: "After" })));
+  expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {

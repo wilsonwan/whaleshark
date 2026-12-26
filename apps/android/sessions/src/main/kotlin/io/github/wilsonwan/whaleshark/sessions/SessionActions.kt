@@ -96,6 +96,7 @@ import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
+import io.github.wilsonwan.whaleshark.protocol.suggestName
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.titleApiState
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
@@ -730,8 +731,11 @@ class SessionActions(
 
         suspend fun <T> send(call: SessionCall<T>) = client.call(call, writeOn = connection)
 
-        suspend fun rename(session: String, title: String) =
-            client.call(renameSession(session, title), writeOn = connection)
+        suspend fun rename(session: String, title: String, expected: String? = null) =
+            client.call(renameSession(session, title, expected), writeOn = connection)
+
+        suspend fun suggest(session: String, title: String) =
+            client.call(suggestName(session, title), writeOn = connection)
 
         suspend fun pin(session: String, pinned: Boolean) =
             client.call(pinSession(session, pinned), writeOn = connection)

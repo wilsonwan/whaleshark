@@ -71,6 +71,7 @@ import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
+import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
@@ -171,6 +172,7 @@ internal class ProtocolSession(
             QUOTE_PLACES,
             KEEP_RUNS,
             MANUAL_WAKE,
+            SUGGEST_NAME,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

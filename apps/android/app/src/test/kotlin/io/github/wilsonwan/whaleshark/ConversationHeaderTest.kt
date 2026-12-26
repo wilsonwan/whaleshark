@@ -17,6 +17,67 @@ class ConversationHeaderTest : ConversationFixture() {
     private fun menu() = compose.onNodeWithContentDescription("Menu").performClick()
 
     @Test
+    fun theMenuAsksTheSessionWriterOnlyOnTap() = runTest {
+        val fake = openSuggestionMenu {
+            agents = catalogue(capable().changed { put("canWriteTitles", true) })
+            change(FakeMachine.settings("titleWriter" to JsonNull))
+        }
+        requestSuggestion(fake)
+    }
+
+    @Test
+    fun theMenuChecksTheApiWriterAndAsksOnlyOnTap() = runTest {
+        val fake = openSuggestionMenu { apiWriter("openai") }
+        assertTrue(fake.params("titleApi.state").isNotEmpty())
+        requestSuggestion(fake)
+    }
+
+    @Test
+    fun theMenuHidesSuggestionsWhenAnthropicNeedsAKey() = runTest {
+        val fake = openSuggestionMenu { apiWriter("anthropic") }
+        assertTrue(fake.params("titleApi.state").isNotEmpty())
+        tag("menu-Suggest a new name").assertDoesNotExist()
+    }
+
+    private suspend fun FakeMachine.apiWriter(kind: String) {
+        val api = buildJsonObject {
+            put("kind", kind)
+            put("address", "https://models.example.com/v1")
+            put("model", "swift")
+        }
+        change(FakeMachine.settings("titleWriter" to JsonPrimitive("api"), "titleApi" to api))
+    }
+
+    private suspend fun TestScope.openSuggestionMenu(
+        writer: suspend FakeMachine.() -> Unit
+    ): FakeMachine {
+        val fake =
+            open(1) {
+                drop()
+                features = listOf(SUGGEST_NAME)
+                writer()
+                connect()
+                change(conversation().sessionData { put("title", "Before") })
+                answers("sessions.suggestName") { buildJsonObject { put("title", "After") } }
+            }
+        menu()
+        settle()
+        tag("menu-Rename").assertExists()
+        assertTrue(fake.params("sessions.suggestName").isEmpty())
+        return fake
+    }
+
+    private fun TestScope.requestSuggestion(fake: FakeMachine) {
+        tag("menu-Suggest a new name").performClick()
+        settle()
+        assertEquals(
+            suggestName("s", "Before").params,
+            fake.params("sessions.suggestName").single(),
+        )
+        assertEquals(RowAction.SUGGEST, sessions.rowActions.done?.action)
+    }
+
+    @Test
     fun theMenuHoldsTheRowActionsAndDetails() = runTest {
         val fake = open(0) { change(conversation()) }
         compose.onNodeWithText("Demo").assertExists()
@@ -26,6 +87,7 @@ class ConversationHeaderTest : ConversationFixture() {
                 "menu-$label"
             )
             .assertExists()
+        tag("menu-Suggest a new name").assertDoesNotExist()
         tag("menu-Pin").performClick()
         settle()
         assertEquals(pinSession("s", true).params, fake.params("sessions.pin").single())

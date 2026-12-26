@@ -39,7 +39,12 @@ import { folderCommandsFeature } from "./folder-commands.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
-import { keepRunsFeature, startAnewFeature, manualWakeFeature } from "./sessions.ts";
+import {
+  keepRunsFeature,
+  startAnewFeature,
+  manualWakeFeature,
+  suggestNameFeature,
+} from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -147,6 +152,7 @@ export const supportedFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
+  suggestNameFeature,
   missionsFeature,
   startAnewFeature,
 ];
@@ -348,6 +354,7 @@ export const serverFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
+  suggestNameFeature,
   missionsFeature,
   startAnewFeature,
 ];

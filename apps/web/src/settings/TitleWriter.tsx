@@ -4,12 +4,12 @@ import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { ComposerPicker, sessionAgentLabel } from "../new-session/ComposerPicker";
 import { useModelList } from "../new-session/models";
-import { SourceProvider, useSource } from "../sessions";
+import { SourceProvider, useSource, useTitleApiState, type ApiStatus } from "../sessions";
 import { titleWriter } from "./machine-settings";
 import type { SettingsTarget } from "./scope";
 import { useSetting } from "./setting";
 import { SettingRow } from "./SettingRows";
-import { TitleConnection, useTitleApiState, type ApiStatus } from "./TitleConnection";
+import { TitleConnection } from "./TitleConnection";
 
 interface LineProps {
   target: SettingsTarget;

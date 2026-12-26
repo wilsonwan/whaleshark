@@ -165,7 +165,7 @@ import {
   lastTurn,
 } from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
-import { firstTitle, prefix } from "./session-title.ts";
+import { agentTitle, firstTitle, prefix, sharesScripts } from "./session-title.ts";
 import { TextWriters } from "./text-writers.ts";
 import { TitleQueue } from "./title-queue.ts";
 import type { TitleService } from "./title-api.ts";
@@ -1833,9 +1833,56 @@ export class Sessions implements ToolSessions {
       );
   }
 
+  async suggestName({
+    session,
+    title,
+  }: ParsedParams<"sessions.suggestName">): Promise<Result<"sessions.suggestName">> {
+    const live = this.#get(session);
+    const { agent, project } = live.record;
+    this.#expectTitle(live, title);
+    const writer = this.#writers.writer(agent, project, "title");
+    if (
+      !writer ||
+      (this.#options.titleWriter?.() === "api" && !this.#options.titleApi?.state().canWriteTitles)
+    )
+      throw new MethodError(errorCode.agentUnavailable, "No title writer is available.");
+    const messages = { user: [] as string[], agent: [] as string[] };
+    for (const { item } of this.#store.recentItems(session)) {
+      if (item?.kind !== "user" && item?.kind !== "agent") continue;
+      const lines = messages[item.kind];
+      if (lines.length === 2 || !item.text.trim()) continue;
+      const safe = live.secrets.scrub(item.text);
+      if (writer.different && (safe !== item.text || !writer.safe(safe)))
+        throw new MethodError(
+          errorCode.agentUnavailable,
+          "These messages cannot go to the title writer.",
+        );
+      lines.push(item.kind + ": " + prefix(safe.trim(), 490));
+      if (messages.user.length === 2 && messages.agent.length === 2) break;
+    }
+    const text = [messages.user[0], messages.agent[0], messages.user[1], messages.agent[1]]
+      .filter(Boolean)
+      .join("\n");
+    if (!text) throw new MethodError(errorCode.invalidParams, "There are no messages to name yet.");
+    const answer = await this.#titles.suggest(text, this.#clock.now(), writer.title, writer.id);
+    if (answer === undefined)
+      throw new MethodError(errorCode.agentUnavailable, "The title writer did not answer.");
+    const next = agentTitle(live.secrets.scrub(answer));
+    if (!next || !sharesScripts(next, text) || !writer.safe(next))
+      throw new MethodError(errorCode.agentUnavailable, "The writer gave no usable name.");
+    this.rename({ session, title: next, expected: title });
+    return { title: next };
+  }
+
+  #expectTitle(live: Live, expected: string) {
+    if (live.record.title !== expected)
+      throw new MethodError(errorCode.sessionBusy, "The session name has changed.");
+  }
+
   /** Sets the title as the user's own. A title the user set is never replaced automatically. */
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename"> {
     const live = this.#get(params.session);
+    if (params.expected !== undefined) this.#expectTitle(live, params.expected);
     if (live.record.title !== params.title || !live.record.titleByUser) {
       this.#change(live, { title: params.title, titleByUser: true });
     }

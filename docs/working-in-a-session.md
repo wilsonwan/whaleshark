@@ -3,6 +3,10 @@
 A session is one conversation with an agent in a folder. It runs on the computer with the server.
 You can close the app or turn off your phone, and the agent goes on.
 
+When the work moves on, choose **Suggest a new name** beside **Rename** in the session menu.
+The usual writer names the session from the latest messages in one small request, and **Undo**
+puts the old name back.
+
 ## Ask
 
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
