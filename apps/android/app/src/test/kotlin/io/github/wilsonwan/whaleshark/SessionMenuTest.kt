@@ -113,6 +113,38 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w400dp-h1000dp")
+    fun renameOutlivesTheVisibleRow() = runTest {
+        val fake = openList(50)
+        val id = "s16"
+        more(id)
+        choose("Rename")
+        tag("session-title").performTextReplacement("New name")
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("sessions")
+        tag("session-$id").assertDoesNotExist()
+        tag("session-title").assertTextContains("New name")
+        choose("Save")
+        assertEquals(JsonPrimitive(id), fake.params("sessions.rename").single()["session"])
+    }
+
+    @Test
+    fun renameFollowsASessionThatNeedsApproval() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })
+        flush()
+        more("s1")
+        choose("Rename")
+        tag("session-title").performTextReplacement("New name")
+        fake.play("s1", Turn.APPROVAL)
+        flush()
+        tag("session-title").assertTextContains("New name")
+        choose("Save")
+        assertEquals(JsonPrimitive("New name"), fake.params("sessions.rename").single()["title"])
+    }
+
+    @Test
     fun editActualTitleRefuseOversizeAndCloseOnFailure() = runTest {
         val fake = openList()
         val field = tag("session-title")
@@ -137,6 +169,10 @@ class SessionMenuTest : ShellFixture() {
         field.performTextReplacement("   ")
         text("Save").assertIsNotEnabled()
         field.performTextReplacement(" ok ")
+        field.assertTextContains(" ok ")
+        compose.activityRule.scenario.recreate()
+        awaitTag("session-s1")
+        field.assertTextContains(" ok ")
         fake.failNext("sessions.rename", "invalid_params", "Refused")
         choose("Save")
         field.assertDoesNotExist()

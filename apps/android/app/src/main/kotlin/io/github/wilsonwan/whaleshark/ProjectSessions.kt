@@ -14,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +71,7 @@ internal fun LazyListScope.projectSessions(
     now: Long,
     several: Boolean,
     sheet: ProjectEditor,
+    menu: MutableState<RowMenu?>,
 ) {
     if (rows.isEmpty()) return
     item("sessions") { Group("Sessions") }
@@ -83,7 +85,7 @@ internal fun LazyListScope.projectSessions(
             selected = false,
             showConnection = several,
             showProject = false,
-            openPlace = { session, to -> doors?.place?.invoke(row.connection, session, to) },
+            menu = menu,
             starter = row.starter,
         ) {
             doors?.session?.invoke(row.connection, it)

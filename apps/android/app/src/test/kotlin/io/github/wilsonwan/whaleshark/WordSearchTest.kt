@@ -97,7 +97,7 @@ class WordSearchTest : ConversationFixture() {
                             { connection, session, place ->
                                 opened += Triple(connection, session, place)
                             },
-                            { _, _, _ -> },
+                            rowMenu(sources, 60000L) { _, _, _ -> },
                             { filter = it },
                             {},
                             {},

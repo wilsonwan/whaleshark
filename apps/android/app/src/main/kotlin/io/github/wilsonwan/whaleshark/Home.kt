@@ -79,7 +79,7 @@ internal fun rememberHomeView(): HomeView {
 
 internal class HomeActions(
     val open: (connection: String, session: String, place: FoundPlace?) -> Unit,
-    val openPlace: (connection: String, session: SessionRow, place: SessionView) -> Unit,
+    val menu: MutableState<RowMenu?>,
     val filter: (HomeFilter) -> Unit,
     val addProject: (String) -> Unit,
     val openConnection: (String) -> Unit,
@@ -196,6 +196,7 @@ internal fun HomePane(
         if (onlyEarlier && whole && view.earlier == null) view.earlier = true
     }
     StayAtTop(view.listState, list.all.firstOrNull()?.key)
+    val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
     TabPage(
         frame,
@@ -261,9 +262,7 @@ internal fun HomePane(
                                         now,
                                         selected == row.key,
                                         several,
-                                        { session, to ->
-                                            actions.openPlace(source.id, session, to)
-                                        },
+                                        menu,
                                         swipes = swipes,
                                         starter = row.starter,
                                     ) {
@@ -302,9 +301,7 @@ internal fun HomePane(
                                         now,
                                         false,
                                         several,
-                                        { session, to ->
-                                            actions.openPlace(source.id, session, to)
-                                        },
+                                        menu,
                                         found.place,
                                         swipes,
                                     ) {

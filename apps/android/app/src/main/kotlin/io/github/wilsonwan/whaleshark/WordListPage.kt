@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +27,6 @@ import io.github.wilsonwan.whaleshark.protocol.spellingProblem
 import io.github.wilsonwan.whaleshark.sessions.DictationCalls
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
@@ -63,7 +63,6 @@ private class Words(
     private val sessions: MachineSessions,
     private val connection: Connected,
     private val project: String?,
-    private val scope: CoroutineScope,
 ) {
     var terms by mutableStateOf<List<WordListTerm>?>(null)
         private set
@@ -107,31 +106,41 @@ private class Words(
 
     private fun change(
         then: () -> Unit,
+        draft: Editing? = null,
         call: suspend DictationCalls.() -> SessionResult<*>,
     ) {
         if (saving) return
         saving = true
-        failure = null
-        scope.launch {
+        fun report(message: String?) {
+            if (draft == null) failure = message else draft.failure = message
+        }
+        report(null)
+        sessions.scope.launch {
             val reply = calls.call()
             saving = false
-            if (reply is SessionResult.Failure) failure = reply.words() else then()
+            if (reply is SessionResult.Failure) report(reply.words()) else then()
         }
     }
 
-    fun save(entry: WordListTerm?, term: String, heardAs: List<String>, then: () -> Unit) =
-        change(then) {
+    fun save(draft: Editing, term: String, heardAs: List<String>, then: () -> Unit) =
+        change(then, draft) {
+            val entry = draft.entry
             if (entry == null) addTerm(connection, project, term, heardAs)
             else updateTerm(connection, entry.id, term, heardAs)
         }
 
-    fun delete(entry: WordListTerm, then: () -> Unit) =
-        change({
-            deleted = entry
-            then()
-        }) {
+    fun delete(draft: Editing, then: () -> Unit) {
+        val entry = draft.entry ?: return
+        change(
+            {
+                deleted = entry
+                then()
+            },
+            draft,
+        ) {
             removeTerm(connection, entry.id)
         }
+    }
 
     fun undo() {
         val entry = deleted ?: return
@@ -144,10 +153,9 @@ private fun rememberWords(machine: Machine?, project: String?): Words? {
     val sessions = machine?.sessions ?: return null
     val connection = machine.state() as? Connected ?: return null
     if ("dictation" !in connection.features) return null
-    val scope = rememberCoroutineScope()
     val words =
-        remember(sessions, connection, project) {
-            Words(sessions, connection, project, scope)
+        retain(sessions, connection, project) {
+            Words(sessions, connection, project)
         }
     LaunchedEffect(words) { words.listen() }
     LaunchedEffect(words) { words.read() }
@@ -155,7 +163,12 @@ private fun rememberWords(machine: Machine?, project: String?): Words? {
 }
 
 /** What the sheet of a word is open for. A new word has no [entry]. */
-private class Editing(val entry: WordListTerm?)
+private class Editing(val entry: WordListTerm?) {
+    var term by mutableStateOf(entry?.term.orEmpty())
+    val heardAs = entry?.heardAs.orEmpty().toMutableStateList()
+    var checked by mutableStateOf(false)
+    var failure by mutableStateOf<String?>(null)
+}
 
 @Composable
 internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() -> Unit)?) {
@@ -166,7 +179,6 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
     var computer by rememberSaveable { mutableStateOf(machine?.entry?.id) }
     var project by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<Editing?>(null) }
     val shown = able.find { it.entry.id == computer } ?: able.firstOrNull()
     val projects =
         shown
@@ -175,6 +187,7 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
             }
             .orEmpty()
     val chosen = projects.find { it.id == project }
+    var editing by retain(shown?.entry?.id, chosen?.id) { mutableStateOf<Editing?>(null) }
     val words = key(shown?.entry?.id) { rememberWords(shown, chosen?.id) }
     val terms = words?.terms
     val full = (terms?.size ?: 0) >= WORD_LIST_LIMIT
@@ -284,7 +297,7 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
                 }
             }
         }
-        editing?.let { WordSheet(words, it.entry) { editing = null } }
+        editing?.let { draft -> draft.WordSheet(words) { if (editing === draft) editing = null } }
     }
 }
 
@@ -311,17 +324,14 @@ private fun DeletedLine(entry: WordListTerm, words: Words) {
 }
 
 @Composable
-private fun WordSheet(words: Words, entry: WordListTerm?, close: () -> Unit) {
-    var term by remember { mutableStateOf(entry?.term.orEmpty()) }
-    val heardAs = remember { entry?.heardAs.orEmpty().toMutableStateList() }
-    var checked by remember { mutableStateOf(false) }
+private fun Editing.WordSheet(words: Words, close: () -> Unit) {
     fun problem(heard: String) =
         spellingProblem(heard)?.words
             ?: SAME_WORD.takeIf { spelling(heard).equals(spelling(term), ignoreCase = true) }
     fun save() {
         checked = true
         if (spellingProblem(term) != null || heardAs.any { problem(it) != null }) return
-        words.save(entry, spelling(term), heardAs.map(::spelling), close)
+        words.save(this, spelling(term), heardAs.map(::spelling), close)
     }
     Sheet(if (entry == null) "Add a word" else "Edit word", close) {
         Column(
@@ -362,7 +372,7 @@ private fun WordSheet(words: Words, entry: WordListTerm?, close: () -> Unit) {
             }
             if (heardAs.size < MAX_HEARD_AS)
                 Chip("Add “heard as”", "add-heard-as") { heardAs.add("") }
-            words.failure?.let { MessageLine(it) }
+            failure?.let { MessageLine(it) }
             Action(
                 "Save",
                 "save-word",
@@ -379,7 +389,7 @@ private fun WordSheet(words: Words, entry: WordListTerm?, close: () -> Unit) {
                     enabled = !words.saving,
                     look = Look.DANGER,
                 ) {
-                    words.delete(entry, close)
+                    words.delete(this@WordSheet, close)
                 }
         }
     }
