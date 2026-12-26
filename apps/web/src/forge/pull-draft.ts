@@ -6,6 +6,7 @@ import { rebase } from "./draft";
 export type Method = Request<"merge">["method"];
 export type PullForm =
   | "pullComment"
+  | "revertPullRequest"
   | "editPullRequest"
   | "review"
   | "lineComment"
@@ -16,6 +17,7 @@ type Pending = Request<"review">["comments"][number] & { commit: string; base: s
 export interface PullDraft {
   title: string;
   body: string;
+  asDraft?: boolean;
   editedBeforeCut?: boolean;
   event: Request<"review">["event"];
   comments: Pending[];
@@ -44,12 +46,18 @@ export function newPullEdit(
   anchor?: LineSelection,
 ): PullEdit {
   const edit = form === "editPullRequest";
+  const revert = form === "revertPullRequest";
+  const title = `Revert "${p.title}"`;
+  const revertTitle =
+    Array.from(title).length <= 256 && !/[\0\r\n\u0085\u2028\u2029]/u.test(title)
+      ? title
+      : `Revert #${p.number}`;
   return {
     form,
     pull: version(p),
     draft: {
-      title: edit ? p.title : "",
-      body: edit ? p.body : "",
+      title: edit ? p.title : revert ? revertTitle : "",
+      body: edit ? p.body : revert ? `Reverts #${p.number}.` : "",
       event: "comment",
       comments: [],
       method,
@@ -125,6 +133,7 @@ export function pullRequestFor(
   function check<
     K extends
       | "addComment"
+      | "revertPullRequest"
       | "editPullRequest"
       | "lineComment"
       | "review"
@@ -144,6 +153,9 @@ export function pullRequestFor(
   switch (form) {
     case "pullComment":
       return check("addComment", { ...destination, body });
+    case "revertPullRequest":
+      if (p.state !== "merged" || !p.viewer.canRevert) return;
+      return check(form, { ...destination, title, body, draft: !!draft.asDraft });
     case "editPullRequest": {
       const changed = title !== pull.title && title.trim() !== pull.title;
       const description = body !== pull.body;
@@ -235,6 +247,8 @@ export function submission(edit: PullEdit) {
       return JSON.stringify([pull.headCommit, anchor && coordinates(anchor), body]);
     case "review":
       return JSON.stringify([pull.headCommit, event, body, comments.map(pendingValue)]);
+    case "revertPullRequest":
+      return JSON.stringify([title.trim(), body, !!draft.asDraft]);
     case "editPullRequest":
       return JSON.stringify([pull.updatedAt, title.trim(), body]);
     case "merge":

@@ -6449,6 +6449,10 @@ const pullWriteExamples = {
     params: [{ ...existingPull, reviewers: ["river"], teams: ["web"], remove: false }],
     result: [{ accepted: true }],
   },
+  "forge.revertPullRequest": {
+    params: [{ ...existingPull, title: 'Revert "Change"', body: "Reverts #42.", draft: true }],
+    result: [{ number: 43 }],
+  },
   "forge.setDraft": {
     params: [{ ...existingPull, draft: true }],
     result: [{ pullRequest: pullSummary }],

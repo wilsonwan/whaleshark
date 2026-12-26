@@ -78,6 +78,7 @@ function fixture() {
     setThreadResolved: async (_repo, _n, id, resolved) => ({ id, resolved }),
     editPullRequest: async () => pull,
     requestReviews: async () => ({ accepted: true }),
+    revertPullRequest: async () => ({ number: 42 }),
     setDraft: async () => pull,
     updateBranch: async () => ({ accepted: true }),
     merge: async () => ({ merged: true, commit: null }),
@@ -189,6 +190,7 @@ test("each write reaches the selected forge once on the request used to check th
     "setThreadResolved",
     "editPullRequest",
     "requestReviews",
+    "revertPullRequest",
     "setDraft",
     "updateBranch",
     "merge",
@@ -230,6 +232,7 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.resolveThread"]({ ...item, thread: "t", resolved: true });
     await write["forge.editPullRequest"]({ ...item, body: "", expectedUpdatedAt: 0 });
     await write["forge.requestReviews"]({ ...item, reviewers: ["sky"], teams: [], remove: false });
+    await write["forge.revertPullRequest"]({ ...item, title: "Revert", body: "", draft: false });
     await write["forge.setDraft"]({ ...item, draft: true });
     await write["forge.updateBranch"]({ ...item, expectedHead: commit });
     await write["forge.merge"]({ ...item, method: "merge", expectedHead: commit });

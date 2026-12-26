@@ -107,6 +107,16 @@ export function forgePullWrites(
       sessions(true);
       return result;
     },
+    "forge.revertPullRequest": async ({
+      target,
+      repository,
+      login,
+      number,
+      ...input
+    }: ParsedParams<"forge.revertPullRequest">) => {
+      const { forge, repo, request } = await resolve({ target, repository, login });
+      return forge.revertPullRequest(repo, number, input, request);
+    },
     "forge.setDraft": async (params: ParsedParams<"forge.setDraft">) => {
       const { forge, repo, request, summary } = await item(params);
       return summary(await forge.setDraft(repo, params.number, params.draft, request), true);

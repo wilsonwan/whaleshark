@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
@@ -18,7 +19,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class ForgeScreenTest : ShellFixture() {
-    private suspend fun TestScope.browser(reviewRequests: Boolean = false): FakeMachine {
+    private suspend fun TestScope.browser(
+        reviewRequests: Boolean = false,
+        revert: Boolean = false,
+    ): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -32,6 +36,7 @@ class ForgeScreenTest : ShellFixture() {
                 ),
             )
         if (reviewRequests) fake.features += "review-requests"
+        if (revert) fake.features += GITHUB_REVERT
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -1887,6 +1892,48 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-submit").assertIsNotEnabled()
         tag("write-title").assertTextContains("Changed")
         assertTrue(fake.params("forge.editIssue").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun revertUsesOneFormAndOpensTheDraft() = runTest {
+        val fake = browser(revert = true)
+        val result = fake.forge.example("pullRequest")
+        val pull = result.getValue("pullRequest").jsonObject
+        val merged = pull.changed {
+            put("state", "merged")
+            put("viewer", pull.getValue("viewer").jsonObject.changed { put("canRevert", true) })
+        }
+        val created = pull.changed {
+            put("number", 43)
+            put("title", "Undo")
+        }
+        fake.forge.enqueue(
+            "pullRequest",
+            result.changed { put("pullRequest", merged) },
+            result.changed { put("pullRequest", created) },
+        )
+        fake.forge.enqueue("revertPullRequest", fake.forge.example("revertPullRequest"))
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        op("write-REVERT")
+        tag("write-body").assertTextContains("Reverts #42.")
+        fill("title", "Undo")
+        tag("write-draft").performScrollTo().performClick()
+        val gate = fake.hold("forge.revertPullRequest")
+        tap("write-submit")
+        flush()
+        tag("write-title").assertIsNotEnabled()
+        tag("write-body").assertIsNotEnabled()
+        tag("write-draft").assertIsNotEnabled()
+        tag("write-dismiss").assertIsNotEnabled()
+        gate.complete(Unit)
+        flush()
+        val sent = fake.params("forge.revertPullRequest").single()
+        assertEquals(JsonPrimitive(true), sent["draft"])
+        assertEquals(JsonPrimitive("Undo"), sent["title"])
+        assertEquals(JsonPrimitive(43), fake.params("forge.pullRequest").last()["number"])
     }
 
     private fun TestScope.pullScreen(fake: FakeMachine, canReview: Boolean = false) {

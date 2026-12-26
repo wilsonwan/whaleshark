@@ -1,6 +1,6 @@
 import { forgeCommentFooter } from "@whaleshark/protocol";
 import { beforeAll, expect, test, vi } from "vite-plus/test";
-import { date, thread } from "./forge-read-test-support.ts";
+import { answer, repo, date, thread } from "./forge-read-test-support.ts";
 import {
   answers,
   changed,
@@ -62,6 +62,27 @@ const graph = (field: string, input: object) => ({
 });
 const pullRequestId = target.id;
 const expectedUpdatedAt = Date.parse(date);
+
+test("a revert creates only the new pull request on GitHub", async () => {
+  const { gh, client, params, script, changes } = fresh();
+  const input = { title: "Undo", body: hostile, draft: true };
+  gh.answer(none, {
+    ...script,
+    PullTarget: repo({
+      nameWithOwner: "acme/widget",
+      issueOrPullRequest: { ...target, state: "MERGED" },
+    }),
+    RevertPullRequest: answer({
+      revertPullRequest: {
+        revertPullRequest: { number: 47, repository: { nameWithOwner: "acme/widget" } },
+      },
+    }),
+  });
+  expect(await client.call("forge.revertPullRequest", { ...params, ...input })).toEqual({
+    number: 47,
+  });
+  expect(changes()).toEqual([graph("RevertPullRequest", { pullRequestId, ...input })]);
+});
 
 test("comment on the current name, reply, submit all review events and resolve in both directions", async () => {
   const { gh, client, params, script, api, changes } = fresh();

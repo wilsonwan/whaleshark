@@ -80,7 +80,7 @@ export const queries = {
     } } }
   }`,
   pull: `query Pull(${variables}) {
-    ${repository} { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+    ${repository} { viewerPermission isArchived mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
       ${item} { __typename ... on PullRequest {
         ${pull} ${detail} viewerDidAuthor
         closingIssuesReferences(first:10) { totalCount nodes { ${related} ${repo} } }

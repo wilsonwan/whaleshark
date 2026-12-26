@@ -25,6 +25,7 @@ const ops = [
   "forge.editPullRequest",
   "forge.requestReviews",
   "forge.setDraft",
+  "forge.revertPullRequest",
   "forge.updateBranch",
   "forge.merge",
   "forge.setAutoMerge",
@@ -67,6 +68,22 @@ test("every pull write checks the destination, number, and byte budget in both d
       expect(check.safeParse({ ...fields, extra: extra + "x" }).success).toBe(false);
     }
   }
+});
+
+test("a revert requires a title, description and draft choice and returns a new number", () => {
+  const schema = methods["forge.revertPullRequest"];
+  const input = { ...item, title: " Undo ", body: "", draft: false };
+  expect(schema.params.parse(input).title).toBe("Undo");
+  for (const patch of [
+    { title: " " },
+    { title: points(257) },
+    { body: undefined },
+    { body: "\0" },
+    { draft: undefined },
+    { draft: "true" },
+  ])
+    expect(schema.params.safeParse({ ...input, ...patch }).success).toBe(false);
+  expect(schema.result.safeParse({ number: 0 }).success).toBe(false);
 });
 
 test("a review with fifty full ranges fits in a single frame, as do escaped edits, merge messages and replies", () => {

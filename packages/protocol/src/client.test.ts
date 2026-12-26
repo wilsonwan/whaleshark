@@ -93,6 +93,7 @@ describe("client connection", () => {
           "github-tool",
           "forge-comparison",
           "forge-confirmation",
+          "github-revert",
           "saved-settings",
           "new-folder",
           "other-computers",
