@@ -22,17 +22,31 @@ async function pictureAt(url: string): Promise<HTMLImageElement> {
 }
 
 /** The picture that was marked, with the mark and its number on it. */
-export async function markedPicture({ frame, x, y }: Mark, number: number): Promise<File> {
+export async function markedPicture(
+  { frame, x, y }: Mark,
+  number: number,
+  region?: { x: number; y: number; width: number; height: number },
+): Promise<File> {
   const image = await pictureAt(frame);
-  const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+  const w = image.naturalWidth,
+    h = image.naturalHeight;
+  const left = region ? Math.max(0, region.x * w - 64) : 0;
+  const top = region ? Math.max(0, region.y * h - 64) : 0;
+  const across = region ? Math.min(w, (region.x + region.width) * w + 64) - left : w;
+  const down = region ? Math.min(h, (region.y + region.height) * h + 64) - top : h;
+  const scale = Math.min(1, maxSide / Math.max(across, down));
   const canvas = document.createElement("canvas");
-  const width = (canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)));
-  const height = (canvas.height = Math.max(1, Math.round(image.naturalHeight * scale)));
+  const width = (canvas.width = Math.max(1, Math.round(across * scale)));
+  const height = (canvas.height = Math.max(1, Math.round(down * scale)));
   const context = canvas.getContext("2d")!;
   context.fillStyle = "white";
   context.fillRect(0, 0, width, height);
-  context.drawImage(image, 0, 0, width, height);
-  drawPin(context, { x: x * width, y: y * height }, number);
+  context.drawImage(image, left, top, across, down, 0, 0, width, height);
+  drawPin(
+    context,
+    { x: ((x * w - left) * width) / across, y: ((y * h - top) * height) / down },
+    number,
+  );
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.9));
   if (!blob) throw new Error("The canvas gave no picture");
   return new File([blob], `note-${number}.jpg`, { type: blob.type });

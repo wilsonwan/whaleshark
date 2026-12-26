@@ -58,11 +58,12 @@ export type Chip = { paste?: PastedText } & (
       /** It was sent with an earlier message and goes out again. */
       again?: true;
     }
-  | { state: "gone"; file: Attachment; message: string; announcement?: number; clip?: Clip }
+  | { state: "gone"; file: DraftFile; message: string; announcement?: number; clip?: Clip }
   | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip }
 );
 
 export interface FileInfo {
+  note?: string;
   name: string;
   size: number;
   kind: AttachmentKind;

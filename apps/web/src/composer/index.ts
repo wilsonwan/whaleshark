@@ -15,7 +15,7 @@ export {
   sessionDraft,
   uploaded,
 } from "./drafts";
-export { joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
+export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";

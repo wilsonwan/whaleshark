@@ -1,7 +1,7 @@
 import { savedSettingsFeature } from "@whaleshark/protocol";
 import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
-import { joinExcerpts } from "./excerpts";
+import { withNotes, joinExcerpts } from "./excerpts";
 import { HeldMessages } from "./HeldMessages";
 import { tooLong } from "./length";
 import { useUnsent } from "./unsent";
@@ -304,7 +304,7 @@ export function Composer({
     if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
       return;
     const files = readyFiles(chips);
-    const failure = tooLong(current, excerpts);
+    const failure = tooLong(current, withNotes(excerpts, files));
     if (failure) {
       draft.update({ failure });
       return;

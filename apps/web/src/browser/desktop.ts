@@ -221,6 +221,7 @@ export interface View extends Target {
   sharing?: "starting" | "shared" | "stopped" | "failed";
   /** The agent films the page. */
   filming?: true;
+  pointing?: true;
 }
 type Control = "stopFilm" | "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
@@ -229,10 +230,22 @@ export interface Hits {
   current: number;
   total: number;
 }
+export interface PageElement extends Rect {
+  role: string;
+  selector: string;
+  text: string;
+}
 interface Pane {
   find?: (view: View, text: string, direction: Direction) => Promise<Hits | undefined>;
   closeTab(target: Target): void;
   preview(view: View, preview: BrowserPreview, app: "light" | "dark"): void;
+  picture?(this: void, view: View): Promise<string | undefined>;
+  point?(
+    this: void,
+    view: View,
+    x: number,
+    y: number,
+  ): Promise<PageElement | "changed" | undefined>;
   share(view: View, agent: string | null, actions?: boolean): void;
   watch(
     target: Target,
@@ -269,6 +282,7 @@ function isView(value: unknown, target: Target): value is View {
     Array.from(v.title).length <= 120 &&
     (v.find === undefined || v.find === true) &&
     (v.actions === undefined || v.actions === true) &&
+    (v.pointing === undefined || v.pointing === true) &&
     (v.filming === undefined || v.filming === true) &&
     (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
     typeof v.back === "boolean" &&
@@ -330,6 +344,44 @@ function readPane(
       const target = scope(v);
       if (target && isView(v, target) && v.preview && browserPreview.safeParse(preview).success)
         void send({ ...target, action: "preview", view: v.view, load: v.load, preview, app });
+    },
+    async picture(v) {
+      const target = scope(v);
+      if (!target || !v.pointing || v.state !== "loaded") return;
+      const frame = await send({ ...target, view: v.view, load: v.load, action: "picture" });
+      if (
+        typeof frame === "string" &&
+        frame.length <= 32000000 &&
+        /^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(frame)
+      )
+        return frame;
+    },
+    async point(v, x, y) {
+      const target = scope(v);
+      if (!target || !v.pointing || v.state !== "loaded" || !(x >= 0 && x <= 1 && y >= 0 && y <= 1))
+        return;
+      const hit = (await send({ ...target, view: v.view, load: v.load, action: "point", x, y })) as
+        | PageElement
+        | "changed"
+        | undefined;
+      if (hit === "changed") return hit;
+      if (
+        hit &&
+        [hit.x, hit.y, hit.width, hit.height].every(Number.isFinite) &&
+        hit.x >= 0 &&
+        hit.y >= 0 &&
+        hit.width > 0 &&
+        hit.height > 0 &&
+        hit.x + hit.width <= 1 &&
+        hit.y + hit.height <= 1 &&
+        typeof hit.selector === "string" &&
+        hit.selector.length <= 512 &&
+        typeof hit.role === "string" &&
+        hit.role.length <= 64 &&
+        typeof hit.text === "string" &&
+        hit.text.length <= 240
+      )
+        return hit;
     },
     share(v, agent, actions) {
       const target = scope(v);

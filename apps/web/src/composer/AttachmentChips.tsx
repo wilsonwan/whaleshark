@@ -34,7 +34,7 @@ function AttachmentChip({
   const length = chipLength(chip);
   const [open, setOpen] = useState(false);
   const paste = chip.paste;
-  const name = paste ? "Pasted text" : file.name;
+  const name = paste ? "Pasted text" : (file.note?.split("\n", 1)[0] ?? file.name);
   const size = paste
     ? paste.lines === 1
       ? "1 line"

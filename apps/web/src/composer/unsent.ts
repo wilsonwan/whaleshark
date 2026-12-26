@@ -15,7 +15,7 @@ import {
 } from "../sessions";
 import type { Place } from "./draft-store";
 import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
-import { joinExcerpts, quoteLinks } from "./excerpts";
+import { joinExcerpts, quoteLinks, withNotes } from "./excerpts";
 import { tooLong } from "./length";
 import {
   fullText,
@@ -211,7 +211,7 @@ class Unsent {
         " The original may still be sent if you close the app. Try again."
       );
     };
-    const problem = tooLong(text, row.excerpts);
+    const problem = tooLong(text, withNotes(row.excerpts, files));
     if (problem) return hold(problem);
     const replacement: UnsentMessage = {
       ...row,
