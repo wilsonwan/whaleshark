@@ -197,11 +197,21 @@ export function Timeline({
           project: session.project,
           archivedAt: session.archivedAt,
           limitWait: session.limitWait,
+          parent: session.parent,
         },
         items,
         canGoOn,
       ),
-    [source, session.id, session.project, session.archivedAt, session.limitWait, items, canGoOn],
+    [
+      source,
+      session.id,
+      session.project,
+      session.archivedAt,
+      session.limitWait,
+      session.parent,
+      items,
+      canGoOn,
+    ],
   );
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);

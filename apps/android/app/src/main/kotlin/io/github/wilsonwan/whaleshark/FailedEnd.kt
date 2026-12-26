@@ -164,7 +164,8 @@ internal fun FailedActions(
             !controls.busy(Operation.GO_ON)
     if (connected && end.limit == null) RelocateFolder(machine, data.project)
     val resetsAt = end.limit?.resetsAt
-    val waits = resetsAt != null && !limitEnded(resetsAt) && connection.knowsGoOn()
+    val waits =
+        data.parent == null && resetsAt != null && !limitEnded(resetsAt) && connection.knowsGoOn()
     val scheduled = data.limitAction == LimitAction.CONTINUE
     FlowRow(
         Modifier.fillMaxWidth().padding(top = 8.dp),

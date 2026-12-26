@@ -121,6 +121,15 @@ class FailedEndTest : ConversationFixture() {
     }
 
     @Test
+    fun aSubagentCanRetryButCannotGoOnWhenTheLimitEnds() = runTest {
+        val fake = limited(System.currentTimeMillis() + 3_600_000, GO_ON)
+        fake.change(FakeMachine.session("s").sessionData { put("parent", "top") })
+        settle()
+        tag("try-again").assertIsEnabled()
+        tag("go-on").assertDoesNotExist()
+    }
+
+    @Test
     fun aUsageLimitOffersToGoOnThenAndTakesItBack() = runTest {
         val fake = limited(System.currentTimeMillis() + 3_600_000, GO_ON)
         compose.onNodeWithText("The usage limit is reached. It ends", true).assertIsDisplayed()

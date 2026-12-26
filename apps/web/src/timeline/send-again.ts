@@ -33,7 +33,7 @@ const work = new Set<TimelineItem["kind"]>(["agent", "thinking", "tool", "subage
  */
 export function sendAgain(
   source: Pick<SessionSource, "send" | "goOn">,
-  session: Pick<Session, "id" | "project" | "archivedAt" | "limitWait">,
+  session: Pick<Session, "id" | "project" | "archivedAt" | "limitWait" | "parent">,
   items: readonly TimelineItem[],
   canGoOn: boolean,
 ): SendAgain | null {
@@ -51,12 +51,13 @@ export function sendAgain(
     end: end.id,
     project: session.project,
     scheduled: session.limitWait?.action === "continue",
-    ...(canGoOn && {
-      async goOn(on: boolean) {
-        const done = await source.goOn(session.id, on);
-        return done.ok ? null : done.failure.message;
-      },
-    }),
+    ...(canGoOn &&
+      session.parent == null && {
+        async goOn(on: boolean) {
+          const done = await source.goOn(session.id, on);
+          return done.ok ? null : done.failure.message;
+        },
+      }),
     async send() {
       const done = repeated
         ? await source.send(
