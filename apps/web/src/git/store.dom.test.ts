@@ -459,6 +459,12 @@ describe("a store that is disposed", () => {
 });
 
 describe("the diff", () => {
+  test("reads only the destination of a staged copy", async () => {
+    const { source, store } = await started();
+    store.choose({ ...rowOf(store, "staged", "new.txt"), letter: "C" });
+    expect(callsOf(source, "diff")[0]?.params).toEqual({ path: "new.txt", side: "staged" });
+  });
+
   test("reads the staged side for a staged row and the unstaged side for the others", async () => {
     const { source, store } = await started();
     store.choose(rowOf(store, "staged", "new.txt"));

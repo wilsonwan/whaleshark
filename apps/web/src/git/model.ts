@@ -1,6 +1,7 @@
 import type { Hunk } from "../diff";
 import { plainText } from "./paths";
 import type {
+  DiffRequest,
   GitDiff,
   GitRepository,
   GitStatus,
@@ -120,6 +121,15 @@ export function pathsOf(row: FileRow): readonly string[] {
   return row.list === "staged" && row.letter === "R" && row.oldPath !== undefined
     ? [row.path, row.oldPath]
     : [row.path];
+}
+
+export function diffRequest(row: FileRow): DiffRequest {
+  const [, oldPath] = pathsOf(row);
+  return {
+    path: row.path,
+    side: row.list === "staged" ? "staged" : "unstaged",
+    ...(oldPath === undefined ? {} : { oldPath }),
+  };
 }
 
 export function rowName(row: FileRow): string {

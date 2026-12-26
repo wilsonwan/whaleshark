@@ -17,7 +17,14 @@ import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { fullBelow, PatientDatabase, roomFrom } from "./full-disk.ts";
 import { migrations } from "./migrations.ts";
-import { git, pathWith, write, writeGitWrapper, commitAll } from "./git-test-support.ts";
+import {
+  git,
+  gitExitCode,
+  pathWith,
+  write,
+  writeGitWrapper,
+  commitAll,
+} from "./git-test-support.ts";
 import { MoveFiles } from "./git-move-files.ts";
 import { TestClock } from "./test-sessions.ts";
 import { waitForStep } from "./worktree-test-support.ts";
@@ -47,6 +54,69 @@ vi.setConfig({ testTimeout: 120_000 });
 useWorktreeScene();
 
 describe("move guards and recovery", () => {
+  test.for(["parent", "reftable"])(
+    "recovery keeps an unrecorded %s branch and releases the session",
+    async (kind, { skip }) => {
+      const branch = kind === "parent" ? "feature/test" : "feature";
+      if (
+        kind === "reftable" &&
+        gitExitCode(env, repo, "refs", "migrate", "--ref-format=reftable") !== 0
+      )
+        skip();
+      const scene = await open();
+      const session = await inProject(scene);
+      write(repo, "a.txt", "edit");
+      atPhase(scene, "saved", () => {
+        git(env, repo, "branch", "feature");
+      });
+      scene.db.exec(
+        "CREATE TRIGGER interrupt BEFORE UPDATE OF phase ON worktree_moves WHEN NEW.phase='failed' BEGIN SELECT RAISE(ABORT,'interrupt'); END",
+      );
+      await expect(scene.call("sessions.moveToWorktree", { session, branch })).rejects.toThrow();
+      expect(moveRow(scene)?.phase).toBe("saved");
+      scene.db.exec("DROP TRIGGER interrupt; DROP TRIGGER during_move");
+      const next = await restartMove(scene);
+      await next.call("sessions.moveToWorktree", { session, branch: "retry" });
+      expect(branches()).toEqual(["feature", "main", "retry"]);
+      expect(privateRefs()).toBe("");
+    },
+  );
+
+  test("clearing a nested folder preserves a later file inside it", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "a", "base");
+    commitAll(env, repo);
+    rmSync(join(repo, "a"));
+    write(repo, "a/b/c/file", "nested");
+    atPhase(scene, "applied", () => write(repo, "a/b/later", "later"));
+    const result = await scene.call("sessions.moveToWorktree", { session });
+    expect(readdirSync(join(repo, "a/b"))).toEqual(["later"]);
+    expect(result.left.paths).toContain("a");
+    expect(readFileSync(join(repo, "a/b/later"), "utf8")).toBe("later");
+    expect(readFileSync(join((await scene.details(session)).folder, "a/b/c/file"), "utf8")).toBe(
+      "nested",
+    );
+  });
+
+  test("rolls back a nested directory replacement after the source changes", async () => {
+    const steps = steppedGit(["cat-file"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a/b/file", "base");
+    commitAll(env, repo);
+    rmSync(join(repo, "a"), { recursive: true });
+    write(repo, "a", "replacement");
+    const moving = scene.call("sessions.moveToWorktree", { session });
+    await waitForStep(steps, "cat-file");
+    write(repo, "a", "later");
+    steps.open("cat-file");
+    await expect(moving).rejects.toMatchObject({ code: "changed" });
+    expect(readFileSync(join(repo, "a"), "utf8")).toBe("later");
+    expect(worktreeList()).toEqual([repo]);
+    expect(privateRefs()).toBe("");
+  });
+
   test("the final source comparison catches an extra untracked file and a later save", async () => {
     const steps = steppedGit(["cat-file"]);
     const scene = await open({ environment: steps.environment });

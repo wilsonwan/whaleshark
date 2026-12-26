@@ -255,6 +255,15 @@ export class GitReader {
         )
       ).stdout,
     );
+    if (staged && summary.records.length > 1) {
+      const destination = latin1(file.path);
+      const added = summary.records.some(
+        (record) =>
+          (record.letter === "A" || record.letter === "C") && record.paths.at(-1) === destination,
+      );
+      if (added)
+        return this.#trackedDiff(git, { path: file.path }, staged, [...command, "--diff-filter=A"]);
+    }
     if (staged) await this.#checkStagedFile(git, summary, file);
     const patch = await git(
       [...command, ...patchOptions, "-p", "--", ...paths],
