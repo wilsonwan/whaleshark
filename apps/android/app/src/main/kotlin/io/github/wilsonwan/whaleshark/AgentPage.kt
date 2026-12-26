@@ -29,6 +29,8 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
+import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.launch
@@ -110,6 +112,8 @@ internal fun AgentPage(
             store.failure?.let {
                 item { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
             }
+            if (agent.sideChat && agent.steer && QUICK_REPLIES in connection.features)
+                item { QuickReplySetting(sessions, agent.id) }
             when {
                 !agent.models ->
                     item {
@@ -167,6 +171,31 @@ internal fun AgentPage(
                     sheet = null
                 }
         }
+}
+
+internal fun quickRepliesEnabled(agent: String, settings: Map<String, Boolean>) =
+    settings[agent] ?: (agent == "claudecode" || agent == "opencode")
+
+@Composable
+private fun QuickReplySetting(sessions: MachineSessions, agent: String) {
+    val directory by sessions.link.directory.snapshot.collectAsState()
+    val replies = directory.settings()?.quickReplies ?: return
+    val settings = sessions.serverSettings
+    var changedHere by remember(settings, agent) { mutableStateOf(false) }
+    SwitchRow(
+        "Quick replies while it works",
+        "quick-replies",
+        quickRepliesEnabled(agent, replies),
+        "Codex and Pi read the whole conversation again for each quick reply, which can cost much more.",
+        enabled = !settings.saving,
+    ) { enabled ->
+        changedHere = true
+        settings.save(SettingsChange(quickReplies = replies + (agent to enabled))) {
+            changedHere = false
+        }
+    }
+    if (changedHere)
+        settings.failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
 }
 
 private fun models(read: SessionResult<List<AgentModel>>?) = (read as? SessionResult.Success)?.value

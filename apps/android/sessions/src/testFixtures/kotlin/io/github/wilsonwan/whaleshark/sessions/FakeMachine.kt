@@ -480,11 +480,24 @@ class FakeMachine(
         }
     }
 
+    suspend fun quickReply(session: String, message: String, text: String, complete: Boolean) =
+        emit(
+            Event(
+                "quickReplies.changed",
+                buildJsonObject {
+                    put("session", session)
+                    put("message", message)
+                    put("text", text)
+                    put("complete", complete)
+                },
+            )
+        )
+
     suspend fun takeSteer(id: String, entry: String) {
         val rows = queues.getValue(id)
         val steer = rows.single { it.string("id") == entry && it.string("kind") == "steer" }
         setQueue(id, rows - steer)
-        append(id, "user") {
+        append(id, "user", entry) {
             put("text", steer.string("text"))
             steer["attachments"]?.let { put("attachments", it) }
         }

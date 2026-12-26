@@ -665,8 +665,19 @@ private fun queuedEntry(session: String, entry: String, revision: Long? = null) 
 fun unqueueMessage(session: String, entry: String, revision: Long? = null) =
     SessionCall(SessionMethods.unqueue, queuedEntry(session, entry, revision))
 
-fun sendQueuedMessage(session: String, entry: String, revision: Long? = null) =
-    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry, revision))
+fun sendQueuedMessage(
+    session: String,
+    entry: String,
+    revision: Long? = null,
+    quickReply: Boolean = false,
+) =
+    SessionCall(
+        SessionMethods.sendQueued,
+        buildJsonObject {
+            for ((name, value) in queuedEntry(session, entry, revision)) put(name, value)
+            if (quickReply) put("quickReply", true)
+        },
+    )
 
 fun restoreQueuedMessage(session: String, entry: String) =
     SessionCall(SessionMethods.restoreQueued, queuedEntry(session, entry))
@@ -732,12 +743,14 @@ fun sendMessage(
     replaces: String? = null,
     replaceThrough: Long? = null,
     quotes: List<QuoteLink> = emptyList(),
+    quickReply: Boolean = false,
 ) =
     SessionCall(
         SessionMethods.send,
         buildJsonObject {
             require(validMessage(text, !attachments.isNullOrEmpty()))
             if (delivery != null) put("delivery", delivery.wire)
+            if (quickReply) put("quickReply", true)
             if (attachments != null) {
                 require(validAttachmentIds(attachments))
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))

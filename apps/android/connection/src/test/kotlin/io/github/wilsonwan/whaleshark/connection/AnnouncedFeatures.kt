@@ -45,6 +45,7 @@ internal val announcedFeatures =
         "answer-attachments",
         "say-instead",
         "side-chats",
+        "quick-replies",
         "replace-side-chat",
         "file-names",
         "file-views",
