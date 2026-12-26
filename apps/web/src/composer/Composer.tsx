@@ -1,4 +1,5 @@
 import { savedSettingsFeature } from "@whaleshark/protocol";
+import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
 import { joinExcerpts } from "./excerpts";
 import { HeldMessages } from "./HeldMessages";
@@ -80,7 +81,7 @@ const sendLabels: Record<Delivery, SendLabel> = {
 };
 
 /**
-  Enter sends and Shift+Enter starts a new line. Alt+Enter takes the other delivery when
+  Alt+Enter takes the other delivery when
   both are possible. What the user typed and has not sent is kept per
   session. `children` are the rows on top of the box, above its own.
 */
@@ -97,6 +98,7 @@ export function Composer({
   children?: ReactNode;
 }) {
   const source = useSource();
+  const sendKey = useSendKey();
   const { draft, machine, text, excerpts, chips, taking, dictation, replaces } = useDraft(
     session.id,
     session.project,
@@ -502,7 +504,7 @@ export function Composer({
             {stoppable && sendable && (
               <IconButton label={stopLabel} icon={<Square />} onClick={stop} />
             )}
-            <EndButton action={end} onPress={press} />
+            <EndButton sendKey={sendKey} action={end} onPress={press} />
           </>
         }
       />

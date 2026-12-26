@@ -1,3 +1,4 @@
+import { readSavedSetting } from "../saved-settings";
 import type { NewSessionAgent, TitleWriter } from "@whaleshark/protocol";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -740,6 +741,20 @@ describe("Sessions page", () => {
 
   const mode = (group: HTMLElement) => within(group).getByRole("combobox", { name: "Permissions" });
 
+  test("Return sends by default and the choice shows how to send on a Mac", async () => {
+    const { user } = renderApp({ desktop: { platform: "macos" } });
+    act(() => openSettings("sessions"));
+    const key = await screen.findByRole("combobox", { name: "Return key" });
+    expect(key.textContent).toBe("Sends the message");
+    await user.click(key);
+    await user.click(await screen.findByRole("option", { name: "Starts a new line" }));
+    expect(readSavedSetting("composer.returnKey")).toBe("newline");
+    expect(screen.getByText("Press Cmd+Enter to send")).toBeTruthy();
+    await user.click(key);
+    await user.click(await screen.findByRole("option", { name: "Sends the message" }));
+    expect(readSavedSetting("composer.returnKey")).toBe("send");
+  });
+
   test("Permissions follows the agent and model, lists the four modes, and shows a choice once the source reports it", async () => {
     const source = createMockSource({
       projects: [],
@@ -763,6 +778,7 @@ describe("Sessions page", () => {
     ).toEqual([
       "New sessions",
       "Sending",
+      "Messages",
       "When a limit stops an agent",
       "Titles and branch names",
       "Updates",

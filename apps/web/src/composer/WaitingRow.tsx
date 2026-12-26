@@ -1,3 +1,4 @@
+import { submitOnReturn, useReturnStartsLine } from "./return-key";
 import { type SubagentWord } from "@whaleshark/protocol";
 import { GripVertical, X } from "lucide-react";
 import { useSyncExternalStore, useId, useLayoutEffect, useRef, useState } from "react";
@@ -198,6 +199,7 @@ export function EditedRow({
   capabilities: AgentCapabilities;
   onChange?: () => void;
 }) {
+  const startsLine = useReturnStartsLine();
   const field = useRef<HTMLTextAreaElement>(null);
   const { text, chips: files } = useSyncExternalStore(draft.subscribe, draft.read);
   useLayoutEffect(() => () => draft.dropUploads(), [draft]);
@@ -242,10 +244,7 @@ export function EditedRow({
             event.preventDefault();
             event.stopPropagation();
             if (!saving) onCancel();
-          } else if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            save();
-          }
+          } else submitOnReturn(event, startsLine, save);
         }}
         className="max-h-40 w-full resize-none overflow-y-auto rounded-row bg-fill px-2 py-1 text-primary outline-none"
       />

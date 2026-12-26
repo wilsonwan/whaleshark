@@ -1,6 +1,8 @@
 import { useSavedSetting } from "../saved-settings";
 import { Select } from "../ui/Select";
 import { useDeliveryChoice, useScope } from "./scope";
+import { appScope } from "./MachineCaption";
+import { useModifiedReturn } from "../composer";
 import {
   continueAfterLimit,
   keepAwake,
@@ -25,6 +27,8 @@ export function SessionsPage() {
   const [wait, setWait] = useSavedSetting("sessions.waitForEnd");
   const supported = useDeliveryChoice();
   const { chosen } = useScope();
+  const [returnKey, setReturnKey] = useSavedSetting("composer.returnKey");
+  const sendKey = useModifiedReturn();
   return (
     <SettingsPageBody>
       <SettingsGroup title="New sessions">
@@ -53,6 +57,29 @@ export function SessionsPage() {
           />
         </SettingsGroup>
       )}
+
+      <SettingsGroup title="Messages" caption={appScope}>
+        <SettingsRow
+          name="Return key"
+          description={
+            returnKey === "newline"
+              ? `Press ${sendKey} to send`
+              : "Press Shift+Enter for a new line"
+          }
+          control={(id) => (
+            <Select
+              aria-labelledby={id}
+              className="w-56"
+              items={[
+                { value: "send", label: "Sends the message" },
+                { value: "newline", label: "Starts a new line" },
+              ]}
+              value={returnKey}
+              onValueChange={setReturnKey}
+            />
+          )}
+        />
+      </SettingsGroup>
       <SettingsGroup title="When a limit stops an agent">
         <SwitchSetting
           setting={continueAfterLimit}

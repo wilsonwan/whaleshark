@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -95,6 +96,21 @@ test("a side chat keeps a large paste in its text-only box", async () => {
   await user.paste(text);
   expect(field.value).toBe(text);
   expect(upload).toHaveBeenCalledOnce();
+});
+
+test("Return can add lines in a side chat and Ctrl+Enter sends after composition", async () => {
+  writeSavedSetting("composer.returnKey", "newline");
+  const { user } = await start();
+  await shortcut();
+  const field = await box();
+  await user.type(field, "One{Enter}Two{Shift>}{Enter}{/Shift}か");
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, isComposing: true });
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, keyCode: 229 });
+  expect(field.value).toBe("One\nTwo\nか");
+  await user.hover(within(await panel()).getByRole("button", { name: "Send" }));
+  expect(await screen.findByText("Ctrl+Enter", { selector: "kbd" })).toBeTruthy();
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  expect(await within(await panel()).findByText(sideReply)).toBeTruthy();
 });
 
 test("a question is answered in the panel, which keeps the chat while another session shows", async () => {

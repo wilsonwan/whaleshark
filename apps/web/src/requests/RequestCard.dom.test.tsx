@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -270,6 +271,34 @@ describe("how far a yes reaches", () => {
     expect(within(card(asks)).getByText("Always: In this folder")).toBeTruthy();
     expect(buttonNames(card(asks))).toEqual(["Deny", "Always allow"]);
   });
+});
+
+test.each(["Your answer", "What to do instead"])("Return can add a line in %s", async (name) => {
+  writeSavedSetting("composer.returnKey", "newline");
+  const question = name === "Your answer";
+  const { user, source } = start([asking(question ? questionRequest() : approvalRequest())]);
+  const answer = vi.spyOn(source, "answer");
+  await open();
+  if (question) await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+  const field = screen.getByRole("textbox", { name });
+  await user.type(field, "First{Enter}then");
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, isComposing: true });
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, keyCode: 229 });
+  expect(answer).not.toHaveBeenCalled();
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  expect(answer).toHaveBeenCalledExactlyOnceWith(
+    "a",
+    "r1",
+    question
+      ? {
+          kind: "question",
+          answers: [
+            { chosen: [], written: "First\nthen" },
+            { chosen: ["Tests"], written: null },
+          ],
+        }
+      : { kind: "approval", choice: "deny", instead: "First\nthen" },
+  );
 });
 
 describe("what to do instead", () => {

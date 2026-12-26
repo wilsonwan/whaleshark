@@ -40,3 +40,4 @@ export {
 export { WaitingForConnection } from "./WaitingForConnection";
 export { OfferedPrompt } from "./PromptForm";
 export { offerPrompt } from "./saved-prompts";
+export { useModifiedReturn, useSendKey } from "./return-key";

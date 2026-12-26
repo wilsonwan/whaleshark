@@ -206,6 +206,29 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
   return { workspace, user, a, b, local, remote, machines, pages };
 }
 
+test("Return keeps a draft on two lines when a remote connection drops and comes back", async () => {
+  const { user, b, local, remote, machines } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => writeSavedSetting("composer.returnKey", "newline"));
+  const field = screen.getByPlaceholderText<HTMLTextAreaElement>(/^Message /);
+  await user.type(field, "First");
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Waiting for connection");
+  await user.keyboard("{Enter}second");
+  expect(field.value).toBe("First\nsecond");
+  act(() => {
+    b.setState(remote.state);
+    machines.set([local, remote]);
+  });
+  await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
+  expect(b.waiting()).not.toContain("sessions.send");
+  expect(field.value).toBe("First\nsecond");
+});
+
 test.each([false, true])(
   "Enter follows the shared choice on the remote session (offline: %s)",
   async (offline) => {
