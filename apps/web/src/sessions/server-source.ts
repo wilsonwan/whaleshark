@@ -3,6 +3,7 @@ import { createForgeServerSource } from "../forge/server-source";
 import { createProjectIcons } from "../projects/icon-store";
 import { browserKey, createFavorites } from "../new-session/favorites";
 import { createMissions } from "./mission-store";
+import { serverWebhooks } from "../webhooks";
 import { createSchedules } from "../schedules/source";
 import {
   signIn,
@@ -199,6 +200,7 @@ function sessionOf(
     ...(data.move && { move: data.move }),
     ...(data.parent !== undefined && { parent: data.parent }),
     ...(data.limitWait && { limitWait: data.limitWait }),
+    ...(data.webhook && { webhook: data.webhook }),
     ...(data.schedule && { schedule: data.schedule }),
     ...(data.kept && { kept: data.kept }),
     ...(data.mission && { mission: data.mission }),
@@ -479,6 +481,7 @@ export function createServerSource(
     () => state,
     (params) => ask("record.add", params),
   );
+  const webhooks = serverWebhooks(ask, () => connection);
   const schedules = createSchedules(ask);
   const missions = createMissions(ask);
   const icons = createProjectIcons((params) => ask("projects.icon", params));
@@ -589,6 +592,7 @@ export function createServerSource(
     | "removedSessions"
   > {
     schedules.apply(entities);
+    if (entities.some(({ kind }) => kind === "webhooks")) webhooks.refresh();
     missions.apply(entities);
     favorites.apply(entities);
     const previousMcp = mcp;
@@ -1866,6 +1870,7 @@ export function createServerSource(
     get cursor() {
       return cursor;
     },
+    webhooks,
     schedules,
     missions,
     favorites,

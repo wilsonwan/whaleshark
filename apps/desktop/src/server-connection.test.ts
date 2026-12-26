@@ -9,6 +9,7 @@ import {
   supportedFeatures,
   methodExamples,
   sessionMoveMethods,
+  webhookMethods,
   uploadTimeLimitMs,
   type VisualCheckResult,
 } from "@whaleshark/protocol";
@@ -278,9 +279,10 @@ describe("requests", () => {
     expect(last().requests()).toEqual([]);
   });
 
-  test("the desktop sends all five move requests and reads their replies", async () => {
+  test("the desktop sends move and webhook requests and reads their replies", async () => {
     const { connection, last } = await connected();
-    for (const method of Object.keys(sessionMoveMethods) as (keyof typeof sessionMoveMethods)[]) {
+    const specs = { ...sessionMoveMethods, ...webhookMethods };
+    for (const method of Object.keys(specs) as (keyof typeof specs)[]) {
       const example = methodExamples[method];
       const request = connection.request(method, example.params[0]);
       await settle();
@@ -289,11 +291,11 @@ describe("requests", () => {
       last().send({
         type: "reply",
         id: sent.id,
-        result: sessionMoveMethods[method].result.parse(example.result[0]),
+        result: specs[method].result.parse(example.result[0]),
       });
       expect(await request).toMatchObject({
         outcome: "result",
-        result: sessionMoveMethods[method].result.parse(example.result[0]),
+        result: specs[method].result.parse(example.result[0]),
       });
     }
   });

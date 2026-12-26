@@ -83,6 +83,7 @@ interface SessionFields {
   automation?: string;
   /** The person put it in the list, though a run of an automation started it. */
   kept?: true;
+  webhook?: string;
   /** The mission it belongs to, and the part it works on. Its coordinator has no part. */
   mission?: { id: string; part?: string };
   startedBy?: string | null;

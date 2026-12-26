@@ -18,6 +18,7 @@ An **app** is where you talk to them: the desktop app, the phone app, or both.
 - [Your computers on every device](your-computers-everywhere.md): add a computer once, and connect to it from everywhere.
 - [The hub](hub.md): notices on your phone, also when nothing is open, MCP servers for all your computers, and a way to computers that you cannot reach directly.
 - [Guests](guests.md): let someone watch a session in a browser, and take it back.
+- [Webhooks](webhooks.md) start a session when something happens outside Whaleshark.
 - [Agents](agents.md): install them, sign in, choose models and permission modes.
 - [MCP servers](mcp-servers.md): give agents extra tools, such as your issues or notes.
 - [Working in a session](working-in-a-session.md): ask, answer, steer, and see changes.

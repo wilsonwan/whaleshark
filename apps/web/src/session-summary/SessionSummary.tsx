@@ -2,6 +2,7 @@ import { chooseDesktopHere, useSessionDesktop } from "../devices";
 import { goOnFeature } from "@whaleshark/protocol";
 import { SelectionArea } from "../composer";
 import {
+  Webhook,
   CalendarClock,
   Check,
   CircleAlert,
@@ -304,6 +305,7 @@ function Content({
         )}
         {!withoutFolder && <Branch session={session} />}
         {!withoutFolder && totals && <Changes totals={whole ? totals : null} />}
+        {session.webhook && <Line icon={<Webhook />}>Started by a webhook</Line>}
         {session.schedule && <StartedByAutomation id={session.schedule} />}
         <StartedBySession session={session} />
         {plan && !working && <ToDo plan={plan} />}

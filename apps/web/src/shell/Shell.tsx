@@ -532,6 +532,8 @@ function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
   switch (view.kind) {
     case "forge":
       return "Forge";
+    case "webhooks":
+      return "Webhooks";
     case "schedules":
       return "Automations";
     case "missions":
@@ -702,7 +704,7 @@ export function Shell({
   );
   const keptPage = client ? (
     loaded && <FirstConnection />
-  ) : workspace.kind === "schedules" ? (
+  ) : workspace.kind === "webhooks" || workspace.kind === "schedules" ? (
     <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
   ) : workspace.kind === "missions" ? (
     <SourceProvider source={directory ?? scope}>
@@ -798,6 +800,21 @@ export function Shell({
                         title={<HeaderTitle session={shown.session} />}
                         belongsTo={
                           <span className="flex min-w-0 items-baseline gap-2.5">
+                            {shown.session.webhook && (
+                              <button
+                                type="button"
+                                className="rounded-row hover:text-primary"
+                                onClick={() =>
+                                  showView({
+                                    kind: "webhooks",
+                                    machine: shown.session.machine,
+                                    id: shown.session.webhook!,
+                                  })
+                                }
+                              >
+                                Webhook
+                              </button>
+                            )}
                             {shown.owner?.kind === "automation" && (
                               <AutomationOf
                                 machine={shown.owner.session.machine}

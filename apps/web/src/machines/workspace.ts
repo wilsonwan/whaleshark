@@ -1,4 +1,5 @@
 import {
+  webhooksFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   fileViewsFeature,
@@ -82,6 +83,7 @@ function sampleConnection(id: string, name: string): MachineState {
     connection: 1,
     server: { name, version: "" },
     features: [
+      webhooksFeature,
       fileViewsFeature,
       goOnFeature,
       keepRunsFeature,
@@ -189,6 +191,7 @@ function samplePart(
   const source = createMockSource(
     { ...sample, sessions, projects, scripts, timelines, queues },
     {
+      webhookHub: index === 0,
       computer: { network, id: row.serverId!, name: row.name },
       filePaths: sampleFilePaths(folder),
       forgeLinksByNumber: true,

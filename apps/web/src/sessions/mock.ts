@@ -3,6 +3,7 @@ import { mockMoves } from "./mock-moves";
 import { mockNetwork, type MockComputer } from "./mock-network";
 import { createMockForgeSource } from "../forge/mock-source";
 import { mockMissions, type MockMission } from "./mock-missions";
+import { mockWebhooks } from "../webhooks";
 import { mockSchedules } from "../schedules/mock";
 import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
@@ -216,6 +217,7 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  webhookHub?: boolean;
   computer?: MockComputer;
   /** The missions there are at first. */
   missions?: readonly MockMission[];
@@ -1986,6 +1988,22 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...clones,
     ...sideChats,
     ...goingBack,
+    webhooks: mockWebhooks(
+      sample.projects.find((p) => !p.withoutFolder)?.id,
+      async (hook, text) => {
+        const reply = await startSession({
+          ...hook,
+          text,
+          worktree: { base: { kind: "local", branch: "main" } },
+        });
+        if (reply.outcome !== "started") throw new Error(reply.failure.message);
+        const session = find(reply.session);
+        if (session) publish({ sessions: [{ ...session, webhook: hook.id }] });
+        return reply.session;
+      },
+      newKey,
+      options.webhookHub,
+    ),
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     missions: mockMissions(options.missions),
     canSignInMcp: true,

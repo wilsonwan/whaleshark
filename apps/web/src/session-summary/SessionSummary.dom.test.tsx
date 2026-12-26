@@ -155,6 +155,8 @@ test("it leads to the session or the automation that started this one", async ()
   expect(card()!.textContent).toContain("Subagent of Planner");
   act(() => source.put({ sessions: [session("s1", { schedule: "a".repeat(22) })] }));
   expect(card()!.textContent).toContain("Started by a deleted automation");
+  act(() => source.put({ sessions: [session("s1", { webhook: "b".repeat(22) })] }));
+  expect(card()!.textContent).toContain("Started by a webhook");
 });
 
 test("pull requests and issues show their state and open their tab", async () => {

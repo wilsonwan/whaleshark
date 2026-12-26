@@ -55,6 +55,20 @@ test("a connection uses webhooks only when both ends know them", () => {
   expect(featuresInUse(app, older)).not.toContain(webhooksFeature);
 });
 
+test("sessions can name a webhook and an older server can leave it out", () => {
+  const data = {
+    project: "repo",
+    agent: "codex",
+    title: "",
+    state: "idle",
+    created: 1,
+    lastActivity: 1,
+  };
+  const session = { kind: "session", id: "run", seq: 1, data };
+  const fromHook = { ...session, id: "other", data: { ...data, webhook: hook.id } };
+  expect(entityListSchema.parse([session, fromHook])).toMatchObject([session, fromHook]);
+});
+
 test("the directory tells apps to refresh without carrying the webhook", () => {
   const item = { kind: "webhooks", id: "machine", seq: 1, data: { revision: 1 } };
   expect(

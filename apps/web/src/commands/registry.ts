@@ -6,7 +6,7 @@ import {
   tabs,
   type Tab,
 } from "../forge/navigation";
-import { automationsMachine } from "../sessions/current";
+import { automationsMachine, scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
@@ -219,6 +219,13 @@ const definitions: readonly Command[] = [
     words: ["project", "coordinator", "goal"],
     available: always,
     run: () => showView({ kind: "missions" }),
+  },
+  {
+    id: "webhooks.open",
+    title: "Open webhooks",
+    words: ["deliveries", "automation"],
+    available: always,
+    run: () => showView({ kind: "webhooks", machine: scheduleMachine() }),
   },
   {
     id: "schedules.open",
