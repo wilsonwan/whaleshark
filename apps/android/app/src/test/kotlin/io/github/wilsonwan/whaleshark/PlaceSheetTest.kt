@@ -11,35 +11,40 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PlaceSheetTest : ShellFixture() {
-    private fun bases(byDefault: Boolean, default: JsonObject = remote("main")) = buildJsonObject {
-        putJsonObject("current") {
-            put("branch", "main")
-            put("commit", "4f2a9c1")
-        }
-        putJsonArray("local") {
-            for (name in listOf("main", "faster-search")) addJsonObject { put("branch", name) }
-        }
-        putJsonArray("remote") {
-            for (name in listOf("main", "release")) addJsonObject {
-                put("remote", "origin")
-                put("branch", name)
+    companion object {
+        internal fun bases(byDefault: Boolean, default: JsonObject = remote("main")) =
+            buildJsonObject {
+                putJsonObject("current") {
+                    put("branch", "main")
+                    put("commit", "4f2a9c1")
+                }
+                putJsonArray("local") {
+                    for (name in listOf("main", "faster-search")) addJsonObject {
+                        put("branch", name)
+                    }
+                }
+                putJsonArray("remote") {
+                    for (name in listOf("main", "release")) addJsonObject {
+                        put("remote", "origin")
+                        put("branch", name)
+                    }
+                }
+                put("default", default)
+                put("truncated", false)
+                put("omitted", 0)
+                putJsonObject("defaults") {
+                    put("copyIgnored", JsonArray(emptyList()))
+                    put("worktreeByDefault", byDefault)
+                    put("defaultBase", JsonNull)
+                }
             }
-        }
-        put("default", default)
-        put("truncated", false)
-        put("omitted", 0)
-        putJsonObject("defaults") {
-            put("copyIgnored", JsonArray(emptyList()))
-            put("worktreeByDefault", byDefault)
-            put("defaultBase", JsonNull)
-        }
-    }
 
-    private fun remote(branch: String, fetch: Boolean = true) = buildJsonObject {
-        put("kind", "remote")
-        put("remote", "origin")
-        put("branch", branch)
-        put("fetch", fetch)
+        internal fun remote(branch: String, fetch: Boolean = true) = buildJsonObject {
+            put("kind", "remote")
+            put("remote", "origin")
+            put("branch", branch)
+            put("fetch", fetch)
+        }
     }
 
     private suspend fun TestScope.openBox(offered: JsonObject?): FakeMachine {

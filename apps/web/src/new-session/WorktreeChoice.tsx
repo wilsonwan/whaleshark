@@ -70,8 +70,14 @@ export function useWorktreeChoice(
     }
   }, [byDefault, choice, source, machine, project]);
   const checked = !needsCommit && (choice?.checked ?? byDefault ?? false);
+  const requested = choice?.base;
+  const fromPull =
+    proposed?.kind === "remote" &&
+    requested?.kind === "remote" &&
+    requested.remote === proposed.remote &&
+    requested.branch === proposed.branch;
   const selected =
-    choice?.base && bases && offered(bases, choice.base) ? choice.base : bases?.default;
+    requested && bases && (fromPull || offered(bases, requested)) ? requested : bases?.default;
   const [fetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
   const base = selected?.kind === "remote" ? { ...selected, fetch: fetchBeforeWorktree } : selected;
   const worktree = checked && base ? { base } : undefined;

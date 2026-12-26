@@ -143,6 +143,22 @@ function fixture() {
   };
 }
 
+test("browsing follows the tracked parent while publishing still targets the fork", async () => {
+  const { db, env, read, forges } = fixture();
+  try {
+    git(env, folder, "remote", "add", "upstream", "parent");
+    git(env, folder, "config", "branch.main.remote", "upstream");
+    git(env, folder, "config", "remote.pushDefault", "origin");
+    expect((await read["forge.pullRequests"]({ target })).repository.name).toBe("parent");
+    expect((await read["forge.pullRequest"]({ target, number: 42 })).repository.name).toBe(
+      "parent",
+    );
+    expect((await forges.forTarget(target, forges.request())).remote).toBe("origin");
+  } finally {
+    db.close();
+  }
+});
+
 test("a changed owner stops before the sign-in read", async () => {
   const { db, forge, forges } = fixture();
   const account = vi.spyOn(forge, "account");

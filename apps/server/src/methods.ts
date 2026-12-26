@@ -796,6 +796,22 @@ function serverHandlers(
   const reads = { ...forgeReads(forges, parts.db), ...logs.handlers };
   const gitSlots = new GitWriteSlots();
   const git = new GitReader({
+    async comparison(session, run, repository, hidden) {
+      const source = sessions.links.pullSource(session);
+      const pull = sessions.links
+        .pulls(session)
+        .find((link) => link.pullRequest.linkedBy === "started");
+      if (pull || source) {
+        const branch = pull?.pullRequest.base ?? source!.base;
+        const wanted = pull
+          ? { forge: pull.forge, ...pull.repository, remote: source?.remote }
+          : { forge: "github", ...source! };
+        const { remote, matches } = await forges.forFetch(run, repository.root, hidden, wanted);
+        return { remote, branch, alternatives: matches.map((match) => match.remote) };
+      }
+      const base = sessions.givenBase(session);
+      return base?.kind === "remote" ? { remote: base.remote } : undefined;
+    },
     runGit,
     clock: sessionClock,
     targets: gitTargets,
@@ -1060,7 +1076,22 @@ function serverHandlers(
     const delivery = scheduled(params);
     if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
-    const { worktree } = params;
+    let { worktree } = params;
+    const source = params.from?.source;
+    if (source) {
+      const location = await forges.locate({ project: params.project }, forges.request());
+      const { remote } = await forges.forFetch(location.run, location.repository.root, location, {
+        forge: "github",
+        ...source,
+      });
+      if (
+        worktree?.base.kind === "remote" &&
+        worktree.base.remote === source.remote &&
+        worktree.base.branch === source.branch
+      )
+        worktree = { ...worktree, base: { ...worktree.base, remote } };
+      params = { ...params, from: { ...params.from!, source: { ...source, remote } } };
+    }
     if (params.project === noFolderFeature) {
       if (worktree || params.from || delivery || activeSender(params))
         throw new MethodError(errorCode.invalidParams, "Choose a folder for this session.");

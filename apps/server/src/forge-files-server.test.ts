@@ -96,3 +96,64 @@ test("the three reads on detached HEAD share cached answers and leave the sessio
       expect(readFileSync(join(entry.parentPath, entry.name)).includes(token)).toBe(false);
   }
 });
+
+test("pull request starts match current fetch addresses even when the text is cached", async () => {
+  const { gh, env, run } = prepare();
+  run("remote", "set-url", "origin", "https://github.com/fork/widget.git");
+  run("remote", "set-url", "--push", "origin", "git@github.com:acme/widget.git");
+  gh.answer(none, { user: account, StartItem: detail(pull) });
+  await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  const repository = { forge: "github" as const, owner: "acme", name: "widget" };
+  const params = { target, kind: "pullRequest" as const, number: 42 };
+  const proposal = () => peer.client.call("forge.startText", { ...params, repository });
+  const before = () => [
+    run("remote", "-v"),
+    run("for-each-ref"),
+    run("status", "--porcelain"),
+    run("worktree", "list"),
+  ];
+  const original = before();
+  expect(await refusal(proposal())).toMatchObject({
+    code: "no_remote",
+    message: expect.stringContaining("acme/widget"),
+  });
+  expect(
+    await refusal(
+      peer.client.call("sessions.start", {
+        project: target.project,
+        agent: "fake",
+        from: {
+          kind: "pullRequest",
+          number: 42,
+          source: {
+            owner: "acme",
+            name: "widget",
+            remote: "upstream",
+            branch: "topic",
+            base: "main",
+          },
+        },
+        worktree: { base: { kind: "current" } },
+      }),
+    ),
+  ).toMatchObject({ code: "no_remote", message: expect.stringContaining("acme/widget") });
+  expect(before()).toEqual(original);
+  expect(gh.calls()).toEqual([]);
+  expect(await peer.client.call("forge.startText", params)).not.toHaveProperty("remote");
+  run("remote", "add", "team", "https://github.com/ACME/Widget.git");
+  expect((await proposal()).remote).toBe("team");
+  run("remote", "remove", "origin");
+  run("remote", "rename", "team", "upstream");
+  for (const url of ["git@github.com:acme/widget.git", "ssh://git@github.com/acme/widget"]) {
+    run("remote", "set-url", "upstream", url);
+    expect((await proposal()).remote).toBe("upstream");
+  }
+  run("remote", "remove", "upstream");
+  expect(await refusal(proposal())).toMatchObject({
+    code: "no_remote",
+    message: expect.stringContaining("acme/widget"),
+  });
+  expect(run("remote")).toBe("");
+});

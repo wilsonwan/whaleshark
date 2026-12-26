@@ -638,13 +638,29 @@ fun startSession(
                 putJsonObject("from") {
                     put("kind", if (from.pull) "pullRequest" else "issue")
                     put("number", from.number)
+                    from.source?.let { put("source", it.json()) }
                 }
             }
         },
     )
 
-/** The forge item a session is started from, in the push repository of its project. */
-data class StartedFrom(val pull: Boolean, val number: Int)
+data class StartedFrom(val pull: Boolean, val number: Int, val source: PullSource? = null)
+
+data class PullSource(
+    val owner: String,
+    val name: String,
+    val remote: String,
+    val branch: String,
+    val base: String,
+) {
+    fun json() = buildJsonObject {
+        put("owner", owner)
+        put("name", name)
+        put("remote", remote)
+        put("branch", branch)
+        put("base", base)
+    }
+}
 
 internal val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
 

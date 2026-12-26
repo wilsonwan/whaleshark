@@ -50,6 +50,21 @@ class IssueProposalTest {
     }
 
     @Test
+    fun pullProposalKeepsAnUnfetchedBranchAndItsRepository() = runTest {
+        issue()
+        fake.bases["a/b"] = PlaceSheetTest.bases(byDefault = false)
+        val source = PullSource("acme", "widget", "team", "topic", "release")
+        assertTrue(form.propose("a/b", "Review", StartedFrom(true, 42, source)))
+        testScheduler.runCurrent()
+        assertEquals(Base.Remote("team", "topic"), form.worktree.base)
+        form.worktree.choose(Base.Current)
+        form.start(machine.connection!!, choices())
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.start").single()
+        assertEquals(source.json(), sent.getValue("from").jsonObject["source"])
+    }
+
+    @Test
     fun completeProposalAndFailedFirstSend() = runTest {
         val proposal = issue()
         val text = "🐋".repeat(16384)

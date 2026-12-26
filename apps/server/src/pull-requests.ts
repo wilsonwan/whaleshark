@@ -650,7 +650,17 @@ export class PullRequests {
         .filter((issue) => wants(issue, issue.state === "open"))
         .map((issue) => ({ ...issue, kind: "issue" as const })),
     ];
-    const started = target && links.startedFrom(session);
+    const started = links.startedFrom(session);
+    const base = started?.kind === "pullRequest" && sessions.givenBase(session);
+    const original = started && links.pullSource(session);
+    const source = original
+      ? await forges.forFetch(location.run, location.repository.root, location, {
+          forge: "github",
+          ...original,
+        })
+      : base && base.kind === "remote"
+        ? await forges.forRemote(location, base.remote, "fetch")
+        : target;
     const known = wanted.length;
     if (found)
       wanted.push({
@@ -660,14 +670,15 @@ export class PullRequests {
         linkedAt: found.linkedAt,
         fallback: found,
       });
-    const from = started && {
-      forge: target.forge.id,
-      repository: target.repository,
-      number: started.number,
-      kind: started.kind,
-      linkedBy: "started",
-      linkedAt: started.created,
-    };
+    const from = started &&
+      source && {
+        forge: source.forge.id,
+        repository: source.repository,
+        number: started.number,
+        kind: started.kind,
+        linkedBy: "started",
+        linkedAt: started.created,
+      };
     if (from) wanted.push(from);
     if (!wanted.length) {
       if (problems[0]) throw problems[0].error;

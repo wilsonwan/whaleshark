@@ -161,6 +161,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (!opened && pending == null) return
         if (fresh && connection != null && project != null) worktree.load(connection, project)
         else worktree.observe(connection, project)
+        val source = proposedFrom?.source?.takeIf { proposal != null }
+        worktree.propose(source?.let { Base.Remote(it.remote, it.branch) })
     }
 
     private var proposal: Pair<String, Entity>? by mutableStateOf(null)

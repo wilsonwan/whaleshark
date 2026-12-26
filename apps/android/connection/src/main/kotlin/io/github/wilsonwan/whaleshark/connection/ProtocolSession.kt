@@ -236,6 +236,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "review-requests",
         "pull-chains",
         "forge-since-look",
+        "forge-start-remote",
         NO_FOLDER,
         GITHUB_REPOSITORIES,
         "github-run-approval",

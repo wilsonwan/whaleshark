@@ -157,6 +157,26 @@ describe("sessions.start with a model", () => {
 describe("sessions.start from a forge item", () => {
   const start = { project: "p", agent: "fake" };
 
+  test("keeps a pull source separate from a worktree override", () => {
+    const source = {
+      owner: "acme",
+      name: "widget",
+      remote: "upstream",
+      branch: "topic",
+      base: "release",
+    };
+    const request = {
+      ...start,
+      from: { kind: "pullRequest", number: 42, source },
+      worktree: { base: { kind: "remote", remote: "origin", branch: "main" } },
+    };
+    expect(sessionsStartParamsSchema.parse(request)).toEqual(request);
+    expect(
+      sessionsStartParamsSchema.safeParse({ ...request, from: { ...request.from, kind: "issue" } })
+        .success,
+    ).toBe(false);
+  });
+
   test("takes an issue or pull request number", () => {
     for (const kind of ["issue", "pullRequest"]) {
       const from = { ...start, from: { kind, number: 2 ** 31 - 1 } };

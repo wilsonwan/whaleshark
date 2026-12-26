@@ -1,4 +1,6 @@
 import {
+  pullSourceSchema,
+  type PullSource,
   attachmentSchema,
   quotePlaceSchema,
   hideKeys,
@@ -14,6 +16,7 @@ export interface Place {
 }
 
 export interface StartedFrom {
+  source?: PullSource;
   project: string;
   kind: "issue" | "pullRequest";
   number: number;
@@ -194,6 +197,7 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
   if (typeof value?.text !== "string" || typeof value.at !== "number") return null;
   const from = itemOf(value.from);
   const kind = record(value.from)?.kind;
+  const source = pullSourceSchema.safeParse(record(value.from)?.source);
   const base = worktreeBaseSchema.safeParse(value.base);
   const replaces = replacedOf(value.replaces);
   const files = (Array.isArray(value.files) ? (value.files as unknown[]) : []).flatMap((row) => {
@@ -216,7 +220,14 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     text: value.text,
     excerpts: excerptsOf(value),
     issue: itemOf(value.issue),
-    ...(from && (kind === "issue" || kind === "pullRequest") && { from: { ...from, kind } }),
+    ...(from &&
+      (kind === "issue" || kind === "pullRequest") && {
+        from: {
+          ...from,
+          kind,
+          ...(kind === "pullRequest" && source.success && { source: source.data }),
+        },
+      }),
     ...(base.success && { base: base.data }),
     project: string(value.project),
     ...(replaces && { replaces }),

@@ -107,7 +107,15 @@ export async function startNewSession(
   try {
     outcome = await source.startSession(
       from?.project === request.project
-        ? { ...request, key, from: { kind: from.kind, number: from.number } }
+        ? {
+            ...request,
+            key,
+            from: {
+              kind: from.kind,
+              number: from.number,
+              ...(from.source && { source: from.source }),
+            },
+          }
         : { ...request, key },
     );
   } catch (error) {

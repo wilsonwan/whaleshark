@@ -4,6 +4,7 @@ import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   type SessionSearch,
+  type PullSource,
   type LinksSummary,
   quoteLinksSchema,
   maxQuoteLinks,
@@ -747,7 +748,7 @@ export class SessionStore {
 
   setForgeItem(
     session: string,
-    item: { kind: "issue" | "pullRequest"; number: number },
+    item: { kind: "issue" | "pullRequest"; number: number; source?: PullSource },
     created: number,
   ): void {
     this.db
@@ -755,6 +756,10 @@ export class SessionStore {
         "INSERT OR REPLACE INTO session_forge_items (session_id, kind, number, created) VALUES (?, ?, ?, ?)",
       )
       .run(session, item.kind, item.number, created);
+    if (item.source)
+      this.db
+        .prepare("INSERT OR REPLACE INTO session_pull_sources(session_id,source) VALUES (?,?)")
+        .run(session, JSON.stringify(item.source));
   }
 
   updateSession(session: SessionRecord): void {

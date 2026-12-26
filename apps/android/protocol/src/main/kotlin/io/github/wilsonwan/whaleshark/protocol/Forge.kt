@@ -225,13 +225,27 @@ fun forgeComment(target: FileTarget, id: String) =
         },
     )
 
-fun forgeStartText(target: FileTarget, number: Int, kind: String) =
+private fun JsonObjectBuilder.repository(value: ForgeRepository) {
+    putJsonObject("repository") {
+        put("forge", value.forge)
+        put("owner", value.owner)
+        put("name", value.name)
+    }
+}
+
+fun forgeStartText(
+    target: FileTarget,
+    number: Int,
+    kind: String,
+    repository: ForgeRepository? = null,
+) =
     SessionCall(
         Forge.startText,
         buildJsonObject {
             target(target)
             number(number)
             require(kind == "issue" || kind == "pullRequest")
+            repository?.let { repository(it) }
             put("kind", kind)
         },
     )
@@ -255,11 +269,7 @@ private fun JsonObjectBuilder.comparison(value: FileComparison?) {
     putJsonObject("comparison") {
         put("base", value.pull.base)
         put("headCommit", value.pull.headCommit)
-        putJsonObject("repository") {
-            put("forge", value.repository.forge)
-            put("owner", value.repository.owner)
-            put("name", value.repository.name)
-        }
+        repository(value.repository)
     }
 }
 

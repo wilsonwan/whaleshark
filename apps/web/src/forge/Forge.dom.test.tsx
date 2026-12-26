@@ -367,6 +367,54 @@ describe("lists, search and items", () => {
     expect(message()).toMatch(/^Fix the failing checks on this pull request\./);
     expect(send).not.toHaveBeenCalled();
   });
+  test.each([
+    { fromFork: false, remote: "team" },
+    { fromFork: true, remote: "team" },
+    { fromFork: undefined, remote: "team" },
+    { fromFork: true, remote: "team$west" },
+  ])("Work on this uses $remote with fromFork $fromFork", async ({ fromFork, remote }) => {
+    const { forge } = setup();
+    const reply = await forge.pullRequest({ number: 101 });
+    if (!reply.ok) throw Error();
+    const { repository, pullRequest } = reply.value;
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(
+      ok({ repository, pullRequest: { ...pullRequest, fromFork } }),
+    );
+    const start = vi.spyOn(forge, "startText").mockResolvedValue(ok({ text: "Review", remote }));
+    await command("pullRequests");
+    await click(row(101));
+    await workOnThis("Review this pull request");
+    expect(start).toHaveBeenCalledWith({ kind: "pullRequest", number: 101, repository });
+    expect(draftFor(newSessionKey, "local").read().from?.source).toMatchObject({
+      owner: repository.owner,
+      name: repository.name,
+      remote,
+      base: pullRequest.base,
+    });
+    expect(getMemory().choice?.base).toMatchObject({
+      remote,
+      branch: fromFork === false ? pullRequest.head : pullRequest.base,
+    });
+    const text = newSessionView()?.querySelector("textarea")?.value;
+    if (fromFork === false) expect(text).not.toContain("git fetch");
+    else if (remote === "team") expect(text).toContain("git fetch team pull/101/head");
+    else expect(text).toContain('from remote "team$west" using ref refs/pull/101/head');
+  });
+  test("a missing pull remote leaves the draft and worktree choice alone", async () => {
+    const { forge, send } = setup();
+    const message = "No Git remote in this folder fetches from example/p1.";
+    vi.spyOn(forge, "startText").mockResolvedValue(failed(message, "no_remote"));
+    await command("pullRequests");
+    await click(row(101));
+    const before = getMemory().choice;
+    const draft = draftFor(newSessionKey, "local");
+    const revision = draft.revision;
+    await workOnThis("Review this pull request");
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(getMemory().choice).toBe(before);
+    expect(draft.revision).toBe(revision);
+    expect(send).not.toHaveBeenCalled();
+  });
   test("Work on this skips fixing checks that only need approval", async () => {
     const { forge } = setup();
     const result = await forge.pullRequest({ number: 101 });

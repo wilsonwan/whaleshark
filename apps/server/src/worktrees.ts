@@ -1,6 +1,6 @@
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
-import { remoteHead } from "./git-remote.ts";
+import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -125,6 +125,7 @@ export interface WorktreeCreation {
   check?: () => void;
   project: string;
   base: WorktreeBase;
+  comparison?: { remote: string; base: string };
   /** A given name, used as it is. Without it, the name is formed from `hint`. */
   branch?: string;
   hint?: string;
@@ -359,7 +360,13 @@ export class Worktrees {
         current,
         local: local.bases,
         remote: remote.bases,
-        default: await this.#defaultBase(budget, located, remotes, defaults.defaultBase),
+        default: await this.#defaultBase(
+          budget,
+          located,
+          remotes,
+          current.branch,
+          defaults.defaultBase,
+        ),
         truncated: local.truncated || remote.truncated || names.omitted > 0,
         omitted: names.omitted,
         defaults,
@@ -402,6 +409,15 @@ export class Worktrees {
     params: WorktreeCreation,
     moving = false,
   ) {
+    const { base, comparison } = params;
+    if (
+      comparison &&
+      base.kind === "remote" &&
+      base.fetch !== false &&
+      (comparison.remote !== base.remote || comparison.base !== base.branch)
+    ) {
+      await this.#fetch(budget, located, comparison.remote, comparison.base);
+    }
     const commit = await this.#baseCommit(budget, located, params.base);
     const branch =
       params.branch === undefined
@@ -783,29 +799,22 @@ export class Worktrees {
   }
 
   async #remoteNames(budget: Budget, located: Located): Promise<string[]> {
-    const output = await budget.git({
-      cwd: located.root,
-      args: ["remote"],
-      maxStdout: maxSmallOutputBytes,
-      overflow: "fail",
-    });
-    checkExit(output, { folders: located.folders });
-    return output.stdout
-      .toString("utf8")
-      .split("\n")
-      .filter((name) => name !== "");
+    return remoteNames((command) => budget.git(command), located.root, located);
   }
 
   async #defaultBase(
     budget: Budget,
     located: Located,
     remotes: readonly string[],
+    current: string | null,
     stored: WorktreeBase | null,
   ): Promise<WorktreeBase> {
     if (stored !== null && (await this.#baseExists(budget, located, stored))) return stored;
-    const usable = remotes.filter((name) => !name.startsWith("-"));
-    const [only] = usable;
-    const remote = usable.includes("origin") ? "origin" : usable.length === 1 ? only : undefined;
+    const remote = await baseRemote(
+      { run: (command) => budget.git(command), repository: located },
+      remotes,
+      current,
+    );
     if (remote !== undefined) {
       const branch = await remoteHead((command) => budget.git(command), located.root, remote);
       if (branch !== "" && fitsName(branch) && fitsName(remote)) {

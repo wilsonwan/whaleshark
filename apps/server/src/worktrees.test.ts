@@ -457,6 +457,12 @@ describe("worktrees.bases", () => {
       branch: "trunk",
       fetch: true,
     });
+    git(env, repo, "config", "branch.main.remote", "upstream");
+    expect((await scene.worktrees.bases({ project: scene.project })).default).toMatchObject({
+      remote: "upstream",
+      branch: "main",
+    });
+    git(env, repo, "config", "branch.main.remote", "origin");
     git(env, repo, "branch", "develop");
     scene.projects.setWorktreeSettings({
       project: scene.project,

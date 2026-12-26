@@ -4,6 +4,7 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  PullSource,
   QuoteLink,
   ChangedEntries,
   ModelsRefresh,
@@ -444,7 +445,7 @@ export interface StartRequest {
   /** Null for the model's default. Always null when `model` is. */
   thinkingLevel: string | null;
   /** The forge issue or pull request the session starts from. */
-  from?: { kind: "issue" | "pullRequest"; number: number };
+  from?: { kind: "issue" | "pullRequest"; number: number; source?: PullSource };
 }
 
 /**

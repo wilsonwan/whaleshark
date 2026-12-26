@@ -72,6 +72,7 @@ internal val announcedFeatures =
         "review-requests",
         "pull-chains",
         "forge-since-look",
+        "forge-start-remote",
         "no-folder",
         "github-repositories",
         "github-run-approval",

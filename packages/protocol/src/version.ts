@@ -71,6 +71,7 @@ export const cancelUploadFeature = "cancel-upload";
 export const forgeSinceLookFeature = "forge-since-look";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
+export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
@@ -126,6 +127,7 @@ export const supportedFeatures: readonly string[] = [
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
+  forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
@@ -253,6 +255,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
+ * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
@@ -392,6 +395,7 @@ export const serverFeatures: readonly string[] = [
   phoneDoorFeature,
   forgeSignInFeature,
   forgeToolFeature,
+  forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,

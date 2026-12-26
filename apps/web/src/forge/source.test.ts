@@ -1167,3 +1167,24 @@ test.each(["changed login", "failed account", "matching login"] as const)(
     expect(checked.ok).toBe(mode === "matching login");
   },
 );
+
+test.each([true, false])(
+  "pull preparation negotiates fetch remote lookup (%s)",
+  async (supported) => {
+    const fake = fakeServer(connectedState(1));
+    const source = createForgeServerSource(
+      fake.server,
+      project,
+      (feature) => supported && feature === "forge-start-remote",
+    );
+    const params = { kind: "pullRequest" as const, number: 101 };
+    const pending = source.startText({ ...params, repository: destination.repository });
+    expect(fake.requests[0]!.params).toEqual({
+      ...params,
+      target,
+      ...(supported && { repository: destination.repository }),
+    });
+    fake.replyTo("forge.startText", result({ text: "Review" }));
+    expect((await pending).ok).toBe(!supported);
+  },
+);

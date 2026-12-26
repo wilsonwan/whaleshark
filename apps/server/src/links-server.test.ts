@@ -78,3 +78,62 @@ test("three pull requests, two of them stacked, and the starting issue are all l
     expect(page.sessions.map((row) => row.id)).toContain(session);
   }
 });
+
+test("a pull worktree links and compares against the repository it fetched from", async () => {
+  const { env, run, gh, answers } = prepare();
+  run("remote", "rename", "origin", "upstream");
+  run("commit", "--allow-empty", "-m", "On the pull request");
+  run("push", "upstream", "main:release", "topic");
+  run("update-ref", "-d", "refs/remotes/upstream/release");
+  run("update-ref", "-d", "refs/remotes/upstream/topic");
+  const source = {
+    owner: "acme",
+    name: "widget",
+    remote: "upstream",
+    branch: "topic",
+    base: "release",
+  };
+  run("remote", "add", "origin", "git@github.com:other/widget.git");
+  run("update-ref", "refs/remotes/origin/main", "HEAD");
+  gh.answer(none, { ...answers, [pulls + "/42"]: { json: { ...pull, base: { ref: "release" } } } });
+  await start("sessions", env);
+  const peer = await connect();
+  const first = await startSession(peer);
+  const { project } = (await entityData(peer, "session", first)) as { project: string };
+  const started = await peer.client.call("sessions.start", {
+    project,
+    agent: "fake",
+    from: { kind: "pullRequest", number: 42, source },
+    worktree: { branch: "review", base: { kind: "remote", remote: "upstream", branch: "topic" } },
+  });
+  const target = { session: started.session.id };
+  await vi.waitFor(
+    async () =>
+      expect((await peer.client.call("links.list", target)).pulls).toMatchObject([
+        { number: 42, linkedBy: "started" },
+      ]),
+    { timeout: 10000 },
+  );
+  expect((await peer.client.call("git.baseFiles", { target })).base).toBe("upstream/release");
+  expect((await peer.client.call("git.commits", { target, offset: 0 })).commits).toHaveLength(1);
+  run("remote", "add", "mirror", "https://github.com/acme/widget");
+  expect((await peer.client.call("git.baseFiles", { target })).base).toBe("upstream/release");
+  const override = await peer.client.call("sessions.start", {
+    project,
+    agent: "fake",
+    from: { kind: "pullRequest", number: 42, source },
+    worktree: {
+      branch: "other",
+      base: { kind: "remote", remote: "origin", branch: "main", fetch: false },
+    },
+  });
+  await vi.waitFor(
+    async () =>
+      expect(
+        (await peer.client.call("links.list", { session: override.session.id })).pulls,
+      ).toMatchObject([{ number: 42, repository: { owner: "acme" } }]),
+    { timeout: 15000 },
+  );
+  run("remote", "rename", "upstream", "team");
+  expect((await peer.client.call("git.commits", { target, offset: 0 })).base).toBe("team/release");
+});

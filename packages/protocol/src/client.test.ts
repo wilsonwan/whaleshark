@@ -99,6 +99,7 @@ describe("client connection", () => {
           "timeline-edits",
           "github-sign-in",
           "github-tool",
+          "forge-start-remote",
           "forge-comparison",
           "forge-confirmation",
           "github-revert",

@@ -96,6 +96,7 @@ export function Item({
   const load = useRead();
   const proposal = useProposal(
     detail?.verify,
+    detail?.source.repository,
     detail && "threads" in detail.row ? detail.row : undefined,
   );
   const number = Number(view.item);
