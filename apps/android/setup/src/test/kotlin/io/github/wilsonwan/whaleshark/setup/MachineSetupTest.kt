@@ -29,10 +29,11 @@ internal fun directory(
     state: String = "idle",
     previous: Long? = null,
     entitySeq: Long = seq,
+    id: String = "s",
 ) =
     Json.parseToJsonElement(
             """{"epoch":"e","seq":$seq,${if (previous == null) """"reset":true""" else """"previous":$previous"""},
-            "entities":[{"kind":"session","id":"s","seq":$entitySeq,"data":{"project":"p","agent":"a",
+            "entities":[{"kind":"session","id":"$id","seq":$entitySeq,"data":{"project":"p","agent":"a",
             "title":"s","state":"$state","created":1,"lastActivity":1}}]}"""
         )
         .jsonObject

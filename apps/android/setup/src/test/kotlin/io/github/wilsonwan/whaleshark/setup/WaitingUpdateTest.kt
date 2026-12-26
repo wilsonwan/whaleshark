@@ -94,8 +94,8 @@ class WaitingUpdateTest : SetupFixture() {
         assertTrue(setup.probe() is Outcome.Checked)
     }
 
-    private suspend fun change(seq: Long, state: String) {
-        val event = Event("directory.changed", directory(seq, state, seq - 1))
+    private suspend fun change(seq: Long, state: String, id: String = "s") {
+        val event = Event("directory.changed", directory(seq, state, seq - 1, id = id))
         try {
             coroutineScope {
                 launch(start = CoroutineStart.UNDISPATCHED) { machine.events.first { it == event } }
@@ -499,12 +499,38 @@ class WaitingUpdateTest : SetupFixture() {
         assertEquals(1, scripts.calls.count { it == "stage" })
     }
 
+    @Test
+    fun aSecondSessionBeforeConfirmationNeedsAnotherWarning() = loopback {
+        live()
+        change(2, "working")
+        assertEquals(Outcome.Waiting, setup.update(false))
+        change(3, "working", "second")
+        assertTrue(setup.hurryWaiting(interrupt = setOf("s")) is Outcome.Failure)
+        assertTrue(setup.progress.value.waiting)
+        assertEquals(Outcome.Cancelled, setup.cancelUpdate())
+        assertFalse("install" in scripts.calls)
+    }
+
+    @Test
+    fun aSecondSessionDuringVerificationRestartsTheWait() = loopback {
+        live()
+        change(2, "working")
+        peer.answer = { Reply.Success(it.id, directory(2, "working")) }
+        verifyWaiting({ setup.hurryWaiting(interrupt = setOf("s")) }) {
+            change(3, "working", "second")
+        }
+    }
+
     private fun duringVerification(interrupt: suspend () -> Unit) = loopback {
         live()
+        verifyWaiting({ setup.update(true) }, interrupt)
+    }
+
+    private suspend fun verifyWaiting(wake: suspend () -> Outcome, interrupt: suspend () -> Unit) {
         assertEquals(Outcome.Waiting, setup.update(false))
         val pause = LaunchPause()
         verification = pause
-        setup.update(true)
+        assertEquals(Outcome.Waiting, wake())
         pause.entered.await()
         try {
             interrupt()
