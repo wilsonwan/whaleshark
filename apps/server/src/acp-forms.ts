@@ -1,6 +1,7 @@
 import type { CreateElicitationResponse, ElicitationContentValue } from "@agentclientprotocol/sdk";
 import {
   maxOptions,
+  maxPathLength,
   maxQuestions,
   maxWrittenLength,
   maxQuestionHeaderLength,
@@ -165,7 +166,10 @@ export function formResponse(
     answers.length !== fields.length ||
     fields.some((field, i) => {
       const answer = answers[i]!;
-      if (answer.written !== null && !fitsText(answer.written, maxWrittenLength)) return true;
+      const pathRoom =
+        (answer.attachments?.length ?? 0) * (maxPathLength + "\nAttached file: ".length);
+      if (answer.written !== null && !fitsText(answer.written, maxWrittenLength + pathRoom))
+        return true;
       return field.options.length === 0
         ? answer.written === null
         : !answer.chosen.length ||

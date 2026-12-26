@@ -211,6 +211,8 @@ export class OpenCodeScripts {
         {
           type: "multiselect",
           key: "items",
+          minItems: 2,
+          maxItems: 2,
           title: "Items",
           custom: true,
           options: [

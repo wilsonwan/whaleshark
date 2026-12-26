@@ -34,6 +34,7 @@ internal val announcedFeatures =
         "conversation-search",
         "session-search",
         "dictation-recommend",
+        "answer-attachments",
         "say-instead",
         "side-chats",
         "replace-side-chat",

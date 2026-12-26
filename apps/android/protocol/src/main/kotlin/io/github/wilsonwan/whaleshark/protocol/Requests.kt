@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val ANSWER_ATTACHMENTS = "answer-attachments"
+
 enum class RequestOutcome {
     OPEN,
     ANSWERED,
@@ -66,7 +68,11 @@ data class Question(
     val written: Boolean,
 )
 
-data class QuestionAnswer(val chosen: List<String>, val written: String?)
+data class QuestionAnswer(
+    val chosen: List<String>,
+    val written: String?,
+    val attachments: List<Attachment> = emptyList(),
+)
 
 sealed class RequestDetails(val kind: String) {
     data class Approval(
@@ -198,6 +204,7 @@ internal fun readQuestionAnswer(f: Fields): QuestionAnswer {
             chosen.forEach { add(readText(it, f.at("chosen"), Limits.MAX_OPTION_LABEL_LENGTH)) }
         },
         f.nullableText("written", Limits.MAX_WRITTEN_LENGTH),
+        f.attachments(),
     )
 }
 
@@ -251,7 +258,8 @@ sealed interface Answer {
 }
 
 private fun QuestionAnswer.fits(question: Question): Boolean =
-    (chosen.isNotEmpty() || written != null) &&
+    (chosen.isNotEmpty() || written != null || attachments.isNotEmpty()) &&
+        (attachments.isEmpty() || question.written && validAttachments(attachments)) &&
         (written == null ||
             question.written &&
                 written.codePointCount(0, written.length) in 1..Limits.MAX_WRITTEN_LENGTH) &&
@@ -300,6 +308,11 @@ internal fun Answer.json(): JsonObject = buildJsonObject {
                         buildJsonObject {
                             put("chosen", JsonArray(entry.chosen.map(::JsonPrimitive)))
                             put("written", entry.written)
+                            if (entry.attachments.isNotEmpty())
+                                put(
+                                    "attachments",
+                                    JsonArray(entry.attachments.map { JsonPrimitive(it.id) }),
+                                )
                         }
                     }
                 ),

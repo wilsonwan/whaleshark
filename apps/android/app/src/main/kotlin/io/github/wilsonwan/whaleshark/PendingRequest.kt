@@ -55,7 +55,12 @@ internal data class Response(val selected: Set<String> = emptySet(), val written
         )
     }
 
-    fun answer() = QuestionAnswer(selected.toList(), written.text.takeUnless { it.isBlank() })
+    fun answer() =
+        QuestionAnswer(
+            selected.toList(),
+            written.text.takeUnless { it.isBlank() },
+            written.attachments,
+        )
 }
 
 internal class PendingRequest(private val composer: ComposerState, val summary: SessionRequest) {
@@ -81,6 +86,12 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     var responses by mutableStateOf(emptyList<Response>())
         private set
+
+    val picking = mutableStateSetOf<Int>()
+    val waitingForFiles
+        get() =
+            picking.isNotEmpty() ||
+                responses.any { response -> response.written.chips.any { it.ready == null } }
 
     var announced = false
     var collapsed by mutableStateOf(false)
@@ -120,9 +131,74 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     fun confirmed(connection: Connected) =
         (details(connection) as? SessionResult.Success)?.value as? RequestDetails.Secret
 
+    fun attachmentAgent(): Agent? {
+        val connection = source ?: return null
+        if (ANSWER_ATTACHMENTS !in connection.features || !matchesSession(connection)) return null
+        return composer
+            .live(connection)
+            ?.let { machine.agents.agent(connection, it.agent) }
+            ?.takeIf { it.images || it.files }
+    }
+
+    fun attach(index: Int, files: List<PickedFile>, errors: List<String>) {
+        val agent = attachmentAgent()
+        val connection = source
+        val asked = (result as? SessionResult.Success)?.value as? RequestDetails.Questions
+        val question = asked?.questions?.getOrNull(index)
+        val current = responses.getOrNull(index)
+        if (
+            agent == null ||
+                connection == null ||
+                busy ||
+                current == null ||
+                question?.written != true ||
+                machine.closing()
+        ) {
+            files.forEach { it.release() }
+            return
+        }
+        val accepted = current.written.chips.toMutableList()
+        val messages = errors.toMutableList()
+        for (file in files) {
+            val chip = UploadChip(file)
+            val problem = chip.rejection(accepted, agent)
+            if (problem == null) accepted.add(chip)
+            else {
+                chip.discard()
+                messages.add(problem)
+            }
+        }
+        failure = messages.takeIf { it.isNotEmpty() }?.joinToString(" ")
+        val added = accepted.drop(current.written.chips.size)
+        if (added.isEmpty()) return
+        update(index) {
+            it.copy(
+                selected = if (question.multiple) it.selected else emptySet(),
+                written = it.written.withChips(accepted),
+            )
+        }
+        added.forEach { chip -> chip.upload(machine, connection) { composer.session()?.agent } }
+    }
+
+    fun retryFile(index: Int, chip: UploadChip) {
+        val connection = source ?: return
+        val agent = attachmentAgent() ?: return
+        val chips = responses.getOrNull(index)?.written?.chips ?: return
+        if (busy || chip !in chips || chip.state !is ChipState.Failed) return
+        failure = chip.rejection(chips - chip, agent)
+        if (failure == null) chip.upload(machine, connection) { composer.session()?.agent }
+    }
+
     fun update(index: Int, edit: (Response) -> Response) {
         if (!busy && !closed && index in responses.indices)
-            responses = responses.toMutableList().also { it[index] = edit(it[index]) }
+            responses =
+                responses.toMutableList().also {
+                    val before = it[index]
+                    it[index] = edit(before)
+                    (before.written.chips - it[index].written.chips.toSet()).forEach(
+                        UploadChip::discard
+                    )
+                }
         val asked = (result as? SessionResult.Success)?.value as? RequestDetails.Questions
         if (asked != null) machine.drafts.answers.keep(saved, asked, responses)
     }
@@ -204,14 +280,22 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (busy) return
         val answers = machine.drafts.answers
         val words = (answers.written(saved) + instead.draft.text).filter { it.isNotBlank() }
+        val chips = answers.chips(saved)
+        if (taken) chips.forEach(UploadChip::discard)
         answers.forget(saved)
         instead.forget()
-        if (taken || words.isEmpty() || composer.files.answers(summary.id)) return
+        if (taken || (words.isEmpty() && chips.isEmpty()) || composer.files.answers(summary.id))
+            return
         val asked = if (summary.kind == "question") "question" else "request"
         val why = "The $asked no longer waits for an answer. What you wrote is in the box."
         val box = DraftKey(machine.machineId, composer.id)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            machine.drafts.giveBack(box, Draft(words.joinToString("\n")), why, failed = false)
+            machine.drafts.giveBack(
+                box,
+                Draft(words.joinToString("\n"), chips = chips),
+                why,
+                failed = false,
+            )
         }
     }
 
@@ -255,7 +339,8 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (!answer.matches(details)) return
         if (
             answer is Answer.Questions &&
-                (responses.any { it.written.attempted != null } ||
+                (waitingForFiles ||
+                    responses.any { it.written.attempted != null } ||
                     answer.answers != responses.map { it.answer() })
         )
             return
@@ -326,12 +411,18 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
             null -> Unit
             is SessionResult.Success -> close(notify, taken = true)
             is SessionResult.Failure -> {
+                val missingFile =
+                    sent.code == ErrorCodes.NOT_FOUND &&
+                        responses.any { it.written.chips.isNotEmpty() }
                 val ended =
-                    sent.code == ErrorCodes.REQUEST_CLOSED || sent.code == ErrorCodes.NOT_FOUND
+                    sent.code == ErrorCodes.REQUEST_CLOSED ||
+                        (sent.code == ErrorCodes.NOT_FOUND && !missingFile)
                 failure =
                     if (sent.replyLost) {
                         uncertain = connection
                         LOST_ANSWER
+                    } else if (missingFile) {
+                        "An attachment is no longer on the computer. Attach it again."
                     } else if (summary.kind == "secret") {
                         if (ended) ENDED_REQUEST else "The answer could not be sent."
                     } else sent.message

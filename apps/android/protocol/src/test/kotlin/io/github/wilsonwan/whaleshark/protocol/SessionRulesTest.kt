@@ -484,6 +484,23 @@ class SessionRulesTest {
     }
 
     @Test
+    fun anAnswerSendsIdsAndReadsFileDetails() {
+        val file = Attachment("notes", AttachmentKind.FILE, "Plan.txt", 4, null)
+        val answer = Answer.Questions(listOf(QuestionAnswer(emptyList(), null, listOf(file))))
+        val sent = answer.json().objects("answers").single()
+        assertEquals(JsonArray(listOf(JsonPrimitive("notes"))), sent["attachments"])
+        val stored = buildJsonObject {
+            put("id", file.id)
+            put("kind", "file")
+            put("name", file.name)
+            put("size", file.size)
+            put("mediaType", JsonNull)
+        }
+        val read = sent.with("attachments", JsonArray(listOf(stored)))
+        assertEquals(answer.answers.single(), readQuestionAnswer(Fields(read, "answer")))
+    }
+
+    @Test
     fun aReaderCannotRewriteQuestionsOrAnswers() {
         val request = itemExamples.first { "answers" in it }.item().content as ItemContent.Request
         val questions = (request.details as RequestDetails.Questions).questions

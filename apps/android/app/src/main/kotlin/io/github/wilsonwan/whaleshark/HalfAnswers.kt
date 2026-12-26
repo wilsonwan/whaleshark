@@ -32,7 +32,7 @@ internal class HalfAnswers {
         entries.remove(key)
         if (responses.all { it.selected.isEmpty() && it.written.empty }) return
         entries[key] = Entry(asked.toString().hashCode(), responses)
-        if (entries.size > MOST_REQUESTS) entries.remove(entries.keys.first())
+        if (entries.size > MOST_REQUESTS) discard(entries.keys.first())
     }
 
     /** The answers to [asked] so far, which are empty when the questions are not the same. */
@@ -46,12 +46,19 @@ internal class HalfAnswers {
     /** What the person wrote for [key], without the options they chose. */
     fun written(key: AnswerKey) = entries[key]?.responses.orEmpty().map { it.written.text }
 
+    fun chips(key: AnswerKey) = entries[key]?.responses.orEmpty().flatMap { it.written.chips }
+
     fun forget(key: AnswerKey) {
         entries.remove(key)
     }
 
+    private fun discard(key: AnswerKey) {
+        chips(key).forEach(UploadChip::discard)
+        forget(key)
+    }
+
     fun removeMachine(id: String) {
-        entries.keys.removeAll { it.machine == id }
+        entries.keys.filter { it.machine == id }.forEach(::discard)
     }
 
     /** The newest answers that fit in what Android keeps for a closed app. */
@@ -77,6 +84,8 @@ internal class HalfAnswers {
             for (response in entry.responses) addJsonObject {
                 putJsonArray("selected") { response.selected.forEach { add(it) } }
                 put("written", response.written.text)
+                if (response.written.chips.isNotEmpty())
+                    put("draft", response.written.saved().encode())
             }
         }
     }
@@ -101,7 +110,8 @@ internal class HalfAnswers {
                         fields.getValue("selected").jsonArray.mapTo(LinkedHashSet()) {
                             it.jsonPrimitive.content
                         },
-                        Draft(fields.getValue("written").jsonPrimitive.content),
+                        fields["draft"]?.let { savedText(it.jsonObject).draft() }
+                            ?: Draft(fields.getValue("written").jsonPrimitive.content),
                     )
                 }
             if (key !in entries) entries[key] = Entry(text("questions").toInt(), responses)

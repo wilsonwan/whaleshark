@@ -562,6 +562,7 @@ internal fun ItemContent.Request.words(): String {
                 answers?.get(i)?.let { answer ->
                     addAll(answer.chosen)
                     answer.written?.let { add(it) }
+                    answer.attachments.forEach { add(it.description()) }
                 }
             }
             result?.let { add(it) }

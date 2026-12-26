@@ -92,7 +92,8 @@ export class Answering {
     this.#fields = questions.map((question, index) => {
       const field = new Draft();
       field.subscribe(() => {
-        const replaces = !question.multiple && field.read().text !== "";
+        const replaces =
+          !question.multiple && (field.read().text !== "" || field.read().chips.length > 0);
         this.#choose(index, replaces ? [] : (this.#state.chosen[index] ?? []));
       });
       return field;
@@ -110,9 +111,12 @@ export class Answering {
   }
 
   choose(question: Question, index: number, options: readonly number[]) {
-    this.#choose(index, options);
     const field = this.#fields[index]!;
-    if (!question.multiple && field.read().text) field.update({ text: "" });
+    if (!question.multiple) {
+      for (const chip of field.read().chips) field.remove(chip);
+      field.update({ text: "", failure: null });
+    }
+    this.#choose(index, options);
   }
 
   #choose(index: number, options: readonly number[]) {
@@ -136,15 +140,21 @@ export class Answering {
     this.#closed = false;
     const end = (fields: readonly Draft[], reason: string) => {
       if (this.#state.wordsTaken) {
-        for (const field of fields) stopRecording(field, "cancel");
+        for (const field of fields) {
+          stopRecording(field, "cancel");
+          for (const chip of field.read().chips)
+            if (chip.state === "uploading") chip.controller.abort();
+        }
         return;
       }
       const written = fields
         .filter((field) => !closeBox(field, reason))
         .map((field) => field.read().text)
         .filter((text) => text.trim());
-      const box = written.length ? this.#messageBox() : undefined;
-      if (box) keepWords(box, written.join("\n"), { note: `${reason} ${keptText}` });
+      const box = this.#messageBox();
+      if (!box) return;
+      for (const field of fields) field.moveFilesTo(box);
+      if (written.length) keepWords(box, written.join("\n"), { note: `${reason} ${keptText}` });
     };
     end(this.#fields, closedText);
     if (this.#instead) end([this.#instead], closedApprovalText);

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LimitAction
@@ -613,7 +614,25 @@ internal fun Conversation(
                     (shown.item.content as? ItemContent.Request)?.let {
                         RecordSheet(
                             it,
-                            { TrustLater(machine, session.project, it, connected) },
+                            {
+                                if (offered) {
+                                    val pictures =
+                                        remember(store) {
+                                            SessionPictures(machine.pictures, store.session) { _, _
+                                                ->
+                                            }
+                                        }
+                                    val images =
+                                        it.answers.orEmpty().flatMap { answer ->
+                                            answer.attachments.filter { file ->
+                                                file.kind == AttachmentKind.IMAGE
+                                            }
+                                        }
+                                    if (images.isNotEmpty())
+                                        SentPictures(pictures, shown.item.id, images)
+                                }
+                                TrustLater(machine, session.project, it, connected)
+                            },
                             close,
                         )
                     }

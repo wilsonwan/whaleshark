@@ -16,15 +16,13 @@ import { jsonBytes } from "./item-size.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
 import type { OpenCodeTurn } from "./opencode-mapping.ts";
 import { toolResult, type Fields } from "./opencode-tools.ts";
-import { maxOpenRequests } from "./requests.ts";
+import { type AnswerLimits, maxOpenRequests } from "./requests.ts";
 
 export const maxTurnRequests = 1000;
 
-type Field = {
+type Field = AnswerLimits & {
   key: string;
   list: boolean;
-  minItems?: number;
-  maxItems?: number;
   options: { label: string; value: string }[];
 };
 type Pending = { key: string; path: string } & (
@@ -277,10 +275,14 @@ export class OpenCodeRequests {
     const key = randomUUID();
     const path = `/session/${session}/${token}`;
     let details: RequestDetails | undefined;
+    let answerLimits: AnswerLimits[] | undefined;
     if (kind === "form") {
       const form = formDetails(data, { kind, key, path }, this.#sink.clean);
       if (!form && !stopping) this.#notice();
       details = form?.details;
+      answerLimits = form?.fields.map(({ list, minItems, maxItems }) =>
+        list ? { minItems, maxItems } : { maxItems: 1 },
+      );
       this.#open.set(token, { kind, key, path, fields: form?.fields ?? [] });
     } else {
       try {
@@ -299,7 +301,7 @@ export class OpenCodeRequests {
       this.#open.set(token, { kind, key, path, source });
     }
     if (!details || stopping) return this.#reply(token);
-    this.#sink.report({ type: "request", key, details });
+    this.#sink.report({ type: "request", key, details, ...(answerLimits && { answerLimits }) });
   }
 
   #notice() {

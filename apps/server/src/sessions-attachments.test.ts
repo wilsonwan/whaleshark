@@ -68,6 +68,107 @@ describe("attachments on messages", () => {
     return { ...context, store, pending, stateOf, path, handed };
   };
 
+  test.each([
+    { files: false, sizes: [1], code: "unsupported" },
+    { files: true, sizes: [20, 20, 11], code: "invalid_params" },
+  ])("a refused answer leaves all uploads pending ($code)", async ({ files, sizes, code }) => {
+    const context = attached({ capabilities: { files } });
+    const session = await context.running();
+    const uploads = sizes.map((size) => context.pending("file", size * mebibyte));
+    context.report({
+      type: "request",
+      key: "ask",
+      details: {
+        kind: "question",
+        questions: [{ text: "Which?", header: null, written: true, multiple: false, options: [] }],
+      },
+    });
+    const item = context.items(session).find((item) => item.kind === "request");
+    if (item?.kind !== "request" || !("request" in item)) throw new Error("Missing question");
+    expect(
+      refusalOf(() =>
+        context.sessions.answer({
+          session,
+          request: item.request,
+          answer: {
+            kind: "question",
+            answers: [{ chosen: [], written: null, attachments: uploads.map((file) => file.id) }],
+          },
+        }),
+      ).code,
+    ).toBe(code);
+    expect(uploads.map(context.stateOf)).toEqual(sizes.map(() => "pending"));
+    expect(context.last().answers).toEqual([]);
+  });
+
+  test("each written answer keeps its own files, including after a refused send", async () => {
+    const context = attached();
+    const session = await context.running();
+    const question = { text: "Which?", header: null, written: true, multiple: false, options: [] };
+    context.report({
+      type: "request",
+      key: "ask",
+      details: { kind: "question", questions: [question, question] },
+    });
+    const request = context.items(session).find((item) => item.kind === "request");
+    if (request?.kind !== "request" || !("request" in request)) throw new Error("Missing question");
+    const picture = context.pending("image");
+    const file = context.pending();
+    const send = (id: string) =>
+      context.sessions.answer({
+        session,
+        request: request.request,
+        answer: {
+          kind: "question",
+          answers: [
+            { chosen: [], written: null, attachments: [picture.id] },
+            { chosen: [], written: "Here", attachments: [id] },
+          ],
+        },
+      });
+    expect(refusalOf(() => send(picture.id)).code).toBe("invalid_params");
+    expect(refusalOf(() => send("missing")).code).toBe("not_found");
+    expect(context.stateOf(picture)).toBe("pending");
+    send(file.id);
+    await tick();
+    expect(context.items(session)).toContainEqual(
+      expect.objectContaining({
+        kind: "request",
+        answers: [
+          { chosen: [], written: null, attachments: [picture] },
+          { chosen: [], written: "Here", attachments: [file] },
+        ],
+      }),
+    );
+    expect(context.last().answers).toEqual([
+      {
+        key: "ask",
+        answer: {
+          kind: "question",
+          answers: [
+            {
+              chosen: [],
+              attachments: [picture.id],
+              written: "Attached file: " + context.path(picture),
+            },
+            {
+              chosen: [],
+              attachments: [file.id],
+              written: "Here\nAttached file: " + context.path(file),
+            },
+          ],
+        },
+      },
+    ]);
+    context.clock.advance(31 * day);
+    context.attachments.prune();
+    expect(context.stateOf(file)).toBe("sent");
+    context.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    context.attachments.prune();
+    expect(context.stateOf(file)).toBeUndefined();
+  });
+
   test("a message with attachments and no text starts a turn: they become sent with its user item, and the agent gets each with its path", async () => {
     const context = attached();
     const image = context.pending("image");

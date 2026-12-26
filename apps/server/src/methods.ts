@@ -5,6 +5,7 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   fileViewsFeature,
+  answerAttachmentsFeature,
   grownItemsFeature,
   maxFilePageBytes,
   sessionSearchFeature,
@@ -1474,7 +1475,18 @@ function serverHandlers(
     "sessions.copy": (params) => sessions.copySession(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
-    "sessions.answer": (params) => sessions.answer(params),
+    "sessions.answer": (params, call?: Call) => {
+      if (
+        params.answer.kind === "question" &&
+        params.answer.answers?.some((answer) => answer.attachments?.length) &&
+        !call?.features?.includes(answerAttachmentsFeature)
+      )
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot send files with an answer.",
+        );
+      return sessions.answer(params);
+    },
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),

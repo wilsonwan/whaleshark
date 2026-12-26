@@ -33,7 +33,15 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
             ExcerptChip(excerpt, index, !busy) { input.remove(draft, excerpt) }
         }
         for ((index, chip) in draft.chips.withIndex()) key(chip) {
-            DraftAttachment(input, draft, chip, index, busy)
+            val target = input.attachmentTarget()
+            DraftAttachment(
+                chip,
+                index,
+                busy,
+                { input.putIn(chip) },
+                target?.let { { input.retry(it, chip) } },
+                { input.remove(draft, chip) },
+            )
         }
     }
 }
@@ -41,12 +49,13 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
 private val attachmentWidth = 240.dp
 
 @Composable
-private fun DraftAttachment(
-    input: MessageInput,
-    draft: Draft,
+internal fun DraftAttachment(
     chip: UploadChip,
     index: Int,
     busy: Boolean,
+    putIn: () -> Unit,
+    retry: (() -> Unit)?,
+    remove: () -> Unit,
 ) {
     val state = chip.state
     val pasted = chip.pasted
@@ -73,7 +82,7 @@ private fun DraftAttachment(
                 TextButton(
                     onClick = {
                         open = false
-                        input.putIn(chip)
+                        putIn()
                     },
                     enabled = !busy,
                 ) {
@@ -135,14 +144,13 @@ private fun DraftAttachment(
                 )
             }
             if (state is ChipState.Failed) {
-                val target = input.attachmentTarget()
                 IconAction(
                     LineIcons.refreshCw,
                     "Try again",
                     "retry-attachment-$index",
-                    enabled = !busy && target != null,
+                    enabled = !busy && retry != null,
                 ) {
-                    if (target != null) input.retry(target, chip)
+                    retry?.invoke()
                 }
             }
             IconAction(
@@ -151,7 +159,7 @@ private fun DraftAttachment(
                 "remove-attachment-$index",
                 enabled = !busy,
             ) {
-                input.remove(draft, chip)
+                remove()
             }
         }
     }
