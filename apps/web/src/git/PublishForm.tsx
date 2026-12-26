@@ -81,6 +81,12 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
         if (!event.repeat && availability.enabled) void store.publish();
       }}
     >
+      {form.reused && (
+        <p role="status">
+          #{form.reused} was already open. Copy your title and description into GitHub to apply
+          them.
+        </p>
+      )}
       <label>
         Title{" "}
         {count > 200 ? (
@@ -137,7 +143,7 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
         Base
         <Input
           mono
-          placeholder="The repository's default branch"
+          placeholder={form.fallback ? plainText(form.fallback) : "Choose a base branch"}
           readOnly={busy}
           value={form.base}
           onChange={(e) => store.editPublish({ base: e.target.value })}
@@ -149,7 +155,9 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
         checked={form.draft}
         onCheckedChange={(draft) => store.editPublish({ draft })}
       />
-      <p className="wrap-anywhere text-muted">{publishPlan(repository, form.base)}</p>
+      <p className="wrap-anywhere text-muted">
+        {publishPlan(repository, form.base || form.fallback || "")}
+      </p>
       {nothingToCommit(repository) ? null : (
         <label>
           Commit message

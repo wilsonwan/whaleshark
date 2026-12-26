@@ -73,6 +73,7 @@ import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PROOFS
+import io.github.wilsonwan.whaleshark.protocol.PULL_PUBLISH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -170,6 +171,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_LINKS,
         GIT_COMMITS,
         GIT_AUTO_STAGE,
+        PULL_PUBLISH_EXPECTED,
         "git-stop",
         GIT_INIT,
         GIT_STATUS_PAGES,

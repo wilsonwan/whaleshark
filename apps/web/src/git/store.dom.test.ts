@@ -882,3 +882,102 @@ describe("the store of the open session", () => {
     expect(publishMemory(source, "s1").memory).not.toBe(memory);
   });
 });
+
+test.each([false, true])(
+  "switching branches while writing a quick description stops publication with server checks %s",
+  async (checks) => {
+    const { source, store } = await started(
+      { branch: "topic", suggestedBase: "release" },
+      { hold: ["generate"] },
+    );
+    await flush();
+    source.checksPublish = () => checks;
+    store.setMessage("Save topic");
+    const work = store.publishNow();
+    source.edit("s1", (repo) => {
+      repo.branch = "other";
+    });
+    source.pending()[0]!.release();
+    await work;
+    expect(callsOf(source, "publish")).toHaveLength(checks ? 1 : 0);
+    source.edit("s1", (repo) => {
+      expect(repo.head).toBe(head);
+    });
+    expect(store.getSnapshot().publishFailure?.text).toMatch(/changed/);
+    store.dispose();
+  },
+);
+
+test("quick publish carries the reviewed checkout and destination", async () => {
+  const { source, store } = await started({ branch: "topic", suggestedBase: "release" });
+  await flush();
+  store.setMessage("Save topic");
+  await store.publishNow();
+  expect(callsOf(source, "publish")).toMatchObject([
+    {
+      params: {
+        base: "release",
+        expected: { branch: "topic", head, repository: { name: "whaleshark" } },
+      },
+    },
+  ]);
+  store.dispose();
+});
+
+test("a refreshed checkout cannot publish another branch's form and restores its own words", async () => {
+  const { source, store } = await started({ branch: "topic", suggestedBase: "main" });
+  await flush();
+  const switchTo = async (branch: string) => {
+    source.edit("s1", (repo) => {
+      repo.branch = branch;
+    });
+    store.refresh();
+    await flush();
+  };
+  store.openPublish();
+  await flush();
+  store.editPublish({ title: "Topic only" });
+  await switchTo("other");
+  await store.publish();
+  expect(callsOf(source, "publish")).toHaveLength(0);
+  store.cancelPublish();
+  store.openPublish();
+  await flush();
+  expect(store.getSnapshot().form?.title).toBe("Update the project");
+  store.editPublish({ title: "Other only" });
+  await store.publish();
+  await flush();
+  source.edit("s1", (repo) => {
+    repo.pullRequest = null;
+  });
+  await switchTo("topic");
+  store.openPublish();
+  await flush();
+  expect(store.getSnapshot().form?.title).toBe("Topic only");
+  store.dispose();
+});
+
+test("refreshing the same branch cannot silently approve a later commit", async () => {
+  const { source, store } = await started({ suggestedBase: "release" });
+  await flush();
+  store.openPublish();
+  await flush();
+  source.edit("s1", (repo) => {
+    repo.head = "2".repeat(40);
+  });
+  store.refresh();
+  await flush();
+  await store.publish();
+  expect(callsOf(source, "publish")).toHaveLength(0);
+  store.dispose();
+});
+test("a pending suggestion cannot publish to an unnamed base", async () => {
+  const { source, store } = await started({}, { hold: ["generate"] });
+  await flush();
+  store.openPublish();
+  store.editPublish({ title: "Mine", message: "Save" });
+  await store.publish();
+  expect(callsOf(source, "publish")).toHaveLength(0);
+  source.pending()[0]!.release();
+  store.dispose();
+});

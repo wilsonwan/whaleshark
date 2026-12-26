@@ -299,3 +299,20 @@ test("a check may say how it ended and when it started and finished, and an olde
       }).success,
     ).toBe(false);
 });
+
+test("publish preserves a reviewed checkout and generation preserves only valid selected paths", () => {
+  const expected = {
+    root: "/work",
+    branch: "topic",
+    head: "a".repeat(40),
+    repository: { forge: "github", owner: "acme", name: "widget" },
+  };
+  expect(publish.params.parse({ ...input, expected }).expected).toEqual(expected);
+  expect(
+    publish.params.safeParse({ ...input, expected: { ...expected, head: "wrong" } }).success,
+  ).toBe(false);
+  const generate = methods["pullRequests.generate"].params;
+  const selected = { session: "s", includeChanges: true, paths: ["a", "b"] };
+  expect(generate.parse(selected)).toEqual(selected);
+  expect(generate.safeParse({ ...selected, paths: ["../other"] }).success).toBe(false);
+});

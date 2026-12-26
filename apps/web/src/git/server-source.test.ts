@@ -578,3 +578,11 @@ test("only a connected computer advertising repository creation offers it for it
   expect(source.supportsGitHubCreation()).toBe(false);
   source.close();
 });
+
+test("publish checks follow the connected server", async () => {
+  const { source, fake } = await connected();
+  fake.setState(connectedState(2, "1", ["pull-publish-expected"]));
+  expect(source.checksPublish?.()).toBe(true);
+  fake.setState(connectedState(3, "1", []));
+  expect(source.checksPublish?.()).toBe(false);
+});

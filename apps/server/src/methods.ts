@@ -796,6 +796,7 @@ function serverHandlers(
   });
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
+    forges,
     dataDir: parts.dataDir,
     runGit,
     clock: sessionClock,

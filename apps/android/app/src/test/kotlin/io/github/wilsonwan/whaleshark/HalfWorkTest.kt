@@ -10,7 +10,7 @@ class HalfWorkTest {
             setOf("a.kt"),
             setOf(".env"),
             setOf("a.kt", "b.kt", ".env"),
-            WrittenPull("Title", "Line\nline", "main", true, "Message"),
+            WrittenPull("Title", "Line\nline", "main", true, "Message", "topic"),
             WrittenComment("a.kt", LinePlace(true, 7, "old()", "row"), "Why?", 3L to "Wh"),
         )
 

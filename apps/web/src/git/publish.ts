@@ -10,6 +10,7 @@ import {
   type Availability,
   type Moment,
 } from "./model";
+import type { SavedDraft } from "./publish-memory";
 import { plainText } from "./paths";
 import type { Account, GitRepository, PublishFields, PullRequestReading } from "./source";
 
@@ -37,20 +38,37 @@ export const initialDraft = (reading: PullRequestReading): PublishDraft => ({
 
 export const validBase = (base: string) => !base || pullRequestBranchSchema.safeParse(base).success;
 
-export function publishFields(repo: GitRepository, form: PublishDraft): PublishFields {
+export function reviewedCheckout(repo: GitRepository, reading: PullRequestReading | null) {
+  if (!repo.branch || !reading?.repository) return;
+  return { root: repo.root, branch: repo.branch, head: repo.head, repository: reading.repository };
+}
+
+export function checkoutChanged(
+  repo: Pick<GitRepository, "root" | "branch" | "head"> | null,
+  expected: PublishFields["expected"],
+) {
+  return (
+    !!expected &&
+    (expected.branch !== repo?.branch || expected.root !== repo.root || expected.head !== repo.head)
+  );
+}
+
+export function publishFields(repo: GitRepository, form: SavedDraft): PublishFields {
   const { title, body, base, draft, message } = form;
   return {
     title,
     body,
     draft,
-    ...(base ? { base } : {}),
+    expected: form.expected,
+    ...(base || form.fallback ? { base: base || form.fallback } : {}),
     ...(nothingToCommit(repo) ? {} : { commit: { message, all: repo.counts.staged === 0 } }),
   };
 }
 
 export function publishPlan(repo: GitRepository, base: string) {
   const branch = plainText(repo.branch ?? "HEAD");
-  const into = base ? plainText(base) : "the repository's default branch";
+  if (!base) return "Choose a base branch before publishing.";
+  const into = plainText(base);
   const end = `and opens a pull request into ${into}.`;
   if (nothingToCommit(repo)) {
     const ahead = repo.upstream?.gone ? undefined : repo.upstream?.ahead;
@@ -75,7 +93,7 @@ export function publishAvailability(
   repo: GitRepository,
   moment: Moment,
   state: PullRequestState,
-  form?: PublishDraft,
+  form?: SavedDraft,
 ): Availability {
   const refuse = (reason: string) => ({ enabled: false as const, reason });
   const canPush = pushAvailability(repo, moment);
@@ -88,6 +106,9 @@ export function publishAvailability(
   const link = reading.pullRequest;
   if (link?.state === "merged" && repo.branch === link.head)
     return refuse("This branch's pull request is merged. Start the next change on a new branch.");
+  if (reading.branch !== repo.branch) return refuse("The checkout changed. Refresh and try again.");
+  if (form?.reused) return refuse("This pull request is already open.");
+  if (checkoutChanged(repo, form?.expected)) return refuse("The checkout changed. Reopen Publish.");
   if (!form) return { enabled: true };
   const { title, body, base, message } = form;
   if (!title.trim()) return refuse("Write a title");
@@ -95,6 +116,7 @@ export function publishAvailability(
     return refuse("Use one line of up to 256 characters for the title");
   if (!pullRequestMethods["pullRequests.publish"].params.shape.body.safeParse(body).success)
     return refuse("Use up to 65,536 characters for the description");
+  if (!base && !form.fallback) return refuse("Choose a base branch");
   if (!validBase(base)) return refuse("Use a valid branch name of up to 255 bytes");
   if (!nothingToCommit(repo)) {
     if (!message.trim()) return refuse("Write a commit message");

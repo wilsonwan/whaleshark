@@ -112,6 +112,7 @@ describe("client connection", () => {
           "git-folders",
           "git-commits",
           "git-auto-stage",
+          "pull-publish-expected",
           "git-init",
           "git-status-pages",
           "put-on-github",

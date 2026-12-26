@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   errorCode,
   pullRequestBranchSchema,
@@ -15,6 +16,8 @@ import { configValue, remoteHead } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
 import {
   checkBranch,
+  checkCheckout,
+  checkDestination,
   checkCommit,
   onlyLeftOut,
   checkNoOperation,
@@ -74,6 +77,7 @@ type ToolTarget = Pick<ParsedParams<"forge.createIssue">, "repository" | "login"
   target: { session: string };
   tool: ToolWrite;
 };
+type GenerationCheckout = { location: ForgeLocation; branch: string; head: string | null };
 type Generate = ParsedParams<"pullRequests.generate">;
 type Proposal = Result<"pullRequests.generate">;
 type Reading = Result<"pullRequests.get">;
@@ -156,7 +160,10 @@ export class PullRequests {
     times.set(key, now);
   }
   #lastWatch = new Map<number, number>();
-  #generating = new Map<string, { params: Generate; result: Promise<Proposal> }>();
+  #generating = new Map<
+    string,
+    { params: Generate; checkout: Promise<GenerationCheckout>; result: Promise<Proposal> }
+  >();
   #publishing = new Set<string>();
   #running = new Map<string, Refresh>();
   #last = new Map<string, number>();
@@ -748,6 +755,14 @@ export class PullRequests {
     };
   }
 
+  async #generationCheckout(session: string, request: ForgeRequest) {
+    const { forges } = this.#options;
+    const location = await forges.locate({ session }, request);
+    const branch = await forges.branch(location);
+    if (!branch) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    return { location, branch, head: await refCommit(location, "HEAD") };
+  }
+
   async generate(params: Generate): Promise<Proposal> {
     const { forges, clock, log } = this.#options;
     const request = forges.request();
@@ -756,20 +771,35 @@ export class PullRequests {
     let cut = false;
     try {
       let current = this.#generating.get(session);
+      const sameCheckout = async (original: Promise<GenerationCheckout>) => {
+        const [before, now] = await Promise.all([
+          original,
+          this.#generationCheckout(session, request),
+        ]);
+        return (
+          before.branch === now.branch &&
+          before.head === now.head &&
+          before.location.repository.gitDir === now.location.repository.gitDir
+        );
+      };
       if (
         current &&
         (current.params.base !== params.base ||
-          current.params.includeChanges !== params.includeChanges)
+          current.params.includeChanges !== params.includeChanges ||
+          !isDeepStrictEqual(current.params.paths, params.paths) ||
+          !(await sameCheckout(current.checkout)))
       )
         throw new MethodError(
           errorCode.generationBusy,
           "A title and description are already being written for this session.",
         );
       if (!current) {
-        const result = this.#generate(params, request).finally(() =>
+        const writer = this.#options.sessions.pullRequestWriter(session);
+        const checkout = this.#generationCheckout(session, request);
+        const result = this.#generate(params, request, checkout, writer).finally(() =>
           this.#generating.delete(session),
         );
-        current = { params, result };
+        current = { params, result, checkout };
         this.#generating.set(session, current);
       }
       const proposal = await current.result;
@@ -788,9 +818,13 @@ export class PullRequests {
     }
   }
 
-  async #generate(params: Generate, request: ForgeRequest): Promise<Proposal> {
-    const { sessions, clock } = this.#options;
-    const writer = sessions.pullRequestWriter(params.session);
+  async #generate(
+    params: Generate,
+    request: ForgeRequest,
+    checkout: Promise<GenerationCheckout>,
+    writer: ReturnType<Sessions["pullRequestWriter"]>,
+  ): Promise<Proposal> {
+    const { clock } = this.#options;
     const deadline = request.startedAt + gitTimeLimitMs;
     const timeout = new MethodError(
       errorCode.timedOut,
@@ -801,7 +835,7 @@ export class PullRequests {
       timer = clock.setTimeout(() => reject(timeout), Math.max(0, deadline - clock.now()));
     });
     const { input, base, branch } = await Promise.race([
-      this.#gather(params, request, writer),
+      checkout.then((current) => this.#gather(params, request, writer, current)),
       expired,
     ]).finally(() => clock.clearTimeout(timer));
     if (clock.now() >= deadline) throw timeout;
@@ -819,12 +853,10 @@ export class PullRequests {
     params: Generate,
     request: ForgeRequest,
     writer: ReturnType<Sessions["pullRequestWriter"]>,
+    { location, branch }: GenerationCheckout,
   ) {
     const { forges, dataDir } = this.#options;
     const { session, includeChanges } = params;
-    const location = await forges.locate({ session }, request);
-    const branch = await forges.branch(location);
-    if (!branch) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
     const target = await forges
       .forTarget({ ...location, branch }, request)
       .catch((error: unknown) => {
@@ -844,7 +876,14 @@ export class PullRequests {
     if (!pullRequestBranchSchema.safeParse(base).success)
       throw new MethodError(errorCode.invalidParams, "Use a branch name in this repository.");
     const dataPath = privateDataPath(location.repository.root, dataDir, writer.worktree);
-    const comparison = await compareBranch(location, remote, base, includeChanges, dataPath);
+    const comparison = await compareBranch(
+      location,
+      remote,
+      base,
+      includeChanges,
+      dataPath,
+      params.paths,
+    );
     const input = await proposalInput(writer.request, branch, base, comparison, writer.scrub);
     return { base, branch, input };
   }
@@ -875,6 +914,7 @@ export class PullRequests {
       const git = await slots.hold(location.repository.gitDir, async () => {
         const before = (await readStatus(location.run, location.folder, location.repository))
           .repository;
+        checkCheckout(before, params.expected);
         const head = checkBranch(before);
         checkNoOperation(before);
         const commit = params.commit?.all && onlyLeftOut(before) ? undefined : params.commit;
@@ -883,6 +923,7 @@ export class PullRequests {
           { ...location, branch: head },
           request,
         );
+        checkDestination(params.expected?.repository, { forge, repository, remote });
         const suggestion =
           params.base ??
           (await this.#suggest(

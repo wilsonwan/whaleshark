@@ -23,7 +23,7 @@ import { creationProgress, unfinishedCreation } from "./github-creation.ts";
 import { grantScope } from "./forge-run.ts";
 import { signInOptions } from "./forge-github-clone.ts";
 import type { GitHub } from "./forge-github.ts";
-import type { ForgeRequest } from "./forge.ts";
+import type { ForgeRequest, Forges } from "./forge.ts";
 import { readStatus } from "./git-status.ts";
 import { newFileSecrets } from "./likely-secrets.ts";
 import {
@@ -140,6 +140,7 @@ export class GitWriteSlots {
 }
 
 export interface GitWriterOptions {
+  forges?: Forges;
   dataDir: string;
   runGit: RunGit;
   clock: SessionClock;
@@ -219,8 +220,22 @@ export class GitWriter {
     });
   }
 
+  async #checkStage(scene: Scene, expected: ParsedParams<"git.stage">["expected"]) {
+    if (!expected) return;
+    checkCheckout(await statusBefore(scene), expected);
+    if (!expected.repository) return;
+    const { forges } = this.#options;
+    if (!forges) throw new MethodError(errorCode.gitFailed, "Cannot check the push destination.");
+    const target = await forges.forTarget(
+      { ...scene, folders: [...scene.folders], branch: expected.branch },
+      forges.request(scene.folders),
+    );
+    checkDestination(expected.repository, target);
+  }
+
   stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {
     return this.#write("git.stage", params.target, async (scene) => {
+      await this.#checkStage(scene, params.expected);
       if (params.paths === undefined) {
         await stageAll(scene);
       } else {
@@ -236,6 +251,7 @@ export class GitWriter {
 
   unstage(params: ParsedParams<"git.unstage">): Promise<Result<"git.unstage">> {
     return this.#write("git.unstage", params.target, async (scene) => {
+      await this.#checkStage(scene, params.expected);
       if (params.paths === undefined) {
         // A `git reset` without paths would also end a merge in progress.
         await git(scene, ["reset", "-q", "--", "."]);
@@ -328,17 +344,11 @@ export class GitWriter {
     return this.#remote("git.push", params, owner, async (scene) => {
       const before = await statusBefore(scene);
       const { expected } = params;
-      if (
-        expected &&
-        (expected.root !== before.root ||
-          expected.branch !== before.branch ||
-          expected.head !== before.head)
-      ) {
-        throw new MethodError(
-          errorCode.gitFailed,
-          "Committed, but the repository, branch or commit changed. Nothing was pushed.",
-        );
-      }
+      checkCheckout(
+        before,
+        expected,
+        "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+      );
       checkNoOperation(before);
       const branch = checkBranch(before);
       const remote = await selectRemote(scene, branch, "push");
@@ -1086,6 +1096,33 @@ export function checkNoOperation(repository: GitRepository): void {
     errorCode.operationInProgress,
     `${operationNames[repository.operation]} is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to.`,
   );
+}
+
+export function checkDestination(
+  destination: NonNullable<ParsedParams<"git.stage">["expected"]>["repository"],
+  { forge, repository }: Awaited<ReturnType<Forges["forTarget"]>>,
+) {
+  if (
+    destination &&
+    (destination.forge !== forge.id ||
+      destination.owner !== repository.owner ||
+      destination.name !== repository.name)
+  )
+    throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
+}
+
+export function checkCheckout(
+  before: GitRepository,
+  expected: ParsedParams<"pullRequests.publish">["expected"],
+  message = "The checkout or push destination changed.",
+) {
+  if (
+    expected &&
+    (expected.root !== before.root ||
+      expected.branch !== before.branch ||
+      expected.head !== before.head)
+  )
+    throw new MethodError(errorCode.gitFailed, message);
 }
 
 export function checkBranch(repository: GitRepository): string {

@@ -1,11 +1,14 @@
 import type { Outcome } from "../sessions";
 import type { PublishDraft } from "./publish";
-import type { GitSource, GitStatus, Published } from "./source";
+import type { GitSource, GitStatus, Published, PublishFields } from "./source";
 import type { WriteAction } from "./store";
 
 export type PublishEdits = Partial<Record<"title" | "body" | "message", symbol>>;
 export interface SavedDraft extends PublishDraft {
   edits: PublishEdits;
+  fallback?: string;
+  expected?: PublishFields["expected"];
+  reused?: number;
 }
 
 export function editDraft(form: SavedDraft, fields: Partial<PublishDraft>): SavedDraft {
@@ -24,6 +27,7 @@ export interface Transfer {
 
 interface PublishMemory {
   draft: SavedDraft | null;
+  otherDrafts: Map<string, SavedDraft>;
   formState: "closed" | "open" | "unsupported";
   pending: {
     transfer?: Transfer;
@@ -46,12 +50,19 @@ export function publishMemory(source: GitSource, session: string) {
   const key = JSON.stringify([source.machine(), session]);
   const memory: PublishMemory = records.get(key) ?? {
     draft: null,
+    otherDrafts: new Map(),
     formState: "closed",
     pending: null,
     result: null,
   };
   const save = () => {
-    if (memory.draft || memory.pending || memory.pushFailure || memory.result)
+    if (
+      memory.otherDrafts.size ||
+      memory.draft ||
+      memory.pending ||
+      memory.pushFailure ||
+      memory.result
+    )
       records.set(key, memory);
     else records.delete(key);
   };
