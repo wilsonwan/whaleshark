@@ -38,7 +38,12 @@ export interface RowHandlers {
   extendSelection: (session: Session, key: string) => void;
   selectAll: (list: RowList) => void;
   clearSelection: () => boolean;
-  saveRename: (session: Session, section: Section, text: string, expected: string) => void;
+  saveRename: (
+    session: Session,
+    section: Section,
+    text: string,
+    expected: string,
+  ) => Promise<boolean>;
   cancelRename: (session: Session) => void;
 }
 

@@ -123,6 +123,9 @@ internal fun rowMenu(
             directory?.cursor?.epoch != active.epoch ||
             row == null ||
             section == null ||
+            (active.step == MenuStep.DELETE &&
+                (row.session.archivedAt != active.original.session.archivedAt ||
+                    row.session.title != active.original.session.title)) ||
             (section != active.section && active.step != MenuStep.RENAME)
     ) {
         SideEffect { menu.value = null }

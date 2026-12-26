@@ -549,6 +549,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: shown,
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
+      ...(change.deletedSessions && { deletedSessions: change.deletedSessions }),
       ...(change.removedOnServer && { removedOnServer: change.removedOnServer }),
       ...(change.mcp && { mcp: change.mcp }),
       ...(change.settings !== undefined && { settings: change.settings }),
@@ -1094,8 +1095,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
-  function snooze(id: string, until: number | null) {
+  function snooze(id: string, until: number | null, expected?: number | null) {
     return gated(until === null ? "wake" : "snooze", id, (entry) => {
+      if (expected !== undefined && entry.snoozedUntil !== expected)
+        return Promise.resolve(failed<void>("The snooze has changed.", "session_busy"));
       if (until === null) return change(entry, { snoozedUntil: null });
       const now = Date.now();
       if (until !== untilWoken && (until <= now || until > now + maxSnoozeMs)) {
@@ -1156,7 +1159,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   function rename(id: string, title: string, expected?: string) {
     return gated("rename", id, (entry) => {
       if (expected !== undefined && expected !== entry.title)
-        return Promise.resolve(failed<void>("The session name has changed."));
+        return Promise.resolve(failed<void>("The session name has changed.", "session_busy"));
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return change(entry, { title: checked.title });
@@ -2034,15 +2037,15 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return result.ok ? ok(next) : result;
     },
     rename,
-    snooze: (id, until) => snooze(id, until),
-    wake: (id) => snooze(id, null),
+    snooze,
+    wake: (id, expected) => snooze(id, null, expected),
     goOn,
     archive: (id) => archive(id, true),
     deleteSession: (id) =>
       gated("delete", id, (entry) => {
         if (entry.archivedAt === null)
           return refusal("Archive the session before deleting it.", errorCode.notAllowed);
-        publish({ removedSessions: [id] });
+        publish({ removedSessions: [id], deletedSessions: [id] });
         return done;
       }),
     unarchive: (id) => archive(id, false),

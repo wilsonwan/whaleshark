@@ -462,7 +462,7 @@ export const sessionsSuggestNameParamsSchema = z.object({
 export const sessionsSuggestNameResultSchema = z.object({ title: sessionTitleSchema });
 
 export const sessionsRenameParamsSchema = z.object({
-  expected: sessionTitleSchema.optional(),
+  expected: z.union([z.literal(""), sessionTitleSchema]).optional(),
   session: entityIdSchema,
   title: sessionTitleSchema,
 });
@@ -492,6 +492,7 @@ export const sessionsKeepParamsSchema = z.object({
 
 export const sessionsKeepResultSchema = z.object({});
 
+export const checkedSessionActionsFeature = "checked-session-actions";
 export const manualWakeFeature = "manual-wake";
 
 /** The largest valid JavaScript date. Older clients read this as a future snooze. */
@@ -501,6 +502,7 @@ export const untilWoken = 8_640_000_000_000_000;
 export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
 
 export const sessionsSnoozeParamsSchema = z.object({
+  expected: safeCount().nullable().optional(),
   session: entityIdSchema,
   /**
    * When the session wakes, in milliseconds since the epoch: after now and at most 366 days

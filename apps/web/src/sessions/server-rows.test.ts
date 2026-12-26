@@ -234,6 +234,72 @@ describe("actions", () => {
     },
   );
 
+  test.each([true, false])("wake checks the deadline if supported (%s)", async (supported) => {
+    const fake = fakeServer(
+      connectedState(1, "0.0.0", supported ? ["checked-session-actions"] : []),
+    );
+    const source = createServerSource(fake.server);
+    await flush();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 1,
+      reset: true,
+      entities: [sessionEntity("s1", 1, { snoozedUntil: 42 })],
+    });
+    await flush();
+    const restored = source.snooze("s1", 55, null);
+    expect(fake.requests.find((request) => request.method === "sessions.snooze")?.params).toEqual({
+      session: "s1",
+      until: 55,
+      ...(supported && { expected: null }),
+    });
+    fake.replyTo("sessions.snooze", result({}));
+    await restored;
+    const waking = source.wake("s1", 42);
+    expect(fake.requests.find((request) => request.method === "sessions.snooze")?.params).toEqual({
+      session: "s1",
+      until: null,
+      ...(supported && { expected: 42 }),
+    });
+    fake.replyTo("sessions.snooze", result({}));
+    expect((await waking).ok).toBe(true);
+    source.close();
+  });
+
+  test.each([true, false])(
+    "renaming an untitled session checks its empty original title when supported (%s)",
+    async (supported) => {
+      const fake = fakeServer(
+        connectedState(1, "0.0.0", supported ? ["checked-session-actions"] : []),
+      );
+      const source = createServerSource(fake.server);
+      await flush();
+      fake.subscribed(1, {
+        epoch: "e1",
+        seq: 1,
+        reset: true,
+        entities: [sessionEntity("s1", 1, { title: "" })],
+      });
+      await flush();
+      const saving = source.rename("s1", "Mine", "");
+      expect(fake.requests.find((req) => req.method === "sessions.rename")?.params).toEqual({
+        session: "s1",
+        title: "Mine",
+        ...(supported && { expected: "" }),
+      });
+      fake.replyTo("sessions.rename", result({}));
+      await saving;
+      source.close();
+    },
+  );
+
+  test("a rename from an empty title cannot replace a newly assigned title", async () => {
+    const { fake, source } = await live({ entities: [sessionEntity("s1", 1, { title: "New" })] });
+    const saving = source.rename("s1", "Mine", "");
+    expect(fake.requests).toEqual([]);
+    expect(await saving).toMatchObject({ ok: false, failure: { code: "session_busy" } });
+  });
+
   test("a title the server would refuse fails with the rule, and asks nothing", async () => {
     const { fake, source } = await live();
     expect(await source.rename("s1", "   ")).toEqual({
@@ -665,6 +731,24 @@ describe("archived pages", () => {
   });
 });
 
+test("the drawer leaves room for retained results outside its pages", async () => {
+  const { fake, source } = await live();
+  const search = source.searchArchived("old");
+  page(fake, [archivedEntity("old", 1, 1)], null);
+  await search;
+  const shown = maxHeldArchived - maxArchivedPageSessions;
+  source.loadArchived();
+  page(
+    fake,
+    Array.from({ length: shown }, (_, i) => archivedEntity(`d${i}`, 1, 10_000 - i)),
+    { at: 10_001 - shown, id: `d${shown - 1}` },
+  );
+  await flush();
+  expect(source.getState()!.archived.full).toBe(true);
+  source.loadArchived();
+  expect(fake.requests).toEqual([]);
+});
+
 test("the drawer loads no more once it shows nearly as many sessions as the source may hold", async () => {
   const { fake, source } = await live();
   const shown = maxHeldArchived - maxArchivedPageSessions + 1;
@@ -850,6 +934,31 @@ describe("a start that is waiting", () => {
 });
 
 describe("search", () => {
+  test("a superseded search stops at the current scan", async () => {
+    const { fake, source } = await live();
+    const first = source.searchArchived("old");
+    page(fake, [], { at: 100, id: "next" });
+    await flush();
+    const second = source.searchArchived("new");
+    page(fake, [], { at: 90, id: "older" });
+    expect(await first).toBeNull();
+    expect(fake.requests[0]?.params).toEqual({ query: "new" });
+    page(fake, [], null);
+    expect(await second).toEqual({ ok: true, value: [] });
+  });
+
+  test("search follows an empty scan to an older match", async () => {
+    const { fake, source } = await live();
+    const found = source.searchArchived("branch");
+    const before = { at: 100, id: "old" };
+    page(fake, [], before);
+    await flush();
+    expect(fake.requests[0]?.params).toEqual({ query: "branch", before });
+    page(fake, [archivedEntity("match", 1, 90)], null);
+    const result = await found;
+    expect(result?.ok && result.value.map((row) => row.id)).toEqual(["match"]);
+  });
+
   test("asks with the query, takes at most 10, holds them, newest archived first", async () => {
     const { fake, source } = await live();
     const found = source.searchArchived("  build api ");

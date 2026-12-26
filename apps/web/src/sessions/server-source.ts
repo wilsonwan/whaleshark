@@ -33,7 +33,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
-  isTitle,
+  checkedSessionActionsFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -44,6 +44,7 @@ import {
   faviconFeature,
   GrowingItems,
   iconTypes,
+  isTitle,
   methods,
   errorCode,
   forgeSignInFeature,
@@ -759,8 +760,13 @@ export function createServerSource(
     void listAgents();
   }
 
-  const isFull = (shown: readonly Session[]) =>
-    shown.length > maxHeldArchived - maxArchivedPageSessions;
+  function isFull(shown: readonly Session[]) {
+    const occupied = new Set(shown.map(({ id }) => id));
+    for (const session of sessions.values()) {
+      if (session.archivedAt !== null && isKept(session.id)) occupied.add(session.id);
+    }
+    return occupied.size > maxHeldArchived - maxArchivedPageSessions;
+  }
 
   /** The server counts the sessions of runs too, so the number is known only once all are here. */
   function archivedOwn(onServer: number | null) {
@@ -1282,19 +1288,31 @@ export function createServerSource(
 
   async function runSearch(query: string, token: number, resolve: (result: SearchResult) => void) {
     searching = true;
-    const { outcome, sentOn } = await askArchived({ query });
-    searching = false;
-    const next = searchWaiting;
-    searchWaiting = undefined;
-    if (next) void runSearch(next.text, next.token, next.resolve);
-    if (token !== searchToken) return resolve(null);
-    if (outcome.outcome !== "result") return resolve({ ok: false, failure: failureOf(outcome) });
-    const { epoch, sessions: matches } = outcome.result;
-    if (epoch !== cursor?.epoch) {
-      staleReply(epoch, sentOn);
-      return resolve(failed(archivedChangedText));
+    const epoch = cursor?.epoch;
+    const taken: SessionEntity[] = [];
+    let before: Result<"sessions.archived">["next"] = null;
+    try {
+      do {
+        const { outcome, sentOn } = await askArchived(before ? { query, before } : { query });
+        if (token !== searchToken) return resolve(null);
+        if (outcome.outcome !== "result")
+          return resolve({ ok: false, failure: failureOf(outcome) });
+        const { sessions: matches, next } = outcome.result;
+        if (outcome.result.epoch !== cursor?.epoch || outcome.result.epoch !== epoch) {
+          staleReply(outcome.result.epoch, sentOn);
+          return resolve(failed(archivedChangedText));
+        }
+        taken.push(...matches.slice(0, maxSearchResults - taken.length));
+        if (next && JSON.stringify(next) === JSON.stringify(before))
+          return resolve(failed(archivedChangedText));
+        before = next;
+      } while (before && taken.length < maxSearchResults);
+    } finally {
+      searching = false;
+      const next = searchWaiting;
+      searchWaiting = undefined;
+      if (next) void runSearch(next.text, next.token, next.resolve);
     }
-    const taken = matches.slice(0, maxSearchResults);
     found = new Set(taken.map((entity) => entity.id));
     report({ ...noChange, sessions: holdAll(taken, epoch) });
     resolve(
@@ -1561,6 +1579,18 @@ export function createServerSource(
   }
 
   const done = () => undefined;
+  function snooze(session: string, until: number | null, expected?: number | null) {
+    return call(
+      "sessions.snooze",
+      {
+        session,
+        until,
+        ...(expected !== undefined && announces(checkedSessionActionsFeature) && { expected }),
+      },
+      done,
+    );
+  }
+
   function secretReplacement(replace?: string) {
     return replace && announces(replaceVariableFeature) ? { replace } : {};
   }
@@ -1902,20 +1932,27 @@ export function createServerSource(
     suggestName: (session, title) =>
       call("sessions.suggestName", { session, title }, (result) => result.title, 135_000),
     rename: (session, title, expected) => {
-      if (expected !== undefined && !isTitle(expected) && sessions.get(session)?.title !== expected)
-        return Promise.resolve(
-          failed<void>("The session name has changed.", errorCode.sessionBusy),
-        );
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      if (
+        expected !== undefined &&
+        !(expected === "" && announces(checkedSessionActionsFeature)) &&
+        (!isTitle(expected) || expected !== expected.trim())
+      ) {
+        if (sessions.get(session)?.title !== expected)
+          return Promise.resolve(
+            failed<void>("The session name has changed.", errorCode.sessionBusy),
+          );
+        return call("sessions.rename", { session, title: checked.title }, done);
+      }
       return call(
         "sessions.rename",
-        { session, title: checked.title, ...(expected && isTitle(expected) && { expected }) },
+        { session, title: checked.title, ...(expected !== undefined && { expected }) },
         done,
       );
     },
-    snooze: (session, until) => call("sessions.snooze", { session, until }, done),
-    wake: (session) => call("sessions.snooze", { session, until: null }, done),
+    snooze,
+    wake: (session, expected) => snooze(session, null, expected),
     goOn: (session, on) => call("sessions.goOn", { session, on }, done),
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
     inspectMove: (session) => call("sessions.inspectMove", { session }, (result) => result),

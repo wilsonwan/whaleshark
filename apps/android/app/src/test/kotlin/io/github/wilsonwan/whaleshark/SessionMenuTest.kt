@@ -205,6 +205,30 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
+    fun renameKeepsTheDraftWhenTheTitleChangesElsewhere() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Rename")
+        tag("session-title").performTextReplacement("Mine")
+        fake.change(FakeMachine.session("s1").sessionData { put("title", "Theirs") })
+        flush()
+        tag("session-title").assertTextContains("Mine")
+        text("Save").assertIsNotEnabled()
+    }
+
+    @Test
+    fun renameKeepsTheDraftWhenTheServerRejectsTheOldTitle() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Rename")
+        tag("session-title").performTextReplacement("Mine")
+        fake.failNext("sessions.rename", "session_busy", "The session name has changed.")
+        choose("Save")
+        tag("session-title").assertTextContains("Mine")
+        text("Save").assertIsNotEnabled()
+    }
+
+    @Test
     fun renameFollowsASessionThatNeedsApproval() = runTest {
         val fake = openList()
         fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })

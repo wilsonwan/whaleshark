@@ -12,6 +12,8 @@ import {
   maxQueueEntryIdLength,
   maxQueueEntryKindLength,
   queueEntrySchema,
+  sessionsRenameParamsSchema,
+  sessionsSnoozeParamsSchema,
   sessionsQueueResultSchema,
   sessionsUnqueueParamsSchema,
   sessionsSendQueuedParamsSchema,
@@ -21,6 +23,16 @@ import {
 } from "./sessions.ts";
 
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
+test("an empty expected title guards the first rename", () => {
+  const params = { session, title: "Mine", expected: "" };
+  expect(sessionsRenameParamsSchema.parse(params)).toEqual(params);
+});
+
+test("archive Undo requires the session to have no snooze", () => {
+  const params = { session, until: 42, expected: null };
+  expect(sessionsSnoozeParamsSchema.parse(params)).toEqual(params);
+});
+
 const entry = { id: "e1", kind: "follow-up", text: "Then run the suite", at: 1765451101000 };
 
 describe("sessions.send delivery", () => {

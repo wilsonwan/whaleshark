@@ -40,6 +40,24 @@ class WordSearchTest : ConversationFixture() {
         }
 
     @Test
+    fun findsAnArchivedTitleAfterAnEmptyScan() = runTest {
+        val machine =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    session("z", "Other", true),
+                    session("a", "Needle", true),
+                ),
+            )
+        machine.archiveScan = 1
+        machine.connect()
+        show("office" to machine)
+        type("Needle")
+        compose.onNodeWithTag("session-a").assertIsDisplayed()
+    }
+
+    @Test
     fun aBranchAndALinkOnAnotherComputerUseTheExistingRequests() = runTest {
         val remote =
             session("remote", "Handle an expired login").sessionData {

@@ -69,7 +69,7 @@ import { applicable, countSessions, rowsBetween, type SelectionAction } from "./
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, indentOf, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
-import { provideGiveTitle } from "./header-rename";
+import { type GiveTitle, provideGiveTitle } from "./header-rename";
 import { provideOpenSessionActions, showingFailure } from "./open-actions";
 import { useSavedSetting } from "../saved-settings";
 import { directorySummary } from "../connection";
@@ -371,7 +371,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     null,
   );
   const workingOnly = workingExpansion !== null;
-  if (workingOnly && !working.length) setWorkingExpansion(null);
+  if (workingOnly && !working.length && !rename) setWorkingExpansion(null);
   const listed = useMemo(() => {
     const rows = workingOnly
       ? arranged.sessions.filter((row) => row.id === rename?.id || isWorking(row))
@@ -527,7 +527,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [openId, rowElement]);
 
   const rowHandlers = useRef<RowHandlers | null>(null);
-  const giveTitle = useRef<(id: string, text: string, expected: string) => void>(() => {});
+  const giveTitle = useRef<GiveTitle>(() => Promise.resolve(true));
   const handlers = useMemo(() => forwarding(rowHandlers), []);
   useEffect(
     () =>
@@ -585,6 +585,18 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const currentRoute = (target: MenuState) =>
     (source.forMachine?.(target.session.machine) ?? source) === target.source &&
     target.source.getConnection() === target.connection;
+  const liveRow = (target: MenuState, id = target.id) =>
+    actionState(target.source, target.connection)?.sessions.find((row) => row.id === id);
+  const canDelete = (target: MenuState) => {
+    const live = liveRow(target);
+    return (
+      currentRoute(target) &&
+      live?.archivedAt != null &&
+      live.archivedAt === target.session.archivedAt &&
+      live.title === target.session.title
+    );
+  };
+  if (deleting && !canDelete(deleting)) setDeleting(null);
   const archiveTree = (target: MenuState) => {
     const live = families(actionState(target.source, target.connection)?.sessions);
     if (live.directory.get(target.id)?.archivedAt === null) return live;
@@ -624,9 +636,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     targets: readonly MenuState[];
     action: UndoableAction | "suggest";
     suggested?: string;
+    until?: number;
     /** How many of the chosen sessions the action left alone. */
     left: number;
   }>();
+  const sameSnooze = (target: MenuState, until?: number) =>
+    currentRoute(target) && liveRow(target)?.snoozedUntil === until;
+  if (undo?.action === "snooze" && !undo.targets.every((target) => sameSnooze(target, undo.until)))
+    setUndo(undefined);
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(undefined), 8000);
@@ -652,11 +669,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         pin: () => owner.pin(id),
         unpin: () => owner.unpin(id),
       }[action]();
-      if (result.ok) setUndo({ targets: [saved], action, left: 0 });
+      if (result.ok) setUndo({ targets: [saved], action, until, left: 0 });
       return result;
     });
   }
-  async function undoLast({ targets, action, suggested }: NonNullable<typeof undo>) {
+  async function undoLast({ targets, action, suggested, until }: NonNullable<typeof undo>) {
     setUndo(undefined);
     for (const target of action === "unpin" ? targets.toReversed() : targets) {
       if (!currentRoute(target)) continue;
@@ -664,15 +681,26 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       if (action === "suggest")
         await run(session, "rename", () => owner.rename(id, session.title, suggested));
       else if (action === "archive") {
+        const archivedAt = liveRow(target)?.archivedAt;
+        if (archivedAt == null) continue;
+        const restoring =
+          target.snoozed?.filter((row) => liveRow(target, row.id)?.archivedAt === archivedAt) ?? [];
         const restored = await run(session, "unarchive", () => owner.unarchive(id));
         if (!restored) continue;
-        for (const row of target.snoozed ?? []) {
-          const until = row.snoozedUntil;
-          if (until !== null && until > Date.now() && currentRoute(target))
-            await run(row, "snooze", () => owner.snooze(row.id, until));
+        for (const row of restoring) {
+          const deadline = row.snoozedUntil;
+          if (
+            deadline === null ||
+            deadline <= Date.now() ||
+            !currentRoute(target) ||
+            liveRow(target, row.id)?.snoozedUntil !== null
+          )
+            continue;
+          await run(row, "snooze", () => owner.snooze(row.id, deadline, null));
         }
-      } else if (action === "snooze") await run(session, "wake", () => owner.wake(id));
-      else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
+      } else if (action === "snooze") {
+        if (sameSnooze(target, until)) await run(session, "wake", () => owner.wake(id, until));
+      } else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
       else await run(session, "pin", () => owner.pin(id));
     }
   }
@@ -738,7 +766,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       });
     }
     setActing(false);
-    if (done.length && undoable(action)) setUndo({ targets: done, action, left });
+    if (done.length && undoable(action)) setUndo({ targets: done, action, until, left });
   }
   const actOnSelection = (action: SelectionAction, until = 0) => {
     const targets = offered[action].map((session) =>
@@ -769,15 +797,21 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     else perform(target, "archive");
   };
 
-  giveTitle.current = (id, text, expected) => {
+  giveTitle.current = async (id, text, expected) => {
     const session = latest.current.sessions.get(id);
     const title = text.trim();
-    if (session && title && title !== expected && title !== session.title)
-      void run(
-        session,
-        "rename",
-        showingFailure(() => source.rename(id, title, expected)),
-      );
+    if (!session || !title || title === expected || title === session.title) return true;
+    let conflict = false;
+    await run(
+      session,
+      "rename",
+      showingFailure(async () => {
+        const result = await source.rename(id, title, expected);
+        conflict = !result.ok && result.failure.code === "session_busy";
+        return result;
+      }),
+    );
+    return !conflict;
   };
 
   const startRename = (id: string, section: Section) => {
@@ -786,10 +820,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
 
   const saveRename = (id: string, section: Section, text: string, expected: string) => {
     const current = renameRef.current;
-    if (!current || current.id !== id || listOf(sectionNow(id)) !== listOf(section)) return;
-    setRename(null);
-    pendingFocus.current = id;
-    giveTitle.current(id, text, expected);
+    if (!current || current.id !== id || listOf(sectionNow(id)) !== listOf(section))
+      return Promise.resolve(true);
+    return giveTitle.current(id, text, expected);
   };
 
   const cancelRename = (id: string) => {
@@ -898,7 +931,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       clearSelection();
       return true;
     },
-    saveRename: (session, ...args) => saveRename(session.id, ...args),
+    saveRename: (session, section, text, expected) =>
+      saveRename(session.id, section, text, expected),
     cancelRename: (session) => cancelRename(session.id),
   };
   const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
@@ -1177,7 +1211,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       )}
       {makeFolder.dialog}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
-      {deleting && currentRoute(deleting) && sectionNow(deleting.id) === "archived" && (
+      {deleting && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -1200,7 +1234,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 variant="primary"
                 onClick={() => {
                   setDeleting(null);
-                  if (!currentRoute(deleting)) return;
+                  if (!canDelete(deleting)) return;
                   if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
                   void run(deleting.session, "delete", () =>
                     deleting.source.deleteSession(deleting.id),

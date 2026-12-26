@@ -564,8 +564,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Fails with `titleRule` for a title the server would refuse, without asking it. */
   rename: (id: string, title: string, expected?: string) => Promise<Outcome<void>>;
   /** Hides the session until the time, in milliseconds since the epoch. */
-  snooze: (id: string, until: number) => Promise<Outcome<void>>;
-  wake: (id: string) => Promise<Outcome<void>>;
+  snooze: (id: string, until: number, expected?: number | null) => Promise<Outcome<void>>;
+  wake: (id: string, expected?: number) => Promise<Outcome<void>>;
   /** Continues the session by itself once its usage limit resets, or takes that back. */
   goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;

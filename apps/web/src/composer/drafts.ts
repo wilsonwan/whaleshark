@@ -878,10 +878,12 @@ function savedOn(machine: string) {
   return savedPlaces().filter((place) => place.machine === machine);
 }
 
-/**
- * Drops the drafts of deleted sessions. A session goes only with its project, so one that is
- * unlisted while its project is listed is an archived one.
- */
+export function dropSessionDrafts(machine: string, session: string) {
+  dropDraft({ machine, session });
+  dropDraft({ machine, session: sideChatPrefix + session });
+  writeUnsent({ machine, session }, []);
+}
+
 export function dropMissingDrafts(
   machine: string,
   sessions: ReadonlySet<string>,
