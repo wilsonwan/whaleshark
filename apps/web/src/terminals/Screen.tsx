@@ -393,7 +393,15 @@ export default function Screen({
         ) : null}
         {menu
           ? createPortal(
-              <Menu align="end" trigger={<Button>Terminal actions</Button>}>
+              <Menu
+                align="end"
+                trigger={
+                  <Button aria-label="Terminal actions">
+                    <span className="@max-[26rem]:hidden">Terminal actions</span>
+                    <span className="hidden @max-[26rem]:inline">Actions</span>
+                  </Button>
+                }
+              >
                 <MenuItem
                   disabled={!selected}
                   onClick={() => void connection.current?.clipboard(true)}

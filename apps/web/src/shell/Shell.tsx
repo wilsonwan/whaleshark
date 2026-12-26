@@ -17,7 +17,7 @@ import {
 } from "../missions";
 import { AllCloneNotices } from "../projects";
 import { observe, useWaitingUpdate } from "../update";
-import { TerminalPane } from "../terminals";
+import { TerminalPane, TerminalCommands, useFolderCommands } from "../terminals";
 import { WorktreeDialogs } from "../worktrees/SessionWorktree";
 import { PageProvider } from "../pages/PageProvider";
 import type { DesktopPages } from "../pages/desktop";
@@ -315,11 +315,13 @@ function ControlCluster({
   bottom: boolean;
   desktopWindow?: DesktopWindow;
 }) {
+  const commands = useFolderCommands();
   return (
     <div className="flex shrink-0 items-center gap-1">
       {!inMenu && (
         <>
           <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
+          {!bottom && <TerminalCommands commands={commands} />}
           {(toolsFit || !small) && (
             <RegionToggle
               region="tools"

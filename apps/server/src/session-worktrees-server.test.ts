@@ -60,7 +60,7 @@ async function startInWorktree(client: ProtocolClient, project: string) {
 describe("a session in a worktree, on a running server", () => {
   test("starts in a new worktree, runs its agent and terminals there, and is removed after a check", async () => {
     repository();
-    await startTerminalServer(serverEnvironment());
+    await startTerminalServer({ ...serverEnvironment(), SHELL: "/bin/sh" });
     const client = await connect();
     const terminals = await terminalClient();
     const project = await addProject(terminals, folder);
@@ -89,6 +89,17 @@ describe("a session in a worktree, on a running server", () => {
     expect(said).toEqual([`Working in ${details.sessionFolder}`]);
     const terminal = await createTerminal(terminals, { session: session.id });
     expect(terminal.folder).toBe(details.sessionFolder);
+    const command = { name: "Folder", line: "pwd" };
+    await client.client.call("projects.setChoices", { project, commands: [command] });
+    const saved = await client.client.call("terminals.create", {
+      target: { session: session.id },
+      command,
+      cols: 80,
+      rows: 24,
+    });
+    await terminals.client.call("terminals.attach", { terminal: saved.terminal.id, transfer: 1 });
+    await terminals.waitForText(1, details.sessionFolder);
+    await client.client.call("terminals.close", { terminal: saved.terminal.id });
 
     const { fingerprint } = await client.client.call("worktrees.check", { session: session.id });
     expect(

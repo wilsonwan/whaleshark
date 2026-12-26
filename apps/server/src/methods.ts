@@ -185,6 +185,7 @@ export interface Call {
 }
 
 export type Handlers = {
+  offersFolderCommands?: () => boolean;
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
@@ -891,7 +892,7 @@ function serverHandlers(
     dataDir: parts.dataDir,
     log: parts.log,
     clock: sessionClock,
-    checkCreate: (session, job) => sessions.checkTerminalCreation(session, job),
+    checkCreate: (session, job, command) => sessions.checkTerminalCreation(session, job, command),
     folder: (target) => gitTargets.folder(target),
     environment: () => environments.get(),
     shell,
@@ -1388,6 +1389,7 @@ function serverHandlers(
       midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
+    offersFolderCommands: () => terminals.offersFolderCommands,
     ...createDeviceHandlers(devices, sessions.builds),
     ...createBuildHandlers(sessions.builds),
     ...createProofHandlers(sessions.proofs),

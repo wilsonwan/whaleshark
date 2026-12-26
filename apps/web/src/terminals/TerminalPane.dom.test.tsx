@@ -60,9 +60,9 @@ const ready = async (name = "Terminal 1") => {
   });
   return input();
 };
-async function start() {
+async function start(commands?: { name: string; line: string }[]) {
   const source = createMockSource({
-    projects: [project("p1")],
+    projects: [{ ...project("p1"), ...(commands && { commands }) }],
     sessions: [
       session("s1"),
       session("s2"),
@@ -75,6 +75,59 @@ async function start() {
   await openSession("s1");
   return { ...app, terminals, port: terminals("local", 0, "s1") };
 }
+test("the terminal menu and palette open the same command without an extra shell", async () => {
+  const command = { name: "Build site", line: "make site" };
+  const { user, port } = await start([command]);
+  await user.click(button("Terminal commands"));
+  await user.click(await screen.findByRole("menuitem", { name: /Build site/ }));
+  await ready(command.name);
+  await user.click(button("New terminal"));
+  await ready("Terminal 1");
+  await user.click(toggle());
+  await user.keyboard("{Control>}k{/Control}");
+  await user.click(await screen.findByRole("option", { name: /Build site/ }));
+  await ready(command.name);
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command }, { name: "Terminal 1" }] },
+  });
+});
+test("using a command in one folder leaves another folder's palette in its own order", async () => {
+  const build = { name: "Build site", line: "make site" };
+  const check = { name: "Check site", line: "make check" };
+  const source = createMockSource({
+    projects: [
+      { ...project("p1"), commands: [build, check] },
+      { ...project("p2"), commands: [build, check] },
+    ],
+    sessions: [session("s1"), session("s2", { project: "p2" })],
+  });
+  const { user } = renderApp({ source, terminals: createMockTerminalSource(source) });
+  await openSession("s1");
+  await user.keyboard("{Control>}k{/Control}");
+  await user.click(await screen.findByRole("option", { name: /Check site/ }));
+  await ready(check.name);
+  await user.click(toggle());
+  await openSession("s2");
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = await screen.findByRole("dialog", { name: "Command palette" });
+  await user.keyboard(">");
+  await waitFor(() =>
+    expect(within(palette).getAllByRole("option")[0]?.textContent).toContain(build.name),
+  );
+});
+test.each(["list", "create"] as const)(
+  "retrying a failed %s starts the same command",
+  async (operation) => {
+    const command = { name: "Test", line: "make test" };
+    const { user, port, terminals } = await start([command]);
+    terminals.fail(operation, { message: "Cannot start" });
+    await user.click(button("Terminal commands"));
+    await user.click(await screen.findByRole("menuitem", { name: /Test/ }));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await ready(command.name);
+    expect(await port.list()).toMatchObject({ value: { terminals: [{ command }] } });
+  },
+);
 test("the terminal starts once when the pane opens, attaches and gives the focus back", async () => {
   const { user } = await start();
   await user.click(toggle());

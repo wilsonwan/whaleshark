@@ -161,7 +161,7 @@ test("without several connections there is nothing to choose", async () => {
 
 const raw = "s/1",
   key = forgeId + "/" + raw;
-async function desktopApp(features: string[] = []) {
+async function desktopApp(features: string[] = [], commands?: { name: string; line: string }[]) {
   const local = localSummary();
   const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", features, forgeId));
   const machines = fakeMachines([local, remote]);
@@ -191,7 +191,12 @@ async function desktopApp(features: string[] = []) {
         reset: true,
         entities: [
           machine("server", 1),
-          { kind: "project", id: "p1", seq: 1, data: { name: "Same", path: "/same" } },
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: { name: "Same", path: "/same", ...(fake === b && commands && { commands }) },
+          },
           sessionEntity(raw, 1),
         ],
       });
@@ -592,6 +597,34 @@ test("cleanup follows one explicit machine, qualifying reports and rejecting mix
   expect(a.waiting()).not.toContain("worktrees.cleanUp");
 });
 
+test("a folder command only goes to the session on its own computer", async () => {
+  const command = { name: "Build", line: "make" };
+  const { user, b, a } = await desktopApp(["folder-commands"], [command]);
+  await user.click(row(key)!);
+  await user.click(button("Terminal commands"));
+  await user.click(await screen.findByRole("menuitem", { name: /Build/ }));
+  await waitFor(() => expect(b.waiting()).toContain("terminals.list"));
+  await act(async () => {
+    for (const method of b.waiting())
+      if (method === "terminals.list") b.replyTo(method, result({ terminals: [] }));
+  });
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.create")?.params).toEqual({
+      target: { session: raw },
+      command,
+      cols: 80,
+      rows: 24,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.create");
+});
+test("an older computer offers no folder commands", async () => {
+  const { user } = await desktopApp([], [{ name: "Build", line: "make" }]);
+  await user.click(row(key)!);
+  expect(screen.queryByRole("button", { name: "Terminal commands" })).toBeNull();
+  await search(user, ">Build");
+  expect(screen.queryByRole("option", { name: "Build" })).toBeNull();
+});
 test("the page provider and the terminal pane use the raw session suffix on its machine", async () => {
   const { user, b, a, pages } = await desktopApp();
   await user.click(row(key)!);

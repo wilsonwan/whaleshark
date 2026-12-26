@@ -52,6 +52,7 @@ export * from "./clones.ts";
 export * from "./project-address.ts";
 export * from "./shared-projects.ts";
 export * from "./project-choices.ts";
+export * from "./folder-commands.ts";
 export * from "./project-places.ts";
 export * from "./images.ts";
 export * from "./ports.ts";

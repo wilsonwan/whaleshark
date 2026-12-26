@@ -1,0 +1,126 @@
+import { createServer } from "node:net";
+import { encodeHostMessage, preamble, terminalsSocketName } from "./host-protocol.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, onTestFinished } from "vite-plus/test";
+import { dataDir, folder, refusal, stop } from "../test-session-server.ts";
+import {
+  addProject,
+  startTerminalServer,
+  terminalClient,
+  useTerminalServers,
+} from "./test-terminal-server.ts";
+
+useTerminalServers();
+
+test("adopting an older host keeps its terminals but hides folder commands", async () => {
+  mkdirSync(dataDir, { mode: 0o700 });
+  const running = {
+    id: "existing",
+    number: 1,
+    target: { session: "s" },
+    name: "Terminal 1",
+    folder,
+    title: null,
+    startedBy: "user" as const,
+    cols: 80,
+    rows: 24,
+    state: "running" as const,
+    offset: 0,
+    agentInputAt: null,
+    createdAt: 1,
+  };
+  const host = createServer((socket) => {
+    socket.on("error", () => socket.destroy());
+    socket.write(preamble);
+    socket.write(
+      encodeHostMessage({ type: "hello", hostProtocol: 1, pid: 4321, terminals: [running] }),
+    );
+  });
+  await new Promise<void>((resolve) => host.listen(join(dataDir, terminalsSocketName), resolve));
+  onTestFinished(() => {
+    host.close();
+  });
+  await startTerminalServer();
+  const { client } = await terminalClient();
+  expect((await client.call("terminals.list", {})).terminals).toMatchObject([
+    { id: "existing", state: "running" },
+  ]);
+  expect((await client.ready).features).not.toContain("folder-commands");
+}, 60000);
+
+test("an archived session cannot start a saved command", async () => {
+  await startTerminalServer();
+  const owner = await terminalClient();
+  const project = await addProject(owner, folder);
+  const command = { name: "Build", line: "make" };
+  await owner.client.call("projects.setChoices", { project, commands: [command] });
+  const { session } = await owner.client.call("sessions.start", { project, agent: "fake" });
+  const target = { session: session.id };
+  await owner.client.call("sessions.archive", { session: session.id, archived: true });
+  expect(
+    await refusal(owner.client.call("terminals.create", { target, command, cols: 80, rows: 24 })),
+  ).toMatchObject({ code: "session_archived" });
+  expect((await owner.client.call("terminals.list", { target })).terminals).toEqual([]);
+}, 60000);
+
+test("a saved command survives restart, runs once per session and can run again after exit", async () => {
+  const server = await startTerminalServer({ SHELL: "/bin/sh" });
+  const owner = await terminalClient();
+  expect((await owner.client.ready).features).toContain("folder-commands");
+  writeFileSync(join(folder, "package.json"), JSON.stringify({ scripts: { Build: "pwd" } }));
+  writeFileSync(join(folder, "Makefile"), "Build:\n\tpwd\n");
+  writeFileSync(join(folder, "justfile"), "Build:\n    pwd\n");
+  const project = await addProject(owner, folder);
+  const first = await owner.client.call("sessions.start", { project, agent: "fake" });
+  const target = { session: first.session.id };
+  expect(
+    await refusal(
+      owner.client.call("terminals.create", {
+        target,
+        cols: 80,
+        rows: 24,
+        command: { name: "Build", line: "pwd" },
+      }),
+    ),
+  ).toMatchObject({ code: "not_found" });
+  expect((await owner.client.call("terminals.list", {})).terminals).toEqual([]);
+  const command = { name: "Build", line: "pwd; read answer; exit 7" };
+  await owner.client.call("projects.setChoices", { project, commands: [command] });
+  await owner.client.call("projects.setChoices", { project, icon: "" });
+  await stop(server);
+  await startTerminalServer({ SHELL: "/bin/sh" });
+  const a = await terminalClient();
+  const b = await terminalClient();
+  const start = async () =>
+    (await a.client.call("sessions.start", { project, agent: "fake" })).session.id;
+  const session = await start();
+  const params = { target: { session }, cols: 80, rows: 24, command };
+  await a.client.call("terminals.list", { watch: true });
+  const [one, two] = await Promise.all(
+    [a, b].map((c) => c.client.call("terminals.create", params)),
+  );
+  const { id } = one!.terminal;
+  expect(two!.terminal.id).toBe(id);
+  expect(one!.terminal).toMatchObject({ name: "Build", folder, startedBy: "user" });
+  expect((await a.client.call("server.activity", {})).busy).toBe(true);
+  await a.client.call("terminals.attach", { terminal: id, transfer: 1 });
+  await a.waitForText(1, folder);
+  expect(
+    (await b.client.call("terminals.create", { ...params, target: { session: await start() } }))
+      .terminal.id,
+  ).not.toBe(id);
+  params.command = { ...command, name: "Renamed" };
+  await a.client.call("projects.setChoices", { project, commands: [params.command] });
+  expect((await b.client.call("terminals.create", params)).terminal.id).toBe(id);
+  await a.client.call("terminals.input", { terminal: id, data: "done\r" });
+  await a.waitForEvent(
+    "terminals.changed",
+    ({ terminal }) => terminal.id === id && terminal.exit?.code === 7,
+  );
+  expect((await a.client.call("terminals.create", params)).terminal.id).not.toBe(id);
+  await a.client.call("projects.setChoices", { project, commands: [] });
+  expect(await refusal(b.client.call("terminals.create", params))).toMatchObject({
+    code: "not_found",
+  });
+}, 60000);

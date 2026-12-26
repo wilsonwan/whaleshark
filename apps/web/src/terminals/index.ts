@@ -1,4 +1,4 @@
-export { TerminalPane } from "./TerminalPane";
+export { TerminalPane, TerminalCommands, useFolderCommands } from "./TerminalPane";
 export { chooseTerminalSource } from "./choose";
 export {
   canClose,
@@ -6,6 +6,7 @@ export {
   canSwitch,
   closeTerminal,
   newTerminal,
+  startTerminal,
   openTerminals,
   switchTerminal,
   terminalFocus,

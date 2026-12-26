@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
@@ -176,6 +177,7 @@ internal class ProtocolSession(
             SHARED_PROJECTS,
             PROJECT_PLACES,
             PROJECT_CHOICES,
+            FOLDER_COMMANDS,
             SavedSettings.FEATURE,
             Hub.FEATURE,
             HubMcp.FEATURE,

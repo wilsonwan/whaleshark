@@ -82,6 +82,7 @@ describe("compatibility", () => {
       "project-places",
       "skills",
       "project-choices",
+      "folder-commands",
       "going-back",
       "keep-runs",
       "manual-wake",

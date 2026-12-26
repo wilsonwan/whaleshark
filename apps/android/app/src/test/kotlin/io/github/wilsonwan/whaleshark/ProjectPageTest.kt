@@ -81,6 +81,53 @@ class ProjectPageTest : ComputersFixture() {
     private fun FakeMachine.chosen() = params("projects.setChoices")
 
     @Test
+    fun commandsStayWithTheChosenFolder() = runTest {
+        val laptop =
+            shown("laptop" to listOf(atlas("a"))) {
+                    features = features + "folder-commands"
+                }
+                .getValue("laptop")
+        open("add-command")
+        tag("command-name").performTextInput("Build")
+        tag("command-line").performTextInput("make")
+        press("save-command")
+        val saved = laptop.chosen().single()
+        assertEquals(JsonPrimitive("a"), saved["project"])
+        assertEquals("[{\"name\":\"Build\",\"line\":\"make\"}]", saved["commands"].toString())
+    }
+
+    @Test
+    fun editingAndRemovingACommandKeepsTheOthersInOrder() = runTest {
+        fun command(name: String, line: String) = buildJsonObject {
+            put("name", name)
+            put("line", line)
+        }
+        val build = command("Build", "make")
+        val start = command("Start", "make start")
+        val folder =
+            atlas("a") {
+                put("commands", JsonArray(listOf(build, command("Test", "make test"), start)))
+            }
+        val laptop =
+            shown("laptop" to listOf(folder)) {
+                    features = features + "folder-commands"
+                }
+                .getValue("laptop")
+        open("command-1")
+        tag("command-name").performTextReplacement("Check")
+        tag("command-line").performTextReplacement("make check")
+        press("save-command")
+        assertEquals(
+            JsonArray(listOf(build, command("Check", "make check"), start)),
+            laptop.chosen().single()["commands"],
+        )
+        open("command-1")
+        compose.onNodeWithText("Remove").performClick()
+        settle()
+        assertEquals(JsonArray(listOf(build, start)), laptop.chosen().last()["commands"])
+    }
+
+    @Test
     fun thePageSaysHowSessionsStartAndChangesIt() = runTest {
         val all = shown("laptop" to listOf(atlas("a"), FakeMachine.settings()))
         val laptop = all.getValue("laptop")
@@ -192,7 +239,10 @@ class ProjectPageTest : ComputersFixture() {
         openSettings("projects")
         press("project-row-a")
         scrollTo("project-trust").assertExists()
-        for (name in listOf("project-agent", "project-permissions", "project-place")) tag(name)
+        for (name in
+            listOf("project-agent", "project-permissions", "project-place", "add-command")) tag(
+                name
+            )
             .assertDoesNotExist()
         press("menu-Atlas")
         tag("change-icon").assertDoesNotExist()

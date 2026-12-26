@@ -10,7 +10,7 @@ import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -70,6 +70,30 @@ class TerminalScreenTest : ShellFixture() {
     private fun choose(item: String) {
         tap("menu-Terminal")
         tap(item)
+    }
+
+    @Test
+    fun theTerminalMenuRunsTheSavedLine() = runTest {
+        val command = buildJsonObject {
+            put("name", "Build")
+            put("line", "make")
+        }
+        val folder =
+            FakeMachine.project().sessionData {
+                putJsonArray("commands") { add(command) }
+            }
+        fake = FakeMachine(backgroundScope, listOf(folder, FakeMachine.session("s1")))
+        fake.features = fake.features + "folder-commands"
+        terminals = ScriptedTerminals(fake)
+        terminals.offer()
+        openList(fake)
+        visit()
+        fake.failNext("terminals.create", "limit_reached", "Too many terminals")
+        choose("menu-Build")
+        settle()
+        tap("terminal-start-again")
+        settle()
+        assertEquals(command, fake.params("terminals.create").last()["command"])
     }
 
     @Test

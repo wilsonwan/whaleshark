@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useLayoutEffect, type ReactNode } from "react";
+import type { FolderCommand } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import { composerOf } from "../composer/focus";
 import { getLayout, toggleBottom } from "../layout/layout";
@@ -23,7 +24,7 @@ function windowTerminals(source: TerminalSource) {
     },
     shown: undefined as TerminalList | undefined,
     request: undefined as
-      | { key: string; connection: number; create: "always" | "empty" }
+      | { key: string; connection: number; create: "always" | "empty" | FolderCommand }
       | undefined,
     previous: null as HTMLElement | null,
     focus: undefined as (() => boolean) | undefined,
@@ -96,7 +97,7 @@ export function terminalFocus() {
   if (current?.shown?.state.starting) return null;
   return document.querySelector<HTMLTextAreaElement>("[data-terminal-input]");
 }
-export function showTerminals(create = false) {
+export function showTerminals(create: boolean | FolderCommand = false) {
   const opened = openedSession();
   if (current) {
     if (
@@ -117,7 +118,7 @@ export function showTerminals(create = false) {
       current.request = {
         key: viewKey(machineOf(status), opened.session.id),
         connection,
-        create: create ? "always" : "empty",
+        create: create === true ? "always" : create || "empty",
       };
     }
   }
@@ -127,10 +128,13 @@ export function openTerminals() {
   if (!getLayout().state.bottom) showTerminals();
 }
 export function newTerminal() {
-  if (!getLayout().state.bottom) showTerminals(true);
+  startTerminal();
+}
+export function startTerminal(command?: FolderCommand) {
+  if (!getLayout().state.bottom) showTerminals(command ?? true);
   else if (current?.shown) {
     requestFocus();
-    void current.shown.create();
+    void current.shown.create(command);
   }
 }
 export function toggleTerminals() {

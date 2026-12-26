@@ -161,6 +161,7 @@ export class TerminalHost {
       encodeHostMessage({
         type: "hello",
         jobs: true,
+        commands: true,
         hostProtocol: this.#version,
         pid: process.pid,
         terminals: [...this.#terminals.values()].map(({ record }) => record),
@@ -309,6 +310,7 @@ export class TerminalHost {
       target: request.target,
       name: request.name,
       job: request.job,
+      command: request.command,
       title: null,
       folder: request.folder,
       startedBy: request.startedBy,

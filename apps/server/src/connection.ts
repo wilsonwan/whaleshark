@@ -10,6 +10,7 @@ import {
   encodeMessage,
   errorCode,
   featuresInUse,
+  folderCommandsFeature,
   ForwardStreams,
   isMethodName,
   maxFrameLength,
@@ -170,7 +171,10 @@ export class ServerConnection {
     this.#hello = {
       type: "hello",
       protocol: protocolMajor,
-      features: [...serverFeatures],
+      features: serverFeatures.filter(
+        (feature) =>
+          feature !== folderCommandsFeature || options.handlers.offersFolderCommands?.() !== false,
+      ),
       app: { name: options.app.name, version: options.app.version },
     };
   }

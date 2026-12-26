@@ -529,8 +529,9 @@ The server looks in the project's folder first, then in folders with names such 
 
 A server that has this announces `project-choices`. With an older server, a client does not offer them.
 
-`projects.setChoices` takes `{ project, startAgent?, startMode?, icon? }`, at least one of them, and replies with an empty object. `null` takes a choice back, and one left out stays. The project's `data` in the directory carries each choice that was made.
+`projects.setChoices` takes `{ project, startAgent?, startMode?, icon?, commands? }`, at least one of them, and replies with an empty object. `null` takes a choice back, and one left out stays. The project's `data` in the directory carries each choice that was made.
 
+- With `folder-commands`, `commands` holds up to 20 pairs of `name` and `line` on this computer. Names are distinct and at most 32 characters. Each line holds one command of up to 1,024 characters. An empty list clears them.
 - `startAgent` is the agent and model of the project's new sessions, in the form of the setting [`newSessionAgent`](#settings). It counts before that setting, on every computer of the person. A client starts with the setting of the computer where that agent or model is not available, and leaves the choice as it is.
 - `startMode` is the [permission mode](#permission-modes) of its new sessions on this computer. `sessions.start` without a `mode` takes it before `defaultPermissionMode`. It stays with its computer.
 - `icon` is a picture by its path in the project, with `/` between the names, at most 1,024 bytes, or an empty string for the project's letter. `projects.icon` then gives that picture. When the picture is not there or the client cannot draw it, it gives the best other one.
@@ -2572,7 +2573,7 @@ A server runs shells on its machine, in terminals that go on running when every 
 | Method             | Params                                                                                     | Result                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | `terminals.list`   | `target`: optional, a project or a session, as in `git.status`. `watch`: optional boolean. | `terminals`: every terminal, or the target's, oldest first.                         |
-| `terminals.create` | `target`, `cols`, `rows`, optional `job`.                                                  | `terminal`: the new one.                                                            |
+| `terminals.create` | `target`, `cols`, `rows`, optional `job` or `command`.                                     | `terminal`: the new one or the one running the command.                             |
 | `terminals.attach` | `terminal`: its id. `transfer`: a transfer number the client chooses.                      | `terminal`, `offset` and `snapshotBytes`. A snapshot and the output follow as data. |
 | `terminals.detach` | `transfer`.                                                                                | An empty object, also for a transfer the connection does not have.                  |
 | `terminals.input`  | `terminal`, `data`: text of 1 to 65,536 bytes as UTF-8, with no lone surrogate.            | An empty object, once the host has taken it.                                        |
@@ -2585,6 +2586,8 @@ A server runs shells on its machine, in terminals that go on running when every 
 | `terminals.changed` | `terminal`: the whole terminal, after any change to it. Sent to a connection that listed with `watch`.    |
 | `terminals.removed` | `terminal`: the id of a closed terminal. Sent to a connection that listed with `watch`.                   |
 | `terminals.resync`  | `transfer`, `offset`, `snapshotBytes`: a new snapshot and the output after it follow, as after an attach. |
+
+With `folder-commands`, a session terminal can start with a `command` from its [project](#choices-of-a-project). Its name and line must still match a saved pair. The terminal carries the pair as `command` and takes its name. If that line still runs in the session, the server returns its terminal.
 
 A terminal has `id` (1 to 64 ASCII letters, digits and hyphens), `target`, `name` (`Terminal 3`), `title` (the title its programs set, or `null`), `folder` (the real path it started in), `startedBy` (`user` or `agent`), `cols`, `rows`, `state` (`running`, `exited` or `lost`), `exit` (`code` and `signal`, each possibly `null`, present exactly when the state is `exited`), `offset` (the bytes of output printed since the shell started), `agentInputAt` (milliseconds since the epoch, or `null`) and `createdAt`. A `terminals.list` with `watch: true` subscribes the connection to the events above. There is no cursor: a client that reconnects lists again. Every terminal method answers `not_found` for an id the server does not know.
 
