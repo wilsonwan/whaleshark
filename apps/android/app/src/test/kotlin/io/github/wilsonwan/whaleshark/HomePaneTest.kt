@@ -58,7 +58,7 @@ class HomePaneTest : ShellFixture() {
                         null,
                         HomeActions(
                             { connection, session, _ -> events += "open $connection $session" },
-                            { connection, row, place ->
+                            rowMenu(sources.value, now) { connection, row, place ->
                                 events += "open $connection ${row.id} $place"
                             },
                             { filter.value = it },

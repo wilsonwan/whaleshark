@@ -19,7 +19,7 @@ internal fun ArchivePane(
     several: Boolean,
     selected: String?,
     choose: @Composable () -> Unit,
-    openPlace: (SessionRow, SessionView) -> Unit,
+    menu: MutableState<RowMenu?>,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions ?: return
@@ -81,7 +81,7 @@ internal fun ArchivePane(
                     )
                 }
             items(rows, key = { it.id }) { row ->
-                SessionItem(row, source, now, selected == row.id, several, openPlace, open = open)
+                SessionItem(row, source, now, selected == row.id, several, menu, open = open)
             }
             item {
                 Column(Modifier.padding(16.dp)) {

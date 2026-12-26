@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -87,6 +88,67 @@ internal fun RunningMark(modifier: Modifier = Modifier, size: Dp = 18.dp) =
         tint = LocalWhalesharkColors.current[ColorTokens.statusWorking],
     )
 
+internal class RowMenu(
+    source: HomeSource,
+    val original: SessionRow,
+    val section: Section,
+    val target: RowTarget?,
+    val start: MenuStep,
+) {
+    val computer = source.id
+    val machine = source.sessions
+    val connection = source.connected
+    val epoch = source.directory.cursor?.epoch
+    var step by mutableStateOf(start)
+}
+
+@Composable
+internal fun rowMenu(
+    sources: List<HomeSource>,
+    now: Long? = null,
+    openPlace: (String, SessionRow, SessionView) -> Unit,
+): MutableState<RowMenu?> {
+    val menu = retain { mutableStateOf<RowMenu?>(null) }
+    val active = menu.value ?: return menu
+    val source = sources.find { it.id == active.computer }
+    val directory = source?.directory
+    val row =
+        directory?.session(active.original.id)?.let(directory::sessionRow)
+            ?: active.original.takeIf { active.section == Section.ARCHIVED }
+    val section = row?.session?.section(now ?: sessionClock(sources))
+    if (
+        source == null ||
+            source.sessions !== active.machine ||
+            source.connected !== active.connection ||
+            directory?.cursor?.epoch != active.epoch ||
+            row == null ||
+            section == null ||
+            (section != active.section && active.step != MenuStep.RENAME)
+    ) {
+        SideEffect { menu.value = null }
+        return menu
+    }
+    val target =
+        active.target?.let {
+            if (it.section == section) it
+            else RowTarget(it.machine, it.connection, it.epoch, it.row, section)
+        }
+    SessionMenu(
+        row,
+        section,
+        source.name,
+        source.sessions,
+        target,
+        { openPlace(source.id, row, it) },
+        active.step,
+        { active.step = it },
+        start = active.start,
+    ) {
+        menu.value = null
+    }
+    return menu
+}
+
 @Composable
 internal fun SessionItem(
     row: SessionRow,
@@ -94,7 +156,7 @@ internal fun SessionItem(
     now: Long,
     selected: Boolean,
     showConnection: Boolean,
-    openPlace: (SessionRow, SessionView) -> Unit,
+    menu: MutableState<RowMenu?>,
     found: FoundPlace? = null,
     swipes: Swipes? = null,
     showProject: Boolean = true,
@@ -115,8 +177,6 @@ internal fun SessionItem(
             if (selected) colors.surfaceBright else colors.surfaceBright.copy(alpha = 0f),
             tween(150),
         )
-    var step by remember(machine, epoch, section, connection) { mutableStateOf<MenuStep?>(null) }
-    var start by remember { mutableStateOf(MenuStep.MAIN) }
     val busy = machine?.rowActions?.busy(row.id) == true
     val target = {
         if (machine != null && connection != null && epoch != null)
@@ -130,8 +190,7 @@ internal fun SessionItem(
     fun act(action: RowAction, finished: (Boolean) -> Unit) {
         val on = target()
         if (action == RowAction.SNOOZE) {
-            start = MenuStep.SNOOZE
-            step = start
+            menu.value = RowMenu(source, row, section, on, MenuStep.SNOOZE)
         } else if (on == null) finished(false)
         else on.machine.rowActions.choose(on, action, finished = finished)
     }
@@ -150,12 +209,11 @@ internal fun SessionItem(
             fun more() {
                 if (!busy) {
                     opened = true
-                    start = MenuStep.MAIN
-                    step = start
+                    menu.value = RowMenu(source, row, section, target(), MenuStep.MAIN)
                 }
             }
-            LaunchedEffect(step == null) {
-                if (step == null && opened) {
+            LaunchedEffect(opened && menu.value == null) {
+                if (opened && menu.value == null) {
                     focus.requestFocus()
                     opened = false
                 }
@@ -225,22 +283,6 @@ internal fun SessionItem(
                         )
                         if (away) AwayMark(source.name)
                     }
-                }
-            }
-            step?.let { shown ->
-                val on = remember { target() }
-                SessionMenu(
-                    row,
-                    section,
-                    source.name,
-                    machine,
-                    on,
-                    { openPlace(row, it) },
-                    shown,
-                    { step = it },
-                    start = start,
-                ) {
-                    step = null
                 }
             }
         }
