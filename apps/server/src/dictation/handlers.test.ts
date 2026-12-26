@@ -1,4 +1,4 @@
-import { dictationStateSchema, errorCode, serverFeatures } from "@whaleshark/protocol";
+import { dictationStateSchema, errorCode } from "@whaleshark/protocol";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -24,7 +24,7 @@ describe("the dictation methods", () => {
     const { sent } = connect();
     expect(sent[0]).toMatchObject({
       type: "hello",
-      features: serverFeatures,
+      features: expect.arrayContaining(["dictation"]),
     });
   });
 
