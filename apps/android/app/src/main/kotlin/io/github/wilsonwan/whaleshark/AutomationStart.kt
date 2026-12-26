@@ -13,7 +13,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.automationTemplates
 
 /** The message to an agent that makes an automation, before the person chose its project. */
-internal class AutomationStart(val message: String)
+internal class AutomationStart(val message: String, val form: AutomationKey? = null)
 
 /** Why a new session on [machine] cannot take a message now, or null. */
 internal fun blocked(machine: MachineSessions): String? {

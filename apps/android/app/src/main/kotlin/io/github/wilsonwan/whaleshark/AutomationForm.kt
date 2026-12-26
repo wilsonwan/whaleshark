@@ -59,6 +59,7 @@ internal class FormActions(
     val back: (() -> Unit)?,
     /** Closes the form for good, without the changes. */
     val discard: () -> Unit,
+    val recover: (AutomationDraft) -> Unit,
     val saved: (id: String) -> Unit,
     val move: (machine: String) -> Unit,
     val ask: (AutomationStart) -> Unit,
@@ -85,7 +86,7 @@ internal fun AutomationForm(
         val (form, id) = book.saved ?: return@LaunchedEffect
         if (form != key) return@LaunchedEffect
         book.saved = null
-        actions.saved(id)
+        if (forms[key] == null) actions.saved(id)
     }
     val original = key.id?.let { book.find(source.directory, it)?.detail }
     val gone =
@@ -97,6 +98,10 @@ internal fun AutomationForm(
     val changed = original != null && draft.base != original.fingerprint()
     LaunchedEffect(changed, draft.typed) {
         if (changed && !draft.typed) forms.drop(key)
+    }
+    if (gone && draft.typed) {
+        RemovedEdit(draft, forms.fresh?.let(forms::get)?.typed == true, actions)
+        return
     }
     if (book.old || gone || key.id != null && original?.known != true) {
         Page(title, actions.back) {
@@ -212,11 +217,14 @@ internal fun AutomationForm(
                     LineIcons.squarePen,
                     enabled = !saving,
                 ) {
+                    val hasDetails =
+                        values.prompt.isNotBlank() ||
+                            values.name.isNotBlank() ||
+                            values.script.isNotBlank() ||
+                            draft.time != null
                     actions.ask(
-                        AutomationStart(
-                            if (values.prompt.isBlank() && values.name.isBlank()) FIRST_WORDS
-                            else agentMessage(values, words)
-                        )
+                        if (hasDetails) AutomationStart(agentMessage(values, words), key)
+                        else AutomationStart(FIRST_WORDS)
                     )
                 }
             MessageField(values.prompt, problem?.field == AutomationField.PROMPT, !saving) {
@@ -275,6 +283,27 @@ internal fun AutomationForm(
             discarding = false
             actions.discard()
         }
+}
+
+@Composable
+private fun RemovedEdit(draft: AutomationDraft, begun: Boolean, actions: FormActions) {
+    var replacing by rememberSaveable { mutableStateOf(false) }
+    var discarding by rememberSaveable { mutableStateOf(false) }
+    fun recover() = actions.recover(draft.copy(base = null, enabled = draft.enabled ?: false))
+    Page("Edit automation", actions.back) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(AUTOMATION_REMOVED, side.padding(vertical = 16.dp))
+            NavRow("Use changes in a new automation", "automation-recover", LineIcons.plus) {
+                if (begun) replacing = true else recover()
+            }
+            NavRow("Discard changes", "automation-discard", LineIcons.trash) {
+                discarding = true
+            }
+        }
+    }
+    if (replacing) ReplaceBegun({ replacing = false }) { recover() }
+    if (discarding)
+        Confirm("Discard your changes?", "Discard", { discarding = false }, actions.discard)
 }
 
 private fun promptCount(prompt: String): String? {
