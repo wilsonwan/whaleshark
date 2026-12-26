@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, expect, test } from "vite-plus/test";
+import { claudeCodeId } from "./claude-code.ts";
 import { maxHeldArchived } from "./sessions.ts";
 import {
   addProject,
@@ -10,6 +11,7 @@ import {
   startSession,
   stop,
   timeline,
+  turn,
   useSessionServers,
   waitForAgentItem,
   waitForEmptyQueue,
@@ -70,6 +72,29 @@ test("a message whose reply was lost is sent again with its key and is there onc
   expect(await users(later, session)).toEqual([{ id: key, text: "silent once" }]);
   await send(later, session, "silent once", randomUUID());
   expect(await users(later, session)).toHaveLength(2);
+});
+
+test("going back and starting a new turn leaves a lost reply safe to retry", async () => {
+  const other = await connect();
+  const session = await startSession(other, claudeCodeId, project);
+  const key = randomUUID();
+  const lost = await connect();
+  await send(lost, session, "remember original", key);
+  lost.close();
+  await waitForState(other, session, "done");
+
+  await other.client.call("sessions.goBack", { session, item: key, keepFiles: true });
+  expect(await turn(other, session, "remember replacement")).toBe("done");
+  const before = await timeline(other, session);
+  const later = await connect();
+  expect(await send(later, session, "remember original", key)).toEqual({});
+  expect(await timeline(other, session)).toEqual(before);
+
+  expect(await turn(other, session, "remember")).toBe("done");
+  expect(known(await timeline(other, session)).at(-1)).toMatchObject({
+    kind: "agent",
+    text: "I know: remember replacement | remember",
+  });
 });
 
 test("a message that waits keeps its key through a restart, its own turn and being removed", async () => {

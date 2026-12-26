@@ -72,6 +72,9 @@ function turnPoint(row: Record<string, unknown>): TurnPoint {
   };
 }
 
+const keepMessageKeys = `INSERT OR IGNORE INTO settings (name, value)
+  SELECT 'discarded-message:' || json_array(session_id, id), session_id`;
+
 const itemColumns = "session_id, seq, id, rev, open, body, child_id";
 
 /** Everything here runs inside the caller's transaction. */
@@ -275,6 +278,10 @@ export class PointStore {
 
   /** What left is gone for good. */
   forgetLeft(session: string): void {
+    this.db
+      .prepare(`${keepMessageKeys} FROM left_items
+        WHERE session_id = ? AND json_extract(body, '$.kind') = 'user'`)
+      .run(session);
     this.db.prepare("DELETE FROM left_items WHERE session_id = ?").run(session);
     this.db
       .prepare("DELETE FROM turn_points WHERE session_id = ? AND left_at > 0 AND folder IS NULL")
@@ -290,6 +297,10 @@ export class PointStore {
 
   /** Takes the items and turns after a `seq` away for good. */
   drop(session: string, at: number): void {
+    this.db
+      .prepare(`${keepMessageKeys} FROM timeline_items
+        WHERE session_id = ? AND seq > ? AND json_extract(body, '$.kind') = 'user'`)
+      .run(session, at);
     this.db.prepare("DELETE FROM timeline_items WHERE session_id = ? AND seq > ?").run(session, at);
     this.db.prepare("DELETE FROM turn_points WHERE session_id = ? AND turn > ?").run(session, at);
   }
@@ -309,7 +320,9 @@ export class PointStore {
   hasLeft(session: string, item: string): boolean {
     return (
       this.db
-        .prepare("SELECT 1 FROM left_items WHERE session_id = ? AND id = ?")
+        .prepare(`SELECT 1 FROM left_items WHERE session_id = ?1 AND id = ?2
+          UNION ALL SELECT 1 FROM settings WHERE name = 'discarded-message:' || json_array(?1, ?2)
+          LIMIT 1`)
         .get(session, item) !== undefined
     );
   }
