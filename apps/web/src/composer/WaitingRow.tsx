@@ -72,6 +72,7 @@ export function WaitingRow({
             label={`Move, ${move.place}`}
             tooltip="Drag, or press Up or Down"
             icon={<GripVertical />}
+            focusableWhenDisabled
             disabled={busy}
             className="-ml-2 cursor-grab touch-none opacity-60 group-hover:opacity-100 focus-visible:opacity-100 active:cursor-grabbing"
             onKeyDown={(event) => {

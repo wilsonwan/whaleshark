@@ -226,13 +226,11 @@ internal fun SessionItem(
                 }
             }
             val watched = isWatched(SessionAt(source.id, row.id))
-            val wake =
-                "Until you wake it"
-                    .takeIf {
-                        section == Section.SNOOZED && row.session.snoozedUntil == UNTIL_WOKEN
-                    }
+            val until = row.session.snoozedUntil.takeIf { section == Section.SNOOZED }
+            val wake = "Until you wake it".takeIf { until == UNTIL_WOKEN }
+            val wakeDescription = wake ?: until?.let { "Until ${rememberTimeWords().day(it, now)}" }
             val label = buildString {
-                if (wake != null) append("$wake, ")
+                if (wakeDescription != null) append("$wakeDescription, ")
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
                 if (starter != null) append(", started by $starter")

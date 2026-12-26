@@ -260,17 +260,23 @@ function awayFrom(machine: SourceMachine | undefined) {
 
 function useDescription({
   session,
+  section,
+  now,
   machine,
   facts,
   worktree,
   subagents,
-}: Pick<SessionRowProps, "session" | "machine" | "facts" | "worktree" | "subagents">) {
+}: Pick<
+  SessionRowProps,
+  "session" | "section" | "now" | "machine" | "facts" | "worktree" | "subagents"
+>) {
   const launcher = useOrigin(session.parent ? null : session.startedBy, session.project);
   const started = useIssueLink(session);
   const issues = session.links?.issues ?? 0;
   const branch = worktree?.branch ?? facts?.branch;
   const model = facts?.model ?? session.model;
   return [
+    section === "snoozed" && rowTime(session, section, now),
     session.line && plainText(session.line.text),
     pullRequestLook(session)?.description,
     issues > 0 && `${issues} ${issues === 1 ? "issue" : "issues"}`,
@@ -311,7 +317,15 @@ export function SessionRow({
   keys,
 }: SessionRowProps) {
   const descriptionId = useId();
-  const description = useDescription({ session, machine, facts, worktree, subagents });
+  const description = useDescription({
+    session,
+    section,
+    now,
+    machine,
+    facts,
+    worktree,
+    subagents,
+  });
   const away = awayFrom(machine);
   const waiting = subagents?.waiting;
   const on = compact && session.startedOn ? machine?.name : undefined;

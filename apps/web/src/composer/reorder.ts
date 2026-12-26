@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { moved, type QueueEntry } from "../sessions";
 
 /** The entries in the order a drag shows them, and what starts one or moves an entry by a key. */
@@ -8,6 +8,7 @@ export function useReorder(
 ) {
   const list = useRef<HTMLUListElement>(null);
   const [dragged, setDragged] = useState<{ entry: QueueEntry; before: string | null }>();
+  const stepped = useRef(false);
   const [said, say] = useState("");
   const held = dragged && entries.some(({ id }) => id === dragged.entry.id) ? dragged : undefined;
   const shown = held ? moved(entries, held.entry, held.before) : entries;
@@ -51,6 +52,14 @@ export function useReorder(
     row?.scrollIntoView?.({ block: "nearest" });
   }, [held]);
 
+  useLayoutEffect(() => {
+    if (!stepped.current) return;
+    stepped.current = false;
+    list.current
+      ?.querySelector("[data-entry]:focus-within")
+      ?.scrollIntoView?.({ block: "nearest" });
+  });
+
   return {
     list,
     shown,
@@ -64,6 +73,7 @@ export function useReorder(
       const at = entries.indexOf(entry);
       const to = at + by;
       if (to < 0 || to >= entries.length) return;
+      stepped.current = true;
       onMove(entry, entries[by === 1 ? at + 2 : to]?.id ?? null);
       say(`Now ${to + 1} of ${entries.length}.`);
     },

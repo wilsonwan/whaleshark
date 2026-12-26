@@ -1011,6 +1011,46 @@ describe("the queue", () => {
     expect(field().value).toBe("One");
   });
 
+  test("the same message keeps keyboard focus while a move finishes", async () => {
+    const { user, source } = startQueue(three(), "working");
+    const moved = deferred<Outcome<void>>();
+    source.moveQueued.mockReturnValueOnce(moved.promise);
+    await openQueue();
+    const handle = rowButton(rows()[0]!, "Move, 1 of 3")!;
+    handle.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(texts()).toEqual(["Two", "One", "Three"]);
+    expect(handle.matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(handle);
+    await user.keyboard("{ArrowDown}");
+    expect(source.moveQueued).toHaveBeenCalledTimes(1);
+    await act(async () => moved.resolve(ok(undefined)));
+    await user.keyboard("{ArrowDown}");
+    expect(source.moveQueued).toHaveBeenLastCalledWith("a", "f1", null);
+    expect(texts()).toEqual(["Two", "Three", "One"]);
+    expect(document.activeElement).toBe(handle);
+  });
+
+  test("keyboard moves keep the focused message in view in an overflowing queue", async () => {
+    const { user } = startQueue([
+      ...three(),
+      queueEntry("f4", "follow-up", "Four"),
+      queueEntry("f5", "follow-up", "Five"),
+    ]);
+    await openQueue();
+    const first = rows()[0]!;
+    const handle = rowButton(first, "Move, 1 of 5")!;
+    const positions: number[] = [];
+    first.scrollIntoView = (options) => {
+      if (typeof options === "object" && options.block === "nearest")
+        positions.push(rows().indexOf(first));
+    };
+    handle.focus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(document.activeElement).toBe(handle);
+    expect(positions).toEqual([1, 2, 3, 4]);
+  });
+
   test("a message moves by a drag and by the arrow keys", async () => {
     const { source } = startQueue(three(), "working");
     await openQueue();
