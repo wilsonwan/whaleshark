@@ -16,6 +16,7 @@ import {
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { testWave } from "./read-aloud/test-cloud-voice.ts";
 import { AttachmentStore } from "./attachments/store.ts";
 import { addMoveFamily, seedMoveSession, checkMoveFamily } from "./test-move-family.ts";
 import { LinkStore } from "./link-store.ts";
@@ -283,6 +284,181 @@ test("rejects a changed byte, false sizes, truncation and corrupt Git objects", 
   await expect(receiver.receive(offer(1_000_000_001), pieces(data))).rejects.toThrow(/1000000001/);
   expect(readdirSync(join(b.dataDir, "session-moves"))).toEqual([]);
 });
+
+test("an older sender with no worktree information cannot move a family with code", async () => {
+  addMoveFamily(a, "p");
+  const packed = await sender.pack(session, true, []);
+  const data = await buffer(packed.stream);
+  const end = 4 + data.readUInt32BE();
+  const header = JSON.parse(data.toString("utf8", 4, end));
+  delete header.members[0].checkedWorktrees;
+  const old = seal(Buffer.concat([frame(header), data.subarray(end, -32)]));
+  await expect(receiver.receive(offer(old.length), pieces(old))).rejects.toThrow(
+    "sending computer",
+  );
+});
+
+test.each([false, true])(
+  "a separate child worktree blocks code until removed (removed: %s)",
+  async (removed) => {
+    addMoveFamily(a, "p");
+    const store = new SessionStore(a.db);
+    const folder = join(root, "helper");
+    git(env, source, "worktree", "add", "-b", "helper", folder);
+    if (!removed) write(folder, "own", "work");
+    store.insertWorktree({
+      id: "tree",
+      session: "child",
+      project: "p",
+      repository: join(source, ".git"),
+      folder,
+      sessionFolder: folder,
+      branch: "helper",
+      base: { kind: "current" },
+      baseCommit: git(env, source, "rev-parse", "HEAD").trim(),
+      state: "ready",
+      created: 1,
+      removed: null,
+      lastTurnEnd: null,
+    });
+    store.attachWorktree("child", "tree");
+    if (!removed) {
+      await expect(sender.pack(session, true, [])).rejects.toThrow("Helper");
+      await roundTrip(false);
+    } else {
+      git(env, source, "worktree", "remove", folder);
+      store.setWorktreeState("tree", "removed", 2);
+      expect((await roundTrip()).worktree).toBeTruthy();
+    }
+  },
+);
+
+test("a queued recording can reuse history with a duration", async () => {
+  addMoveFamily(a, "p");
+  const wav = testWave(new Int16Array(8000), 8000);
+  const audio = {
+    id: "old",
+    name: "sound.wav",
+    kind: "audio",
+    mediaType: "audio/wav",
+    size: wav.length,
+    durationMs: 1000,
+  };
+  a.db
+    .prepare("UPDATE attachments SET name=?,file=?,kind=?,media_type=?,size=? WHERE id='old'")
+    .run(audio.name, audio.name, audio.kind, audio.mediaType, audio.size);
+  write(a.dataDir, "attachments/old/sound.wav", wav);
+  a.db
+    .prepare(
+      "UPDATE timeline_items SET body=json_set(body,'$.attachments',json(?)) WHERE id='picture'",
+    )
+    .run(JSON.stringify([audio]));
+  const files = new AttachmentStore(a.db);
+  files.returnEntry(session, "next", 3);
+  files.queue(["old"], session, "next", 4);
+  const { id } = await roundTrip(false);
+  expect(new AttachmentStore(b.db).ofEntry(id, "next")).toMatchObject([{ kind: "audio" }]);
+});
+
+test.each([
+  [session, true],
+  ["child", true],
+  [session, false],
+  ["child", false],
+] as const)(
+  "a waiting message can reuse a picture sent by %s (current receiver: %s)",
+  async (owner, current) => {
+    addMoveFamily(a, "p");
+    if (owner === "child")
+      a.db.exec(
+        "UPDATE timeline_items SET session_id='child' WHERE id='picture'; UPDATE sessions SET seq=2 WHERE id='child'",
+      );
+    const files = new AttachmentStore(a.db);
+    files.returnEntry(session, "next", 3);
+    files.queue(["old"], session, "next", 4);
+    expect(await sender.look(session)).toMatchObject({ state: "ready" });
+    const { id } = await roundTrip(false, current);
+    const store = new SessionStore(b.db);
+    const moved = owner === session ? id : store.runChild(id, "run")!;
+    const item = timelineItemSchema.parse(JSON.parse(store.item(moved, "picture")!.body));
+    if (item.kind !== "user") throw new Error();
+    const picture = item.attachments![0].id;
+    const imported = new AttachmentStore(b.db);
+    const [queued] = imported.ofEntry(id, "next");
+    if (current) expect(queued.id).toBe(picture);
+    else {
+      expect(queued.id).not.toBe(picture);
+      expect(readFileSync(join(b.dataDir, "attachments", queued.id, queued.file))).toEqual(
+        readFileSync(join(b.dataDir, "attachments", picture, queued.file)),
+      );
+    }
+    expect(imported.returnEntry(id, "next", 5)).toEqual(current ? [picture] : []);
+    expect(imported.get(picture)?.state).toBe("sent");
+  },
+);
+
+test("an independently archived child moves with its parent and stays archived", async () => {
+  addMoveFamily(a, "p");
+  a.db.exec(
+    "UPDATE sessions SET agent='test'; UPDATE sessions SET model='small', thinking_level='high' WHERE id='child'",
+  );
+  const { sessions } = setup({ db: a.db });
+  try {
+    const live = a.live;
+    a.live = (id) => ({ ...live(id), ...sessions.moveLive(id, true) });
+    await sessions.archive({ session: "child", archived: true });
+    await expect(sender.pack(session, false, [], undefined, false)).rejects.toThrow(
+      "receiving computer",
+    );
+    expect(await sender.look(session)).toMatchObject({ state: "ready" });
+    const record = await roundTrip(false);
+    const store = new SessionStore(b.db);
+    expect(record.archivedAt).toBeNull();
+    expect(store.session(store.runChild(record.id, "run")!)).toMatchObject({
+      archivedAt: new SessionStore(a.db).session("child")!.archivedAt,
+      model: "small",
+      thinkingLevel: "high",
+    });
+  } finally {
+    await sessions.close();
+  }
+});
+
+test.each(["answered", "dismissed"])(
+  "a child's %s question links to its moved parent",
+  async (outcome) => {
+    addMoveFamily(a, "p");
+    const item = {
+      id: "question",
+      kind: "request",
+      request: "q",
+      time: 2,
+      seq: 2,
+      rev: 2,
+      outcome,
+      details: {
+        kind: "question",
+        questions: [{ text: "Ready?", header: null, options: [], written: true, multiple: false }],
+      },
+      ...(outcome === "answered" && { answers: [{ chosen: [], written: "Yes" }] }),
+      answeredBy: { session },
+    };
+    new SessionStore(a.db).insertItem("child", {
+      id: item.id,
+      seq: 2,
+      rev: 2,
+      open: false,
+      body: JSON.stringify(item),
+    });
+    a.db.exec("UPDATE sessions SET seq=2 WHERE id='child'");
+    const { id } = await roundTrip(false);
+    const store = new SessionStore(b.db);
+    const child = store.runChild(id, "run")!;
+    expect(JSON.parse(store.item(child, item.id)!.body)).toMatchObject({
+      answeredBy: { session: id },
+    });
+  },
+);
 
 test("moves a family with files, queue, page history, proofs and links even when old ids already exist", async () => {
   const { attachment, png } = addMoveFamily(a, "p");
@@ -634,8 +810,8 @@ test("concurrent moves to one repository get separate branches and a third move 
   ).toEqual(["main-2", "main-3"]);
 });
 
-async function roundTrip(code = true) {
-  const packed = await sender.pack(session, code, await receiver.have("p"));
+async function roundTrip(code = true, current = true) {
+  const packed = await sender.pack(session, code, await receiver.have("p"), undefined, current);
   const move = offer(packed.bytes, code);
   await receiver.receive(move, packed.stream);
   const id = await receiver.finish(move.id);
@@ -825,9 +1001,10 @@ test("without code isolates an empty destination from uncommitted files", async 
 
 test("a conversation without queued messages still uses the original format", async () => {
   const data = await buffer((await sender.pack(session, false, [])).stream);
-  expect(JSON.parse(data.toString("utf8", 4, 4 + data.readUInt32BE()))).toMatchObject({
-    version: 1,
-  });
+  const header = JSON.parse(data.toString("utf8", 4, 4 + data.readUInt32BE()));
+  expect(header.version).toBe(1);
+  expect(header.members[0]).not.toHaveProperty("archivedAt");
+  expect(header.members[0]).not.toHaveProperty("archiveGroup");
   await receiver.receive(offer(data.length, false), pieces(data));
   expect(await receiver.finish("ticket-id")).toBeTruthy();
 });

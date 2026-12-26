@@ -2207,8 +2207,7 @@ export class Sessions implements ToolSessions {
         if (live.record.archivedAt !== null) this.#put(live);
       }
       root.record.seq = root.timeline.seq;
-      const { name, computer, session } = moved;
-      this.#computerMoves.set(params.session, { name, computer, session, step: "done" });
+      this.#computerMoves.delete(params.session);
     } else publish = inTransaction(this.#options.db, save);
     publish?.();
     if (!archived) this.#computerMoves.delete(params.session);
@@ -4110,7 +4109,8 @@ export class Sessions implements ToolSessions {
       changing = true;
     }
     return {
-      changing: changing || !!live.replacing || live.record.archivedAt !== null,
+      changing:
+        changing || !!live.replacing || (!live.record.parent && live.record.archivedAt !== null),
       question: openRequests(live).length > 0,
       turn: !!(live.turn || live.hold),
       background: live.background.running.length,

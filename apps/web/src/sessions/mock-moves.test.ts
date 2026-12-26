@@ -1,5 +1,6 @@
 import { sessionMoveTicketMs } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { questionRequest } from "../test/requests";
 import { agentItem, userItem } from "../test/timeline";
 import { project, session } from "../test/sessions";
 import { createMockSource } from "./mock";
@@ -26,7 +27,21 @@ function pair() {
       ],
       queues: { chat: queue },
       links: { chat: sampleLinks(Date.now()) },
-      timelines: { chat: [userItem(1)], child: [agentItem(1)] },
+      timelines: {
+        chat: [userItem(1)],
+        child: [
+          agentItem(1),
+          {
+            kind: "request",
+            id: "q",
+            request: "q",
+            time: 2,
+            details: questionRequest(),
+            outcome: "dismissed",
+            answeredBy: { session: "chat" },
+          },
+        ],
+      },
     },
     { computer: laptop },
   );
@@ -69,6 +84,31 @@ test("a ticket is tied to one session and choice, expires and cannot be used aga
   expect(receiver.getState()!.sessions).toEqual([]);
   expect(source.getState()!.sessions[0]?.archivedAt).toBeNull();
 });
+test("the sample refuses code when a child has its own worktree", async () => {
+  const { source, ticket } = pair();
+  source.put({
+    sessions: [
+      session("child", {
+        parent: "chat",
+        title: "Helper",
+        state: "done",
+        worktree: { branch: "own", state: "ready" },
+      }),
+    ],
+  });
+  expect((await source.startMove(await ticket())).ok).toBe(false);
+});
+
+test("sending in the original ends a sample move and leaves an archived child archived", async () => {
+  const { source, receiver, ticket } = pair();
+  await source.archive("child");
+  await source.startMove(await ticket());
+  await vi.advanceTimersByTimeAsync(5100);
+  expect(receiver.getState()!.sessions[1]?.archivedAt).toEqual(expect.any(Number));
+  expect((await source.send("chat", "Here", "start")).ok).toBe(true);
+  expect(source.getState()!.sessions[0]?.move).toBeUndefined();
+});
+
 test("the sample move keeps the queue, links, branch and finished children together, with no undo across the move", async () => {
   const { source, receiver, ticket, queue } = pair();
   const links = await source.links("links.list", { session: "chat" });
@@ -87,6 +127,9 @@ test("the sample move keeps the queue, links, branch and finished children toget
   });
   expect(rows[1]?.parent).toBe(id);
   expect((await receiver.fetchTimeline(rows[1]!.id)).items[0]?.kind).toBe("agent");
+  expect((await receiver.fetchTimeline(rows[1]!.id)).items[1]).toMatchObject({
+    answeredBy: { session: id },
+  });
   expect(await receiver.links("links.list", { session: id })).toEqual(links);
   expect(await receiver.queue(id)).toEqual(ok(queue));
   expect(await receiver.sessionPoints(id)).toEqual(ok([]));
@@ -94,5 +137,6 @@ test("the sample move keeps the queue, links, branch and finished children toget
   expect(source.getState()!.sessions.every((s) => s.archivedAt !== null)).toBe(true);
   await source.unarchive("chat");
   expect(source.getState()!.sessions[0]?.archivedAt).toBeNull();
+  expect(source.getState()!.sessions[0]?.move).toBeUndefined();
   expect(await source.sessionPoints("chat")).toEqual(ok([]));
 });

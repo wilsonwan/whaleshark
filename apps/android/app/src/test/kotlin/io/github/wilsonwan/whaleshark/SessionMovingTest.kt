@@ -15,6 +15,14 @@ private const val HOME = "22222222-2222-4222-8222-222222222222"
 private val otherComputer = NamedComputer(HOME, "Home")
 
 class SessionMovingTest {
+    @Test
+    fun restoredOriginalIgnoresOldCompletion() {
+        val done = SessionMove.Done(otherComputer, "new")
+        val row = session(SessionState.IDLE).copy(move = done, archivedAt = null)
+        assertNull(row.completedMove)
+        assertEquals(done, row.copy(archivedAt = 1L).completedMove)
+    }
+
     private val stays = MoveStays(0, 0, 0, 0, 0, 0)
     private val repo = MoveRepository(3, 4, 1, 900_000_000, null, null)
 
@@ -93,6 +101,8 @@ class SessionMovingTest {
         assertFalse(project.matchesMove(project.copy(sharedKey = "different")))
         assertFalse(project.matchesMove(project.copy(withoutFolder = true)))
         val plain = project.copy(sharedKey = null)
+        assertFalse(plain.matchesMove(plain.copy(apart = true)))
+        assertFalse(plain.copy(apart = true).matchesMove(plain))
         assertTrue(plain.matchesMove(plain.copy(path = "/home/demo")))
         assertFalse(plain.matchesMove(plain.copy(path = "/home/other")))
         val clone = plain.copy(address = "https://github.com/owner/demo.git")

@@ -43,6 +43,7 @@ async function pair() {
     project: true,
     guest: false,
     online: true,
+    olderReceiver: false,
     contacts: 0,
     log: vi.fn(),
     delay: async (_step: string) => {},
@@ -154,6 +155,16 @@ async function pair() {
                   const [a, b] = duplexPair();
                   const from = new MoveStream(a, a, Buffer.alloc(0), signal);
                   const to = new MoveStream(b, b, Buffer.alloc(0));
+                  if (state.olderReceiver) {
+                    const send = to.send.bind(to);
+                    to.send = (value) => {
+                      if (value && typeof value === "object" && "familyDetails" in value) {
+                        const { familyDetails: _details, ...old } = value;
+                        return send(old);
+                      }
+                      return send(value);
+                    };
+                  }
                   state.break = () => {
                     from.close();
                     to.close();
@@ -265,6 +276,18 @@ test("a move caps permissions, archives once with a link and lets the person una
   await expect.poll(p.progress).toMatchObject({ reason: "ticket" });
   expect(p.receipts.size).toBe(1);
 });
+
+test.each([true, false])(
+  "packing uses only the family details supported by the receiver (older: %s)",
+  async (older) => {
+    const p = await pair();
+    p.state.olderReceiver = older;
+    const pack = vi.spyOn(p.packing, "pack");
+    await p.begin(await p.ask());
+    await expect.poll(p.progress).toMatchObject({ step: "done" });
+    expect(pack.mock.calls[0][4]).toBe(!older);
+  },
+);
 
 test.each(steps)("a break at %s completes only once", async (step) => {
   const p = await pair();
@@ -750,6 +773,28 @@ test("an uncertain move leaves both places free and allows a server restart", as
   expect(p.sender.busy).toBe(true);
 });
 
+test("a late refusal retries clearing the outgoing move until storage recovers", async () => {
+  const p = await pair();
+  vi.spyOn(p.packing, "finish").mockRejectedValue(new MoveProblem("Choose another folder."));
+  p.old.db.exec(
+    "CREATE TRIGGER full BEFORE DELETE ON outgoing_moves BEGIN SELECT RAISE(ABORT,'full'); END",
+  );
+  await p.begin(await p.ask());
+  await expect.poll(p.progress).toMatchObject({ step: "unknown" });
+  await expect.poll(() => p.state.contacts).toBe(2);
+  await tick();
+  p.old.clock.advance(5000);
+  await expect.poll(() => p.state.contacts).toBe(3);
+  await tick();
+  p.old.db.exec("DROP TRIGGER full");
+  p.old.clock.advance(10000);
+  await expect
+    .poll(p.progress)
+    .toMatchObject({ step: "failed", message: "Choose another folder." });
+  expect(p.old.db.prepare("SELECT * FROM outgoing_moves").get()).toBeUndefined();
+  p.old.sessions.send({ session: p.session, text: "continue" });
+});
+
 test("unanswered receipt checks back off and keep checking every few minutes", async () => {
   const p = await waiting();
   let calls = p.state.contacts;
@@ -793,6 +838,15 @@ test.each([true, false])(
     expect(p.receipts.size).toBe(1);
   },
 );
+
+test("sending in the moved original restores it without redirecting drafts", async () => {
+  const p = await pair();
+  await p.begin(await p.ask());
+  await expect.poll(p.progress).toMatchObject({ step: "done" });
+  p.old.sessions.send({ session: p.session, text: "continue here" });
+  expect(p.old.sessions.isArchived(p.session)).toBe(false);
+  expect(p.progress()).toBeUndefined();
+});
 
 test("a moved archive survives a restart until unarchived", async () => {
   const p = await pair();
