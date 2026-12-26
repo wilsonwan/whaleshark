@@ -296,6 +296,7 @@ private fun ConversationBody(
                 row != null &&
                     controls != null &&
                     !move.blocksWriting &&
+                    row.session.completedMove == null &&
                     !sessions.moving.starting(id)
             )
                 key(controls) {

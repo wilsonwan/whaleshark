@@ -48,7 +48,12 @@ export function watchNotifications(
   const support = notificationSupport(desktop);
   let badgeEnabled = readSavedSetting("notify.badge");
   const followed = new Map<string, Followed>();
-  const shown = new Map<string, { request: string | undefined; unfollow?: () => void }>();
+  interface Delivery {
+    request: string | undefined;
+    unfollow?: () => void;
+    retry?: ReturnType<typeof setTimeout>;
+  }
+  const shown = new Map<string, Delivery>();
   const failures = new Map<string, Failed>();
   const offers = new Map<string, { key: string; request: Request; offer: Offer }>();
   let offered = 0;
@@ -144,6 +149,7 @@ export function watchNotifications(
 
   function forgetShown(key: string) {
     shown.get(key)?.unfollow?.();
+    clearTimeout(shown.get(key)?.retry);
     shown.delete(key);
   }
 
@@ -277,7 +283,7 @@ export function watchNotifications(
       forgetShown(oldest);
       desktop.close(oldest);
     }
-    const delivery = {
+    const delivery: Delivery = {
       request,
       unfollow:
         request && request !== session.request?.id && session.mission
@@ -285,14 +291,16 @@ export function watchNotifications(
           : undefined,
     };
     shown.set(key, delivery);
-    function forget() {
-      if (shown.get(key) === delivery) forgetShown(key);
-    }
+    let revision = 0;
     function show(asked?: Asked, read?: Request) {
       if (shown.get(key) !== delivery) return;
       const { source, session } = resolve(key);
       const choice = choose();
-      if (!source || !session || !choice) return forget();
+      if (!source || !stillOpen(session, request) || !choice) return forgetShown(key);
+      const version = ++revision;
+      function forget() {
+        if (shown.get(key) === delivery && version === revision) forgetShown(key);
+      }
       const { words, silent, urgency } = choice;
       const project = projectName(source.getState(), session.project);
       const files = read && filesAsked(session);
@@ -302,8 +310,8 @@ export function watchNotifications(
         .show({
           key,
           ...lines(session.title, said, shownName(machine), project),
-          silent,
-          urgency,
+          silent: version > 1 || silent,
+          urgency: version > 1 ? "low" : urgency,
           ...(answers && {
             answer: {
               token: answers.token,
@@ -317,11 +325,24 @@ export function watchNotifications(
     if (!readSavedSetting("notify.asked")) show();
     else if (request === undefined || request !== session.request?.id)
       show(endedWith(session, choice.words));
-    else
-      void readRequest(source, session.id, request, maxReadMs).then((read) => {
-        if (read && readSavedSetting("notify.asked")) show(askedBy(read), read);
-        else show();
-      });
+    else {
+      const current = () =>
+        shown.get(key) === delivery && resolve(key).session?.request?.id === request;
+      const lookup = async (pause: number) => {
+        if (!current() || !readSavedSetting("notify.asked")) return;
+        const read = await readRequest(source, session.id, request, maxReadMs);
+        if (!current()) return;
+        if (!readSavedSetting("notify.asked")) {
+          if (!revision) show();
+          return;
+        }
+        if (read) return show(askedBy(read), read);
+        if (!revision) show();
+        if (shown.get(key) === delivery && desktop.onAnswer)
+          delivery.retry = setTimeout(() => void lookup(Math.min(30_000, pause * 2)), pause);
+      };
+      void lookup(1000);
+    }
   }
 
   const merged = new Map<SessionSource, () => void>();

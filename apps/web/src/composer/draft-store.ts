@@ -39,6 +39,7 @@ export interface SavedMessage {
   base?: WorktreeBase;
   project?: string;
   replaces?: { item: string; text: string; restoration?: string; changed?: true };
+  restored?: NonNullable<SavedMessage["replaces"]> & { previous?: string };
   /** Whether a key in it was masked. */
   hidden?: true;
   pending?: { id: string; pasted: string }[];
@@ -205,6 +206,7 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
   const source = pullSourceSchema.safeParse(record(value.from)?.source);
   const base = worktreeBaseSchema.safeParse(value.base);
   const replaces = replacedOf(value.replaces);
+  const restored = replacedOf(value.restored);
   const files = (Array.isArray(value.files) ? (value.files as unknown[]) : []).flatMap((row) => {
     const file = draftFileOf(record(row)?.file);
     const since = record(row)?.since;
@@ -236,6 +238,9 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     ...(base.success && { base: base.data }),
     project: string(value.project),
     ...(replaces && { replaces }),
+    ...(restored?.restoration && {
+      restored: { ...restored, previous: string(record(value.restored)?.previous) },
+    }),
     ...(value.hidden === true && { hidden: true }),
     ...(value.uncertainRemoval === true && { uncertainRemoval: true }),
     files,
@@ -371,6 +376,7 @@ function masked(message: SavedMessage): SavedMessage {
     files: files?.length ? files : undefined,
     pending: pending?.length ? pending : undefined,
     replaces,
+    restored: message.restored && { ...message.restored, text: hideKeys(message.restored.text) },
     text,
     excerpts,
     ...(hidden && { hidden: true }),

@@ -101,6 +101,7 @@ test("the receiving computer invites the original session and the draft follows 
     within(screen.getByRole("main")).getByRole("button", { name: "Moved from workstation" }),
   );
   expect(currentView(getHistory())).toMatchObject({ id });
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   await user.click(
     within(screen.getByRole("main")).getByRole("button", { name: "Moved to build-linux" }),
   );

@@ -35,6 +35,7 @@ import {
   keepEdit,
   newSessionKey,
   resetDrafts,
+  moveDraft,
 } from "./drafts";
 import { blockedBy } from "./attachments";
 import { editSent, stopEditingSent } from "./put-back";
@@ -1300,4 +1301,38 @@ test("comments alone tell the server the draft has unsent work", () => {
   });
   expect(a().saveExcerpt({ kind: "comments", source: "review", text: "Keep this" })).toBe(true);
   expect(report).toHaveBeenCalledExactlyOnceWith(machine);
+});
+
+test("a move cannot evict its own source when storage is full", () => {
+  const from = draftFor("original", "a");
+  from.update({ text: "Follow up" });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    moveDraft(from, draftFor("destination", "b"), "p");
+  } finally {
+    write.mockRestore();
+  }
+  resetDrafts();
+  expect(draftFor("original", "a").read().text).toBe("Follow up");
+});
+
+test("a retried move does not append the same draft again after restart", () => {
+  vi.useFakeTimers();
+  onTestFinished(restoreRealTimers);
+  const from = () => draftFor("original", "a");
+  const to = () => draftFor("destination", "b");
+  from().update({ text: "Follow up" });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("Full");
+  });
+  moveDraft(from(), to(), "p");
+  write.mockRestore();
+  expect(to().savingFailed).toBe(true);
+  vi.advanceTimersByTime(2500);
+  expect(to().savingFailed).toBe(false);
+  resetDrafts();
+  moveDraft(from(), to(), "p");
+  expect(to().read().text).toBe("Follow up");
 });

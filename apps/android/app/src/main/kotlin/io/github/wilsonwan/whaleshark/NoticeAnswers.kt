@@ -125,11 +125,22 @@ internal class NoticeAnswers(
         if (source != null && !lost) show()
         source = next
         if (next == null || !current(next)) return
-        read =
-            machine.scope.launch {
-                val result = machine.actions.requestDetails(key.id, summary)
-                if (current(next) && result is SessionResult.Success) show(result.value)
+        asked = null
+        read = machine.scope.launch { readDetails(next) }
+    }
+
+    private suspend fun readDetails(connection: Connected, retry: Boolean = false) {
+        var pause = if (retry) 1000L else 0L
+        while (current(connection)) {
+            delay(pause)
+            if (!current(connection)) return
+            val result = machine.actions.requestDetails(key.id, summary)
+            if (result is SessionResult.Success) {
+                if (current(connection)) show(result.value)
+                return
             }
+            pause = (pause * 2).coerceIn(1000L, 30_000L)
+        }
     }
 
     private fun show(value: RequestDetails? = null, status: String? = null) {
@@ -271,7 +282,11 @@ internal class NoticeAnswers(
                             held,
                             cutMessage(result.message).ifBlank { "The answer could not be sent." },
                         )
-                    else -> show()
+                    else -> {
+                        asked = null
+                        show()
+                        readDetails(connection, retry = true)
+                    }
                 }
             }
     }

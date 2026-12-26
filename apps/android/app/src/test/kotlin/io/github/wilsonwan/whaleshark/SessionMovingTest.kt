@@ -223,11 +223,13 @@ class SessionMovingTest {
 class SessionMoveScreenTest : ComputersFixture() {
     private fun row(step: String) =
         FakeMachine.session("s").sessionData {
+            if (step == "done") put("archivedAt", 10)
             putJsonObject("move") {
                 put("computer", HOME)
                 put("name", "Home")
                 put("step", step)
                 when (step) {
+                    "done" -> put("session", "destination")
                     "sending" -> {
                         put("bytes", 1)
                         put("total", 8)
@@ -239,6 +241,24 @@ class SessionMoveScreenTest : ComputersFixture() {
                 }
             }
         }
+
+    @Test
+    fun theArchivedOriginalCannotTakeMoreWordsAfterMoving() = runTest {
+        val fake =
+            computers("Here" to listOf(FakeMachine.project(), FakeMachine.session("s"))) {
+                    features += SESSION_MOVE
+                }
+                .getValue("Here")
+        press("session-s")
+        loaded("message")
+        fake.change(row("done"))
+        settle()
+        tag("unarchive").assertIsDisplayed()
+        tag("message").assertDoesNotExist()
+        fake.change(FakeMachine.session("s"))
+        settle()
+        tag("message").assertExists()
+    }
 
     @Test
     fun aFailureCanBeClosedOrClearedBySending() = runTest {

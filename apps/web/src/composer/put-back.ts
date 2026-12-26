@@ -10,15 +10,20 @@ export interface SentWords {
 const lines = (...texts: string[]) => texts.filter(Boolean).join("\n");
 
 /** Puts the words and files of a sent message back into the box, above what is written there. */
-export function putBack(draft: Draft, { text, attachments }: SentWords, item?: string) {
+export function putBack(
+  draft: Draft,
+  { text, attachments }: SentWords,
+  item: string,
+  back?: { previous?: string },
+) {
   const restoration = newKey();
   const { text: written, chips, uncertainRemoval } = draft.read();
   const existing = new Set(readyFiles(chips).map((file) => file.id));
   draft.update({
     uncertainRemoval,
     text: lines(text, written),
-    ...(item === undefined
-      ? { restored: { text, restoration } }
+    ...(back
+      ? { restored: { item, text, restoration, ...back } }
       : { replaces: { item, text, restoration } }),
     chips: [
       ...sentAgain(

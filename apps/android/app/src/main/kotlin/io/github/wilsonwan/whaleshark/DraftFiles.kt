@@ -28,24 +28,43 @@ internal data class SavedFile(
     val pasted: String? = null,
 )
 
+internal data class ReturnedWords(val length: Int, val files: List<String>, val previous: String?)
+
 internal data class SavedText(
     val text: String,
     val files: List<SavedFile>,
     val excerpts: List<Excerpt> = emptyList(),
     val pending: List<String> = emptyList(),
     val uncertainRemoval: Boolean = false,
+    val returned: ReturnedWords? = null,
 ) {
-    fun draft(queued: Boolean = false) =
-        Draft(
+    fun draft(queued: Boolean = false): Draft {
+        val chips =
+            files.map {
+                if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
+                else UploadChip(it)
+            } + pending.map(::UploadChip)
+        val added =
+            returned
+                ?.takeIf { it.length in 0..text.length }
+                ?.let { words ->
+                    val suffix = text.takeLast(words.length)
+                    if (suffix.isNotEmpty() && suffix != text && !text.endsWith("\n\n$suffix")) null
+                    else
+                        ReturnedMessage(
+                            suffix,
+                            chips.filter { it.ready?.id in words.files },
+                            words.previous,
+                        )
+                }
+        return Draft(
             text,
-            chips =
-                files.map {
-                    if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
-                    else UploadChip(it)
-                } + pending.map(::UploadChip),
+            chips = chips,
             excerpts = excerpts,
+            returned = added,
             uncertainRemoval = uncertainRemoval,
         )
+    }
 
     /** With every key in it masked, as nothing else is written to the phone. */
     fun masked() =
@@ -77,6 +96,7 @@ internal data class SavedDraft(
     val kept: List<KeptMessage> = emptyList(),
     val revision: Long? = null,
     val uncertainRemoval: Boolean = false,
+    val returned: ReturnedWords? = null,
     val handledAnswers: List<AnswerKey> = emptyList(),
     val movedFrom: String? = null,
     val returnedMessage: String? = null,
@@ -101,10 +121,41 @@ internal class DraftFiles(folder: () -> File) {
 
     private fun file(key: DraftKey) = folder.resolve(draftFileName(key))
 
+    private val exchange
+        get() = folder.resolve("exchange")
+
+    /** Once staged, [read] sees all replacements even if [finishExchange] is interrupted. */
+    fun stageStarts(drafts: Collection<SavedDraft>) {
+        finishExchange()
+        if (drafts.size < 2) {
+            drafts.singleOrNull()?.let(::write)
+            return
+        }
+        val staging = folder.resolve("staging")
+        if (staging.exists() && !staging.deleteRecursively())
+            throw IOException("Cannot stage drafts.")
+        if (!staging.mkdirs()) throw IOException("Cannot stage drafts.")
+        for (draft in drafts) staging.resolve(draftFileName(draft.key)).writeAtOnce(encoded(draft))
+        Files.move(staging.toPath(), exchange.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    fun finishExchange() {
+        if (!exchange.exists()) return
+        for (file in exchange.draftFiles()) {
+            Files.move(
+                file.toPath(),
+                folder.resolve(file.name).toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+        Files.delete(exchange.toPath())
+    }
+
     /** The drafts, the one saved longest ago first. A file that cannot be read is removed. */
     fun read(): List<SavedDraft> =
-        folder
-            .draftFiles()
+        (exchange.draftFiles() + folder.draftFiles())
+            .distinctBy { it.name }
             .mapNotNull { file ->
                 try {
                     decode(Json.parseToJsonElement(file.readText()).jsonObject).takeIf {
@@ -122,6 +173,11 @@ internal class DraftFiles(folder: () -> File) {
     /** Saves [draft] with every key in it masked. */
     fun write(draft: SavedDraft) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the drafts.")
+        if (draft.key.session == null) finishExchange()
+        file(draft.key).writeAtOnce(encoded(draft))
+    }
+
+    private fun encoded(draft: SavedDraft): String {
         val original = SavedText(draft.text, draft.files, draft.excerpts, draft.pending)
         val masked = original.masked()
         val aside = draft.aside?.masked()
@@ -141,10 +197,11 @@ internal class DraftFiles(folder: () -> File) {
                 aside = aside,
                 kept = kept,
             )
-        file(draft.key).writeAtOnce(encode(saved).toString())
+        return encode(saved).toString()
     }
 
     fun delete(key: DraftKey) {
+        if (key.session == null) finishExchange()
         Files.deleteIfExists(file(key).toPath())
     }
 
@@ -182,6 +239,7 @@ internal class DraftFiles(folder: () -> File) {
             putJsonArray("recovered") {
                 for (answer in draft.handledAnswers) addJsonObject { answer.writeTo(this) }
             }
+        putReturned(draft.returned)
         putPending(draft.pending)
         draft.aside?.let { put("aside", it.encode()) }
     }
@@ -223,6 +281,7 @@ internal class DraftFiles(folder: () -> File) {
                 },
                 row["revision"]?.jsonPrimitive?.content?.toLong(),
                 uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+                returned = returnedWords(row),
                 movedFrom = row.text("movedFrom"),
                 returnedMessage = row.text("returnedMessage"),
                 handledAnswers =
@@ -299,9 +358,27 @@ internal fun SavedText.encode() = buildJsonObject {
     put("text", text)
     put("excerpts", encodeExcerpts(excerpts))
     put("files", encodeFiles(files))
+    putReturned(returned)
     putPending(pending)
     if (uncertainRemoval) put("uncertainRemoval", true)
 }
+
+private fun JsonObjectBuilder.putReturned(words: ReturnedWords?) {
+    if (words != null)
+        putJsonObject("returned") {
+            put("length", words.length)
+            put("previous", words.previous)
+            put("files", JsonArray(words.files.map(::JsonPrimitive)))
+        }
+}
+
+private fun returnedWords(row: JsonObject) =
+    (row["returned"] as? JsonObject)?.let { words ->
+        val length = (words["length"] as? JsonPrimitive)?.intOrNull ?: return@let null
+        val files = (words["files"] as? JsonArray) ?: return@let null
+        val ids = files.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        ReturnedWords(length, ids, words.text("previous"))
+    }
 
 private fun JsonObjectBuilder.putPending(pending: List<String>) {
     if (pending.isNotEmpty()) put("pending", JsonArray(pending.map { JsonPrimitive(it) }))
@@ -317,6 +394,7 @@ internal fun savedText(row: JsonObject) =
         excerpts(row),
         pending(row),
         row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+        returnedWords(row),
     )
 
 /** Leaves the old file whole when the new one cannot be written. */
