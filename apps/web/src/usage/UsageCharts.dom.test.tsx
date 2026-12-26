@@ -31,7 +31,9 @@ const reported: SessionSource["usageReport"] = async ({ buckets }) => {
     trend: [
       { agent: "codex", values: line([50, 1_000_000], [50, 2_000_000]) },
       { agent: "grok", values: line([0, 0], [0, 0]) },
+      { agent: "copilot", values: line([0, 0], [0, 0]) },
       { agent: "pi", values: line([0, 0], [0, 0]) },
+      { agent: "antigravity", values: line([0, 0], [0, 0]) },
     ],
     next: null,
     pricesAsOf: "2026-10-01",
@@ -54,9 +56,40 @@ test("agents without use stand below the others with nothing spent", async () =>
   const listed = screen.getAllByRole("listitem").map((item) => item.textContent);
   expect(listed.slice(listed.indexOf("Codex$3.00"))).toEqual([
     "Codex$3.00",
+    "Antigravity$0.00",
+    "GitHub Copilot$0.00",
     "Grok Build$0.00",
     "Pi$0.00",
   ]);
+});
+
+test("the legend follows the metric and breaks equal costs by name", async () => {
+  const user = await openCost(async (query) => {
+    const result = await reported(query);
+    if (!result.ok) return result;
+    const points = (tokens: number, first: number, last: number) =>
+      query.buckets!.map((_, index): [number, number] =>
+        index === 0 ? [tokens, first] : [0, index === 1 ? last : 0],
+      );
+    return ok({
+      ...result.value,
+      trend: [
+        { agent: "grok", values: points(60, 100000, 200000) },
+        { agent: "copilot", values: points(30, 300000, 0) },
+        { agent: "codex", values: points(10, 2400000, 0) },
+      ],
+    });
+  });
+  const legend = () =>
+    screen
+      .getAllByRole("listitem")
+      .map((item) => item.textContent)
+      .slice(-3);
+  await waitFor(() =>
+    expect(legend()).toEqual(["Codex$2.40", "GitHub Copilot$0.30", "Grok Build$0.30"]),
+  );
+  await user.click(screen.getByRole("button", { name: "Tokens" }));
+  await waitFor(() => expect(legend()).toEqual(["Grok Build60", "GitHub Copilot30", "Codex10"]));
 });
 
 test("the arrow keys read the chart one day at a time", async () => {

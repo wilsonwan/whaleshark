@@ -1340,6 +1340,16 @@ class FakeMachine(
             }
             "usage.report" ->
                 return if (usage.supported) ok(usage.report(params)) else refused("unknown_method")
+            "usage.spendReset" ->
+                return ok(
+                    usage.limits
+                        .getValue("agents")
+                        .jsonArray
+                        .first {
+                            it.jsonObject.string("agent") == params.string("agent")
+                        }
+                        .jsonObject
+                )
             "usage.limits" ->
                 return if (usage.supported) ok(usage.limits) else refused("unknown_method")
             "git.status",

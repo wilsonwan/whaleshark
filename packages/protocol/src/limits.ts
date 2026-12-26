@@ -58,6 +58,7 @@ export const agentLimitsSchema = z.object({
   readAt: safeCount().nullable(),
   message: boundedText(maxLimitMessage).nullable(),
   spendReset: z.boolean(),
+  resetId: resetHandleSchema.optional(),
 });
 export type AgentLimits = z.output<typeof agentLimitsSchema>;
 
@@ -70,6 +71,7 @@ export const usageLimitsResultSchema = z.object({
 });
 export const usageSpendResetParamsSchema = z.object({
   agent: agentIdSchema,
+  resetId: resetHandleSchema.optional(),
   accountKey: limitsSchema.shape.account.unwrap().shape.key.optional(),
   handle: resetHandleSchema.optional(),
 });

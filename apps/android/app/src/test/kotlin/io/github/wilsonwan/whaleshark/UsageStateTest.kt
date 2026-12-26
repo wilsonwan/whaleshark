@@ -1,12 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedUsage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,8 +16,10 @@ class UsageStateTest {
     private suspend fun TestScope.source(
         id: String,
         micros: Long = 1,
+        features: List<String> = emptyList(),
     ): Pair<FakeMachine, UsageSource> {
         val fake = FakeMachine(backgroundScope)
+        fake.features = features
         fake.usage.costs(micros)
         fake.connect()
         val sessions =
@@ -177,5 +178,59 @@ class UsageStateTest {
         assertEquals(1, buckets.nearest(day - 5))
         assertNull(buckets.nearest(-day))
         assertNull(emptyList<Long>().nearest(0))
+    }
+
+    @Test
+    fun twoConfirmCallbacksAndALateCallbackSendOnlyOnce() = runTest {
+        val (fake, source) = source("office", features = listOf(RESET_ID))
+        fun balance(id: String) {
+            fake.usage.limits = buildJsonObject {
+                putJsonArray("agents") {
+                    add(
+                        fake.usage.agentLimits("codex", "Pro", banked = 3).changed {
+                            put("spendReset", true)
+                            put("resetId", id.repeat(32))
+                        }
+                    )
+                }
+            }
+        }
+        balance("a")
+        state.choose(UsageMetric.LIMITS)
+        ask(source)
+        val answer = state.shown(listOf(source)).single().answer as UsageAnswer.Limits
+        val entry = answer.entries.single()
+        val plan = accounts(listOf(Reading(source.id, source.name, entry))).single()
+        val credit = credits(plan, now).single()
+        val held = fake.hold("usage.spendReset")
+        repeat(2) { state.spend(plan, source, credit) }
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("usage.spendReset").size)
+        balance("b")
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        state.spend(plan, source, credit)
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("usage.spendReset").size)
+    }
+
+    @Test
+    fun amountTiesUseDisplayNamesAndDoNotChangeChartOrder() {
+        val lines =
+            listOf(
+                "grok" to listOf(0.1, 0.2),
+                "copilot" to listOf(0.3, 0.0),
+                "codex" to listOf(0.4, 0.0),
+            )
+        val names = lines.map { it.first }
+        assertEquals(
+            listOf("codex", "copilot", "grok"),
+            agentAmounts(lines, null, false).map { it.first },
+        )
+        assertEquals(
+            listOf("grok", "codex", "copilot"),
+            agentAmounts(lines, 1, false).map { it.first },
+        )
+        assertEquals(names, lines.map { it.first })
     }
 }

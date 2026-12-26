@@ -945,6 +945,7 @@ describe("models and effort", () => {
     const signal = new AbortController().signal;
     const env = { PATH: process.env.PATH ?? "", HOME: home };
     const agents: string[] = [];
+    const requestId = "8c3d4055-a87d-852f-8304-e303890c1351";
     const answers = [
       {
         cedar_ember: {
@@ -964,6 +965,8 @@ describe("models and effort", () => {
       platform: "linux",
       readFile: async (path) => files[path] ?? Promise.reject(new Error("missing")),
       fetch: (async (_url: string, init: RequestInit) => {
+        if (init.method === "POST")
+          expect(JSON.parse(init.body as string)).toMatchObject({ request_id: requestId });
         agents.push(new Headers(init.headers).get("user-agent") ?? "");
         return Response.json(answers.shift());
       }) as typeof fetch,
@@ -982,6 +985,7 @@ describe("models and effort", () => {
       { clean: plainText, env, signal },
       undefined,
       limits.credits![0]!.handle,
+      requestId,
     );
     expect(agents).toEqual(Array(2).fill(`claude-cli/${standInVersion} (external, cli)`));
     expect(claudeCodeAdapter({ locate: () => undefined }).capabilities.spendReset).toBe(false);

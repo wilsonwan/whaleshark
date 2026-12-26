@@ -335,9 +335,9 @@ private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
             Chart(lines, buckets, tokens, day, hourly) {
                 state.day = if (it == day) null else buckets[it]
             }
-            for ((agent, values) in lines) AgentAmount(
+            for ((agent, value) in agentAmounts(lines, day, tokens)) AgentAmount(
                 agent,
-                format(if (day == null) values.sum() else values[day], tokens),
+                format(value, tokens),
             )
             if (day != null)
                 TextButton({ state.day = null }, Modifier.testTag("usage-whole-range")) {
@@ -656,13 +656,19 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 
 @Composable
 private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
-    val now = state.now()
+    val now = clock(if (state.account == null) 60_000 else 1000)
     val readings = shown.flatMap { one ->
         (one.answer as? UsageAnswer.Limits)?.entries.orEmpty().map {
-            Reading(one.source.id, one.source.name, it, one.current)
+            Reading(one.source.id, one.source.name, it, one.current && one.failure == null)
         }
     }
     val plans = accounts(readings.filter { state.agent == null || it.entry.agent == state.agent })
+    plans
+        .find { it.key == state.account }
+        ?.let { plan ->
+            val source = shown.first { it.source.id == plan.reading.machine }.source
+            AccountSheet(plan, now, state, source)
+        }
     val reading = "Reading plan limits…"
     val unread = readings.any { it.entry.state == LimitState.WAITING }
     UsageList(Modifier.fillMaxSize(), "usage-plans") {
@@ -677,7 +683,13 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
         itemsIndexed(rows, { _, row -> row.joinToString { it.key } }) { index, row ->
             if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 8.dp))
             Row(Modifier.fillMaxWidth()) {
-                for (plan in row) PlanPart(plan, now, Modifier.weight(1f))
+                for (plan in row) PlanPart(
+                    plan,
+                    now,
+                    Modifier.weight(1f).clickable(role = Role.Button) {
+                        state.account = plan.key
+                    },
+                )
                 if (row.size == 1 && split) Spacer(Modifier.weight(1f))
             }
         }
@@ -686,7 +698,6 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
 
 @Composable
 private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
-    val colors = LocalWhalesharkColors.current
     Section(modifier.testTag("usage-plan-${plan.agent}"), first = true) {
         Row(
             Modifier.padding(bottom = 6.dp).semantics(mergeDescendants = true) {},
@@ -696,9 +707,11 @@ private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
             AgentIcon(plan.agent)
             Text(usageAgentName(plan.agent), style = MaterialTheme.typography.titleMedium)
             planName(plan.agent, plan.limits.plan)?.let { Muted(it) }
+            Spacer(Modifier.weight(1f))
+            RowEnd()
         }
         for (window in plan.limits.windows) LimitPart(plan.agent, window, now)
-        val resets = resets(plan, now)
+        val resets = credits(plan, now).map { it.label }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             Muted(plan.names.joinToString(", "), Modifier.weight(1f))
             when {
@@ -706,6 +719,73 @@ private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
                 resets.isNotEmpty() -> Muted(resets.joinToString(" · "))
             }
         }
+    }
+}
+
+@Composable
+private fun AccountSheet(plan: Plan, now: Long, state: UsageState, source: UsageSource) {
+    val time = rememberTimeWords()
+    val account =
+        plan.limits.accountLabel ?: plan.limits.accountKey?.let { "account ${it.take(10)}" }
+    val agent = usageAgentName(plan.agent)
+    val unavailable = state.unavailable(plan, source)
+    val available = credits(plan, now)
+    var choice by
+        remember(plan.reading.entry, source.sessions, unavailable) {
+            mutableStateOf<ResetCredit?>(null)
+        }
+    Sheet("$agent limits", { state.account = null }) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            Arrangement.spacedBy(12.dp),
+        ) {
+            Text(listOfNotNull(account, plan.names.joinToString()).joinToString(" · "))
+            for (window in plan.limits.windows) LimitPart(plan.agent, window, now, detail = time)
+            HorizontalDivider()
+            CardTitle("Reset credits")
+            state.notice(plan)?.let { Text(it) }
+            if (unavailable != null) Muted(unavailable)
+            if (available.isEmpty()) Muted("No resets available")
+            else if (unavailable == null && available.none { it.usable(plan) })
+                Muted("No usable reset reported")
+            for (credit in available) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(credit.label, fontWeight = FontWeight.Medium)
+                    for ((expiry, count) in credit.batches) {
+                        val prefix = if (credit.batches.size > 1) "$count × " else ""
+                        val whenDue = expiry?.let {
+                            "Expires in ${timeLeft(it - now)} · ${time.dated(it)}"
+                        }
+                        Muted(prefix + (whenDue ?: "No expiry reported"))
+                    }
+                    if (unavailable == null && credit.usable(plan))
+                        Action("Use a ${credit.name} reset", "usage-reset-${credit.kind}") {
+                            choice = credit
+                        }
+                }
+            }
+        }
+        choice
+            ?.takeIf { it in available }
+            ?.let { credit ->
+                val target =
+                    if (credit.kind == "full")
+                        plan.limits.windows
+                            .map { windowName(plan.agent, it) }
+                            .joined()
+                            .ifEmpty { "all limits" }
+                    else "${credit.name} limits"
+                Confirm(
+                    "Reset $target for $agent on $account (${plan.reading.name})? " +
+                        "This uses one ${credit.name} reset and cannot be undone. " +
+                        "${credit.count - 1} left after this reset.",
+                    "Confirm reset",
+                    { choice = null },
+                ) {
+                    choice = null
+                    state.spend(plan, source, credit)
+                }
+            }
     }
 }
 

@@ -102,7 +102,12 @@ data class LimitWindow(
 )
 
 /** Resets an account holds; [kind] is `full`, `session`, `weekly` or `fable`. */
-data class LimitCredit(val kind: String, val expiresAt: Long?, val count: Long)
+data class LimitCredit(
+    val kind: String,
+    val expiresAt: Long?,
+    val count: Long,
+    val handle: String? = null,
+)
 
 /** [accountKey] tells accounts apart without naming them; [accountLabel] names one for a person. */
 data class AccountLimits(
@@ -127,6 +132,8 @@ data class AgentLimits(
     val limits: AccountLimits?,
     val readAt: Long?,
     val message: String?,
+    val spendReset: Boolean = false,
+    val resetId: String? = null,
 )
 
 private val digits = Regex("[1-9][0-9]*")
@@ -243,6 +250,7 @@ private fun readLimits(f: Fields): AccountLimits {
                     it.one("kind", "full", "session", "weekly", "fable"),
                     it.orNull("expiresAt", ::readCount),
                     it.count("count"),
+                    it.optional("handle", ::readResetId),
                 )
             }
         },
@@ -252,13 +260,20 @@ private fun readLimits(f: Fields): AccountLimits {
     )
 }
 
-private fun readAgentLimits(f: Fields) =
+private fun readResetId(value: JsonElement, path: String) =
+    readString(value, path).also {
+        if (!Regex("[A-Za-z0-9_-]{16,64}").matches(it)) invalid(path, "invalid reset ID")
+    }
+
+internal fun readAgentLimits(f: Fields) =
     AgentLimits(
         f.agent("agent"),
         f.enum("state"),
         f.orNull("limits") { _, _ -> readLimits(f.fields("limits")) },
         f.orNull("readAt", ::readCount),
         f.orNull("message") { v, p -> readText(v, p, 400) },
+        "spendReset" in f.json && f.boolean("spendReset"),
+        f.optional("resetId", ::readResetId),
     )
 
 internal fun readUsageLimits(f: Fields) = f.list("agents", read = ::readAgentLimits)
@@ -292,8 +307,24 @@ fun usageReport(
         },
     )
 
-fun usageLimits(refresh: Boolean = false) =
+fun usageLimits(refresh: Boolean = false, scoped: Boolean = false) =
     SessionCall(
         SessionMethods.usageLimits,
-        buildJsonObject { if (refresh) put("refresh", true) },
+        buildJsonObject {
+            if (refresh) put("refresh", true)
+            if (scoped) put("includeScopedCredits", true)
+        },
+    )
+
+const val RESET_ID = "reset-id"
+
+fun spendReset(agent: String, accountKey: String, resetId: String, handle: String?) =
+    SessionCall(
+        SessionMethods.spendReset,
+        buildJsonObject {
+            put("agent", agent)
+            put("accountKey", accountKey)
+            put("resetId", resetId)
+            if (handle != null) put("handle", handle)
+        },
     )

@@ -4737,7 +4737,7 @@ const reading = {
 };
 const usageLimits = { params: [{}, { refresh: true }], result: [{ agents: [reading] }] };
 const usageSpendReset = {
-  params: [{ agent: "fake" }],
+  params: [{ agent: "fake", accountKey: "a".repeat(64), resetId: "r".repeat(32) }],
   result: [{ ...reading, limits: { ...reading.limits, banked: 1 } }],
 };
 const usageFigures = {

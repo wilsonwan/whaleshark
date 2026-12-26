@@ -266,12 +266,18 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       ]);
       return { ...limits, ...(credits.length > 0 && { credits }) };
     },
-    async spendReset({ env, signal }, _accountKey, handle) {
+    async spendReset({ env, signal }, _accountKey, handle, requestId) {
       if (!resets) throw new Error("Claude Code resets are not available on this connection.");
       if (!handle) throw new Error("Choose which Claude Code reset to use on the Limits page.");
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);
-      await resets.redeem(env, signal, handle, await installedVersion(program, env, signal));
+      await resets.redeem(
+        env,
+        signal,
+        handle,
+        await installedVersion(program, env, signal),
+        requestId,
+      );
     },
     async title(request) {
       const program = options.locate(request.env);
