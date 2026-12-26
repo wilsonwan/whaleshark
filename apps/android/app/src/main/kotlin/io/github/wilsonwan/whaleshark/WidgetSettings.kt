@@ -4,6 +4,7 @@ import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -77,7 +78,13 @@ private fun WidgetSettings(app: WhalesharkApp, id: Int, usage: Boolean, back: ()
     val choice = stored ?: return
     fun choose(next: WidgetChoice) {
         stored = next
-        app.scope.launch { app.widgets.choose(id, next) }
+        app.scope.launch {
+            if (!app.widgets.choose(id, next)) {
+                val saved = app.widgets.choice(id)
+                if (stored === next) stored = saved
+                Toast.makeText(app, "Could not save widget settings.", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     if (usage) {
         val state by app.widgets.state.collectAsState()

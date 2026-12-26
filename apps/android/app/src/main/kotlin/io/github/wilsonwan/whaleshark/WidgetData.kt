@@ -212,20 +212,14 @@ internal class WidgetStore(private val file: File) {
                     root.optJSONObject("sessions").known(MOST_CANDIDATES) { it.session(::masked) },
                     root.optJSONObject("limits").known(MOST_WIDGET_ROWS) { it.limit() },
                 )
-            if (changed) {
-                try {
-                    write(state)
-                } catch (_: IOException) {
-                    return state
-                }
-            }
+            if (changed) write(state)
             state
         } catch (_: JSONException) {
             WidgetState()
         }
     }
 
-    fun write(state: WidgetState, choices: Collection<WidgetChoice> = emptyList()) {
+    fun write(state: WidgetState, choices: Collection<WidgetChoice> = emptyList()): Boolean {
         val sessions = state.sessions
         fun encode(items: List<WidgetSession>) =
             JSONObject()
@@ -246,13 +240,19 @@ internal class WidgetStore(private val file: File) {
             left -= bytes
             kept.add(item)
         }
-        file.replaceWith(encode(sessions.items.filter { it in kept }))
+        return file.replaceWith(encode(sessions.items.filter { it in kept }))
     }
 }
 
 /** Writes the whole of [text] or leaves the file as it was. */
-internal fun File.replaceWith(text: String) {
+internal fun File.replaceWith(text: String): Boolean {
     val next = File(parentFile, "$name.new")
-    next.writeText(text)
-    if (!next.renameTo(this)) next.delete()
+    try {
+        next.writeText(text)
+        return next.renameTo(this)
+    } catch (_: IOException) {
+        return false
+    } finally {
+        if (next.isFile) next.delete()
+    }
 }

@@ -78,10 +78,10 @@ internal class WidgetChoiceStore(private val file: File) {
         }
     }
 
-    private fun store(choices: Map<Int, WidgetChoice>) {
+    private fun store(choices: Map<Int, WidgetChoice>): Boolean {
         val root = JSONObject()
         for ((id, choice) in choices) root.put(id.toString(), choice.json())
-        file.replaceWith(root.toString())
+        return file.replaceWith(root.toString())
     }
 
     private companion object {

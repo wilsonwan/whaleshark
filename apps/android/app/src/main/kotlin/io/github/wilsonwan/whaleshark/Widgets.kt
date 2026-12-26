@@ -205,8 +205,9 @@ internal class Widgets(
     fun write(state: WidgetState) =
         synchronized(guard) {
             val chosen = choices.read()
-            store.write(state, chosen.values)
+            if (!store.write(state, chosen.values)) return@synchronized false
             draw(state, chosen)
+            true
         }
 
     /** Reads files, so it does not belong on the main thread. */
@@ -256,11 +257,12 @@ internal class WidgetFeed(
     suspend fun choice(id: Int) = withContext(io) { widgets.choices.read()[id] ?: WidgetChoice() }
 
     suspend fun choose(id: Int, choice: WidgetChoice) = lock.withLock {
-        withContext(io) {
-            widgets.choices.save(id, choice)
-            widgets.render()
-        }
-        wanted()
+        val saved =
+            withContext(io) {
+                widgets.choices.save(id, choice).also { if (it) widgets.render() }
+            }
+        if (saved) wanted()
+        saved
     }
 
     /** Draws the widgets again from what is known. */
@@ -272,8 +274,7 @@ internal class WidgetFeed(
         withContext(io) {
             val before = widgets.read()
             val after = update(before)
-            if (after != before) widgets.write(after)
-            _state.value = after
+            _state.value = if (after == before || widgets.write(after)) after else before
         }
     }
 
