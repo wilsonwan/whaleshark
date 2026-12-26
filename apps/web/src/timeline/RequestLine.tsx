@@ -9,6 +9,7 @@ import {
   type RequestRecord,
   requestTitle,
 } from "../requests";
+import { SentFiles } from "../pictures";
 import { OriginLine, useOrigin } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
@@ -27,17 +28,28 @@ const mark = (record: RequestRecord) =>
 export function answerText(answer: QuestionAnswer | undefined): string {
   const parts = [...(answer?.chosen ?? [])];
   if (answer?.written) parts.push(answer.written);
-  return parts.length > 0 ? parts.join(", ") : "No answer";
+  return parts.length > 0 ? parts.join(", ") : answer?.attachments?.length ? "" : "No answer";
 }
 
-function Answers({ record }: { record: RequestRecord & { details: { kind: "question" } } }) {
+function Answers({
+  record,
+  item,
+}: {
+  item: string;
+  record: RequestRecord & { details: { kind: "question" } };
+}) {
   const answers = "answers" in record ? record.answers : [];
   return (
     <dl className="mt-1 flex flex-col gap-2 rounded-card bg-fill px-3 py-2">
       {record.details.questions.map((question, index) => (
         <div key={index} className="flex min-w-0 flex-col gap-0.5">
           <dt className="text-small text-muted wrap-anywhere">{question.text}</dt>
-          <dd className="whitespace-pre-wrap wrap-anywhere">{answerText(answers[index])}</dd>
+          <dd className="whitespace-pre-wrap wrap-anywhere">
+            {answerText(answers[index])}
+            {answers[index]?.attachments && (
+              <SentFiles item={item} files={answers[index].attachments} />
+            )}
+          </dd>
         </div>
       ))}
     </dl>
@@ -124,7 +136,10 @@ export function RequestLine({ item }: { item: RequestItem }) {
       <div {...panel}>
         {open && joined.length ? <Files asked={joined} /> : null}
         {open && item.details.kind === "question" ? (
-          <Answers record={item as RequestRecord & { details: { kind: "question" } }} />
+          <Answers
+            item={item.id}
+            record={item as RequestRecord & { details: { kind: "question" } }}
+          />
         ) : null}
       </div>
     </article>

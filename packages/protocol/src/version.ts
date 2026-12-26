@@ -73,6 +73,7 @@ export const gitSwitchFeature = "git-switch";
 export const gitFoldersFeature = "git-folders";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
+export const answerAttachmentsFeature = "answer-attachments";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
@@ -137,6 +138,7 @@ export const supportedFeatures: readonly string[] = [
   conversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
+  answerAttachmentsFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
@@ -373,6 +375,7 @@ export const serverFeatures: readonly string[] = [
   conversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
+  answerAttachmentsFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,

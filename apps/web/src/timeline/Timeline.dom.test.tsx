@@ -833,6 +833,26 @@ describe("a request line", () => {
     }
   });
 
+  test("a file-only answer appears under its question", async () => {
+    line({
+      details: question,
+      outcome: "answered",
+      answers: [
+        {
+          chosen: [],
+          written: null,
+          attachments: [{ kind: "file", id: "f", name: "Plan.txt", mediaType: null, size: 4 }],
+        },
+        { chosen: ["Tests"], written: null },
+      ],
+    });
+    await userEvent.setup().click(screen.getByRole("button", { name: "You answered 2 questions" }));
+    expect(screen.getByText("Plan.txt").closest("dd")?.previousElementSibling?.textContent).toBe(
+      "Which part first?",
+    );
+    expect(screen.queryByText("No answer")).toBeNull();
+  });
+
   test("an answered or dismissed question opens to show each question and its answer; the other request lines do not", async () => {
     const user = userEvent.setup();
     const { unmount } = line({

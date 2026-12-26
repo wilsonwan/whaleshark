@@ -1149,6 +1149,48 @@ describe("answering and the other actions", () => {
     return { fake, result };
   }
 
+  test.each([true, false])(
+    "the other computer takes files with answers only when announced (%s)",
+    async (supported) => {
+      const fake = fakeServer(
+        connectedState(1, "0.0.0", supported ? ["answer-attachments"] : [], "studio"),
+      );
+      const source = createServerSource(fake.server);
+      await flush();
+      await listAgentsOnConnect(fake);
+      fake.requests.length = 0;
+      const result = source.answer("s1", "r1", {
+        kind: "question",
+        answers: [
+          {
+            chosen: [],
+            written: null,
+            attachments: [{ name: "plan.txt", id: "plan", kind: "file", size: 2, mediaType: null }],
+          },
+        ],
+      });
+      if (!supported) {
+        expect((await result).ok).toBe(false);
+        expect(fake.requests).toEqual([]);
+      } else {
+        expect(fake.requests[0]).toMatchObject({
+          method: "sessions.answer",
+          params: {
+            session: "s1",
+            request: "r1",
+            answer: {
+              kind: "question",
+              answers: [{ chosen: [], written: null, attachments: ["plan"] }],
+            },
+          },
+        });
+        fake.reply({ outcome: "result", connection: 1, result: {} });
+        expect((await result).ok).toBe(true);
+      }
+      source.close();
+    },
+  );
+
   test("an approval, a question, a dismissal and a trust answer call sessions.answer", async () => {
     const answers = [
       [{ kind: "approval", choice: "once" } as const, { kind: "approval", choice: "once" }],

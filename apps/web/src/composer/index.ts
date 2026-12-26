@@ -1,5 +1,5 @@
 export { AttachmentChips } from "./AttachmentChips";
-export { sizeText } from "./attachments";
+export { sizeText, blockedBy } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
@@ -14,6 +14,7 @@ export {
   newSessionKey,
   sessionDraft,
   uploaded,
+  readyFiles,
 } from "./drafts";
 export { mostSavedCharacters } from "./draft-store";
 export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";

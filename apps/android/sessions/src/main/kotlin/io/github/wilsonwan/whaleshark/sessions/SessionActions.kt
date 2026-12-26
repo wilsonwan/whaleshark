@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.AppOperation
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
@@ -863,6 +864,12 @@ class SessionActions(
             val details =
                 requests.available(session, request)
                     ?: return Failure("Open this request before answering it.")
+            if (
+                answer is Answer.Questions &&
+                    answer.answers.any { it.attachments.isNotEmpty() } &&
+                    ANSWER_ATTACHMENTS !in connection.features
+            )
+                return Failure("This computer cannot take files with an answer.")
             if (!answer.matches(details)) return Failure("Choose a valid answer for this request.")
             return client.call(
                 answerRequest(session, request.id, details, answer),

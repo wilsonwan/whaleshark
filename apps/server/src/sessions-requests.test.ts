@@ -316,6 +316,10 @@ describe("requests", () => {
       { chosen: ["lint"], written: null },
     ];
     test.each([
+      [
+        "a file where no writing is allowed",
+        [fitting[0], { chosen: ["lint"], written: null, attachments: ["file"] }],
+      ],
       ["too few entries", [fitting[0]]],
       ["a label not among its options", [{ chosen: ["secret-label"], written: null }, fitting[1]]],
       [

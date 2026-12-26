@@ -268,6 +268,7 @@ export class Draft {
     failure: null,
   };
   #announcement = 0;
+  #uploadsTo?: Draft;
   #listeners = new Set<() => void>();
   #place: Place | undefined;
   /** What this window last read or wrote in the store. */
@@ -506,8 +507,21 @@ export class Draft {
     this.update({ chips: this.#state.chips.filter((other) => other !== chip) });
   }
 
+  moveFilesTo(box: Draft) {
+    const chips = this.#state.chips.filter(
+      ({ state }) => state === "ready" || state === "uploading",
+    );
+    if (!chips.length) return;
+    this.#uploadsTo = box;
+    this.update({ chips: this.#state.chips.filter((chip) => !chips.includes(chip)) });
+    box.update({ chips: [...box.read().chips, ...chips] });
+  }
+
   finish(chip: Chip, result: Exclude<Chip, { state: "uploading" }>) {
-    if (!this.#state.chips.includes(chip)) return;
+    if (!this.#state.chips.includes(chip)) {
+      this.#uploadsTo?.finish(chip, result);
+      return;
+    }
     const completed = {
       ...result,
       ...(chip.paste && { paste: chip.paste }),

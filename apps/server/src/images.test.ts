@@ -109,6 +109,45 @@ async function replied(text: string) {
   return { session: own, item: await itemOf("agent", own) };
 }
 
+test("a picture sent in an answer is read only from that request", async () => {
+  const own = await startSession(client, "fake", project);
+  await turn(client, own, "question");
+  const request = known(await timeline(client, own)).find((item) => item.kind === "request")!;
+  const { attachment } = await client.client.upload({ name: "plan.png", bytes: png("plan") });
+  const source = {
+    kind: "sent" as const,
+    session: own,
+    item: request.id,
+    attachment: attachment.id,
+  };
+  expect(await code(source)).toBe(errorCode.notFound);
+  const params = {
+    session: own,
+    request: request.request,
+    answer: {
+      kind: "question" as const,
+      answers: [
+        { chosen: [], written: null, attachments: [attachment.id] },
+        { chosen: ["Lint"], written: null },
+      ],
+    },
+  };
+  const older = await RawClient.connect(socketPath);
+  try {
+    older.hello();
+    older.write(encodeMessage({ type: "request", id: 1, method: "sessions.answer", params }));
+    expect(await older.reply(1)).toMatchObject({ error: { code: errorCode.unsupported } });
+  } finally {
+    older.destroy();
+  }
+  expect(await timeline(client, own)).toContainEqual(
+    expect.objectContaining({ request: request.request, outcome: "open" }),
+  );
+  await client.client.call("sessions.answer", params);
+  expect(await page(source)).toMatchObject({ mediaType: "image/png", size: 64 });
+  expect(await code({ ...source, item: await itemOf("user", own) })).toBe(errorCode.notFound);
+});
+
 test("an image is read from the message it was sent with, and from no other", async () => {
   const upload = async (name: string, bytes: Buffer) =>
     (await client.client.upload({ name, bytes })).attachment.id;

@@ -56,6 +56,7 @@ import {
   type AppWork,
   messageKeysFeature,
   quotePlacesFeature,
+  answerAttachmentsFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -2052,11 +2053,24 @@ export function createServerSource(
     answer: (session, request, answer) => {
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
+      if (
+        answer.kind === "question" &&
+        answer.answers?.some((one) => one.attachments?.length) &&
+        !announces(answerAttachmentsFeature)
+      )
+        return Promise.resolve(failed("This computer cannot take files with an answer."));
       const given =
         answer.kind === "question"
           ? {
               kind: answer.kind,
-              answers: answer.answers?.map((one) => ({ ...one, chosen: [...one.chosen] })) ?? null,
+              answers:
+                answer.answers?.map((one) => ({
+                  written: one.written,
+                  chosen: [...one.chosen],
+                  ...(one.attachments?.length && {
+                    attachments: one.attachments.map((file) => file.id),
+                  }),
+                })) ?? null,
             }
           : answer;
       return call("sessions.answer", { session, request, answer: given }, () => undefined);

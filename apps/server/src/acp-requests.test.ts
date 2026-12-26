@@ -447,6 +447,13 @@ test("the maximum form accepts exact labels, properties and written answers", ()
     content: { "0": values[15], text: written },
   });
   expect(formResponse(shown.fields, answers.slice(1))).toBeUndefined();
+  const attached = written + "\nAttached file: /project/photo.png";
+  expect(
+    formResponse(shown.fields, [
+      ...answers.slice(0, 7),
+      { chosen: [], written: attached, attachments: ["photo"] },
+    ]),
+  ).toMatchObject({ content: { text: attached } });
 });
 
 test.each([{ status: "completed" }, { status: "failed" }, { rawInput: { command: "pwd" } }])(

@@ -41,6 +41,7 @@ import {
   requestDetailsSchema,
   type ArchivedPlace,
   type ItemContent,
+  type QuestionAnswer,
   type ParsedParams,
   type Delivery,
   type Page,
@@ -424,6 +425,13 @@ const deferredDenial = Symbol("deferred denial");
 interface TurnStart {
   pending?: Promise<Record<string, never>>;
 }
+
+type StoredClosing =
+  | Exclude<Closing, { answers: unknown }>
+  | {
+      outcome: "answered";
+      answers: NonNullable<Extract<ItemContent, { kind: "request" }>["answers"]>;
+    };
 
 interface ModeChange {
   id: string;
@@ -2567,13 +2575,17 @@ export class Sessions implements ToolSessions {
       request.settle(value);
       return {};
     }
+    const { prepared, reply, fileIds } =
+      "answers" in closing
+        ? this.#prepareAnswers(live, closing.answers)
+        : { prepared: closing, reply: params.answer, fileIds: [] };
     const defer = follows && "denyStops" in request && request.denyStops && live.turn !== undefined;
     this.#closeRequests(
       live,
       turn,
       [request],
       {
-        ...closing,
+        ...prepared,
         ...(source && { answeredBy: { session: source.session } }),
         ...(instead !== undefined && !follows && { instead }),
       },
@@ -2581,6 +2593,7 @@ export class Sessions implements ToolSessions {
         ? { write: () => this.#cutOff.deferInstead(live.record.id, instead), notices: [] }
         : undefined,
     );
+    if (live.turn && fileIds.length) this.#options.attachments.hold(live.turn, fileIds);
     const key = "key" in request ? request.key : undefined;
     queueMicrotask(() => {
       if (key === undefined) return;
@@ -2589,7 +2602,7 @@ export class Sessions implements ToolSessions {
           key,
           follows && params.answer.kind === "approval"
             ? { kind: "approval", choice: params.answer.choice }
-            : params.answer,
+            : reply,
         );
       } catch (error) {
         this.#options.log(
@@ -2599,6 +2612,41 @@ export class Sessions implements ToolSessions {
       if (follows && !defer) this.#sendInstead(live, instead);
     });
     return {};
+  }
+
+  #prepareAnswers(live: Live, answers: QuestionAnswer[]) {
+    const adapter = this.adapter(live.record.agent);
+    const seen = new Set<string>();
+    const stored: Extract<StoredClosing, { answers: unknown }>["answers"] = [];
+    const handed: QuestionAnswer[] = [];
+    for (const answer of answers) {
+      const { chosen, written, attachments } = answer;
+      if (!attachments?.length) {
+        stored.push({ chosen, written });
+        handed.push(answer);
+        continue;
+      }
+      for (const id of attachments) {
+        if (seen.has(id))
+          throw new MethodError(
+            errorCode.invalidParams,
+            "An attachment can go with only one answer.",
+          );
+        seen.add(id);
+      }
+      const files = this.#options.attachments.check(attachments, adapter.id, {
+        ...adapter.capabilities,
+        audio: false,
+      });
+      const paths = this.#handed(files).map((file) => `Attached file: ${file.path}`);
+      stored.push({ chosen, written, attachments: files.map(publicAttachment) });
+      handed.push({ ...answer, written: [written, ...paths].filter(Boolean).join("\n") });
+    }
+    return {
+      prepared: { outcome: "answered" as const, answers: stored },
+      reply: { kind: "question" as const, answers: handed },
+      fileIds: [...seen],
+    };
   }
 
   /** The agent took no reason with the refusal, so the person's words follow as their message. */
@@ -4797,6 +4845,7 @@ export class Sessions implements ToolSessions {
     {
       key,
       details: reported,
+      answerLimits,
       personOnly,
       background,
       folder,
@@ -4853,7 +4902,7 @@ export class Sessions implements ToolSessions {
         ...base,
         kind: details.kind,
         key,
-        form: answerForm(details),
+        form: answerForm(details, answerLimits),
         ...(details.kind === "question" && personOnly && { personOnly }),
         ...(denyStops && { denyStops }),
       },
@@ -4985,7 +5034,7 @@ export class Sessions implements ToolSessions {
     live: Live,
     turn: RequestScope,
     requests: readonly OpenRequest[],
-    closing: Closing & { answeredBy?: { session: string } },
+    closing: StoredClosing & { answeredBy?: { session: string } },
     settings?: { write: () => void; notices: string[] },
   ): void {
     const now = this.#clock.now();
@@ -4995,6 +5044,12 @@ export class Sessions implements ToolSessions {
     const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : state };
     live.timeline.commit(() => {
       settings?.write();
+      if ("answers" in closing) {
+        const sent = closing.answers.flatMap(
+          (answer) => answer.attachments?.map((file) => file.id) ?? [],
+        );
+        if (sent.length) this.#options.attachments.send(sent, now);
+      }
       for (const request of requests) this.#writeClosed(live, request, closing, now);
       for (const text of settings?.notices ?? [])
         live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
@@ -5053,7 +5108,7 @@ export class Sessions implements ToolSessions {
     for (const { request } of answered) request.settle(trusted);
   }
 
-  #writeClosed(live: Live, request: OpenRequest, closing: Closing, now: number): void {
+  #writeClosed(live: Live, request: OpenRequest, closing: StoredClosing, now: number): void {
     const stored = this.#store.item(live.record.id, request.id);
     if (stored === undefined) {
       throw new Error(`The item of request ${request.id} of session ${live.record.id} is missing`);
@@ -6847,7 +6902,7 @@ export class Sessions implements ToolSessions {
         throw new SettingsError("busy", "The calling turn is no longer running");
     };
     const commit =
-      (requests: SettingsRequest[], closing: Closing): SettingsCommit =>
+      (requests: SettingsRequest[], closing: StoredClosing): SettingsCommit =>
       (write, notices) =>
         this.#closeRequests(live, turn, requests, closing, { write, notices });
     return {
