@@ -76,6 +76,7 @@ internal data class SavedDraft(
     val kept: List<KeptMessage> = emptyList(),
     val revision: Long? = null,
     val uncertainRemoval: Boolean = false,
+    val handledAnswers: List<AnswerKey> = emptyList(),
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -171,6 +172,10 @@ internal class DraftFiles(folder: () -> File) {
                     put("hidden", message.hidden)
                 }
             }
+        if (draft.handledAnswers.isNotEmpty())
+            putJsonArray("recovered") {
+                for (answer in draft.handledAnswers) addJsonObject { answer.writeTo(this) }
+            }
         putPending(draft.pending)
         draft.aside?.let { put("aside", it.encode()) }
     }
@@ -202,6 +207,8 @@ internal class DraftFiles(folder: () -> File) {
                 },
                 row["revision"]?.jsonPrimitive?.content?.toLong(),
                 uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+                handledAnswers =
+                    row["recovered"]?.jsonArray.orEmpty().map { AnswerKey(it.jsonObject) },
             )
         return row.needed("at").toLong() to draft
     }

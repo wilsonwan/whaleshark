@@ -154,6 +154,62 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun anAnswerConfirmedAfterTheActivityWasSavedStaysOutOfTheBox() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val drafts = load()
+        val before = owner(fake, drafts)
+        before.selected.value = "s"
+        fake.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val request = checkNotNull(before.composer?.request)
+        val response = Response().write("submitted", false)
+        request.update(0) { response }
+        request.answer(checkNotNull(before.connection), Answer.Questions(listOf(response.answer())))
+        assertTrue(request.busy)
+        val bundle = drafts.answers.save()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.answer").size)
+        assertEquals("[]", drafts.answers.save())
+        assertTrue(drafts[inSession].empty)
+        drafts[inNew] = Draft("other")
+        saveUntil(drafts) { kept().any { "other" in it } }
+        before.cancel()
+
+        val restored = load()
+        restored.answers.restore(bundle)
+        owner(fake, restored)
+        assertEquals("", restored[inSession].text)
+        assertNull(restored.notes[inSession])
+        assertEquals("[]", restored.answers.save())
+    }
+
+    @Test
+    fun aSavedAnswerAlreadyReturnedToTheDraftIsNotAddedAgain() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val drafts = load()
+        drafts[inSession] = Draft("ordinary")
+        val before = owner(fake, drafts)
+        before.selected.value = "s"
+        fake.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        checkNotNull(before.composer?.request).update(0) { Response().write("half", false) }
+        val bundle = drafts.answers.save()
+        fake.change(FakeMachine.session("s"))
+        testScheduler.runCurrent()
+        assertEquals("ordinary\n\nhalf", drafts[inSession].text)
+        saveUntil(drafts) { kept().singleOrNull()?.contains("half") == true }
+        before.cancel()
+
+        val restored = load()
+        restored.answers.restore(bundle)
+        owner(fake, restored)
+        assertEquals("ordinary\n\nhalf", restored[inSession].text)
+        assertEquals("[]", restored.answers.save())
+    }
+
+    @Test
     fun aCompleteTemporaryDraftIsDiscarded() {
         DraftFiles { phone.root }.write(SavedDraft(inSession, "unfinished"))
         val temporary = folder.resolve("draft1.tmp")

@@ -230,18 +230,55 @@ class KeptListScreenTest : ShellFixture() {
     }
 
     @Test
-    fun aMessageCanBeWrittenAndSentToASessionOfTheLastList() = runTest {
+    fun aQuestionClosedWhileThePhoneWasAwayReturnsItsWordsOnce() = runTest {
+        val before = HalfAnswers()
+        val key = AnswerKey("m", "old", "epoch-1", "r", 1)
+        val asked =
+            RequestDetails.Questions(listOf(Question("Which?", null, emptyList(), false, true)))
+        before.keep(key, asked, listOf(Response().write("half written", false)))
+        app.drafts.answers.restore(before.save())
+        val fake = openWithLine(null)
+        tag("message").performTextReplacement("ordinary draft")
+        assertEquals(listOf("half written"), app.drafts.answers.written(key))
+        fake.connect()
+        compose.waitUntil(5000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("kept-of-conversation").fetchSemanticsNodes().isEmpty()
+        }
+        tag("message").assertTextContains("ordinary draft\n\nhalf written")
+        compose
+            .onNodeWithText(
+                "The question no longer waits for an answer. What you wrote is in the box."
+            )
+            .assertExists()
+        assertTrue(app.drafts.answers.written(key).isEmpty())
+    }
+
+    @Test
+    fun aMessageCanBeWrittenAndSentToASessionOfTheLastList() =
+        sendFromList(session("From last time"))
+
+    @Test
+    fun aMessageCanWaitForAWorkingSessionOfTheLastList() =
+        sendFromList(session("Working").copy(state = SessionState.WORKING))
+
+    @Test
+    fun aMessageCanWaitForAQuestionOnTheLastList() =
+        sendFromList(session("Asks", request = SessionRequest("r", "question", 5, 1)))
+
+    private fun sendFromList(saved: EntityData.Session) = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("old")))
         fake.features = listOf(MESSAGE_KEYS)
         supply(fake)
-        KeptLists { app.noBackupFilesDir }.write("m", list("old" to session("From last time")))
+        KeptLists { app.noBackupFilesDir }.write("m", list("old" to saved).forTheList())
         openSavedMachine()
         awaitTag("session-old")
         tap("session-old")
         flush()
         awaitTag("message")
         tag("message").performTextReplacement("while away")
+        tag("send").assertIsEnabled()
         tap("send")
         compose.waitUntil(5000) {
             testScheduler.runCurrent()
