@@ -1,9 +1,11 @@
 export const serverChannels = {
+  media: "server:media",
   install: "server:install",
   /** Invoke: the page reads the current connection state. */
   getState: "server:get-state",
   /** Invoke: the page sends a request, with a method name, a params object and its options. */
   request: "server:request",
+  uploadPart: "server:upload-part",
   upload: "server:upload",
   dropUpload: "server:drop-upload",
   /** Message: the page answers on a transfer that it opened. */

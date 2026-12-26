@@ -207,9 +207,9 @@ private fun ComputerRow(
     computers: List<Machine>,
     choice: ReadAloudChoice,
     chosen: Machine?,
-    choose: (String?) -> Unit,
+    choose: (String) -> Unit,
 ) {
-    val session = PickEntry("", "The computer of the session")
+    val session = PickEntry(SESSION_COMPUTER, "The computer of the session")
     val picks =
         listOf(session) +
             computers.map {
@@ -227,13 +227,12 @@ private fun ComputerRow(
         "Computer",
         "read-computer",
         picks,
-        choice.computer.orEmpty(),
+        choice.computer ?: SESSION_COMPUTER,
         if (choice.with == ReadWith.CLOUD) "Holds the key and talks to the service"
         else "Runs the model",
         if (choice.computer == null) session.name else chosen?.name ?: "Not connected here",
-    ) {
-        choose(it.ifEmpty { null })
-    }
+        choose,
+    )
 }
 
 @Composable

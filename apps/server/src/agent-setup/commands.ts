@@ -30,21 +30,22 @@ function display(program: Program, args: readonly string[]) {
 }
 
 /** The installed agent and the arguments that update it, or undefined when it is to be installed. */
-function updater(setup: Setup, env: AgentEnvironment, state: AgentState) {
+function updater(setup: Setup, program: Program | undefined, state: AgentState) {
   const args = setup.install?.command && setup.install.update;
-  const program = state !== "missing" && args ? setup.signIn?.program(env) : undefined;
-  return program && args && usable(program, args) ? { program, args } : undefined;
+  return state !== "missing" && program && args && usable(program, args)
+    ? { program, args }
+    : undefined;
 }
 
 export function setupOffer(
   setup: Setup,
   env: AgentEnvironment,
   state: AgentState,
-  signInEnv = env,
+  checked?: Program,
 ) {
   const { install, signIn } = setup;
-  const program = signIn?.program(signInEnv);
-  const update = updater(setup, env, state);
+  const program = signIn?.program(env);
+  const update = updater(setup, checked ?? program, state);
   return agentSetupSchema.parse({
     install: install
       ? {
@@ -103,10 +104,10 @@ ${shell} "$script/install"`;
 function installProgram(
   setup: Setup,
   install: AgentInstall & { command: string },
-  env: AgentEnvironment,
+  program: Program | undefined,
   state: AgentState,
 ): Program {
-  const update = updater(setup, env, state);
+  const update = updater(setup, program, state);
   const run = update ? 'exec "$@"' : withoutInput(install.command);
   return {
     command: "bash",
@@ -125,6 +126,7 @@ export function setupProgram(
   { action, provider, apiKey }: ParsedParams<"agents.setupStart">,
   env: AgentEnvironment,
   state: AgentState,
+  checked?: Program,
 ): Program {
   const setup = adapter.setup ?? {};
   const signIn = action === "signIn" && setup.signIn;
@@ -141,7 +143,12 @@ export function setupProgram(
   if (install && !agentSetupSchema.safeParse({ install, signIn: null }).success)
     throw unsupported(action);
   if (action === "install" && install?.command)
-    return installProgram(setup, { ...install, command: install.command }, env, state);
+    return installProgram(
+      setup,
+      { ...install, command: install.command },
+      checked ?? (state === "missing" ? undefined : setup.signIn?.program(env)),
+      state,
+    );
   if (!signIn) throw unsupported(action);
   const program = signIn.program(env);
   if (!program)

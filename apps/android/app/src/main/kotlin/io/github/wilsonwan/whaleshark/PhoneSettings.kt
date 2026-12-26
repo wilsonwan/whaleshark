@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.core.content.edit
+import io.github.wilsonwan.whaleshark.protocol.ForgeTab
+import io.github.wilsonwan.whaleshark.saved.KeptFilter
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import kotlinx.coroutines.CoroutineDispatcher
@@ -32,6 +34,18 @@ internal class PhoneSettings(
 ) {
     private val store = OrderedPreferences("phone", scope, context, io)
     private val modes = context?.getSystemService(UiModeManager::class.java)
+
+    var issueFilters by mutableStateOf(shared[Settings.issueFilters])
+        private set
+
+    var pullRequestFilters by mutableStateOf(shared[Settings.pullRequestFilters])
+        private set
+
+    fun keepFilters(tab: ForgeTab, items: List<KeptFilter>) {
+        require(tab != ForgeTab.RUNS)
+        shared[if (tab == ForgeTab.ISSUES) Settings.issueFilters else Settings.pullRequestFilters] =
+            items
+    }
 
     var theme by mutableStateOf(Theme.SYSTEM)
         private set
@@ -58,6 +72,9 @@ internal class PhoneSettings(
     init {
         shared.onChange { name ->
             when (name) {
+                Settings.issueFilters.name -> issueFilters = shared[Settings.issueFilters]
+                Settings.pullRequestFilters.name ->
+                    pullRequestFilters = shared[Settings.pullRequestFilters]
                 Settings.theme.name -> showTheme()
                 Settings.askArchive.name -> askArchive = shared[Settings.askArchive]
                 Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]

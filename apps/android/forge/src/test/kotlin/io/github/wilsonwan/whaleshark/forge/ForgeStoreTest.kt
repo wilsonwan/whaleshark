@@ -684,6 +684,59 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun compareOnlyOnServersThatCheckThePull() = runTest {
+        with(Fixture(this)) {
+            fake.features += "forge-since-look"
+            open(ForgeTab.PULLS, "42")
+            val page = script.example("changedFiles")
+            val file =
+                page.getValue("items").jsonArray.first().jsonObject.patch {
+                    put("blob", "d".repeat(40))
+                }
+            script.enqueue("changedFiles", page.patch { put("items", JsonArray(listOf(file))) })
+            store.section(PullTab.Files)
+            flush()
+            assertEquals("d".repeat(40), view.selection.files!!.items.single().blob)
+            val comparison = calls("changedFiles").single().getValue("comparison")
+            val seen = "e".repeat(40)
+            store.openFile("lib/a", seen)
+            flush()
+            assertEquals(comparison, calls("fileDiff").single()["comparison"])
+            assertEquals(JsonPrimitive(seen), calls("fileDiff").single()["since"])
+            assertFalse(store.canChoose(view))
+            store.refresh()
+            flush()
+            assertEquals(2, calls("fileDiff").size)
+            assertEquals(JsonPrimitive(seen), calls("fileDiff").last()["since"])
+            assertEquals(seen, view.selection.since)
+            store.openFile("lib/a")
+            flush()
+            assertNull(view.selection.since)
+            assertFalse("since" in calls("fileDiff").last())
+            val diff = script.example("fileDiff")
+            script.enqueue("fileDiff", diff.patch { put("fallback", "history") })
+            store.openFile("lib/a", seen)
+            flush()
+            assertNull(view.selection.since)
+            assertEquals("history", view.selection.diff!!.fallback)
+        }
+    }
+
+    @Test
+    fun anOlderServerGetsOnlyTheWholeFileRequest() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.section(PullTab.Files)
+            flush()
+            assertFalse("comparison" in calls("changedFiles").single())
+            store.openFile("lib/a", "e".repeat(40))
+            flush()
+            assertFalse("since" in calls("fileDiff").single())
+            assertNull(view.selection.since)
+        }
+    }
+
+    @Test
     fun pullConversationFilesAndProposal() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")

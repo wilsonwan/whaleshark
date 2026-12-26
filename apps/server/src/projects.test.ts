@@ -109,6 +109,20 @@ describe("projects", () => {
     expect(directory.seq).toBe(2);
   });
 
+  test("only ordinary folders use the limit, including when made from a session", () => {
+    const { projects } = setup(2);
+    const first = projects.add("/private/a", "ask", "a");
+    const next = projects.add("/private/b", "ask", "b");
+    projects.add("/one");
+    projects.promote(first, "/two");
+    expect(projects.add("/private/c", "ask", "c").withoutFolder).toBe(true);
+    expect(refusal(() => projects.promote(next, "/three"))).toMatchObject({
+      code: "too_many_projects",
+    });
+    expect(projects.get(next.id)).toEqual(next);
+    expect(refusal(() => projects.add("/three"))).toMatchObject({ code: "too_many_projects" });
+  });
+
   test("the production limit is 1,000", () => {
     expect(maxProjects).toBe(1000);
   });

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal data class LinePlace(
@@ -92,6 +93,12 @@ internal class ReviewComments(
     var removed by mutableStateOf<LineComment?>(null)
         private set
 
+    var saving by mutableStateOf(false)
+        private set
+
+    val busy
+        get() = saving || sending
+
     var sending by mutableStateOf(false)
         private set
 
@@ -155,23 +162,33 @@ internal class ReviewComments(
     /**
      * Puts all that wait into the message box, for a person who wants to write more around them.
      */
-    fun addToMessage() {
+    fun addToMessage(done: () -> Unit): Job? {
+        if (busy) return null
         save()
         val comments = waiting
-        if (comments.isEmpty()) return
+        if (comments.isEmpty()) return null
         val key = DraftKey(machine.machineId, session)
-        val draft = machine.drafts[key]
         val source = if (comments.size == 1) "1 comment" else "${comments.size} comments"
         val excerpt = Excerpt(ExcerptKind.COMMENTS, source, commentsMessage(comments))
-        machine.drafts[key] = draft.withExcerpts(draft.excerpts + excerpt)
-        keep(emptyList())
+        saving = true
+        return machine.scope.launch {
+            try {
+                failure = machine.drafts.saveExcerpt(key, excerpt)
+                if (failure == null) {
+                    keep(waiting.filter { it !in comments })
+                    done()
+                }
+            } finally {
+                saving = false
+            }
+        }
     }
 
     /** Sends all that wait as one message, the way the message box would send it now. */
     fun send(done: () -> Unit) {
         save()
         val comments = waiting
-        if (sending || comments.isEmpty()) return
+        if (busy || comments.isEmpty()) return
         val text = commentsMessage(comments)
         val way = machine.messageWay(session, "comments")
         failure =

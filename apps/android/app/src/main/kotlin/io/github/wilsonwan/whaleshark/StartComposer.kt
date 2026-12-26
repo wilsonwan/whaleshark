@@ -43,6 +43,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -108,7 +109,7 @@ internal fun StartComposer(
             busy -> "Starting the session."
             offline != null -> offline.text
             choices.project == null -> "Choose a folder."
-            !form.worktree.ready ->
+            choices.project.id != NO_FOLDER && !form.worktree.ready ->
                 if (form.worktree.known) "Choose where to work."
                 else "Checking where the session can work."
             read == null -> "Loading agents."
@@ -136,7 +137,7 @@ internal fun StartComposer(
         val now = sessions.link.directory.snapshot.value
         return begin(form.choices(now, now.projectList(null)))
     }
-    val dictation = connection?.takeIf { "dictation" in it.features }
+    val dictation = connection?.takeIf { form.machine.dictation.available(it) }
     val talk = rememberTalk(form) { beginWritten() }
     val talking = form.conversation != null
     val listening = form.dictating && !talking
@@ -238,7 +239,8 @@ internal fun StartComposer(
                         .find { it.entry.id == id }
                         ?.let { actions.move(it, project?.on(id)?.id) }
                 }
-                if (choices.project != null) PlaceChip(form.worktree, !held)
+                if (choices.project != null && choices.project.id != NO_FOLDER)
+                    PlaceChip(form.worktree, !held)
             }
         } else form.failure?.let { MessageLine(it) }
         form.conversation?.let { ConversationBar(it) }
@@ -317,7 +319,7 @@ private fun ProjectChip(
         "new-project",
         label = "Folder: ${current?.name ?: "none"}",
         icon = {
-            if (current == null)
+            if (current == null || current.id == NO_FOLDER)
                 Icon(LineIcons.folder, contentDescription = null, Modifier.size(16.dp))
             else ProjectMark(machine.sessions, current.id, current.name, size = 20.dp)
         },
@@ -383,6 +385,16 @@ private fun ProjectSheet(
                     actions.addProject()
                 }
             }
+            if (
+                machine.sessions?.connection?.features?.contains(NO_FOLDER) == true &&
+                    "No folder".contains(query, ignoreCase = true)
+            )
+                item {
+                    Option("No folder", "new-project-none", selected = current == NO_FOLDER) {
+                        close()
+                        machine.sessions.newSession.chooseProject(NO_FOLDER)
+                    }
+                }
         }
     }
 }

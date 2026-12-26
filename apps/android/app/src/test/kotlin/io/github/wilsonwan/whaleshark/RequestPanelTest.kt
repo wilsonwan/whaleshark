@@ -1,5 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.Activity
+import android.content.Intent
+import android.database.MatrixCursor
+import android.provider.OpenableColumns
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +23,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
@@ -219,6 +226,79 @@ class RequestPanelTest : ConversationFixture() {
                 text("echoed").assertDoesNotExist()
             }
         }
+    }
+
+    @Test
+    fun aWrittenAnswerWaitsForThePickerAndKeepsEditsUntilTheFileArrives() = runTest {
+        val machine =
+            open(0) {
+                drop()
+                features += ANSWER_ATTACHMENTS
+                connect()
+                capabilities("images", "files")
+            }
+        machine.play("s", Turn.QUESTION)
+        settle()
+        compose
+            .onNode(hasTestTag("attach") and hasAnyAncestor(hasTestTag("question-0")))
+            .performClick()
+        settle()
+        tag("attach-camera").assertExists()
+        tag("attach-photo").assertExists()
+        tag("attach-file").performClick()
+        val activity = compose.activity
+        val first = shadowOf(activity).nextStartedActivityForResult
+        tag("written-0").performTextReplacement("Here")
+        send.assertIsNotEnabled()
+        compose.runOnIdle {
+            activity.activityResultRegistry.dispatchResult(
+                first.requestCode,
+                Activity.RESULT_CANCELED,
+                null,
+            )
+        }
+        send.assertIsEnabled()
+
+        val provider = PickProvider()
+        val read = CountDownLatch(1)
+        provider.cursor = {
+            check(read.await(20, TimeUnit.SECONDS))
+            provider.cursor = null
+            MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                addRow(arrayOf<Any?>("report.pdf", 3L))
+            }
+        }
+        provider.install(activity.application)
+        shadowOf(activity.contentResolver)
+            .registerInputStream(provider.uri, "pdf".byteInputStream())
+        compose
+            .onNode(hasTestTag("attach") and hasAnyAncestor(hasTestTag("question-0")))
+            .performClick()
+        settle()
+        tag("attach-file").performClick()
+        val second = shadowOf(activity).nextStartedActivityForResult
+        settle()
+        compose.runOnIdle {
+            activity.activityResultRegistry.dispatchResult(
+                second.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(provider.uri),
+            )
+        }
+        try {
+            compose.waitUntil(10_000) { provider.queries.isNotEmpty() }
+            tag("written-0").performTextReplacement("Here it is")
+            settle()
+            send.assertIsNotEnabled()
+        } finally {
+            read.countDown()
+        }
+        await(hasText("report.pdf"))
+        settle()
+        send.assertIsEnabled()
+        val answer = sessions.composer!!.request!!.responses.single().answer()
+        assertEquals("Here it is", answer.written)
+        assertEquals("report.pdf", answer.attachments.single().name)
     }
 
     @Test

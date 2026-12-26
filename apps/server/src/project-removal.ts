@@ -8,7 +8,12 @@ import {
 import type { Attachments } from "./attachments/attachments.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
-import { deleteProjectRecords, isRemovedProject, projectSessionIds } from "./project-records.ts";
+import {
+  type DeletedProjectRecords,
+  deleteProjectRecords,
+  isRemovedProject,
+  projectSessionIds,
+} from "./project-records.ts";
 import type { Projects } from "./projects.ts";
 import type { Recordings } from "./recordings/recordings.ts";
 import type { Schedules } from "./schedules/schedules.ts";
@@ -36,7 +41,7 @@ export interface ProjectRemovalsOptions {
   >;
   screenshots: Pick<Screenshots, "removeSessions">;
   recordings: Pick<Recordings, "removeSessions">;
-  schedules: Pick<Schedules, "visible" | "delete">;
+  schedules: Pick<Schedules, "visible">;
   terminals: Pick<Terminals, "list">;
   closeTerminals: (target: { session: string } | { project: string }) => Promise<void>;
   worktrees: Pick<Worktrees, "check">;
@@ -94,9 +99,9 @@ export class ProjectRemovals {
   async preview(id: string): Promise<ProjectRemoval> {
     const project = this.#project(id);
     const { db, sessions, schedules, terminals } = this.#options;
-    const ids = projectSessionIds(db, id);
     const candidates = this.#worktrees(id);
     const verdicts = await Promise.all(candidates.map((candidate) => this.#check(id, candidate)));
+    const ids = projectSessionIds(db, id);
     const kept = candidates.filter((_, index) => {
       const verdict = verdicts[index]!;
       return !verdict.removable && verdict.present;
@@ -116,36 +121,35 @@ export class ProjectRemovals {
     };
   }
 
-  remove(id: string): Promise<{ kept: KeptWorktrees }> {
+  remove(id: string, confirmedSessions?: number): Promise<{ kept: KeptWorktrees }> {
     const running = this.#running.get(id);
     if (running) return running;
     if (isRemovedProject(this.#options.db, id)) return Promise.resolve({ kept: keptList([]) });
     this.#project(id);
-    const removal = this.#remove(id).finally(() => this.#running.delete(id));
+    const removal = this.#remove(id, confirmedSessions).finally(() => this.#running.delete(id));
     this.#running.set(id, removal);
     return removal;
   }
 
-  async #remove(id: string): Promise<{ kept: KeptWorktrees }> {
-    const { db, sessions, schedules, closeTerminals, log } = this.#options;
+  async #remove(id: string, confirmedSessions?: number): Promise<{ kept: KeptWorktrees }> {
+    const { db, sessions, closeTerminals, log } = this.#options;
     const ids = projectSessionIds(db, id);
+    if (confirmedSessions !== undefined && confirmedSessions !== ids.length)
+      throw new MethodError(
+        errorCode.changed,
+        "The counts changed. Review them before you remove the folder.",
+      );
     log(`Removing the project ${id} with ${ids.length} sessions`);
     await sessions.stopProject(id, ids);
     try {
       await closeTerminals({ project: id });
       for (const session of ids) await closeTerminals({ session });
-      for (const { schedule } of schedules.visible(id)) schedules.delete(schedule.id);
       await this.#options.forgetFiles(ids);
       const kept = await this.#removeWorktrees(id);
       const deleted = inTransaction(db, () => deleteProjectRecords(db, id, this.#options.now()));
       sessions.forgetProject(id, deleted);
       this.#options.projects.forget(id);
-      this.#options.attachments.removeFiles(deleted.attachments);
-      sessions.pages.removeFiles(deleted.pages);
-      sessions.builds.removeSessions(deleted.sessions);
-      sessions.proofs.removeSessions(deleted.sessions);
-      this.#options.screenshots.removeSessions(deleted.sessions);
-      this.#options.recordings.removeSessions(deleted.sessions);
+      this.removeFiles(deleted);
       try {
         this.#options.variables.remove(id);
       } catch {
@@ -159,6 +163,15 @@ export class ProjectRemovals {
       sessions.releaseProject(id, ids);
       throw error;
     }
+  }
+
+  removeFiles(deleted: DeletedProjectRecords) {
+    this.#options.attachments.removeFiles(deleted.attachments);
+    this.#options.sessions.pages.removeFiles(deleted.pages);
+    this.#options.sessions.builds.removeSessions(deleted.sessions);
+    this.#options.sessions.proofs.removeSessions(deleted.sessions);
+    this.#options.screenshots.removeSessions(deleted.sessions);
+    this.#options.recordings.removeSessions(deleted.sessions);
   }
 
   async #removeWorktrees(project: string): Promise<Candidate[]> {
@@ -201,8 +214,8 @@ export class ProjectRemovals {
   #worktrees(project: string): Candidate[] {
     return this.#options.db
       .prepare(
-        `SELECT session_id, folder, branch FROM worktrees
-        WHERE project_id = ? AND session_id IS NOT NULL AND state IN ('ready', 'missing')
+        `SELECT coalesce(session_id, id) AS session_id, folder, branch FROM worktrees
+        WHERE project_id = ? AND state IN ('ready', 'missing')
         ORDER BY created, id`,
       )
       .all(project)

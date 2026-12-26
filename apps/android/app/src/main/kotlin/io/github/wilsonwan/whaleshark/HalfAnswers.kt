@@ -17,6 +17,26 @@ internal data class AnswerKey(
         epoch: String,
         request: SessionRequest,
     ) : this(machine, session, epoch, request.id, request.at)
+
+    constructor(
+        row: JsonObject
+    ) : this(
+        row.needed("machine"),
+        row.needed("session"),
+        row.needed("epoch"),
+        row.needed("request"),
+        row.needed("at").toLong(),
+    )
+
+    val box = DraftKey(machine, session)
+
+    fun writeTo(row: JsonObjectBuilder) {
+        row.put("machine", machine)
+        row.put("session", session)
+        row.put("epoch", epoch)
+        row.put("request", request)
+        row.put("at", at)
+    }
 }
 
 /**
@@ -24,7 +44,11 @@ internal data class AnswerKey(
  * a secret never does.
  */
 internal class HalfAnswers {
-    private class Entry(val questions: Int, val responses: List<Response>)
+    private class Entry(
+        val questions: Int,
+        val responses: List<Response>,
+        var restored: Boolean = false,
+    )
 
     private val entries = LinkedHashMap<AnswerKey, Entry>()
 
@@ -32,7 +56,7 @@ internal class HalfAnswers {
         entries.remove(key)
         if (responses.all { it.selected.isEmpty() && it.written.empty }) return
         entries[key] = Entry(asked.toString().hashCode(), responses)
-        if (entries.size > MOST_REQUESTS) entries.remove(entries.keys.first())
+        if (entries.size > MOST_REQUESTS) discard(entries.keys.first())
     }
 
     /** The answers to [asked] so far, which are empty when the questions are not the same. */
@@ -46,12 +70,28 @@ internal class HalfAnswers {
     /** What the person wrote for [key], without the options they chose. */
     fun written(key: AnswerKey) = entries[key]?.responses.orEmpty().map { it.written.text }
 
+    fun chips(key: AnswerKey) = entries[key]?.responses.orEmpty().flatMap { it.written.chips }
+
+    fun restored(machine: String, epoch: String) =
+        entries.keys.filter {
+            it.machine == machine && it.epoch == epoch && entries.getValue(it).restored
+        }
+
+    fun opened(key: AnswerKey) {
+        entries[key]?.restored = false
+    }
+
     fun forget(key: AnswerKey) {
         entries.remove(key)
     }
 
+    private fun discard(key: AnswerKey) {
+        chips(key).forEach(UploadChip::discard)
+        forget(key)
+    }
+
     fun removeMachine(id: String) {
-        entries.keys.removeAll { it.machine == id }
+        entries.keys.filter { it.machine == id }.forEach(::discard)
     }
 
     /** The newest answers that fit in what Android keeps for a closed app. */
@@ -67,16 +107,14 @@ internal class HalfAnswers {
 
     private fun write(saved: Map.Entry<AnswerKey, Entry>) = buildJsonObject {
         val (key, entry) = saved
-        put("machine", key.machine)
-        put("session", key.session)
-        put("epoch", key.epoch)
-        put("request", key.request)
-        put("at", key.at)
+        key.writeTo(this)
         put("questions", entry.questions)
         putJsonArray("responses") {
             for (response in entry.responses) addJsonObject {
                 putJsonArray("selected") { response.selected.forEach { add(it) } }
                 put("written", response.written.text)
+                if (response.written.chips.isNotEmpty())
+                    put("draft", response.written.saved().encode())
             }
         }
     }
@@ -85,15 +123,7 @@ internal class HalfAnswers {
     fun restore(saved: String) {
         for (element in Json.parseToJsonElement(saved).jsonArray) {
             val row = element.jsonObject
-            fun text(name: String) = row.getValue(name).jsonPrimitive.content
-            val key =
-                AnswerKey(
-                    text("machine"),
-                    text("session"),
-                    text("epoch"),
-                    text("request"),
-                    text("at").toLong(),
-                )
+            val key = AnswerKey(row)
             val responses =
                 row.getValue("responses").jsonArray.map { response ->
                     val fields = response.jsonObject
@@ -101,15 +131,17 @@ internal class HalfAnswers {
                         fields.getValue("selected").jsonArray.mapTo(LinkedHashSet()) {
                             it.jsonPrimitive.content
                         },
-                        Draft(fields.getValue("written").jsonPrimitive.content),
+                        fields["draft"]?.let { savedText(it.jsonObject).draft() }
+                            ?: Draft(fields.getValue("written").jsonPrimitive.content),
                     )
                 }
-            if (key !in entries) entries[key] = Entry(text("questions").toInt(), responses)
+            if (key !in entries)
+                entries[key] = Entry(row.needed("questions").toInt(), responses, restored = true)
         }
     }
 }
 
-private const val MOST_REQUESTS = 16
+internal const val MOST_REQUESTS = 16
 
 /** Android fails an app that saves too much; its limit is about one megabyte for everything. */
 private const val MOST_SAVED = 100_000

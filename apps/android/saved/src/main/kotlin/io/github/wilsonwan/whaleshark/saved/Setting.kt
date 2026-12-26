@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.saved
 
+import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -106,6 +107,8 @@ object Settings {
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
 
+    val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
+    val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
     val theme = word("theme", "system", "system", "light", "dark")
     val askArchive = yesNo("ask.archive", true)
     val waitForEnd = yesNo("sessions.waitForEnd", false)
@@ -124,6 +127,10 @@ object Settings {
     val sidebarBots = yesNo("sidebar.bots", true)
     val sidebarAutomations = yesNo("sidebar.automations", true)
     val dictationWith = wordOrNone("dictation.with", listOf("model", "cloud"))
+
+    val dictationModelComputer = textOrNone("dictation.modelComputer")
+    val dictationCloudComputer = textOrNone("dictation.cloudComputer")
+    val dictationComputer = textOrNone("dictation.computer")
 
     /** The cloud service, or null for the first one with a key. */
     val dictationService = wordOrNone("dictation.service", dictationServices)
@@ -220,6 +227,8 @@ object Settings {
                 theme,
                 askArchive,
                 waitForEnd,
+                issueFilters,
+                pullRequestFilters,
                 fetchFirst,
                 sidebarOrder,
                 pinnedFolders,
@@ -227,6 +236,9 @@ object Settings {
                 sidebarBots,
                 sidebarAutomations,
                 dictationWith,
+                dictationModelComputer,
+                dictationCloudComputer,
+                dictationComputer,
                 dictationService,
                 conversationPause,
                 conversationRead,
@@ -290,9 +302,9 @@ object SettingNames {
     /** Their value is a computer. */
     val computer =
         setOf(
-            "dictation.modelComputer",
-            "dictation.cloudComputer",
-            "dictation.computer",
+            Settings.dictationModelComputer.name,
+            Settings.dictationCloudComputer.name,
+            Settings.dictationComputer.name,
             Settings.readAloudModelComputer.name,
             Settings.readAloudCloudComputer.name,
             Settings.readAloudFrom.name,

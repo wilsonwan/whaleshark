@@ -273,6 +273,43 @@ describe("on one server", () => {
     expect(readdirSync(home)).toEqual([".opencode-stand-in"]);
   });
 
+  test("OpenCode counts files and text as one value before closing a question", async () => {
+    const { client, session } = await conversation();
+    const [permission, question] = await ask(client, session, "requests", 2);
+    await answer(client, session, permission.request, deny);
+    const uploads = await Promise.all(
+      ["a.txt", "b.txt"].map(
+        async (name) =>
+          (await client.client.upload({ name, bytes: Buffer.from(name) })).attachment.id,
+      ),
+    );
+    const send = (chosen: string[], written: string | null) =>
+      answer(client, session, question.request, {
+        kind: "question",
+        answers: [
+          { chosen: ["Blue"], written: null },
+          { chosen, written, attachments: uploads },
+          { chosen: [], written: "Note" },
+        ],
+      });
+    expect((await refusal(send([], null))).code).toBe("invalid_params");
+    expect((await refusal(send(["One", "Two"], null))).code).toBe("invalid_params");
+    expect(await timeline(client, session)).toContainEqual(
+      expect.objectContaining({ request: question.request, outcome: "open" }),
+    );
+    await send(["One"], "Here");
+    await waitForState(client, session, "done");
+    expect(replies(session).at(-1)).toMatchObject({
+      id: "frm_test",
+      reply: {
+        items: [
+          "1",
+          expect.stringMatching(/^Here\nAttached file: .*a\.txt\nAttached file: .*b\.txt$/),
+        ],
+      },
+    });
+  });
+
   test("a live switch leaves the current request open and changes the next action", async () => {
     const { client, session } = await conversation("ask");
     const [request] = await ask(client, session, "mode");

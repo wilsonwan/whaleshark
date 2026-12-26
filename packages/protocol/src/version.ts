@@ -1,4 +1,5 @@
 import { computerUseFeature } from "./computer-use.ts";
+import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
@@ -19,8 +20,8 @@ import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
-import { goingBackFeature } from "./going-back.ts";
-import { conversationSearchFeature } from "./session-search.ts";
+import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
+import { conversationSearchFeature, sessionSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
 import { proofsFeature } from "./proofs.ts";
@@ -38,10 +39,12 @@ import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { folderCommandsFeature } from "./folder-commands.ts";
+import { projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
+  deleteSessionFeature,
   keepRunsFeature,
   startAnewFeature,
   manualWakeFeature,
@@ -57,16 +60,28 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  * change that cannot be made by growth alone.
  */
 export const protocolMajor = 1;
+export const agentUpdatesFeature = "agent-updates";
+export const cancelUploadFeature = "cancel-upload";
 
+export const forgeSinceLookFeature = "forge-since-look";
+export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
+export const keptFiltersFeature = "kept-filters";
 export const phoneDoorFeature = "phoneDoor";
+export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
+export const gitStatusPagesFeature = "git-status-pages";
+export const gitInitFeature = "git-init";
+export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
+export const putOnGitHubFeature = "put-on-github";
 export const gitFoldersFeature = "git-folders";
+export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
+export const answerAttachmentsFeature = "answer-attachments";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
@@ -74,6 +89,7 @@ export const quotePlacesFeature = "quote-places";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
 export const queueActionsFeature = "queue-actions";
@@ -102,13 +118,20 @@ export const supportedFeatures: readonly string[] = [
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
+  forgeSinceLookFeature,
   savedSettingsFeature,
+  keptFiltersFeature,
   newFolderFeature,
+  noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "git-auto-stage",
+  gitInitFeature,
+  gitStatusPagesFeature,
+  putOnGitHubFeature,
+  gitPushExpectedFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -124,11 +147,15 @@ export const supportedFeatures: readonly string[] = [
   guestLoansFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  sessionSearchFeature,
   speechRecommendationFeature,
+  answerAttachmentsFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  replaceSideChatFeature,
   queueEditsFeature,
+  queueRevisionsFeature,
   queueActionsFeature,
   devicesFeature,
   deviceInputFeature,
@@ -143,6 +170,8 @@ export const supportedFeatures: readonly string[] = [
   proofsFeature,
   fileNamesFeature,
   fileViewsFeature,
+  mediaFeature,
+  cancelUploadFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -153,16 +182,21 @@ export const supportedFeatures: readonly string[] = [
   projectRelocationFeature,
   skillsFeature,
   projectChoicesFeature,
+  projectRemovalCountFeature,
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  guardedEditsFeature,
   quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  deleteSessionFeature,
   missionsFeature,
   startAnewFeature,
   computerUseFeature,
+  agentUpdatesFeature,
+  archiveAfterMergeFeature,
 ];
 
 /**
@@ -194,15 +228,20 @@ export const androidAppName = "whaleshark-android";
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
+ * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
- * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
+ * the settings that follow a person, with the `savedSettings.*` methods. `kept-filters`: the Forge lists share named filters.
+ * `new-folder`: it makes the
  * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
+ * `git-status-pages`: it can read the rest of a long Git status.
+ * `git-init`: it can start Git in a working folder.
+ * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
@@ -218,6 +257,7 @@ export const androidAppName = "whaleshark-android";
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
+ * `queue-revisions`: a queued edit must match the revision the editor opened.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
@@ -246,6 +286,7 @@ export const androidAppName = "whaleshark-android";
  * and how their sessions start, and gets one from another computer with `projects.bring`.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `device-input`: it takes touches, keys and text for a device that it shows.
@@ -261,6 +302,8 @@ export const androidAppName = "whaleshark-android";
  * item is a notice with its title and advice.
  * `file-views`: files can be shown as Markdown, tables or drawings with SVG support in `images.read`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
+ * `cancel-upload`: `attachments.cancelUpload` discards an unfinished transfer on this connection.
+ * `media`: it gives parts of files and attachments with `media.read`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
@@ -270,10 +313,13 @@ export const androidAppName = "whaleshark-android";
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
+ * `project-removal-count`: `projects.remove` checks the confirmed session count.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
+ * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
@@ -311,13 +357,20 @@ export const serverFeatures: readonly string[] = [
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
+  forgeSinceLookFeature,
   savedSettingsFeature,
+  keptFiltersFeature,
   newFolderFeature,
+  noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "git-auto-stage",
+  gitInitFeature,
+  gitStatusPagesFeature,
+  putOnGitHubFeature,
+  gitPushExpectedFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -331,6 +384,7 @@ export const serverFeatures: readonly string[] = [
   recordFeature,
   diagnosticsFeature,
   queueEditsFeature,
+  queueRevisionsFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -343,10 +397,13 @@ export const serverFeatures: readonly string[] = [
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  sessionSearchFeature,
   speechRecommendationFeature,
+  answerAttachmentsFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  replaceSideChatFeature,
   terminalReadFeature,
   devicesFeature,
   deviceInputFeature,
@@ -361,22 +418,29 @@ export const serverFeatures: readonly string[] = [
   proofsFeature,
   fileNamesFeature,
   fileViewsFeature,
+  mediaFeature,
+  cancelUploadFeature,
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
   projectRelocationFeature,
   skillsFeature,
   projectChoicesFeature,
+  projectRemovalCountFeature,
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  guardedEditsFeature,
   quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  deleteSessionFeature,
   missionsFeature,
   startAnewFeature,
   computerUseFeature,
+  agentUpdatesFeature,
+  archiveAfterMergeFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

@@ -47,6 +47,200 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun aRecoveredMessageKeepsItsQueueWarningAfterReload() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.connect()
+        fake.setQueue("s", listOf(queued(text = "Follow")))
+        val drafts = load()
+        val machine = owner(fake, drafts)
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        val controls = checkNotNull(machine.composer)
+        val connection = checkNotNull(machine.connection)
+        val queue = machine.queue.current(controls, connection) as SessionResult.Success
+        val held = fake.hold("sessions.unqueue")
+        controls.unqueue(connection, "fake", queue.value.single(), QueueAction.EDIT)
+        testScheduler.runCurrent()
+        fake.drop()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        val warning = checkNotNull(drafts.warnings[inSession])
+        assertTrue(warning.contains("Check the queue"))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        val again = load()
+        assertEquals("Follow", again[inSession].text)
+        assertEquals(warning, again.warnings[inSession])
+    }
+
+    private fun recovered() =
+        load().also {
+            it[inSession] = Draft("Follow", uncertainRemoval = true)
+            it.warnings[inSession] = UNCERTAIN_REMOVAL
+        }
+
+    private fun assertRecovered(drafts: Drafts) {
+        assertEquals("Follow", drafts[inSession].text)
+        assertEquals(UNCERTAIN_REMOVAL, drafts.warnings[inSession])
+        assertTrue(drafts[inSession].uncertainRemoval)
+    }
+
+    @Test
+    fun recoveredMessageKeptForLaterStillWarnsAfterReload() = runBlocking {
+        val drafts = recovered()
+        assertNull(drafts.exchange(inSession))
+        assertNull(drafts.warnings[inSession])
+        val again = load()
+        assertNull(again.exchange(inSession, again.kept(inSession).single()))
+        assertRecovered(again)
+        assertRecovered(load())
+    }
+
+    @Test
+    fun recoveredMessageStillWarnsAfterCancellingASentEdit() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.connect()
+        val drafts = recovered()
+        val machine = owner(fake, drafts)
+        machine.selected.value = "s"
+        testScheduler.runCurrent()
+        val controls = checkNotNull(machine.composer)
+        controls.editSent("one", ItemContent.User("Earlier"))
+        assertNull(controls.failure)
+        assertEquals("Earlier", controls.draft.text)
+        controls.stopEditing()
+        assertRecovered(drafts)
+    }
+
+    @Test
+    fun recoveredMessageSetAsideSurvivesReload() {
+        val drafts = recovered()
+        assertTrue(drafts.beginEdit(inSession, "one", Draft("Earlier"), sent = true))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        val again = load()
+        assertNull(again.warnings[inSession])
+        again.dropEdit(inSession)
+        assertRecovered(again)
+    }
+
+    @Test
+    fun recoveredMessageStillWarnsAfterUndoingGoBack() {
+        val drafts = recovered()
+        drafts.giveBack(inSession, Draft("Returned"), undoable = true)
+        drafts.takeBack(inSession)
+        assertRecovered(drafts)
+    }
+
+    @Test
+    fun commentsWaitUntilTheMessageIsSaved() = runTest {
+        val drafts = load()
+        val machine = owner(FakeMachine(backgroundScope), drafts)
+        val comments = ReviewComments(machine, "s", null)
+        comments.start("a.ts", LinePlace(false, 1, "let a", "row"))
+        comments.open!!.text = "Name it"
+        comments.save()
+        val waiting = comments.waiting.single()
+        assertTrue(folder.createNewFile())
+        checkNotNull(comments.addToMessage { fail("The message was not saved") }).join()
+        assertEquals(listOf(waiting), comments.waiting)
+        assertTrue(comments.failure!!.contains("save"))
+        assertTrue(drafts[inSession].empty)
+        assertTrue(folder.delete())
+        checkNotNull(comments.addToMessage { assertTrue(comments.waiting.isEmpty()) }).join()
+        assertTrue(comments.waiting.isEmpty())
+        assertNull(comments.failure)
+        assertEquals(commentsMessage(listOf(waiting)), load()[inSession].excerpts.single().text)
+    }
+
+    @Test
+    fun anAnswerConfirmedAfterTheActivityWasSavedStaysOutOfTheBox() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val drafts = load()
+        val before = owner(fake, drafts)
+        before.selected.value = "s"
+        fake.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val request = checkNotNull(before.composer?.request)
+        val response = Response().write("submitted", false)
+        request.update(0) { response }
+        request.answer(checkNotNull(before.connection), Answer.Questions(listOf(response.answer())))
+        assertTrue(request.busy)
+        val bundle = drafts.answers.save()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("sessions.answer").size)
+        assertEquals("[]", drafts.answers.save())
+        assertTrue(drafts[inSession].empty)
+        drafts[inNew] = Draft("other")
+        saveUntil(drafts) { kept().any { "other" in it } }
+        before.cancel()
+
+        val restored = load()
+        restored.answers.restore(bundle)
+        owner(fake, restored)
+        assertEquals("", restored[inSession].text)
+        assertNull(restored.notes[inSession])
+        assertEquals("[]", restored.answers.save())
+    }
+
+    @Test
+    fun aSavedAnswerAlreadyReturnedToTheDraftIsNotAddedAgain() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val drafts = load()
+        drafts[inSession] = Draft("ordinary")
+        val before = owner(fake, drafts)
+        before.selected.value = "s"
+        fake.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        checkNotNull(before.composer?.request).update(0) { Response().write("half", false) }
+        val bundle = drafts.answers.save()
+        fake.change(FakeMachine.session("s"))
+        testScheduler.runCurrent()
+        assertEquals("ordinary\n\nhalf", drafts[inSession].text)
+        saveUntil(drafts) { kept().singleOrNull()?.contains("half") == true }
+        before.cancel()
+
+        val restored = load()
+        restored.answers.restore(bundle)
+        owner(fake, restored)
+        assertEquals("ordinary\n\nhalf", restored[inSession].text)
+        assertEquals("[]", restored.answers.save())
+    }
+
+    @Test
+    fun retriesAfterStorageRecoversWithoutAnotherEdit() = runBlocking {
+        val drafts = load()
+        drafts[inSession] = Draft("Unsent")
+        assertTrue(folder.createNewFile())
+        val saving = launch { drafts.keep() }
+        withTimeout(5000) { while (!drafts.background.failed) delay(5) }
+        assertTrue(folder.delete())
+        withTimeout(5000) { while (drafts.background.failed) delay(5) }
+        saving.cancelAndJoin()
+        assertEquals("Unsent", load()[inSession].text)
+    }
+
+    @Test
+    fun discardingWhileStorageIsUnavailableRemovesTheEarlierVersion() = runBlocking {
+        DraftFiles { phone.root }.write(SavedDraft(inSession, "Earlier"))
+        val drafts = load()
+        val away = phone.root.resolve("away")
+        assertTrue(folder.renameTo(away))
+        assertTrue(folder.createNewFile())
+        drafts[inSession] = Draft("Unsent")
+        val saving = launch { drafts.keep() }
+        withTimeout(5000) { while (!drafts.background.failed) delay(5) }
+        drafts[inSession] = Draft()
+        assertTrue(folder.delete())
+        assertTrue(away.renameTo(folder))
+        withTimeout(5000) { while (drafts.background.failed) delay(5) }
+        saving.cancelAndJoin()
+        assertTrue(load()[inSession].empty)
+    }
+
+    @Test
     fun aCompleteTemporaryDraftIsDiscarded() {
         DraftFiles { phone.root }.write(SavedDraft(inSession, "unfinished"))
         val temporary = folder.resolve("draft1.tmp")
@@ -197,15 +391,27 @@ class KeptDraftsTest {
     fun aChangeToAQueuedMessageIsStillOneAfterTheAppWasClosed() {
         val drafts = load()
         val changed = Draft("changed", attachments = listOf(file("a")))
-        assertTrue(drafts.beginEdit(inSession, "one", changed))
+        assertTrue(drafts.beginEdit(inSession, "one", changed, revision = 3))
         saveUntil(drafts) { kept().size == 1 }
         val again = load()
         assertEquals("one", again.edits(inSession))
+        assertEquals(3L, again.editRevision(inSession))
         assertEquals("changed", again[inSession].text)
         again.endEdit(inSession)
         saveUntil(again) { kept().none { "\"one\"" in it } }
         assertNull(load().edits(inSession))
         assertEquals("changed", load()[inSession].text)
+    }
+
+    @Test
+    fun aQueuedEditKeepsItsPasteWhenReopenedAfterTheUploadWouldExpire() {
+        val text = "one\n".repeat(80)
+        val paste = SavedFile(file("paste"), 0, pasted = text)
+        DraftFiles { phone.root }
+            .write(SavedDraft(inSession, "", files = listOf(paste), edits = "one"))
+        val chip = load()[inSession].chips.single()
+        assertEquals(paste.attachment, chip.ready)
+        assertEquals(text, chip.pasted)
     }
 
     @Test
@@ -307,6 +513,19 @@ class KeptDraftsTest {
         assertTrue(saved.hidden)
         assertEquals("ghp_••••••••a1B2", saved.files.single().pasted)
         assertEquals(saved.files, saved.aside?.files)
+    }
+
+    @Test
+    fun aKeyInAPasteIsMaskedWhenTheDraftIsReopened() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val chip = UploadChip(SavedFile(file("paste"), System.currentTimeMillis(), pasted = key))
+        val drafts = load()
+        drafts[inSession] = Draft("", chips = listOf(chip))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        assertFalse(key in kept().single())
+        val again = load()
+        assertEquals("ghp_••••••••a1B2", again[inSession].chips.single().pasted)
+        assertTrue(again.warnings.getValue(inSession).contains("was not kept"))
     }
 
     @Test

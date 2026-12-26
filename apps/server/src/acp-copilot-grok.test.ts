@@ -50,6 +50,53 @@ describe("GitHub Copilot CLI", () => {
     expect(await again.session.setModel?.("two", null)).toEqual({ outcome: "switched" });
   });
 
+  const conversationOptions = () => ({
+    program: program(["resume", "conversation", "close"]),
+    modelDefaultsFile: join(root, "defaults", "session.json"),
+  });
+
+  test("a resumed conversation can return to the original model and effort", async () => {
+    const options = conversationOptions();
+    const run = await openWith(copilot, options);
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["one low"]);
+    expect(await run.session.setModel("three", "medium")).toEqual({ outcome: "switched" });
+    const reference = run.events.find((event) => event.type === "reference")?.reference;
+    expect(reference).toBeTruthy();
+    await run.session.close();
+    const again = await openWith(copilot, {
+      ...options,
+      folder: run.folder,
+      reference,
+      startScript: "priced",
+      model: "three",
+      thinkingLevel: "medium",
+    });
+    await again.session.startTurn("models", []);
+    await turnEnd(again);
+    expect(agentTexts(again)).toEqual(["three medium"]);
+    expect(await again.session.setModel(null, null)).toEqual({ outcome: "switched" });
+    const since = again.events.length;
+    await again.session.startTurn("models", []);
+    await turnEnd(again, since);
+    expect(agentTexts(again)).toEqual(["three medium", "one low"]);
+  });
+
+  test("an unavailable saved default stops a resumed prompt", async () => {
+    const options = conversationOptions();
+    const run = await openWith(copilot, { ...options, startScript: "priced", model: "three" });
+    await run.session.startTurn("models", []);
+    await turnEnd(run);
+    expect(agentTexts(run)).toEqual(["three low"]);
+    const reference = run.events.find((event) => event.type === "reference")?.reference;
+    expect(reference).toBeTruthy();
+    await run.session.close();
+    const again = await openWith(copilot, { ...options, reference });
+    expect(await failure(again, "models")).toBe(acpTexts.modelRefused(copilot.name));
+    expect(sent(again, "session/prompt")).toEqual([]);
+  });
+
   test("blocked commands never reach a prompt or a steer, even without a listing", async () => {
     const run = await openWith(
       { ...copilot, steer: conversationHooks.steer },
@@ -410,6 +457,34 @@ describe("Grok Build", () => {
     expect(await result).toContain("could not confirm");
     expect(sent(run)).not.toContain("session/prompt");
   });
+  test.each(["separate", "model first", "permissions first"])(
+    "keeps the selected model across a permission change (%s)",
+    async (when) => {
+      const run = await openWith(grok, {
+        program: program(["resume", "close", "conversation"]),
+        model: "two",
+        thinkingLevel: "high",
+      });
+      await run.session.startTurn("models", []);
+      await turnEnd(run);
+      const select = () => run.session.setModel("three", "medium");
+      const replace = () => run.session.setMode("full-access");
+      const switched = { outcome: "switched" };
+      if (when === "separate") {
+        expect(await select()).toEqual(switched);
+        expect(await run.session.setModel("missing", null)).toMatchObject({ outcome: "refused" });
+        expect(await replace()).toEqual(switched);
+      } else {
+        const changes = when === "model first" ? [select(), replace()] : [replace(), select()];
+        expect(await Promise.all(changes)).toEqual([switched, switched]);
+      }
+      const since = run.events.length;
+      await run.session.startTurn("models", []);
+      await turnEnd(run, since);
+      expect(agentTexts(run)).toEqual(["two high", "three medium"]);
+    },
+  );
+
   test("replacement waits for process exit and exposes only the final close", async () => {
     const run = await open("start-hold-exit");
     await run.session.startTurn("mode", []);

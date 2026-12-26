@@ -389,6 +389,62 @@ exit 6`);
   });
 });
 
+test("an update runs only the installation checked on the saved PATH", async () => {
+  const selected = join(home, "selected");
+  mkdirSync(selected);
+  program('echo wrong > "$HOME/wrong"');
+  writeFileSync(
+    join(selected, "selected-agent"),
+    '#!/bin/bash\necho "$1 $PATH" > "$HOME/updated"',
+    {
+      mode: 0o700,
+    },
+  );
+  const setup = setupAdapter.setup!;
+  adapters[0] = {
+    ...adapters[0],
+    setup: {
+      install: { ...setup.install!, update: ["update"] },
+      signIn: {
+        ...setup.signIn!,
+        program: (env) => ({
+          command: join(env.PATH, env.PATH === selected ? "selected-agent" : "agent"),
+          args: [],
+        }),
+      },
+    },
+    check: async ({ env }) =>
+      env.PATH === selected && !existsSync(join(home, "updated"))
+        ? { state: "outdated", version: "1", message: "update" }
+        : { state: "ready", version: "2" },
+  };
+  const peer = connect();
+  const number = ++id;
+  peer.request(number, "settings.update", {
+    agentPreferences: { a: { env: [{ name: "PATH", value: selected }] } },
+  });
+  await waitFor(() =>
+    expect(peer.sent).toContainEqual(expect.objectContaining({ type: "reply", id: number })),
+  );
+  const list = ++id;
+  peer.request(list, "agents.list", {});
+  await waitFor(() => {
+    const reply = peer.sent.find((m): m is Reply => m.type === "reply" && m.id === list);
+    expect(reply?.result?.agents).toContainEqual(
+      expect.objectContaining({
+        id: "a",
+        setup: expect.objectContaining({
+          install: expect.objectContaining({ command: "selected-agent update" }),
+        }),
+      }),
+    );
+  });
+  const run = await done(peer, await begin(peer, install));
+  expect(existsSync(join(home, "wrong"))).toBe(false);
+  expect(readFileSync(join(home, "updated"), "utf8")).toBe(`update ${home}\n`);
+  expect(run).toMatchObject({ state: "succeeded", check: "ready" });
+});
+
 test("a different installation on PATH cannot make a failed update succeed", async () => {
   const other = join(home, "other");
   mkdirSync(other);

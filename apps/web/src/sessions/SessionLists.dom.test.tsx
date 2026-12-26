@@ -261,6 +261,12 @@ describe("rows", () => {
     await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
     expect(row("Tonight").textContent).toContain("until 18:00");
     expect(row("Monday").textContent).toContain("until Mon 09:00");
+    expect(
+      screen.getByRole("button", { name: /^Tonight,/, description: /until 18:00/ }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Monday,/, description: /until Mon 09:00/ }),
+    ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /^Archived/ }));
     expect(row("Gone").textContent).toContain("2h");
   });
@@ -732,6 +738,28 @@ describe("session cards", () => {
     expect(icon("Pinned work")).toBeTruthy();
   });
 
+  test("private projects share the last heading after ordinary folders", () => {
+    const source = createMockSource({
+      projects: [
+        project("p1", "Home"),
+        ...["p2", "p3"].map((id) => ({
+          ...project(id, "Without a folder"),
+          withoutFolder: true as const,
+        })),
+      ],
+      sessions: [
+        session("a", { title: "One", project: "p2", lastActivity: Date.now() }),
+        session("b", { title: "Two", project: "p3", lastActivity: Date.now() - minute }),
+        session("c", { title: "Three", lastActivity: Date.now() - hour }),
+      ],
+    });
+    renderApp({ source });
+    act(() => writeSavedSetting("sidebar.grouping", "project"));
+    expect(headings()).toEqual(["Home", "Without a folder"]);
+    expect(titles("Sessions")).toEqual(["Three", "One", "Two"]);
+    expect(card("One").querySelector("[data-project-icon]")).toBeNull();
+  });
+
   test("the heading of a project names its computer when another project has the same name", () => {
     startCards(studio, ["whaleshark", "whaleshark"]);
     act(() => writeSavedSetting("sidebar.grouping", "project"));
@@ -994,8 +1022,45 @@ describe("row actions", () => {
         "Suggest a new name",
         "Mark as unread",
         "Unarchive",
+        "Delete",
         "Details",
       ]);
+    });
+
+    test("the archive offers Delete only when the computer advertises it", async () => {
+      const { user, source } = start([session("a", { title: "Old work", archivedAt: T0 - hour })]);
+      const connection = vi.spyOn(source, "getConnection");
+      await user.click(screen.getByRole("button", { name: /^Archived/ }));
+      for (const supported of [true, false]) {
+        connection.mockReturnValue({
+          source: "server",
+          state: connectedState(1, "0.0.0", supported ? ["delete-session"] : []),
+          machine: "studio",
+          live: true,
+          tooOld: false,
+        });
+        await openMenu("Old work");
+        expect(menuItems()).toContain("Unarchive");
+        expect(menuItems().includes("Delete")).toBe(supported);
+        await user.keyboard("{Escape}");
+      }
+    });
+
+    test("deleting from the archive names the session and waits for confirmation", async () => {
+      const { user, source } = start([session("a", { title: "Old work", archivedAt: T0 - hour })]);
+      const remove = vi.spyOn(source, "deleteSession");
+      await user.click(screen.getByRole("button", { name: /^Archived/ }));
+      await openMenu("Old work");
+      await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete “Old work”?" });
+      expect(dialog.textContent).toContain("This cannot be undone. Files in the folder stay.");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(remove).not.toHaveBeenCalled();
+      await openMenu("Old work");
+      await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      expect(remove).toHaveBeenCalledExactlyOnceWith("a");
+      expect(screen.queryByText("Old work")).toBeNull();
     });
 
     test("a place opens the session with its tab, and says how much is there", async () => {
@@ -1025,6 +1090,54 @@ describe("row actions", () => {
   });
 
   describe("rename", () => {
+    test("repeating the same character cannot extend a full title", async () => {
+      const { user, source } = start([session("a", { title: "Old name" })]);
+      const rename = vi.spyOn(source, "rename");
+      row("Old name").focus();
+      await user.keyboard("{F2}");
+      const full = "a".repeat(maxTitleLength);
+      await user.paste(full);
+      await user.keyboard("xx{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", full);
+    });
+
+    test("pasting a title counts each whale as one character", async () => {
+      const { user, source } = start([session("a", { title: "Old name" })]);
+      const rename = vi.spyOn(source, "rename");
+      row("Old name").focus();
+      await user.keyboard("{F2}");
+      const title = "🐋".repeat(60);
+      await user.paste(title);
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", title);
+      await user.keyboard("{F2}{Home}");
+      await user.paste("a".repeat(39) + "🐋extra");
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenLastCalledWith("a", "a".repeat(39) + "🐋" + title);
+      await user.keyboard("{F2}");
+      const full = "🐋".repeat(maxTitleLength);
+      await user.paste(" " + full);
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenLastCalledWith("a", full);
+    });
+
+    test("the input method can accept and cancel candidates before saving a title", async () => {
+      const { user, source } = start([session("a", { title: "Old name" })]);
+      const rename = vi.spyOn(source, "rename");
+      row("Old name").focus();
+      await user.keyboard("{F2}東京");
+      const field = screen.getByRole("textbox", { name: "Session title" });
+      for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+        for (const key of ["Enter", "Escape"]) {
+          fireEvent.keyDown(field, { key, ...init });
+          expect(rename).not.toHaveBeenCalled();
+          expect(document.activeElement).toBe(field);
+        }
+      }
+      await user.keyboard("駅{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "東京駅");
+    });
+
     test("Escape, empty or unchanged text call no action and the row keeps focus, F2 starts it with the title selected, Enter saves the trimmed text, and moving focus away saves no more than the longest title a session can have", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");

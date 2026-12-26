@@ -1,16 +1,22 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.Activity
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 class FilesScreenTest : ShellFixture() {
     private fun TestScope.settle() {
@@ -18,6 +24,13 @@ class FilesScreenTest : ShellFixture() {
         testScheduler.runCurrent()
         compose.waitForIdle()
     }
+
+    /** Markdown is read on another thread, which takes real time. */
+    private fun TestScope.waitForText(text: String) =
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
 
     private fun TestScope.enter() {
         tap("session-s1")
@@ -65,7 +78,7 @@ class FilesScreenTest : ShellFixture() {
         tap("back")
         tap("entry-3")
         settle()
-        compose.awaitNodes(hasText("Flowers"))
+        waitForText("Flowers")
         tap("back")
         tag("file-query").performTextInput("Rose")
         tag("file-query").performImeAction()
@@ -92,7 +105,7 @@ class FilesScreenTest : ShellFixture() {
         settle()
         settle()
         tag("file-shown").assertIsSelected()
-        compose.awaitNodes(hasText("Two"))
+        waitForText("Two")
         compose.onNodeWithText("One").assertExists()
         assertEquals(listOf(null, JsonPrimitive(7)), fake.params("files.read").map { it["offset"] })
     }
@@ -121,6 +134,117 @@ class FilesScreenTest : ShellFixture() {
         val actions =
             tag("file-entries").fetchSemanticsNode().config[SemanticsActions.CustomActions]
         compose.runOnIdle { actions.single { it.label == "Refresh" }.action() }
+    }
+
+    private suspend fun TestScope.markMarkdown(text: String = "River path\nRiver path") {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1")),
+            )
+        fake.haveSideChats()
+        fake.files.list = { fake.files.listing("", listOf("Walk.md")) }
+        fake.files.read = { params ->
+            val offset = params["offset"]?.jsonPrimitive?.int ?: 0
+            val end = minOf(text.length, offset + ProtocolLimits.MAX_FILE_PAGE_BYTES)
+            fake.files.page(
+                text.substring(offset, end),
+                start = offset.toLong(),
+                next = if (end < text.length) end.toLong() else null,
+                size = text.length.toLong(),
+            )
+        }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        repeat(3 + text.length / ProtocolLimits.MAX_FILE_PAGE_BYTES) { settle() }
+        compose.onAllNodesWithText("River path", useUnmergedTree = true)[1].performTouchInput {
+            longClick(centerLeft.copy(x = 4f))
+        }
+        settle()
+    }
+
+    @Test
+    fun clippedMarkdownOffersNeitherAction() = runTest {
+        markMarkdown("River path\nRiver path\n".padEnd(4 * 1024 * 1024 + 1, 'x'))
+        compose
+            .onNodeWithText("The rest of this file (4 MB) is not shown on the phone.")
+            .assertExists()
+        tag("ask-selection").assertDoesNotExist()
+        tag("ask-aside").assertDoesNotExist()
+    }
+
+    @Test
+    fun theMarkedMarkdownLineGoesToTheSession() = runTest {
+        markMarkdown()
+        awaitTag("selection-bar")
+        tap("ask-selection")
+        repeat(3) { settle() }
+        tag("side-chat").assertDoesNotExist()
+        tag("excerpt-0").assertTextEquals("Walk.md:2 · River")
+    }
+
+    @Test
+    fun theMarkedMarkdownLineGoesToTheSideChat() = runTest {
+        markMarkdown()
+        awaitTag("selection-bar")
+        tap("ask-aside")
+        repeat(3) { settle() }
+        compose
+            .onNode(hasTestTag("excerpt-0") and hasAnyAncestor(hasTestTag("side-chat")))
+            .assertTextEquals("Walk.md:2 · River")
+    }
+
+    @Test
+    fun unsupportedVideoInFilesOffersToSave() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                ),
+            )
+        fake.mediaReplies()
+        fake.files.list = { fake.files.listing("", listOf("clip.avi")) }
+        fake.files.read = { fake.files.page(null, kind = "binary") }
+        openList(fake)
+        shell.machines.value!!.single().sessions!!.mediaFilms = {
+            ScriptedFilm(testScheduler.timeSource, 0).also { it.broken = true }
+        }
+        enter()
+        tap("entry-0")
+        repeat(6) { settle() }
+        compose.onNodeWithText("This phone cannot play this file.").assertExists()
+        tag("media-play").assertDoesNotExist()
+        tap("media-save")
+        val request = shadowOf(compose.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.intent.action)
+        assertEquals("clip.avi", request.intent.getStringExtra(Intent.EXTRA_TITLE))
+        val place = Uri.parse("content://files.example/clip")
+        val written = ByteArrayOutputStream()
+        shadowOf(compose.activity.contentResolver).registerOutputStream(place, written)
+        val held = fake.hold("media.read")
+        compose.runOnUiThread {
+            compose.activity.activityResultRegistry.dispatchResult(
+                request.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(place),
+            )
+        }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            fake.params("media.read").size == 2
+        }
+        tap("back")
+        settle()
+        tag("media-save").assertDoesNotExist()
+        held.complete(Unit)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            written.size() == 3
+        }
+        assertEquals("abc", written.toString())
     }
 
     @Test

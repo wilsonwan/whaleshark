@@ -271,13 +271,14 @@ internal class AutomationBook(private val machine: MachineSessions) {
     }
 
     fun turn(id: String, enabled: Boolean) {
-        val before = read[id]?.value?.fingerprint()
+        val before = read[id]?.value
         change(id, turnSchedule(id, enabled), { wanted[id] = Wanted(enabled) }) {
             wanted[id] = Wanted(it.enabled, it.updatedAt)
             val key = AutomationKey(machine.machineId, id)
             val form = machine.drafts.automations[key]
-            if (form != null && form.base == before) {
-                machine.drafts.automations[key] = form.copy(base = it.fingerprint())
+            if (form != null && before != null && form.base == before.fingerprint()) {
+                if (it.known && it.plan == before.plan.copy(enabled = enabled))
+                    machine.drafts.automations[key] = form.copy(base = it.fingerprint())
                 learn(it)
             }
         }
@@ -298,7 +299,8 @@ internal class AutomationBook(private val machine: MachineSessions) {
      */
     fun save(key: AutomationKey, target: ScheduleTarget?) {
         val connection = machine.connection ?: return
-        val draft = machine.drafts.automations[key] ?: return
+        val forms = machine.drafts.automations
+        val draft = forms[key] ?: return
         if (saving != null) return
         saving = key
         failure = null
@@ -314,8 +316,10 @@ internal class AutomationBook(private val machine: MachineSessions) {
                             .first { (snapshot, state) ->
                                 snapshot.schedule(it.id) != null || state !== connection
                             }
-                        machine.drafts.automations.drop(key)
-                        saved = key to it.id
+                        if (forms[key] === draft) {
+                            forms.drop(key)
+                            saved = key to it.id
+                        }
                     }
                 is SessionResult.Failure ->
                     failure =

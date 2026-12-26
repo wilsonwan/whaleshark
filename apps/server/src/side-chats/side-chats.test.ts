@@ -88,8 +88,11 @@ function setup({
     const handler = handlers[name] as (params: object, from: typeof call) => unknown;
     return (await handler(params, call)) as Result<N>;
   };
-  const open = async (session: string, fresh?: true) => {
-    const { chat } = await ask("sideChats.open", { session, ...(fresh && { fresh }) });
+  const open = async (session: string, replace?: string) => {
+    const { chat } = await ask("sideChats.open", {
+      session,
+      ...(replace && { fresh: true, replace }),
+    });
     await tick();
     return chat;
   };
@@ -283,6 +286,37 @@ test("a chat is kept when it closes, and goes on in its own conversation", async
   });
 });
 
+test.each([true, false])(
+  "a side chat on an unused session copy keeps its cutoff (asks first: %s)",
+  async (first) => {
+    const { session, ask, open, send, items, agent } = setup();
+    const original = await session();
+    const source = agent.last();
+    const { session: copy } = await ask("sessions.copy", {
+      session: original,
+      item: (await items(original))[0]!.id,
+    });
+    const chat = await open(copy);
+    if (first) await send(chat.id);
+    await ask("sessions.send", { session: original, text: "More" });
+    await tick();
+    if (first) {
+      expect(source.turns).toHaveLength(1);
+      agent.report({ type: "reference", reference: "side" });
+      await tick();
+      expect(source.turns.at(-1)).toBe("More");
+      return;
+    }
+    await send(chat.id);
+    source.options.report({ type: "point", point: { before: "more" } });
+    await tick();
+    expect(agent.last().options.copyOf).toEqual({
+      reference: "conversation-1",
+      upTo: { before: "more" },
+    });
+  },
+);
+
 test("an unused copy is made anew when the session went on", async () => {
   const { agent, ask, open, session } = setup();
   const id = await session();
@@ -337,14 +371,16 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   const first = await open(id);
   await send(first.id);
   agent.report(done);
-  const second = await open(id, true);
+  const second = await open(id, first.id);
   expect(second.id).not.toBe(first.id);
   await expect(ask("sideChats.send", { chat: first.id, text: "?" })).rejects.toMatchObject({
     code: "not_found",
   });
+  clock.advance(restoreMs);
   const restored = (await ask("sideChats.restore", { chat: first.id })).chat;
   expect(restored).toMatchObject({ id: first.id, deleted: false, empty: false });
   expect((await open(id)).id).toBe(first.id);
+  expect(await items(first.id)).toContainEqual(expect.objectContaining({ text: "Why?" }));
   await expect(ask("sideChats.restore", { chat: second.id })).rejects.toMatchObject({
     code: "not_found",
   });
@@ -354,6 +390,41 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   await send(third.id);
   await ask("sideChats.delete", { chat: third.id });
   await expect(items(first.id)).rejects.toMatchObject({ code: "not_found" });
+});
+
+test("a stale replacement leaves another device's question running", async () => {
+  const { agent, ask, open, send, items, session } = setup();
+  const id = await session();
+  const phone = await open(id);
+  const desktop = await open(id);
+  const next = { session: id, fresh: true };
+  const { chat } = await ask("sideChats.open", { ...next, replace: desktop.id });
+  await send(chat.id);
+  await expect(ask("sideChats.open", { ...next, replace: phone.id })).rejects.toMatchObject({
+    code: "conflict",
+  });
+  expect(await open(id)).toMatchObject({ id: chat.id, working: true });
+  agent.report(says("Still here."));
+  agent.report(done);
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "agent", text: "Still here." });
+  const { chat: fromOldApp } = await ask("sideChats.open", next);
+  expect(fromOldApp.id).not.toBe(chat.id);
+});
+
+test("expired undo leaves the newer empty chat in place", async () => {
+  const { agent, clock, ask, open, send, items, session } = setup();
+  const id = await session();
+  const first = await open(id);
+  await send(first.id);
+  agent.report(done);
+  await ask("sideChats.delete", { chat: first.id });
+  const second = await open(id);
+  clock.advance(restoreMs + 1);
+  await expect(ask("sideChats.restore", { chat: first.id })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  expect((await open(id)).id).toBe(second.id);
+  expect(await items(second.id)).toEqual([]);
 });
 
 test("undo leaves a newer chat answering its question", async () => {
@@ -374,6 +445,18 @@ test("undo leaves a newer chat answering its question", async () => {
   await expect(undo()).rejects.toMatchObject({ code: "conflict" });
 });
 
+test("a follower sees an answer finish between opening and subscribing", async () => {
+  const { agent, ask, open, send, session, states } = setup();
+  const id = await session();
+  const chat = await open(id);
+  await send(chat.id);
+  expect(await open(id)).toMatchObject({ id: chat.id, working: true });
+  agent.report(says("Done."));
+  agent.report(done);
+  await ask("timeline.subscribe", { session: chat.id });
+  expect(states()).toEqual([{ ...chat, empty: false, working: false }]);
+});
+
 test("a follower is told of each change of the chat", async () => {
   const { agent, ask, open, send, session, states } = setup();
   const chat = await open(await session());
@@ -387,6 +470,7 @@ test("a follower is told of each change of the chat", async () => {
     deleted,
   }));
   expect(seen).toEqual([
+    { working: false, empty: true, deleted: false },
     { working: true, empty: false, deleted: false },
     { working: false, empty: false, deleted: false },
     { working: false, empty: false, deleted: true },
@@ -566,3 +650,34 @@ test("a side chat's process counts for the session it came from", async () => {
   expect((await ask("computer.use", {})).sessions).toMatchObject([{ session: id }]);
   recorder.remove(process.pid);
 });
+test.each(["now", "day"])(
+  "a working side chat protects the session and starts the wait again (%s)",
+  async (when) => {
+    const { db, agent, session, open, send, ask, clock } = setup();
+    const id = await session();
+    const day = 86400000;
+    db.prepare(`INSERT INTO session_pull_requests (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+ VALUES (?,'github','github.com','team','app',42,NULL,'Fix','merged','topic','main',?,'{"summary":"none","counts":{"passed":0,"failed":0,"pending":0,"skipped":0},"items":[],"truncated":false}','branch',?,?)`).run(
+      id,
+      "a".repeat(40),
+      clock.time,
+      clock.time,
+    );
+    clock.jump(3 * day);
+    await send((await open(id)).id);
+    const archived = () =>
+      db.prepare("SELECT archived_at FROM sessions WHERE id=?").get(id)?.archived_at;
+    await ask("settings.update", { archiveAfterMerge: when });
+    clock.advance(0);
+    expect(archived()).toBeNull();
+    agent.report(done);
+    await tick();
+    if (when === "day") {
+      clock.jump(day - 60001);
+      clock.advance(60000);
+      expect(archived()).toBeNull();
+    }
+    clock.advance(60000);
+    expect(archived()).not.toBeNull();
+  },
+);

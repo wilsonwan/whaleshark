@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.connection.serverText
@@ -67,7 +68,9 @@ private fun Dictated.live(connection: Connected) = place?.takeIf {
 private val WISH_HOLDS = 30.seconds
 
 internal class ComposerDictation(private val machine: MachineSessions) {
-    private val calls = machine.actions.dictation
+    private var target = machine
+    private var home: Connected? = null
+    private var chosen = LOCAL_ENGINE
     private var source: Connected? = null
     private var events: Job? = null
     private var subscription: Deferred<String?>? = null
@@ -76,9 +79,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     private var waiting by mutableStateOf<Dictated?>(null)
     private var reader by mutableStateOf<ReadAloudState?>(null)
 
+    private var sheet by mutableStateOf<FirstTalk?>(null)
+
     /** What the last press still needs, or null. */
-    var firstTalk by mutableStateOf<FirstTalk?>(null)
-        private set
+    var firstTalk: FirstTalk?
+        get() = sheet
+        private set(value) {
+            sheet?.close()
+            sheet = value
+        }
 
     private var talkReady by mutableStateOf<FirstTalk?>(null)
     private var phoneSpeaks = false
@@ -93,25 +102,30 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     fun current(owner: Dictated) = active?.takeIf { it.owner === owner }
 
     private val busyMessage
-        get() = "Another dictation is running on ${machine.name}.".dictationMessage()
+        get() = "Another dictation is running on ${target.name}.".dictationMessage()
 
     private val lost
-        get() = "Lost the connection to ${machine.name}. Dictation stopped.".dictationMessage()
+        get() =
+            "Lost the connection to ${if (home !== machine.connection) machine.name else target.name}. Dictation stopped."
+                .dictationMessage()
 
     fun observe() {
-        if (source !== machine.connection) {
+        if (home !== machine.connection || source !== target.connection) {
             events?.cancel()
             events = null
             subscription = null
             source = null
             settings = null
             reader = null
+            firstTalk?.owner?.failure = lost
             firstTalk = null
             talkReady = null
             cancelled = null
             waiting?.failure = lost
             waiting = null
             active?.recording?.cancel(lost)
+            target = machine
+            home = machine.connection
         }
         waiting?.let {
             if (!it.shown || it.place == null) waiting = null
@@ -218,6 +232,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         firstTalk =
             FirstTalk(
                 owner,
+                target,
                 connection,
                 conversation,
                 needs,
@@ -234,13 +249,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     private fun modelMissing(owner: Dictated, connection: Connected, joins: Boolean) {
         if (owner.conversation == null) ask(owner, connection, TalkNeeds.MODEL, joins = joins)
-        else owner.failure = "The speech model is missing on ${machine.name}.".dictationMessage()
+        else owner.failure = "The speech model is missing on ${target.name}.".dictationMessage()
     }
 
     /** Where speech becomes text, or null to leave it to the server. */
     private fun engine(connection: Connected, state: DictationState) =
         dictationEngine(
-            machine.dictationEngine(),
+            chosen,
             state,
             "dictation-engines" in connection.features,
         )
@@ -251,7 +266,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     /** The newest state of dictation on [connection], or why there is none. */
     private suspend fun subscribed(connection: Connected): String? {
-        if (source !== connection) observeConnection(connection)
+        val calls = target.actions.dictation
         val asked =
             subscription
                 ?: machine.scope
@@ -268,6 +283,48 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         return asked.await().also { if (it != null && subscription === asked) subscription = null }
     }
 
+    fun available(connection: Connected): Boolean {
+        if ("dictation" in connection.features) return true
+        val selected = machine.dictationMachine(machine.dictationEngine() != LOCAL_ENGINE)
+        return selected?.connection?.features?.contains("dictation") == true
+    }
+
+    private suspend fun listenOn(
+        owner: Dictated,
+        token: Long,
+        fallback: Boolean = false,
+    ): Connected? {
+        val cloud = !fallback && machine.dictationEngine() != LOCAL_ENGINE
+        val next = machine.dictationMachine(cloud)
+        val on = next?.connection
+        val problem =
+            when {
+                next == null -> NOT_HERE
+                on == null -> "${next.name} is not connected."
+                "dictation" !in on.features ->
+                    "The server on ${next.name} is too old for dictation."
+                next !== machine && "dictation-engines" !in on.features ->
+                    "The server on ${next.name} is too old to dictate there for other connections."
+                else -> {
+                    if (next !== target || source !== on) {
+                        target = next
+                        observeConnection(on)
+                    }
+                    chosen = if (fallback) LOCAL_ENGINE else next.dictationEngine()
+                    subscribed(on)
+                }
+            }
+        if (waiting !== owner || token != press) return null
+        if (problem != null || on == null) {
+            owner.failure = problem
+            waiting = null
+            return null
+        }
+        if (cloud && settings?.let { engine(on, it) } == LOCAL_ENGINE)
+            return listenOn(owner, token, fallback = true)
+        return on
+    }
+
     private fun takePress(owner: Dictated): Long {
         owner.failure = null
         firstTalk = null
@@ -281,14 +338,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     /**
      * Calls [begin] once a voice conversation has what it needs, and asks the person for it
-     * otherwise. [begin] gets the voice to answer with: [own], or one of the computer when this
-     * phone has none that works without a network. [choice] is how the person has text read.
+     * otherwise. With no reading choice, [own] is tried first.
      */
     fun prepareConversation(
         owner: Dictated,
         connection: Connected,
         own: Speaker,
-        choice: ReadAloudChoice,
+        reading: ReadAloud?,
         visible: () -> Boolean,
         begin: (Speaker) -> Unit,
     ) {
@@ -296,30 +352,32 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             return own.close()
         val token = takePress(owner)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var given = false
+            var speaks: Speaker? = null
+            var begun = false
             try {
-                val voice = async { voice(connection, own, choice) }
-                val failure = subscribed(connection)
-                val speaks = voice.await()
-                if (waiting !== owner || source !== connection || token != press) return@launch
+                val on = listenOn(owner, token) ?: return@launch
+                speaks = voice(on, own, reading)
+                if (waiting !== owner || source !== on || token != press) return@launch
                 waiting = null
-                if (failure != null) {
-                    owner.failure = failure
-                    return@launch
-                }
                 if (!eligible(owner, connection) || !visible()) return@launch
-                val model = settings?.let { lacksModel(connection, it) } == true
+                val model = settings?.let { lacksModel(on, it) } == true
                 when {
-                    model && speaks == null -> ask(owner, connection, TalkNeeds.BOTH, true)
-                    model -> ask(owner, connection, TalkNeeds.MODEL, true)
-                    speaks == null -> ask(owner, connection, TalkNeeds.VOICE, true)
+                    model && speaks == null -> ask(owner, on, TalkNeeds.BOTH, true)
+                    model -> ask(owner, on, TalkNeeds.MODEL, true)
+                    speaks == null -> ask(owner, on, TalkNeeds.VOICE, true)
                     else -> {
-                        given = speaks === own
+                        begun = true
                         begin(speaks)
                     }
                 }
+            } catch (failure: ReadingFailed) {
+                if (waiting === owner && token == press) {
+                    waiting = null
+                    owner.failure = failure.message
+                }
             } finally {
-                if (!given) own.close()
+                if (speaks !== own) own.close()
+                if (!begun) speaks?.close()
             }
         }
     }
@@ -328,19 +386,22 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     private suspend fun voice(
         connection: Connected,
         own: Speaker,
-        choice: ReadAloudChoice,
+        reading: ReadAloud?,
     ): Speaker? {
+        if (reading != null && reading.settings.hasChoice) {
+            val selected = reading.voice(machine.machineId) ?: throw ReadingFailed(NO_VOICE)
+            return ComputerSpeaker(selected.voice, machine.speakers())
+        }
         if (phoneSpeaks || own.ready()) {
             phoneSpeaks = true
             return own
         }
         if (READ_ALOUD !in connection.features) return own
         val state =
-            (machine.actions.readAloud.subscribe(connection) as? Success)?.value ?: return own
+            (target.actions.readAloud.subscribe(connection) as? Success)?.value ?: return own
         if (source === connection) reader = state
-        val voice =
-            readyVoice(choice, state) ?: readyVoice(choice.copy(with = ReadWith.MODEL), state)
-        return voice?.let { ComputerSpeaker(ServerVoice(machine, it), machine.speakers()) }
+        val voice = readyVoice(ReadAloudChoice(), state)
+        return voice?.let { ComputerSpeaker(ServerVoice(target, it), machine.speakers()) }
     }
 
     fun toggle(
@@ -349,7 +410,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         microphone: Microphone,
         visible: () -> Boolean,
     ) {
-        if (connection !== machine.connection || "dictation" !in connection.features) return
+        if (connection !== machine.connection || !available(connection)) return
         if (locked(owner)) return stop(owner)
         if (busy || !eligible(owner, connection) || !visible()) return
         if (machine.closing()) {
@@ -358,34 +419,33 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         }
         val token = takePress(owner)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val failure = subscribed(connection)
-            if (waiting !== owner || source !== connection || token != press) return@launch
+            val on = listenOn(owner, token) ?: return@launch
             waiting = null
-            if (failure != null) {
-                owner.failure = failure
-                return@launch
-            }
             if (!eligible(owner, connection) || !visible()) return@launch
             val state = settings ?: return@launch
             val place = owner.live(connection) ?: return@launch
-            val engine = engine(connection, state)
+            val engine = engine(on, state)
             val local = (engine ?: state.provider) == LOCAL_ENGINE
             when {
                 state.dictating -> owner.failure = busyMessage
                 local && selected() == null -> owner.failure = "No dictation model is available."
-                lacksModel(connection, state) -> modelMissing(owner, connection, true)
+                lacksModel(on, state) -> modelMissing(owner, on, true)
                 local && state.engineFailure != null ->
                     owner.failure =
                         state.engineFailure.orEmpty().dictationMessage().ifBlank {
                             "Dictation failed."
                         }
                 else -> {
-                    val attempt =
-                        Attempt(owner, connection, place.agent, engine ?: state.provider, engine)
+                    val attempt = Attempt(owner, on, place.agent, engine ?: state.provider, engine)
                     active = attempt
-                    if (engine != null && owner.conversation == null)
-                        attempt.moved = machine.movedSpeech(engine)
-                    attempt.start(microphone, place.project, state.cleanUp != null)
+                    if (owner.conversation == null)
+                        attempt.moved = target.movedSpeech(engine ?: state.provider)
+                    attempt.start(
+                        microphone,
+                        connection,
+                        place.project,
+                        state.cleanUp != null,
+                    )
                 }
             }
         }
@@ -402,11 +462,21 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         events?.cancel()
         subscription = null
         settings = null
+        home = machine.connection
         source = connection
+        cancelled = null
+        reader = null
+        val listening = target
         events =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                machine.link.events.collect { raw ->
-                    if (machine.connection !== connection || source !== connection) return@collect
+                if (listening !== machine)
+                    launch {
+                        listening.link.state.collect {
+                            if (source === connection && it !== connection) observe()
+                        }
+                    }
+                listening.link.events.collect { raw ->
+                    if (target.connection !== connection || source !== connection) return@collect
                     readReadAloudEvent(raw)?.let {
                         reader = it.state
                         firstTalk?.look()
@@ -442,6 +512,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private var expected = owner.draft
         private val insertion =
             owner.input.value.selection.let { Insertion(expected.text, it.start, it.end) }
+        private val suffixLength = expected.text.length - insertion.right
         val since = machine.clock.markNow()
         var send by mutableStateOf<(() -> Boolean)?>(null)
         private var understood = false
@@ -456,7 +527,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         /** How loud the last moments were, from 0 to 1, with the newest last. */
         val levels = loudness.asStateFlow()
 
-        fun start(microphone: Microphone, project: String, cleanUp: Boolean) =
+        fun start(microphone: Microphone, session: Connected, project: String, cleanUp: Boolean) =
             recording.start(
                 { chunk, failed ->
                     microphone.start(
@@ -467,14 +538,22 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                         failed,
                     )
                 },
-                project,
+                project.takeIf { session === connection },
                 agent.takeIf { cleanUp },
-            )
+            ) {
+                if (session === connection) null
+                else
+                    (machine.actions.dictation.wordList(session, project) as? Success)
+                        ?.value
+                        ?.terms
+                        ?.map { DictationTerm(it.term, it.heardAs) }
+                        ?.ifEmpty { null }
+            }
 
         val recording =
             Recording(
                 machine.scope,
-                calls,
+                target.actions.dictation,
                 connection,
                 listening = {
                     if (cancelled?.first == it.dictation) cancelled = null
@@ -523,7 +602,10 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             next.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)?.let {
                 return recording.cancel(it)
             }
-            owner.draft = next
+            owner.input.applyDictation(
+                next,
+                TextRange(insertion.left, expected.text.length - suffixLength),
+            )
             if (owner.draft !== next)
                 return recording.cancel("All draft slots are busy. Try again.")
             expected = next
@@ -548,7 +630,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
         private fun problem(message: String?, code: String?, end: DictationEvent.Ended?): String? =
             when {
-                connection !== machine.connection -> lost
+                connection !== target.connection -> lost
                 code == "dictation_busy" -> busyMessage
                 code == "cloud_consent_needed" || code == "cloud_key_missing" -> {
                     unready = owner

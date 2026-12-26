@@ -677,6 +677,8 @@ export class MachineRegistry {
       this.#activate(before);
       return { state: "joined", id: before.id };
     }
+    await this.#options.gate.refresh();
+    if (this.#closed || cancelled()) return { state: "unreachable" };
     const hostKeys = how === "let-in" ? listed.hostKeys : await this.#pins(listed);
     if (this.#closed || cancelled()) return { state: "unreachable" };
     if (!hostKeys.length) return { state: "no-access" };

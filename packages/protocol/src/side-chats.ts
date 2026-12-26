@@ -30,10 +30,15 @@ const oneChat = z.object({ chat: entityIdSchema });
 export const sideChatMethods = {
   /**
    * Gives a session's side chat, or makes one, and readies its agent. With `fresh`, a new one takes
-   * the place of the one there is, which is deleted.
+   * the place of the one there is, which is deleted. When `replace` names another chat than that
+   * one, it gives a conflict.
    */
   "sideChats.open": {
-    params: z.object({ session: entityIdSchema, fresh: z.literal(true).optional() }),
+    params: z.object({
+      session: entityIdSchema,
+      fresh: z.literal(true).optional(),
+      replace: entityIdSchema.optional(),
+    }),
     result: z.object({ chat: sideChatSchema }),
   },
   "sideChats.send": {

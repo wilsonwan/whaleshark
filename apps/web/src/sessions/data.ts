@@ -1,3 +1,5 @@
+import { defaultMachine } from "./default-machine";
+import type { Playback } from "../media";
 import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
@@ -6,6 +8,7 @@ import type {
   ChangedEntries,
   ModelsRefresh,
   Agent as ProtocolAgent,
+  ArchiveAfterMerge,
   BranchNamingChoice,
   KnownEvent,
   ListedRepository,
@@ -43,6 +46,7 @@ import {
   createElement,
   useContext,
   useEffect,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -77,6 +81,7 @@ export interface MachineSettings {
   worktreeIdleDays?: number;
   worktreeSweep?: boolean;
   updateByItself?: boolean;
+  updateAgents?: boolean;
   priceOverrides?: PriceRow[];
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
@@ -85,6 +90,7 @@ export interface MachineSettings {
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
   promptSuggestions?: boolean;
+  archiveAfterMerge?: ArchiveAfterMerge;
   keepAwake?: boolean;
   keepRecord?: boolean;
   /**
@@ -121,12 +127,14 @@ export type SettingsChange = {
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
   | { promptSuggestions: boolean }
+  | { archiveAfterMerge: ArchiveAfterMerge }
   | { keepAwake: boolean }
   | { keepRecord: boolean }
   | { allowPortForwardStreams: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
+  | { updateAgents: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
   | { titleApi: TitleApi | null }
@@ -230,6 +238,7 @@ export type RowAction =
   | "wake"
   | "go on"
   | "archive"
+  | "delete"
   | "unarchive"
   | "mark as read"
   | "mark as unread";
@@ -379,6 +388,7 @@ export type Delivery = "start" | "steer" | "queue";
   taken; a `follow-up` waits for a turn to end. `unknown` is a kind this app does not know.
 */
 export interface QueueEntry {
+  revision?: number;
   id: string;
   from?: { session: string };
   kind: "steer" | "follow-up" | "unknown";
@@ -499,6 +509,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   cancelClone: (...args: [...T, id: string]) => Promise<Outcome<void>>;
   dismissClone: (...args: [...T, id: string]) => void;
 
+  startGit: (target: GitTarget) => Promise<Outcome<void>>;
   listBases: (project: string) => Promise<Outcome<Bases>>;
   setWorktreeSettings: (
     project: string,
@@ -538,6 +549,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   /** Puts a session of an automation among the person's sessions, or takes it out again. */
   keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
+  reportUnsent?: (device: string, sessions: string[]) => Promise<Outcome<void>>;
   pin: (id: string) => Promise<Outcome<void>>;
   unpin: (id: string) => Promise<Outcome<void>>;
   canWriteTitles?: (agent: string) => boolean;
@@ -550,6 +562,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Continues the session by itself once its usage limit resets, or takes that back. */
   goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
+  deleteSession: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
   markRead: (id: string) => Promise<Outcome<void>>;
@@ -585,7 +598,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
-    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+    ...args: [...T, name: string, bytes: Uint8Array | File, signal: AbortSignal]
   ) => Promise<Outcome<Attachment>>;
   /** Uploads a WAV recording as an attachment of the kind `audio`. */
   uploadRecording: (
@@ -593,6 +606,9 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Attachment>>;
   /** The bytes of a stored recording. */
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
+  openMedia: (
+    ...args: [...T, source: Params<"media.read">["source"], name: string, version?: string]
+  ) => Promise<Outcome<Playback>>;
   /** A picture of a message, as a `data:` URL. */
   favicon: (session: string, host: string) => Promise<Outcome<string | null>>;
   readPicture: (session: string, picture: MessagePicture) => Promise<Outcome<string>>;
@@ -615,6 +631,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     /** The person's earlier message it takes the place of, with all that came after it. */
     replaces?: string,
     quotes?: QuoteLink[],
+    replaceThrough?: number,
   ) => Promise<Outcome<void>>;
   /** What can be done from the person's messages. None from a server that cannot go back. */
   sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
@@ -641,6 +658,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     entry: string,
     text: string,
     attachments: string[],
+    revision?: number,
   ) => Promise<Outcome<void>>;
   /** Puts a waiting message right before another one, or at the end for null. */
   moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;
@@ -674,10 +692,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
-    question. With `fresh` a new one takes its place. Its id takes the place of a session's in
-    `fetchTimeline` and `subscribeTimeline`.
+    question. Replacement succeeds only if `replace` matches the current chat's id. Use the
+    chat's id in place of the session's in `fetchTimeline` and `subscribeTimeline`.
   */
-  openSideChat: (session: string, fresh?: boolean) => Promise<Outcome<SideChat>>;
+  openSideChat: (session: string, replace?: string) => Promise<Outcome<SideChat>>;
   askSideChat: (chat: string, text: string, quotes?: QuoteLink[]) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;
@@ -699,8 +717,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listPages: (session: string) => Promise<Outcome<Page[]>>;
   /** Makes an earlier version of a page the newest one again, as a new version. Gives the page. */
   restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
-  /** The current timeline sequence, absent until the subscription has caught up. */
-  timelinePosition: (session: string) => number | undefined;
+  /** The current cursor once caught up, or the last visible item’s sequence even while offline. */
+  timelinePosition: (session: string, boundary?: "visible") => number | undefined;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.
@@ -783,7 +801,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Removes the project. It and its sessions leave the UI through a change. The value lists the
     worktrees kept on disk because they hold unsaved work.
   */
-  removeProject: (id: string) => Promise<Outcome<KeptWorktrees>>;
+  removeProject: (id: string, sessions?: number) => Promise<Outcome<KeptWorktrees>>;
 
   /** The new values reach the UI through a change. */
   updateSettings: (...args: [...T, change: SettingsChange]) => Promise<Outcome<void>>;
@@ -870,6 +888,31 @@ export function useSourceState(): SourceState | undefined {
   return useSyncExternalStore(source.subscribe, source.getState, source.getState);
 }
 
+export function useMachineStores<T>(select: (source: SessionSource) => T | undefined) {
+  const source = useSource();
+  const state = useSourceState();
+  const stores: { machine: string; store: T }[] = [];
+  const add = (machine: string, part: SessionSource) => {
+    const store = select(part);
+    if (store !== undefined) stores.push({ machine, store });
+  };
+  if (source.forMachine) {
+    for (const { id } of state?.machines ?? []) add(id, source.forMachine(id));
+  } else {
+    add(source.machineId ?? defaultMachine(state?.filter, state?.machines), source);
+  }
+  const [previous, setPrevious] = useState(stores);
+  if (
+    stores.length === previous.length &&
+    stores.every(
+      ({ machine, store }, i) => previous[i]!.machine === machine && previous[i]!.store === store,
+    )
+  )
+    return previous;
+  setPrevious(stores);
+  return stores;
+}
+
 const noSubscription = () => () => {};
 const noState = () => undefined;
 
@@ -896,6 +939,10 @@ export function useConnection(): ConnectionStatus {
 /** A project's name, or "Unknown folder" when the source does not list it. */
 export function projectName(state: SourceState | undefined, id: string): string {
   return state?.projects.find((project) => project.id === id)?.name ?? "Unknown folder";
+}
+
+export function isWithoutFolder(state: SourceState | undefined, project: string | undefined) {
+  return state?.projects.some((row) => row.id === project && row.withoutFolder) ?? false;
 }
 
 export function useClones() {

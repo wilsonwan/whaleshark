@@ -1,3 +1,4 @@
+import { useUpdateAll } from "./UpdateAll";
 import { useRef, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
 import { canRun, type AgentList } from "../new-session";
@@ -119,6 +120,7 @@ export function AgentCards({
   const problem = preferences.failure ?? failure;
   return (
     <>
+      {useUpdateAll(setups, found)}
       <ChoiceCards
         ref={cards}
         aria-label="Agent for new sessions"

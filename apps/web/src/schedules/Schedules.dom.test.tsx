@@ -472,8 +472,31 @@ test("a server without schedule checks offers update advice and no writes", asyn
   expect(requests()).toEqual([]);
   expect(screen.queryByText("New automation")).toBeNull();
 });
-test("without a project nothing loads under the worktree choice, and with one it does", async () => {
-  const source = createMockSource({ projects: [], sessions: [] });
+test("a new automation explains why the folder needs a commit", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [],
+    bases: {
+      p1: {
+        ...sampleBases(),
+        current: { branch: "main", commit: null },
+        local: [],
+        remote: [],
+        default: { kind: "current" },
+      },
+    },
+  });
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  await screen.findByText("You can use a worktree after the first commit.");
+  expect(screen.getByLabelText("Run in a new worktree").hasAttribute("data-disabled")).toBe(true);
+});
+test("the worktree choice skips private folders and loads bases for an ordinary folder", async () => {
+  const source = createMockSource({
+    projects: [{ ...project("private"), withoutFolder: true }],
+    sessions: [],
+  });
   vi.spyOn(source, "listBases").mockReturnValue(new Promise(() => {}));
   const { user } = renderApp({ source });
   open();
@@ -533,6 +556,42 @@ test("creating a new session uses the offered agent, remote fetch default, hint 
       },
     },
   });
+});
+test.each(["offered", "chosen"])("the %s remote respects Fetch first being off", async (choice) => {
+  writeSavedSetting("newSession.fetchFirst", false);
+  const bases = sampleBases();
+  bases.defaults.worktreeByDefault = true;
+  bases.default =
+    choice === "offered"
+      ? { kind: "remote", remote: "origin", branch: "main", fetch: true }
+      : { kind: "current" };
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [],
+    bases: { p1: bases },
+  });
+  const write = vi.spyOn(source.schedules!, "write");
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  await user.type(screen.getByLabelText("Name"), "Start work");
+  await user.type(screen.getByLabelText(/Prompt/), "Report");
+  if (choice === "chosen") {
+    await user.click(screen.getByLabelText("Base"));
+    await user.click(await screen.findByRole("option", { name: "origin/main" }));
+  }
+  const fetch = screen.getByRole("checkbox", { name: "Fetch first" });
+  expect(fetch.getAttribute("aria-checked")).toBe("false");
+  await user.click(button("Save"));
+  expect(write).toHaveBeenCalledWith(
+    undefined,
+    "schedules.create",
+    expect.objectContaining({
+      target: expect.objectContaining({
+        worktree: { base: { kind: "remote", remote: "origin", branch: "main", fetch: false } },
+      }),
+    }),
+  );
 });
 test("a sentence sets the days, the time and the name, and what is set by hand stays", async () => {
   const source = createMockSource({ projects: [project("p1")], sessions: [] });

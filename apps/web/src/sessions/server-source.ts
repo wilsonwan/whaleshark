@@ -1,3 +1,4 @@
+import { stream } from "../media";
 import { createForgeServerSource } from "../forge/server-source";
 import { createProjectIcons } from "../projects/icon-store";
 import { browserKey, createFavorites } from "../new-session/favorites";
@@ -34,8 +35,10 @@ import type {
 import {
   changedSettingsFeature,
   changedVariablesFeature,
+  replaceSideChatFeature,
   replaceVariableFeature,
   conversationSearchFeature,
+  projectRemovalCountFeature,
   faviconFeature,
   GrowingItems,
   iconTypes,
@@ -51,10 +54,12 @@ import {
   maxArchivedQueryLength,
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
+  archiveAfterMergeFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
   quotePlacesFeature,
+  answerAttachmentsFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -213,6 +218,7 @@ function sessionOf(
     ...(data.line && { line: data.line }),
     ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
+    ...(data.search && { search: data.search }),
     pullRequest: data.pullRequest ?? null,
     ...(server.state === "connected" &&
       server.features.includes("session-links") && {
@@ -331,12 +337,21 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
 type SharedFields = {
-  [Name in "sharedKey" | "address" | "apart" | "startAgent" | "startMode" | "icon" | "commands"]?:
-    | Project[Name]
-    | undefined;
+  [
+    Name in
+      | "withoutFolder"
+      | "sharedKey"
+      | "address"
+      | "apart"
+      | "startAgent"
+      | "startMode"
+      | "icon"
+      | "commands"
+  ]?: Project[Name] | undefined;
 };
 
 const sharing = ({
+  withoutFolder,
   sharedKey,
   address,
   apart,
@@ -345,6 +360,7 @@ const sharing = ({
   commands,
   icon,
 }: SharedFields): Partial<Project> => ({
+  ...(withoutFolder && { withoutFolder }),
   ...(sharedKey !== undefined && { sharedKey }),
   ...(address !== undefined && { address }),
   ...(apart && { apart }),
@@ -570,8 +586,15 @@ export function createServerSource(
     const removedSessions: string[] = [];
     let changedSettings: MachineSettings | undefined;
     for (const entity of entities) {
-      if (entity.kind === "machine") machines.set(entity.id, entity);
-      else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
+      if (entity.kind === "machine") {
+        machines.set(entity.id, entity);
+        const id = entity.data.deletedSession;
+        if (id) {
+          forget(id);
+          versions.set(id, { epoch, seq: entity.seq });
+          removedSessions.push(id);
+        }
+      } else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
       else if (entity.kind === "project") {
         const { data } = entity;
         if ("removed" in data) {
@@ -626,12 +649,14 @@ export function createServerSource(
           subagentFailures,
           worktreeSweep,
           updateByItself,
+          updateAgents,
           priceOverrides,
           continueAfterLimit,
           snoozeUntilLimit,
           agentPreferences,
           onlyModels,
           promptSuggestions,
+          archiveAfterMerge,
           keepAwake,
           keepRecord,
           onlyHere,
@@ -658,12 +683,15 @@ export function createServerSource(
           ...(subagentFailures !== undefined && { subagentFailures }),
           ...(worktreeSweep !== undefined && { worktreeSweep }),
           ...(updateByItself !== undefined && { updateByItself }),
+          ...(updateAgents !== undefined && { updateAgents }),
           ...(priceOverrides && { priceOverrides }),
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
+          ...(archiveAfterMerge !== undefined &&
+            announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
           ...(keepAwake !== undefined && { keepAwake }),
           ...(keepRecord !== undefined && { keepRecord }),
           ...(onlyHere !== undefined && { onlyHere }),
@@ -1587,6 +1615,7 @@ export function createServerSource(
     key,
     replaces,
     quotes,
+    replaceThrough,
   ) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
@@ -1599,6 +1628,7 @@ export function createServerSource(
         ...(again && { again }),
         ...(key && { key }),
         ...(replaces !== undefined && { replaces }),
+        ...(replaceThrough !== undefined && { replaceThrough }),
         ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }),
       },
       sending && { trace: sending.trace },
@@ -1805,6 +1835,7 @@ export function createServerSource(
       else server.retry();
     },
     keep: (session, kept) => call("sessions.keep", { session, kept }, done),
+    reportUnsent: (device, sessions) => call("sessions.unsent", { device, sessions }, done),
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
     canWriteTitles: (id) => {
@@ -1826,6 +1857,7 @@ export function createServerSource(
     wake: (session) => call("sessions.snooze", { session, until: null }, done),
     goOn: (session, on) => call("sessions.goOn", { session, on }, done),
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
+    deleteSession: (session) => call("sessions.delete", { session }, done),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session) => call("sessions.markRead", { session }, done),
     markUnread: (session) => call("sessions.markUnread", { session }, done),
@@ -1849,7 +1881,11 @@ export function createServerSource(
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {
       const outcome = await onMachine<"attachments.upload">(() =>
-        server.upload({ name, size: bytes.byteLength }, bytes, signal),
+        server.upload(
+          { name, size: "size" in bytes ? bytes.size : bytes.byteLength },
+          bytes,
+          signal,
+        ),
       );
       return outcome.outcome === "result"
         ? ok(outcome.result.attachment)
@@ -1862,6 +1898,41 @@ export function createServerSource(
       return outcome.outcome === "result"
         ? ok(outcome.result.attachment)
         : { ok: false, failure: failureOf(outcome) };
+    },
+    openMedia: async (source, name, known) => {
+      if (state.state !== "connected" || !announces("media"))
+        return failed("This file is not available.");
+      const { machine, connection } = state;
+      const first = await call(
+        "media.read",
+        { source, offset: 0, length: 1, ...(known && { version: known }) },
+        (result) => result,
+      );
+      if (!first.ok) return first;
+      const { size, version } = first.value;
+      try {
+        return ok(
+          await stream(
+            { source, name, size, version },
+            machine,
+            connection,
+            async (offset, length) => {
+              if (state.state !== "connected" || state.connection !== connection)
+                throw new Error("The connection changed.");
+              const page = await call(
+                "media.read",
+                { source, offset, length, version },
+                (result) => result,
+              );
+              if (!page.ok || page.value.version !== version || page.value.size !== size)
+                throw new Error("Could not read the file.");
+              return Uint8Array.from(atob(page.value.data), (char) => char.charCodeAt(0));
+            },
+          ),
+        );
+      } catch {
+        return failed("Could not open the file.");
+      }
     },
     readRecording: (id) =>
       call("attachments.read", { id }, ({ data }) =>
@@ -1921,7 +1992,8 @@ export function createServerSource(
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
-        entries.map(({ id, kind, text, at, attachments, from }) => ({
+        entries.map(({ id, kind, text, at, attachments, from, revision }) => ({
+          ...(revision !== undefined && { revision }),
           id,
           kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
           text,
@@ -1932,8 +2004,14 @@ export function createServerSource(
       ),
     unqueue: async (session, entry) =>
       leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
-    editQueued: async (session, entry, text, attachments) => {
-      const params = { session, entry, text, ...(attachments.length > 0 && { attachments }) };
+    editQueued: async (session, entry, text, attachments, revision) => {
+      const params = {
+        session,
+        entry,
+        text,
+        ...(revision !== undefined && { revision }),
+        ...(attachments.length > 0 && { attachments }),
+      };
       const outcome = await call("sessions.editQueued", params, () => undefined);
       return leftQueue(outcome);
     },
@@ -2011,8 +2089,14 @@ export function createServerSource(
       call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
     copySession: (session, item) =>
       call("sessions.copy", { session, item }, (made) => made.session),
-    openSideChat: (session, fresh) =>
-      call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
+    openSideChat: (session, replace) =>
+      replace && !announces(replaceSideChatFeature)
+        ? Promise.resolve(failed("Update the server to replace a side chat."))
+        : call(
+            "sideChats.open",
+            replace ? { session, fresh: true, replace } : { session },
+            ({ chat }) => chat,
+          ),
     askSideChat: (chat, text, quotes) =>
       call(
         "sideChats.send",
@@ -2033,11 +2117,24 @@ export function createServerSource(
     answer: (session, request, answer) => {
       if (answer.kind === "secret")
         return ask("sessions.answer", { session, request, answer }).then(secretAnswerOutcome);
+      if (
+        answer.kind === "question" &&
+        answer.answers?.some((one) => one.attachments?.length) &&
+        !announces(answerAttachmentsFeature)
+      )
+        return Promise.resolve(failed("This computer cannot take files with an answer."));
       const given =
         answer.kind === "question"
           ? {
               kind: answer.kind,
-              answers: answer.answers?.map((one) => ({ ...one, chosen: [...one.chosen] })) ?? null,
+              answers:
+                answer.answers?.map((one) => ({
+                  written: one.written,
+                  chosen: [...one.chosen],
+                  ...(one.attachments?.length && {
+                    attachments: one.attachments.map((file) => file.id),
+                  }),
+                })) ?? null,
             }
           : answer;
       return call("sessions.answer", { session, request, answer: given }, () => undefined);
@@ -2069,7 +2166,14 @@ export function createServerSource(
       );
     },
     projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
-    removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
+    removeProject: (id, sessions) =>
+      call(
+        "projects.remove",
+        announces(projectRemovalCountFeature) ? { id, sessions } : { id },
+        (result) => result.kept,
+        180_000,
+      ),
+    startGit: (target) => call("git.init", { target }, () => undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const server = state;
@@ -2148,8 +2252,9 @@ export function createServerSource(
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     restorePage: (session, page, version) =>
       call("pages.restore", { session, page, version }, (result) => result.page),
-    timelinePosition(session) {
+    timelinePosition(session, boundary) {
       const follow = follows.get(session);
+      if (boundary === "visible") return follow?.items.page().items.at(-1)?.seq;
       return follow?.state === "current" ? follow.cursor?.seq : undefined;
     },
     fetchTimeline: async (session, before) => {

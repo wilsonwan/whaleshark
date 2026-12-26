@@ -121,6 +121,7 @@ export const gitUpstreamSchema = z
 
 export const gitRepositorySchema = z.object({
   root: realPathSchema,
+  noRemote: z.boolean().optional(),
   /** Null when the HEAD is detached. */
   branch: boundedText(maxPathLength).nullable(),
   /** Null on a branch with no commit yet. */
@@ -145,9 +146,15 @@ export const gitRepositorySchema = z.object({
 
 export type GitRepository = z.output<typeof gitRepositorySchema>;
 
-export const gitStatusParamsSchema = z.object({ target: gitTargetSchema });
+const statusCursor = z.object({ group: z.int().min(0).max(3), path: gitPathSchema });
+export const gitStatusParamsSchema = z.object({
+  target: gitTargetSchema,
+  after: statusCursor.optional(),
+});
 
 export const gitStatusResultSchema = z.object({
+  next: statusCursor.optional(),
+  gitDirectory: z.literal(true).optional(),
   folder: realPathSchema,
   /** Null when the folder is not inside a Git working tree. */
   repository: gitRepositorySchema.nullable(),
@@ -400,6 +407,16 @@ export const gitPullResultSchema = z.object({
   /** True when the HEAD moved. */
   updated: z.boolean(),
   status: statusAfterWrite,
+});
+
+export const gitPushParamsSchema = gitTargetParamsSchema.extend({
+  expected: z
+    .object({
+      root: realPathSchema,
+      branch: boundedText(maxPathLength),
+      head: gitCommitIdSchema,
+    })
+    .optional(),
 });
 
 export const gitPushResultSchema = z.object({

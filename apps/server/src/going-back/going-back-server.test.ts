@@ -35,6 +35,7 @@ import {
   turn,
   useSessionServers,
   waitForState,
+  waitForEmptyQueue,
 } from "../test-session-server.ts";
 import type { ProtocolClient } from "../test-support.ts";
 
@@ -607,6 +608,80 @@ test.each([true, false])("editing keeps the surviving quote (remove first: %s)",
   ).toMatchObject({ quotes });
 });
 
+test("deleting a copy with a queued resend keeps the original upload", async () => {
+  const { client, session } = await begin("remember one");
+  const bytes = Buffer.from("shared");
+  const { attachment } = await client.client.upload({ name: "sample.txt", bytes });
+  const send = { session, text: "remember two", attachments: [attachment.id] };
+  const from = client.events.length;
+  await client.client.call("sessions.send", send);
+  await waitForState(client, session, "done", from);
+  const item = await message(client, session, send.text);
+  const { session: copy } = await client.client.call("sessions.copy", { session, item });
+  await client.client.call("sessions.send", { session: copy, text: "slow" });
+  await client.client.call("sessions.send", {
+    ...send,
+    session: copy,
+    again: true,
+    delivery: "queue",
+  });
+  await client.client.call("sessions.stop", { session: copy });
+  expect((await client.client.call("sessions.queue", { session: copy })).entries).toHaveLength(1);
+  await client.client.call("sessions.archive", { session: copy, archived: true });
+  await client.client.call("sessions.delete", { session: copy });
+  expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(bytes);
+  const before = client.events.length;
+  await client.client.call("sessions.send", { ...send, again: true });
+  await waitForState(client, session, "done", before);
+});
+
+test("a replaced message leaves no uploaded file after its session is deleted", async () => {
+  const { client, session } = await begin("remember one");
+  const { attachment } = await client.client.upload({
+    name: "example.txt",
+    bytes: Buffer.from("sample"),
+  });
+  const path = join(dataDir, "attachments", attachment.id);
+  const from = client.events.length;
+  await client.client.call("sessions.send", {
+    session,
+    text: "remember two",
+    attachments: [attachment.id],
+  });
+  await waitForState(client, session, "done", from);
+  expect(existsSync(path)).toBe(true);
+  const replaces = await message(client, session, "remember two");
+  const before = client.events.length;
+  await client.client.call("sessions.send", { session, text: "remember", replaces });
+  await waitForState(client, session, "done", before);
+  await client.client.call("sessions.archive", { session, archived: true });
+  await client.client.call("sessions.delete", { session });
+  expect(existsSync(path)).toBe(false);
+});
+
+test("a message replaced twice keeps the upload that goes with it", async () => {
+  const { client, session } = await begin("remember one");
+  const bytes = Buffer.from("sample");
+  const { attachment } = await client.client.upload({ name: "example.txt", bytes });
+  const send = async (text: string, replaced?: string) => {
+    const from = client.events.length;
+    await client.client.call("sessions.send", {
+      session,
+      text,
+      attachments: [attachment.id],
+      ...(replaced && { replaces: await message(client, session, replaced), again: true }),
+    });
+    await waitForState(client, session, "done", from);
+  };
+  await send("remember two");
+  await send("remember three", "remember two");
+  await send("remember four", "remember three");
+  expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(bytes);
+  await client.client.call("sessions.archive", { session, archived: true });
+  await client.client.call("sessions.delete", { session });
+  expect(existsSync(join(dataDir, "attachments", attachment.id))).toBe(false);
+});
+
 test("a message sent in the place of an earlier one takes what came after it away", async () => {
   const { client, session } = await begin("remember one", "write app.ts two", "remember three");
   const replaces = await message(client, session, "write app.ts two");
@@ -800,4 +875,88 @@ test("starting anew leaves earlier messages visible but only later ones can be c
   await goBack(client, session, "remember two");
   expect(await turn(client, session, "remember three")).toBe("done");
   expect((await words(client, session)).at(-1)).toBe("I know: remember three");
+});
+
+test("a newer turn survives a pending edit until the person sends again", async () => {
+  const { client, session } = await begin("remember one");
+  const replaces = await message(client, session, "remember one");
+  const position = async () =>
+    Math.max(...known(await timeline(client, session)).map((item) => item.seq));
+  const edit = { session, replaces, text: "remember better", replaceThrough: await position() };
+  await turnWithFiles(await connect(), session, "remember two");
+  const before = await words(client, session);
+  expect(await refusal(client.client.call("sessions.send", edit))).toMatchObject({
+    code: "not_allowed",
+    message: expect.stringContaining("Send again"),
+  });
+  expect(await words(client, session)).toEqual(before);
+  await client.client.call("sessions.send", { ...edit, replaceThrough: await position() });
+  expect(await words(client, session)).not.toContain("remember two");
+});
+
+test("a pending edit leaves a newer turn running", async () => {
+  const { client, session } = await begin("remember one");
+  const original = known(await timeline(client, session)).find((item) => item.kind === "user")!;
+  const other = await connect();
+  await other.client.call("sessions.send", { session, text: "slow" });
+  await waitForState(other, session, "working");
+  expect(
+    await refusal(
+      client.client.call("sessions.send", {
+        session,
+        text: "remember better",
+        replaces: original.id,
+        replaceThrough: original.seq,
+      }),
+    ),
+  ).toMatchObject({ code: "not_allowed" });
+  expect((await entityData(other, "session", session)).state).toBe("working");
+  await other.client.call("sessions.stop", { session });
+});
+
+test("a pending edit keeps a newer steer and its answer in the same turn", async () => {
+  await start();
+  const client = await connect();
+  const other = await connect();
+  const session = await startSession(client, claudeCodeId, undefined, "full-access");
+  await client.client.call("sessions.send", { session, text: "steer" });
+  await vi.waitFor(
+    async () =>
+      expect(known(await timeline(client, session)).some((item) => item.kind === "tool")).toBe(
+        true,
+      ),
+    30000,
+  );
+  const before = known(await timeline(client, session));
+  const replaces = await message(client, session, "steer");
+  const replaceThrough = Math.max(...before.map((item) => item.seq));
+  await other.client.call("sessions.send", { session, text: "Also reply blue", delivery: "steer" });
+  await waitForEmptyQueue(other, session);
+  const after = await words(client, session);
+  expect(after).toContain("Also reply blue");
+  expect(
+    await refusal(
+      client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
+    ),
+  ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
+  expect(await words(client, session)).toEqual(after);
+});
+
+test("Undo restores messages beyond the last item visible to an offline editor", async () => {
+  const { client, session } = await begin("remember one", "remember two");
+  const replaces = await message(client, session, "remember one");
+  await goBack(client, session, "remember two", { keepFiles: true });
+  const replaceThrough = Math.max(
+    ...known(await timeline(client, session)).map((item) => item.seq),
+  );
+  const other = await connect();
+  await other.client.call("sessions.undoGoBack", { session, keepFiles: true });
+  const restored = await words(other, session);
+  expect(restored).toContain("remember two");
+  expect(
+    await refusal(
+      client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
+    ),
+  ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
+  expect(await words(other, session)).toEqual(restored);
 });

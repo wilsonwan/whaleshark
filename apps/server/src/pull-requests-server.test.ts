@@ -66,15 +66,16 @@ test("publish commits every change, pushes, links once and restores the summary 
     failed: 0,
     watch: null,
   };
-  expect(
-    peer.events.flatMap((event) =>
-      event.name === "directory.changed"
-        ? event.data.entities.flatMap((entity) =>
-            entity.kind === "session" && entity.data.pullRequest ? [entity.data.pullRequest] : [],
-          )
-        : [],
-    ),
-  ).toEqual([summary]);
+  // The branch of the session can be told after its link, with the same summary.
+  const told = peer.events.flatMap((event) =>
+    event.name === "directory.changed"
+      ? event.data.entities.flatMap((entity) =>
+          entity.kind === "session" && entity.data.pullRequest ? [entity.data.pullRequest] : [],
+        )
+      : [],
+  );
+  expect(told).not.toEqual([]);
+  expect(told).toEqual(told.map(() => summary));
   const reading = await peer.client.call("pullRequests.get", { session });
   expect(reading).toMatchObject({
     upstream: true,

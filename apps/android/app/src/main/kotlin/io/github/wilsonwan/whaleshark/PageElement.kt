@@ -115,3 +115,14 @@ internal suspend fun PageFrame.elementAt(x: Double, y: Double): String? {
     }
     return elementName(answer)
 }
+
+internal fun pageWords(answer: String): String? {
+    if (answer.length > 16384 * 6 + 2) return null
+    val value =
+        try {
+            Json.parseToJsonElement(answer) as? JsonPrimitive
+        } catch (_: SerializationException) {
+            null
+        }
+    return value?.takeIf { it.isString }?.content?.trim()?.takeIf { it.length in 1..16384 }
+}

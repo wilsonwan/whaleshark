@@ -9,7 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.hub.SessionAt
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 @Composable
@@ -28,14 +28,21 @@ internal fun ArchivePane(
     val archives = machine.archives
     val state = archives.list
     val connection = source.connected
+    val archived =
+        archives
+            .rows(directory)
+            .map { HomeRow(source.id, it) }
+            .filter { across.ownerOf(it.at) == null }
+    val query = archives.query?.trim()
     val rows =
-        archives.rows(directory).filter { across.ownerOf(SessionAt(source.id, it.id)) == null }
+        if (query == null || SESSION_SEARCH !in connection?.features.orEmpty()) archived
+        else searchResults(emptyList(), archived.map { it.match(query, true) ?: it })
     val now = System.currentTimeMillis()
     LaunchedEffect(state, rows, archives.more, archives.paused, archives.failure) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
             .collect { keys ->
                 archives.viewport(keys)
-                if (archives.more && !archives.paused && rows.takeLast(5).any { it.id in keys })
+                if (archives.more && !archives.paused && rows.takeLast(5).any { it.row.id in keys })
                     archives.older()
             }
     }
@@ -80,8 +87,18 @@ internal fun ArchivePane(
                         onClick = archives::newer,
                     )
                 }
-            items(rows, key = { it.id }) { row ->
-                SessionItem(row, source, now, selected == row.id, several, menu, open = open)
+            items(rows, key = { it.row.id }) { hit ->
+                SessionItem(
+                    hit.row,
+                    source,
+                    now,
+                    selected == hit.row.id,
+                    several,
+                    menu,
+                    reason = hit.reason,
+                    fromArchive = true,
+                    open = open,
+                )
             }
             item {
                 Column(Modifier.padding(16.dp)) {

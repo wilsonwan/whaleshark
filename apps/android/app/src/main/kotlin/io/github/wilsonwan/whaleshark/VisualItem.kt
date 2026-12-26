@@ -220,6 +220,8 @@ private fun ReplyFrame(visuals: Visuals, visual: Visual, keep: (Float) -> Unit) 
         LiveFrame(
             visual.frame.takeIf { visuals.full?.visual !== visual },
             Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, true),
+            visual.title,
+            LocalQuotes.current,
         )
         val away = visuals.full?.visual === visual
         VisualPicture(visual, away || visual.moving) { if (!away) visual.picture = null }
@@ -246,14 +248,22 @@ internal fun visualZoom(density: Density) =
     with(density) { VISUAL_TEXT_SIZE.sp.toPx() / VISUAL_TEXT_SIZE.dp.toPx() * 100 }.roundToInt()
 
 /** Shows the running page. The view moves here from where it was before. */
+internal class PageSelection(val title: String, val actions: QuoteActions)
+
 @Composable
-internal fun LiveFrame(frame: PageFrame?, modifier: Modifier) {
+internal fun LiveFrame(
+    frame: PageFrame?,
+    modifier: Modifier,
+    title: String,
+    actions: QuoteActions?,
+) {
     val zoom = visualZoom(LocalDensity.current)
     AndroidView(
         factory = { FrameLayout(it) },
         modifier = modifier.testTag("visual-content"),
         update = {
             frame?.textZoom = zoom
+            frame?.selection = actions?.let { PageSelection(title, it) }
             if (frame == null) it.removeAllViews()
             else if (frame.parent !== it) {
                 (frame.parent as? ViewGroup)?.removeView(frame)

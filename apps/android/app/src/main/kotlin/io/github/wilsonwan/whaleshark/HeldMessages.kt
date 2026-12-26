@@ -16,12 +16,21 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** What the person does with the messages of a session that wait on this phone. */
 internal class HeldState(private val owner: ComposerState) {
-    private class Removal(val message: UnsentMessage)
+    private enum class Undo {
+        AVAILABLE,
+        SAVING,
+        FAILED,
+    }
+
+    private class Removal(val message: UnsentMessage) {
+        var undo by mutableStateOf(Undo.AVAILABLE)
+    }
 
     private val unsent
         get() = owner.machine.unsent
@@ -30,12 +39,27 @@ internal class HeldState(private val owner: ComposerState) {
         get() = owner.machine.drafts.outbox
 
     private val place = DraftKey(owner.machine.machineId, owner.id)
+    private var pendingRemovals by mutableStateOf<Set<String>>(emptySet())
     private var removals by mutableStateOf<List<Removal>>(emptyList())
+
+    private var failedRemoval by mutableStateOf<String?>(null)
+
+    val failure: String?
+        get() =
+            when {
+                removals.any { it.undo == Undo.FAILED } -> UNDO_FAILED
+                failedRemoval != null &&
+                    outbox[place].any { it.key == failedRemoval && it.state.waits } -> REMOVE_FAILED
+                else -> null
+            }
 
     val lastRemovedAt
         get() = removals.maxOfOrNull { it.message.at } ?: 0L
 
-    fun removedBefore(message: UnsentMessage) = removals.any { it.message.at < message.at }
+    fun removing(message: UnsentMessage) = message.key in pendingRemovals
+
+    fun blocks(message: UnsentMessage) =
+        removing(message) || removals.any { it.message.at < message.at }
 
     /** Whether the message that is being changed in the box is one of these. */
     val changes
@@ -70,24 +94,49 @@ internal class HeldState(private val owner: ComposerState) {
 
     /** Removes [message], which [undo] can put back for [time] milliseconds. */
     fun remove(message: UnsentMessage, time: Long) {
-        val removal = Removal(message)
-        removals += removal
-        unsent.remove(owner.id, message.key)
-        owner.machine.scope.launch {
-            delay(time)
-            if (removal in removals) {
-                removals -= removal
+        if (removing(message) || removed(message)) return
+        pendingRemovals += message.key
+        owner.machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val saved = unsent.remove(owner.id, message.key)
+            pendingRemovals -= message.key
+            if (!saved) {
+                failedRemoval = message.key
                 unsent.send(owner.id)
+                return@launch
             }
+            if (failedRemoval == message.key) failedRemoval = null
+            val removal = Removal(message)
+            removals += removal
+            unsent.send(owner.id)
+            delay(time)
+            if (removal.undo == Undo.AVAILABLE) finish(removal)
         }
+    }
+
+    private fun finish(removal: Removal) {
+        removals -= removal
+        unsent.send(owner.id)
+    }
+
+    fun dismissAction(message: UnsentMessage): (() -> Unit)? {
+        val removal = removals.find { it.message.key == message.key } ?: return null
+        if (removal.undo != Undo.FAILED) return null
+        return { if (removal.undo == Undo.FAILED && removal in removals) finish(removal) }
     }
 
     fun undo(message: UnsentMessage) {
         val removal = removals.find { it.message.key == message.key } ?: return
-        removals -= removal
-        unsent.putBack(owner.id, message)
+        if (removal.undo == Undo.SAVING) return
+        removal.undo = Undo.SAVING
+        owner.machine.scope.launch {
+            if (unsent.putBack(owner.id, message)) finish(removal) else removal.undo = Undo.FAILED
+        }
     }
 }
+
+private const val REMOVE_FAILED = "The message could not be removed. Free some space and try again."
+private const val UNDO_FAILED =
+    "The message could not be restored. Free some space and try Undo again."
 
 /** The line above the box while the computer cannot be reached. */
 @Composable
@@ -125,7 +174,10 @@ internal fun HeldMessages(controls: ComposerState, queue: List<QueueEntry>, room
                     val entry = remember(message) { message.asEntry() }
                     val motion = Modifier.animateItem()
                     when {
-                        held.removed(message) -> RemovedRow(motion, entry.id) { held.undo(message) }
+                        held.removed(message) ->
+                            RemovedRow(motion, entry.id, held.dismissAction(message)) {
+                                held.undo(message)
+                            }
                         message.key == controls.editing ->
                             EditedRow(motion, entry, !controls.sending && !controls.dictating) {
                                 controls.stopEditing()
@@ -148,6 +200,7 @@ private fun HeldRow(
 ) {
     val held = controls.held
     val mine = message.state.waits
+    val removing = held.removing(message)
     val status =
         when (message.state) {
             UnsentState.WAITING,
@@ -169,7 +222,7 @@ private fun HeldRow(
                     if (!mine) Modifier
                     else
                         Modifier.clickable(
-                                controls.canEdit,
+                                controls.canEdit && !removing,
                                 onClickLabel = "Change",
                                 role = Role.Button,
                             ) {
@@ -184,6 +237,7 @@ private fun HeldRow(
             TextButton(
                 { held.again(message) },
                 Modifier.heightIn(min = touchTarget).testTag("again-${entry.id}"),
+                enabled = !removing,
             ) {
                 Text("Send again")
             }
@@ -191,6 +245,7 @@ private fun HeldRow(
             LineIcons.x,
             "Remove",
             "remove-${entry.id}",
+            enabled = !removing,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         ) {
             held.remove(message, time)

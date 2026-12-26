@@ -224,11 +224,13 @@ object SessionMethods {
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val gitInit = SessionMethod("git.init") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
     val gitCommits = SessionMethod("git.commits", ::readBranchCommits)
     val gitBaseFiles = SessionMethod("git.baseFiles", ::readBranchChanges)
     val readImage = SessionMethod("images.read", ::readImagePage)
+    val readMedia = SessionMethod("media.read", ::readMediaPage)
     val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
@@ -259,8 +261,10 @@ object SessionMethods {
     val suggestName =
         SessionMethod("sessions.suggestName") { it.text("title", Limits.MAX_TITLE_LENGTH) }
     val rename = SessionMethod("sessions.rename") { Unit }
+    val unsent = SessionMethod("sessions.unsent") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
+    val delete = SessionMethod("sessions.delete") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
     val archived = SessionMethod("sessions.archived", ::readArchived)
     val get = SessionMethod("sessions.get", ::readSessions)
@@ -469,7 +473,9 @@ object SessionMethods {
                 suggestName,
                 rename,
                 pin,
+                unsent,
                 keep,
+                delete,
                 archive,
                 archived,
                 get,
@@ -483,6 +489,7 @@ object SessionMethods {
                 stopBackground,
                 setMode,
                 switchAgent,
+                gitInit,
                 gitStatus,
                 gitDiff,
                 gitBaseFiles,
@@ -496,10 +503,13 @@ object SessionMethods {
                 GitWrites.push,
                 GitWrites.branches,
                 GitWrites.switchBranch,
+                GitWrites.owners,
+                GitWrites.putOnGitHub,
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
                 worktreeFolder,
                 readImage,
+                readMedia,
                 listPorts,
                 usageReport,
                 usageLimits,
@@ -685,6 +695,7 @@ fun editQueuedMessage(
     text: String,
     attachments: List<String>,
     quotes: List<QuoteLink> = emptyList(),
+    revision: Long? = null,
 ) =
     SessionCall(
         SessionMethods.editQueued,
@@ -693,6 +704,7 @@ fun editQueuedMessage(
             require(validMessage(text, attachments.isNotEmpty()))
             put("session", entityId(session))
             put("entry", entry)
+            revision?.let { put("revision", it) }
             put("text", text)
             if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             if (attachments.isNotEmpty()) {
@@ -713,6 +725,7 @@ fun sendMessage(
     again: Boolean = false,
     key: String? = null,
     replaces: String? = null,
+    replaceThrough: Long? = null,
     quotes: List<QuoteLink> = emptyList(),
 ) =
     SessionCall(
@@ -728,6 +741,7 @@ fun sendMessage(
             if (key != null) put("key", key)
             if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             if (replaces != null) put("replaces", itemId(replaces))
+            if (replaceThrough != null) put("replaceThrough", replaceThrough)
             put("session", entityId(session))
             put("text", text)
         },

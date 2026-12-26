@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterSession, BackgroundWork } from "./adapter.ts";
 import { ClaudeCodeBackground } from "./claude-code-background.ts";
@@ -131,6 +132,38 @@ describe("the list", () => {
     list({ ...shell, task_id: "other" });
     expect(last()?.[0]?.end?.how).toBe("done");
   });
+
+  test("Stop cannot succeed while a task beyond the display limit keeps running", async () => {
+    const { background, list, last, clock } = setup();
+    const tasks = Array.from({ length: 25 }, (_, i) => ({ task_id: String(i) }));
+    list(...tasks);
+    expect(last()).toHaveLength(24);
+    const request = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined);
+    const stopped = background.stopAll(request, 1000);
+    list({ task_id: "24" });
+    clock.advance(1000);
+    expect(await stopped).toBe(false);
+    expect(request).toHaveBeenCalledTimes(25);
+    expect(request).toHaveBeenCalledWith("24");
+  });
+
+  test.each(["before", "after"])(
+    "Stop keeps waiting when Claude rejects a request %s removing the completed task",
+    async (when) => {
+      const { background, list, send } = setup();
+      const other = { task_id: "other" };
+      list(shell, other);
+      const stopped = background.stopAll(async (id) => {
+        await setImmediate();
+        if (id === "shell") throw new Error("Already ended");
+      }, 1000);
+      if (when === "after") list(other);
+      else send("task_updated", { task_id: "shell", patch: { status: "completed" } });
+      await setImmediate();
+      list();
+      expect(await stopped).toBe(true);
+    },
+  );
 
   test("an agent works in the background when its parent does", () => {
     const { background, list, send } = setup();

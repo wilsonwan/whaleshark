@@ -20,6 +20,10 @@ export class RemovedEntries {
     this.#clock = clock;
   }
 
+  get canUndo() {
+    return this.#entries.size > 0;
+  }
+
   has(id: string): boolean {
     return this.#ids.has(id);
   }

@@ -155,7 +155,11 @@ internal class ArchivedSessions(private val machine: MachineSessions) {
     }
 
     private fun resumeBeforeGap(current: DirectorySnapshot, previous: List<String>) {
-        val released = previous.indexOfFirst { current.session(it) == null }
+        val deleted =
+            current.entities.values.firstNotNullOfOrNull {
+                (it.data as? EntityData.Machine)?.deletedSession
+            }
+        val released = previous.indexOfFirst { it != deleted && current.session(it) == null }
         if (released < 0) return
         next =
             previous.subList(0, released).asReversed().firstNotNullOfOrNull {

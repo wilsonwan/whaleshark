@@ -38,7 +38,7 @@ export class Review {
   /** The note whose box is open. */
   chosen = () => this.#chosen;
 
-  isSending = () => this.#sending;
+  isSending = () => this.#sending || this.#notes.some((note) => activeRecording(note.words)?.send);
 
   failure = () => this.#failure;
 
@@ -49,7 +49,7 @@ export class Review {
   }
 
   mark(mark: Mark): Note | undefined {
-    if (this.#sending) return undefined;
+    if (this.isSending()) return undefined;
     this.#chosen = undefined;
     this.#dropEmpty();
     if (this.#notes.length >= maxNotes) return undefined;
@@ -69,14 +69,14 @@ export class Review {
   }
 
   choose(note: Note | undefined) {
-    if (this.#sending) return;
+    if (this.isSending()) return;
     this.#chosen = this.#notes.find(({ id }) => id === note?.id);
     this.#dropEmpty();
     this.#announce();
   }
 
   remove({ id }: Note) {
-    if (this.#sending) return;
+    if (this.isSending()) return;
     this.#notes = this.#notes.filter((note) => note.id !== id);
     if (this.#chosen?.id === id) this.#chosen = undefined;
     this.#announce();

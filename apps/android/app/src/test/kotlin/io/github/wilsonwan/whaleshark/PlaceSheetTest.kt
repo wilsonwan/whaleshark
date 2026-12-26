@@ -55,6 +55,25 @@ class PlaceSheetTest : ShellFixture() {
         params("sessions.start").last()["worktree"]?.jsonObject?.get("base")
 
     @Test
+    fun aWorktreeNeedsTheFirstCommit() = runTest {
+        openBox(
+            buildJsonObject {
+                for ((field, value) in bases(false)) put(field, value)
+                putJsonObject("current") {
+                    put("branch", "main")
+                    put("commit", JsonNull)
+                }
+                putJsonArray("local") {}
+                putJsonArray("remote") {}
+                putJsonObject("default") { put("kind", "current") }
+            }
+        )
+        tap("new-place")
+        tap("place-worktree")
+        compose.onNodeWithText(FIRST_COMMIT).assertExists()
+    }
+
+    @Test
     fun theChosenBranchNamesTheChipAndStartsTheWorktree() = runTest {
         val fake = openBox(bases(byDefault = false))
         tag("new-place").assertContentDescriptionEquals("Where to work: Folder")
@@ -104,6 +123,34 @@ class PlaceSheetTest : ShellFixture() {
         testScheduler.runCurrent()
         assertEquals(remote("main", fetch = false), fake.startedFrom())
         awaitTag("conversation")
+    }
+
+    @Test
+    fun automationUsesThePhonesFetchSettingForOfferedAndChosenBranches() = runTest {
+        compose.runOnIdle { app.phone.fetchBeforeWorktree(false) }
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        fake.automations(fake.schedules.add("report"))
+        fake.bases["p"] = bases(byDefault = true)
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        testScheduler.runCurrent()
+        tap("place-AUTOMATIONS")
+        flush()
+        tap("automation-new")
+        tag("automation-blank").performScrollTo().performClick()
+        repeat(4) { flush() }
+        tag("automation-message").performScrollTo().performTextReplacement("Check the build")
+        tag("automation-more").performScrollTo().performClick()
+        tag("automation-fetch").performScrollTo().assertIsOff()
+        tag("new-place").performScrollTo().performClick()
+        tap("base-origin/release")
+        tag("automation-fetch").performScrollTo().assertIsOff().performClick()
+        tap("automation-save")
+        repeat(4) { flush() }
+        val target = fake.params("schedules.create").single().getValue("target").jsonObject
+        assertEquals(remote("release"), target.getValue("worktree").jsonObject["base"])
     }
 
     @Test

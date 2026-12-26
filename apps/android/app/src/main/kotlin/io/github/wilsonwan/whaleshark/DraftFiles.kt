@@ -32,15 +32,18 @@ internal data class SavedText(
     val files: List<SavedFile>,
     val excerpts: List<Excerpt> = emptyList(),
     val pending: List<String> = emptyList(),
+    val uncertainRemoval: Boolean = false,
 ) {
     fun draft(queued: Boolean = false) =
         Draft(
             text,
             chips =
                 files.map {
-                    if (queued && it.pasted == null) UploadChip(it.attachment) else UploadChip(it)
+                    if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
+                    else UploadChip(it)
                 } + pending.map(::UploadChip),
             excerpts = excerpts,
+            uncertainRemoval = uncertainRemoval,
         )
 
     /** With every key in it masked, as nothing else is written to the phone. */
@@ -71,6 +74,9 @@ internal data class SavedDraft(
     /** The sent message that this one replaces, or null. */
     val replaces: String? = null,
     val kept: List<KeptMessage> = emptyList(),
+    val revision: Long? = null,
+    val uncertainRemoval: Boolean = false,
+    val handledAnswers: List<AnswerKey> = emptyList(),
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -136,7 +142,7 @@ internal class DraftFiles(folder: () -> File) {
     }
 
     fun delete(key: DraftKey) {
-        file(key).delete()
+        Files.deleteIfExists(file(key).toPath())
     }
 
     private fun encode(draft: SavedDraft) = buildJsonObject {
@@ -145,7 +151,9 @@ internal class DraftFiles(folder: () -> File) {
         put("session", draft.key.session)
         put("text", draft.text)
         put("hidden", draft.hidden)
+        if (draft.uncertainRemoval) put("uncertainRemoval", true)
         put("edits", draft.edits)
+        draft.revision?.let { put("revision", it) }
         put("replaces", draft.replaces)
         draft.origin?.let { origin ->
             put("project", origin.project)
@@ -163,6 +171,10 @@ internal class DraftFiles(folder: () -> File) {
                     put("body", message.body.encode())
                     put("hidden", message.hidden)
                 }
+            }
+        if (draft.handledAnswers.isNotEmpty())
+            putJsonArray("recovered") {
+                for (answer in draft.handledAnswers) addJsonObject { answer.writeTo(this) }
             }
         putPending(draft.pending)
         draft.aside?.let { put("aside", it.encode()) }
@@ -193,6 +205,10 @@ internal class DraftFiles(folder: () -> File) {
                         message.needed("hidden").toBooleanStrict(),
                     )
                 },
+                row["revision"]?.jsonPrimitive?.content?.toLong(),
+                uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+                handledAnswers =
+                    row["recovered"]?.jsonArray.orEmpty().map { AnswerKey(it.jsonObject) },
             )
         return row.needed("at").toLong() to draft
     }
@@ -266,6 +282,7 @@ internal fun SavedText.encode() = buildJsonObject {
     put("excerpts", encodeExcerpts(excerpts))
     put("files", encodeFiles(files))
     putPending(pending)
+    if (uncertainRemoval) put("uncertainRemoval", true)
 }
 
 private fun JsonObjectBuilder.putPending(pending: List<String>) {
@@ -276,7 +293,13 @@ private fun pending(row: JsonObject) =
     row["pending"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
 
 internal fun savedText(row: JsonObject) =
-    SavedText(row.needed("text"), files(row), excerpts(row), pending(row))
+    SavedText(
+        row.needed("text"),
+        files(row),
+        excerpts(row),
+        pending(row),
+        row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
+    )
 
 /** Leaves the old file whole when the new one cannot be written. */
 internal fun File.writeAtOnce(text: String) {

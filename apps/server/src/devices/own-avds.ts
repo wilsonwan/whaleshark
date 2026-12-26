@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   emulatorSettingsSchema,
@@ -93,21 +93,12 @@ export class OwnAvds {
 
   /** Another version of Android cannot read what the last one stored, so that is removed. */
   async change(
-    { name, title, settings: old }: Avd,
+    avd: Avd,
     settings: EmulatorSettings,
     image: SystemImage,
     titles: readonly string[],
   ): Promise<void> {
-    if (old?.version !== settings.version)
-      for (const file of await readdir(this.#files(name)))
-        await rm(join(this.#files(name), file), { recursive: true });
-    await this.#write(
-      name,
-      settings,
-      image,
-      titles,
-      old?.size === settings.size ? title : undefined,
-    );
+    await this.#write(avd.name, settings, image, titles, avd);
   }
 
   async delete(name: string): Promise<void> {
@@ -124,8 +115,12 @@ export class OwnAvds {
     settings: EmulatorSettings,
     image: SystemImage,
     titles: readonly string[],
-    title = freeTitle(screens[settings.size].title, titles),
+    previous?: Avd,
   ): Promise<void> {
+    const title =
+      previous?.settings?.size === settings.size
+        ? previous.title
+        : freeTitle(screens[settings.size].title, titles);
     const { screen, more } = screens[settings.size];
     const [width, height, density] = screen;
     const memory = settings.memory ?? (this.#memory >= largeMemory ? 3 : 2);
@@ -150,8 +145,36 @@ export class OwnAvds {
       "tag.id": image.tag,
       ...more,
     };
-    await writeFile(join(this.#files(name), "config.ini"), ini(config));
-    await writeFile(join(this.#files(name), settingsFile), JSON.stringify(settings));
+    const folder = this.#files(name);
+    const pending = await mkdtemp(join(this.#folder, ".settings-"));
+    const current = join(folder, "config.ini");
+    const backup = join(pending, "previous.ini");
+    try {
+      await writeFile(join(pending, "config.ini"), ini(config));
+      await writeFile(join(pending, settingsFile), JSON.stringify(settings));
+      if (previous && previous.settings?.version !== settings.version) {
+        const old = pending + "-old";
+        await rename(folder, old);
+        try {
+          await rename(pending, folder);
+        } catch (error) {
+          await rename(old, folder);
+          throw error;
+        }
+        await rm(old, { recursive: true });
+        return;
+      }
+      if (previous) await link(current, backup);
+      await rename(join(pending, "config.ini"), current);
+      try {
+        await rename(join(pending, settingsFile), join(folder, settingsFile));
+      } catch (error) {
+        if (previous) await rename(backup, current);
+        throw error;
+      }
+    } finally {
+      await rm(pending, { recursive: true, force: true });
+    }
   }
 }
 

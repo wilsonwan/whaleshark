@@ -34,6 +34,51 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun aNewProjectWaitsForItsComputer() = runTest {
+        val machines =
+            computers("laptop" to listOf(atlas), "office" to listOf(notes)) { missions() }
+        val laptop = machines.getValue("laptop")
+        press("place-MISSIONS")
+        press("project-new")
+        tag("project-title").performTextInput("New shop")
+        tag("project-goal").performTextInput("People can order.")
+        tag("project-folder-a").assertExists()
+        laptop.drop()
+        settle()
+        tag("project-send").assertIsNotEnabled()
+        compose.onNodeWithText("Not connected").assertExists()
+        laptop.connect()
+        settle()
+        tag("project-title").assertTextContains("New shop")
+        tag("project-folder-a").assertExists()
+        laptop.drop()
+        settle()
+        press("project-computer")
+        press("project-on-office")
+        tag("project-folder-n").assertExists()
+        tag("project-goal").assertTextContains("People can order.")
+        tag("project-send").assertIsEnabled()
+    }
+
+    @Test
+    fun backChecksTheComputerOfANewProject() = runTest {
+        computers("laptop" to listOf(atlas), "office" to listOf(notes)) { missions() }
+        press("place-MISSIONS")
+        press("project-new")
+        press("project-computer")
+        press("project-on-office")
+        press("back")
+        compose.onNodeWithText("Discard this new project?").assertExists()
+        press("cancel")
+        press("project-computer")
+        press("project-on-laptop")
+        systemBack()
+        settle()
+        tag("project-form").assertDoesNotExist()
+        tag("projects").assertExists()
+    }
+
+    @Test
     fun joiningTwoPinsKeepsTheEarlierPositionAndUnpinsBothTogether() = runTest {
         val other = FakeMachine.project("m", "notes", "/other/notes", sharedKey = "folder:notes")
         computers("laptop" to listOf(notes, atlas), "office" to listOf(other)) {

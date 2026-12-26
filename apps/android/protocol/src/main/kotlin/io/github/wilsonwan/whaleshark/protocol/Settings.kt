@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val AGENT_UPDATES = "agent-updates"
+
 /** What new sessions start with. A null [model] or [thinkingLevel] is the agent's default. */
 data class NewSessionAgent(
     val agent: String,
@@ -132,12 +134,14 @@ data class SettingsChange(
     val branchNaming: BranchNaming? = null,
     val branchInstructions: String? = null,
     val continueAfterLimit: Boolean? = null,
+    val archiveAfterMerge: String? = null,
     val snoozeUntilLimit: Boolean? = null,
     val promptSuggestions: Boolean? = null,
     val keepAwake: Boolean? = null,
     val keepRecord: Boolean? = null,
     val worktreeSweep: Boolean? = null,
     val updateByItself: Boolean? = null,
+    val updateAgents: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val allowPortForwardStreams: Boolean? = null,
     /** Replaces every agent's preferences. */
@@ -191,12 +195,14 @@ data class SettingsChange(
         branchNaming?.let { put("branchNaming", it.wire) }
         branchInstructions?.let { put("branchInstructions", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
+        archiveAfterMerge?.let { put("archiveAfterMerge", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         promptSuggestions?.let { put("promptSuggestions", it) }
         keepAwake?.let { put("keepAwake", it) }
         keepRecord?.let { put("keepRecord", it) }
         worktreeSweep?.let { put("worktreeSweep", it) }
         updateByItself?.let { put("updateByItself", it) }
+        updateAgents?.let { put("updateAgents", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }

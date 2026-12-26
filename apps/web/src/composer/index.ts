@@ -1,5 +1,5 @@
 export { AttachmentChips } from "./AttachmentChips";
-export { sizeText } from "./attachments";
+export { sizeText, blockedBy } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
@@ -11,10 +11,13 @@ export {
   hiddenKeyText,
   keepWords,
   machineOf,
+  newSessionKey,
   sessionDraft,
   uploaded,
+  readyFiles,
 } from "./drafts";
-export { joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
+export { mostSavedCharacters } from "./draft-store";
+export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";
@@ -43,3 +46,5 @@ export { offerPrompt } from "./saved-prompts";
 export { useModifiedReturn, useSendKey } from "./return-key";
 export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
+export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";
+export { sourceOf } from "./selection";

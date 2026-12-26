@@ -367,6 +367,7 @@ export interface Forge {
     number: number,
     path: string,
     request: ForgeRequest,
+    range?: { since: string; head: string },
   ): Promise<Result<"forge.fileDiff">>;
   readStartItem(
     repository: ForgeRepository,

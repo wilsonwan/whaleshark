@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import { piArguments } from "./pi-program.ts";
 import { fixture } from "./pi-fixture.ts";
 import type { Fields } from "./pi-rpc.ts";
 
@@ -434,6 +435,39 @@ test("a copied conversation is charged without what its source had used", () => 
     { input: 3, output: 0, cacheRead: 0, cacheWrite: 0, cost: 2 },
   ]);
   expect(usage[0]).toMatchObject({ totalsOnly: true, totals: { cost: "0.5" } });
+});
+
+test("compacting a copy before its first prompt saves the fork and its inherited usage", () => {
+  const f = fixture(undefined, false, undefined, undefined, { reference: "source" });
+  f.pi.compact();
+  f.reply(0, { sessionId: "copy", model: initial, thinkingLevel: "medium" });
+  f.reply(1, { tokens, cost: 0.5 });
+  f.send({ type: "compaction_start", reason: "manual" });
+  const result = { tokensBefore: 10, estimatedTokensAfter: 4 };
+  f.send({ type: "compaction_end", reason: "manual", result });
+  f.settle();
+  f.reply(2, result);
+  f.reply(3, { contextUsage: null });
+  expect(f.events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+  const saved = f.events.find((event) => event.type === "reference");
+  expect(saved).toEqual({ type: "reference", reference: "copy" });
+  const baseline = f.events.find((event) => event.type === "usage");
+  expect(baseline).toMatchObject({ totalsOnly: true, totals: { cost: "0.5", models: [tokens] } });
+  f.pi.close();
+
+  const reference = saved!.reference;
+  expect(piArguments({ trusted: true, env: {}, reference }).slice(-2)).toEqual([
+    "--session",
+    "copy",
+  ]);
+  const resumed = fixture(reference, false, undefined, baseline!.totals);
+  resumed.running("copy");
+  resumed.send({ type: "turn_end" });
+  resumed.reply(3, { tokens: { ...tokens, input: 13 }, cost: 0.500002 });
+  resumed.settle();
+  expect(
+    resumed.events.filter((event) => event.type === "usage" && !event.totalsOnly),
+  ).toMatchObject([{ input: 3, cost: 2 }]);
 });
 
 test("a copy up to a message is cut there before its first prompt, and says where each turn is", () => {

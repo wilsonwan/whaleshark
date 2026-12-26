@@ -2,6 +2,7 @@ import { ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { counted } from "../links";
 import { showView } from "../history";
+import { newMachine } from "../new-session";
 import { useSourceState } from "../sessions";
 import { PageHeader } from "../shell";
 import { Button } from "../ui/Button";
@@ -15,7 +16,8 @@ import { progressWords, stateOf } from "./words";
 /** Every project there is, and the way to a new one. */
 export function MissionsPage() {
   const { active, archived, machines } = useMissions();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<string>();
+  const [chosen, choose] = useState<string>();
   const [open, setOpen] = useState(false);
   const known = useSourceState()?.machines ?? [];
   const nameOf = (machine: string) =>
@@ -36,7 +38,13 @@ export function MissionsPage() {
       variant="primary"
       icon={<Plus />}
       disabled={!machines.length}
-      onClick={() => setCreating(true)}
+      onClick={() => {
+        setCreating(
+          [chosen, newMachine(), machines[0]].find(
+            (id) => id !== undefined && machines.includes(id),
+          ),
+        );
+      }}
     >
       New project
     </Button>
@@ -75,7 +83,17 @@ export function MissionsPage() {
           </>
         )}
       </div>
-      <NewMission open={creating} machines={machines} onClose={() => setCreating(false)} />
+      {creating !== undefined && (
+        <NewMission
+          machine={creating}
+          machines={machines}
+          onComputer={(id) => {
+            choose(id);
+            setCreating(id);
+          }}
+          onClose={() => setCreating(undefined)}
+        />
+      )}
     </section>
   );
 }

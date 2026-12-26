@@ -64,13 +64,31 @@ internal class RemovalDialog(val id: String, val epoch: String) {
         get() = removing || inBatch
 
     var error by mutableStateOf<String?>(null)
-    var counted: Map<String, Long>? = null
+    var counted: Map<String, RemovalSession>? = null
 }
 
-private fun DirectorySnapshot.sessionsOf(project: String) =
-    entities.values
-        .filter { (it.data as? EntityData.Session)?.project == project }
-        .associate { it.id to it.seq }
+internal data class RemovalSession(
+    val state: SessionState,
+    val held: Boolean,
+    val archivedAt: Long?,
+    val worktree: WorktreeState?,
+)
+
+private fun DirectorySnapshot.sessionsOf(project: String) = buildMap {
+    for (entity in entities.values) {
+        val session = entity.data as? EntityData.Session ?: continue
+        if (session.project == project)
+            put(
+                entity.id,
+                RemovalSession(
+                    session.state,
+                    session.hold != null,
+                    session.archivedAt,
+                    session.worktree,
+                ),
+            )
+    }
+}
 
 internal fun SessionResult.Failure.projectMessage() = if (replyLost) displayMessage() else message
 
@@ -335,7 +353,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
         if (previous != null && previous != fresh) dialog.changed = true
         if (!remove || previous != fresh) return null
         return machine.actions.write(connection) {
-            if (current(dialog)) removeProject(dialog.id) else null
+            if (current(dialog) && dialog.counted == directory.sessionsOf(dialog.id))
+                removeProject(dialog.id, fresh.sessions)
+            else null
         }
     }
 
@@ -454,6 +474,22 @@ internal class MachineProjects(private val machine: MachineSessions) {
     /** Adds the folder at [path] while the page that adds a project is closed. */
     fun addHere(path: String, failed: (String) -> Unit) =
         change(path, failed) { machine.actions.changeProject(it, addProject(path)) { true } }
+
+    fun promote(
+        session: String,
+        name: String,
+        parent: String,
+        failed: (String) -> Unit,
+        done: () -> Unit,
+    ) =
+        change(session, failed, done) { connection ->
+            machine.actions.changeProject(
+                connection,
+                createProject(name, parent.ifBlank { null }, session),
+            ) {
+                NO_FOLDER in connection.features
+            }
+        }
 
     /** Makes a folder called [name] and adds it. */
     fun create(connection: Connected, name: String) {

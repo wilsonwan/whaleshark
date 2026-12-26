@@ -20,7 +20,7 @@ export function LinuxLifetime() {
   );
 }
 
-function Systemd({ name, children }: { name: string; children?: ReactNode }) {
+function Systemd({ id, name, children }: { id: string; name: string; children?: ReactNode }) {
   const { linux } = useDesktop();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,7 +30,7 @@ function Systemd({ name, children }: { name: string; children?: ReactNode }) {
     setAsking(false);
     setBusy(true);
     setFailure(undefined);
-    const reply = await linux!.enableSystemd();
+    const reply = await linux!.enableSystemd(id);
     setBusy(false);
     if (!reply.ok) setFailure(reply.message);
   };
@@ -99,11 +99,13 @@ export function LinuxHere({ state, children }: { state: ServerState; children?: 
           />
         </label>
       ) : null}
-      {reason === "no-systemd" ? (
-        <Systemd key={chosen} name={name}>
+      {reason === "no-systemd" && chosen ? (
+        <Systemd key={chosen} id={chosen} name={name}>
           {children}
         </Systemd>
-      ) : null}
+      ) : (
+        children
+      )}
     </div>
   );
 }

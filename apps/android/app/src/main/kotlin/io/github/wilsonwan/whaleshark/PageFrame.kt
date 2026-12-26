@@ -13,7 +13,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.view.ActionMode
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.*
@@ -90,6 +92,36 @@ private fun WebView.afterDrawing(done: () -> Unit) =
  * down to what is around it. A [whole] page takes the room it is given and scrolls by itself.
  */
 internal class PageFrame(context: Context) : FrameLayout(context) {
+    var selection: PageSelection? = null
+
+    override fun startActionModeForChild(
+        child: View,
+        callback: ActionMode.Callback,
+        type: Int,
+    ): ActionMode? {
+        val mode = super.startActionModeForChild(child, callback, type) ?: return null
+        val page = selection ?: return mode
+        fun action(label: String, take: (QuoteActions) -> ((Excerpt) -> Unit)?) {
+            mode.menu.add(label).setOnMenuItemClickListener {
+                ask(
+                    "(() => {const s = String(window.getSelection()); return s.length <= 16384 ? s : null})()"
+                ) {
+                    val words = pageWords(it)
+                    val selected = selection?.takeIf { it.title == page.title }
+                    val use = selected?.let { current -> take(current.actions) }
+                    if (words != null && use != null && isAttachedToWindow) {
+                        mode.finish()
+                        use(Excerpt(ExcerptKind.CITED, "the page “${page.title}”", words))
+                    }
+                }
+                true
+            }
+        }
+        action("Ask about this") { it.ask }
+        if (page.actions.aside != null) action("Side chat") { it.aside }
+        return mode
+    }
+
     private var client: PageClient? = null
     private val pixels = resources.displayMetrics.density
     private var reply = ReplyHeight((CUT_HEIGHT * pixels).toInt(), (CUT_SLACK * pixels).toInt())

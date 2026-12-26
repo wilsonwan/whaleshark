@@ -10,7 +10,8 @@ import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { GitHubItems, gitHubItem } from "./forge-github-items.ts";
 import { ForgeCache } from "./forge-cache.ts";
 import { changedFiles, filesEndpoint, findDiff } from "./forge-github-files.ts";
-import { GitHubRepositories } from "./forge-github-repositories.ts";
+import type { creationProgress } from "./github-creation.ts";
+import { GitHubRepositories, repositoryOwners } from "./forge-github-repositories.ts";
 import { GitHubPullWrites } from "./forge-github-pull-writes.ts";
 import {
   address,
@@ -39,6 +40,7 @@ import type {
 import {
   ExistingPullRequest,
   GhRunner,
+  grantScope,
   GitHubSignInRefused,
   MinuteCache,
   redact,
@@ -180,6 +182,118 @@ export class GitHub extends GitHubPullWrites implements Forge {
 
   readRepository(params: ParsedParams<"forge.repository">, request: ForgeRequest) {
     return this.#repositories.read(params, request);
+  }
+
+  repositoryOwners(request: ForgeRequest) {
+    return repositoryOwners(this.runner, request).catch(async (error: unknown) => {
+      if (error instanceof MethodError && error.code === errorCode.forgeNoPermission)
+        throw new MethodError(
+          error.code,
+          grantScope((await this.program(request)).env, "read:org"),
+        );
+      throw error;
+    });
+  }
+
+  async createRepository(
+    params: ParsedParams<"git.putOnGitHub">,
+    request: ForgeRequest,
+    receipt: ReturnType<typeof creationProgress>,
+  ) {
+    const { owner, name, private: hidden } = params;
+    const repo = `repos/${owner}/${name}`;
+    const check = (json: unknown) => {
+      const result = record(json);
+      if (
+        record(result.owner).login !== owner ||
+        result.name !== name ||
+        result.private !== hidden ||
+        typeof result.node_id !== "string" ||
+        !result.node_id
+      )
+        throw unreadable();
+      return { id: result.node_id, description: result.description };
+    };
+    let found;
+    if (receipt.pending) {
+      try {
+        found = await this.runner.api(request, "readRepository", repo, check);
+      } catch (error) {
+        if (receipt.id || !(error instanceof MethodError) || error.code !== errorCode.notFound)
+          throw error;
+      }
+      if (found && (receipt.id ? found.id !== receipt.id : found.description !== receipt.marker)) {
+        if (!receipt.id) receipt.clear();
+        throw new MethodError(
+          errorCode.gitFailed,
+          "A different repository has this name. Nothing was pushed.",
+        );
+      }
+    }
+    if (!found) {
+      const { owners } = await this.repositoryOwners(request);
+      const personal = owners[0]?.login === owner;
+      if (!owners.some((item) => item.login === owner))
+        throw new MethodError(
+          errorCode.forgeNoPermission,
+          "Choose your account or an organisation where you can create repositories.",
+        );
+      const endpoint = personal ? "user/repos" : `orgs/${owner}/repos`;
+      let sent = false;
+      try {
+        found = await this.runner.api(
+          request,
+          "createRepository",
+          endpoint,
+          check,
+          { name, private: hidden, description: receipt.marker },
+          {
+            method: "POST",
+            status: 201,
+            beforeSpawn: () => receipt.save(""),
+            invalidate: () => {
+              sent = true;
+              this.#repositories.clear();
+            },
+          },
+        );
+      } catch (error) {
+        if (!sent) receipt.clear();
+        if (error instanceof MethodError && error.code === errorCode.forgeNoPermission) {
+          const scope = hidden ? "repo" : "public_repo";
+          throw new MethodError(
+            error.code,
+            grantScope((await this.program(request)).env, scope) +
+              (personal ? "" : " Ask an organisation owner to allow repository creation."),
+          );
+        }
+        throw error;
+      }
+    }
+    if (!receipt.id) receipt.save(found.id);
+    if (found.description === receipt.marker) {
+      try {
+        await this.runner.api(
+          request,
+          "createRepository",
+          repo,
+          check,
+          { description: "" },
+          {
+            method: "PATCH",
+            status: 200,
+            beforeSpawn: () => {},
+            invalidate: () => this.#repositories.clear(),
+          },
+        );
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+        throw new MethodError(
+          error.code,
+          `Created ${owner}/${name}. Could not clear the temporary description. ${error.message}`,
+        );
+      }
+    }
   }
 
   listRepositories(params: ParsedParams<"forge.repositories">, request: ForgeRequest) {
@@ -344,8 +458,31 @@ export class GitHub extends GitHubPullWrites implements Forge {
     number: number,
     path: string,
     request: ForgeRequest,
-  ) {
+    range?: { since: string; head: string },
+  ): ReturnType<Forge["readFileDiff"]> {
     const repo = pathOf(repository);
+    if (range) {
+      const endpoint = `${repo}/compare/${range.since}...${range.head}`;
+      const compared = await this.runner
+        .api(request, "readFileDiff", endpoint, (json) => {
+          const { status, files } = record(json);
+          if (status === "behind" || status === "diverged") return "history" as const;
+          if (status !== "ahead" || !Array.isArray(files)) return "unavailable" as const;
+          const rows = files.filter((row: unknown) => record(row).filename === path);
+          const diff = findDiff(rows, 1, path);
+          return diff && diff !== "more" && diff.shown === true ? diff : ("unavailable" as const);
+        })
+        .catch((error: unknown) => {
+          if (error instanceof MethodError && error.code === errorCode.notFound)
+            return "history" as const;
+          throw error;
+        });
+      if (typeof compared !== "string") return compared;
+      return {
+        ...(await this.readFileDiff(repository, number, path, request)),
+        fallback: compared,
+      };
+    }
     for (let page = 1; ; page++) {
       const result = await this.runner.api(
         request,

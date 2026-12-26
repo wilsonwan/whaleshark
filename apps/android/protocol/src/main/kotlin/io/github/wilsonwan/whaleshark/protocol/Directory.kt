@@ -35,6 +35,7 @@ sealed interface EntityData {
         /** What was in the way when the server last tried to keep its computer awake. */
         val awakeProblem: String? = null,
         val serverId: String? = null,
+        val deletedSession: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "machine"
@@ -57,6 +58,7 @@ sealed interface EntityData {
         val sharedKey: String? = null,
         val address: String? = null,
         val apart: Boolean = false,
+        val withoutFolder: Boolean = false,
         val startAgent: NewSessionAgent? = null,
         val startMode: String? = null,
         val icon: String? = null,
@@ -108,6 +110,7 @@ sealed interface EntityData {
         val archivedAt: Long? = null,
         val pullRequest: SessionPull? = null,
         val links: LinkSummary? = null,
+        val search: SessionSearch? = null,
         val fast: Boolean = false,
         val ultracode: Boolean = false,
         val worktree: WorktreeState? = null,
@@ -165,6 +168,7 @@ sealed interface EntityData {
         val branchNaming: BranchNaming? = null,
         val branchInstructions: String? = null,
         val continueAfterLimit: Boolean? = null,
+        val archiveAfterMerge: String? = null,
         val snoozeUntilLimit: Boolean? = null,
         val promptSuggestions: Boolean? = null,
         val keepAwake: Boolean? = null,
@@ -172,6 +176,7 @@ sealed interface EntityData {
         val worktreeSweep: Boolean? = null,
         /** Null for a server that apps never update by themselves. */
         val updateByItself: Boolean? = null,
+        val updateAgents: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         /** Null for a server that forwards no ports. */
         val allowPortForwardStreams: Boolean? = null,
@@ -336,6 +341,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             if (!serverId.matches(it)) invalid(path, "expected a lowercase UUID")
                         }
                     },
+                    data.optional("deletedSession", ::readString),
                 )
             },
         "project" to
@@ -383,12 +389,14 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
                         },
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
+                    archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),
                     keepRecord = data.optional("keepRecord", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     updateByItself = data.optional("updateByItself", ::readBoolean),
+                    updateAgents = data.optional("updateAgents", ::readBoolean),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),
                     worktreeIdleDays =
@@ -434,6 +442,7 @@ internal fun readProject(data: Fields) =
         sharedKey =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
+        withoutFolder = data.optional("withoutFolder", ::readBoolean) == true,
         apart = data.optional("apart", ::readBoolean) == true,
         commands =
             data.optional("commands") { _, _ ->
@@ -475,6 +484,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
+        search = readSessionSearch(data),
         links = data.nullable("links") { _, _ -> readLinkSummary(data.fields("links")) },
         pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
         snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },

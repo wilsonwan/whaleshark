@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,6 +50,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -65,6 +67,7 @@ internal fun TerminalRoute(
     sessions: MachineSessions,
     id: String,
     active: Boolean,
+    showBrowser: () -> Unit,
     back: () -> Unit,
 ) {
     val chosen = rememberLeftOff { sessions.shownTerminals[id] } as String?
@@ -107,6 +110,12 @@ internal fun TerminalRoute(
                 back()
             }
         },
+        connection != null && PORT_STREAMS in connection.features,
+        { address ->
+            val browser = sessions.browser(id)
+            if (browser.needs == null) browser.go(address)
+            showBrowser()
+        },
         back,
     )
 }
@@ -122,12 +131,14 @@ internal fun TerminalScreen(
     place: String,
     commands: List<FolderCommand>,
     ask: ((Excerpt) -> Unit)?,
+    canForward: Boolean,
+    browse: (String) -> Unit,
     back: () -> Unit,
 ) {
     val shown = terminals.shown
     val context = LocalContext.current
     var keyboard by remember(shown) { mutableStateOf(false) }
-    var link by remember(shown) { mutableStateOf<String?>(null) }
+    var link by remember(shown, canForward) { mutableStateOf<TerminalAddress?>(null) }
     var choosing by remember(shown) { mutableStateOf(false) }
     val runs = shown?.typing == true
     if (choosing && shown != null) {
@@ -139,6 +150,8 @@ internal fun TerminalScreen(
         return
     }
     val look = terminalLook()
+    val multiple = terminals.records.size > 1
+    var inlineTabs by remember(multiple, runs) { mutableStateOf(false) }
     Page(
         "Terminal",
         back,
@@ -152,10 +165,27 @@ internal fun TerminalScreen(
             ) {
                 keyboard = true
             },
+        actions =
+            if (inlineTabs)
+                listOf(
+                    HeaderAction("tabs") { TerminalTabs(terminals, shown?.record, inline = true) }
+                )
+            else emptyList(),
         detail = { TerminalPlace(place) },
-        bottom = if (runs) ({ TerminalKeyRow(shown) }) else null,
+        bottom =
+            if (runs)
+                ({ room ->
+                    val header = if (LocalGround.current == Ground.SHEET) 0.dp else headerHeight
+                    val viewport = touchTarget + 12.dp
+                    val available = room - header - viewport
+                    val tabs = if (multiple) touchTarget + 6.dp else 0.dp
+                    val compact = multiple && available < tabs + touchTarget + 8.dp
+                    SideEffect { inlineTabs = compact }
+                    TerminalKeyRow(shown, if (compact) available else available - tabs)
+                })
+            else null,
     ) {
-        if (terminals.records.size > 1) TerminalTabs(terminals, shown?.record)
+        if (multiple && !inlineTabs) TerminalTabs(terminals, shown?.record)
         Notes(terminals, awayFrom)
         when {
             shown == null -> NoTerminal(terminals, awayFrom == null)
@@ -186,7 +216,7 @@ internal fun TerminalScreen(
                                 },
                                 keyboardShown = { if (!it) keyboard = false },
                                 paste = { shown.paste(context.copiedText()) },
-                                openLink = { link = it },
+                                openLink = { link = terminalAddress(it, canForward) },
                             ),
                             Modifier.fillMaxSize().testTag("terminal-screen"),
                         )
@@ -194,7 +224,10 @@ internal fun TerminalScreen(
                 }
         }
     }
-    link?.let { address -> LinkDialog(address) { link = null } }
+    link?.let { address ->
+        val open = if (address.inSession) ({ browse(address.url) }) else null
+        LinkDialog(address.url, open) { link = null }
+    }
     shown?.pasting?.let { text ->
         PasteDialog(text, { shown.paste(text, sure = true) }) { shown.pasting = null }
     }
@@ -309,10 +342,15 @@ private fun TerminalPlace(place: String) =
     )
 
 @Composable
-private fun TerminalTabs(terminals: SessionTerminals, shown: TerminalRecord?) =
+private fun TerminalTabs(
+    terminals: SessionTerminals,
+    shown: TerminalRecord?,
+    inline: Boolean = false,
+) =
     Row(
-        Modifier.horizontalScroll(rememberScrollState())
-            .padding(start = 12.dp, top = 6.dp, end = 12.dp),
+        (if (inline) Modifier.fillMaxWidth(0.5f) else Modifier)
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 12.dp, top = if (inline) 0.dp else 6.dp, end = 12.dp),
         Arrangement.spacedBy(6.dp),
     ) {
         for (record in terminals.records) key(record.id) {

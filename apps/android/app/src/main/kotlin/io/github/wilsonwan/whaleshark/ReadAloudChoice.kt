@@ -36,14 +36,16 @@ internal enum class ReadWith(val word: String) {
     DEVICE("device"),
 }
 
+internal const val SESSION_COMPUTER = "session"
+
 /** What a desktop app writes for the computer of the session, and for the one it runs on. */
-private val noComputer = setOf("session", "local")
+internal val noComputer = setOf(SESSION_COMPUTER, "local")
 
 internal data class ReadAloudChoice(
     val with: ReadWith = ReadWith.MODEL,
     /** Null until one is chosen. */
     val service: String? = null,
-    /** The id of a computer, or null for the computer of the session. */
+    /** A computer id, [SESSION_COMPUTER], or null until chosen. */
     val modelComputer: String? = null,
     val cloudComputer: String? = null,
     /** Null for the first voice of the model. */
@@ -55,7 +57,10 @@ internal data class ReadAloudChoice(
     val skipCode: Boolean = true,
 ) {
     val computer
-        get() = if (with == ReadWith.CLOUD) cloudComputer else modelComputer
+        get() =
+            (if (with == ReadWith.CLOUD) cloudComputer else modelComputer)?.takeUnless {
+                it in noComputer
+            }
 
     /** The service shown: the one chosen, else the first with a key. */
     fun shown(cloud: ReadAloudCloud): ReadAloudService? =
@@ -80,9 +85,13 @@ internal data class ReadAloudChoice(
      */
     fun machine(machines: List<Machine>, session: Machine?): Machine? {
         val wanted = computer ?: return session
-        val same = machines.filter { it.computer == wanted || it.entry.id == wanted }
-        return same.find { it.connected() != null } ?: same.firstOrNull()
+        return machines.forSpeech(wanted)
     }
+}
+
+internal fun List<Machine>.forSpeech(wanted: String): Machine? {
+    val same = filter { it.computer == wanted || it.entry.id == wanted }
+    return same.find { it.connected() != null } ?: same.firstOrNull()
 }
 
 internal fun Machine.connected() = sessions?.link?.state?.value as? MachineState.Connected
@@ -96,6 +105,12 @@ internal class ReadAloudSettings(
     private val shared: SharedSettings = sharedSettings(scope, context, io),
 ) {
     private val store = OrderedPreferences("read-aloud", scope, context, io)
+
+    val hasChoice
+        get() =
+            shared[Settings.readAloudWith] != null ||
+                shared[Settings.readAloudFrom] != null ||
+                choice.modelVoice != null
 
     var choice by mutableStateOf(ReadAloudChoice())
         private set
@@ -123,9 +138,8 @@ internal class ReadAloudSettings(
             }
         val with = ReadWith.entries.find { it.word == shared[Settings.readAloudWith] }
         val from = shared[Settings.readAloudFrom]
-        val earlier = from?.takeUnless { with != null || it == ReadWith.DEVICE.word }
-        fun computer(setting: Setting<String?>) =
-            (if (with == null) earlier else shared[setting])?.takeUnless { it in noComputer }
+        val earlier = from?.takeUnless { it == ReadWith.DEVICE.word || it == "local" }
+        fun computer(setting: Setting<String?>) = if (with == null) earlier else shared[setting]
         return ReadAloudChoice(
             with ?: if (from == ReadWith.DEVICE.word) ReadWith.DEVICE else ReadWith.MODEL,
             shared[Settings.readAloudService].takeIf { with != null },
@@ -143,8 +157,10 @@ internal class ReadAloudSettings(
     fun choose(change: ReadAloudChoice.() -> ReadAloudChoice) {
         val next = choice.change()
         shared[Settings.readAloudService] = next.service
-        shared[Settings.readAloudModelComputer] = next.modelComputer
-        shared[Settings.readAloudCloudComputer] = next.cloudComputer
+        if (shared[Settings.readAloudModelComputer] != next.modelComputer)
+            shared[Settings.readAloudModelComputer] = next.modelComputer
+        if (shared[Settings.readAloudCloudComputer] != next.cloudComputer)
+            shared[Settings.readAloudCloudComputer] = next.cloudComputer
         shared[Settings.readAloudWith] = next.with.word
     }
 

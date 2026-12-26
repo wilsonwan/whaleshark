@@ -137,18 +137,19 @@ internal fun Composer(
         )
     val talk = rememberTalk(controls)
     val speech = connection?.takeIf {
-        "dictation" in it.features && session.archivedAt == null
+        controls.machine.dictation.available(it) && session.archivedAt == null
     }
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
-    fun send(chosen: SendAction) {
+    val openNext = LocalAfterSend.current
+    fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
         if (controls.dictating)
             return controls.machine.dictation.finishAndSend(controls) {
-                controls.sendWritten(chosen, after)
+                controls.sendWritten(chosen, accepted, after)
             }
         val written = controls.draft
         controls.showSent(written, chosen, after())
-        controls.send(connection, written, session.agent, chosen)
+        controls.send(connection, written, session.agent, chosen, accepted = accepted)
     }
     fun sendEnd(action: SendAction) =
         EndAction(
@@ -190,6 +191,16 @@ internal fun Composer(
                             }
                         )
                     }
+                    if (!editing && openNext != null)
+                        add(
+                            Alternative(
+                                "Send and go to next",
+                                "Requests first, then unread answers",
+                                LineIcons.needsYou,
+                            ) {
+                                send(action, openNext)
+                            }
+                        )
                     if (session.running && !stopping)
                         add(
                             Alternative(
@@ -265,8 +276,7 @@ internal fun Composer(
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)
         }
-        if (connection != null && !asking)
-            WaitingMessages(controls, session, connection, agent, room)
+        if (!asking) WaitingMessages(controls, session, connection, agent, room)
         if (!asking) HeldMessages(controls, queue, room)
         if (connection == null) WaitingForConnection()
         controls.conversation?.let { ConversationBar(it) }

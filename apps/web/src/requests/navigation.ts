@@ -1,6 +1,15 @@
+import { readSavedSetting } from "../saved-settings";
+import { folderOrder } from "../folder-pins";
 import { currentView, getHistory } from "../history/history";
 import { commandSource } from "../sessions/current";
 import {
+  arrangeList,
+  joinProjects,
+  arrange,
+  sectionOf,
+  sessionOrder,
+  listFamilies,
+  treeLines,
   ready,
   actionState,
   type ConnectionStatus,
@@ -12,28 +21,36 @@ import {
   ownSessions,
 } from "../sessions";
 
-export function waitingSessions(state: SourceState | undefined, connection: ConnectionStatus) {
-  if (!state) return [];
+function connectedSessions(state: SourceState, connection: ConnectionStatus) {
   const live = new Set(
     state.machines
       .filter((machine) => machine.active && ready(machine.connection))
       .map((machine) => machine.id),
   );
-  return ownSessions(state.sessions).filter(
-    (row) =>
-      row.state === "needs-you" &&
-      (state.machines.length ? live.has(row.machine) : ready(connection)),
+  return ownSessions(state.sessions).filter((row) =>
+    state.machines.length ? live.has(row.machine) : ready(connection),
   );
 }
 
+export function waitingSessions(state: SourceState | undefined, connection: ConnectionStatus) {
+  if (!state) return [];
+  return connectedSessions(state, connection).filter((row) => row.state === "needs-you");
+}
+
 // A connection can change between the latest merged frame and the user's action.
-function liveTarget(source: SessionSource, row: Session) {
+function liveSession(source: SessionSource, row: Session) {
   const owner = source.forMachine?.(row.machine) ?? source;
   const connection = owner.getConnection();
   if (!ready(connection)) return;
   const live = actionState(owner, connection)?.sessions.find((session) => session.id === row.id);
+  if (live) return { owner, session: live };
+}
+
+function liveTarget(source: SessionSource, row: Session) {
+  const target = liveSession(source, row);
+  const live = target?.session;
   if (live?.request && live.request.id === row.request?.id && live.request.seq === row.request.seq)
-    return { owner, session: live };
+    return target;
 }
 
 function nextRequest() {
@@ -74,4 +91,62 @@ export function focusRequestAfterPalette() {
   // Focus the card ourselves after the dialog releases it so Enter can't approve.
   queueMicrotask(() => requestCard()?.focus());
   return null;
+}
+
+export function openAfterSend({ id, mission, machine }: Session) {
+  const source = commandSource();
+  const state = source?.getState();
+  const view = currentView(getHistory());
+  const here =
+    (view.kind === "session" && view.id === id) ||
+    (view.kind === "mission" &&
+      view.machine === machine &&
+      view.id === mission?.id &&
+      !mission.part);
+  if (!source || !state || !here) return;
+  const now = Date.now();
+  const connection = source.getConnection();
+  const all = arrange(connectedSessions(state, connection), now);
+  const rows = [...all.sessions, ...all["needs-you"]].sort(
+    sessionOrder(readSavedSetting("sidebar.sort")),
+  );
+  const tree = listFamilies(state.sessions);
+  const projects = new Map(
+    joinProjects(state.projects).flatMap((group) =>
+      group.projects.map((project) => [project.id, group.id] as const),
+    ),
+  );
+  const { entries } = arrangeList(treeLines(rows, tree, new Set(tree.directory.keys()), id), tree, {
+    grouping: readSavedSetting("sidebar.grouping"),
+    needsYouFirst: readSavedSetting("sidebar.needsYouFirst"),
+    folderRanks: folderOrder(state, connection, readSavedSetting("sidebar.pinnedFolders")).ranks,
+    foldAfter: Infinity,
+    now,
+    openId: id,
+    unfolded: new Set(),
+    projectOf: (project) => projects.get(project) ?? project,
+  });
+  let unread: ReturnType<typeof liveSession>;
+  for (const entry of entries) {
+    if (entry.kind !== "row") continue;
+    const row = entry.line.row;
+    if (!row || row.id === id) continue;
+    if (row.state === "needs-you") {
+      const target = liveTarget(source, row);
+      if (target) {
+        openSession(target.owner, target.session);
+        queueMicrotask(() => requestCard()?.focus());
+        return;
+      }
+    } else if (!unread && row.state === "done" && row.unread) {
+      const target = liveSession(source, row);
+      if (
+        target?.session.state === "done" &&
+        target.session.unread &&
+        sectionOf(target.session, now) === "sessions"
+      )
+        unread = target;
+    }
+  }
+  if (unread) openSession(unread.owner, unread.session);
 }

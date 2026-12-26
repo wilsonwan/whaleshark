@@ -46,11 +46,13 @@ const protectedNames = [
 const privateNames = [
   "projectsFolder",
   "keepRecord",
+  "archiveAfterMerge",
   "agentSettingsAccess",
   "agentAnswerScope",
   "allowPortForwardStreams",
   "agentPreferences",
   "updateByItself",
+  "updateAgents",
   "onlyModels",
   "titleWriter",
   "titleApi",
@@ -317,7 +319,14 @@ test.each(["default", "widened"])(
         await h.update({ branchPrefix: "new", worktreeSweep: true, [name]: values[name] }),
       ).toEqual(
         refusal(
-          ["titleApi", "projectsFolder", "keepRecord", "updateByItself"].includes(name)
+          [
+            "titleApi",
+            "projectsFolder",
+            "keepRecord",
+            "updateByItself",
+            "archiveAfterMerge",
+            "updateAgents",
+          ].includes(name)
             ? "invalid_input"
             : "not_allowed",
         ),

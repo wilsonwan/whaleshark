@@ -2252,7 +2252,7 @@ const projectsRemoval = {
 };
 
 const projectsRemove = {
-  params: [{ id: apiId }],
+  params: [{ id: apiId }, { id: apiId, sessions: 0 }],
   result: [{ kept: { count: 1, listed: [keptWorktree] } }, { kept: { count: 0, listed: [] } }],
 };
 
@@ -3023,6 +3023,7 @@ const settingsUpdate = {
     { displayName: "Studio", displayIcon: "laptop" },
     { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
+    { archiveAfterMerge: "week" },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
     { keepAwake: false },
@@ -3072,6 +3073,13 @@ const sessionsRename = {
   result: [{}],
 };
 
+const sessionsUnsent = {
+  params: [
+    { device: "phone", sessions: [sessionId] },
+    { device: "phone", sessions: [] },
+  ],
+  result: [{}],
+};
 const sessionsPin = {
   params: [
     { session: sessionId, pinned: true },
@@ -3117,6 +3125,7 @@ const sessionsMarkRead = {
   result: [{}],
 };
 
+const sessionsDelete = { params: [{ session: otherSessionId }], result: [{}] };
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
 const archivedSession = (seq: number, id: string, title: string, at: number) =>
@@ -3160,7 +3169,10 @@ const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
 const ofSideChat = [{ chat: sideChat.id }];
 const sideChatExamples = {
   "sideChats.open": {
-    params: [{ session: sessionId }, { session: sessionId, fresh: true as const }],
+    params: [
+      { session: sessionId },
+      { session: sessionId, fresh: true as const, replace: sideChat.id },
+    ],
     result: sideChats.map((chat) => ({ chat })),
   },
   "sideChats.send": {
@@ -4514,6 +4526,8 @@ const attachmentsUpload = {
     { attachment: recording },
   ],
 };
+
+const cancelUpload = { params: [{ transfer: 1 }], result: [{}] };
 
 const attachmentsRead = {
   params: [{ id: recordingId }],
@@ -6097,6 +6111,13 @@ const recordExamples = {
   },
 };
 const imageExamples = {
+  "media.read": {
+    params: [
+      { source: { session: sessionId, path: "song.wav" }, offset: 0, length: 262144 },
+      { source: { attachment: "a1" }, version: "a1", offset: 7, length: 2 },
+    ],
+    result: [{ version: "a1", size: 9, data: "AQI=" }],
+  },
   "images.favicon": {
     params: [{ host: "example.com" }],
     result: [{ icon: null }, { icon: { type: "image/png", data: "iVBORw0KGgo=" } }],
@@ -6887,7 +6908,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.rename", 240, projectsRename.params),
     ...requests("projects.icon", 245, projectsIcon.params),
     ...requests("projects.removal", 246, projectsRemoval.params),
-    ...requests("projects.remove", 247, projectsRemove.params),
+    ...requests("projects.remove", 98231, projectsRemove.params),
     ...requests("agents.setupProviders", 6950, setupProviders.params),
     ...requests("agents.setupStart", 6900, setupStart.params),
     ...requests("agents.setupInput", 6910, setupInput.params),
@@ -6909,10 +6930,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.suggestName", 1005, sessionsSuggestName.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
+    ...requests("sessions.unsent", 19010, sessionsUnsent.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
+    ...requests("sessions.delete", 1035, sessionsDelete.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -6968,6 +6991,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.read", 785, terminalsRead.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("attachments.cancelUpload", 9430, cancelUpload.params),
     ...requests("attachments.read", 795, attachmentsRead.params),
     ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
@@ -6979,6 +7003,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("images.favicon", 9440, imageExamples["images.favicon"].params),
     ...requests("images.read", 9400, imageExamples["images.read"].params),
+    ...requests("media.read", 9420, imageExamples["media.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
     ...Object.entries(deviceExamples).flatMap(([name, { params }], index) =>
       requests(name as MethodName, 31300 + index * 10, params),
@@ -7120,12 +7145,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(812, sessionsEditQueued.result),
     ...replies(1005, sessionsSuggestName.result),
     ...replies(1000, sessionsRename.result),
+    ...replies(19010, sessionsUnsent.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
     ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
+    ...replies(1035, sessionsDelete.result),
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...replies(1070, sessionsGet.result),
@@ -7169,6 +7196,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(785, terminalsRead.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(9430, cancelUpload.result),
     ...replies(3930, pullWatch.result),
     refusal(
       3939,
@@ -7189,6 +7217,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...replies(9440, imageExamples["images.favicon"].result),
     ...replies(9400, imageExamples["images.read"].result),
+    ...replies(9420, imageExamples["media.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
     ...Object.values(deviceExamples).flatMap(({ result }, index) =>
       replies(31300 + index * 10, result),
@@ -7603,6 +7632,7 @@ const gitStatus = {
         counts: { conflicted: 0, staged: 2, unstaged: 1, untracked: 0 },
       }),
     },
+    { folder: "/home/ada/code/api/.git", repository: null, gitDirectory: true },
     { folder: "/home/ada/notes", repository: null },
   ],
 };
@@ -8297,10 +8327,12 @@ export const methodExamples: Record<
   "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.suggestName": sessionsSuggestName,
   "sessions.rename": sessionsRename,
+  "sessions.unsent": sessionsUnsent,
   "sessions.pin": sessionsPin,
   "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
+  "sessions.delete": sessionsDelete,
   "sessions.archive": sessionsArchive,
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,
@@ -8313,6 +8345,7 @@ export const methodExamples: Record<
   "timeline.edits": timelineEdits,
   "timeline.subscribe": timelineSubscribe,
   "timeline.unsubscribe": timelineUnsubscribe,
+  "git.init": { params: gitStatus.params, result: [{}] },
   "git.status": gitStatus,
   "git.diff": gitDiff,
   "git.commits": {
@@ -8333,6 +8366,14 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "git.repositoryOwners": {
+    params: [{ target: gitSessionTarget }],
+    result: [{ owners: [{ login: "sam" }, { login: "team" }] }],
+  },
+  "git.putOnGitHub": {
+    params: [{ target: gitSessionTarget, owner: "sam", name: "garden", private: true }],
+    result: gitPush.result,
+  },
   "git.writeMessage": gitWriteMessage,
   "git.branches": {
     params: [{ target: gitSessionTarget }],
@@ -8410,6 +8451,7 @@ export const methodExamples: Record<
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
   "attachments.upload": attachmentsUpload,
+  "attachments.cancelUpload": cancelUpload,
   "attachments.read": attachmentsRead,
   "pages.list": pagesList,
   "pages.read": pagesRead,

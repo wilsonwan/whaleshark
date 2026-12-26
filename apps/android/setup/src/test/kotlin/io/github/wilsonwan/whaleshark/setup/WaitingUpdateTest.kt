@@ -94,8 +94,8 @@ class WaitingUpdateTest : SetupFixture() {
         assertTrue(setup.probe() is Outcome.Checked)
     }
 
-    private suspend fun change(seq: Long, state: String) {
-        val event = Event("directory.changed", directory(seq, state, seq - 1))
+    private suspend fun change(seq: Long, state: String, id: String = "s") {
+        val event = Event("directory.changed", directory(seq, state, seq - 1, id = id))
         try {
             coroutineScope {
                 launch(start = CoroutineStart.UNDISPATCHED) { machine.events.first { it == event } }
@@ -190,8 +190,33 @@ class WaitingUpdateTest : SetupFixture() {
         val stamp = checkNotNull(checks.read(setup.ready().target, false))
         change(3, "needs-you")
         assertTrue(checks.current(stamp))
-        peer.answer = { Reply.Success(it.id, directory(3, "needs-you")) }
+        val original = peer.answer
+        peer.answer = {
+            if (it.method == "server.activity") original(it)
+            else Reply.Success(it.id, directory(3, "needs-you"))
+        }
         assertEquals(Outcome.Installed("1.2.3"), setup.update(true))
+    }
+
+    @Test
+    fun serverWorkRestartsTheQuietMinute() = loopback {
+        live()
+        val checks = IdleChecks(machine, forUpdate = true)
+        val target = setup.ready().target
+        runTest {
+            var busy = false
+            val waiting = async { checks.await(target, MutableStateFlow(null)) { !busy } }
+            delay(54.seconds)
+            busy = true
+            delay(5.seconds)
+            busy = false
+            delay(60999.milliseconds)
+            assertFalse(waiting.isCompleted)
+            delay(1.milliseconds)
+            testScheduler.runCurrent()
+            assertTrue(waiting.isCompleted)
+            assertTrue(checks.current(checkNotNull(waiting.await())))
+        }
     }
 
     @Test
@@ -200,7 +225,7 @@ class WaitingUpdateTest : SetupFixture() {
         val target = setup.ready().target
         val checks = IdleChecks(machine, forUpdate = true)
         runTest {
-            val waiting = async { checks.await(target, MutableStateFlow(null)) }
+            val waiting = async { checks.await(target, MutableStateFlow(null)) { true } }
             delay(59999.milliseconds)
             connections.appHidden()
             connections.appVisible()
@@ -266,8 +291,11 @@ class WaitingUpdateTest : SetupFixture() {
                         runBlocking { withTimeout(WAIT_SECONDS.seconds) { release.await() } }
                     }
                 else -> peer.answer = {
-                        entered.complete(Unit)
-                        null
+                        if (it.method != "directory.subscribe") previous(it)
+                        else {
+                            entered.complete(Unit)
+                            null
+                        }
                     }
             }
             assertEquals("wake for $where", Outcome.Waiting, setup.update(true))
@@ -454,7 +482,7 @@ class WaitingUpdateTest : SetupFixture() {
         val checks = IdleChecks(machine, forUpdate = true)
         val target = setup.ready().target
         runTest {
-            val waiting = async { checks.await(target, MutableStateFlow(null)) }
+            val waiting = async { checks.await(target, MutableStateFlow(null)) { true } }
             delay(59999.milliseconds)
             runBlocking {
                 withTimeout(WAIT_SECONDS.seconds) {
@@ -483,11 +511,14 @@ class WaitingUpdateTest : SetupFixture() {
         val original = peer.answer
         val recovered = CompletableDeferred<Unit>()
         peer.answer = { request ->
-            peer.answer = {
-                recovered.complete(Unit)
-                original(it)
+            if (request.method != "directory.subscribe") original(request)
+            else {
+                peer.answer = {
+                    if (it.method == "directory.subscribe") recovered.complete(Unit)
+                    original(it)
+                }
+                Reply.Failure(request.id, ReplyError("internal", "no directory"))
             }
-            Reply.Failure(request.id, ReplyError("internal", "no directory"))
         }
         setup.update(true)
         recovered.await()
@@ -499,12 +530,38 @@ class WaitingUpdateTest : SetupFixture() {
         assertEquals(1, scripts.calls.count { it == "stage" })
     }
 
+    @Test
+    fun aSecondSessionBeforeConfirmationNeedsAnotherWarning() = loopback {
+        live()
+        change(2, "working")
+        assertEquals(Outcome.Waiting, setup.update(false))
+        change(3, "working", "second")
+        assertTrue(setup.hurryWaiting(interrupt = setOf("s")) is Outcome.Failure)
+        assertTrue(setup.progress.value.waiting)
+        assertEquals(Outcome.Cancelled, setup.cancelUpdate())
+        assertFalse("install" in scripts.calls)
+    }
+
+    @Test
+    fun aSecondSessionDuringVerificationRestartsTheWait() = loopback {
+        live()
+        change(2, "working")
+        peer.answer = { Reply.Success(it.id, directory(2, "working")) }
+        verifyWaiting({ setup.hurryWaiting(interrupt = setOf("s")) }) {
+            change(3, "working", "second")
+        }
+    }
+
     private fun duringVerification(interrupt: suspend () -> Unit) = loopback {
         live()
+        verifyWaiting({ setup.update(true) }, interrupt)
+    }
+
+    private suspend fun verifyWaiting(wake: suspend () -> Outcome, interrupt: suspend () -> Unit) {
         assertEquals(Outcome.Waiting, setup.update(false))
         val pause = LaunchPause()
         verification = pause
-        setup.update(true)
+        assertEquals(Outcome.Waiting, wake())
         pause.entered.await()
         try {
             interrupt()

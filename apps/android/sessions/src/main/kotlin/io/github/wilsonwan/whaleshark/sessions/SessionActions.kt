@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.Upload
+import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.Answer
 import io.github.wilsonwan.whaleshark.protocol.AppOperation
 import io.github.wilsonwan.whaleshark.protocol.ArchivePlace
@@ -17,7 +18,9 @@ import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
+import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
@@ -30,6 +33,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.StartedFrom
+import io.github.wilsonwan.whaleshark.protocol.StatusCursor
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
@@ -51,6 +55,7 @@ import io.github.wilsonwan.whaleshark.protocol.getSessions
 import io.github.wilsonwan.whaleshark.protocol.gitBranchChanges
 import io.github.wilsonwan.whaleshark.protocol.gitCommits
 import io.github.wilsonwan.whaleshark.protocol.gitDiff as diffCall
+import io.github.wilsonwan.whaleshark.protocol.gitInit
 import io.github.wilsonwan.whaleshark.protocol.gitStatus as statusCall
 import io.github.wilsonwan.whaleshark.protocol.goOnAfterLimit
 import io.github.wilsonwan.whaleshark.protocol.iconChoices as iconChoicesCall
@@ -74,6 +79,7 @@ import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readImage
+import io.github.wilsonwan.whaleshark.protocol.readMedia
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
@@ -420,9 +426,12 @@ class SessionActions(
     suspend fun exportRecord(connection: Connected, hours: Int) =
         withContext(dispatcher) { client.call(exportCall(hours), writeOn = connection) }
 
-    suspend fun gitStatus(connection: Connected, session: String) =
+    suspend fun startGit(connection: Connected, target: FileTarget) =
+        withContext(dispatcher) { client.call(gitInit(target), writeOn = connection) }
+
+    suspend fun gitStatus(connection: Connected, session: String, after: StatusCursor? = null) =
         withContext(dispatcher) {
-            client.call(statusCall(FileTarget.Session(session)), writeOn = connection)
+            client.call(statusCall(FileTarget.Session(session), after), writeOn = connection)
         }
 
     suspend fun commits(connection: Connected, session: String, offset: Int) =
@@ -461,6 +470,17 @@ class SessionActions(
     suspend fun iconChoices(connection: Connected, project: String) =
         withContext(dispatcher) {
             client.call(iconChoicesCall(project), writeOn = connection)
+        }
+
+    suspend fun media(
+        connection: Connected,
+        source: MediaSource,
+        offset: Long,
+        length: Int,
+        version: String?,
+    ) =
+        withContext(dispatcher) {
+            client.call(readMedia(source, offset, length, version), waitForSlotOn = connection)
         }
 
     suspend fun image(
@@ -679,6 +699,7 @@ class SessionActions(
             again: Boolean = false,
             key: String? = null,
             replaces: String? = null,
+            replaceThrough: Long? = null,
             quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
@@ -687,7 +708,17 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again, key, replaces, places(quotes)),
+                    sendMessage(
+                        session,
+                        text,
+                        delivery,
+                        ids,
+                        again,
+                        key,
+                        replaces,
+                        replaceThrough,
+                        places(quotes),
+                    ),
                     writeOn = connection,
                     work = sending,
                 )
@@ -700,11 +731,19 @@ class SessionActions(
             text: String,
             attachments: List<Attachment>,
             quotes: List<QuoteLink> = emptyList(),
+            revision: Long? = null,
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
             return client.call(
-                editQueuedMessage(session, entry, text, attachments.map { it.id }, places(quotes)),
+                editQueuedMessage(
+                    session,
+                    entry,
+                    text,
+                    attachments.map { it.id },
+                    places(quotes),
+                    revision,
+                ),
                 writeOn = connection,
             )
         }
@@ -807,8 +846,14 @@ class SessionActions(
         suspend fun setTrust(id: String, trust: ProjectTrust) =
             client.call(setProjectTrust(id, trust), writeOn = connection)
 
-        suspend fun removeProject(project: String) =
-            client.call(projectRemove(project), writeOn = connection)
+        suspend fun removeProject(project: String, sessions: Long) =
+            client.call(
+                projectRemove(
+                    project,
+                    sessions.takeIf { PROJECT_REMOVAL_COUNT in connection.features },
+                ),
+                writeOn = connection,
+            )
 
         suspend fun saveSecret(project: String, name: String, value: String) =
             client.call(setProjectSecret(project, name, value), writeOn = connection)
@@ -839,6 +884,12 @@ class SessionActions(
             val details =
                 requests.available(session, request)
                     ?: return Failure("Open this request before answering it.")
+            if (
+                answer is Answer.Questions &&
+                    answer.answers.any { it.attachments.isNotEmpty() } &&
+                    ANSWER_ATTACHMENTS !in connection.features
+            )
+                return Failure("This computer cannot take files with an answer.")
             if (!answer.matches(details)) return Failure("Choose a valid answer for this request.")
             return client.call(
                 answerRequest(session, request.id, details, answer),

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import io.github.wilsonwan.whaleshark.protocol.*
 import org.junit.Assert.*
@@ -55,6 +56,27 @@ class FileBookTest {
 
     private fun page(text: String, start: Long = 0, next: Long? = null, version: String = "v") =
         FilePage(version, 5242880, start, next, FileContent(ContentKind.TEXT, text))
+
+    @Test
+    fun onlyFinishedMarkdownHasAQuoteWithItsOwnLines() {
+        val book = FileBook("docs/Walk.MD")
+        book.accept(page("one", next = 3), 0, false)
+        assertFalse(book.quotable)
+        book.accept(page("two", 3), 3, false)
+        assertTrue(book.quotable)
+        val other = FileBook("Walk.txt")
+        other.accept(page("one"), 0, false)
+        assertFalse(other.quotable)
+        fun line(n: Int) = buildAnnotatedString {
+            pushStringAnnotation("line", n.toString())
+            append("same")
+            pop()
+        }
+        assertEquals("docs/Walk.MD:3", fileSource(book.path, listOf(line(3))))
+        assertEquals("docs/Walk.MD:3-5", fileSource(book.path, listOf(line(3), line(5))))
+        book.accept(page("another", version = "new"), 0, true)
+        assertFalse(book.quotable)
+    }
 
     @Test
     fun shortPagesAndEmptyFinalPage() {

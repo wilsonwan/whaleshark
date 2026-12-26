@@ -1,12 +1,14 @@
-import { methods } from "@whaleshark/protocol";
+import { keptFiltersFeature, methods } from "@whaleshark/protocol";
 import { ListFilter } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { hasFeature, useConnection, useSource, type Project } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Popover } from "../ui/Popover";
 import { Select } from "../ui/SearchSelect";
 import { SuggestField, SuggestList } from "../ui/SuggestField";
 import { activeFilters, choiceLabel, keywords } from "./active-filters";
+import { KeptFilters } from "./KeptFilters";
 import { ShowSelect } from "./ListParts";
 import { useForge, useRead } from "./reads";
 import type { Fields, Tab } from "./navigation";
@@ -51,14 +53,19 @@ function FilterPopover({
   fields,
   open,
   onOpenChange,
+  change,
+  canKeep,
   children,
 }: {
   tab: Tab;
   fields: Fields;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  change: (fields: Fields) => void;
+  canKeep: boolean;
   children: ReactNode;
 }) {
+  const parsed = open && canKeep && tab !== "runs" ? filterFor(tab, fields) : undefined;
   const on = activeFilters(tab, fields).length;
   return (
     <Popover
@@ -76,7 +83,19 @@ function FilterPopover({
         />
       }
     >
-      <div className="grid w-full grid-cols-2 gap-2">{children}</div>
+      <div className="grid w-full grid-cols-2 gap-2">
+        {tab !== "runs" && canKeep && (
+          <KeptFilters
+            tab={tab}
+            current={parsed?.tab === "runs" ? undefined : parsed?.value}
+            apply={(next) => {
+              change(next);
+              onOpenChange(false);
+            }}
+          />
+        )}
+        {children}
+      </div>
     </Popover>
   );
 }
@@ -91,12 +110,17 @@ function ShowField(props: { tab: Tab; fields: Fields; change: (fields: Fields) =
 }
 
 /** The filters that apply to the lists of all projects. */
-export function SharedFilters(props: {
+export function SharedFilters({
+  projects,
+  ...props
+}: {
+  projects: Project[];
   tab: Tab;
   fields: Fields;
   change: (fields: Fields) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const source = useSource();
   if (props.tab === "runs")
     return (
       <IconButton
@@ -108,7 +132,16 @@ export function SharedFilters(props: {
       />
     );
   return (
-    <FilterPopover tab={props.tab} fields={props.fields} open={open} onOpenChange={setOpen}>
+    <FilterPopover
+      canKeep={projects.some(({ machine }) =>
+        hasFeature((source.forMachine?.(machine) ?? source).getConnection(), keptFiltersFeature),
+      )}
+      change={props.change}
+      tab={props.tab}
+      fields={props.fields}
+      open={open}
+      onOpenChange={setOpen}
+    >
       <ShowField {...props} />
       <p className="col-span-2 text-small text-muted">Choose a folder for more filters.</p>
     </FilterPopover>
@@ -118,6 +151,7 @@ export function SharedFilters(props: {
 export function Filters({ fields, change }: { fields: Fields; change: (fields: Fields) => void }) {
   const [open, setOpen] = useState(false);
   const { view, forge } = useForge();
+  const canKeep = hasFeature(useConnection(), keptFiltersFeature);
   const [choices, setChoices] = useState<Reply<"choices">>();
   const load = useRead();
   const pulls = view.tab === "pullRequests";
@@ -173,7 +207,14 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
     if (wanted) readChoices();
   }, [wanted]);
   return (
-    <FilterPopover tab={view.tab} fields={fields} open={open} onOpenChange={setOpen}>
+    <FilterPopover
+      canKeep={canKeep}
+      change={change}
+      tab={view.tab}
+      fields={fields}
+      open={open}
+      onOpenChange={setOpen}
+    >
       {!runs && <ShowField tab={view.tab} fields={fields} change={change} />}
       {runs ? (
         <>

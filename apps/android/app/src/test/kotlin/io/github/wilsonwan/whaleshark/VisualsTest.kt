@@ -2,6 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
 import android.app.ApplicationExitInfo.REASON_CRASH_NATIVE
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.webkit.WebView
 import androidx.activity.ComponentDialog
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -74,6 +77,54 @@ class VisualsTest : ConversationFixture() {
         compose.awaitNodes(hasTestTag("visual-loading"), 0).also {
             assertEquals(frames, views().size)
         }
+
+    @Test
+    fun thePageMenuQuotesTheShownTitleInEitherDraft() = runTest {
+        open(0) {
+            drop()
+            haveSideChats()
+            connect()
+            showPage("s", "chart", "Map", "<p>River</p>")
+        }
+        await(hasTestTag("visual-chart"))
+        rest()
+        shows()
+        val view = views().single()
+        val callback =
+            object : ActionMode.Callback {
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu) = true
+
+                override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = true
+
+                override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false
+
+                override fun onDestroyActionMode(mode: ActionMode) {}
+            }
+        fun choose(label: String, text: String) {
+            compose.runOnIdle {
+                PageCalls.everyAnswer = JsonPrimitive(text).toString()
+                val menu = checkNotNull(view.startActionMode(callback)).menu
+                val item = (0 until menu.size()).map(menu::getItem).single { it.title == label }
+                org.robolectric.util.ReflectionHelpers.callInstanceMethod<Boolean>(item, "invoke")
+            }
+        }
+        choose("Ask about this", "River")
+        rest()
+        val main = checkNotNull(sessions.composer)
+        val aside = sessions.sideChat("s")
+        assertEquals(
+            Excerpt(ExcerptKind.CITED, "the page “Map”", "River"),
+            main.draft.excerpts.single(),
+        )
+        assertTrue(aside.draft.excerpts.isEmpty())
+        choose("Side chat", "Bridge")
+        rest()
+        assertEquals(
+            Excerpt(ExcerptKind.CITED, "the page “Map”", "Bridge"),
+            aside.draft.excerpts.single(),
+        )
+        assertEquals("River", main.draft.excerpts.single().text)
+    }
 
     @Test
     fun thePageIsPartOfTheReplyInItsOwnHeight() = runTest {

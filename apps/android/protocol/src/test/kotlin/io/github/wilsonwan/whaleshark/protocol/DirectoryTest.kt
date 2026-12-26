@@ -439,6 +439,7 @@ class DirectoryTest {
                         "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"keepRecord":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
                         "updateByItself":false,
+                        "updateAgents":true,
                         "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
                 )
@@ -462,6 +463,7 @@ class DirectoryTest {
                 worktreeSweep = false,
                 worktreeIdleDays = 14,
                 updateByItself = false,
+                updateAgents = true,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
             ),
             full,

@@ -47,6 +47,7 @@ async function setup(installed = true, maxQueued?: number) {
   const db = memoryDatabase();
   const logs: string[] = [];
   const failed: unknown[] = [];
+  mkdirSync(dataDir, { mode: 0o700 });
   const agent = testAdapter();
   const stops: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -110,7 +111,6 @@ async function setup(installed = true, maxQueued?: number) {
 }
 const address = { forge: "github" as const, owner: "acme", name: "widget" };
 async function linked(maxQueued?: number) {
-  mkdirSync(dataDir, { mode: 0o700 });
   const h = await setup(true, maxQueued);
   const { answers, gh, refresh, handlers, call, session } = h;
   const responses = { ...answers, [open()]: { json: [pull] } };
@@ -317,7 +317,8 @@ test("an open link follows its original repository until merged on a different b
     checkedAt: clock.now(),
   });
   expect((await refresh(false, other)).pullRequest).toEqual(first.pullRequest);
-  expect(directory.seq).toBe(before + 2);
+  // Each session tells its link and its branch.
+  expect(directory.seq).toBe(before + 4);
   run("remote", "set-url", "origin", "git@github.com:different/widget.git");
   clock.advance(15000);
   gh.answer(none, { [pulls + "/42"]: { json: { ...pull, title: "New title" } } });
@@ -325,7 +326,8 @@ test("an open link follows its original repository until merged on a different b
     title: "New title",
     checkedAt: clock.now(),
   });
-  expect(directory.seq).toBe(before + 2);
+  // The title, which search uses.
+  expect(directory.seq).toBe(before + 5);
   expect(
     db.prepare("SELECT linked_at FROM session_pull_requests WHERE session_id=?").get(session)
       ?.linked_at,
@@ -339,12 +341,13 @@ test("an open link follows its original repository until merged on a different b
   run("switch", "-c", "next");
   gh.answer({ json: [] }, { [pulls + "/42"]: { json: ended } });
   expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
-  expect(directory.seq).toBe(before + 3);
+  // The end of the pull request and the new branch.
+  expect(directory.seq).toBe(before + 7);
   gh.answer(none, {
     [open("next")]: { json: [{ ...pull, number: 43, head: { ...pull.head, ref: "next" } }] },
   });
   expect((await refresh(true)).pullRequest).toMatchObject({ number: 43, linkedBy: "branch" });
-  expect(directory.seq).toBe(before + 4);
+  expect(directory.seq).toBe(before + 8);
   run("remote", "remove", "origin");
   expect(await get()).toMatchObject({ repository: null, pullRequest: { number: 43 } });
 });
@@ -629,6 +632,64 @@ test("a push bypasses the interval and refresh failure keeps the stored link", a
   });
   expect((await get()).pullRequest).toEqual(pullRequest);
   expect(directory.seq).toBe(before);
+});
+test("a hook making another commit stops publication", async () => {
+  const { run, remote, gh, publish, wait } = await setup();
+  write(folder, "new");
+  writeFileSync(
+    join(folder, ".git/hooks/post-commit"),
+    '#!/bin/sh\nif test "$(git log -1 --format=%s)" != generated; then git commit --allow-empty -m generated; fi\n',
+    { mode: 0o755 },
+  );
+  await expect(publish({ commit })).rejects.toMatchObject({ code: "git_failed" });
+  await wait();
+  expect(run("log", "-1", "--format=%s")).toBe("generated");
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test("a new commit while checking sign-in stops publication without a commit", async () => {
+  const { run, remote, gh, answers, publish } = await setup();
+  gh.answer(none, { ...answers, user: { ...answers.user, wait: "file" } });
+  const pending = publish();
+  try {
+    await gh.waitFor(1);
+    run("commit", "--allow-empty", "-m", "later");
+  } finally {
+    gh.release();
+  }
+  await expect(pending).rejects.toMatchObject({ code: "git_failed" });
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test("a post-commit switch to main stops the push and create", async () => {
+  const { run, remote, gh, publish, wait } = await setup();
+  write(folder, "new");
+  writeFileSync(join(folder, ".git/hooks/post-commit"), "#!/bin/sh\ngit switch main\n", {
+    mode: 0o755,
+  });
+  await expect(publish({ commit })).rejects.toMatchObject({
+    code: "git_failed",
+    message: expect.stringMatching(/^Committed [0-9a-f]{7}\. /),
+  });
+  await wait();
+  expect(run("branch", "--show-current")).toBe("main");
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+test("a post-commit second push address stops publication", async () => {
+  const { run, remote, publish, wait } = await setup();
+  run("remote", "set-url", "--push", "origin", "git@github.com:acme/widget.git");
+  write(folder, "new");
+  writeFileSync(
+    join(folder, ".git/hooks/post-commit"),
+    "#!/bin/sh\ngit remote set-url --add --push origin git@github.com:other/project.git\n",
+    { mode: 0o755 },
+  );
+  await expect(publish({ commit })).rejects.toMatchObject({ code: "git_failed" });
+  await wait();
+  expect(remote("for-each-ref")).toBe("");
 });
 test("a post-commit change of push address stops the push and create", async () => {
   const { run, remote, gh, publish, wait } = await setup();
@@ -980,4 +1041,37 @@ test("a turn checks upstream eligibility before calling the forge", async () => 
     if (kind === "supported") expect(gh.api()[0]?.args[1]).toBe(open());
     else expect(gh.calls(), kind).toEqual([]);
   }
+});
+
+test("polling a tree finds both merges and archives without a client", async () => {
+  const { session, start, db, gh, clock, answers, refresh, handlers, call, failed } = await setup();
+  const child = await start();
+  db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(session, child);
+  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  await refresh();
+  await refresh(false, child);
+  expect(db.prepare("SELECT state FROM session_pull_requests").all()).toEqual([
+    { state: "open" },
+    { state: "open" },
+  ]);
+  await handlers["settings.update"]({ archiveAfterMerge: "now" }, call);
+  gh.answer(none, {
+    ...answers,
+    [pulls + "/42"]: { json: { ...pull, state: "closed", merged_at: "today" } },
+  });
+  clock.advance(300000);
+  await vi.waitFor(
+    () => {
+      clock.advance(0);
+      expect(db.prepare("SELECT state FROM session_pull_requests").all()).toEqual([
+        { state: "merged" },
+        { state: "merged" },
+      ]);
+      expect(
+        db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n,
+      ).toBe(2);
+    },
+    { timeout: 10000 },
+  );
+  expect(failed).toEqual([]);
 });

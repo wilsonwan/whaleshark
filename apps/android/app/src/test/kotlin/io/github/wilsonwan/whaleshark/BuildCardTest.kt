@@ -134,14 +134,20 @@ class BuildCardTest : ShellFixture() {
         }
     }
 
-    private suspend fun TestScope.opened(state: String, problem: String? = null) {
+    private suspend fun TestScope.opened(
+        state: String,
+        problem: String? = null,
+        device: String = PIXEL,
+        seq: Int? = null,
+    ) {
         fake.devices.has(
-            PIXEL,
+            device,
             "ready",
             buildJsonObject {
                 put("id", "b1")
                 put("state", state)
                 if (problem != null) put("problem", problem)
+                if (seq != null) put("seq", seq)
             },
         )
         settle()
@@ -183,6 +189,88 @@ class BuildCardTest : ShellFixture() {
     }
 
     @Test
+    fun aLaterInstallationFromAnotherClientShowsItsFailure() = runTest {
+        enter()
+        tap("open-build")
+        settle()
+        opened("open")
+        line("Open on Pixel 9")
+        val tablet = "emulator-5556"
+        fake.devices.add(tablet, "Tablet")
+        opened("installing", device = tablet)
+        line("Installing on Tablet")
+        opened("failed", "No space.", tablet)
+        line("No space.")
+        assertEquals(0, count("show-build"))
+    }
+
+    @Test
+    fun aNewerFailureIsShownEvenWhenProgressWasMissed() = runTest {
+        enter()
+        tap("open-build")
+        settle()
+        opened("open", seq = 1)
+        line("Open on Pixel 9")
+        val tablet = "emulator-5556"
+        fake.devices.add(tablet, "Tablet")
+        opened("failed", "No space.", tablet, seq = 2)
+        line("No space.")
+        opened("open", seq = 3)
+        line("Open on Pixel 9")
+    }
+
+    @Test
+    fun aRemoteInstallationClearsAnEarlierRefusal() = runTest {
+        enter()
+        fake.failNext("devices.openBuild", "failed", "Not enough memory.")
+        tap("open-build")
+        settle()
+        line("Not enough memory.")
+        fake.devices.add("phone-1", "Fairphone", kind = "phone")
+        opened("installing", device = "phone-1")
+        line("Installing on Fairphone")
+        opened("open", device = "phone-1")
+        line("Open on Fairphone")
+    }
+
+    @Test
+    fun aDisconnectedComputerCannotShowAnOpenBuild() = runTest {
+        enter()
+        opened("open")
+        tag("show-build").assertIsDisplayed()
+        fake.drop()
+        settle()
+        assertEquals(0, count("show-build"))
+        line("Quick add")
+    }
+
+    @Test
+    fun aQueuedBuildOpensDespiteAnEarlierFailure() = runTest {
+        enter()
+        opened("failed", "Earlier error.", seq = 1)
+        val off = "avd:Tablet"
+        fake.devices.add(off, "Tablet", "off")
+        fake.answers("devices.openBuild") { buildJsonObject { put("device", off) } }
+        tap("open-build")
+        settle()
+        fake.devices.has(
+            off,
+            "off",
+            buildJsonObject {
+                put("id", "b1")
+                put("state", "starting")
+            },
+        )
+        settle()
+        tag("open-build").assertIsNotEnabled().assertTextContains("Starting")
+        val running = "emulator-5556"
+        fake.devices.moved(off, running, "ready")
+        opened("open", device = running, seq = 2)
+        line("Open on Tablet")
+        tag("show-build").assertIsDisplayed()
+    }
+
+    @Test
     fun whatWentWrongIsSaidAndCanBeTriedAgain() = runTest {
         enter()
         fake.failNext("devices.openBuild", "failed", "There is no room on this computer.")
@@ -205,6 +293,12 @@ class BuildCardTest : ShellFixture() {
         tap("open-build")
         settle()
         assertEquals(listOf("b1" to "phone-1"), fake.builds.opened)
+        opened("open", device = "phone-1")
+        line("Open on Fairphone")
+        fake.devices.becomes("phone-1", "offline")
+        settle()
+        assertEquals(0, count("show-build"))
+        line("Quick add")
     }
 
     @Test

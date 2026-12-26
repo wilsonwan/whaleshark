@@ -37,11 +37,16 @@ export function useSideChat(session: string) {
   }, [nextCall]);
 
   const take = useCallback(
-    async (asked: Promise<Outcome<SideChat>>, replaced?: string) => {
+    async function receive(
+      asked: Promise<Outcome<SideChat>>,
+      replaced?: string,
+    ): Promise<Outcome<SideChat>> {
       const call = nextCall();
       taking.current = true;
       const outcome = await asked;
       if (call !== calls.current) return outcome;
+      if (replaced && !outcome.ok && outcome.failure.code === "conflict")
+        return receive(source.openSideChat(session));
       taking.current = false;
       if (outcome.ok) openedAt.current = Date.now();
       setState((before) => {
@@ -52,7 +57,7 @@ export function useSideChat(session: string) {
       });
       return outcome;
     },
-    [nextCall],
+    [nextCall, source, session],
   );
   const open = useCallback(() => {
     setState((now) => ({ ...now, stale: true }));
@@ -93,7 +98,7 @@ export function useSideChat(session: string) {
     ...state,
     online,
     open,
-    renew: () => take(source.openSideChat(session, true), state.chat?.empty ? undefined : id),
+    renew: () => take(source.openSideChat(session, id), state.chat?.empty ? undefined : id),
     restore: (chat: string) => take(source.restoreSideChat(chat)),
     /** Has the agent read what the session said since, before a first question. */
     freshen() {

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.File
 import java.text.DateFormat
@@ -399,6 +400,70 @@ class NotificationSetupTest : ShellFixture() {
         tag("notification-asks").assertIsOff()
         assertFalse(owner.setup!!.asks)
         scenario.recreate()
+        tag("notification-asks").assertIsOff()
+    }
+
+    @Test
+    fun aFailedAcknowledgementKeepsWidgetTitlesHidden() {
+        val folder = app.noBackupFilesDir
+        val files = WatchFiles(folder, 0)
+        val hidden = SetupFlags(asks = false)
+        assertTrue(files.save(hidden))
+        val pending = File(folder, "notification-setup.new")
+        assertTrue(pending.mkdir())
+        assertFalse(files.save(hidden.copy(acknowledged = 123L)))
+        pending.delete()
+
+        assertEquals(hidden, WatchFiles(folder, 0).setup())
+        val row =
+            WidgetSession(
+                NoticeDestination("m", "s"),
+                "Title",
+                "notes",
+                SessionState.WORKING,
+                "Working",
+                "Detail",
+            )
+        val state = WidgetState(Known(listOf(row)))
+        assertEquals(row.masked(), Widgets(app).shownSessions(state).items.single())
+    }
+
+    @Test
+    fun turningPreviewsOffCanBeRetriedAfterAWriteFailure() {
+        menu()
+        val pending = File(app.noBackupFilesDir, "notification-setup.new")
+        assertTrue(pending.mkdir())
+        click("notification-asks")
+        awaitTag("retry-notification-asks")
+        compose
+            .onNodeWithText(
+                "Could not save this change. Previews may return when the app restarts."
+            )
+            .assertExists()
+        assertFalse(owner.asks)
+        val files = WatchFiles(app.noBackupFilesDir, 0)
+        assertTrue(files.setup().asks)
+        pending.delete()
+        click("retry-notification-asks")
+        compose.waitUntil(10000) { !owner.previewsNotSaved }
+        assertFalse(files.setup().asks)
+        tag("retry-notification-asks").assertDoesNotExist()
+        tag("notification-asks").assertIsOff()
+    }
+
+    @Test
+    fun previewsStayOffWhenTurningThemOnCannotBeSaved() {
+        menu()
+        click("notification-asks")
+        val files = WatchFiles(app.noBackupFilesDir, 0)
+        compose.waitUntil(10000) { !files.setup().asks }
+        val pending = File(app.noBackupFilesDir, "notification-setup.new")
+        assertTrue(pending.mkdir())
+        click("notification-asks")
+        compose.waitUntil(10000) { owner.setup?.asks == false }
+        pending.delete()
+        assertFalse(owner.asks)
+        assertFalse(files.setup().asks)
         tag("notification-asks").assertIsOff()
     }
 

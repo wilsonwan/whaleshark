@@ -1,5 +1,7 @@
+import { reviewOf, resetReviews } from "../proofs";
+import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { createMockSource, project, session, useFakeClock } from "../test/sessions";
 import { showSession } from "../sessions";
@@ -170,6 +172,48 @@ test.each(["grok", "copilot"])(
   },
 );
 
+test("a new project cannot use the only folder when it belongs to a private session", async () => {
+  const source = createMockSource({
+    projects: [{ ...project("p1"), withoutFolder: true }],
+    sessions: [session("mine")],
+  });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+  expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
+});
+
+test("a new project survives losing the connection before the first project starts", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  const form = () => within(screen.getByRole("dialog", { name: "New project" }));
+  await user.type(form().getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(form().getByRole("textbox", { name: "Goal" }), "Book a lesson.");
+  await user.click(form().getByRole("button", { name: "Models, limits and rules" }));
+  const rules = form().getByRole("textbox", { name: "Rules" });
+  await user.clear(rules);
+  await user.type(rules, "Ask first.");
+  act(() =>
+    source.missions!.sync({
+      source: "server",
+      state: { state: "connecting", machine: "local", socket: "demo" },
+      machine: null,
+      live: false,
+      tooOld: false,
+    }),
+  );
+  const start = () => form().getByRole("button", { name: "Start" });
+  expect(start().hasAttribute("disabled")).toBe(true);
+  act(() => source.missions!.sync({ source: "sample" }));
+  expect(start().hasAttribute("disabled")).toBe(false);
+  expect(form().getByDisplayValue("Ask first.")).toBeTruthy();
+  expect(form().getByDisplayValue("Kite school")).toBeTruthy();
+  expect(form().getByDisplayValue("Book a lesson.")).toBeTruthy();
+});
+
 test("a new project needs a title, a goal and a folder, and starts at once", async () => {
   const source = createMockSource({
     projects: [project("p1", "whale"), project("p2", "website")],
@@ -207,9 +251,58 @@ test("a new project needs a title, a goal and a folder, and starts at once", asy
   expect(mission.rules).toContain("Ask before a release");
 });
 
+test("changing a project offers only ordinary folders", async () => {
+  const { user, source } = await open();
+  act(() => source.put({ projects: [{ ...project("private"), withoutFolder: true }] }));
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  await user.click(await screen.findByRole("combobox", { name: "Add a folder" }));
+  expect(await screen.findByRole("option", { name: /website/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /private/ })).toBeNull();
+});
+
 test("the coordinator's own session shows as its project", async () => {
   const { source } = await open();
   act(() => showView({ kind: "session", id: "mine" }));
   act(() => showSession(source, "chat"));
   expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
 });
+
+test("send and go to next opens an unread session from the coordinator chat", async () => {
+  const { user, source } = await open();
+  act(() => source.put({ sessions: [session("mine", { state: "done", unread: true })] }));
+  await user.type(await screen.findByRole("textbox", { name: "Message" }), "Continue");
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await waitFor(() => expect(view()).toEqual({ kind: "session", id: "mine" }));
+});
+
+test.each(["Ask about this", "Ask in side chat"])(
+  "mission proof quotes open the part for %s",
+  async (action) => {
+    resetReviews();
+    const note = reviewOf("pairing", "card").mark({ x: 0.5, y: 0.5, frame: "", picture: "after" })!;
+    note.words.update({ text: "Bigger digits" });
+    const { user } = await open();
+    await user.click(await screen.findByRole("button", { name: "Look" }));
+    const dialog = await screen.findByRole("dialog", { name: "Pairing a phone" });
+    const review = within(dialog);
+    // The review takes the focus a moment after it opens, which drops marked words.
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    markWords(review.getByText("Bigger digits"));
+    await user.click(review.getByRole("button", { name: action }));
+    await vi.waitFor(() => expect(view()).toEqual({ kind: "session", id: "pairing" }));
+    const target =
+      action === "Ask about this"
+        ? screen
+        : within(await screen.findByRole("region", { name: "Side chat" }));
+    expect(
+      await target.findByRole("group", { name: "Words from note 1 on “Pairing a phone”" }),
+    ).toBeTruthy();
+    await vi.waitFor(() =>
+      expect(
+        document.activeElement ===
+          target.getByLabelText(action === "Ask about this" ? "Message" : "Ask a quick question"),
+      ).toBe(true),
+    );
+  },
+);

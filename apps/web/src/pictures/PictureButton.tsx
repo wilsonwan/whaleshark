@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { plainText } from "../git";
 import { cx } from "../ui/classes";
 import { useNear } from "../ui/use-near";
+import { PictureActions } from "./PictureActions";
 import type { PictureRef } from "./store";
 import { paperOf, usePicture } from "./use-picture";
 
@@ -9,6 +10,7 @@ import { paperOf, usePicture } from "./use-picture";
 export function PictureButton({
   picture,
   label,
+  name = label,
   ready = true,
   otherwise,
   classes,
@@ -16,6 +18,7 @@ export function PictureButton({
 }: {
   picture: PictureRef;
   label: string;
+  name?: string;
   /** Whether the server can have it yet. */
   ready?: boolean;
   /** Stands in its place when it cannot be shown. */
@@ -25,10 +28,19 @@ export function PictureButton({
 }) {
   const { place, near } = useNear();
   const read = usePicture(picture, near && ready);
+  const [small, setSmall] = useState(false);
   const [broken, setBroken] = useState(false);
   if (read.state === "missing" || broken) return otherwise;
   return (
-    <span ref={place} className={cx(classes.place, "max-w-full")}>
+    <span
+      ref={place}
+      className={cx(
+        classes.place,
+        picture.kind === "reply" && "w-fit",
+        "group/picture relative max-w-full",
+        small && "flex-wrap items-center gap-1",
+      )}
+    >
       {read.state === "waiting" ? (
         <span
           role="img"
@@ -36,21 +48,34 @@ export function PictureButton({
           className={cx(classes.waiting, "rounded-row bg-fill-strong")}
         />
       ) : (
-        <button
-          type="button"
-          aria-label={`Open picture, ${plainText(label)}`}
-          onClick={open}
-          className={cx(classes.button, "max-w-full overflow-hidden rounded-row bg-fill-strong")}
-        >
-          <img
-            alt=""
-            draggable={false}
-            src={read.url}
-            onError={() => setBroken(true)}
-            style={paperOf(read.url)}
-            className={classes.image}
-          />
-        </button>
+        <>
+          <button
+            type="button"
+            aria-label={`Open picture, ${plainText(label)}`}
+            onClick={open}
+            className={cx(classes.button, "max-w-full overflow-hidden rounded-row bg-fill-strong")}
+          >
+            <img
+              alt=""
+              draggable={false}
+              src={read.url}
+              onLoad={({ currentTarget }) =>
+                setSmall(currentTarget.width < 96 || currentTarget.height < 64)
+              }
+              onError={() => setBroken(true)}
+              style={paperOf(read.url)}
+              className={classes.image}
+            />
+          </button>
+          <span
+            className={cx(
+              "flex group-focus-within/picture:opacity-100 group-hover/picture:opacity-100 [@media(hover:hover)]:opacity-0",
+              !small && "absolute top-1 right-1 rounded-row bg-window",
+            )}
+          >
+            <PictureActions name={name} url={read.url} />
+          </span>
+        </>
       )}
     </span>
   );

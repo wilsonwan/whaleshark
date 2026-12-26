@@ -35,7 +35,7 @@ internal interface ServerUpdates {
     /** The one press. With [now] it does not wait until nothing runs there. */
     fun update(now: Boolean = false)
 
-    fun updateNow()
+    fun updateNow(interrupt: Set<String> = emptySet())
 
     fun cancel()
 
@@ -48,7 +48,7 @@ internal object NoServerUpdates : ServerUpdates {
 
     override fun update(now: Boolean) = Unit
 
-    override fun updateNow() = Unit
+    override fun updateNow(interrupt: Set<String>) = Unit
 
     override fun cancel() = Unit
 
@@ -65,8 +65,8 @@ internal class MachineServerUpdates(
         scope.launch { update.update(now) }
     }
 
-    override fun updateNow() {
-        scope.launch { update.updateNow() }
+    override fun updateNow(interrupt: Set<String>) {
+        scope.launch { update.updateNow(interrupt) }
     }
 
     override fun cancel() {
@@ -89,12 +89,12 @@ internal fun Machine.updateWords() =
         UpdateStage.None -> null
         is UpdateStage.Older -> "The server is older"
         is UpdateStage.Waiting ->
-            if (state().sessionsGoOn) QUIET_WORDS else waitingWords(directory().working())
+            if (state().sessionsGoOn) QUIET_WORDS else waitingWords(directory().working().values)
         is UpdateStage.Updating -> "Updating the server…"
         is UpdateStage.Failed -> "The update did not work"
     }
 
-internal fun waitingWords(working: List<EntityData.Session>): String {
+internal fun waitingWords(working: Collection<EntityData.Session>): String {
     val needYou = working.filter { it.state == SessionState.NEEDS_YOU }
     return when {
         needYou.size == 1 ->
@@ -119,10 +119,12 @@ private fun EntityData.Session.inBackground(): String {
     return "$what in “${title.oneLine()}”"
 }
 
-private fun DirectorySnapshot.working() =
-    entities.values
-        .mapNotNull { it.data as? EntityData.Session }
-        .filter { it.archivedAt == null && it.losesWorkOnRestart }
+private fun DirectorySnapshot.working() = buildMap {
+    for (entity in entities.values) {
+        val session = entity.data as? EntityData.Session ?: continue
+        if (session.archivedAt == null && session.losesWorkOnRestart) put(entity.id, session)
+    }
+}
 
 private fun UpdateStage.keepsAppOpen() =
     this is UpdateStage.Waiting && keepOpen || this is UpdateStage.Updating && keepOpen
@@ -170,23 +172,26 @@ internal fun UpdateDetails(machine: Machine) {
 private fun WaitingUpdate(machine: Machine) {
     val updates = machine.updates
     val scope = rememberCoroutineScope()
-    var asking by remember(updates) { mutableStateOf<String?>(null) }
+    var asking by remember(updates) { mutableStateOf<Map<String, EntityData.Session>?>(null) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Action("Update now", "server-now-${machine.entry.id}") {
             scope.launch {
-                if (updates.busy() == false) updates.updateNow()
-                else asking = whatStops(machine.name, machine.working())
+                if (updates.busy() == false) updates.updateNow() else asking = machine.working()
             }
         }
         Action("Cancel", "server-cancel-${machine.entry.id}") { updates.cancel() }
     }
-    asking?.let { AskToStop(it, { asking = null }, updates::updateNow) }
+    asking?.let { working ->
+        AskToStop(whatStops(machine.name, working.values.toList()), { asking = null }) {
+            updates.updateNow(interrupt = working.keys)
+        }
+    }
 }
 
 /** The sessions there that an update stops. */
-private fun Machine.working(): List<EntityData.Session> {
-    val link = sessions?.link ?: return emptyList()
-    if (link.state.value.sessionsGoOn) return emptyList()
+private fun Machine.working(): Map<String, EntityData.Session> {
+    val link = sessions?.link ?: return emptyMap()
+    if (link.state.value.sessionsGoOn) return emptyMap()
     return link.directory.snapshot.value.working()
 }
 

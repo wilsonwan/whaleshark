@@ -4,6 +4,27 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val SESSION_SEARCH = "session-search"
+
+data class SearchLink(val number: Long, val title: String)
+
+data class SessionSearch(val branch: String?, val links: List<SearchLink>)
+
+internal fun readSessionSearch(data: Fields): SessionSearch? {
+    val search = data.nullable("search") { _, _ -> data.fields("search") }
+    val branch =
+        search?.optional("branch") { _, _ -> search.text("branch", 4096) }
+            ?: data.nullable("worktree") { _, _ ->
+                data.fields("worktree").optional("branch", ::readString)
+            }
+    if (search == null && branch == null) return null
+    val links =
+        search?.list("links", max = 100) {
+            SearchLink(it.count("number"), it.bounded("title", 300))
+        }
+    return SessionSearch(branch, links.orEmpty())
+}
+
 const val CONVERSATION_SEARCH = "conversation-search"
 
 /** A piece of the line around the found words. [found] marks what matched the search. */

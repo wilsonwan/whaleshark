@@ -1,5 +1,12 @@
 import { Mic, MicOff, Pause, Play, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import { useDesktop } from "../connection";
 import type { Desktop } from "../desktop";
 import { localMachine } from "../desktop/server";
@@ -24,6 +31,7 @@ import {
   type Session,
   splitId,
 } from "../sessions";
+import { startsTurn } from "../turns";
 import { worktreeBlock } from "../composer/worktree-block";
 import { openFirstTalk, openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
@@ -34,6 +42,7 @@ import {
   type Conversation,
   type ConversationSession,
   type ConversationState,
+  type ConversationOptions,
   type Phase,
 } from "./conversation";
 import { dictationTranscriber, microphoneEars, playerMouth } from "./ports";
@@ -50,12 +59,14 @@ export const changedNote = "The conversation ended because the connection change
 export const beforeSession = "";
 
 /** The session that a conversation started, until it goes on there. */
-let startedIn: string | null = null;
+let startedIn: { id: string; controls: ConversationState; pending?: Conversation } | null = null;
+let newConversation: Conversation | undefined;
 
-function setActive(session: string | null) {
+function setActive(session: string | null, started: typeof startedIn = null) {
+  startedIn?.pending?.end();
   active = session;
   endedNote = null;
-  startedIn = null;
+  startedIn = started;
   for (const listener of listeners) listener();
 }
 
@@ -66,9 +77,8 @@ function keepEnded(note: string) {
 
 /** Goes on with the conversation of the New session page, if one is on, in the session it started. */
 export function continueIn(session: string) {
-  if (active !== beforeSession || endedNote !== null) return;
-  setActive(session);
-  startedIn = session;
+  if (active !== beforeSession || endedNote !== null || !newConversation) return;
+  setActive(session, { id: session, controls: newConversation.state() });
 }
 
 const readEndedNote = () => endedNote;
@@ -210,8 +220,17 @@ export function useStartConversation(session: string): (() => void) | null {
 }
 
 /** The answer in the newest page of the timeline, which holds only the end of a long turn. */
-function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"]) {
-  const turn = items.slice(items.findLastIndex((item) => item.kind === "user") + 1);
+function lastAnswer(
+  items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"],
+  before: number | undefined,
+) {
+  const boundary = items.findLastIndex(
+    (item) =>
+      startsTurn(item) ||
+      (before !== undefined && item.seq <= before) ||
+      (item.kind === "compaction" && !item.automatic),
+  );
+  const turn = items.slice(boundary + 1);
   const ended = turn.findLast((item) => item.kind === "turn-end");
   const answer = turn.findLast((item) => item.kind === "agent" && item.text.trim());
   return {
@@ -241,19 +260,22 @@ export function follow(
   let request: string | null = null;
   let closed = false;
   let turns = 0;
+  let before: number | undefined;
   const check = () => {
     const session = find();
     if (!session || session.archivedAt !== null) return conversation.end("The session is gone.");
     const now = agentRunning(session);
     if (now && !running) {
+      before = source.timelinePosition(id);
       turns++;
       conversation.turnStarted();
     }
     if (!now && running) {
       const ended = turns;
+      const position = before;
       void source.fetchTimeline(id).then((page) => {
         if (closed || (turns !== ended && request !== null)) return;
-        conversation.turnEnded(lastAnswer(page.items));
+        conversation.turnEnded(lastAnswer(page.items, position));
         if (turns !== ended && running) conversation.turnStarted();
       });
     }
@@ -320,11 +342,9 @@ export function ConversationPanel({
   const source = useSource();
   const latest = useRef({ steer, onSent });
   latest.current = { steer, onSent };
-  const read = (): Setting => {
+  const read = (startedHere: boolean): Setting => {
     const find = () => source.getState()?.sessions.find((item) => item.id === id);
     const current = find();
-    const startedHere = startedIn === id;
-    startedIn = null;
     return {
       running: startedHere || (!!current && agentRunning(current)),
       agent: current?.agent,
@@ -362,11 +382,13 @@ export function ConversationPanel({
   null or to why it did not start.
 */
 export function NewConversationPanel({
+  waiting,
   agent,
   project,
   start,
   onClosed,
 }: {
+  waiting: boolean;
   agent: string | null;
   project: string | null;
   start: (text: string) => Promise<string | null>;
@@ -379,18 +401,28 @@ export function NewConversationPanel({
     agent,
     project,
     session: { send: (text) => latest.current(text), answer: async () => null },
+    follow: (conversation) => {
+      newConversation = conversation;
+      return () => {
+        newConversation = undefined;
+      };
+    },
   });
-  return <RunningConversation id={beforeSession} read={read} onClosed={onClosed} />;
+  return (
+    <RunningConversation id={beforeSession} waiting={waiting} read={read} onClosed={onClosed} />
+  );
 }
 
 function RunningConversation({
   id,
+  waiting = false,
   read,
   onClosed,
 }: {
   id: string;
+  waiting?: boolean;
   /** Read once, when the conversation begins. */
-  read: () => Setting;
+  read: (startedHere: boolean) => Setting;
   onClosed: () => void;
 }) {
   const panel = useRef<HTMLElement>(null);
@@ -425,10 +457,15 @@ function RunningConversation({
       return;
     }
     const finished = beginActivity("dictation");
-    const { running, agent, project: at, session, follow } = setting.current();
+    const started = startedIn?.id === id ? startedIn : null;
+    const pending = started?.pending;
+    startedIn = null;
+    const { running, agent, project: at, session, follow } = setting.current(started !== null);
     const project = at && (source.forMachine ? splitId(at)!.id : at);
-    const conversation = createConversation({
+    const options: ConversationOptions = {
+      newSession: id === beforeSession,
       running,
+      ...(started && { controls: started.controls }),
       settings: readConversationSettings,
       ears: microphoneEars(ready.source.microphone, ready.source),
       transcriber: dictationTranscriber(ready.source, ready.machine, () => ({
@@ -444,7 +481,9 @@ function RunningConversation({
         },
       },
       session,
-    });
+    };
+    const conversation = pending ?? createConversation(options);
+    pending?.continueIn(options);
     setConversation(conversation);
     const unguard = guard(conversation, source, desktop);
     const unfollow = follow?.(conversation);
@@ -462,7 +501,12 @@ function RunningConversation({
           : id === beforeSession
             ? null
             : leftNote;
-      conversation.end();
+      if (id === beforeSession && startedIn && conversation.hasPendingSpeech()) {
+        startedIn.pending = conversation;
+        queueMicrotask(() => {
+          if (startedIn?.pending === conversation) setActive(null);
+        });
+      } else conversation.end();
       finished?.();
       setConversation(null);
       if (active === id) {
@@ -471,6 +515,10 @@ function RunningConversation({
       }
     };
   }, [id, source, own, speech, tools, desktop]);
+
+  useLayoutEffect(() => {
+    conversation?.setWaiting(waiting);
+  }, [conversation, waiting]);
 
   const state = useSyncExternalStore(
     conversation?.subscribe ?? subscribeActive,

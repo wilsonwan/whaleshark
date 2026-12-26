@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import io.github.wilsonwan.whaleshark.watch.sessionData
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -25,6 +26,79 @@ import org.junit.Test
 import org.robolectric.annotation.Config
 
 class NextRequestTest : ShellFixture() {
+    @Test
+    fun sendAndGoWaitsForAcceptanceAndPrefersARequestToAnUnreadAnswer() = runTest {
+        val fake = openList(3)
+        fake.change(FakeMachine.session("s1").sessionData { put("pinnedAt", 5) })
+        fake.play("s2", Turn.QUESTION)
+        fake.change(
+            FakeMachine.session("s3").sessionData {
+                put("state", "done")
+                put("unread", true)
+            }
+        )
+        flush()
+        tap("session-s1")
+        flush()
+        val gate = fake.hold("sessions.send")
+        sendAndGo()
+        flush()
+        assertEquals("s1", selected)
+        gate.complete(Unit)
+        waitFor { selected == "s2" }
+        assertEquals(1, fake.params("sessions.send").size)
+    }
+
+    @Test
+    fun sendOpensTheFirstPinnedUnreadAnswerAndSkipsReadAndSnoozedSessions() = runTest {
+        val fake = openList(5)
+        val owner = shell.machines.value!!.single().sessions!!
+        owner.drafts[DraftKey(owner.machineId, "s3")] = Draft("Keep this")
+        for (i in 1..5) {
+            fake.change(
+                FakeMachine.session("s$i").sessionData {
+                    put("state", "done")
+                    put("unread", i != 4)
+                    put("pinnedAt", i)
+                    if (i == 3) putJsonObject("wentBack") { put("files", false) }
+                    if (i == 5) put("snoozedUntil", System.currentTimeMillis() + 60000)
+                }
+            )
+        }
+        flush()
+        tap("session-s1")
+        flush()
+        sendAndGo()
+        waitFor { selected == "s3" }
+        flush()
+        tag("message").assertTextContains("Keep this")
+        tag("undo-went-back").assertIsEnabled()
+    }
+
+    @Test
+    fun sendStaysHereWhenThereIsNothingToOpen() = runTest {
+        val fake = openList(1)
+        tap("session-s1")
+        flush()
+        sendAndGo()
+        waitFor { fake.params("sessions.send").size == 1 }
+        flush()
+        assertEquals("s1", selected)
+    }
+
+    /** A message is kept on the disk before it goes, which takes real time. */
+    private fun TestScope.waitFor(condition: () -> Boolean) =
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            condition()
+        }
+
+    private fun sendAndGo() {
+        tag("message").performTextReplacement("Continue")
+        tag("send").performTouchInput { longClick() }
+        compose.onNodeWithText("Send and go to next").performClick()
+    }
+
     private val next
         get() = tag("next-request")
 
@@ -373,7 +447,13 @@ class NextRequestTest : ShellFixture() {
 
     @Test
     @Config(qualifiers = "w600dp-h900dp")
-    fun sameIdOnAnotherConnectionOpensBesideTheUnchangedFilteredList() = runTest {
+    fun sameIdOnAnotherConnectionOpensBesideTheUnchangedFilteredList() = acrossComputers(false)
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun sendAndGoReachesTheSameIdOnAnotherComputer() = acrossComputers(true)
+
+    private fun acrossComputers(send: Boolean) = runTest {
         val office = FakeMachine(backgroundScope)
         val studio = FakeMachine(backgroundScope)
         office.connect()
@@ -397,8 +477,10 @@ class NextRequestTest : ShellFixture() {
         flush()
         tag("session-s").assertIsSelected()
         assertOthersWait(1)
-        goToNext()
+        if (send) sendAndGo() else goToNext()
+        if (send) waitFor { office.params("sessions.send").size == 1 }
         flush()
+        assertEquals(if (send) 1 else 0, office.params("sessions.send").size)
         tag("choice-0").assertIsDisplayed()
         compose.onNodeWithText("studio · Demo").assertIsDisplayed()
         assertOthersWait(0)

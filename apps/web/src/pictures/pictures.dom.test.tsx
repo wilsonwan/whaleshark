@@ -1,3 +1,4 @@
+import { clipboardItems } from "../test/clipboard";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { Attachment } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -6,7 +7,6 @@ import { createAgentSource, deferred, openSession } from "../test/agents";
 import { renderApp } from "../test/app";
 import { session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
-import { savePicture } from "./save";
 import { maxKeptLength, Pictures } from "./store";
 
 const file = (id: string, kind: "image" | "file" = "image"): Attachment =>
@@ -38,6 +38,7 @@ test("the pictures of a message open over the window, one after the other", asyn
     async (_session, { id }) => ok(url(id)),
   );
   expect(screen.getByRole("group", { name: /^notes\.log/ })).toBeTruthy();
+  const { items, write } = clipboardItems();
   const second = await pictureButton("two");
   expect(second.querySelector("img")!.getAttribute("src")).toBe(url("two"));
   expect(readPicture.mock.calls).toEqual([
@@ -52,6 +53,10 @@ test("the pictures of a message open over the window, one after the other", asyn
   await waitFor(() => expect(viewer()!.contains(document.activeElement)).toBe(true));
   await user.keyboard("{ArrowRight}{ArrowLeft}");
   expect(shown.getByText("1 of 2")).toBeTruthy();
+  await user.click(shown.getByRole("button", { name: "Copy picture" }));
+  expect(write).toHaveBeenCalledOnce();
+  expect(await (await items[0]!["image/png"]!).text()).toBe("one");
+  expect(shown.getByRole("status").textContent).toBe("Copied picture");
   const picture = shown.getByRole("img", { name: "Picture, one.png" });
   await user.click(shown.getByRole("button", { name: "Zoom in" }));
   await user.keyboard("{ArrowRight}");
@@ -80,10 +85,16 @@ async function answer(text: string, read: SessionSource["readPicture"], streamin
 }
 
 test("the picture files of an answer show and open, by the address the answer gives", async () => {
+  const ready = deferred<void>();
   const { user, reply, item, readPicture } = await answer(
     "Before ![At dusk](<out/a b.png>) after\n\n- ![](night.webp)",
-    async (_session, { id }) => ok(url(id)),
+    async (_session, { id }) => {
+      await ready.promise;
+      return ok(url(id));
+    },
   );
+  const { items, write } = clipboardItems();
+  ready.resolve();
   const dusk = await within(reply).findByRole("button", { name: "Open picture, At dusk" });
   expect(await within(reply).findByRole("button", { name: /night\.webp/ })).toBeTruthy();
   expect(reply.textContent).toContain("Before");
@@ -91,12 +102,46 @@ test("the picture files of an answer show and open, by the address the answer gi
     ["a", { kind: "reply", item, id: "out/a b.png" }],
     ["a", { kind: "reply", item, id: "night.webp" }],
   ]);
+  await user.click(within(reply).getAllByRole("button", { name: "Copy picture" })[0]!);
+  expect(write).toHaveBeenCalledOnce();
+  expect(await (await items[0]!["image/png"]!).text()).toBe("out/a b.png");
   await user.click(dusk);
   const shown = within(viewer()!);
   expect(shown.getByText("a b.png")).toBeTruthy();
   expect(shown.getByText("1 of 2")).toBeTruthy();
   await user.click(shown.getByRole("button", { name: "Next picture" }));
   expect(shown.getByText("night.webp")).toBeTruthy();
+});
+
+test("copies a JPEG at full size as a PNG", async () => {
+  const read = deferred<Outcome<string>>();
+  const { user, reply } = await answer("![Map](map.jpg)", () => read.promise);
+  const { items, write } = clipboardItems();
+  read.resolve(ok("data:image/jpeg;base64,AA=="));
+  const image = { naturalWidth: 800, naturalHeight: 600, decode: async () => {} };
+  vi.stubGlobal(
+    "Image",
+    class {
+      constructor() {
+        return image;
+      }
+    },
+  );
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as never);
+  const png = new Blob(["pixels"], { type: "image/png" });
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
+    this: HTMLCanvasElement,
+    callback,
+    type,
+  ) {
+    expect([this.width, this.height, type]).toEqual([800, 600, "image/png"]);
+    callback(png);
+  });
+  await user.click(await within(reply).findByRole("button", { name: "Copy picture" }));
+  expect(write).toHaveBeenCalledOnce();
+  expect(await items[0]!["image/png"]).toBe(png);
+  expect(drawImage).toHaveBeenCalledWith(image, 0, 0);
 });
 
 test("a picture from the web and a file outside are never read", async () => {
@@ -145,10 +190,38 @@ test("a picture waits until the answer is whole", async () => {
   expect(readPicture).not.toHaveBeenCalled();
 });
 
-test("a picture the server does not give stays the line it was", async () => {
-  await open([file("gone")], async () => failed("Unknown method", "unknown_method"));
+test("only a readable attachment offers picture copying when another read is unsupported", async () => {
+  const read = deferred<Outcome<string>>();
+  const { user } = await open([file("gone"), file("one")], async (_, { id }) =>
+    id === "gone" ? failed("Unknown method", "unknown_method") : read.promise,
+  );
+  const { items, write } = clipboardItems();
+  read.resolve(ok(url("one")));
   expect(await screen.findByRole("group", { name: /^gone\.png/ })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^Open picture/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open picture, gone.png" })).toBeNull();
+  const one = await pictureButton("one");
+  const copy = screen.getByRole("button", { name: "Copy picture" });
+  expect(one.parentElement!.contains(copy)).toBe(true);
+  await user.click(copy);
+  expect(write).toHaveBeenCalledOnce();
+  expect(await (await items[0]!["image/png"]!).text()).toBe("one");
+});
+
+test("a small reply picture opens with its actions beside it", async () => {
+  const read = deferred<Outcome<string>>();
+  const { user, reply } = await answer("![Dot](dot.png)", () => read.promise);
+  clipboardItems();
+  read.resolve(ok(url("dot")));
+  const open = await within(reply).findByRole("button", { name: "Open picture, Dot" });
+  const image = open.querySelector("img")!;
+  Object.defineProperties(image, { width: { value: 28 }, height: { value: 28 } });
+  fireEvent.load(image);
+  for (const name of ["Copy picture", "Save picture"]) {
+    const action = within(reply).getByRole("button", { name });
+    expect(action.parentElement!.classList.contains("absolute")).toBe(false);
+  }
+  await user.click(open);
+  expect(within(viewer()!).getByRole("img", { name: "Picture, dot.png" })).toBeTruthy();
 });
 
 test("a picture that a lost connection cut off is read again after it", async () => {
@@ -187,7 +260,11 @@ test("three pictures are read at once, one read serves all who ask, and old ones
   ]);
 });
 
-test("a saved picture keeps its name, type and bytes", async () => {
+test("without picture clipboard support, Save picture downloads the original file", async () => {
+  vi.stubGlobal("ClipboardItem", undefined);
+  const { user, reply } = await answer("![Map](out/map.png)", async () => ok(url("map")));
+  const save = await within(reply).findByRole("button", { name: "Save picture" });
+  expect(within(reply).queryByRole("button", { name: "Copy picture" })).toBeNull();
   const saved: { name: string; blob: Blob }[] = [];
   let made: Blob;
   vi.stubGlobal(
@@ -204,6 +281,7 @@ test("a saved picture keeps its name, type and bytes", async () => {
     saved.push({ name: this.download, blob: made });
   });
   onTestFinished(() => click.mockRestore());
-  savePicture("dusk.png", url("abc"));
-  expect(saved[0]).toMatchObject({ name: "dusk.png", blob: { type: "image/png", size: 3 } });
+  await user.click(save);
+  expect(saved[0]).toMatchObject({ name: "map.png", blob: { type: "image/png", size: 3 } });
+  expect(await saved[0]!.blob.text()).toBe("map");
 });

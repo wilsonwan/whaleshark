@@ -16,6 +16,7 @@ import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { RawLogWriter } from "../raw-log.ts";
+import { archiveActivity } from "../merge-archive.ts";
 import { idleCloseMs, stopTimeoutMs, type SideChatSource } from "../sessions.ts";
 import { settlement, type TurnOutcome } from "../turn-outcome.ts";
 import { closed, Timeline, type SessionClock } from "../timeline.ts";
@@ -46,6 +47,7 @@ type StateListener = (chat: EventData<"sideChats.changed">) => void;
 
 interface Turn {
   usage: UsageTurn;
+  finishCopy?: () => void;
   stop?: unknown;
 }
 
@@ -112,6 +114,12 @@ export class SideChats {
     this.#forgetDeleted(options.clock.now());
   }
 
+  working(session: string) {
+    for (const live of this.#live.values())
+      if (live.record.session === session && live.turn) return true;
+    return false;
+  }
+
   /** The session a chat belongs to. */
   sessionOf(chat: string): string {
     return this.#kept(chat).record.session;
@@ -131,10 +139,12 @@ export class SideChats {
     return this.#live.has(id) || this.#options.store.chat(id) !== undefined;
   }
 
-  open({ session, fresh }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
+  open({ session, fresh, replace }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
     const source = this.#usable(session);
     const { store, clock } = this.#options;
     const current = store.ofSession(session);
+    if (fresh && replace && current?.id !== replace)
+      throw new MethodError(errorCode.conflict, "The side chat has changed.");
     if (current && !fresh) {
       const live = this.#get(current.id);
       this.#ready(live);
@@ -228,10 +238,12 @@ export class SideChats {
     const { store } = this.#options;
     this.#usable(live.record.session);
     if (live.record.deletedAt !== null) {
+      const now = this.#options.clock.now();
+      if (live.record.deletedAt < now - restoreMs) throw gone();
       const current = store.ofSession(live.record.session);
       if (current?.asked)
         throw new MethodError(errorCode.conflict, "The newer side chat already has a question.");
-      if (current) this.#remove(this.#get(current.id));
+      if (current) this.#remove(this.#get(current.id), now);
       this.#save(live, { deletedAt: null });
       this.#ready(live);
     }
@@ -253,6 +265,7 @@ export class SideChats {
       takesGrown && !params.whole,
     );
     live.listeners.add(changed);
+    changed(this.#shown(live));
     this.#rest(live);
     return {
       result,
@@ -353,6 +366,7 @@ export class SideChats {
         timeline.rewrite({ id, seq, time }, closed(itemContentSchema.parse(item), null), now);
       }
       timeline.settle(now, { kind: "turn-end", outcome: "interrupted" });
+      archiveActivity(store.db, chat.session, now);
       store.update({ ...chat, working: false, seq: timeline.seq });
     });
     return { ...chat, working: false, seq: timeline.seq };
@@ -432,7 +446,8 @@ export class SideChats {
   #ready(live: Live): void {
     this.#rest(live);
     if (live.turn) return;
-    const { seq } = this.#options.source(live.record.session).session;
+    const { seq, copyOf } = this.#options.source(live.record.session).session;
+    if (!live.record.reference && copyOf && !copyOf.upTo) return;
     if (live.agent && !live.record.reference && live.copiedAt !== seq) void this.#letGo(live);
     if (!live.agent && !live.opening) void this.#start(live).catch(() => {});
   }
@@ -538,6 +553,15 @@ export class SideChats {
 
   async #ask(live: Live, turn: Turn, text: string): Promise<void> {
     try {
+      while (!live.record.reference) {
+        const fork = this.#usable(live.record.session).beginCopy();
+        if (!(fork instanceof Promise)) {
+          turn.finishCopy = fork;
+          break;
+        }
+        await fork;
+        if (this.#closed || live.turn !== turn) return;
+      }
       const agent = live.agent ?? (await (live.opening ?? this.#start(live)));
       if (live.turn !== turn) return;
       if (!agent) throw new Error("The agent closed before it took the question. Ask again.");
@@ -565,6 +589,7 @@ export class SideChats {
             : { kind: "failed", error: unexpectedExit(event) },
         );
       case "reference":
+        turn?.finishCopy?.();
         live.reference = event.reference;
         return;
       case "conversation-gone":
@@ -639,6 +664,7 @@ export class SideChats {
   #settle(live: Live, outcome: TurnOutcome): void {
     const { turn } = live;
     if (!turn) return;
+    turn.finishCopy?.();
     const { clock, store } = this.#options;
     if (turn.stop !== undefined) clock.clearTimeout(turn.stop);
     const record = {
@@ -649,6 +675,7 @@ export class SideChats {
     live.timeline.commit(() => {
       live.timeline.settle(clock.now(), settlement(outcome).turnEnd);
       store.update({ ...record, seq: live.timeline.seq });
+      archiveActivity(store.db, record.session, clock.now());
     });
     live.record = { ...record, seq: live.timeline.seq };
     live.turn = undefined;
@@ -657,6 +684,7 @@ export class SideChats {
   }
 
   #letGo(live: Live): Promise<void> {
+    live.turn?.finishCopy?.();
     const { agent, opening } = live;
     live.agent = undefined;
     live.opening = undefined;
@@ -673,8 +701,7 @@ export class SideChats {
     return closing.finally(() => this.#closing.delete(closing));
   }
 
-  #remove(live: Live): void {
-    const now = this.#options.clock.now();
+  #remove(live: Live, now = this.#options.clock.now()): void {
     void this.#letGo(live);
     this.#settle(live, { kind: "stopped" });
     this.#save(live, { deletedAt: now });

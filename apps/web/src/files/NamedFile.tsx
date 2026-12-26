@@ -1,19 +1,25 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
 import { FileCode, FileImage, FileText } from "lucide-react";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { FileLinkProps } from "../markdown";
-import { folderOwner, useSource } from "../sessions";
+import { folderOwner, MediaFile, useSource } from "../sessions";
 import { openFile, useFiles } from "./context";
 
-/** Words that open the file they name in the folder of `session`, or plain words without one. */
-export function NamedFile({ session, file, children }: FileLinkProps & { session: string }) {
+/** Words that open the file they name in the reply’s session folder, or plain words without one. */
+export function NamedFile({
+  reply,
+  file,
+  children,
+  preview,
+}: FileLinkProps & { reply: { session: string } }) {
   const source = useSource();
   const branch = useSyncExternalStore(source.subscribe, () => {
     const sessions = source.getState()?.sessions;
-    const row = sessions?.find((candidate) => candidate.id === session);
+    const row = sessions?.find((candidate) => candidate.id === reply.session);
     return row && folderOwner(row, sessions).worktree?.branch;
   });
-  const { store, connection } = useFiles(session, branch);
-  const { named } = store;
+  const { store, connection } = useFiles(reply.session, branch);
+  const named = store.namedFiles(reply);
   const path = useSyncExternalStore(
     named.subscribe,
     useCallback(() => named.pathOf(file.name), [named, file.name]),
@@ -22,6 +28,10 @@ export function NamedFile({ session, file, children }: FileLinkProps & { session
     if (connection !== null) named.want(file.name, connection);
   }, [named, file.name, connection]);
   if (path === null) return children;
+  if (preview)
+    return mediaTypeFor(path) ? (
+      <MediaFile session={reply.session} path={path} name={path.split("/").at(-1)!} />
+    ) : null;
   const Icon = /\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path)
     ? FileImage
     : /\.(tsx?|jsx?|[cm]js|py|go|rs|kt|java|html|css|sh|json|ya?ml|cpp|c|h)$/i.test(path)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,6 +38,40 @@ class WordSearchTest : ConversationFixture() {
             put("title", title)
             if (archived) put("archivedAt", 5)
         }
+
+    @Test
+    fun aBranchAndALinkOnAnotherComputerUseTheExistingRequests() = runTest {
+        val remote =
+            session("remote", "Handle an expired login").sessionData {
+                put(
+                    "worktree",
+                    Json.parseToJsonElement("""{"branch":"fix/cache","state":"ready"}"""),
+                )
+                put(
+                    "search",
+                    Json.parseToJsonElement(
+                        """{"links":[{"number":142,"title":"Refresh tokens"}]}"""
+                    ),
+                )
+            }
+        val machine =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), remote), emptyMap())
+        machine.features += "session-search"
+        machine.connect()
+        show("office" to fake(), "studio" to machine)
+        type("cache")
+        compose
+            .onNodeWithText("fix/cache", substring = true, useUnmergedTree = true)
+            .assertIsDisplayed()
+        type("#142")
+        compose
+            .onNodeWithText("#142 Refresh tokens", substring = true, useUnmergedTree = true)
+            .assertIsDisplayed()
+        assertEquals(2, machine.params("sessions.archived").size)
+        assertTrue(machine.params("links.list").isEmpty())
+        compose.onNodeWithTag("session-remote").performClick()
+        assertEquals("studio", opened.single().first)
+    }
 
     private suspend fun TestScope.fake(searches: Boolean = true) =
         FakeMachine(
@@ -126,7 +161,7 @@ class WordSearchTest : ConversationFixture() {
     fun findsTitlesThenConversationsAndOpensAtThePlace() = runTest {
         show("office" to fake())
         type("upload")
-        compose.onNodeWithText("Titles").assertIsDisplayed()
+        compose.onNodeWithText("Sessions").assertIsDisplayed()
         compose.onNodeWithTag("session-old").assertIsDisplayed()
         compose.onNodeWithText("In the conversation").assertIsDisplayed()
         compose

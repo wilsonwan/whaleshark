@@ -270,7 +270,7 @@ private fun Plus(
                     open = false
                     write { exchange() }
                 }
-            if (input.kept.isNotEmpty())
+            if (input.kept.isNotEmpty() || input.removedKept.isNotEmpty())
                 PlusRow("Kept messages (${input.kept.size})", "kept-messages", LineIcons.archive) {
                     open = false
                     kept = true

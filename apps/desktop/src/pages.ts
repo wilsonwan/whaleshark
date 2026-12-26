@@ -1,3 +1,4 @@
+import { pageSelection } from "./page-selection";
 import {
   pagesReadParamsSchema,
   pagesReadResultSchema,
@@ -156,7 +157,22 @@ export function installPages(
       row.height = Math.min(height, maxHeight);
       if (row.ready) report(row, "height", { height: row.height });
     });
+    let selection = 0;
+    function readSelection(read: boolean) {
+      if (!row.ready) return;
+      const turn = ++selection;
+      if (!read) return report(row, "selection", { words: null });
+      ask(row, async (view) => {
+        const words = await pageSelection(view);
+        if (turn === selection) report(row, "selection", { words });
+      });
+    }
+    contents.on("before-mouse-event", (_event, mouse) => {
+      if (mouse.type === "mouseUp") readSelection(true);
+      if (mouse.type === "mouseDown" || mouse.type === "mouseWheel") readSelection(false);
+    });
     contents.on("before-input-event", (event, input) => {
+      if (input.type === "keyUp") readSelection(true);
       const shortcut = claimed(input, bindings);
       if (shortcut === undefined) return;
       event.preventDefault();

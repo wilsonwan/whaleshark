@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
@@ -7,6 +8,7 @@ import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.decision
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.Turn
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -317,6 +319,52 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun pickingTheDefaultModelsLeavesANewProjectUnchanged() = runTest {
+        open()
+        go("place-MISSIONS", "project-new", "project-more")
+        for (row in listOf("project-coordinator", "project-worker")) {
+            go(row, "all-models")
+            tag("model-default").assertIsSelected()
+            go("model-default")
+        }
+        systemBack()
+        settle()
+        compose.onNodeWithText("Discard this new project?").assertDoesNotExist()
+        tag("project-form").assertDoesNotExist()
+        tag("projects").assertExists()
+    }
+
+    @Test
+    fun backAsksBeforeDiscardingCustomRules() = runTest {
+        open()
+        go("place-MISSIONS", "project-new", "project-more")
+        tag("project-rules").performScrollTo().performTextReplacement("Ask before publishing.")
+        settle()
+        systemBack()
+        settle()
+        compose.onNodeWithText("Discard this new project?").assertExists()
+    }
+
+    @Test
+    fun backProtectsRulesWhileDisconnected() = runTest {
+        val fake = open()
+        go("place-MISSIONS", "project-new", "project-more")
+        val rules = "Ask before publishing."
+        tag("project-rules").performScrollTo().performTextReplacement(rules)
+        settle()
+        fake.drop()
+        settle()
+        tag("project-send").assertIsNotEnabled()
+        systemBack()
+        settle()
+        compose.onNodeWithText("Discard this new project?").assertExists()
+        go("cancel")
+        fake.connect()
+        settle()
+        tag("project-rules").assertTextContains(rules)
+    }
+
+    @Test
     fun aNewProjectNeedsLittleAndStartsAtOnce() = runTest {
         val fake = open()
         go("place-MISSIONS", "project-new", "project-send")
@@ -332,6 +380,43 @@ class MissionsTest : ShellFixture() {
         assertEquals(JsonPrimitive(false), plan["endless"])
         tag("overview").assertExists()
         compose.onNodeWithText("The coordinator has not started yet.").assertExists()
+    }
+
+    @Test
+    fun aNewProjectKeepsItsFieldsWhenTheComputerReturns() = runTest {
+        val fake = open()
+        val machine = shell.machines.value!!.single()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme { NewMission(listOf(machine.source()), null) { _, _ -> } }
+            }
+        }
+        settle()
+        tag("project-title").performTextInput("Kite school")
+        fake.drop()
+        settle()
+        fake.connect()
+        settle()
+        tag("project-title").assertTextContains("Kite school")
+    }
+
+    @Test
+    fun aNewProjectSurvivesAConnectionLoss() = runTest {
+        val fake = open()
+        go("place-MISSIONS", "project-new")
+        tag("project-title").performTextInput("Kite school")
+        tag("project-goal").performTextInput("People can book a lesson.")
+        go("project-more")
+        tag("project-rules").performTextReplacement("Ask before changing prices.")
+        fake.drop()
+        settle()
+        tag("project-send").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tag("project-title").assertTextContains("Kite school")
+        tag("project-goal").assertTextContains("People can book a lesson.")
+        tag("project-rules").assertTextContains("Ask before changing prices.")
+        tag("project-send").assertIsEnabled()
     }
 
     @Test

@@ -1,23 +1,23 @@
 import { maxQuoteLinks, type QuoteLink } from "@whaleshark/protocol";
 
+const quoted = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => "> " + line)
+    .join("\n");
+
 const kinds = {
-  quote: {
-    write: ({ text }: Excerpt) =>
-      text
-        .replace(/\r\n?/g, "\n")
-        .split("\n")
-        .map((line) => "> " + line)
-        .join("\n"),
+  quote: { write: ({ text }: Excerpt) => quoted(text) },
+  cited: {
+    write: ({ source, text }: Excerpt) =>
+      `From ${source.replace(/[\r\n]+/g, " ")}:\n\n${quoted(text)}`,
   },
   /** Comments on lines, which name their places themselves. */
   comments: { write: ({ text }: Excerpt) => text },
   /** Lines of a terminal, in a fence that nothing in them can close. */
   terminal: {
-    write: ({ source, text }: Excerpt) => {
-      const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-      const fence = "`".repeat(longest + 1);
-      return `From ${source}:\n\n${fence}\n${text}\n${fence}`;
-    },
+    write: ({ source, text }: Excerpt) => fencedText(source, text),
   },
 };
 
@@ -44,6 +44,26 @@ export const joinExcerpts = (first: readonly Excerpt[], second: readonly Excerpt
   ...first,
   ...second.filter((excerpt) => !first.some((other) => same(other, excerpt))),
 ];
+
+export function fencedText(source: string, text: string) {
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  return `From ${source}:\n\n${fence}\n${text}\n${fence}`;
+}
+
+export const pictureSource = (id: string) => "Browser picture " + id;
+
+export function withNotes(
+  excerpts: readonly Excerpt[],
+  files: readonly { id: string; name: string; note?: string }[],
+): readonly Excerpt[] {
+  return [
+    ...excerpts,
+    ...files.flatMap(({ note, name, id }): Excerpt[] =>
+      note ? [{ kind: "comments", source: pictureSource(id), text: `${name} · ${note}` }] : [],
+    ),
+  ];
+}
 
 /** The message as the agent gets it: the excerpts, then what the person wrote. */
 export const withExcerpts = (excerpts: readonly Excerpt[], text: string) =>

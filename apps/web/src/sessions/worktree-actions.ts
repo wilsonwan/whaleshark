@@ -74,7 +74,7 @@ export function moveReason(source: SessionSource, session: Session, busy?: Reado
   )
     return "This session can no longer move";
   const folder = state?.projects.find((p) => p.id === row.project);
-  if (!folder) return "Folder unavailable";
+  if (!folder || folder.withoutFolder) return "Folder unavailable";
   const projects = new Set(
     state?.projects
       .filter((p) => p.machine === row.machine && p.path === folder.path)

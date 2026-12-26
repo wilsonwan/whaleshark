@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import android.content.ClipboardManager
 import android.content.Intent
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import kotlinx.coroutines.test.*
@@ -11,6 +13,21 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
 class SelectionTest : ConversationFixture() {
+    @Test
+    fun pageWordsAreOnlyText() {
+        for (bad in
+            listOf(
+                "null",
+                "3",
+                "{}",
+                "[]",
+                "not JSON",
+                "\"  \"",
+                "\"${"a".repeat(16385)}\"",
+            )) assertNull(pageWords(bad))
+        assertEquals("One\nTwo", pageWords("\"One\\nTwo\""))
+    }
+
     private fun tag(value: String) = compose.onNodeWithTag(value)
 
     private fun said(seq: Int, text: String) = buildJsonObject {
@@ -32,6 +49,50 @@ class SelectionTest : ConversationFixture() {
             ?.getItemAt(0)
             ?.text
             ?.toString()
+
+    @Test
+    fun aTableOffersItsMarkdownAlongsideActionsOnSelectedWords() = runTest {
+        val table = "| Name | Count |\n| --- | ---: |\n| **Oak** tree | 3 |"
+        open(2, { if (it == 1) row(it) else said(it, "Before\n\n$table\n\nAfter") })
+        holdFirstWord("Before")
+        text("Copy table").assertDoesNotExist()
+        tag("copy-selection").performClick()
+        settle()
+        holdFirstWord("Oak tree")
+        tag("copy-selection").performClick()
+        settle()
+        assertEquals("Oak", copied())
+        holdFirstWord("Oak tree")
+        text("Copy table").performClick()
+        settle()
+        assertEquals(table, copied())
+        compose
+            .onNode(hasStateDescription("Table copied"))
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+        holdFirstWord("Oak tree")
+        tag("ask-selection").performClick()
+        settle()
+        tag("excerpt-0").assertTextEquals("Oak")
+    }
+
+    @Test
+    fun aProofNoteNamesTheProofInTheQuestion() = runTest {
+        val message = notesMessage("Map", listOf(ProofNote(0.5, 0.5, "Bigger digits")), false)
+        val fake = open(1, { JsonObject(row(it) + ("text" to JsonPrimitive(message))) })
+        holdFirstWord("Bigger digits", useUnmergedTree = true)
+        tag("ask-selection").performClick()
+        settle()
+        tag("excerpt-0").assertTextEquals("note 1 on “Map” · Bigger")
+        tag("message").performTextInput("Why?")
+        tag("send").performClick()
+        settle()
+        assertEquals(
+            "From note 1 on “Map”:\n\n> Bigger\n\nWhy?",
+            fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
+        )
+    }
 
     @Test
     fun heldWordsWaitAsAChipAndGoOutAsAQuote() = runTest {

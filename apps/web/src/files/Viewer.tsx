@@ -1,3 +1,5 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
+import { MediaFile } from "../sessions";
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import {
@@ -21,6 +23,15 @@ import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
 import { UpdateAfter } from "../connection";
 
+/** Whether words of the file can go into a message: a Markdown file that is here in full. */
+const isQuotable = (file: OpenFile) =>
+  /\.(?:md|markdown|mdown|mkd)$/i.test(file.path) &&
+  file.next === null &&
+  !file.loading &&
+  !file.failure &&
+  !file.changed &&
+  !file.truncated;
+
 function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(400);
@@ -28,6 +39,7 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   const first = Math.max(0, Math.floor(file.scroll / lineHeight) - 10);
   const end = Math.min(file.lines, Math.ceil((file.scroll + height) / lineHeight) + 10);
   const lines = Array.from({ length: end - first }, (_, i) => file.visibleLine(first + i + 1));
+  const quotable = isQuotable(file);
   const lang = file.large ? null : languageForPath(file.path);
   const text = lang ? lines.join("\n") : "";
   const tokens = lang ? highlightedNow(lang, text) : null;
@@ -68,6 +80,8 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
       }}
     >
       <code
+        data-quote-body={quotable ? "" : undefined}
+        data-quote-file={quotable ? file.path : undefined}
         className="block w-max min-w-full font-code text-code whitespace-pre select-text"
         style={{
           height: file.lines * lineHeight,
@@ -147,6 +161,38 @@ export function Viewer({
       setCopyFailed(true);
     }
   };
+  const content =
+    file.kind !== "text" ? (
+      file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
+        <Picture
+          key={file.version}
+          session={session}
+          path={file.path}
+          version={file.version}
+          otherwise={hidden}
+        />
+      ) : (
+        hidden
+      )
+    ) : file.version === undefined ? null : shown === "svg" ? (
+      <Picture
+        key={file.version}
+        session={session}
+        path={file.path}
+        version={file.version}
+        otherwise={<RawFallback store={store} />}
+      />
+    ) : shown ? (
+      <Shown file={file} store={store} format={shown} quotable={isQuotable(file)} />
+    ) : (
+      <>
+        {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
+        <Lines file={file} store={store} />
+        {file.truncated ? (
+          <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
+        ) : null}
+      </>
+    );
   return (
     <section
       aria-label={plainText(file.path)}
@@ -190,36 +236,18 @@ export function Viewer({
         ) : null}
         {file.beyond ? <p>This line is beyond what can be shown here.</p> : null}
       </div>
-      {file.kind !== "text" ? (
-        file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
-          <Picture
-            key={file.version}
+      {file.version !== undefined && mediaTypeFor(file.path) ? (
+        <div className="min-h-0 overflow-auto p-2">
+          <MediaFile
             session={session}
             path={file.path}
+            name={file.path.split("/").at(-1)!}
             version={file.version}
-            otherwise={hidden}
+            otherwise={content}
           />
-        ) : (
-          hidden
-        )
-      ) : file.version === undefined ? null : shown === "svg" ? (
-        <Picture
-          key={file.version}
-          session={session}
-          path={file.path}
-          version={file.version}
-          otherwise={<RawFallback store={store} />}
-        />
-      ) : shown ? (
-        <Shown file={file} store={store} format={shown} />
+        </div>
       ) : (
-        <>
-          {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
-          <Lines file={file} store={store} />
-          {file.truncated ? (
-            <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
-          ) : null}
-        </>
+        content
       )}
     </section>
   );

@@ -703,3 +703,28 @@ test("closing while links are being stopped never shows the page", async () => {
   expect(guest.close).toHaveBeenCalledOnce();
   expect(status().state).toBe("attach");
 });
+
+test("a selection is read in isolation and only bounded words and positions come back", async () => {
+  const { open, status } = setup();
+  const guest = await open();
+  const run = guest.executeJavaScriptInIsolatedWorld;
+  const words = { text: "One\nTwo", x: 0.5, top: 0.3, bottom: 0.6 };
+  run.mockResolvedValue({ ...words, title: "Other", load: 10 });
+  guest.emit("before-mouse-event", {}, { type: "mouseUp" });
+  await setImmediate();
+  expect(guest.ran().at(-1)).toContain("getSelection");
+  expect(status()).toEqual({ state: "selection", load: 1, words });
+  for (const value of [
+    { text: "x".repeat(16385) },
+    { text: " " },
+    { x: -1 },
+    { bottom: 0.2 },
+    { top: NaN },
+    { text: {} },
+  ]) {
+    run.mockResolvedValue({ ...words, ...value });
+    guest.emit("before-mouse-event", {}, { type: "mouseUp" });
+    await setImmediate();
+    expect(status()).toEqual({ state: "selection", load: 1, words: null });
+  }
+});

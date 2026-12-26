@@ -1,4 +1,7 @@
-import { momentText } from "./notes";
+export function momentText(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
 
 export interface Moment {
   id: number;

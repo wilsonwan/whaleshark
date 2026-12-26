@@ -8,6 +8,8 @@ import { project, session } from "./sessions";
 import { createMockFilesSource, type SampleFolder } from "../files/mock-source";
 import type { FilesSource, FilesListResult, FilesReadResult } from "../files";
 
+export { createMockFilesSource };
+
 export function setup(
   data: SampleFolder = {},
   overrides: Partial<FilesSource> = {},

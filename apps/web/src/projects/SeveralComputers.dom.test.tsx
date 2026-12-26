@@ -6,7 +6,7 @@ import {
   sharedProjectsFeature,
   projectRelocationFeature,
 } from "@whaleshark/protocol";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { ready } from "../sessions";
 import { openAddProject, openSettings } from "../shell";
@@ -96,7 +96,7 @@ async function start({ office = [] as Entity[], laptop = [] as Entity[], relocat
       c.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [machine("shelf", 1)] }),
     );
   };
-  return { user, office: a, laptop: b, shelf: c, page, comes, open, menu, comesBack };
+  return { user, office: a, laptop: b, shelf: c, page, comes, open, menu, comesBack, workspace };
 }
 
 const asked = (fake: FakeServer, method: string) =>
@@ -194,6 +194,23 @@ test("a failed clone that was to bring a project shows once, and is tried again 
   expect(asked(laptop, "projects.clone")).toEqual([]);
 });
 
+test("the input method can accept and cancel candidates before saving a folder name", async () => {
+  const { user, office, menu, page } = await start({ office: [project("p1", "atlas", atlas)] });
+  await menu("atlas", "Rename");
+  const field = page.getByRole("textbox", { name: "Folder name" });
+  await user.clear(field);
+  await user.type(field, "東京");
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ["Enter", "Escape"]) {
+      fireEvent.keyDown(field, { key, ...init });
+      expect(asked(office, "projects.rename")).toEqual([]);
+      expect(document.activeElement).toBe(field);
+    }
+  }
+  await user.keyboard("駅{Enter}");
+  expect(asked(office, "projects.rename")).toEqual([{ id: "p1", name: "東京駅" }]);
+});
+
 test("a new name goes to every connected computer that has the project", async () => {
   const { user, office, laptop, menu, page } = await start({
     office: [project("p1", "atlas", atlas)],
@@ -250,6 +267,58 @@ test("only projects joined by name can be kept apart, and that can be taken back
   expect(asked(laptop, "projects.setApart").at(-1)).toEqual({ project: "p1", apart: false });
 });
 
+const removal = {
+  sessions: 2,
+  running: 0,
+  terminals: 0,
+  automations: 0,
+  variables: 0,
+  worktrees: 0,
+  kept: { count: 0, listed: [] },
+};
+
+test("a second copy requires a new removal choice even when the counts match", async () => {
+  const { user, office, laptop, menu, comes, workspace } = await start({
+    laptop: [project("p1", "atlas", atlas)],
+  });
+  await menu("atlas", "Remove folder…");
+  await act(async () => laptop.replyTo("projects.removal", result(removal)));
+  await screen.findByText(/^2 sessions will be deleted/);
+  await comes(office, project("p1", "atlas", atlas));
+  await waitFor(() => expect(workspace.source.getState()?.projects).toHaveLength(2));
+  const answerOffice = async () => {
+    if (office.waiting().includes("projects.removal"))
+      await act(async () => office.replyTo("projects.removal", result(removal)));
+  };
+  await answerOffice();
+  await user.click(screen.getByRole("button", { name: "Remove folder" }));
+  await answerOffice();
+  expect(asked(office, "projects.remove")).toEqual([]);
+  expect(screen.getByRole("checkbox", { name: /^office/ })).toBeTruthy();
+});
+
+test("Remove here closes when another project replaces the one on that computer", async () => {
+  const { office, open, menu, workspace } = await start({
+    office: [project("p1", "atlas", atlas)],
+    laptop: [project("p1", "atlas", atlas)],
+  });
+  await open(/^atlas/);
+  await menu("atlas on office", "Remove here…");
+  await act(async () => office.replyTo("projects.removal", result(removal)));
+  await screen.findByText(/^2 sessions will be deleted/);
+  await act(async () =>
+    office.changed(1, "e", 1, 3, [
+      { kind: "project", id: "p1", seq: 2, data: { removed: true } },
+      { ...project("p2", "atlas", atlas), seq: 3 },
+    ]),
+  );
+  await waitFor(() =>
+    expect(workspace.source.getState()?.projects.some(({ id }) => id === "local/p2")).toBe(true),
+  );
+  expect(asked(office, "projects.removal")).toEqual([]);
+  expect(screen.queryByRole("dialog", { name: 'Remove "atlas"?' })).toBeNull();
+});
+
 test("removing asks from which computers, and counts only for those chosen", async () => {
   const { user, office, laptop, menu } = await start({
     office: [project("p1", "atlas", atlas), sessionEntity("s1", 1)],
@@ -261,15 +330,6 @@ test("removing asks from which computers, and counts only for those chosen", asy
   expect(remove.disabled).toBe(true);
   expect(asked(office, "projects.removal")).toEqual([]);
   await user.click(dialog.getByRole("checkbox", { name: /^laptop/ }));
-  const removal = {
-    sessions: 2,
-    running: 0,
-    terminals: 0,
-    automations: 0,
-    variables: 0,
-    worktrees: 0,
-    kept: { count: 0, listed: [] },
-  };
   await act(async () => laptop.replyTo("projects.removal", result(removal)));
   expect(dialog.getByText(/^2 sessions will be deleted/)).toBeTruthy();
   await user.click(remove);

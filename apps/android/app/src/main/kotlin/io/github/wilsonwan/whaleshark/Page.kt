@@ -147,6 +147,7 @@ internal class HeaderSearch(
     val change: (String) -> Unit,
     val submit: () -> Unit = {},
     val chips: (@Composable () -> Unit)? = null,
+    val searchKey: Any? = null,
     val close: () -> Unit,
 )
 
@@ -425,7 +426,7 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
         if (!asked) focus.requestFocus()
         asked = true
     }
-    val field = rememberTextFieldState(search.text)
+    val field = key(search.searchKey) { rememberTextFieldState(search.text) }
     val current by rememberUpdatedState(search)
     LaunchedEffect(field) {
         snapshotFlow { field.text.toString() }

@@ -18,7 +18,7 @@ function supported(connection: ConnectionStatus) {
   );
 }
 
-function folderOrder(
+export function folderOrder(
   state: SourceState | undefined,
   connection: ConnectionStatus,
   pins: readonly string[],

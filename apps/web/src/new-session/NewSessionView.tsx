@@ -1,4 +1,5 @@
-import { FolderPlus } from "lucide-react";
+import { noFolderFeature } from "@whaleshark/protocol";
+import { FolderPlus, MessageSquare } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
@@ -36,6 +37,7 @@ import {
   readyFiles,
   usableChips,
   draftFor,
+  isCurrentDraft,
   useDraft,
   type Chip,
   type Draft,
@@ -62,6 +64,7 @@ import {
 import { MessageField } from "../composer/MessageField";
 import {
   entryOf,
+  hasFeature,
   projectOn,
   ready,
   noCapabilities,
@@ -168,7 +171,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     connection.state.state !== "no-machine";
   const order = useFolderOrder();
   const projects =
-    state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
+    state?.projects.filter(
+      (row) => !row.withoutFolder && (!source.forMachine || row.machine === target?.id),
+    ) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   projects.sort(order.compare);
@@ -182,16 +187,29 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     base: proposedBase,
   } = useDraft(newSessionKey);
   const wantedProject = rememberedProject ?? inputs.project ?? null;
-  const available = startingProject(projects, wantedProject);
+  const offersNoFolder = !automation && hasFeature(connection, noFolderFeature);
+  const none = source.forMachine ? target?.id + "/" + noFolderFeature : noFolderFeature;
+  const available =
+    offersNoFolder &&
+    (wantedProject === none ||
+      !projects.length ||
+      state?.projects.some((row) => row.id === wantedProject && row.withoutFolder))
+      ? none
+      : startingProject(projects, wantedProject);
   const project =
     source.forMachine && inputs.occupied && available !== wantedProject ? null : available;
+  const withoutFolder = project === none;
   const chosenProject = projects.find((row) => row.id === project);
+  // Only the lack of a folder chose this, so the first folder added takes its place.
+  const onlyForNow =
+    withoutFolder && wantedProject === null && !rememberedDraft && !inputs.occupied;
   useLayoutEffect(() => {
-    if (target && live && project && project !== rememberedProject) remember({ project });
-  }, [target, live, project, rememberedProject]);
+    if (target && live && project && !onlyForNow && project !== rememberedProject)
+      remember({ project });
+  }, [target, live, project, onlyForNow, rememberedProject]);
   useLayoutEffect(() => {
-    if (project) inputs.belongsTo(project);
-  }, [inputs, project]);
+    if (project && !onlyForNow) inputs.belongsTo(project);
+  }, [inputs, project, onlyForNow]);
   const picked = pickedIn({ carried, kept, prepared }, chosenProject);
   const insisted = carried.model || prepared.model ? picked.model?.agent : null;
   const agents = list.status === "listed" ? pickable(list.agents, insisted) : [];
@@ -252,7 +270,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const tree = useWorktreeChoice(
-    project,
+    withoutFolder ? null : project,
     starting,
     from && from.project === project ? (proposedBase ?? null) : undefined,
   );
@@ -276,9 +294,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     retryInputs: typeof retryInputs;
   } | null>(null);
   if (retry && retryInputs !== retry.retryInputs) setRetry(null);
-  const automatic = useAutomatic(source, state, project);
+  const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
   const isSeeking = !!automatic?.isSeeking;
+  const stopWaiting = automatic?.stop;
+  useLayoutEffect(() => {
+    if (isSeeking && stopWaiting) return inputs.subscribe(stopWaiting);
+  }, [inputs, isSeeking, stopWaiting]);
   const dictating = !!activeRecording(inputs);
   const speaking = dictating || dictation?.kind === "recording";
   const sending = sendsWhenReady(dictation);
@@ -286,7 +308,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const startable =
     live &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
-    tree.ready &&
+    (withoutFolder || tree.ready) &&
     !reason &&
     project !== null &&
     agent !== null &&
@@ -296,7 +318,13 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const conversing = useConversationSession() === beforeSession;
   const startConversation = useStartConversation(beforeSession);
   const talks =
-    !!startConversation && !!target && startable && !sendable && !speaking && !conversing;
+    !!startConversation &&
+    !!target &&
+    startable &&
+    !isSeeking &&
+    !sendable &&
+    !speaking &&
+    !conversing;
   const chooseMachine = (id: string) => {
     automatic?.stop();
     const entry = project === null ? undefined : entryOf(state?.projects ?? [], project);
@@ -315,8 +343,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     }
     inputs.update({ failure: null });
     setRetry(null);
+    const revision = inputs.read();
     const written: StartRequest = again?.request ?? {
-      ...(tree.worktree && { worktree: tree.worktree }),
+      ...(!withoutFolder && tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
       text: sentText,
@@ -329,7 +358,12 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     };
     const seat =
       again ?? (isAutomatic ? await automatic.find(written) : { source, request: written });
-    if (seat === undefined) return notReadyText;
+    if (
+      seat === undefined ||
+      !isCurrentDraft(machine, newSessionKey, inputs) ||
+      inputs.read() !== revision
+    )
+      return notReadyText;
     if (typeof seat === "string") {
       inputs.update({ failure: seat });
       return seat;
@@ -388,6 +422,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {conversing && (
             <NewConversationPanel
+              waiting={isSeeking}
               agent={agent}
               project={project}
               start={(said) => start(said)}
@@ -415,7 +450,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             draft={inputs}
             agent={chosenAgent?.id}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
-            target={project ? { project } : null}
+            target={project && !withoutFolder ? { project } : null}
             focusKey={newSessionKey}
             value={draft}
             onChange={(next, files) => {
@@ -476,7 +511,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     project={project}
                     agent={agent}
                     hears={hears}
-                    disabled={!live || starting || conversing}
+                    disabled={!live || starting || isSeeking || conversing}
                   />
                 )}
                 <EndButton
@@ -529,7 +564,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             )}
           </div>
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
-            {(live || project !== null) && projects.length > 0 && (
+            {(live || project !== null) && (projects.length > 0 || offersNoFolder) && (
               <div className="@container w-56 max-w-full min-w-0">
                 <Select
                   aria-label="Folder"
@@ -550,6 +585,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                       label: "Add a folder…",
                       icon: <FolderPlus />,
                     },
+                    ...(offersNoFolder
+                      ? [{ value: none, label: "No folder", icon: <MessageSquare /> }]
+                      : []),
                   ]}
                   disabled={starting || !live}
                   value={project}
@@ -573,7 +611,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
-            ) : !live ? null : projects.length === 0 ? (
+            ) : !live || withoutFolder ? null : projects.length === 0 ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
                 <span>
                   {target

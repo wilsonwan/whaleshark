@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { titleApiSchema, type TitleApi } from "./title-api.ts";
 import {
+  archiveAfterMergeSchema,
+  type ArchiveAfterMerge,
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   agentPreferencesSchema,
@@ -76,11 +78,13 @@ export type SettingsValues = {
   subagentsRunning?: number;
   subagentFailures?: number;
   continueAfterLimit?: boolean;
+  archiveAfterMerge?: ArchiveAfterMerge;
   snoozeUntilLimit?: boolean;
   worktreeSweep?: boolean;
   worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
   allowPortForwardStreams?: boolean;
+  updateAgents?: boolean;
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
@@ -141,10 +145,12 @@ export const settingsUpdateParamsSchema = z
     subagentsRunning: subagentSettings.subagentsRunning.optional(),
     subagentFailures: subagentSettings.subagentFailures.optional(),
     continueAfterLimit: z.boolean().optional(),
+    archiveAfterMerge: archiveAfterMergeSchema.optional(),
     snoozeUntilLimit: z.boolean().optional(),
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
     allowPortForwardStreams: z.boolean().optional(),
+    updateAgents: z.boolean().optional(),
     agentSettingsAccess: agentSettingsAccessSchema.optional(),
     agentAnswerScope: agentAnswerScopeSchema.optional(),
     /** Replaces the preferences of every agent. */
@@ -171,6 +177,7 @@ export const settingsUpdateParamsSchema = z
       params.subagentsRunning !== undefined ||
       params.subagentFailures !== undefined ||
       params.continueAfterLimit !== undefined ||
+      params.archiveAfterMerge !== undefined ||
       params.snoozeUntilLimit !== undefined ||
       params.worktreeSweep !== undefined ||
       params.worktreeIdleDays !== undefined ||
@@ -181,6 +188,7 @@ export const settingsUpdateParamsSchema = z
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
+      params.updateAgents !== undefined ||
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||

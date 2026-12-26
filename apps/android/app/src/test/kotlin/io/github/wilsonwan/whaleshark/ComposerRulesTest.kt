@@ -36,6 +36,26 @@ internal fun JsonObject.sessionData(block: JsonObjectBuilder.() -> Unit) = chang
 
 class ComposerRulesTest {
     @Test
+    fun filesCanAnswerOnlyWrittenQuestionsAndStayWithTheDraft() {
+        val file = Attachment("photo", AttachmentKind.IMAGE, "sea.png", 10, "image/png")
+        val response = Response(written = Draft(attachments = listOf(file)))
+        val question = Question("Which?", null, listOf(QuestionOption("A", null)), false, true)
+        val answer = Answer.Questions(listOf(response.answer()))
+        val asked = RequestDetails.Questions(listOf(question))
+        assertTrue(answer.matches(asked))
+        assertFalse(
+            answer.matches(RequestDetails.Questions(listOf(question.copy(written = false))))
+        )
+        assertEquals(listOf(file), response.write("Here", false).answer().attachments)
+        assertTrue(response.choose("A", false).answer().attachments.isEmpty())
+        val key = AnswerKey("desk", "session", "epoch", "question", 1)
+        val half = HalfAnswers()
+        half.keep(key, asked, listOf(response))
+        val restored = HalfAnswers().apply { restore(half.save()) }
+        assertEquals(response.answer(), restored.of(key, asked).single().answer())
+    }
+
+    @Test
     fun countsCodePointsRejectsTheWholeEditAndRequiresAnEditToRecover() {
         val maximum = "🦈".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH)
         val accepted = Draft().edit(maximum, ProtocolLimits.MAX_MESSAGE_LENGTH)
@@ -136,6 +156,7 @@ class ComposerRulesTest {
 
     private suspend fun TestScope.open(
         keepConnection: Boolean = false,
+        features: List<String> = emptyList(),
         setup: FakeMachine.() -> Unit = {},
     ) {
         machine =
@@ -147,6 +168,7 @@ class ComposerRulesTest {
                     FakeMachine.session("other"),
                 ),
             )
+        machine.features += features
         machine.connect()
         machine.setup()
         worker = PausableWorker(StandardTestDispatcher(testScheduler))
@@ -396,6 +418,35 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
         assertEquals(ENDED_REQUEST, request.failure)
         assertTrue(request.closed)
+    }
+
+    @Test
+    fun anOldServerDoesNotOfferFilesWithQuestions() = runTest {
+        open { capabilities("images", "files") }
+        machine.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        assertNull(request.attachmentAgent())
+    }
+
+    @Test
+    fun aFailedSendKeepsTheWordsAndTheFile() = runTest {
+        open(features = listOf(ANSWER_ATTACHMENTS)) { capabilities("images", "files") }
+        machine.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        val first = request
+        first.update(0) { it.write("Here", false) }
+        first.attach(0, listOf(picked("Plan.txt")), emptyList())
+        testScheduler.runCurrent()
+        val answer = first.responses.single().answer()
+        assertEquals("Here", answer.written)
+        assertEquals("Plan.txt", answer.attachments.single().name)
+        machine.failNext("sessions.answer", "not_found", "missing")
+        first.answer(connection, Answer.Questions(listOf(answer)))
+        testScheduler.runCurrent()
+        assertEquals(1, machine.params("sessions.answer").size)
+        assertSame(first, request)
+        assertFalse(first.closed)
+        assertEquals(answer, first.responses.single().answer())
     }
 
     @Test

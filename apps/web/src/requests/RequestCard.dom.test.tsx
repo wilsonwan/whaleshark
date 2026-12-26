@@ -2,9 +2,10 @@ import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
+import { draftFor } from "../composer";
 import type { FileChange } from "../diff";
 import { failed, type ConnectionStatus, type Outcome, type Session } from "../sessions";
-import { errorCode, sayInsteadFeature } from "@whaleshark/protocol";
+import { answerAttachmentsFeature, errorCode, sayInsteadFeature } from "@whaleshark/protocol";
 import {
   createMockDictationSource,
   createMockSource,
@@ -16,7 +17,7 @@ import {
   showView,
   toggleSidebar,
 } from "../test/app";
-import { deferred, done } from "../test/agents";
+import { agentWith, deferred, done } from "../test/agents";
 import {
   approvalRequest,
   questionRequest,
@@ -421,6 +422,108 @@ describe("a question", () => {
     await user.click(within(region).getByRole("button", { name: "Dismiss" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "question", answers: null });
   });
+
+  test.each([true, false])(
+    "no picker when the server is old or the agent takes no files (%s)",
+    async (old) => {
+      const entry = asking(questionRequest());
+      const { source } = start([entry]);
+      if (!old)
+        vi.spyOn(source, "listAgents").mockResolvedValue({
+          ok: true,
+          value: [{ ...agentWith(entry.agent, {}), name: entry.agentName }],
+        });
+      const status = {
+        source: "server",
+        machine: "studio",
+        live: true,
+        tooOld: false,
+        state: {
+          state: "connected",
+          machine: "studio",
+          features: old ? [] : [answerAttachmentsFeature],
+        },
+      } as unknown as ConnectionStatus;
+      vi.spyOn(source, "getConnection").mockReturnValue(status);
+      await open();
+      expect(
+        within(card("Sample agent has 2 questions")).queryByLabelText("Choose files or images"),
+      ).toBeNull();
+    },
+  );
+
+  function withFiles() {
+    const { source, user } = start([asking(questionRequest())]);
+    const status = {
+      source: "server",
+      machine: "cellar",
+      live: true,
+      tooOld: false,
+      state: { state: "connected", machine: "cellar", features: [answerAttachmentsFeature] },
+    } as unknown as ConnectionStatus;
+    vi.spyOn(source, "getConnection").mockReturnValue(status);
+    const attachment = {
+      name: "plan.txt",
+      id: "plan",
+      kind: "file" as const,
+      size: 1,
+      mediaType: null,
+    };
+    const file = Object.assign(new File(["x"], "plan.txt"), {
+      arrayBuffer: async () => new Uint8Array([120]).buffer,
+    });
+    return { source, user, attachment, file };
+  }
+
+  test("an upload finishes in the message box when another device answers", async () => {
+    const { source, user, attachment, file } = withFiles();
+    const upload = deferred<Outcome<typeof attachment>>();
+    const started = vi.spyOn(source, "upload").mockReturnValue(upload.promise);
+    await open();
+    const field = await screen.findByRole("textbox", { name: "Your answer" });
+    await user.type(field, "Here");
+    fireEvent.drop(field, { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+      "Here",
+    );
+    expect(screen.getByText("plan.txt")).toBeTruthy();
+    await act(async () => upload.resolve({ ok: true, value: attachment }));
+    expect(draftFor("a", "cellar").read().chips).toMatchObject([
+      { state: "ready", file: attachment },
+    ]);
+  });
+
+  test.each(["picker", "paste", "drop"])(
+    "a file from %s answers one question and stays for a retry",
+    async (method) => {
+      const { source, user, attachment, file } = withFiles();
+      const answer = vi.spyOn(source, "answer").mockResolvedValue(failed("Try again"));
+      vi.spyOn(source, "upload").mockResolvedValue({ ok: true, value: attachment });
+      await open();
+      const region = within(card("Sample agent has 2 questions"));
+      const input = await region.findByLabelText("Choose files or images");
+      const field = region.getByRole("textbox", { name: "Your answer" });
+      const files = [file];
+      if (method === "picker") fireEvent.change(input, { target: { files } });
+      else if (method === "paste") fireEvent.paste(field, { clipboardData: { files } });
+      else fireEvent.drop(field, { dataTransfer: { files } });
+      await region.findByText("plan.txt");
+      await user.click(region.getByRole("checkbox", { name: /Tests/ }));
+      await user.click(region.getByRole("button", { name: "Send answers" }));
+      expect(answer).toHaveBeenCalledWith("a", "r1", {
+        kind: "question",
+        answers: [
+          { chosen: [], written: null, attachments: [attachment] },
+          { chosen: ["Tests"], written: null },
+        ],
+      });
+      expect(region.getByText("plan.txt")).toBeTruthy();
+      await user.click(region.getByRole("button", { name: /Remove plan.txt/ }));
+      expect(region.queryByText("plan.txt")).toBeNull();
+    },
+  );
 
   test("Send answers is enabled only when every question is answered, and sends the answers", async () => {
     const { user, source } = start([asking(questionRequest())]);

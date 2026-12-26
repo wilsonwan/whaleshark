@@ -1,9 +1,19 @@
-import { errorCode, messageKeysFeature, quotePlacesFeature } from "@whaleshark/protocol";
+import {
+  errorCode,
+  archiveAfterMergeFeature,
+  guardedEditsFeature,
+  newerMessagesText,
+  messageKeysFeature,
+  quotePlacesFeature,
+} from "@whaleshark/protocol";
+import { ownKept } from "../saved-settings";
 import { useSyncExternalStore } from "react";
 import {
   agentRunning,
   appFailures,
   hasFeature,
+  ok,
+  failed,
   mayHaveArrived,
   newKey,
   ready,
@@ -14,8 +24,17 @@ import {
   type SessionSource,
 } from "../sessions";
 import type { Place } from "./draft-store";
-import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
-import { joinExcerpts, quoteLinks } from "./excerpts";
+import {
+  backAgain,
+  draftFor,
+  draftSessions,
+  unsentReporters,
+  hiddenKeyText,
+  machineOf,
+  newSessionKey,
+  uploaded,
+} from "./drafts";
+import { joinExcerpts, quoteLinks, withNotes } from "./excerpts";
 import { tooLong } from "./length";
 import {
   fullText,
@@ -108,7 +127,8 @@ class Unsent {
   #shown: readonly Shown[];
   #raw: string | null;
   #listeners = new Set<() => void>();
-  #settled = new Map<string, Settled>();
+  #settled = new Map<string, { settled: Settled; accepted?: () => void }>();
+  #reported = false;
   #sending = false;
   #beforeSend?: (session: Session) => UnsentMessage["attempt"];
   #editing = new Set<string>();
@@ -120,8 +140,13 @@ class Unsent {
     const { raw, messages } = readUnsent(place);
     this.#raw = raw;
     this.#messages = messages;
+    this.#reported = this.waiting;
     this.#shown = messages;
     this.#waited = new Set(messages.map(({ key }) => key));
+  }
+
+  get waiting() {
+    return this.#messages.length > 0;
   }
 
   read = () => this.#shown;
@@ -141,7 +166,12 @@ class Unsent {
   };
 
   #notify() {
+    const waiting = this.waiting;
     this.#shown = [...this.#sent, ...this.#messages];
+    if (waiting !== this.#reported) {
+      this.#reported = waiting;
+      for (const report of unsentReporters) report(this.place.machine);
+    }
     for (const listener of this.#listeners) listener();
   }
 
@@ -158,10 +188,15 @@ class Unsent {
     this.#notify();
   }
 
-  #change(change: (messages: readonly UnsentMessage[]) => readonly UnsentMessage[]) {
+  #change(
+    change: (messages: readonly UnsentMessage[]) => readonly UnsentMessage[],
+    requireSave = false,
+  ) {
     this.follow();
-    this.#messages = change(this.#messages);
-    const result = writeUnsent(this.place, this.#messages);
+    const messages = change(this.#messages);
+    const result = writeUnsent(this.place, messages);
+    if (requireSave && !result.saved) return false;
+    this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();
     return result.saved;
@@ -171,13 +206,13 @@ class Unsent {
     return this.#change((all) => all.map((row) => (row.key === key ? { ...row, ...change } : row)));
   }
 
-  /** `settled` hears once whether the server took it. */
-  add(message: UnsentMessage, settled?: Settled) {
+  /** `settled` hears the final outcome. Only a successful first attempt calls `accepted`. */
+  add(message: UnsentMessage, settled?: Settled, accepted?: () => void) {
     this.follow();
     const messages = [...this.#messages, message];
     const result = writeUnsent(this.place, messages);
     if (!result.saved && message.state === "waiting") return false;
-    if (settled) this.#settled.set(message.key, settled);
+    if (settled) this.#settled.set(message.key, { settled, accepted });
     if (this.#messages.length) this.#waited.add(message.key);
     this.#messages = messages;
     this.#raw = result.raw;
@@ -186,11 +221,14 @@ class Unsent {
   }
 
   putBack(removal: Removed) {
-    this.#change((all) => all.toSpliced(restoreIndex(all, removal), 0, removal.message));
+    return this.#change(
+      (all) => all.toSpliced(restoreIndex(all, removal), 0, removal.message),
+      true,
+    );
   }
 
-  remove(key: string) {
-    this.#change((all) => all.filter((row) => row.key !== key));
+  remove(key: string, requireSave = true) {
+    return this.#change((all) => all.filter((row) => row.key !== key), requireSave);
   }
 
   /** While a message is changed, neither it nor what was written after it goes out. */
@@ -211,7 +249,7 @@ class Unsent {
         " The original may still be sent if you close the app. Try again."
       );
     };
-    const problem = tooLong(text, row.excerpts);
+    const problem = tooLong(text, withNotes(row.excerpts, files));
     if (problem) return hold(problem);
     const replacement: UnsentMessage = {
       ...row,
@@ -239,7 +277,7 @@ class Unsent {
 
   #settle(message: UnsentMessage, outcome: Outcome<void>) {
     this.#waited.delete(message.key);
-    const settled = this.#settled.get(message.key);
+    const settled = this.#settled.get(message.key)?.settled;
     this.#settled.delete(message.key);
     if (outcome.ok && message.delivery !== "steer") {
       const sent = { ...message, state: "sent" as const };
@@ -249,14 +287,14 @@ class Unsent {
         this.#notify();
       }, arrivalMs);
     }
-    this.remove(message.key);
+    this.remove(message.key, false);
     if (settled) settled(outcome);
     else if (!outcome.ok) giveBack(this.place, message, outcome.failure);
   }
 
   #refuse(message: UnsentMessage, text: string, place = this.place) {
     this.#settled.delete(message.key);
-    this.remove(message.key);
+    this.remove(message.key, false);
     giveBack(place, message, { message: text });
   }
 
@@ -278,6 +316,7 @@ class Unsent {
     const state = ready(source.getConnection()) ? source.getState() : null;
     if (!state) {
       for (const { key } of this.#messages) this.#waited.add(key);
+      for (const pending of this.#settled.values()) pending.accepted = undefined;
       return false;
     }
     const message = this.#messages.find(
@@ -308,6 +347,9 @@ class Unsent {
 
   async #hand(message: UnsentMessage, session: Session, source: SessionSource) {
     const { key } = message;
+    const pending = this.#settled.get(key);
+    const accepted = pending?.accepted;
+    if (pending) pending.accepted = undefined;
     const attempt = takesKeys(source) ? "keyed" : this.#beforeSend?.(session);
     const saved = this.#update(key, { state: "tried", attempt });
     if (!saved && attempt !== "keyed") {
@@ -320,11 +362,18 @@ class Unsent {
     }
     const tried = { ...message, attempt };
     const late = this.#waited.has(key) || Date.now() - message.at > retryMs;
-    const { outcome, delivery } = await handOver(tried, session, source, late);
+    const result = await handOver(tried, session, source, late);
+    if (!result) {
+      this.#update(key, { state: message.state, attempt: message.attempt });
+      if (ready(source.getConnection())) await pause(retryMs);
+      return true;
+    }
+    const { outcome, delivery } = result;
     if (outcome.ok || !mayHaveArrived(outcome.failure)) {
       const away = !outcome.ok && outcome.failure.message === appFailures.not_connected;
       if (away) this.#update(key, { state: message.state, attempt: message.attempt });
       else this.#settle({ ...tried, delivery }, outcome);
+      if (outcome.ok) accepted?.();
       return !away;
     }
     if (outcome.failure.message !== appFailures.connection_lost) await pause(retryMs);
@@ -376,13 +425,25 @@ async function handOver(
 ) {
   const text = fullText(message);
   const files = message.files.map(({ id }) => id);
-  const quotes = hasFeature(source.getConnection(), quotePlacesFeature)
-    ? quoteLinks(message.excerpts)
-    : [];
+  const connection = source.getConnection();
+  const guarded = connection.source === "server" && hasFeature(connection, guardedEditsFeature);
+  const quotes = hasFeature(connection, quotePlacesFeature) ? quoteLinks(message.excerpts) : [];
   const key = message.attempt === "keyed" ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
     const again = files.some((id) => message.again?.includes(id)) || undefined;
     const replaces = message.replaces?.item;
+    if (replaces !== undefined && guarded)
+      return source.send(
+        session.id,
+        text,
+        delivery,
+        files,
+        again,
+        key,
+        replaces,
+        quotes.length ? quotes : undefined,
+        message.replaceThrough ?? 0,
+      );
     if (quotes.length)
       return source.send(session.id, text, delivery, files, again, key, replaces, quotes);
     if (replaces !== undefined)
@@ -392,6 +453,25 @@ async function handOver(
     return source.send(session.id, text, delivery);
   };
   const chosen = message.delivery;
+  if (message.replaces && connection.source === "server" && !guarded) {
+    const through = message.replaceThrough ?? 0;
+    let before: number | undefined;
+    do {
+      const page = await source.fetchTimeline(session.id, before).catch(() => undefined);
+      if (!page) return;
+      if (page.items.some((item) => item.id === key && item.kind === "user"))
+        return { delivery: chosen, outcome: ok(undefined) };
+      if (
+        page.items.some(
+          (item) =>
+            item.seq > through &&
+            (item.kind === "user" || (item.kind === "notice" && item.startsTurn)),
+        )
+      )
+        return { delivery: chosen, outcome: failed<void>(newerMessagesText) };
+      before = page.hasOlder ? page.items[0]?.seq : undefined;
+    } while (before !== undefined && before > through);
+  }
   const adapts = late && !message.replaces;
   const others = adapts ? [deliveryNow(chosen, true), "queue" as const] : [];
   let delivery = adapts ? deliveryNow(chosen, agentRunning(session)) : chosen;
@@ -464,6 +544,16 @@ export function keepTried(
 
 /** Sends what waits for each computer as soon as it can be reached. */
 export function sendUnsent(source: SessionSource) {
+  const report = (machine: string) => {
+    const own = source.forMachine ? source.forMachine(machine) : source;
+    if (!own?.reportUnsent || !hasFeature(own.getConnection(), archiveAfterMergeFeature)) return;
+    const sessions = draftSessions(machine);
+    for (const row of machines.get(machine)?.values() ?? [])
+      if (row.waiting) sessions.add(row.place.session);
+    return own.reportUnsent(ownKept.app(), [...sessions]);
+  };
+  const changed = (machine: string) => void report(machine);
+  unsentReporters.add(changed);
   const connections = new Map<string, number>();
   const connectionOf = (status: ConnectionStatus) =>
     status.source === "server" && status.state.state === "connected" ? status.state.connection : 0;
@@ -485,16 +575,23 @@ export function sendUnsent(source: SessionSource) {
     if (!back.size) return;
     for (const { machine, session } of unsentPlaces())
       if (back.has(machine)) unsentFor(session, machine);
-    for (const [machine, own] of back)
-      for (const unsent of machines.get(machine)?.values() ?? []) void unsent.send(own);
+    for (const [machine, own] of back) {
+      const sendWaiting = () => {
+        for (const unsent of machines.get(machine)?.values() ?? []) void unsent.send(own);
+      };
+      const reported = report(machine);
+      if (reported) void reported.then(sendWaiting);
+      else sendWaiting();
+    }
   };
   send();
   const stops = [
     source.subscribe(send),
     source.subscribeConnection(send),
-    watchUnsent(({ machine, session }) => machines.get(machine)?.get(session)?.follow()),
+    watchUnsent(({ machine, session }) => unsentFor(session, machine).follow()),
   ];
   return () => {
+    unsentReporters.delete(changed);
     for (const stop of stops) stop();
   };
 }

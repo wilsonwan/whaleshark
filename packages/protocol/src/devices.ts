@@ -103,6 +103,8 @@ export const deviceBuildSchema = z.object({
   /** The build of an item of the kind `build`. */
   id: buildIdSchema,
   state: z.enum(deviceBuildStates),
+  /** Increases with each opening on this server and stays the same as it progresses. */
+  seq: z.int().positive().optional(),
   /** For people. */
   problem: boundedText(maxBuildProblemLength).optional(),
 });

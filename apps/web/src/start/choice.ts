@@ -26,6 +26,9 @@ export function useChoice<Value>(setting: Setting<Value>) {
   return {
     value: wanted ? wanted.value : state.value,
     known: state.known,
+    saving: wanted !== null || state.saving,
+    failed: state.failure !== null,
+    keep: state.failure !== null && !state.awaitingConfirmation ? () => state.forget() : null,
     locked: state.targets.length === 0,
     problem: state.failure ?? state.lines[0] ?? null,
     choose: (value: Value) => void choose(value),

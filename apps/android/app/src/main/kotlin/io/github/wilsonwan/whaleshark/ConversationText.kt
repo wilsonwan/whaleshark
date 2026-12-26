@@ -24,6 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.MEDIA
+import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** False when Android does not take the text, such as one that is too long for it. */
@@ -183,26 +186,30 @@ private fun Monospace(text: AnnotatedString, reveal: Boolean) {
     }
 }
 
+internal class ParsedMarkdown(val source: MarkdownSource, val blocks: List<MarkdownBlock>)
+
 @Composable
 private fun rememberParsedBlocks(
     source: MarkdownSource,
     cache: MarkdownCache,
     initial: List<MarkdownBlock>?,
     onParsed: () -> Unit,
-): List<MarkdownBlock> {
+): ParsedMarkdown {
     val afterParsing by rememberUpdatedState(onParsed)
     val latest by rememberUpdatedState(source)
-    var blocks by
+    var parsed by
         remember(cache, source.id) {
-            mutableStateOf(initial.orEmpty(), referentialEqualityPolicy())
+            mutableStateOf(ParsedMarkdown(source, initial.orEmpty()))
         }
-    val first = remember(cache, source.id) { blocks }
-    LaunchedEffect(cache, source.id) { snapshotFlow { latest }.collect { blocks = cache.read(it) } }
-    DisposableEffect(blocks) {
-        if (blocks !== first) afterParsing()
+    val first = remember(cache, source.id) { parsed.blocks }
+    LaunchedEffect(cache, source.id) {
+        snapshotFlow { latest }.collect { parsed = ParsedMarkdown(it, cache.read(it)) }
+    }
+    DisposableEffect(parsed.blocks) {
+        if (parsed.blocks !== first) afterParsing()
         onDispose {}
     }
-    return blocks
+    return parsed
 }
 
 /** The blocks of the [source]. There are none until it is parsed for the first time. */
@@ -211,18 +218,36 @@ internal fun rememberMarkdown(
     source: MarkdownSource,
     cache: MarkdownCache,
     onParsed: () -> Unit,
-): List<MarkdownBlock> {
-    val ready = remember(cache, source) { source.plain ?: cache.cached(source) }
+): ParsedMarkdown {
+    val ready =
+        remember(cache, source) {
+            (source.plain ?: cache.cached(source))?.let { ParsedMarkdown(source, it) }
+        }
     return if (ready != null && !source.streaming) ready
-    else rememberParsedBlocks(source, cache, ready, onParsed)
+    else rememberParsedBlocks(source, cache, ready?.blocks, onParsed)
 }
 
 @Composable
 internal fun Markdown(source: MarkdownSource, cache: MarkdownCache, onParsed: () -> Unit) =
-    Markdown(source, rememberMarkdown(source, cache, onParsed))
+    Markdown(rememberMarkdown(source, cache, onParsed))
+
+private val LocalAnswerFiles = compositionLocalOf<NamedFiles?> { null }
 
 @Composable
-internal fun Markdown(source: MarkdownSource, blocks: List<MarkdownBlock>) {
+internal fun Markdown(parsed: ParsedMarkdown) {
+    val source = parsed.source
+    val blocks = parsed.blocks
+    val folder = LocalSessionFolder.current
+    val files = remember(folder, source.id, source.streaming) { folder.newFiles?.invoke() }
+    if (files != null)
+        LaunchedEffect(files, blocks) {
+            files.locate(folder.names(blocks.fileWords(!source.streaming)))
+        }
+    CompositionLocalProvider(LocalAnswerFiles provides files) { MarkdownBody(source, blocks) }
+}
+
+@Composable
+private fun MarkdownBody(source: MarkdownSource, blocks: List<MarkdownBlock>) {
     var address by remember { mutableStateOf<String?>(null) }
     val present = remember(source.id) { IntArray(1) { blocks.size } }
     val open = remember { { url: String -> address = url } }
@@ -263,7 +288,7 @@ internal fun Markdown(source: MarkdownSource, blocks: List<MarkdownBlock>) {
 }
 
 @Composable
-internal fun LinkDialog(url: String, dismiss: () -> Unit) {
+internal fun LinkDialog(url: String, open: (() -> Unit)? = null, dismiss: () -> Unit) {
     val context = LocalContext.current
     CoverConversation()
     AlertDialog(
@@ -278,7 +303,7 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
         confirmButton = {
             Action("Open", "open-link", look = Look.FILLED) {
                 dismiss()
-                context.openPage(url)
+                if (open != null) open() else context.openPage(url)
             }
         },
         dismissButton = { Action("Cancel", "cancel-link", onClick = dismiss) },
@@ -361,12 +386,25 @@ private fun MarkdownBlocks(
         }
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
+                val folder = LocalSessionFolder.current
+                val connection =
+                    LocalAnswerFiles.current?.machine?.link?.state?.collectAsState()?.value
+                        as? Connected
+                val wide = mutableSetOf<Int>()
+                if (MEDIA in connection?.features.orEmpty()) {
+                    for (row in block.rows) row.forEachIndexed { column, cell ->
+                        if (folder.names(cell.fileWords(named)).any(::isMediaName)) wide.add(column)
+                    }
+                }
                 block.rows.forEachIndexed { index, cells ->
                     Row {
-                        for (cell in cells) Box(
-                            Modifier.width(144.dp).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
-                        ) {
-                            RichText(cell, index == 0, reveal, named, open)
+                        cells.forEachIndexed { column, cell ->
+                            val width = if (column in wide) 280.dp else 144.dp
+                            Column(
+                                Modifier.width(width).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
+                            ) {
+                                RichText(cell, index == 0, reveal, named, open)
+                            }
                         }
                     }
                     HorizontalDivider()
@@ -374,6 +412,19 @@ private fun MarkdownBlocks(
             }
     }
 }
+
+private fun List<MarkdownBlock>.fileWords(named: Boolean): List<AnnotatedString.Range<String>> =
+    flatMap { block ->
+        when (block) {
+            is MarkdownBlock.Prose -> block.text.fileWords(named)
+            is MarkdownBlock.Picture -> block.text.fileWords(named)
+            is MarkdownBlock.Indented -> block.body.fileWords(named)
+            is MarkdownBlock.Table ->
+                block.rows.flatMap { row -> row.flatMap { it.fileWords(named) } }
+            is MarkdownBlock.Code,
+            MarkdownBlock.Rule -> emptyList()
+        }
+    }
 
 private fun AnnotatedString.fileWords(named: Boolean) =
     getStringAnnotations(FILE, 0, length) +
@@ -409,15 +460,14 @@ private fun RichText(
     arrivals: Arrivals? = null,
 ) {
     val folder = LocalSessionFolder.current
+    val files = LocalAnswerFiles.current
     val words = remember(original, named) { original.fileWords(named) }
     val places =
         words
             .mapNotNull { word ->
-                folder.place(word.item, word.tag == FILE)?.let { word.item to it }
+                folder.place(word.item, word.tag == FILE, files)?.let { word.item to it }
             }
             .toMap()
-    if (words.isNotEmpty() && folder.files != null)
-        LaunchedEffect(words, folder) { folder.files.want(folder.names(words)) }
     val text =
         remember(original, reveal, places) {
             original.withoutPathsOf(places.keys).let { if (reveal) markedText(it) else it }
@@ -471,5 +521,10 @@ private fun RichText(
                 piece(formatted.subSequence(start, end))
                 start = end
             }
+        }
+    if (files != null)
+        for (path in places.values.map { it.path }.distinct()) {
+            if (isMediaName(path))
+                MediaFile(files.machine, MediaSource.File(files.session, path), path)
         }
 }

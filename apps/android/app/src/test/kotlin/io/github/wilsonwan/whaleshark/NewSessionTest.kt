@@ -66,6 +66,28 @@ private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) 
 }
 
 class NewSessionTest {
+    @Test
+    fun noFolderNeedsTheFeatureAndHasNoBranch() = runTest {
+        for (offered in listOf(false, true)) {
+            val fake = FakeMachine(backgroundScope)
+            if (offered) fake.features = listOf(NO_FOLDER)
+            fake.connect()
+            val machine = owner(fake)
+            machine.newSession.chooseProject(NO_FOLDER)
+            assertEquals(offered, machine.choices().project?.id == NO_FOLDER)
+            if (offered) {
+                assertNull(machine.choices().base)
+                assertTrue(machine.tap())
+                testScheduler.runCurrent()
+                assertEquals(
+                    JsonPrimitive(NO_FOLDER),
+                    fake.params("sessions.start").single()["project"],
+                )
+                assertEquals(1, fake.params("sessions.send").size)
+            }
+        }
+    }
+
     private fun TestScope.owner(link: MachineLink) =
         MachineSessions(
                 link,
@@ -579,6 +601,28 @@ class NewSessionTest {
         other.tap()
         testScheduler.runCurrent()
         assertTrue(empty.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun theFirstFolderAddedReplacesNoFolderUnlessItWasChosenOrAMessageWasBegun() = runTest {
+        for (text in listOf("", "first")) for (chosen in listOf(false, true)) {
+            val fake = FakeMachine(backgroundScope)
+            fake.features = listOf(NO_FOLDER)
+            fake.connect()
+            val form = owner(fake).newSession
+            form.edit("")
+            val empty = snapshot()
+            form.open(null)
+            form.updateDirectory(empty)
+            fun project(at: DirectorySnapshot) = form.choices(at, at.projectList(null)).project?.id
+            if (chosen) form.chooseProject(NO_FOLDER)
+            assertEquals(NO_FOLDER, project(empty))
+            form.edit(text)
+            val added = snapshot("a" to EntityData.Project("Same", "/test", null))
+            form.updateDirectory(added)
+            val stays = chosen || text.isNotEmpty()
+            assertEquals(if (stays) NO_FOLDER else "a", project(added))
+        }
     }
 
     @Test

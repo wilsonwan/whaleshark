@@ -4,6 +4,7 @@ export {
   type DesktopSetup,
   type Progress,
   readDesktop,
+  startupDesktop,
   type SetupReply,
   type SetupReport,
 } from "./desktop";
@@ -20,6 +21,7 @@ export { type DesktopNotifications, type Given } from "./notifications";
 export {
   type DesktopServer,
   localMachine,
+  readState,
   type MachineState,
   type NotInstalledReason,
   type RequestOutcome,

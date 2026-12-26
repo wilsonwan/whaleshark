@@ -15,12 +15,14 @@ const percent = (share: number) => `${share * 100}%`;
 export function MarkedPicture({
   pins,
   onMark,
+  onPoint,
   onChoose,
   box,
   className,
   children,
 }: {
   pins: readonly Pin[];
+  onPoint?: (place: { x: number; y: number } | null) => void;
   onMark: (place: { x: number; y: number }) => void;
   onChoose: (id: number) => void;
   /** Stands beside the chosen mark. */
@@ -29,13 +31,13 @@ export function MarkedPicture({
   children: ReactNode;
 }) {
   const chosen = pins.find(({ isChosen }) => isChosen);
-  function mark(event: MouseEvent<HTMLButtonElement>) {
+  function placeOf(event: MouseEvent<HTMLButtonElement>) {
     const place = event.currentTarget.getBoundingClientRect();
-    const isKey = event.detail === 0 || !place.width || !place.height;
-    onMark({
+    const isKey = (event.type === "click" && event.detail === 0) || !place.width || !place.height;
+    return {
       x: isKey ? 0.5 : (event.clientX - place.left) / place.width,
       y: isKey ? 0.5 : (event.clientY - place.top) / place.height,
-    });
+    };
   }
   return (
     <div className={cx("relative", className)}>
@@ -43,7 +45,9 @@ export function MarkedPicture({
       <button
         type="button"
         aria-label="Mark a place"
-        onClick={mark}
+        onClick={(event) => onMark(placeOf(event))}
+        onMouseMove={(event) => onPoint?.(placeOf(event))}
+        onMouseLeave={() => onPoint?.(null)}
         className="absolute inset-0 cursor-crosshair rounded-row"
       />
       {pins.map(({ id, number, x, y, isChosen }) => (
@@ -71,7 +75,7 @@ export function MarkedPicture({
               ? { top: `calc(${percent(chosen.y)} + 0.5rem)` }
               : { bottom: `calc(${percent(1 - chosen.y)} + 2.25rem)` }),
           }}
-          className="floating-layer absolute z-20 w-80 rounded-card p-2"
+          className="floating-layer absolute z-20 w-80 max-w-full rounded-card p-2"
         >
           {box}
         </div>

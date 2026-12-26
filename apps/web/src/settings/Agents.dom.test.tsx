@@ -779,6 +779,7 @@ describe("Sessions page", () => {
       "New sessions",
       "Sending",
       "Messages",
+      "Archive",
       "When a limit stops an agent",
       "Titles and branch names",
       "Updates",
@@ -805,6 +806,26 @@ describe("Sessions page", () => {
     expect(mode(group).hasAttribute("disabled")).toBe(false);
     act(() => source.put({ settings: { ...sampleSettings, defaultPermissionMode: "plan" } }));
     expect(mode(group).textContent).toBe("plan");
+  });
+
+  test("a computer can archive after a merge only when it offers the setting", async () => {
+    const source = createMockSource({ projects: [project("p1")], sessions: [] });
+    const write = vi.spyOn(source, "updateSettings");
+    const { user } = renderApp({ source });
+    await act(async () => openSettings("sessions"));
+    const name = "Archive a session after its pull request was merged";
+    for (const [label, value] of [
+      ["At once", "now"],
+      ["After a day", "day"],
+      ["After a week", "week"],
+      ["Off", "off"],
+    ]) {
+      await user.click(screen.getByRole("combobox", { name }));
+      await user.click(await screen.findByRole("option", { name: label }));
+      expect(write).toHaveBeenLastCalledWith({ archiveAfterMerge: value });
+    }
+    act(() => source.put({ settings: { ...sampleSettings, archiveAfterMerge: undefined } }));
+    expect(screen.queryByText(name)).toBeNull();
   });
 
   test("the limit switches and Suggest the next message each save on their own, and a failed write shows", async () => {

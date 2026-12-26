@@ -1,6 +1,7 @@
 import {
   isReadyToMerge,
   type LinkRepository,
+  type SessionSearch,
   type LinksSummary,
   type PullRequestSummary,
 } from "@whaleshark/protocol";
@@ -233,4 +234,5 @@ export function linksSummary(
 export type PullSummaries = {
   pullRequest: PullRequestSummary | null;
   links?: LinksSummary;
+  search?: SessionSearch;
 };

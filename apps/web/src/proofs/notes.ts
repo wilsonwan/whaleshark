@@ -1,4 +1,5 @@
 import type { ProofPicture } from "@whaleshark/protocol";
+import { momentText } from "../ui/TimeLine";
 
 /** What a person wants to be different at one place of a proof. */
 export interface ProofNote {
@@ -29,11 +30,6 @@ export interface SentNotes {
 const picturesLine = "Each has a picture with its mark on it, in the same order.";
 const headLine = /^Notes on “(.+)”$/;
 const noteLine = /^(\d+)\. \((?:(.+), )?\d+% from the left and \d+% from the top\)$/;
-
-export function momentText(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 

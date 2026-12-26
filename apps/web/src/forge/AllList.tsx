@@ -277,7 +277,7 @@ export function AllList({
       fields={fields}
       change={change}
       search={tab === "runs" ? undefined : search}
-      filters={<SharedFilters tab={tab} fields={fields} change={change} />}
+      filters={<SharedFilters projects={projects} tab={tab} fields={fields} change={change} />}
       refresh={{ run: refresh, disabled: !valid }}
     >
       {[...accounts].map(([machine, failure]) => (

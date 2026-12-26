@@ -11,6 +11,7 @@ export interface SettingsItem {
   /** Other words people may search it by. */
   terms?: string;
   needsDeliveryChoice?: boolean;
+  needsMergeArchive?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -135,6 +136,12 @@ export const settingsItems: readonly SettingsItem[] = [
       "model API title writer connection kind address check OpenAI-compatible Anthropic OpenRouter local",
   },
   { page: "sessions", name: "Update by itself", terms: "server automatic newer version" },
+  {
+    page: "sessions",
+    name: "Archive a session after its pull request was merged",
+    terms: "automatic merge",
+    needsMergeArchive: true,
+  },
   { page: "sessions", name: "Keep awake while an agent works", terms: "sleep suspend power" },
   { page: "agent-tools", name: "Levels deep", terms: "subagent maximum nesting depth" },
   { page: "agent-tools", name: "At once, in a session", terms: "subagent maximum running limit" },
@@ -210,11 +217,13 @@ export function findSettings(
   query: string,
   system: DesktopPlatform | undefined,
   deliveryChoice = true,
+  mergeArchive = true,
 ): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const pages = new Set(pagesOn(system).map((page) => page.id));
   return settingsItems.filter((item) => {
+    if (item.needsMergeArchive && !mergeArchive) return false;
     if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;
     const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();

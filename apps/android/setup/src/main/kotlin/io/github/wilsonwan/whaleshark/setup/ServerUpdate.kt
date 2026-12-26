@@ -6,7 +6,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.VerifiedAttach
 import io.github.wilsonwan.whaleshark.protocol.CallException
+import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -20,8 +22,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 private val soon = 3.seconds
 private val away = 10.seconds
@@ -146,11 +148,11 @@ class ServerUpdate(
         if (offer.needsConfirmation)
             return if (now) setup.update(now = true, confirmedAnyway = true, offer = offer)
             else Outcome.Failure(checkNotNull(offer.confirmation))
-        return setup.update(now = offer.idle == Idle.IDLE, offer = offer)
+        return setup.update(now = offer.idle == Idle.IDLE && machine.serverIdle(), offer = offer)
     }
 
-    suspend fun updateNow() {
-        report(if (staying()) setup.update(now = true) else setup.hurryHanded())
+    suspend fun updateNow(interrupt: Set<String> = emptySet()) {
+        report(if (staying()) setup.hurryWaiting(interrupt) else setup.hurryHanded(interrupt))
     }
 
     suspend fun cancel() {
@@ -162,18 +164,7 @@ class ServerUpdate(
         val activity = machine.directory.activity.value
         if (!activity.current) return null
         if (activity.holds(machine.currentAttach?.state)) return true
-        return try {
-            machine
-                .call("server.activity", JsonObject(emptyMap()))["busy"]
-                ?.jsonPrimitive
-                ?.booleanOrNull
-        } catch (_: CallException) {
-            null
-        } catch (_: NotConnectedException) {
-            null
-        } catch (_: ConnectionEndedException) {
-            null
-        }
+        return machine.serverBusy()
     }
 
     private fun staying() =
@@ -260,3 +251,20 @@ private fun ServerVersion.nightly() = "-nightly." in text
 
 internal fun sameChannel(one: ServerVersion, other: ServerVersion) =
     one.nightly() == other.nightly()
+
+internal suspend fun MachineConnection.serverIdle() =
+    withTimeoutOrNull(10.seconds) { serverBusy(unsupported = false) } == false
+
+private suspend fun MachineConnection.serverBusy(unsupported: Boolean? = null): Boolean? =
+    try {
+        val busy = call("server.activity", JsonObject(emptyMap()))["busy"] as? JsonPrimitive
+        busy?.takeUnless { it.isString }?.booleanOrNull
+    } catch (error: CallException) {
+        if ((error.failure as? CallFailure.Server)?.error?.code == ErrorCodes.UNKNOWN_METHOD)
+            unsupported
+        else null
+    } catch (_: NotConnectedException) {
+        null
+    } catch (_: ConnectionEndedException) {
+        null
+    }

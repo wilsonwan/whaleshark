@@ -1,9 +1,10 @@
 import { StringDecoder } from "node:string_decoder";
 import { existsSync } from "node:fs";
-import { access, constants, realpath, copyFile, open, rename, rm, unlink } from "node:fs/promises";
+import { access, constants, realpath, copyFile, rename } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { isSystemError } from "./exit.ts";
-import { randomUUID } from "node:crypto";
+import { lockCommitIndex } from "./git-commit-index.ts";
+import { createHash } from "node:crypto";
 import {
   errorCode,
   gitCommitIdSchema,
@@ -18,9 +19,15 @@ import {
 import { diffCommand, summaryOptions } from "./git.ts";
 import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
 import { chooseRemote, configValue } from "./git-remote.ts";
+import { creationProgress, unfinishedCreation } from "./github-creation.ts";
+import { grantScope } from "./forge-run.ts";
+import { signInOptions } from "./forge-github-clone.ts";
+import type { GitHub } from "./forge-github.ts";
+import type { ForgeRequest } from "./forge.ts";
 import { readStatus } from "./git-status.ts";
 import { newFileSecrets } from "./likely-secrets.ts";
 import {
+  checkExit,
   hiddenFolders,
   maxSmallOutputBytes,
   outputLines,
@@ -28,6 +35,7 @@ import {
   type Repository,
   type Run,
 } from "./git-target.ts";
+import { initGit } from "./new-folder.ts";
 import { quote } from "./log.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import { maxNameSuffix, suffixed } from "./worktree-names.ts";
@@ -71,6 +79,7 @@ type WriteMethod =
   | "git.push"
   | "git.branches"
   | "git.switchBranch"
+  | "git.putOnGitHub"
   | "git.startBranch";
 
 const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> = {
@@ -90,6 +99,7 @@ const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> =
     timedOut:
       "The pull did not finish within 2 minutes and was stopped. Check the status before you try again.",
   },
+  "git.putOnGitHub": { ms: remoteTimeLimitMs },
   "git.push": {
     ms: remoteTimeLimitMs,
     timedOut:
@@ -128,6 +138,7 @@ export class GitWriteSlots {
 }
 
 export interface GitWriterOptions {
+  dataDir: string;
   runGit: RunGit;
   clock: SessionClock;
   targets: GitTargets;
@@ -140,6 +151,12 @@ interface Transfer {
   owner: object;
   controller: AbortController;
   push?: { remote: string; branch: string; head: string | null; accepted?: boolean };
+}
+
+interface Publication {
+  github: GitHub;
+  dataDir: string;
+  request: () => ForgeRequest;
 }
 
 interface Scene {
@@ -155,6 +172,7 @@ interface Scene {
 
 export class GitWriter {
   #options: GitWriterOptions;
+  #destinations = new Map<string, { branch: string; commit: string; destination: string }>();
   #transfers = new Map<string, Transfer>();
 
   stop(run: string, owner: object = this) {
@@ -182,6 +200,21 @@ export class GitWriter {
 
   constructor(options: GitWriterOptions) {
     this.#options = options;
+  }
+
+  async init({ target }: ParsedParams<"git.init">): Promise<Result<"git.init">> {
+    const { targets, slots, runGit, clock } = this.#options;
+    const startedAt = clock.now();
+    const cwd = await targets.folder(target);
+    return slots.hold(join(cwd, ".git"), async () => {
+      const folders = hiddenFolders(cwd);
+      const run: Run = (command) =>
+        runGit({ ...command, startedAt, timeLimitMs: initGit.timeLimitMs });
+      if (await targets.discover(run, cwd))
+        throw new MethodError(errorCode.gitFailed, "This folder already uses Git.");
+      checkExit(await run({ cwd, ...initGit }), { folders });
+      return {};
+    });
   }
 
   stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {
@@ -217,8 +250,16 @@ export class GitWriter {
 
   commit(params: ParsedParams<"git.commit">): Promise<Result<"git.commit">> {
     return this.#write("git.commit", params.target, async (scene) => {
-      await prepareCommit(scene, !!params.all);
+      const { branch } = await prepareCommit(scene, !!params.all, this.#options.dataDir);
+      const destination = branch === null ? undefined : await commitDestination(scene, branch);
       const commit = await commitStaged(scene, params.message);
+      const { gitDir } = scene.repository;
+      this.#destinations.delete(gitDir);
+      if (branch && destination) {
+        this.#destinations.set(gitDir, { branch, commit, destination });
+        if (this.#destinations.size > 128)
+          this.#destinations.delete(this.#destinations.keys().next().value!);
+      }
       return { commit, status: await statusAfter(scene) };
     });
   }
@@ -277,15 +318,58 @@ export class GitWriter {
     });
   }
 
-  push(params: ParsedParams<"git.push">, owner: object = this): Promise<Result<"git.push">> {
+  push(
+    params: ParsedParams<"git.push">,
+    owner: object = this,
+    publication?: Publication,
+  ): Promise<Result<"git.push">> {
     return this.#remote("git.push", params, owner, async (scene) => {
       const before = await statusBefore(scene);
+      const { expected } = params;
+      if (
+        expected &&
+        (expected.root !== before.root ||
+          expected.branch !== before.branch ||
+          expected.head !== before.head)
+      ) {
+        throw new MethodError(
+          errorCode.gitFailed,
+          "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+        );
+      }
       checkNoOperation(before);
       const branch = checkBranch(before);
       const remote = await selectRemote(scene, branch, "push");
+      if (expected) {
+        const saved = this.#destinations.get(scene.repository.gitDir);
+        if (
+          saved?.commit !== expected.head ||
+          saved.branch !== branch ||
+          saved.destination !== (await pushDestination(scene, remote))
+        ) {
+          throw new MethodError(
+            errorCode.gitFailed,
+            "Committed, but the push destination changed. Nothing was pushed.",
+          );
+        }
+      }
       if (scene.transfer) scene.transfer.push = { remote, branch, head: before.head };
-      const pushed = await pushBranch(scene, remote, branch, before.upstream !== null);
-      if (scene.transfer?.push) scene.transfer.push.accepted = true;
+      if (publication && remote === "origin") {
+        const pending = unfinishedCreation(
+          publication.dataDir,
+          scene.repository.gitDir,
+          params.target,
+          scene.fetchUrl,
+        );
+        if (pending) return publishBranch(scene, before, branch, pending, publication);
+      }
+      const pushed = await pushBranch(
+        scene,
+        remote,
+        branch,
+        before.upstream !== null,
+        expected?.head,
+      );
       return { ...pushed, status: await statusAfter(scene) };
     });
   }
@@ -358,6 +442,15 @@ export class GitWriter {
     });
   }
 
+  putOnGitHub(params: ParsedParams<"git.putOnGitHub">, publication: Publication) {
+    return this.#write("git.putOnGitHub", params.target, async (scene) => {
+      const before = await statusBefore(scene);
+      checkNoOperation(before);
+      const branch = checkBranch(before);
+      return publishBranch(scene, before, branch, params, publication);
+    });
+  }
+
   startBranch(params: ParsedParams<"git.startBranch">): Promise<Result<"git.startBranch">> {
     return this.#write("git.startBranch", params.target, async (scene) => {
       const before = await statusBefore(scene);
@@ -392,7 +485,7 @@ export class GitWriter {
       upstream: boolean;
       commit: ParsedParams<"pullRequests.publish">["commit"];
       committed: (id: string) => void;
-      verify: () => Promise<void>;
+      verify: () => Promise<string | null>;
     },
   ) {
     const { clock, runGit } = this.#options;
@@ -407,16 +500,23 @@ export class GitWriter {
       };
       return { ...location, run, remoteUrls: [] };
     };
+    let destination: string | undefined;
     if (commit) {
+      destination = await pushDestination(step("git.commit"), remote);
       if (commit.all) {
         await verify();
-        await prepareCommit(step("git.stage"), true);
+        await prepareCommit(step("git.stage"), true, this.#options.dataDir);
       }
       await verify();
-      committed(await commitStaged(step("git.commit"), commit.message, `refs/heads/${branch}`));
+      committed(await commitStaged(step("git.commit"), commit.message));
     }
-    await verify();
-    return pushBranch(step("git.push"), remote, branch, upstream);
+    const head = await verify();
+    if (!head) throw new MethodError(errorCode.gitFailed, "There is no commit to push.");
+    const push = step("git.push");
+    if (destination && destination !== (await pushDestination(push, remote))) {
+      throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
+    }
+    return pushBranch(push, remote, branch, upstream, head);
   }
 
   async #write<T>(
@@ -429,8 +529,18 @@ export class GitWriter {
     const limit = limits[method];
     const startedAt = clock.now();
     const signal = transfer?.controller.signal;
-    const run: Run = (command) =>
-      runGit({ ...command, startedAt, timeLimitMs: limit.ms, ...(signal && { signal }) });
+    const run: Run = async (command) => {
+      try {
+        return await runGit({
+          ...command,
+          startedAt,
+          timeLimitMs: limit.ms,
+          ...(signal && { signal }),
+        });
+      } catch (error) {
+        throw writeFailure(limit, error);
+      }
+    };
     let outcome: string = "ok";
     try {
       const folder = await targets.folder(target);
@@ -463,7 +573,7 @@ export class GitWriter {
       const failure =
         signal?.aborted && error === signal.reason
           ? new MethodError(errorCode.gitInterrupted, stopped(method))
-          : writeFailure(limit, error);
+          : error;
       outcome = failure instanceof MethodError ? failure.code : errorCode.internal;
       throw failure;
     } finally {
@@ -743,23 +853,16 @@ async function branchExists(scene: Scene, branch: string) {
   return heads.stdout.length > 0;
 }
 
-async function prepareCommit(scene: Scene, all: boolean) {
-  const index = join(scene.repository.gitDir, "index");
-  const lock = index + ".lock";
-  const temporary = index + "-" + randomUUID();
-  if (all) {
-    const handle = await open(lock, "wx").catch((error: unknown) => {
-      if (isSystemError(error) && error.code === "EEXIST")
-        throw new MethodError(errorCode.gitBusy, writeBusyMessage);
-      throw error;
-    });
-    await handle.close();
-  }
+async function prepareCommit(scene: Scene, all: boolean, dataDir: string) {
+  const lock = all ? await lockCommitIndex(dataDir, scene.repository.gitDir) : undefined;
+  if (all && !lock) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
   try {
     const before = await statusBefore(scene);
     checkNoOperation(before);
     checkCommit(before, all);
-    if (!all || before.counts.staged > 0) return;
+    if (!lock || before.counts.staged > 0) return before;
+    const index = join(scene.repository.gitDir, "index");
+    const { temporary } = lock;
     try {
       await copyFile(index, temporary, constants.COPYFILE_EXCL);
     } catch (error) {
@@ -767,12 +870,9 @@ async function prepareCommit(scene: Scene, all: boolean) {
     }
     await stageAll({ ...scene, run: (command) => scene.run({ ...command, indexFile: temporary }) });
     await rename(temporary, index);
+    return before;
   } finally {
-    if (all) {
-      await unlink(lock);
-      await rm(temporary, { force: true });
-      await rm(temporary + ".lock", { force: true });
-    }
+    await lock?.release();
   }
 }
 
@@ -793,40 +893,112 @@ async function stageAll(scene: Scene) {
   );
 }
 
-async function commitStaged(scene: Scene, message: string, ref = "HEAD") {
+async function commitStaged(scene: Scene, message: string) {
   const output = await scene.run({
     cwd: scene.repository.root,
-    args: ["commit", "--cleanup=whitespace", "--file=-"],
+    args: ["-c", "core.abbrev=no", "commit", "--cleanup=whitespace", "--file=-"],
     input: Buffer.from(message),
     maxStdout: maxWriteStdoutBytes,
     overflow: "drop",
   });
   if (output.code !== 0) throw await commitFailure(scene, output);
-  const commit = await refCommit(scene, ref);
-  if (commit === null) {
-    throw new MethodError(errorCode.gitFailed, "Git made no commit, and gave no reason.");
+  const commit = /^\[[^\n]*? ([0-9a-f]{40}|[0-9a-f]{64})\]/.exec(
+    output.stdout.toString("utf8"),
+  )?.[1];
+  if (!commit) {
+    throw new MethodError(
+      errorCode.gitFailed,
+      "Git committed, but the server could not read the commit's id.",
+    );
   }
   return commit;
 }
 
-async function pushBranch(scene: Scene, remote: string, branch: string, upstream: boolean) {
+async function publishBranch(
+  scene: Scene,
+  before: GitRepository,
+  branch: string,
+  params: ParsedParams<"git.putOnGitHub">,
+  { github, dataDir, request }: Publication,
+) {
+  if (!before.head) throw new MethodError(errorCode.gitFailed, "Make a commit first.");
+  const key = scene.repository.gitDir;
+  const path = params.owner + "/" + params.name;
+  const url = "https://github.com/" + path + ".git";
+  const receipt = creationProgress(dataDir, key, params);
+  if (!receipt.pending && !before.noRemote)
+    throw new MethodError(errorCode.gitFailed, "This folder already has a remote.");
+  await github.createRepository(params, request(), receipt);
+  let progress = "Created " + path + ". Could not set up origin.";
+  try {
+    const names = await remoteNames(scene);
+    if (!names.length) await git(scene, ["remote", "add", "origin", url]);
+    else if (names.length !== 1 || names[0] !== "origin")
+      throw new MethodError(errorCode.gitFailed, "The remotes changed.");
+    for (const flag of [[], ["--push"]]) {
+      const result = await git(scene, ["remote", "get-url", ...flag, "--all", "origin"]);
+      if (result.stdout.toString("utf8") !== url + "\n")
+        throw new MethodError(errorCode.gitFailed, "The address of origin changed.");
+    }
+    progress = "Created " + path + " and added origin. Could not push.";
+    const tool = await github.program(request());
+    const pushed = await pushBranch(scene, "origin", branch, false, undefined, tool);
+    receipt.clear();
+    return { ...pushed, status: await statusAfter(scene) };
+  } catch (error) {
+    if (!(error instanceof MethodError)) throw error;
+    throw new MethodError(error.code, progress + " " + error.message);
+  }
+}
+
+async function pushBranch(
+  scene: Scene,
+  remote: string,
+  branch: string,
+  upstream: boolean,
+  head?: string,
+  githubTool?: Awaited<ReturnType<GitHub["program"]>>,
+) {
   const ref = `refs/heads/${branch}`;
   const output = await scene.run({
     cwd: scene.repository.root,
     args: [
       "-c",
       `remote.${remote}.mirror=false`,
+      ...(githubTool ? signInOptions(githubTool.command) : []),
       "push",
       "--porcelain",
-      ...(!upstream ? ["--set-upstream"] : []),
+      ...(!upstream && !head ? ["--set-upstream"] : []),
       "--end-of-options",
       remote,
-      `${ref}:${ref}`,
+      `${head ?? ref}:${ref}`,
     ],
     maxStdout: maxWriteStdoutBytes,
     overflow: "drop",
   });
+  if (output.code !== 0 && githubTool) {
+    const reason = output.stderr + "\n" + (pushedRefSummary(output.stdout, ref) ?? "");
+    if (/workflow.*scope|without.*workflow/i.test(reason))
+      throw new MethodError(errorCode.forgeNoPermission, grantScope(githubTool.env, "workflow"));
+    if (/403|write access|permission to .* denied/i.test(output.stderr))
+      throw new MethodError(errorCode.forgeNoPermission, grantScope(githubTool.env, "repo"));
+    if (authenticationFailure(output.stderr, remote))
+      throw new MethodError(errorCode.forgeSignedOut, "Sign in to GitHub again in Whaleshark.");
+  }
   if (output.code !== 0) throw await pushFailure(scene, output, remote, ref);
+  if (scene.transfer?.push) scene.transfer.push.accepted = true;
+  if (head && !upstream) {
+    await git(scene, ["config", `branch.${branch}.remote`, remote]);
+    await git(scene, ["config", "--replace-all", `branch.${branch}.merge`, ref]);
+  }
+  if (!upstream) {
+    const tracking = await git(scene, ["for-each-ref", "--format=%(upstream)", ref]);
+    if (tracking.stdout.toString("utf8").trim() === "") {
+      const target = `refs/remotes/${remote}/${branch}`;
+      await git(scene, ["config", "--add", `remote.${remote}.fetch`, `+${ref}:${target}`]);
+      await git(scene, ["update-ref", target, head ?? ref]);
+    }
+  }
   return { remote: name(remote), branch: name(branch) };
 }
 
@@ -1025,6 +1197,28 @@ async function remoteNames(scene: Scene): Promise<string[]> {
     .toString("utf8")
     .split("\n")
     .filter((line) => line !== "");
+}
+
+async function commitDestination(scene: Scene, branch: string) {
+  try {
+    const remote = await chooseRemote(scene, await remoteNames(scene), branch, "push");
+    return await pushDestination(scene, remote);
+  } catch (error) {
+    if (error instanceof MethodError) return undefined;
+    throw error;
+  }
+}
+
+async function pushDestination(scene: Scene, remote: string) {
+  const output = await git(scene, [
+    "remote",
+    "get-url",
+    "--push",
+    "--all",
+    "--end-of-options",
+    remote,
+  ]);
+  return createHash("sha256").update(remote).update("\0").update(output.stdout).digest("hex");
 }
 
 async function selectRemote(

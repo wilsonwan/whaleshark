@@ -59,6 +59,16 @@ async function search(user: ReturnType<typeof renderApp>["user"], query: string)
     .map((option) => option.textContent);
 }
 
+test("the sample computers offer deletion in the archive", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(screen.getByRole("button", { name: /^Archived/ }));
+  const session = await screen.findByRole("button", { name: /^Prototype the command palette/ });
+  fireEvent.contextMenu(session);
+  expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeDefined();
+});
+
 test("while the sidebar is limited, the palette offers the other choices and the settings still cover every connection", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
@@ -477,7 +487,28 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   const before = a.requests.length;
   expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
   expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
-  void git.status(key);
+  const after = { group: 3, path: "a" };
+  void git.status(key, after);
+  expect(b.requests.find((r) => r.method === "git.status")?.params).toEqual({
+    target: { session: raw },
+    after,
+  });
+  void source.startGit({ session: key });
+  void source.startGit({ project: key });
+  expect(b.requests.filter((r) => r.method === "git.init").map((r) => r.params)).toEqual([
+    { target: { session: raw } },
+    { target: { project: raw } },
+  ]);
+  const fields = { owner: "sam", name: "garden", private: true };
+  void git.owners(key);
+  void git.putOnGitHub(key, fields);
+  expect(b.requests.find((r) => r.method === "git.repositoryOwners")?.params).toEqual({
+    target: { session: raw },
+  });
+  expect(b.requests.find((r) => r.method === "git.putOnGitHub")?.params).toEqual({
+    target: { session: raw },
+    ...fields,
+  });
   const commit = "a".repeat(40);
   void git.commits(key, 50);
   void git.baseFiles(key, commit);

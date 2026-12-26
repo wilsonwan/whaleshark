@@ -122,38 +122,31 @@ private const val TIMELINE_MS = 2_000L
 /** How long a sent message may take to start a turn. */
 private const val TURN_START_MS = 20_000L
 
-private val fence = Regex("(?m)^ {0,3}(```|~~~)[\\s\\S]*?(^ {0,3}\\1[^\\n]*$|\\z)")
-private val tableRow = Regex("(?m)^\\s*\\|.*$\\n?")
-private val image = Regex("!\\[([^\\]]*)]\\([^)]*\\)")
-private val link = Regex("\\[([^\\]]+)]\\([^)]*\\)")
-private val address = Regex("https?://\\S+")
-private val marker = Regex("(?m)^\\s{0,3}(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d+[.)]\\s+)")
-private val emphasis = Regex("[*_~`]+")
-private val sentence = Regex("(?<=[.!?])\\s+")
+private val speechBoundary = Regex("(?<=[.!?])\\s|\n")
+
+private fun firstPartEnd(text: String): Int {
+    if (text.length <= FIRST_PART_LENGTH) return text.length
+    val limit = FIRST_PART_LENGTH + 100
+    val window = text.take(limit + 1)
+    speechBoundary.find(window, FIRST_PART_LENGTH)?.let {
+        return it.range.first
+    }
+    if (text.length <= limit) return text.length
+    val space = window.indexOf(' ', FIRST_PART_LENGTH)
+    if (space >= 0) return space
+    return if (text[FIRST_PART_LENGTH].isLowSurrogate()) FIRST_PART_LENGTH - 1
+    else FIRST_PART_LENGTH
+}
 
 /** The words of an answer to read aloud: no code blocks, tables, links or Markdown marks. */
-internal fun spokenAnswer(markdown: String, firstPart: Boolean): String {
+internal suspend fun spokenAnswer(markdown: String, firstPart: Boolean): String {
     val words =
-        markdown
-            .replace(fence, "")
-            .replace(tableRow, "")
-            .replace(image, "$1")
-            .replace(link, "$1")
-            .replace(address, "")
-            .replace(marker, "")
-            .replace(emphasis, "")
-            .lines()
-            .map { it.trim() }
+        spokenParts(parseMarkdown(markdown, pictures = true), skipCode = true, conversation = true)
             .filter { it.isNotEmpty() }
-            .joinToString(" ")
-    if (!firstPart || words.length <= FIRST_PART_LENGTH) return words
-    val kept = StringBuilder()
-    for (part in words.split(sentence)) {
-        if (kept.length >= FIRST_PART_LENGTH) break
-        if (kept.isNotEmpty()) kept.append(' ')
-        kept.append(part)
-    }
-    return if (kept.length < words.length) "$kept $REST_ON_SCREEN" else words
+            .joinToString("\n")
+    val end = if (firstPart) firstPartEnd(words) else words.length
+    val spoken = words.take(end).replace('\n', ' ')
+    return if (end < words.length) "$spoken $REST_ON_SCREEN" else spoken
 }
 
 /**
@@ -229,8 +222,7 @@ internal class VoiceActivity(private val pauseMs: Int) {
 
 /**
  * A voice conversation in one session: it listens, has what is said written down when the person
- * pauses, sends it, reads the answer and listens again. Sound goes only to the connection's
- * dictation, and answers are read with this phone's own voice.
+ * pauses, sends it, reads the answer and listens again.
  *
  * One that begins in the form for a new session calls [begin] with the first message in the draft,
  * and goes on in the session that it starts. [begin] returns false when nothing was started.
@@ -442,8 +434,10 @@ internal class VoiceConversation(
                 SessionState.ERROR -> FAILED_LINE
                 SessionState.STOPPED -> STOPPED_LINE
                 else ->
-                    agentText(composer, before)?.let {
-                        spokenAnswer(it, firstPart()).ifBlank { NOTHING_TO_READ_LINE }
+                    agentText(composer, before)?.let { answer ->
+                        val shorten = firstPart()
+                        withContext(machine.worker) { spokenAnswer(answer, shorten) }
+                            .ifBlank { NOTHING_TO_READ_LINE }
                     }
             }
         if (!text.isNullOrBlank() && !speaker.say(text)) {

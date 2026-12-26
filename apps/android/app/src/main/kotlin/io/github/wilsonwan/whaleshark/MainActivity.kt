@@ -7,7 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 
 @Composable
@@ -85,7 +88,23 @@ class MainActivity : ComponentActivity() {
             WhalesharkTheme {
                 LockGate((application as WhalesharkApp).lock) {
                     AttachmentPickers {
-                        WindowLayers { ShellScreen((application as WhalesharkApp).shell) }
+                        val app = application as WhalesharkApp
+                        Column {
+                            val affected = buildList {
+                                if (app.drafts.background.failed) add("messages")
+                                if (app.drafts.automations.background.failed) add("automations")
+                                if (app.forgeForms.background.failed) add("GitHub forms")
+                            }
+                            if (affected.isNotEmpty()) {
+                                Surface(Modifier.fillMaxWidth().statusBarsPadding()) {
+                                    Warning(
+                                        "Changes to ${affected.joinToString()} are only in memory. Trying to save again.",
+                                        "draft-save-failed",
+                                    )
+                                }
+                            }
+                            WindowLayers { ShellScreen(app.shell) }
+                        }
                     }
                     UpdateQuestion(
                         (application as WhalesharkApp).updates,

@@ -21,6 +21,8 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LimitAction
+import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.protocol.TurnOutcome
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -44,11 +46,20 @@ internal val ItemContent.TurnEnd.canRepeat
  */
 internal class FailedEnd(val id: String, val message: ItemContent.User?)
 
-internal fun TimelineSnapshot.failedEnd(): FailedEnd? {
+internal fun TimelineSnapshot.lastTurnItem(): TimelineItem? {
     if (detached) return null
-    val last =
-        items.lastOrNull { it.content !is ItemContent.Notice || it.content.beginsTurn }
-            ?: return null
+    val last = items.lastOrNull {
+        it.content !is ItemContent.Request &&
+            (it.content !is ItemContent.Notice || it.content.beginsTurn)
+    }
+    if (last?.content !is ItemContent.TurnEnd) return null
+    if (items.any { (it.content as? ItemContent.Request)?.outcome == RequestOutcome.OPEN })
+        return null
+    return last
+}
+
+internal fun TimelineSnapshot.failedEnd(): FailedEnd? {
+    val last = lastTurnItem() ?: return null
     if ((last.content as? ItemContent.TurnEnd)?.canRepeat != true) return null
     val start = items.indexOfLast { it.content.beginsTurn }
     val first = items.getOrNull(start)?.content
@@ -164,7 +175,8 @@ internal fun FailedActions(
             !controls.busy(Operation.GO_ON)
     if (connected && end.limit == null) RelocateFolder(machine, data.project)
     val resetsAt = end.limit?.resetsAt
-    val waits = resetsAt != null && !limitEnded(resetsAt) && connection.knowsGoOn()
+    val waits =
+        data.parent == null && resetsAt != null && !limitEnded(resetsAt) && connection.knowsGoOn()
     val scheduled = data.limitAction == LimitAction.CONTINUE
     FlowRow(
         Modifier.fillMaxWidth().padding(top = 8.dp),

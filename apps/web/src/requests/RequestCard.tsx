@@ -3,6 +3,7 @@ import {
   errorCode,
   maxSecretBytes,
   minSecretLength,
+  answerAttachmentsFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import {
@@ -34,11 +35,14 @@ import {
 import {
   activeRecording,
   DictatedField,
+  readyFiles,
+  blockedBy,
   finishBeforeSend,
   focusComposer,
   machineOf,
   type Draft,
 } from "../composer";
+import { useCapabilities } from "../new-session";
 import { AgentToolsTerms } from "../devices";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
@@ -46,6 +50,7 @@ import {
   ready,
   useConnection,
   useSource,
+  type AgentCapabilities,
   type Failure,
   type Outcome,
   type Session,
@@ -638,6 +643,7 @@ function TogetherAsk({
 }
 
 function QuestionView({
+  capabilities,
   question,
   chosen,
   field,
@@ -648,6 +654,7 @@ function QuestionView({
   onOpen,
 }: {
   question: Question;
+  capabilities: AgentCapabilities | undefined;
   chosen: readonly number[];
   field: Draft;
   session: string;
@@ -699,6 +706,7 @@ function QuestionView({
         <DictatedField
           draft={field}
           session={session}
+          capabilities={capabilities}
           label="Your answer"
           describedBy={textId}
           placeholder={options.length ? "Or write your own answer" : "Your answer"}
@@ -724,18 +732,36 @@ function QuestionAsk({
   fields: readonly Draft[];
 }) {
   const { chosen } = answering.read();
-  const complete = questions.every(
-    (_, index) => isAnswered(chosen[index], fields[index]!) || activeRecording(fields[index]!),
-  );
+  const status = useConnection();
+  const agent = useCapabilities(useSource(), session.agent);
+  const capabilities =
+    status.source === "server" &&
+    status.state.state === "connected" &&
+    status.state.features.includes(answerAttachmentsFeature)
+      ? agent
+      : undefined;
+  const blocked = () =>
+    fields.some((field) => {
+      const { chips } = field.read();
+      return chips.length && (!capabilities || blockedBy(chips, capabilities));
+    });
+  const complete =
+    !blocked() &&
+    questions.every(
+      (_, index) => isAnswered(chosen[index], fields[index]!) || activeRecording(fields[index]!),
+    );
   const send = () => {
     if (!complete || reply.busy) return;
     const deliver = () => {
       const { chosen } = answering.read();
-      if (!questions.every((_, index) => isAnswered(chosen[index], fields[index]!))) return;
+      if (blocked() || !questions.every((_, index) => isAnswered(chosen[index], fields[index]!)))
+        return;
       const answers = questions.map((question, index) => {
-        const { text } = fields[index]!.read();
+        const { text, chips } = fields[index]!.read();
+        const attachments = readyFiles(chips);
         return {
           chosen: (chosen[index] ?? []).map((option) => question.options[option]!.label),
+          ...(attachments.length && { attachments }),
           written: text.trim() === "" ? null : text,
         };
       });
@@ -752,6 +778,7 @@ function QuestionAsk({
     <div className="flex min-w-0 flex-col gap-5 [--border-strong:var(--text-muted)] [--control:light-dark(var(--bg-sheet),var(--bg-fill-strong))]">
       {questions.map((question, index) => (
         <QuestionView
+          capabilities={capabilities}
           key={index}
           question={question}
           chosen={chosen[index] ?? []}
@@ -781,7 +808,7 @@ function QuestionAsk({
 }
 
 const isAnswered = (chosen: readonly number[] | undefined, field: Draft) =>
-  !!chosen?.length || field.read().text.trim() !== "";
+  !!chosen?.length || field.read().text.trim() !== "" || readyFiles(field.read().chips).length > 0;
 
 function checkSecret(value: string, notice = "") {
   if (value.includes("\0"))

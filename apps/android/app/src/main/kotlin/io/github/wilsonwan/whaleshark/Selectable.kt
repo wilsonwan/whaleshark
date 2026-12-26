@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.neverEqualPolicy
@@ -36,6 +37,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -47,9 +53,39 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 
 /** Puts words into the message box, or null where there is none to take them. */
 internal val LocalAsk = staticCompositionLocalOf<((String, String?) -> Unit)?> { null }
+
+internal class QuoteActions(val ask: (Excerpt) -> Unit, val aside: ((Excerpt) -> Unit)?)
+
+@Composable
+internal fun MachineSessions.quoteActions(id: String, close: () -> Unit = {}): QuoteActions? {
+    val box = composer?.takeIf { it.id == id } ?: return null
+    val session = box.session()?.takeIf { it.archivedAt == null } ?: return null
+    val connected = connection ?: return null
+    val side = connected.offersSideChat(session, agents.agent(connected, session.agent))
+    return remember(box, side, close) {
+        QuoteActions(
+            {
+                box.ask(it)
+                close()
+            },
+            if (!side) null
+            else
+                { excerpt ->
+                    sideChat(id).apply {
+                        ask(excerpt)
+                        showRequested = true
+                    }
+                    close()
+                },
+        )
+    }
+}
+
+internal val LocalQuotes = staticCompositionLocalOf<QuoteActions?> { null }
 
 private class SelectionBarProvider : TextContextMenuProvider {
     var shown by mutableStateOf<TextContextMenuDataProvider?>(null)
@@ -67,26 +103,65 @@ private class SelectionBarProvider : TextContextMenuProvider {
 
 /** Lets a person select words in the [content], with a bar for what to do with them. */
 @Composable
-internal fun Selectable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun Selectable(
+    modifier: Modifier = Modifier,
+    source: ((List<AnnotatedString>) -> String?)? = null,
+    content: @Composable () -> Unit,
+) {
+    var copied by remember { mutableStateOf(false) }
+    if (copied)
+        LaunchedEffect(Unit) {
+            delay(2000)
+            copied = false
+        }
     val selection = remember { SelectionState() }
     val bar = remember { SelectionBarProvider() }
     var place by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides bar) {
-        Box(modifier.onGloballyPositioned { place = it }) {
+        Box(
+            modifier
+                .onGloballyPositioned { place = it }
+                .semantics {
+                    if (copied) {
+                        liveRegion = LiveRegionMode.Polite
+                        stateDescription = "Table copied"
+                    }
+                }
+        ) {
             SelectionContainer(selection) { content() }
             val shown = bar.shown
             val within = place?.takeIf { it.isAttached }
             if (shown != null && within != null)
-                SelectionBar(shown.contentBounds(within), selection)
+                SelectionBar(shown.contentBounds(within), selection, source) { copied = true }
         }
     }
 }
 
 @Composable
-private fun SelectionBar(words: Rect, selection: SelectionState) {
+private fun SelectionBar(
+    words: Rect,
+    selection: SelectionState,
+    source: ((List<AnnotatedString>) -> String?)?,
+    tableCopied: () -> Unit,
+) {
+    val table =
+        selection.selectedTexts
+            .map { it.getStringAnnotations(TABLE_SOURCE, 0, it.length).firstOrNull()?.item }
+            .distinct()
+            .singleOrNull()
     val context = LocalContext.current
-    val ask = LocalAsk.current
-    val aside = LocalSideChat.current?.ask
+    val quotes = LocalQuotes.current
+    val from = source?.invoke(selection.selectedTexts.toList())
+    fun cite(action: ((Excerpt) -> Unit)?): ((String) -> Unit)? =
+        if (from == null || action == null) null
+        else { text -> action(Excerpt(ExcerptKind.CITED, from, text)) }
+    val ask =
+        if (source == null) LocalAsk.current
+        else
+            cite(quotes?.ask)?.let { action ->
+                { text: String, _: String? -> action(text) }
+            }
+    val aside = if (source == null) LocalSideChat.current?.ask else cite(quotes?.aside)
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     fun take(use: (String) -> Unit) {
         val text = selection.selectedTexts.joinToString("\n") { it.text }.trim('\n')
@@ -104,6 +179,11 @@ private fun SelectionBar(words: Rect, selection: SelectionState) {
                 BarAction(LineIcons.copy, "Copy", "copy-selection") {
                     take { context.copyText(it) }
                 }
+                if (table != null)
+                    BarAction(LineIcons.copy, "Copy table", "copy-table") {
+                        selection.clear()
+                        if (context.copyText(table)) tableCopied()
+                    }
                 if (ask != null)
                     BarAction(
                         LineIcons.messageCircleQuestionMark,

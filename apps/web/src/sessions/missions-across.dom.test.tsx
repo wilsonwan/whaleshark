@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { createMachinesStore } from "../machines";
 import { currentView, getHistory, renderApp } from "../test/app";
@@ -26,9 +26,10 @@ const view = () => currentView(getHistory());
 async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> = {}) {
   const serverId = "22222222-0000-4000-8000-000000000000";
   const rows = [localSummary(), sshSummary(forgeId, "Forge", undefined, { serverId })];
-  const store = createMachinesStore(fakeMachines(rows).part);
+  const machines = fakeMachines(rows);
+  const store = createMachinesStore(machines.part);
   const here = createMockSource({ projects: [project("p1")], sessions: mine, timelines });
-  const there = friendsSource();
+  let there = friendsSource();
   const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
   const stop = store.start();
   onTestFinished(() => {
@@ -37,8 +38,24 @@ async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> =
   });
   const { user } = renderApp({ source: source.root });
   await machinesConnected(source.root, 2);
-  return { user, here, there };
+  const reconnect = () => {
+    act(() => machines.set([rows[0]!, { ...rows[1]!, active: false }]));
+    there = friendsSource();
+    act(() => machines.set(rows));
+  };
+  return { user, here, there, reconnect };
 }
+
+test("a project stays in the sidebar after reconnecting its computer", async () => {
+  const { reconnect, there } = await onForge([]);
+  expect(await sidebar().findByRole("button", { name: title })).toBeTruthy();
+  await act(async () => {
+    await there.missions!.call("missions.archive", { id: missionId, archived: true });
+  });
+  expect(sidebar().queryByRole("button", { name: title })).toBeNull();
+  reconnect();
+  expect(await sidebar().findByRole("button", { name: title })).toBeTruthy();
+});
 
 const stateOf = (source: ReturnType<typeof friendsSource>, session: string) =>
   source.getState()?.sessions.find(({ id }) => id === session)?.state;
@@ -79,4 +96,34 @@ test("what a session of a project started on another computer stays inside, and 
   await user.click(await within(row).findByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(here, "far")).not.toBe("needs-you"));
   expect(await screen.findByRole("tab", { name: "Now, 2 for you" })).toBeTruthy();
+});
+
+test("a new project stays open when its SSH computer is disconnected and reconnected", async () => {
+  const remote = sshSummary(forgeId, "Forge");
+  const machines = fakeMachines([remote]);
+  const store = createMachinesStore(machines.part);
+  const computer = () => createMockSource({ projects: [project("p1")], sessions: [] });
+  let current = computer();
+  const source = mergedSource(store, () => current);
+  const stop = store.start();
+  onTestFinished(() => {
+    stop();
+    source.close();
+  });
+  const { user } = renderApp({ source: source.root });
+  await machinesConnected(source.root, 1);
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), "Book lessons.");
+  act(() => machines.set([{ ...remote, active: false }]));
+  expect(button("Start").hasAttribute("disabled")).toBe(true);
+  current = computer();
+  act(() => machines.set([remote]));
+  await machinesConnected(source.root, 1);
+  expect(screen.getByDisplayValue("Kite school")).toBeTruthy();
+  expect(screen.getByDisplayValue("Book lessons.")).toBeTruthy();
+  await user.click(button("Start"));
+  await waitFor(() => expect(current.missions!.snapshot().rows.size).toBe(1));
+  expect(await sidebar().findByRole("button", { name: "Kite school" })).toBeTruthy();
 });

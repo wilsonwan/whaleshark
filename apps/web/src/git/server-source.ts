@@ -1,4 +1,11 @@
-import { errorCode, gitSwitchFeature, type Params, type Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  gitSwitchFeature,
+  type Params,
+  type Result,
+  putOnGitHubFeature,
+  gitPushExpectedFeature,
+} from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type {
@@ -52,6 +59,8 @@ type GitMethod =
   | "git.stop"
   | "git.fetch"
   | "git.pull"
+  | "git.repositoryOwners"
+  | "git.putOnGitHub"
   | "git.push";
 
 export function createGitServerSource(server: DesktopServer): GitServerSource {
@@ -59,9 +68,11 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let connection: number | null = null;
   let stateSeen = false;
   let switching = false;
+  let creation = false;
   let several = false;
   let stops = false;
   let autoStage = false;
+  let checksPush = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
@@ -69,6 +80,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     autoStage = state.state === "connected" && state.features.includes("git-auto-stage");
     stops = state.state === "connected" && state.features.includes("git-stop");
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
+    creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
+    checksPush = state.state === "connected" && state.features.includes(gitPushExpectedFeature);
     several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
     machine = state.machine ?? "";
@@ -137,7 +150,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         listeners.delete(listener);
       };
     },
-    status: (session): Promise<Outcome<GitStatus>> => call("git.status", { target: { session } }),
+    status: (session, after): Promise<Outcome<GitStatus>> =>
+      call("git.status", { target: { session }, ...(after && { after }) }),
     diff: (session, request: DiffRequest): Promise<Outcome<GitDiff>> =>
       call("git.diff", {
         target: { session },
@@ -172,8 +186,22 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.fetch", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     pull: (session, run): Promise<Outcome<PullResult>> =>
       call("git.pull", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
-    push: (session, run): Promise<Outcome<PushResult>> =>
-      call("git.push", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
+    push: (session, run, expected): Promise<Outcome<PushResult>> =>
+      expected && !checksPush
+        ? Promise.resolve(
+            failed(
+              "Committed, but this server cannot check the branch and commit. Check them and push separately.",
+            ),
+          )
+        : call(
+            "git.push",
+            { target: { session }, ...(run && { run }), ...(expected && { expected }) },
+            gitWriteTimeoutsMs.remote,
+          ),
+    supportsGitHubCreation: () => creation,
+    owners: (session) => call("git.repositoryOwners", { target: { session } }),
+    putOnGitHub: (session, fields) =>
+      call("git.putOnGitHub", { target: { session }, ...fields }, gitWriteTimeoutsMs.remote),
     close: stopStates,
   };
 }

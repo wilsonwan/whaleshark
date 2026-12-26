@@ -263,12 +263,16 @@ export class FolderFiles {
 
   /** Lets go of everything that is kept for sessions, before their records are deleted. */
   async forget(sessions: readonly string[]): Promise<void> {
+    for (const session of sessions) await this.releaseFiles(session)();
+  }
+
+  releaseFiles(session: string) {
     const { points, store } = this.#options;
-    for (const session of sessions) {
+    const folders = store.folders(session);
+    return async () => {
       this.#running.delete(session);
-      for (const folder of store.folders(session))
-        await points.hold(folder, session, new Map()).catch(() => {});
-    }
+      for (const folder of folders) await points.hold(folder, session, new Map()).catch(() => {});
+    };
   }
 
   undoFiles(session: string, wentBack: WentBack | undefined) {

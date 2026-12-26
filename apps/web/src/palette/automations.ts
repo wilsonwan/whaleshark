@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSource, useSourceState } from "../sessions";
+import { useEffect, useRef, useState } from "react";
+import { useMachineStores } from "../sessions";
 import type { Row, Schedules } from "../schedules/source";
-import { scheduleMachine } from "../sessions/current";
 
 export interface AutomationName {
   machine: string;
@@ -9,28 +8,9 @@ export interface AutomationName {
   name: string;
 }
 
-interface Store {
-  machine: string;
-  store: Schedules;
-}
-
-function useStores(): Store[] {
-  const source = useSource();
-  const state = useSourceState();
-  const ids = (state?.machines ?? []).map((machine) => machine.id).join("\n");
-  return useMemo(() => {
-    if (!source.forMachine) {
-      const machine = source.machineId ?? scheduleMachine();
-      return source.schedules ? [{ machine, store: source.schedules }] : [];
-    }
-    return ids
-      .split("\n")
-      .filter(Boolean)
-      .flatMap((machine) => {
-        const store = source.forMachine!(machine).schedules;
-        return store ? [{ machine, store }] : [];
-      });
-  }, [source, ids]);
+function currentDetail(store: Schedules, row: Row) {
+  const detail = store.known(row.id);
+  return detail?.updatedAt === row.data.updatedAt ? detail : undefined;
 }
 
 /**
@@ -38,7 +18,7 @@ function useStores(): Store[] {
   is true while a name is still being read.
 */
 export function useAutomationNames(active: boolean) {
-  const stores = useStores();
+  const stores = useMachineStores((source) => source.schedules);
   const [, changed] = useState(0);
   const failed = useRef(new Set<Row>());
   useEffect(() => {
@@ -50,7 +30,7 @@ export function useAutomationNames(active: boolean) {
       for (const { store } of stores)
         for (const row of store.snapshot().rows.values())
           if (
-            !store.known(row.id) &&
+            !currentDetail(store, row) &&
             !failed.current.has(row) &&
             store.snapshot().connection !== undefined
           )
@@ -75,7 +55,7 @@ export function useAutomationNames(active: boolean) {
   for (const { machine, store } of stores) {
     const { rows, connection } = store.snapshot();
     for (const row of rows.values()) {
-      const detail = store.known(row.id);
+      const detail = currentDetail(store, row);
       if (detail) names.push({ machine, id: row.id, name: detail.name });
       else if (connection !== undefined && !failed.current.has(row)) searching = true;
     }

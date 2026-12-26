@@ -55,6 +55,7 @@ internal class JoinedProject(
 internal fun joinProjects(all: List<Pair<String, DirectorySnapshot>>): List<JoinedProject> {
     val groups = linkedMapOf<String, MutableList<ProjectPlace>>()
     for ((machine, directory) in all) for (project in directory.projects()) {
+        if (project.data.withoutFolder) continue
         val alone = "$machine/${project.id}"
         val shared = project.data.sharedKey?.takeUnless { project.data.apart }
         val group = groups.getOrPut(shared?.let { "shared:$it" } ?: alone, ::mutableListOf)

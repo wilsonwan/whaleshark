@@ -7,4 +7,5 @@ export function useCommandShortcut(id: string) {
 }
 export { acceptsNative, browserKeys, recordedKeys, refusal, overlap } from "./choices";
 export { shortcutGroups } from "./groups";
-export { commandById, commands, runCommand } from "./registry";
+export { registerSendNext } from "./send-next";
+export { commandById, commands, openAfterSend, runCommand } from "./registry";

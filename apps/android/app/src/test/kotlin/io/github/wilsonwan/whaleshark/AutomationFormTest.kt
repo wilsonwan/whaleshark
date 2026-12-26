@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class AutomationFormTest : ShellFixture() {
     private fun id(name: String) = ScriptedSchedules.id(name)
@@ -228,6 +229,155 @@ class AutomationFormTest : ShellFixture() {
     }
 
     @Test
+    fun removedAutomationKeepsTheUnfinishedMessage() = runTest {
+        val fake = open()
+        edit("report")
+        val key = AutomationKey("m", id("report"))
+        val message = "Check the open issues again"
+        type("automation-message", message)
+        settle()
+        assertEquals(message, forms[key]?.prompt)
+        fake.change(fake.schedules.removed("report"))
+        settle()
+        text(AUTOMATION_REMOVED).assertExists()
+        assertEquals(message, forms[key]?.prompt)
+        val files = AutomationFormFile { app.noBackupFilesDir }
+        compose.waitUntil(10000) { files.read()[key]?.prompt == message }
+        val reopened = AutomationForms(files)
+        reopened.load()
+        assertEquals(message, reopened[key]?.prompt)
+        systemBack()
+        settle()
+        systemBack()
+        settle()
+        compose.activityRule.scenario.recreate()
+        settle()
+        tap("automation-removed-${id("report")}")
+        settle()
+        tap("automation-recover")
+        settle()
+        tag("automation-message").assertTextContains(message)
+        assertNull(forms[key])
+        assertEquals(message, forms[AutomationKey("m", null)]?.prompt)
+    }
+
+    private fun TestScope.openRemovedEdit(): AutomationKey {
+        val key = AutomationKey("m", id("removed"))
+        val drafts = forms
+        compose.runOnIdle { drafts[key] = AutomationDraft(prompt = "Keep this", typed = true) }
+        settle()
+        tap("automation-removed-${key.id}")
+        settle()
+        tag("automation-recover").assertExists()
+        return key
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h700dp")
+    fun listAgentCreationKeepsTheOpenEdit() = runTest {
+        open()
+        val key = openRemovedEdit()
+        tap("automation-new")
+        press("create-with-agent")
+        tap("automation-project-p")
+        settle()
+        val sessions = compose.runOnIdle { shell.machines.value!!.single().sessions!! }
+        assertEquals(FIRST_WORDS, sessions.newSession.draft.text)
+        assertEquals("Keep this", forms[key]?.prompt)
+    }
+
+    @Test
+    fun anEarlierSaveKeepsTheRecoveredDraft() = runTest {
+        val fake = open()
+        val held = fake.hold("schedules.create")
+        tap("automation-new")
+        press("automation-blank")
+        settle()
+        type("automation-message", "First message")
+        tap("automation-save")
+        settle()
+        tag("automation-save").assertIsNotEnabled()
+        systemBack()
+        settle()
+        openRemovedEdit()
+        tap("automation-recover")
+        tap("confirm")
+        settle()
+        tag("automation-message").assertTextContains("Keep this")
+        held.complete(Unit)
+        settle()
+        assertEquals("Keep this", forms[AutomationKey("m", null)]?.prompt)
+        tag("automation-message").assertTextContains("Keep this")
+        tag("automation-save").assertIsEnabled()
+    }
+
+    private suspend fun TestScope.recoverAndAskAgent(fake: FakeMachine): String {
+        fake.change(fake.schedules.removed("report"))
+        settle()
+        tap("automation-recover")
+        settle()
+        press("form-create-with-agent")
+        tap("automation-project-p")
+        settle()
+        return compose.runOnIdle {
+            shell.machines.value!!.single().sessions!!.newSession.draft.text
+        }
+    }
+
+    @Test
+    fun agentCreationIncludesARecoveredScriptWithoutAMessage() = runTest {
+        val fake = open()
+        edit("report")
+        type("automation-script-field", "echo ready")
+        val message = recoverAndAskAgent(fake)
+        assertTrue(message, "echo ready" in message)
+    }
+
+    @Test
+    fun agentCreationIncludesARecoveredTimeWithoutAMessage() = runTest {
+        val fake = open()
+        edit("report")
+        press("automation-repeats")
+        tap("automation-every-15")
+        val message = recoverAndAskAgent(fake)
+        assertTrue(message, "When: Every 15 minutes" in message)
+    }
+
+    @Test
+    fun agentCreationWithOnlyTheOpeningWordsKeepsTheDraft() = runTest {
+        val fake = open()
+        edit("report")
+        press("automation-form-on")
+        assertEquals(FIRST_WORDS, recoverAndAskAgent(fake))
+        assertEquals(false, forms[AutomationKey("m", null)]?.enabled)
+    }
+
+    @Test
+    fun recoveringAScriptAsksBeforeReplacingAnotherDraft() = runTest {
+        val fake = open()
+        tap("automation-new")
+        press("automation-blank")
+        settle()
+        type("automation-name", "Begun")
+        systemBack()
+        settle()
+        edit("report")
+        type("automation-script-field", "echo ready")
+        fake.change(fake.schedules.removed("report"))
+        settle()
+        tap("automation-recover")
+        text("Replace the new automation").assertExists()
+        tap("cancel")
+        val key = AutomationKey("m", id("report"))
+        assertEquals("echo ready", forms[key]?.script)
+        tap("automation-discard")
+        tap("confirm")
+        settle()
+        assertNull(forms[key])
+        assertEquals("Begun", forms.fresh?.let(forms::get)?.name)
+    }
+
+    @Test
     fun aChangeMadeElsewhereIsSaidAndNotOverwritten() = runTest {
         val fake = open()
         edit("report")
@@ -261,6 +411,27 @@ class AutomationFormTest : ShellFixture() {
         settle()
         tag("automation-name").assertTextContains("Theirs")
         assertNull(forms[AutomationKey("m", id("report"))])
+    }
+
+    @Test
+    fun theSwitchDoesNotHideAnUnseenRename() = runTest {
+        val fake = open()
+        edit("report")
+        type("automation-name", "Mine")
+        systemBack()
+        settle()
+        fake.schedules.edit("report", mapOf("name" to JsonPrimitive("Theirs")))
+        press("automation-on")
+        settle()
+        tap("automation-unsaved")
+        settle()
+        tag("automation-changed").assertExists()
+        tag("automation-save").assertIsNotEnabled()
+        tag("automation-name").assertTextContains("Mine")
+        tag("automation-form-on").performScrollTo().assertIsOff()
+        press("automation-take")
+        settle()
+        tag("automation-name").assertTextContains("Theirs")
     }
 
     @Test

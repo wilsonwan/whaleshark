@@ -73,6 +73,7 @@ describe("the defaults", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      archiveAfterMerge: "off",
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -84,6 +85,7 @@ describe("the defaults", () => {
       keepAwake: true,
       keepRecord: true,
       updateByItself: true,
+      updateAgents: false,
     });
     expect(defaultSettings).toEqual(settings.values);
     expect(directory.get("settings", settingsEntityId)?.data).toEqual({
@@ -126,6 +128,7 @@ describe("an update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      archiveAfterMerge: "off",
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -137,6 +140,7 @@ describe("an update", () => {
       keepAwake: true,
       keepRecord: true,
       updateByItself: true,
+      updateAgents: false,
     });
     expect(stored(db)).toEqual([
       { name: "defaultPermissionMode", value: '"accept-edits"' },
@@ -163,6 +167,7 @@ describe("an update", () => {
           subagentFailures: 3,
           continueAfterLimit: false,
           snoozeUntilLimit: false,
+          archiveAfterMerge: "off",
           worktreeSweep: false,
           worktreeIdleDays: 14,
           allowPortForwardStreams: true,
@@ -175,6 +180,7 @@ describe("an update", () => {
           keepAwake: true,
           keepRecord: true,
           updateByItself: true,
+          updateAgents: false,
         },
       },
     ]);
@@ -203,6 +209,7 @@ describe("an update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      archiveAfterMerge: "off",
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -214,6 +221,7 @@ describe("an update", () => {
       keepAwake: true,
       keepRecord: true,
       updateByItself: true,
+      updateAgents: false,
     });
     expect(logs).toEqual(["Set the setting defaultProjectTrust to untrusted"]);
     settings.update("person", { defaultProjectTrust: "ask" });
@@ -261,6 +269,7 @@ describe("an update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      archiveAfterMerge: "off",
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -272,6 +281,7 @@ describe("an update", () => {
       keepAwake: true,
       keepRecord: true,
       updateByItself: true,
+      updateAgents: false,
     });
     expect(next.logs).toEqual([]);
   });

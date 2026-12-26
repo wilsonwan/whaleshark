@@ -85,12 +85,17 @@ export function routed(
     wake: (id) => entity(id, (s, key) => s.wake(key)),
     goOn: (id, on) => entity(id, (s, key) => s.goOn(key, on)),
     archive: (id) => entity(id, (s, key) => s.archive(key)),
+    deleteSession: (id) => entity(id, (s, key) => s.deleteSession(key)),
     unarchive: (id) => entity(id, (s, key) => s.unarchive(key)),
     markRead: (id) => entity(id, (s, key) => s.markRead(key)),
     markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),
     markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
     switchAgent: (id, ...args) => entity(id, (s, key) => s.switchAgent(key, ...args)),
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
+    startGit: (target) =>
+      target.session !== undefined
+        ? entity(target.session, (s, session) => s.startGit({ session }))
+        : entity(target.project, (s, project) => s.startGit({ project })),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
     moveToWorktree: async (whole, branch) => {
@@ -167,9 +172,12 @@ export function routed(
       }),
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
-    openSideChat: (id, fresh) =>
+    openSideChat: (id, replace) =>
       entity(id, async (s, key, { translate }) => {
-        const chat = await s.openSideChat(key, fresh);
+        const target = replace && splitId(replace);
+        if (replace && (!target || translate.key(target.id) !== replace))
+          return failed(missingMachine);
+        const chat = await s.openSideChat(key, target ? target.id : undefined);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
     askSideChat: (id, ...args) => entity(id, (s, key) => s.askSideChat(key, ...args)),
@@ -213,10 +221,12 @@ export function routed(
       entity(id, (s, key) => s.setProjectVariables(key, env, changed)),
     setProjectSecret: (id, ...args) => entity(id, (s, key) => s.setProjectSecret(key, ...args)),
     projectRemoval: (id) => entity(id, (s, key) => s.projectRemoval(key)),
-    removeProject: (id) => entity(id, (s, key) => s.removeProject(key)),
-    timelinePosition(whole) {
+    removeProject: (id, sessions) => entity(id, (s, key) => s.removeProject(key, sessions)),
+    timelinePosition(whole, boundary) {
       const parsed = splitId(whole);
-      return parsed ? part(parsed.machine)?.source.timelinePosition(parsed.id) : undefined;
+      return parsed
+        ? part(parsed.machine)?.source.timelinePosition(parsed.id, boundary)
+        : undefined;
     },
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
@@ -370,6 +380,10 @@ export function routed(
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
     uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
     readRecording: (machine, id) => call(machine, (s) => s.readRecording(id)),
+    openMedia: (machine, source, ...args) =>
+      "session" in source
+        ? entity(source.session, (s, session) => s.openMedia({ ...source, session }, ...args))
+        : call(machine, (s) => s.openMedia(source, ...args)),
     listFolder: (machine, params) =>
       call(machine, async (s, target) => {
         const reply = await s.listFolder(params);
@@ -418,7 +432,10 @@ export function routed(
       }),
     createProject: (machine, input) =>
       call(machine, async (s, target) => {
-        const result = await s.createProject(input);
+        const session = input.session && splitId(input.session);
+        if (input.session && (!session || session.machine !== machine))
+          return failed(missingMachine);
+        const result = await s.createProject(session ? { ...input, session: session.id } : input);
         return result.ok ? ok(target.translate.project(result.value)) : result;
       }),
     bringProject: (machine, what) =>
@@ -484,6 +501,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     upload: (...args) => source.upload(machine, ...args),
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),
     readRecording: (id) => source.readRecording(machine, id),
+    openMedia: (...args) => source.openMedia(machine, ...args),
     listFolder: (params) => source.listFolder(machine, params),
     findGitFolders: (place) => source.findGitFolders(machine, place),
     listRepositories: (params) => source.listRepositories(machine, params),

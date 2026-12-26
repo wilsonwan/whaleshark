@@ -62,6 +62,18 @@ describe("cursor rules", () => {
     { ...machine("m3", "three"), seq: 4 },
   ];
 
+  test("a client that missed a deletion resets even after a later machine change", () => {
+    const directory = filled();
+    const before = { epoch: directory.epoch, seq: directory.seq };
+    directory.put({
+      kind: "machine",
+      id: "m1",
+      data: { name: "one", deletedSession: "gone", archivedSessions: 0 },
+    });
+    directory.put(machine("m1", "new"));
+    expect(record(directory, before).result.reset).toBe(true);
+  });
+
   test("no cursor gives a reset with every entity", () => {
     expect(filled().subscribe(undefined, () => {}).result).toEqual({
       epoch: "epoch-1",

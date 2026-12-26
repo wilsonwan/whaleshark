@@ -15,11 +15,62 @@ private fun tone(ms: Int, loud: Short) =
 
 class SpokenAnswerTest {
     @Test
-    fun codeTablesLinksAndMarksAreNotRead() {
+    fun theFirstPartStopsBetweenParagraphsWithoutPunctuation() = runTest {
+        val paragraphs = List(8) { "Paragraph $it " + "word ".repeat(15).trim() }
+        val answer = paragraphs.joinToString("\n\n")
+        assertEquals(
+            paragraphs.take(4).joinToString(" ") + " " + REST_ON_SCREEN,
+            spokenAnswer(answer, firstPart = true),
+        )
+        assertEquals(paragraphs.joinToString(" "), spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun theFirstPartStopsBeforeAListAfterALongParagraph() = runTest {
+        val paragraph = "word ".repeat(65) + "Try:"
+        for (gap in listOf("\n\n", "\n")) {
+            val answer = "$paragraph$gap- Check the build"
+            assertEquals("$paragraph $REST_ON_SCREEN", spokenAnswer(answer, firstPart = true))
+            assertEquals("$paragraph Check the build", spokenAnswer(answer, firstPart = false))
+        }
+    }
+
+    @Test
+    fun theFirstPartStopsBetweenConsecutiveListItems() = runTest {
+        val item = "word ".repeat(65) + "Try:"
+        val answer = "1. $item\n2. Check the build"
+        assertEquals("$item $REST_ON_SCREEN", spokenAnswer(answer, firstPart = true))
+        assertEquals("$item Check the build", spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun skippingATableKeepsTheParagraphBreakBeforeIt() = runTest {
+        val paragraph = "word ".repeat(65) + "Try:"
+        val answer = "$paragraph\n\n| Task |\n| --- |\n| Test |\n\nCheck the build"
+        assertEquals("$paragraph $REST_ON_SCREEN", spokenAnswer(answer, firstPart = true))
+        assertEquals("$paragraph Check the build", spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun theFirstPartFinishesAWordWhenTheSentenceIsTooLong() = runTest {
+        val answer = "word ".repeat(100).trim()
+        assertEquals("word ".repeat(61) + REST_ON_SCREEN, spokenAnswer(answer, true))
+    }
+
+    @Test
+    fun theFirstPartBoundsASingleLongWord() = runTest {
+        val word = "x".repeat(1000)
+        assertEquals(word.take(FIRST_PART_LENGTH) + " " + REST_ON_SCREEN, spokenAnswer(word, true))
+    }
+
+    @Test
+    fun codeTablesLinksAndMarksAreNotRead() = runTest {
         val markdown =
             """
             ## Done
             I changed **two** files, see [the diff](https://example.test/diff).
+
+                This indented sentence must stay silent.
 
             ```kotlin
             val hidden = true
@@ -39,7 +90,22 @@ class SpokenAnswerTest {
     }
 
     @Test
-    fun onlyTheFirstPartIsReadWhenChosen() {
+    fun inlineCodeSkipsAddressesAndKeepsNegativeNumbers() = runTest {
+        val answer = "Open `https://example.com/report` and retry with `-5`."
+        assertEquals("Open and retry with -5.", spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun inlineCodeKeepsComparisonSigns() = runTest {
+        val answer = "Retry when `count <= 5` or `count >= 10`."
+        assertEquals(
+            "Retry when count <= 5 or count >= 10.",
+            spokenAnswer(answer, firstPart = false),
+        )
+    }
+
+    @Test
+    fun onlyTheFirstPartIsReadWhenChosen() = runTest {
         val long = List(40) { "Sentence number $it is here." }.joinToString(" ")
         val first = spokenAnswer(long, firstPart = true)
         assertTrue(first.endsWith(REST_ON_SCREEN))

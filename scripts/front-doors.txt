@@ -32,7 +32,6 @@ commands/keyboard.ts <- App.tsx
 commands/native.ts <- browser/Pane.tsx
 commands/native.ts <- pages/visuals.ts
 commands/registry.ts <- browser/Browser.dom.test.tsx
-commands/registry.ts <- composer/Composer.tsx
 commands/registry.ts <- forge/Forge.dom.test.tsx
 commands/registry.ts <- forge/Writes.dom.test.tsx
 commands/registry.ts <- git/GitActions.dom.test.tsx
@@ -747,7 +746,6 @@ sessions/current.ts <- git/GitView.tsx
 sessions/current.ts <- git/holder.ts
 sessions/current.ts <- machines/workspace.dom.test.tsx
 sessions/current.ts <- palette/CommandPalette.tsx
-sessions/current.ts <- palette/automations.ts
 sessions/current.ts <- requests/navigation.ts
 sessions/current.ts <- subagents/list.ts
 sessions/current.ts <- terminals/context.tsx

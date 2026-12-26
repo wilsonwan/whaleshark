@@ -1,7 +1,53 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Excerpt } from "../composer";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { Excerpt } from "./excerpts";
+import { useAsk } from "./ask";
+import { askInSideChat } from "./side-chat";
+import { useSource, type Session } from "../sessions";
+import { canHaveSideChat } from "../side-chat";
+import { useCapabilities } from "../new-session";
 import { WordsBar } from "../ui/WordsBar";
 import { selectedWords, type SelectedWords } from "./selection";
+
+export function useWordActions(session: Session) {
+  const source = useSource();
+  const ask = useAsk(session);
+  const capabilities = useCapabilities(source, session.agent);
+  return {
+    ask,
+    askAside:
+      ask && canHaveSideChat(session, capabilities)
+        ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
+        : undefined,
+  };
+}
+
+export function SelectionArea({
+  session,
+  close,
+  children,
+}: {
+  session: Session;
+  close?: () => void;
+  children: ReactNode;
+}) {
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const actions = useWordActions(session);
+  return (
+    <div ref={setRoot} className="contents">
+      {children}
+      <SelectionBar
+        root={root}
+        {...actions}
+        floating
+        beforeAsk={(ask) => {
+          close?.();
+          ask();
+        }}
+      />
+    </div>
+  );
+}
 
 const gap = 8;
 
@@ -13,17 +59,33 @@ export function SelectionBar({
   root,
   ask,
   askAside,
+  floating = false,
+  page,
+  dismiss,
+  beforeAsk,
 }: {
   root: HTMLElement | null;
+  floating?: boolean;
+  page?: SelectedWords;
+  dismiss?: () => void;
+  beforeAsk?: (run: () => void) => void;
   ask: ((excerpt: Excerpt) => void) | null;
   /** Asks in the side chat of the session. */
   askAside?: ((excerpt: Excerpt) => void) | undefined;
 }) {
-  const [selected, setSelected] = useState<SelectedWords | null>(null);
+  const [local, setSelected] = useState<SelectedWords | null>(null);
+  const selected = page ?? local;
   const bar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!root) return;
+    if (page) {
+      const outside = (event: Event) => {
+        if (!bar.current?.contains(event.target as Node)) dismiss?.();
+      };
+      document.addEventListener("pointerdown", outside, true);
+      return () => document.removeEventListener("pointerdown", outside, true);
+    }
     let pressed = false;
     const read = () => {
       if (pressed) return;
@@ -46,13 +108,15 @@ export function SelectionBar({
       document.removeEventListener("pointerup", up);
       document.removeEventListener("pointercancel", up);
     };
-  }, [root]);
+  }, [root, page, dismiss]);
 
   const place = useCallback(() => {
     const element = bar.current;
     if (!element || !root || !selected) return;
     const words = selected.range.getBoundingClientRect();
-    const view = root.getBoundingClientRect();
+    const view = floating
+      ? new DOMRect(0, 0, innerWidth, innerHeight)
+      : root.getBoundingClientRect();
     const { width, height } = element.getBoundingClientRect();
     const above = words.top - height - gap;
     const below = words.bottom + gap;
@@ -61,36 +125,52 @@ export function SelectionBar({
     const left = words.left + (words.width - width) / 2;
     element.style.visibility =
       words.bottom < view.top || words.top > view.bottom ? "hidden" : "visible";
+    if (floating) {
+      const parent = element.offsetParent?.getBoundingClientRect();
+      element.style.zIndex = "60";
+      element.style.top = `${between(top, gap, lowest) - (parent?.top ?? 0)}px`;
+      element.style.left = `${between(left, gap, view.right - width - gap) - (parent?.left ?? 0)}px`;
+      return;
+    }
     element.style.top = `${between(top, view.top + gap, lowest) - view.top + root.offsetTop}px`;
     element.style.left = `${between(left, view.left + gap, view.right - width - gap) - view.left + root.offsetLeft}px`;
-  }, [root, selected]);
+  }, [root, selected, floating]);
   useLayoutEffect(place, [place]);
   useEffect(() => {
     if (!root || !selected) return;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     observer?.observe(root);
-    root.addEventListener("scroll", place, { passive: true });
+    const scrollRoot = floating ? document : root;
+    scrollRoot.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
     return () => {
       observer?.disconnect();
-      root.removeEventListener("scroll", place);
+      scrollRoot.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
     };
-  }, [root, selected, place]);
+  }, [root, selected, place, floating]);
 
-  if (!selected) return null;
+  if (!selected || !root) return null;
   const { excerpt } = selected;
   async function copy() {
     await navigator.clipboard.writeText(excerpt.text);
     document.getSelection()?.removeAllRanges();
     setSelected(null);
+    dismiss?.();
   }
   const then = (act: ((excerpt: Excerpt) => void) | null | undefined) =>
     act &&
     (() => {
       document.getSelection()?.removeAllRanges();
       setSelected(null);
-      act(excerpt);
+      dismiss?.();
+      if (beforeAsk) beforeAsk(() => act(excerpt));
+      else act(excerpt);
     });
-  return (
+  const toolbar = (
     <WordsBar key={excerpt.text} ref={bar} copy={copy} ask={then(ask)} askAside={then(askAside)} />
   );
+  return floating
+    ? createPortal(toolbar, root.closest('[role="dialog"]') ?? document.body)
+    : toolbar;
 }

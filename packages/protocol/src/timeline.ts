@@ -1,6 +1,10 @@
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
-import { messageAttachmentsSchema } from "./attachments.ts";
+import {
+  attachmentIdSchema,
+  maxMessageAttachments,
+  messageAttachmentsSchema,
+} from "./attachments.ts";
 import { maxAwaySessionLength } from "./away-sessions.ts";
 import { buildItemSchema } from "./builds.ts";
 import { proofItemSchema } from "./proofs.ts";
@@ -320,9 +324,13 @@ export type Question = z.output<typeof questionSchema>;
 export type RequestDetails = z.output<typeof requestDetailsSchema>;
 export type RequestKind = RequestDetails["kind"];
 
-export const questionAnswerSchema = z.object({
+const answerWords = z.object({
   chosen: z.array(boundedText(maxOptionLabelLength)).max(maxOptions),
   written: boundedText(maxWrittenLength).nullable(),
+});
+
+export const questionAnswerSchema = answerWords.extend({
+  attachments: z.array(attachmentIdSchema).min(1).max(maxMessageAttachments).optional(),
 });
 
 export type QuestionAnswer = z.output<typeof questionAnswerSchema>;
@@ -347,7 +355,9 @@ const requestItemFields = {
    * reason. When it did not, the words are the person's next message.
    */
   instead: boundedText(maxWrittenLength).optional(),
-  answers: z.array(questionAnswerSchema).optional(),
+  answers: z
+    .array(answerWords.extend({ attachments: messageAttachmentsSchema.optional() }))
+    .optional(),
   answeredBy: sessionAttributionSchema.optional(),
   trusted: z.boolean().optional(),
 };

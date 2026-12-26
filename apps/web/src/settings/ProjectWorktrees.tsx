@@ -1,20 +1,41 @@
+import { gitInitFeature } from "@whaleshark/protocol";
 import { useState } from "react";
+import { StartGit, firstCommit, insideRepository } from "../git";
 import { PathText } from "../git/PathText";
-import { useSource, type Bases, type WorktreeDefaults } from "../sessions";
+import {
+  hasFeature,
+  useConnection,
+  useSource,
+  type Bases,
+  type WorktreeDefaults,
+} from "../sessions";
 import { maxCopyIgnoredEntries } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { WorktreeInput } from "../worktrees/WorktreeInput";
 import { Switch } from "../ui/Switch";
-import { BasePicker, BasesStatus, defaultsChanged, useBases } from "../worktrees/Bases";
+import {
+  BasePicker,
+  BasesStatus,
+  defaultsChanged,
+  needsFirstCommit,
+  useBases,
+} from "../worktrees/Bases";
 
 export function ProjectWorktrees({ project }: { project: string }) {
+  const offersInit = hasFeature(useConnection(), gitInitFeature);
   const { bases, failure, reload } = useBases(project, "settings");
   return (
     <div className="px-3.5 pb-3 text-small">
+      {bases?.insideRepository && <p className="text-muted">{insideRepository}</p>}
       {bases ? (
         <WorktreeFields project={project} bases={bases} />
       ) : (
-        <BasesStatus failure={failure} reload={reload} />
+        <div className="flex flex-wrap items-center gap-2">
+          <BasesStatus failure={failure} reload={reload} />
+          {offersInit && failure?.code === "not_a_repository" && (
+            <StartGit target={{ project }} reload={reload} />
+          )}
+        </div>
       )}
     </div>
   );
@@ -106,25 +127,31 @@ function WorktreeFields({ project, bases }: { project: string; bases: Bases }) {
           Add
         </Button>
       </fieldset>
-      <Switch
-        label="Start new sessions in a worktree"
-        checked={saved.worktreeByDefault}
-        disabled={pending.worktreeByDefault}
-        onCheckedChange={(checked) => void save("worktreeByDefault", checked)}
-      />
-      {error("worktreeByDefault")}
-      <span>Start from</span>
-      <BasePicker
-        automatic
-        bases={bases}
-        value={saved.defaultBase}
-        disabled={pending.defaultBase}
-        onChange={(base) => void save("defaultBase", base)}
-      />
-      {error("defaultBase")}
-      <p className="text-muted">
-        Automatic is the main branch of the remote, or the current branch when there is none.
-      </p>
+      {needsFirstCommit(bases) ? (
+        <p className="text-muted">{firstCommit}</p>
+      ) : (
+        <>
+          <Switch
+            label="Start new sessions in a worktree"
+            checked={saved.worktreeByDefault}
+            disabled={pending.worktreeByDefault}
+            onCheckedChange={(checked) => void save("worktreeByDefault", checked)}
+          />
+          {error("worktreeByDefault")}
+          <span>Start from</span>
+          <BasePicker
+            automatic
+            bases={bases}
+            value={saved.defaultBase}
+            disabled={pending.defaultBase}
+            onChange={(base) => void save("defaultBase", base)}
+          />
+          {error("defaultBase")}
+          <p className="text-muted">
+            Automatic is the main branch of the remote, or the current branch when there is none.
+          </p>
+        </>
+      )}
     </div>
   );
 }

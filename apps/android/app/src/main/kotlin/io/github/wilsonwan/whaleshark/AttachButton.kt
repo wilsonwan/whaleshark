@@ -50,8 +50,14 @@ private sealed interface Pick {
     data class Reading(val selection: Selection) : Pick
 }
 
-private class Picker(private val context: Context) {
-    var pending by mutableStateOf<Pick?>(null)
+private class Picker(private val context: Context, private val picking: (Boolean) -> Unit) {
+    private var selection by mutableStateOf<Pick?>(null)
+    var pending: Pick?
+        get() = selection
+        set(value) {
+            selection = value
+            picking(value != null)
+        }
 
     fun discard() {
         when (val request = pending) {
@@ -114,13 +120,14 @@ internal fun AttachButton(
     menu: Boolean,
     change: (Boolean) -> Unit,
     rows: @Composable ColumnScope.() -> Unit = {},
+    picking: (Boolean) -> Unit = {},
     add: (List<PickedFile>, List<String>) -> Unit,
 ) {
     val select = LocalSelection.current ?: rememberSelection()
     if (!images && !files) return
     key(token, images, files) {
         val context = LocalContext.current.applicationContext
-        val picker = retain { Picker(context) }
+        val picker = retain { Picker(context, picking) }
         RetainedEffect(picker) { onRetire { picker.discard() } }
         fun fail(message: String) {
             picker.discard()

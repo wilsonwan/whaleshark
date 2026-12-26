@@ -188,6 +188,17 @@ test.each([false, true])(
   },
 );
 
+test("a copy keeps its build after the original is deleted", async () => {
+  const { h, build, copy, points, seq } = await copiedBuild();
+  points.db.prepare("DELETE FROM timeline_items WHERE session_id = ?").run(h.session);
+  h.builds.removeSessions([h.session]);
+  expect(h.builds.find(build).session).toBe(copy);
+  points.leave(copy, seq);
+  points.forgetLeft(copy);
+  h.builds.removeSessions([h.session]);
+  expect(() => h.builds.find(build)).toThrow("not kept");
+});
+
 test("evicting a shared build updates its visible copy", async () => {
   const { h, build, copy, points, seq } = await copiedBuild(testApk().length);
   points.leave(h.session, seq);

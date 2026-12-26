@@ -22,6 +22,8 @@ import {
 import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
+let nextUpload = 0;
+
 function isListener(value: unknown): value is (event: unknown) => void {
   return typeof value === "function";
 }
@@ -73,6 +75,7 @@ contextBridge.executeInMainWorld({
 });
 
 contextBridge.exposeInMainWorld("whaleshark", {
+  media: (...args: unknown[]) => ipcRenderer.invoke(serverChannels.media, ...args),
   ...(startup?.update && {
     update: {
       state: updateAction("state"),
@@ -131,7 +134,8 @@ contextBridge.exposeInMainWorld("whaleshark", {
       folder: () => ipcRenderer.invoke(linuxChannels.folder),
       setUp: () => ipcRenderer.send(linuxChannels.setUp),
       restartWindows: () => ipcRenderer.invoke(linuxChannels.restartWindows),
-      enableSystemd: () => ipcRenderer.invoke(setupChannels.action, "enableSystemd", "local"),
+      enableSystemd: (id: unknown) =>
+        ipcRenderer.invoke(setupChannels.action, "enableSystemd", "local", id),
       phones: {
         state: () => ipcRenderer.invoke(linuxPhonesChannels.state),
         onChange: (listener: unknown) => listen(linuxPhonesChannels.changed, listener),
@@ -288,18 +292,36 @@ contextBridge.exposeInMainWorld("whaleshark", {
       machine: unknown,
       connection: unknown,
       selection: unknown,
-    ) =>
-      bytes instanceof ArrayBuffer && bytes.byteLength <= maxFileBytes
-        ? ipcRenderer.invoke(
-            serverChannels.upload,
-            params,
-            bytes,
-            id,
-            machine,
-            connection,
-            selection,
-          )
-        : undefined,
+    ) => {
+      const invoke = (data: ArrayBuffer | number) =>
+        ipcRenderer.invoke(serverChannels.upload, params, data, id, machine, connection, selection);
+      if (typeof bytes !== "function")
+        return bytes instanceof ArrayBuffer && bytes.byteLength <= maxFileBytes
+          ? invoke(bytes)
+          : undefined;
+      const key = ++nextUpload;
+      const read = bytes as (offset: number, length: number) => Promise<unknown>;
+      const part = (
+        _event: unknown,
+        source: number,
+        request: number,
+        offset: number,
+        length: number,
+      ) => {
+        if (key !== source) return;
+        const answer = (data: unknown) =>
+          ipcRenderer.send(
+            serverChannels.uploadPart,
+            request,
+            data instanceof ArrayBuffer && data.byteLength === length ? data : undefined,
+          );
+        void Promise.resolve()
+          .then(() => read(offset, length))
+          .then(answer, () => answer(undefined));
+      };
+      ipcRenderer.on(serverChannels.uploadPart, part);
+      return invoke(key).finally(() => ipcRenderer.off(serverChannels.uploadPart, part));
+    },
     dropUpload: (id: unknown, machine: unknown, connection: unknown) =>
       ipcRenderer.send(serverChannels.dropUpload, id, machine, connection),
     sendData: (transfer: unknown, bytes: unknown, machine: unknown, connection: unknown) =>

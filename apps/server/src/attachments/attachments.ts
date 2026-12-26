@@ -102,6 +102,7 @@ export interface AttachmentsOptions {
 }
 
 export interface SessionAttachments {
+  removeFiles(ids: readonly string[]): void;
   /**
    * Checks a message's attachments before anything changes, in this order: each names a stored
    * attachment, else `not_found`; each is pending, or sent with `again`, else `already_sent`; the
@@ -189,7 +190,7 @@ export class Attachments implements SessionAttachments {
   #write: WriteBytes;
   #store: AttachmentStore;
   #folder: string;
-  #uploads = new Set<Pick<Upload, "id" | "size">>();
+  #uploads = new Set<Upload | Pick<Upload, "id" | "size">>();
   #perConnection = new Map<Transfers, number>();
   #heldBy = new Map<object, readonly string[]>();
   #held = new Map<string, number>();
@@ -373,6 +374,19 @@ export class Attachments implements SessionAttachments {
     return result;
   }
 
+  cancelUpload(transfer: number, transfers: Transfers) {
+    for (const upload of this.#uploads) {
+      if ("transfers" in upload && upload.transfers === transfers && upload.transfer === transfer) {
+        this.#fail(
+          upload,
+          "cancelled",
+          new MethodError(errorCode.requestClosed, "The upload was cancelled."),
+        );
+        return;
+      }
+    }
+  }
+
   check(
     ids: readonly string[],
     agent: string,
@@ -423,14 +437,23 @@ export class Attachments implements SessionAttachments {
     return found.map((attachment) => this.#described(attachment));
   }
 
-  async readImage(
+  readImage(id: string, offset: number, maxBytes: number) {
+    return this.readPart(id, offset, maxBytes, true);
+  }
+
+  async readPart(
     id: string,
     offset: number,
     maxBytes: number,
+    image = false,
   ): Promise<{ size: number; bytes: Buffer }> {
     const attachment = this.#store.get(id);
-    const missing = () => new MethodError(errorCode.notFound, "This picture is no longer stored.");
-    if (attachment?.kind !== "image") throw missing();
+    const missing = () =>
+      new MethodError(
+        errorCode.notFound,
+        image ? "This picture is no longer stored." : "This attachment is no longer stored.",
+      );
+    if (!attachment || (image && attachment.kind !== "image")) throw missing();
     const path = join(this.#folder, attachment.id, attachment.file);
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => {
       throw missing();

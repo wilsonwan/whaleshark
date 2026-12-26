@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -121,7 +122,10 @@ internal fun FilesRoute(
                     if (request != null) sessions.composer?.takeIf { it.id == id }?.suggest(request)
                     back()
                 }
-            else -> FilesScreen(files, project?.name ?: title, changes, row?.session?.project, back)
+            else ->
+                CompositionLocalProvider(LocalQuotes provides sessions.quoteActions(id, back)) {
+                    FilesScreen(files, project?.name ?: title, changes, row?.session?.project, back)
+                }
         }
     }
 }
@@ -224,6 +228,18 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         Text("This file changed on disk.")
         Action("Reload", "file-reload") { files.reload() }
     }
+    if (book.version != null && isMediaName(book.path) && MEDIA in connection?.features.orEmpty()) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            MediaFile(
+                files.machine,
+                MediaSource.File(files.session, book.path),
+                book.path,
+                book.version,
+            )
+            Text(fileSize(book.size), style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
     if (shown != null && shown != FileView.Svg) return ShownText(files, book, shown)
     if (book.kind != ContentKind.TEXT || shown == FileView.Svg) {
         val notice =
@@ -278,7 +294,8 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
     }
     val revision = book.revision
     val digits = book.lines.toString().length
-    SelectionContainer {
+    val complete = book.quotable && !files.loading && files.failure == null
+    val content: @Composable () -> Unit = {
         LazyColumn(
             Modifier.fillMaxSize().testTag("file-lines").horizontalScroll(rememberScrollState()),
             state,
@@ -291,12 +308,21 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
                         Modifier.background(MaterialTheme.colorScheme.secondaryContainer)
                     else Modifier
                 Row(row.testTag("line-$number")) {
+                    val label: @Composable () -> Unit = {
+                        Text(
+                            "${number.toString().padStart(digits)}  ",
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    if (complete) DisableSelection(label) else label()
                     Text(
-                        "${number.toString().padStart(digits)}  ",
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        remember(index, revision) { revealHidden(book.line(index)) },
+                        remember(index, revision) {
+                            buildAnnotatedString {
+                                pushStringAnnotation("line", number.toString())
+                                append(revealHidden(book.line(index)))
+                                pop()
+                            }
+                        },
                         inlineContent = marks,
                         fontFamily = FontFamily.Monospace,
                         softWrap = false,
@@ -305,4 +331,27 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
             }
         }
     }
+    if (complete) Selectable(source = { fileSource(book.path, it) }, content = content)
+    else SelectionContainer(content = content)
+}
+
+internal val FileBook.quotable
+    get() =
+        next == null &&
+            !changed &&
+            !clipped &&
+            revision > 0 &&
+            path.substringAfterLast('.', "").lowercase() in setOf("md", "markdown", "mdown", "mkd")
+
+internal fun fileSource(path: String, texts: List<AnnotatedString>): String? {
+    val lines =
+        texts
+            .filter { it.isNotBlank() }
+            .map {
+                it.getStringAnnotations("line", 0, it.length).firstOrNull()?.item?.toIntOrNull()
+                    ?: return null
+            }
+    val first = lines.minOrNull() ?: return null
+    val last = lines.max()
+    return if (first == last) "$path:$first" else "$path:$first-$last"
 }

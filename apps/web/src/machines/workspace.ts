@@ -10,11 +10,14 @@ import {
   folderPinsFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
+  noFolderFeature,
   sharedProjectsFeature,
+  sessionSearchFeature,
   goOnFeature,
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  deleteSessionFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -80,8 +83,10 @@ function sampleConnection(id: string, name: string): MachineState {
       keepRunsFeature,
       manualWakeFeature,
       suggestNameFeature,
+      deleteSessionFeature,
       sayInsteadFeature,
       newFolderFeature,
+      noFolderFeature,
       gitFoldersFeature,
       gitCommitsFeature,
       gitSwitchFeature,
@@ -92,6 +97,7 @@ function sampleConnection(id: string, name: string): MachineState {
       folderPinsFeature,
       gitHubRepositoriesFeature,
       sharedProjectsFeature,
+      sessionSearchFeature,
     ],
     protocol: 1,
   };
@@ -267,7 +273,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
         ready(source.getConnection())
           ? git.account(refresh)
           : Promise.resolve(failed(appFailures.not_connected)),
-      status: (id) => call(id, (key) => git.status(key)),
+      status: (id, after) => call(id, (key) => git.status(key, after)),
       diff: (id, request) => call(id, (key) => git.diff(key, request)),
       commits: (id, offset) => call(id, (key) => git.commits(key, offset)),
       baseFiles: (id, commit) => call(id, (key) => git.baseFiles(key, commit)),
@@ -281,6 +287,8 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       fetch: (id, run) => call(id, (key) => git.fetch(key, run)),
       pull: (id, run) => call(id, (key) => git.pull(key, run)),
       push: (id, run) => call(id, (key) => git.push(key, run)),
+      owners: (id) => call(id, (key) => git.owners(key)),
+      putOnGitHub: (id, fields) => call(id, (key) => git.putOnGitHub(key, fields)),
       getPullRequest: (id) => call(id, (key) => git.getPullRequest(key)),
       refreshPullRequest: (id, force) => call(id, (key) => git.refreshPullRequest(key, force)),
       generate: (id, comparison) => call(id, (key) => git.generate(key, comparison)),

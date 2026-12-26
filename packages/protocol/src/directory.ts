@@ -58,6 +58,9 @@ export const maxAwakeProblemLength = 32;
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
+export const archiveAfterMergeSchema = z.enum(["off", "now", "day", "week"]);
+export type ArchiveAfterMerge = z.infer<typeof archiveAfterMergeSchema>;
+
 export const subagentSettings = {
   subagentDepth: z.int().min(1).max(8),
   subagentsRunning: z.int().min(1).max(16),
@@ -101,6 +104,14 @@ export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 
 /** An open word: a client treats one it does not know as it treats null. */
 export const linkWordSchema = z.string().regex(/^[a-z-]{1,32}$/);
+export const sessionSearchSchema = z.object({
+  branch: boundedText(maxPathLength).optional(),
+  links: z
+    .array(z.object({ number: safeCount().positive(), title: boundedText(300).or(z.literal("")) }))
+    .max(100),
+});
+export type SessionSearch = z.output<typeof sessionSearchSchema>;
+
 export const linksSummarySchema = z.object({
   pulls: safeCount(),
   issues: safeCount(),
@@ -494,6 +505,7 @@ export const entityKinds = {
       detectedIcon: boundedText(maxMachineIconLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
+      deletedSession: entityIdSchema.optional(),
       /**
        * What was in the way when the server last tried to keep its computer awake. An open string.
        * Absent while nothing was, and from older servers.
@@ -513,6 +525,7 @@ export const entityKinds = {
       z.object({
         /** The project's name, for people. Two projects may have the same name. */
         name: boundedText(maxProjectNameLength),
+        withoutFolder: z.literal(true).optional(),
         /** The folder's real path. No two projects have the same path. */
         path: boundedText(maxPathLength),
         /** Absent from older servers. */
@@ -653,6 +666,7 @@ export const entityKinds = {
         wentBack: z.object({ files: z.boolean() }).optional(),
         /** Absent while nothing is linked, and from older servers. */
         links: linksSummarySchema.optional(),
+        search: sessionSearchSchema.optional(),
         /**
          * How many links of guests to it work, and how many pages show it to them now. Absent while
          * there is no link, and from older servers.
@@ -695,6 +709,7 @@ export const entityKinds = {
       subagentsRunning: subagentSettings.subagentsRunning.optional(),
       subagentFailures: subagentSettings.subagentFailures.optional(),
       continueAfterLimit: z.boolean().optional(),
+      archiveAfterMerge: archiveAfterMergeSchema.optional(),
       snoozeUntilLimit: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
@@ -708,6 +723,7 @@ export const entityKinds = {
       keepRecord: z.boolean().optional(),
       /** Whether apps may update the server without being asked. Absent from older servers. */
       updateByItself: z.boolean().optional(),
+      updateAgents: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */

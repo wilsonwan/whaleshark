@@ -22,6 +22,7 @@ export function joinProjects(projects: readonly Project[]): readonly JoinedProje
   if (known) return known;
   const groups = new Map<string, Project[]>();
   for (const project of projects) {
+    if (project.withoutFolder) continue;
     const key = joinKey(project);
     const group = groups.get(key);
     if (!group) groups.set(key, [project]);

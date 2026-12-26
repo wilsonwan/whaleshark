@@ -163,7 +163,7 @@ internal class ComposerState(
 
     private var error by mutableStateOf<String?>(null)
     override var failure: String?
-        get() = error ?: machine.drafts.warnings[key]
+        get() = error ?: held.failure ?: machine.drafts.warnings[key]
         set(value) {
             tooOldToSwitch = false
             if (value == null) machine.drafts.warnings.remove(key)
@@ -252,7 +252,7 @@ internal class ComposerState(
 
     /** A message that takes the place of a sent one ends the running turn, so it never waits. */
     fun nextAction(session: EntityData.Session, agent: Agent?) =
-        if (replacing != null) SendAction.SEND else session.sendAction(agent)
+        if (epoch == null || replacing != null) SendAction.SEND else session.sendAction(agent)
 
     /** Without a [connection] the message waits on this phone, and so does a change to one. */
     fun send(
@@ -261,12 +261,14 @@ internal class ComposerState(
         agent: String,
         action: SendAction,
         away: Boolean = false,
+        accepted: (() -> Unit)? = null,
     ): Boolean {
         val entry = editing
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
         fun ready(row: EntityData.Session) =
             !dictating && !reserved && row.agent == agent && draft === sent && sent.sendable
         if (entry != null && !held.changes) {
+            val revision = machine.drafts.editRevision(key)
             fun eligible(row: EntityData.Session) =
                 editing == entry &&
                     ready(row) &&
@@ -280,6 +282,7 @@ internal class ComposerState(
                         sent.message,
                         sent.attachments,
                         sent.excerpts.quoteLinks(),
+                        revision,
                     )
                 }
         }
@@ -302,7 +305,14 @@ internal class ComposerState(
         } else {
             val replaces = replacing
             failure = null
-            machine.unsent.add(id, content, action.delivery, row, replaces = replaces) {
+            machine.unsent.add(
+                id,
+                content,
+                action.delivery,
+                row,
+                replaces = replaces,
+                accepted = accepted,
+            ) {
                 if (draft === sent) draft = Draft()
                 machine.drafts.endEdit(key)
                 input.moveCaret(draft.text.length)
@@ -316,7 +326,11 @@ internal class ComposerState(
      * may have started or ended since the press, so [chosen] counts only where it still applies.
      * The [after] is as in [Sent]. False when it could not send.
      */
-    fun sendWritten(chosen: SendAction, after: () -> Long): Boolean {
+    fun sendWritten(
+        chosen: SendAction,
+        accepted: (() -> Unit)? = null,
+        after: () -> Long,
+    ): Boolean {
         val session = session() ?: return false
         val connection = machine.connection
         val agent = connection?.let { machine.agents.agent(it, session.agent) }
@@ -325,7 +339,8 @@ internal class ComposerState(
         val action = if (chosen == SendAction.INSTEAD && now == SendAction.STEER) chosen else now
         val written = draft
         val place = if (shown) after() else null
-        val sends = send(connection, written, session.agent, action, away = true)
+        val sends =
+            send(connection, written, session.agent, action, away = true, accepted = accepted)
         if (sends && place != null) showSent(written, action, place)
         return sends
     }
@@ -369,14 +384,14 @@ internal class ComposerState(
         }
     }
 
-    private fun edit(entry: QueueEntry) = edit(entry.id, entry.asDraft())
+    private fun edit(entry: QueueEntry) = edit(entry.id, entry.asDraft(), entry.revision)
 
     /**
      * Takes the message [entry] to the box, where [stopEditing] or a save ends it. It keeps its
      * place.
      */
-    fun edit(entry: String, draft: Draft) {
-        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft)) return
+    fun edit(entry: String, draft: Draft, revision: Long? = null) {
+        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft, revision = revision)) return
         before = draft
         failure = null
         input.moveCaret(draft.text.length)

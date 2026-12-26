@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  gitCommitIdSchema,
   gitDiffHiddenReasons,
   gitPathSchema,
   maxGitDiffLineLength,
@@ -24,12 +25,14 @@ export const forgeChangedFileSchema = z
     additions: safeCount(),
     deletions: safeCount(),
     binary: z.boolean(),
+    blob: gitCommitIdSchema.optional(),
   })
   .refine((file) => (file.change === "renamed") === (file.oldPath !== undefined));
 
 export const forgeFileDiffSchema = z
   .object({
     diff: fileChangeSchema,
+    fallback: z.enum(["history", "unavailable"]).optional(),
     shown: z.union([z.literal(true), z.enum([...gitDiffHiddenReasons, "unavailable"])]),
     added: safeCount().nullable(),
     removed: safeCount().nullable(),

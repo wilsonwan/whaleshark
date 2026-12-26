@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -29,10 +30,11 @@ internal fun directory(
     state: String = "idle",
     previous: Long? = null,
     entitySeq: Long = seq,
+    id: String = "s",
 ) =
     Json.parseToJsonElement(
             """{"epoch":"e","seq":$seq,${if (previous == null) """"reset":true""" else """"previous":$previous"""},
-            "entities":[{"kind":"session","id":"s","seq":$entitySeq,"data":{"project":"p","agent":"a",
+            "entities":[{"kind":"session","id":"$id","seq":$entitySeq,"data":{"project":"p","agent":"a",
             "title":"s","state":"$state","created":1,"lastActivity":1}}]}"""
         )
         .jsonObject
@@ -44,7 +46,11 @@ internal fun protocol(
 ) =
     ScriptedServer().apply {
         greeting = Hello(major, features, AppInfo("server", version))
-        answer = { Reply.Success(it.id, directory(1)) }
+        answer = {
+            if (it.method == "server.activity")
+                Reply.Failure(it.id, ReplyError("unknown_method", "Unknown method."))
+            else Reply.Success(it.id, directory(1))
+        }
     }
 
 internal class Scripts {

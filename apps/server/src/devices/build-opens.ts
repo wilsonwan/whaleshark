@@ -72,6 +72,7 @@ function choose(list: DeviceList, session: string, wanted: string | undefined): 
 export class BuildOpens {
   readonly #options: BuildOpensOptions;
   readonly #openings = new Map<string, Opening>();
+  #seq = 0;
 
   constructor(options: BuildOpensOptions) {
     this.#options = options;
@@ -91,7 +92,7 @@ export class BuildOpens {
       opening = {
         device: device.id,
         before: device.id,
-        build: { id: build.id, state: "starting" },
+        build: { id: build.id, state: "starting", seq: ++this.#seq },
         end: new AbortController(),
       };
       this.#place(opening, device.id);
@@ -215,7 +216,7 @@ export class BuildOpens {
   }
 
   #tell(opening: Opening, build: DeviceBuild): void {
-    opening.build = build;
+    opening.build = { ...build, seq: opening.build.seq };
     this.#options.changed();
   }
 

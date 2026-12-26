@@ -38,9 +38,12 @@ internal class SpeechOn(
         }
     }
 
-    suspend fun listen() =
+    suspend fun listen(changed: () -> Unit = {}) =
         sessions.link.events.collect { raw ->
-            (readDictationEvent(raw) as? DictationEvent.Changed)?.let { state = it.state }
+            (readDictationEvent(raw) as? DictationEvent.Changed)?.let {
+                state = it.state
+                changed()
+            }
         }
 
     fun change(call: suspend DictationCalls.(Connected) -> SessionResult<Unit>) {

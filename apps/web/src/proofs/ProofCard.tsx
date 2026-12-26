@@ -5,7 +5,7 @@ import { PicturesSession, useNear, usePicture } from "../pictures";
 import { useSourceState } from "../sessions";
 import type { ProofItem } from "../timeline";
 import { Revealed } from "../ui/Revealed";
-import { momentText } from "./notes";
+import { momentText } from "../ui/TimeLine";
 import { ProofReview } from "./ProofReview";
 
 export const proofKinds: Record<ProofShows["kind"], string> = {

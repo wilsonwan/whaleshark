@@ -138,6 +138,7 @@ export const worktreesBasesParamsSchema = z.object({ project: entityIdSchema });
 export const shortCommitIdSchema = z.string().regex(/^[0-9a-f]{4,64}$/, "expected a commit id");
 
 export const worktreesBasesResultSchema = z.object({
+  insideRepository: z.literal(true).optional(),
   current: z.object({
     /** Null when the HEAD is detached. */
     branch: baseNameSchema.nullable(),

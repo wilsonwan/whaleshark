@@ -1,4 +1,4 @@
-import type { ChoiceReach } from "@whaleshark/protocol";
+import type { Attachment, ChoiceReach } from "@whaleshark/protocol";
 import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
 import { count } from "../ui/count";
@@ -131,6 +131,7 @@ export interface RequestSummary {
 /** The answer to one question: the labels of the options chosen, and the written answer. */
 export interface QuestionAnswer {
   chosen: readonly string[];
+  attachments?: readonly Attachment[] | undefined;
   written: string | null;
 }
 
@@ -376,8 +377,9 @@ export function closeRecord(details: RequestDetails, answer: Answer): ClosedReco
   if (details.kind === "question" && answer.kind === "question") {
     if (answer.answers === null) return { details, outcome: "dismissed" };
     if (answer.answers.length !== details.questions.length) return null;
-    const answers = answer.answers.map(({ chosen, written }) => ({
+    const answers = answer.answers.map(({ chosen, written, attachments }) => ({
       chosen: [...chosen],
+      ...(attachments?.length && { attachments }),
       written,
     }));
     return { details, outcome: "answered", answers };

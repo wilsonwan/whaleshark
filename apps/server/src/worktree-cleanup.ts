@@ -43,13 +43,17 @@ type Decision = { skip: Skip } | { choice: Choice } | { match: Match } | null;
 
 interface Options {
   clock: SessionClock;
-  store: Pick<SessionStore, "worktreesIn" | "worktree" | "session" | "worktreeUsers">;
+  store: Pick<
+    SessionStore,
+    "worktreesIn" | "worktree" | "detachedWorktree" | "session" | "worktreeUsers"
+  >;
   sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
   terminals: Pick<Terminals, "settleSession" | "list" | "opening">;
   sessionWorktrees: Pick<SessionWorktrees, "starting" | "removeChecked">;
   worktrees: Pick<Worktrees, "check">;
   checks: Pick<CleanupChecks, "merged" | "inspect">;
   pullRequests: Pick<PullRequests, "refresh">;
+  cleanPrivateFolders?: () => void;
   settings: () => Pick<SettingsValues, "worktreeIdleDays" | "worktreeSweep">;
   log: (line: string) => void;
   fail: (error: unknown) => void;
@@ -163,6 +167,7 @@ export class WorktreeCleanup {
           if (!this.#active(generation)) return;
           const window = new CleanupWindow(clock, 30 * minute, this.#stop.signal);
           try {
+            this.#options.cleanPrivateFolders?.();
             await this.#sweep(window, generation);
           } finally {
             window.close();
@@ -227,7 +232,16 @@ export class WorktreeCleanup {
     const rows: Candidate[] = [];
     for (const row of store.worktreesIn(sweep ? ["ready"] : ["ready", "missing"])) {
       const { session } = row;
-      if (!session || store.session(session)?.worktree?.id !== row.id) continue;
+      if (!session) {
+        rows.push({
+          ...row,
+          session: row.id,
+          detached: true,
+          lastUsed: Math.max(row.created, row.lastTurnEnd ?? 0),
+        });
+        continue;
+      }
+      if (store.session(session)?.worktree?.id !== row.id) continue;
       const data = sessions.read({ sessions: [session] }).sessions[0]?.data;
       if (data && data.project === row.project)
         rows.push({
@@ -242,29 +256,31 @@ export class WorktreeCleanup {
   #excluded(record: Candidate): Skip | undefined {
     const { sessions, store, sessionWorktrees, clock } = this.#options;
     const { session } = record;
-    const data = sessions.read({ sessions: [session] }).sessions[0]?.data;
-    if (!data?.worktree || data.worktree.state !== record.state) return changed;
+    const data = record.detached
+      ? undefined
+      : sessions.read({ sessions: [session] }).sessions[0]?.data;
+    if (!record.detached && data?.worktree?.state !== record.state) return changed;
     for (const id of store.worktreeUsers(session)) {
       const state =
-        id === session ? data.state : sessions.read({ sessions: [id] }).sessions[0]?.data.state;
+        id === session ? data?.state : sessions.read({ sessions: [id] }).sessions[0]?.data.state;
       if (state === "working" || state === "needs-you")
         return { reason: "working", message: "The session is working or needs you." };
     }
     if (sessionWorktrees.starting(record.id))
       return { reason: "starting", message: "The session is starting." };
-    const row = store.worktree(record.id);
+    const row = record.detached ? store.detachedWorktree(record.id) : store.worktree(record.id);
     if (
       !row ||
-      row.session !== session ||
+      row.session !== (record.detached ? null : session) ||
       row.project !== record.project ||
-      store.session(session)?.worktree?.id !== record.id ||
+      (!record.detached && store.session(session)?.worktree?.id !== record.id) ||
       row.state !== record.state ||
       row.folder !== record.folder ||
       row.branch !== record.branch ||
       row.repository !== record.repository
     )
       return changed;
-    const used = Math.max(row.lastTurnEnd ?? 0, row.created, data.lastActivity);
+    const used = Math.max(row.lastTurnEnd ?? 0, row.created, data?.lastActivity ?? 0);
     if (clock.now() - used < hour)
       return { reason: "recent", message: "The session was used in the last hour." };
     if (used !== record.lastUsed) return changed;
@@ -292,6 +308,7 @@ export class WorktreeCleanup {
   async #refresh(record: Candidate, window: CleanupWindow, plan: Plan) {
     const { sessions, pullRequests } = this.#options;
     const { session } = record;
+    if (record.detached) return;
     if (sessions.pullRequest(session) && plan.forge === "none") plan.forge = "ok";
     if (record.state === "missing" || !(await window.read(owned(record)))) return;
     try {
@@ -554,11 +571,12 @@ export class WorktreeCleanup {
         const outcome = await this.#remove(choice, false, window, generation);
         if (outcome.outcome === "removed" && choice.item.why === "merged") {
           removed++;
-          sessions.addNotice(
-            record.session,
-            notice(record, choice.item.evidence, outcome),
-            "cleanup",
-          );
+          if (!record.detached)
+            sessions.addNotice(
+              record.session,
+              notice(record, choice.item.evidence, outcome),
+              "cleanup",
+            );
         } else if (outcome.outcome === "changed") changes++;
         else if (outcome.outcome === "refused") failures++;
       } catch (error) {

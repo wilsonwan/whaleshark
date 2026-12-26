@@ -100,7 +100,7 @@ class ComposerDictationTest {
         fun run() = scope.testScheduler.runCurrent()
 
         suspend fun open(supported: Boolean = true) {
-            if (supported) fake.features = listOf("dictation")
+            if (supported) fake.features = fake.features + "dictation"
             fake.capabilities("files", "steer")
             fake.connect()
             machine.selected.value = "s"
@@ -125,6 +125,98 @@ class ComposerDictationTest {
                 put("tentative", tentative)
             }
             run()
+        }
+    }
+
+    @Test
+    fun onlyTheSessionComputerCanDictateWithoutEngineSelection() = runTest {
+        val other = Rig(this)
+        other.open()
+        with(Rig(this)) {
+            open()
+            machine.dictationMachine = { other.machine }
+            press()
+            assertEquals(0, mic.starts)
+            assertTrue(other.fake.params("dictation.begin").isEmpty())
+            assertTrue(owner.failure.orEmpty().contains("too old"))
+        }
+    }
+
+    @Test
+    fun theChosenComputerListensAndTheSessionKeepsTheWords() = runTest {
+        val other = Rig(this)
+        val shared = sharedSettings(backgroundScope)
+        val voice = VoiceSettings(shared = shared)
+        other.fake.keepsSettings()
+        other.fake.savedSettings.keep("dictation.with", JsonPrimitive("model"), 1)
+        other.fake.savedSettings.keep("dictation.modelComputer", JsonPrimitive("kiln"), 1)
+        voice.load()
+        shared.follow("kiln", other.fake)
+        other.fake.features += "dictation-engines"
+        other.open()
+        assertEquals("kiln", voice.computer(false))
+        with(Rig(this)) {
+            open()
+            fake.answers("dictation.wordList") { params ->
+                buildJsonObject {
+                    put("project", params.getValue("project"))
+                    put("limit", 500)
+                    putJsonArray("terms") {
+                        addJsonObject {
+                            put("id", "t")
+                            put("updated", 1)
+                            put("term", "Minke")
+                            putJsonArray("heardAs") { add("Minky") }
+                        }
+                    }
+                }
+            }
+            machine.dictationMachine = { cloud ->
+                when (voice.computer(cloud)) {
+                    "kiln" -> other.machine
+                    null -> machine
+                    else -> null
+                }
+            }
+            press()
+            assertTrue(mic.samples(shortArrayOf(1)))
+            run()
+            for (method in listOf("dictation.subscribe", "dictation.begin", "dictation.audio")) {
+                assertEquals(method, 1, other.fake.params(method).size)
+                assertTrue(fake.params(method).isEmpty())
+            }
+            assertFalse("project" in other.fake.params("dictation.begin").single())
+            assertEquals(listOf(wordList("p").params), fake.params("dictation.wordList"))
+            val terms = listOf(DictationTerm("Minke", listOf("Minky")))
+            assertEquals(
+                beginDictation(null, "fake", "local", terms).params,
+                other.fake.params("dictation.begin").single(),
+            )
+            other.fake.piece("hello")
+            press()
+            other.fake.ended()
+            run()
+            assertEquals("hello", owner.draft.text)
+            assertEquals("", other.owner.draft.text)
+            assertFalse(owner.dictating)
+        }
+    }
+
+    @Test
+    fun losingTheChosenComputerStopsRecordingWithoutSwitchingToTheSession() = runTest {
+        val other = Rig(this)
+        other.fake.features += "dictation-engines"
+        other.open()
+        with(Rig(this)) {
+            open(false)
+            machine.dictationMachine = { other.machine }
+            press()
+            assertTrue(owner.dictating)
+            other.fake.drop()
+            run()
+            assertFalse(owner.dictating)
+            assertEquals(1, mic.releases)
+            assertTrue(fake.params("dictation.begin").isEmpty())
         }
     }
 
@@ -208,6 +300,69 @@ class ComposerDictationTest {
             assertEquals(2, fake.params("dictation.subscribe").size)
             assertEquals(beginDictation("p", null).params, fake.params("dictation.begin").last())
             controller.cancel(owner)
+        }
+    }
+
+    @Test
+    fun refusedPasteFollowsShorterDictationAndRevision() = runTest {
+        checkRefusedPaste("original", TextRange(8), "short", "new") { "new$it" }
+    }
+
+    @Test
+    fun refusedPasteKeepsDictatedWordsWithTheSameEnding() = runTest {
+        checkRefusedPaste("Review this", TextRange(7, 11), "Check this") { "${it}Check this" }
+    }
+
+    @Test
+    fun refusedPasteKeepsDictatedWordsAfterDeletingTheOriginal() = runTest {
+        checkRefusedPaste(
+            "Review",
+            TextRange(0, 6),
+            "Review this",
+            dictateAt = TextRange(6),
+            beforeRefusal = {
+                assertEquals("Review Review this", draft.text)
+                change(TextFieldValue(draft.text, TextRange(0, 7)))
+                type(TextFieldValue("Review this", TextRange(0)))
+            },
+        ) {
+            "${it}Review this"
+        }
+    }
+
+    private suspend fun TestScope.checkRefusedPaste(
+        original: String,
+        selection: TextRange,
+        spoken: String,
+        revision: String? = null,
+        dictateAt: TextRange = TextRange(0, original.length),
+        beforeRefusal: MessageInput.() -> Unit = {},
+        expected: (String) -> String,
+    ) {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            val paste = "x".repeat(5001)
+            val gate = fake.hold("attachments.upload")
+            fake.failNext("attachments.upload", "internal", "full")
+            input.change(TextFieldValue(original, selection))
+            val pasted = original.replaceRange(selection.min, selection.max, paste)
+            input.type(TextFieldValue(pasted, TextRange(selection.min + paste.length)))
+            run()
+            input.change(TextFieldValue(original, dictateAt))
+            press()
+            controller.stop(owner)
+            run()
+            fake.piece(spoken)
+            if (revision != null) fake.piece(revision, revise = true)
+            fake.ended()
+            run()
+            input.beforeRefusal()
+            assertEquals(revision ?: spoken, owner.draft.text)
+            gate.complete(Unit)
+            run()
+            assertEquals(expected(paste), owner.draft.text)
+            assertTrue(owner.draft.chips.isEmpty())
         }
     }
 

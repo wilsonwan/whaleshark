@@ -4,6 +4,7 @@ import type { ConversationPoint } from "../adapter.ts";
 import type { Builds } from "../builds/builds.ts";
 import type { Proofs } from "../proofs/proofs.ts";
 import type { SessionRecord } from "../session-store.ts";
+import { sentAttachments, deleteUnshared } from "../attachments/store.ts";
 import type { Folder } from "./file-points.ts";
 
 /** What the agent knew and did in one turn, and the files before and after it. */
@@ -103,6 +104,15 @@ export class PointStore {
       .prepare("SELECT * FROM turn_points WHERE session_id = ? AND left_at > 0 ORDER BY turn")
       .all(session)
       .map(turnPoint);
+  }
+
+  hasUserMessageAfter(session: string, seq: number): boolean {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM timeline_items WHERE session_id = ? AND seq > ?
+        AND json_extract(body, '$.kind') = 'user' LIMIT 1`)
+        .get(session, seq) !== undefined
+    );
   }
 
   /** Whether no message and no compaction lies between a `seq` and a turn. */
@@ -268,7 +278,7 @@ export class PointStore {
     session: string,
     at: number,
     files: { builds: Pick<Builds, "keptIds">; proofs: Pick<Proofs, "missing"> },
-  ): void {
+  ): string[] {
     const cards = this.db
       .prepare(`SELECT seq, body, json_extract(body, '$.kind') AS kind
         FROM left_items WHERE session_id = ? AND kind IN ('proof', 'build') AND json_extract(body, '$.state') = 'ready'`)
@@ -285,7 +295,7 @@ export class PointStore {
         WHERE session_id = ? AND seq = ?`)
         .run(session, Number(row.seq));
     }
-    this.drop(session, at);
+    const removed = this.drop(session, at);
     this.db
       .prepare(`INSERT INTO timeline_items (${itemColumns})
         SELECT session_id, seq, id, rev, open, body,
@@ -296,10 +306,12 @@ export class PointStore {
       .prepare("UPDATE turn_points SET left_at = NULL WHERE session_id = ? AND left_at > 0")
       .run(session);
     this.db.prepare("DELETE FROM left_items WHERE session_id = ?").run(session);
+    return removed;
   }
 
   /** What left is gone for good. */
-  forgetLeft(session: string): void {
+  forgetLeft(session: string): string[] {
+    const sent = sentAttachments(this.db, session, "left_items");
     this.db
       .prepare(`${keepMessageKeys} FROM left_items
         WHERE session_id = ? AND json_extract(body, '$.kind') = 'user'`)
@@ -315,16 +327,21 @@ export class PointStore {
     this.db
       .prepare("UPDATE sessions SET went_back = NULL, copy_of = NULL WHERE id = ?")
       .run(session);
+    return deleteUnshared(this.db, sent);
   }
 
-  /** Takes the items and turns after a `seq` away for good. */
-  drop(session: string, at: number): void {
+  /** Takes the items and turns after a `seq` away for good, but not the attachments in `keep`. */
+  drop(session: string, at: number, keep: readonly string[] = []): string[] {
+    const sent = sentAttachments(this.db, session, "timeline_items", at).filter(
+      (id) => !keep.includes(id),
+    );
     this.db
       .prepare(`${keepMessageKeys} FROM timeline_items
         WHERE session_id = ? AND seq > ? AND json_extract(body, '$.kind') = 'user'`)
       .run(session, at);
     this.db.prepare("DELETE FROM timeline_items WHERE session_id = ? AND seq > ?").run(session, at);
     this.db.prepare("DELETE FROM turn_points WHERE session_id = ? AND turn > ?").run(session, at);
+    return deleteUnshared(this.db, sent);
   }
 
   /** Whether the agent did something from one `seq` on that may have changed files. */
@@ -359,6 +376,50 @@ export class PointStore {
     this.db
       .prepare("UPDATE sessions SET went_back = ? WHERE id = ?")
       .run(wentBack ? JSON.stringify(wentBack) : null, session);
+  }
+
+  recoverCopies() {
+    const copies = this.db
+      .prepare(`SELECT id, agent, copied_from,
+        coalesce(json_extract(copy_of, '$.reference'),
+          json_extract(went_back, '$.session.copyOf.reference')) AS reference
+      FROM sessions WHERE copied_from IS NOT NULL AND
+        ((copy_of IS NOT NULL AND json_extract(copy_of, '$.upTo') IS NULL) OR
+         (json_extract(went_back, '$.session.copyOf.reference') IS NOT NULL AND
+          json_extract(went_back, '$.session.copyOf.upTo') IS NULL))`)
+      .all();
+    const next = this.db.prepare(`WITH RECURSIVE ancestors(id) AS (
+        SELECT ? UNION SELECT s.copied_from FROM sessions s JOIN ancestors a ON s.id = a.id
+        WHERE s.copied_from IS NOT NULL)
+      SELECT json_extract(point, '$.before') AS boundary FROM turn_points
+      WHERE session_id IN ancestors AND agent_reference = ? AND untaken = 0
+        AND json_type(point, '$.before') = 'text'
+        AND turn > (SELECT max(turn) FROM turn_points WHERE session_id = ? AND left_at IS NOT 0)
+      ORDER BY turn LIMIT 1`);
+    for (const { id, agent, copied_from, reference } of copies) {
+      const boundary = next.get(copied_from, reference, id)?.boundary;
+      if (typeof boundary === "string")
+        this.limitCopies(String(agent), String(reference), boundary, String(id));
+    }
+  }
+
+  limitCopies(agent: string, reference: string, before: string, session?: string) {
+    const copyOf = { reference, upTo: { before } };
+    const rows = this.db
+      .prepare(`UPDATE sessions SET copy_of = ?
+        WHERE agent = ? AND (? IS NULL OR id = ?) AND copy_of IS NOT NULL AND json_extract(copy_of, '$.reference') = ?
+          AND json_extract(copy_of, '$.upTo') IS NULL RETURNING id`)
+      .all(JSON.stringify(copyOf), agent, session ?? null, session ?? null, reference);
+    const undo = this.db
+      .prepare(`UPDATE sessions SET went_back = json_set(went_back, '$.session.copyOf', json(?))
+        WHERE agent = ? AND (? IS NULL OR id = ?) AND went_back IS NOT NULL
+          AND json_extract(went_back, '$.session.copyOf.reference') = ?
+          AND json_extract(went_back, '$.session.copyOf.upTo') IS NULL RETURNING id, went_back`)
+      .all(JSON.stringify(copyOf), agent, session ?? null, session ?? null, reference);
+    return [
+      ...rows.map((row) => ({ id: String(row.id), copyOf })),
+      ...undo.map((row) => ({ id: String(row.id), wentBack: json<WentBack>(row.went_back) })),
+    ];
   }
 
   /** Points the session at another conversation. Every client then loads its timeline anew. */

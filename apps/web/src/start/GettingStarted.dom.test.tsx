@@ -257,21 +257,138 @@ test("an installed agent says what the server knows of its sign-in", async () =>
   expect(isOff("Continue")).toBe(true);
 });
 
-test("the permission step starts at today's default, offers what the agent has, and saves the choice", async () => {
+test.each(["retry", "keep"])(
+  "the permission step waits for a save and lets the person %s after a refusal",
+  async (action) => {
+    writeSavedSetting("gettingStarted.step", "permissions");
+    const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+    const { user } = renderApp({ source, fresh: true });
+    await answerAgents(fake);
+    await heading("How much may agents do without asking?");
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(card("Full access").getAttribute("aria-checked")).toBe("true");
+    expect(
+      screen.getByText("You approve every change, and every command that does more than read."),
+    ).toBeTruthy();
+    await user.click(card("Ask for everything"));
+    expect(card("Ask for everything").getAttribute("aria-checked")).toBe("true");
+    expect(settings(fake)).toEqual([{ defaultPermissionMode: "ask" }]);
+    expect(isOff("Back")).toBe(true);
+    expect(isOff("Agents, done")).toBe(true);
+    expect(isOff("Set up later")).toBe(true);
+    await user.click(button("Continue"));
+    await act(async () =>
+      fake.replyTo("settings.update", {
+        outcome: "error",
+        code: "invalid_params",
+        message: "Change refused.",
+      }),
+    );
+    expect(readSavedSetting("gettingStarted.step")).toBe("permissions");
+    expect(screen.getByRole("alert").textContent).toContain("Change refused.");
+    expect(card("Full access").getAttribute("aria-checked")).toBe("true");
+    expect(isOff("Continue")).toBe(true);
+    expect(isOff("Set up later")).toBe(true);
+    if (action === "retry") {
+      await user.click(card("Ask for everything"));
+      expect(isOff("Continue")).toBe(true);
+      await act(async () => {
+        fake.changed(1, "e1", 1, 2, [
+          { ...settingsEntity({ defaultPermissionMode: "ask" }), seq: 2 },
+        ]);
+        fake.replyTo("settings.update", result({}));
+        await flush();
+      });
+      expect(card("Ask for everything").getAttribute("aria-checked")).toBe("true");
+    } else {
+      await user.click(button("Keep Full access"));
+      expect(settings(fake)).toEqual([]);
+    }
+    await user.click(button("Continue"));
+    expect(await heading("Make it yours")).toBeTruthy();
+  },
+);
+
+async function chooseFullAccess() {
   writeSavedSetting("gettingStarted.step", "permissions");
-  const { fake, source } = await liveSource({ entities: [settingsEntity()] });
+  const { fake, source } = await liveSource({
+    entities: [settingsEntity({ defaultPermissionMode: "ask" })],
+  });
   const { user } = renderApp({ source, fresh: true });
   await answerAgents(fake);
   await heading("How much may agents do without asking?");
-  expect(screen.getAllByRole("radio")).toHaveLength(2);
-  expect(card("Full access").getAttribute("aria-checked")).toBe("true");
-  expect(
-    screen.getByText("You approve every change, and every command that does more than read."),
-  ).toBeTruthy();
-  await user.click(card("Ask for everything"));
-  expect(card("Ask for everything").getAttribute("aria-checked")).toBe("true");
-  expect(settings(fake)).toEqual([{ defaultPermissionMode: "ask" }]);
+  await user.click(card("Full access"));
+  return { fake, user };
+}
+
+test("a lost permission reply waits for fresh settings before offering what to keep", async () => {
+  const { fake, user } = await chooseFullAccess();
+  expect(settings(fake)).toEqual([{ defaultPermissionMode: "full-access" }]);
+  await act(async () => {
+    fake.changed(1, "e1", 1, 2, [
+      {
+        ...settingsEntity({ defaultPermissionMode: "ask", defaultProjectTrust: "trusted" }),
+        seq: 2,
+      },
+    ]);
+    fake.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" });
+    await flush();
+  });
+  expect(screen.getByRole("alert").textContent).toContain("Could not confirm the change.");
+  expect(screen.queryByRole("button", { name: /^Keep / })).toBeNull();
+  await act(async () => fake.setState({ state: "connecting", ...onLocal }));
+  expect(screen.queryByRole("button", { name: /^Keep / })).toBeNull();
+  expect(isOff("Continue")).toBe(true);
+  await act(async () => fake.setState(connectedState(2)));
+  expect(screen.queryByRole("button", { name: /^Keep / })).toBeNull();
+  await act(async () => {
+    fake.subscribed(2, {
+      epoch: "e1",
+      seq: 3,
+      reset: true,
+      entities: [{ ...settingsEntity({ defaultProjectTrust: "trusted" }), seq: 3 }],
+    });
+    await flush();
+  });
+  expect(isOff("Continue")).toBe(true);
+  await user.click(button("Keep Full access"));
+  expect(isOff("Continue")).toBe(false);
 });
+
+test.each(["timeout", "queued choice"])(
+  "an unconfirmed permission stays unresolved after a %s",
+  async (scenario) => {
+    const { fake, user } = await chooseFullAccess();
+    const queued = scenario === "queued choice";
+    if (queued) {
+      await user.click(card("Ask for everything"));
+      expect(card("Ask for everything").getAttribute("aria-checked")).toBe("true");
+    }
+    expect(settings(fake)).toEqual([{ defaultPermissionMode: "full-access" }]);
+    await act(async () => {
+      if (queued) fake.setState({ state: "connecting", ...onLocal });
+      fake.replyTo("settings.update", {
+        outcome: "failure",
+        reason: queued ? "connection_lost" : "timeout",
+      });
+      await flush();
+    });
+    expect(screen.queryByRole("button", { name: /^Keep / })).toBeNull();
+    expect(isOff("Continue")).toBe(true);
+    expect(settings(fake)).toEqual([]);
+    await act(async () => {
+      const entities = [{ ...settingsEntity(), seq: 2 }];
+      if (queued) {
+        fake.setState(connectedState(2));
+        fake.subscribed(2, { epoch: "e1", seq: 2, reset: true, entities });
+      } else fake.changed(1, "e1", 1, 2, entities);
+      await flush();
+    });
+    expect(isOff("Continue")).toBe(true);
+    await user.click(button("Keep Full access"));
+    expect(isOff("Continue")).toBe(false);
+  },
+);
 
 test("Continue leaves the agent that the server already has", async () => {
   const { fake, source } = await liveSource({

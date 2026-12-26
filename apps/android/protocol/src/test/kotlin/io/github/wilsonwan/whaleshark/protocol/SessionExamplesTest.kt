@@ -289,6 +289,8 @@ class SessionExamplesTest {
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
+                                value is QuestionAnswer && it.name == "attachments" ->
+                                    fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail &&
                                     it.name in listOf("requestedTeams", "chain") ->
                                     fields[it.name] ?: JsonArray(emptyList())
@@ -306,8 +308,9 @@ class SessionExamplesTest {
                                     fields["kept"] ?: JsonPrimitive(false)
                                 value is AgentCommand && it.name == "skill" ->
                                     fields["skill"] ?: JsonPrimitive(false)
-                                value is EntityData.Project && it.name == "apart" ->
-                                    fields["apart"] ?: JsonPrimitive(false)
+                                value is EntityData.Project &&
+                                    (it.name == "apart" || it.name == "withoutFolder") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
                                     fields["leftOut"] ?: JsonPrimitive(false)
                                 value is ForgePull && it.name == "fromFork" ->
@@ -335,6 +338,25 @@ class SessionExamplesTest {
                                             row.jsonObject.getValue("name")
                                         } ?: emptyList()
                                     )
+                                value is EntityData.Session &&
+                                    it.name == "search" &&
+                                    field != null -> {
+                                    // An older server sends only the branch of the worktree.
+                                    val search = fields["search"] as? JsonObject
+                                    val worktree = fields["worktree"] as? JsonObject
+                                    buildJsonObject {
+                                        put(
+                                            "branch",
+                                            search?.get("branch")
+                                                ?: worktree?.get("branch")
+                                                ?: JsonNull,
+                                        )
+                                        put(
+                                            "links",
+                                            search?.get("links") ?: JsonArray(emptyList()),
+                                        )
+                                    }
+                                }
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
@@ -543,7 +565,12 @@ class SessionExamplesTest {
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
-            "projects.create" -> createProject(p.str("name"), p["parent"]?.jsonPrimitive?.content)
+            "projects.create" ->
+                createProject(
+                    p.str("name"),
+                    p["parent"]?.jsonPrimitive?.content,
+                    p["session"]?.jsonPrimitive?.content,
+                )
             "projects.clone" ->
                 cloneRepository(
                     CloneRequest(
@@ -606,7 +633,7 @@ class SessionExamplesTest {
                     p.str("name"),
                     p["key"]?.jsonPrimitive?.content?.let(Base64.getDecoder()::decode),
                 )
-            "projects.remove" -> removeProject(p.str("id"))
+            "projects.remove" -> removeProject(p.str("id"), p["sessions"]?.jsonPrimitive?.long)
             "projects.icon" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
                 else projectIcon(p.str("project"), p["version"]?.jsonPrimitive?.content)
@@ -750,6 +777,16 @@ class SessionExamplesTest {
                 }
             }
             "ports.list" -> listPorts(session())
+            "media.read" -> {
+                val source = p.obj("source")
+                readMedia(
+                    if ("attachment" in source) MediaSource.Upload(source.str("attachment"))
+                    else MediaSource.File(source.str("session"), source.str("path")),
+                    p.getValue("offset").jsonPrimitive.long,
+                    p.getValue("length").jsonPrimitive.long.toInt(),
+                    p["version"]?.jsonPrimitive?.content,
+                )
+            }
             "images.read" -> {
                 val source = p.obj("source")
                 val of = source.str("session")
@@ -813,7 +850,13 @@ class SessionExamplesTest {
             "sessions.suggestName" -> suggestName(session(), p.str("title"))
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.keep" -> keepSession(session(), p.flag("kept"))
+            "sessions.unsent" ->
+                unsentSessions(
+                    p.str("device"),
+                    p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
+                )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.delete" -> deleteSession(session())
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
                 archivedSessions(
@@ -827,7 +870,7 @@ class SessionExamplesTest {
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
-            "sideChats.open" -> SideChats.open(session(), "fresh" in p)
+            "sideChats.open" -> SideChats.open(session(), p["replace"]?.jsonPrimitive?.content)
             "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
@@ -853,6 +896,14 @@ class SessionExamplesTest {
             "git.branches" -> gitBranches(target())
             "git.switchBranch" ->
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
+            "git.repositoryOwners" -> repositoryOwners(target())
+            "git.putOnGitHub" ->
+                putOnGitHub(
+                    target(),
+                    p.str("owner"),
+                    p.str("name"),
+                    p.getValue("private").jsonPrimitive.boolean,
+                )
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
                 gitWriteMessage(
@@ -860,6 +911,7 @@ class SessionExamplesTest {
                     p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
                     p.getValue("staged").jsonPrimitive.boolean,
                 )
+            "git.init" -> gitInit(target())
             "git.status",
             "git.diff" -> {
                 val target = target()
@@ -1132,6 +1184,7 @@ class SessionExamplesTest {
                 "files.locate",
                 "sessions.worktree",
                 "images.read",
+                "media.read",
                 "ports.list",
                 "agents.models",
                 "projects.setTrust",
@@ -1166,7 +1219,9 @@ class SessionExamplesTest {
                 "sessions.suggestName",
                 "sessions.rename",
                 "sessions.keep",
+                "sessions.unsent",
                 "sessions.pin",
+                "sessions.delete",
                 "sessions.archive",
                 "sessions.archived",
                 "sessions.get",
@@ -1189,6 +1244,7 @@ class SessionExamplesTest {
                 "sessions.copy",
                 "sessions.setMode",
                 "sessions.switchAgent",
+                "git.init",
                 "git.status",
                 "git.diff",
                 "git.baseFiles",
@@ -1202,6 +1258,8 @@ class SessionExamplesTest {
                 "git.push",
                 "git.branches",
                 "git.switchBranch",
+                "git.repositoryOwners",
+                "git.putOnGitHub",
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
@@ -1446,6 +1504,14 @@ class SessionExamplesTest {
                             result.data?.let(Base64.getEncoder()::encodeToString),
                         )
                     }
+                    is MediaPage -> {
+                        assertEquals(raw.str("version"), result.version)
+                        assertEquals(raw.num("size"), result.size)
+                        assertEquals(
+                            raw.str("data"),
+                            Base64.getEncoder().encodeToString(result.data),
+                        )
+                    }
                     is ImagePage -> {
                         assertEquals(raw.str("mediaType"), result.mediaType)
                         assertEquals(raw.str("version"), result.version)
@@ -1545,6 +1611,10 @@ class SessionExamplesTest {
                     is List<*> -> {
                         if (method == GitWrites.branches) {
                             compareFields(raw["branches"], result)
+                            continue
+                        }
+                        if (method == GitWrites.owners) {
+                            assertEquals(raw.objects("owners").map { it.str("login") }, result)
                             continue
                         }
                         if (name == "clones.subscribe") {
@@ -2018,6 +2088,7 @@ private val changeKeys =
         "branchNaming",
         "branchInstructions",
         "continueAfterLimit",
+        "archiveAfterMerge",
         "snoozeUntilLimit",
         "promptSuggestions",
         "keepAwake",
@@ -2065,6 +2136,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
             },
         branchInstructions = text("branchInstructions"),
         continueAfterLimit = flag("continueAfterLimit"),
+        archiveAfterMerge = text("archiveAfterMerge"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),
         promptSuggestions = flag("promptSuggestions"),
         keepAwake = flag("keepAwake"),

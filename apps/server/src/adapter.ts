@@ -17,6 +17,7 @@ import type { AgentSkills } from "./skills/folders.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { TextCleaner } from "./clean-text.ts";
+import type { AnswerLimits } from "./requests.ts";
 import type { RequestContext } from "./request-words.ts";
 
 export interface AgentInstall {
@@ -185,6 +186,7 @@ export type UsageEvent = Usage<number> & {
 };
 
 export interface AdapterOpenOptions {
+  modelDefaultsFile?: string;
   readForWrite?: (path: string) => Promise<string | undefined>;
   fast?: boolean;
   /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
@@ -521,6 +523,7 @@ export type AdapterEvent =
       type: "request";
       key: string;
       personOnly?: true;
+      answerLimits?: readonly AnswerLimits[];
       background?: true;
       details: ReportedContent;
     } & RequestContext)

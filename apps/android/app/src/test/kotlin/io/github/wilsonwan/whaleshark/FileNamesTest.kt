@@ -10,6 +10,14 @@ class FileNamesTest {
     private fun words(text: String, code: Boolean = false) =
         namedWords(text, code).map { text.substring(it.start, it.end) }
 
+    @Test
+    fun mediaNamesMayHaveAnEndingStartingWithADigit() {
+        assertEquals(
+            listOf("clip.3gp", "part.3GP"),
+            words("Watch clip.3gp and part.3GP. Skip v1.2 and part.3xx."),
+        )
+    }
+
     private fun places(text: String) = namedWords(text).map { it.place }
 
     @Test

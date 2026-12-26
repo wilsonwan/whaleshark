@@ -494,6 +494,16 @@ internal fun ShellScreen(shell: Shell) {
                     val chosen by rememberUpdatedState(all.find { it.entry.id == subject })
                     val sessions = machine?.sessions
                     val opened = if (machine != null) session else null
+                    fun closeFiles() {
+                        if (
+                            over == FILES &&
+                                place == Place.SESSIONS &&
+                                pages.isEmpty() &&
+                                session == opened &&
+                                machine?.sessions === sessions
+                        )
+                            back()
+                    }
                     val sessionPages = remember { mutableStateListOf<String>() }
                     val removed = sessions?.removedWithProject
                     LaunchedEffect(removed) {
@@ -672,6 +682,7 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val frame = frameAt(place)
                     val latestFrame = rememberUpdatedState(frame)
+                    val latestSources = rememberUpdatedState(sources)
                     val starter =
                         starting?.sessions?.let { own ->
                             fun open() {
@@ -939,6 +950,11 @@ internal fun ShellScreen(shell: Shell) {
                                             forms?.drop(key)
                                             editing = null
                                         },
+                                        recover = { draft ->
+                                            forms?.drop(key)
+                                            automation = null
+                                            openForm(key.machine, draft)
+                                        },
                                         saved = { id ->
                                             editing = null
                                             failedRun = false
@@ -966,6 +982,11 @@ internal fun ShellScreen(shell: Shell) {
                                         leaveForm()
                                         failedRun = false
                                         automation = "$connection/$id"
+                                    },
+                                    { key ->
+                                        leaveForm()
+                                        automation = null
+                                        editing = "${key.machine}/${key.id}"
                                     },
                                     ::makeAutomation,
                                 ) {
@@ -1008,14 +1029,14 @@ internal fun ShellScreen(shell: Shell) {
                     )
                     creating?.let { start ->
                         CreateWithAgent(start, sources, { creating = null }) { id ->
-                            editing?.formKey()?.let { left ->
+                            start.form?.let { left ->
                                 sources
                                     .find { it.id == left.machine }
                                     ?.sessions
                                     ?.drafts
                                     ?.automations
                                     ?.drop(left)
-                                editing = null
+                                if (editing?.formKey() == left) editing = null
                             }
                             all.find { it.entry.id == id }?.let(::compose)
                         }
@@ -1321,6 +1342,23 @@ internal fun ShellScreen(shell: Shell) {
                                         LocalGround provides
                                             if (wide) Ground.CARD else Ground.SHEET,
                                         LocalPageMotion provides motion,
+                                        LocalAfterSend provides
+                                            if (opened == null || currentMachine == null) null
+                                            else {
+                                                {
+                                                    if (
+                                                        bare() &&
+                                                            pending == null &&
+                                                            selected == currentMachine.entry.id &&
+                                                            session == opened
+                                                    )
+                                                        shell.openAfterSend(
+                                                            currentMachine,
+                                                            opened,
+                                                            ::openSession,
+                                                        )
+                                                }
+                                            },
                                         LocalFloatingPlace provides floating,
                                     ) {
                                         NavDisplay(
@@ -1491,7 +1529,7 @@ internal fun ShellScreen(shell: Shell) {
                                                             MissionsPlace(
                                                                 routeFrame,
                                                                 missions,
-                                                                sources,
+                                                                latestSources.value,
                                                                 missionActions,
                                                                 side,
                                                             )
@@ -1500,7 +1538,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 route,
                                                                 wide,
                                                                 missions,
-                                                                sources,
+                                                                latestSources.value,
                                                                 missionActions,
                                                             )
                                                         route == "${Place.BOTS}" ->
@@ -1604,7 +1642,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
-                                                                                back,
+                                                                                ::closeFiles,
                                                                             )
                                                                     route == TERMINAL ->
                                                                         if (opened != null)
@@ -1616,6 +1654,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
+                                                                                { over = BROWSER },
                                                                                 back,
                                                                             )
                                                                     route == BROWSER ->

@@ -1,5 +1,6 @@
-import { maxArchivedQueryLength } from "@whaleshark/protocol";
-import { compareArchived, maxSearchResults, placeOf, type ArchivedPlace } from "./archived";
+import { hasFeature } from "./ready";
+import { maxArchivedQueryLength, sessionSearchFeature } from "@whaleshark/protocol";
+import { compareArchived, archiveHits, placeOf, type ArchivedPlace } from "./archived";
 import { noArchived, type ArchivedList, type SessionSource } from "./data";
 import type { Session } from "./model";
 import { failed, ok, type Outcome } from "./project-actions";
@@ -156,6 +157,7 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
       if (!query) return Promise.resolve(ok([]));
       return serial(async () => {
         const found: Session[] = [];
+        const older = new Set<string>();
         const errors: string[] = [];
         let answered = false;
         for (const part of included()) {
@@ -167,7 +169,11 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
           if (token !== search || result === null) return null;
           if (result.ok) {
             answered = true;
-            found.push(...result.value.map(part.translate.session));
+            const rows = result.value.map(part.translate.session);
+            if (!hasFeature(part.source.getConnection(), sessionSearchFeature)) {
+              for (const row of rows) older.add(row.machine);
+            }
+            found.push(...rows);
           } else errors.push(part.name + ": " + result.failure.message);
         }
         if (token !== search) return null;
@@ -176,7 +182,7 @@ export function mergedArchive(included: () => ArchivePart[], changed: () => void
           changed();
           if (!answered) return failed<readonly Session[]>(searchFailure);
         }
-        return ok(found.sort(newest).slice(0, maxSearchResults));
+        return ok(archiveHits(found.sort(newest), query, older));
       });
     },
   };

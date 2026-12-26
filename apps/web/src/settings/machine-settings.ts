@@ -8,6 +8,7 @@ import {
 } from "../permissions";
 import {
   newProjectsFolder,
+  type ArchiveAfterMerge,
   type BranchNamingChoice,
   type NewSessionAgent,
   type TitleWriter,
@@ -142,11 +143,25 @@ export const projectsFolder: Setting<string | null> = {
   show: (value) => value ?? newProjectsFolder,
 };
 
+export const archiveTimes = [
+  { value: "off", label: "Off" },
+  { value: "now", label: "At once" },
+  { value: "day", label: "After a day" },
+  { value: "week", label: "After a week" },
+] as const;
+export const archiveAfterMerge: Setting<ArchiveAfterMerge> = {
+  id: "archiveAfterMerge",
+  read: (settings) => settings.archiveAfterMerge,
+  change: (value) => ({ archiveAfterMerge: value }),
+  show: (value) => archiveTimes.find((item) => item.value === value)?.label ?? value,
+};
+
 export const worktreeIdleDays = count("worktreeIdleDays", worktrees);
 export const worktreeSweep = flag("worktreeSweep", worktrees);
 export const continueAfterLimit = flag("continueAfterLimit");
 export const snoozeUntilLimit = flag("snoozeUntilLimit");
 export const updateByItself = flag("updateByItself");
+export const updateAgents = flag("updateAgents");
 export const promptSuggestions = flag("promptSuggestions");
 export const keepAwake = flag("keepAwake");
 export const keepRecord = flag("keepRecord");

@@ -27,12 +27,13 @@ const classes = {
   image: "max-h-80 max-w-full min-h-7 min-w-7 object-contain",
 };
 
-function ReplyPicture({ address, label, children }: PictureProps) {
+function ReplyPicture({ address, label, name, children }: PictureProps) {
   const { session, item, streaming, open } = useContext(ReplyContext)!;
   return (
     <PictureButton
       picture={{ session, kind: "reply", item, id: address }}
       label={label}
+      name={name}
       ready={!streaming}
       otherwise={children}
       classes={classes}
@@ -42,7 +43,7 @@ function ReplyPicture({ address, label, children }: PictureProps) {
 }
 
 function ReplyFile(props: FileLinkProps) {
-  return <NamedFile session={useContext(ReplyContext)!.session} {...props} />;
+  return <NamedFile reply={useContext(ReplyContext)!} {...props} />;
 }
 
 function picturesIn(blocks: readonly Block[]): { address: string; name: string }[] {

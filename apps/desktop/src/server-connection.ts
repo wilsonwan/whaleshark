@@ -806,11 +806,14 @@ export class ServerConnection {
     ) {
       return { outcome: "failure", machine, reason: "not_connected" };
     }
+    const read =
+      typeof bytes === "function"
+        ? (bytes as (offset: number, length: number) => Promise<Uint8Array>)
+        : undefined;
     const parsed = uploadParams.safeParse(params);
     if (
       !parsed.success ||
-      !isArrayBuffer(bytes) ||
-      bytes.byteLength !== parsed.data.size ||
+      (!read && (!isArrayBuffer(bytes) || bytes.byteLength !== parsed.data.size)) ||
       typeof id !== "number" ||
       !Number.isSafeInteger(id) ||
       this.#uploads.has(id)
@@ -830,7 +833,9 @@ export class ServerConnection {
     const timer = setTimeout(() => upload.abort("timeout"), uploadTimeLimitMs);
     try {
       const result = await attempt.client.upload(
-        { name: parsed.data.name, bytes: new Uint8Array(bytes) },
+        read
+          ? { name: parsed.data.name, size: parsed.data.size, read }
+          : { name: parsed.data.name, bytes: new Uint8Array(bytes as ArrayBuffer) },
         { signal: upload.signal },
       );
       return { outcome: "result", machine, connection, result };
@@ -1018,6 +1023,7 @@ export class ServerConnection {
       server: { name: hello.app.name, version: hello.app.version },
       protocol: hello.protocol,
       features: [...attempt.client.features],
+      ...(this.portForwardStreams && { forwardByServer: true }),
       ...(hello.now !== undefined && { clockAhead: hello.now - Date.now() }),
       ...(attempt.carrier?.isThroughHub && { throughHub: true }),
     });

@@ -4,6 +4,9 @@ import { gitPathSchema } from "./git.ts";
 import { boundedText } from "./messages.ts";
 import { itemIdSchema } from "./timeline.ts";
 
+export const guardedEditsFeature = "guarded-edits";
+export const newerMessagesText =
+  "There are newer messages. Send again to remove them and replace the earlier message.";
 export const goingBackFeature = "going-back";
 /** The most messages of a session it tells about, the newest ones. */
 export const maxSessionPoints = 50;

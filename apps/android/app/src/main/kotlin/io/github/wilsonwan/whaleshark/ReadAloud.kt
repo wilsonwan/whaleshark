@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal const val NO_VOICE = "No voice is ready to read aloud. Choose one in the settings."
 internal const val NOT_HERE =
     "The computer you chose is not connected here. Connect it, or choose another."
 internal const val CANNOT_READ = "The server is too old to read aloud with its voice."

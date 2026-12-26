@@ -78,7 +78,12 @@ class Recording(
     internal val held
         get() = outstanding + backlog.count()
 
-    fun start(microphone: Microphone, project: String?, agent: String?) {
+    fun start(
+        microphone: Microphone,
+        project: String?,
+        agent: String?,
+        projectTerms: suspend () -> List<DictationTerm>? = { null },
+    ) {
         capture =
             try {
                 microphone.start(
@@ -101,7 +106,9 @@ class Recording(
             }
         }
         scope.launch {
-            when (val reply = calls.begin(connection, project, agent, engine)) {
+            val terms = projectTerms()
+            if (done) return@launch
+            when (val reply = calls.begin(connection, project, agent, engine, terms)) {
                 is Failure -> end(reply.message, reply.code)
                 is Success -> {
                     val started = reply.value

@@ -198,9 +198,7 @@ export type TimelineItem =
   | Compaction
   | UnknownItem;
 
-/** Whether a turn starts here: at a message, or at the notice of a turn the agent began itself. */
-export const startsTurn = (item: TimelineItem) =>
-  item.kind === "user" || (item.kind === "notice" && item.startsTurn === true);
+export { startsTurn } from "../turns";
 
 /** A page of a timeline: at most `pageSize` items, oldest first, each in its latest version. */
 export interface TimelinePage {

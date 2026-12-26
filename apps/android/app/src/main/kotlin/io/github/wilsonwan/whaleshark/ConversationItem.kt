@@ -132,16 +132,16 @@ private fun Answer(
     last: Boolean,
     onParsed: () -> Unit,
 ) {
-    val blocks = rememberMarkdown(source, cache, onParsed)
+    val parsed = rememberMarkdown(source, cache, onParsed)
     val context = LocalContext.current
     Selectable(
         remember(context, source.text, speech) {
             Modifier.answerActions(context, source.text, speech)
         }
     ) {
-        Markdown(source, blocks)
+        Markdown(parsed)
     }
-    if (last && blocks.isNotEmpty() && !source.streaming) AnswerActions(source.text, speech)
+    if (last && parsed.blocks.isNotEmpty() && !source.streaming) AnswerActions(source.text, speech)
 }
 
 /** One step with what came out of it. */
@@ -280,6 +280,10 @@ internal fun UserText(
                 ) {
                     Revealed(file.description())
                 }
+                val folder = LocalSessionFolder.current
+                val machine = remember(folder) { folder.newFiles?.invoke()?.machine }
+                if (machine != null && isMediaName(file.name))
+                    MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }
             quotes.forEachIndexed { index, quote ->
                 before[index]?.let { Text(it, style = style) }
@@ -562,6 +566,7 @@ internal fun ItemContent.Request.words(): String {
                 answers?.get(i)?.let { answer ->
                     addAll(answer.chosen)
                     answer.written?.let { add(it) }
+                    answer.attachments.forEach { add(it.description()) }
                 }
             }
             result?.let { add(it) }

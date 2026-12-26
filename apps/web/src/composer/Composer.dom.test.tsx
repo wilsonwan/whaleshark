@@ -649,6 +649,22 @@ describe("the queue", () => {
     },
   );
 
+  test("a stale edit keeps the draft and saves against the revision it opened", async () => {
+    const original = { ...three()[0]!, revision: 1 };
+    const { user, source } = startQueue([original]);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
+    const changed = { ...original, revision: 2, text: "read this", attachments: [file] };
+    await act(async () => source.setQueue("a", [changed]));
+    source.editQueued.mockResolvedValueOnce(failure("Message changed."));
+    await user.type(editor(), " more{Enter}");
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One more", [], 1);
+    expect(editor().value).toBe("One more");
+    expect(editor().readOnly).toBe(false);
+    expect(screen.getByText("Message changed.")).toBeTruthy();
+  });
+
   test("Escape during a save keeps the edit open if the save fails", async () => {
     const { user, source } = startQueue(three());
     const saved = deferred<Outcome<void>>();
@@ -670,7 +686,7 @@ describe("the queue", () => {
     await user.click(rowButton(rows()[0]!, "Edit")!);
     await user.click(rowButton(rows()[0]!, "Remove a.txt")!);
     await user.click(rowButton(rows()[0]!, "Save")!);
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", []);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", [], undefined);
     await openSession("b");
     await act(async () => saved.resolve(failure("Too late.")));
     await openSession("a");
@@ -703,7 +719,7 @@ describe("the queue", () => {
     );
     await screen.findByRole("group", { name: /Pasted text.*ready/ });
     fireEvent.keyDown(editor(), { key: "Enter" });
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"]);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"], undefined);
     expect(field().value).toBe("");
   });
 
@@ -719,7 +735,13 @@ describe("the queue", () => {
     fireEvent.keyDown(editor(), { key: "Enter", metaKey: true, keyCode: 229 });
     expect(source.editQueued).not.toHaveBeenCalled();
     await user.keyboard("{Meta>}{Enter}{/Meta}");
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One\nmore\nagain", []);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      "f1",
+      "One\nmore\nagain",
+      [],
+      undefined,
+    );
   });
 
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
@@ -732,7 +754,13 @@ describe("the queue", () => {
     expect(source.editQueued).not.toHaveBeenCalled();
     await user.click(rowButton(rows()[1]!, "Edit")!);
     await user.type(editor(), " and a half{Enter}");
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two and a half", []);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      "f2",
+      "Two and a half",
+      [],
+      undefined,
+    );
     await waitFor(() => expect(texts()).toEqual(["One", "Two and a half", "Three"]));
     expect(field().value).toBe("A draft");
     expect(document.activeElement).toBe(field());
@@ -880,6 +908,99 @@ describe("the queue", () => {
     expect(texts()).toEqual(["Two", "Three"]);
   });
 
+  test("Undo remains available after losing the removal reply", async () => {
+    const { source } = startQueue(three(), "working");
+    const reply = deferred<Outcome<void>>();
+    source.unqueue.mockReturnValueOnce(reply.promise);
+    await openQueue();
+    fireEvent.click(rowButton(rows()[1]!, "Remove")!);
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    act(() => source.disconnect());
+    await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+    expect(texts()).toEqual(["One", "Undo", "Three"]);
+    fireEvent.click(rowButton(rows()[1]!, "Undo")!);
+    await act(async () => source.reconnect());
+    expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+  });
+
+  test("when Undo expires a lost removal reply does not hide a message still queued", async () => {
+    const { source } = startQueue(three(), "working");
+    source.unqueue.mockResolvedValueOnce(failed(appFailures.timeout));
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    expect(texts()).toEqual(["One", "Undo", "Three"]);
+    await act(async () => vi.advanceTimersByTime(undoTime));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo while offline after confirmed removal waits for reconnect", async () => {
+    const { source } = startQueue(three(), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    act(() => source.disconnect());
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(source.restoreQueued).not.toHaveBeenCalled();
+    await act(async () => source.reconnect());
+    expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    expect(field().value).toBe("");
+  });
+
+  test.each(["queued", "next turn"])(
+    "a lost restore reply does not duplicate the message (%s)",
+    async (state) => {
+      const { source } = startQueue(three(), "working");
+      const reply = deferred<Outcome<void>>();
+      source.restoreQueued.mockReturnValueOnce(reply.promise);
+      await openQueue();
+      await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+      await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+      await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+      await act(async () => source.setQueue("a", three()));
+      act(() => source.disconnect());
+      await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+      if (state === "next turn") {
+        await act(async () => {
+          source.setQueue("a", [three()[0]!, three()[2]!]);
+          source.write("a", { id: "f2", kind: "user", text: "Two", time: Date.now() });
+        });
+      }
+      await act(async () => source.reconnect());
+      expect(texts()).toEqual(state === "queued" ? ["One", "Two", "Three"] : ["One", "Three"]);
+      expect(field().value).toBe("");
+    },
+  );
+
+  test.each(["removed", "still queued", "expired"])(
+    "Undo checks the queue after a lost removal reply (%s)",
+    async (state) => {
+      const { source } = startQueue(three(), "working");
+      const reply = deferred<Outcome<void>>();
+      source.unqueue.mockReturnValueOnce(reply.promise);
+      await openQueue();
+      fireEvent.click(rowButton(rows()[1]!, "Remove")!);
+      fireEvent.click(rowButton(rows()[1]!, "Undo")!);
+      if (state !== "still queued")
+        await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+      source.restoreQueued.mockImplementationOnce(async () => {
+        if (state === "expired") return failure("Too late.");
+        source.setQueue("a", three());
+        return done();
+      });
+      act(() => source.disconnect());
+      await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+      expect(source.restoreQueued).not.toHaveBeenCalled();
+      await act(async () => source.reconnect());
+      if (state === "still queued") expect(source.restoreQueued).not.toHaveBeenCalled();
+      else expect(source.restoreQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+      if (state === "expired") expect(field().value).toBe("Two");
+      else {
+        expect(texts()).toEqual(["One", "Two", "Three"]);
+        expect(field().value).toBe("");
+      }
+    },
+  );
+
   test("a message that cannot be put back keeps its words in the box", async () => {
     const { user, source } = startQueue(three(), "working");
     source.restoreQueued.mockResolvedValueOnce(failure("Too late."));
@@ -888,6 +1009,46 @@ describe("the queue", () => {
     await user.click(rowButton(rows()[0]!, "Undo")!);
     expect(await screen.findByText("Too late.")).toBeTruthy();
     expect(field().value).toBe("One");
+  });
+
+  test("the same message keeps keyboard focus while a move finishes", async () => {
+    const { user, source } = startQueue(three(), "working");
+    const moved = deferred<Outcome<void>>();
+    source.moveQueued.mockReturnValueOnce(moved.promise);
+    await openQueue();
+    const handle = rowButton(rows()[0]!, "Move, 1 of 3")!;
+    handle.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(texts()).toEqual(["Two", "One", "Three"]);
+    expect(handle.matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(handle);
+    await user.keyboard("{ArrowDown}");
+    expect(source.moveQueued).toHaveBeenCalledTimes(1);
+    await act(async () => moved.resolve(ok(undefined)));
+    await user.keyboard("{ArrowDown}");
+    expect(source.moveQueued).toHaveBeenLastCalledWith("a", "f1", null);
+    expect(texts()).toEqual(["Two", "Three", "One"]);
+    expect(document.activeElement).toBe(handle);
+  });
+
+  test("keyboard moves keep the focused message in view in an overflowing queue", async () => {
+    const { user } = startQueue([
+      ...three(),
+      queueEntry("f4", "follow-up", "Four"),
+      queueEntry("f5", "follow-up", "Five"),
+    ]);
+    await openQueue();
+    const first = rows()[0]!;
+    const handle = rowButton(first, "Move, 1 of 5")!;
+    const positions: number[] = [];
+    first.scrollIntoView = (options) => {
+      if (typeof options === "object" && options.block === "nearest")
+        positions.push(rows().indexOf(first));
+    };
+    handle.focus();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(document.activeElement).toBe(handle);
+    expect(positions).toEqual([1, 2, 3, 4]);
   });
 
   test("a message moves by a drag and by the arrow keys", async () => {
@@ -1317,7 +1478,8 @@ describe("attachments", () => {
     expect(upload).toHaveBeenCalledOnce();
     const [name, bytes] = upload.mock.calls[0]!;
     expect(name).toBe("Pasted text.txt");
-    expect(new TextDecoder().decode(bytes)).toBe(long);
+    if ("size" in bytes) expect(await bytes.text()).toBe(long);
+    else expect(new TextDecoder().decode(bytes)).toBe(long);
     field().setSelectionRange(1, 2);
     await user.click(control("Pasted text"));
     const dialog = await screen.findByRole("dialog", { name: "Pasted text" });
@@ -1738,6 +1900,50 @@ describe("attachments", () => {
   });
 
   const queued = { ...queueEntry("first", "follow-up", "Follow"), attachments: [stored, picture] };
+  test.each(["Edit", "Send now"])(
+    "on an older server, %s recovers the message and files after a lost removal reply",
+    async (action) => {
+      const { source, user } = startApp({ sessions: [session("a")], features: [] });
+      source.setQueue("a", [queued]);
+      source.unqueue.mockImplementationOnce(async () => {
+        source.setQueue("a", []);
+        return failed(appFailures.connection_lost);
+      });
+      await openSession();
+      await screen.findByText("+2 attachments");
+      await user.click(control(action));
+      expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
+      expect(messageField().value).toBe("Follow");
+      await chip(/dot.png.*ready/);
+      await chip(/notes.txt.*ready/);
+      expect(screen.getByText(/Check the queue before resending/)).toBeTruthy();
+      expect(source.send).not.toHaveBeenCalled();
+    },
+  );
+
+  test("a recovered draft still warns after reopening when the message remains queued", async () => {
+    const start = () => {
+      const app = startApp({ sessions: [session("a")], features: [] });
+      app.source.setQueue("a", [queued]);
+      return app;
+    };
+    const { source, user } = start();
+    source.unqueue.mockResolvedValueOnce(failed(appFailures.connection_lost));
+    await openSession();
+    await user.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(screen.getByText(/Check the queue before resending/)).toBeTruthy();
+    cleanup();
+    resetDrafts();
+    const reopened = start();
+    await openSession();
+    await screen.findByText("+2 attachments");
+    expect(messageField().value).toBe("Follow");
+    await chip(/dot.png.*ready/);
+    expect(screen.queryByText(/Check the queue before resending/)).toBeTruthy();
+    await reopened.user.type(messageField(), "!");
+    expect(screen.queryByText(/Check the queue before resending/)).toBeNull();
+  });
+
   test("on an older server, Edit reserves the field while it takes the entry, puts its ready chips back without uploading, and they block another Edit or Send now", async () => {
     const { source, user } = startApp({
       sessions: [session("a"), session("b")],

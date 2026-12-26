@@ -125,6 +125,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     snooze: [999],
     wake: [],
     archive: [],
+    deleteSession: [],
     unarchive: [],
     markRead: [],
     markUnread: [],
@@ -202,6 +203,21 @@ test("all session and project calls strip only the owning prefix", async () => {
     outcome: "not-started",
     failure: { message: missingMachine },
   });
+  start.mockResolvedValueOnce({ outcome: "started", session: raw });
+  expect(await source.startSession({ ...request, project: forgeId + "/no-folder" })).toEqual({
+    outcome: "started",
+    session: key,
+  });
+  expect(start).toHaveBeenLastCalledWith({ ...request, project: "no-folder" });
+  const promote = vi.spyOn(target, "createProject").mockResolvedValue(ok(project(raw)));
+  expect(await source.createProject(forgeId, { session: key, name: "Notes" })).toMatchObject({
+    value: { machine: forgeId, id: key },
+  });
+  expect(promote).toHaveBeenCalledExactlyOnceWith({ session: raw, name: "Notes" });
+  expect((await source.createProject(forgeId, { session: "local/" + raw, name: "Notes" })).ok).toBe(
+    false,
+  );
+  expect(promote).toHaveBeenCalledTimes(1);
   vi.spyOn(target, "addProject").mockResolvedValue(ok(project(raw)));
   expect(await source.addProject(forgeId, "/a")).toMatchObject({
     value: { machine: forgeId, id: key },
@@ -1309,4 +1325,43 @@ test("computer use belongs to the requested computer even with the same session 
     value: { sessions: [{ session: key, bytes: 50 }] },
   });
   expect(localRead).not.toHaveBeenCalled();
+});
+
+test("an older computer's branch cannot displace newer titles from another computer", async () => {
+  const { source, a, b } = await live();
+  const search = source.searchArchived("cache");
+  await tick();
+  await page(a, "e0", [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  b.replyTo(
+    "sessions.archived",
+    result({
+      epoch: "e1",
+      sessions: [
+        archivedEntity("old", 1, 1, {
+          title: "cache",
+          worktree: { branch: "cache", state: "ready" },
+        }),
+      ],
+      next: null,
+    }),
+  );
+  await tick();
+  const answer = await search;
+  expect(answer?.ok && answer.value.map((row) => row.archivedAt)).toEqual([
+    11, 10, 9, 8, 7, 6, 5, 4, 3, 2,
+  ]);
+});
+
+test("media reads stay on the owning computer for both session files and uploads", async () => {
+  const { source, parts } = await mock();
+  const here = vi.spyOn(parts[0]!, "openMedia");
+  const there = vi.spyOn(parts[1]!, "openMedia");
+  const remote = source.forMachine(forgeId);
+  await remote.openMedia({ session: key, path: "sound.wav" }, "sound.wav", "v1");
+  await remote.openMedia({ attachment: "a1" }, "take.webm");
+  expect(there.mock.calls).toEqual([
+    [{ session: raw, path: "sound.wav" }, "sound.wav", "v1"],
+    [{ attachment: "a1" }, "take.webm"],
+  ]);
+  expect(here).not.toHaveBeenCalled();
 });

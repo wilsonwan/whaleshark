@@ -123,6 +123,7 @@ function open(options: SceneOptions = {}) {
     log: (line) => logs.push(line),
   });
   const writer = new GitWriter({
+    dataDir,
     runGit,
     clock,
     targets,
@@ -211,18 +212,22 @@ function expectReplacement(made: CreatedWorktree): void {
 }
 
 describe("which repository a project is in", () => {
-  test("a folder that is not in a repository, and a bare repository, are not repositories", async () => {
+  test("worktree bases distinguish a plain folder from Git data", async () => {
     const plain = join(root, "plain");
     mkdirSync(plain);
     const bare = join(root, "bare.git");
     git(env, root, "init", "-q", "--bare", bare);
     const scene = open();
-    for (const folder of [plain, bare]) {
+    for (const folder of [plain, bare, join(repo, ".git")]) {
       const project = scene.add(folder);
-      expect(await failure(scene.worktrees.bases({ project }))).toEqual({
-        code: errorCode.notARepository,
-        message: notARepositoryMessage,
-      });
+      expect(await failure(scene.worktrees.bases({ project }))).toEqual(
+        folder === plain
+          ? {
+              code: errorCode.notARepository,
+              message: notARepositoryMessage,
+            }
+          : { code: errorCode.gitFailed, message: "This folder holds Git data." },
+      );
       expect(await failure(create(scene, { project }))).toEqual({
         code: errorCode.notARepository,
         message: notARepositoryMessage,

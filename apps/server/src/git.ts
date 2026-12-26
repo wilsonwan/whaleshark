@@ -126,9 +126,11 @@ export class GitReader {
     return this.#logged("git.status", params.target, async (run) => {
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
-      const repository = await targets.repository(run, folder);
+      const repository = await targets.discover(run, folder);
+      if (repository === "git-directory")
+        return { folder, repository: null, gitDirectory: true as const };
       if (repository === null) return { folder, repository: null };
-      return readStatus(run, folder, repository);
+      return readStatus(run, folder, repository, undefined, params.after);
     });
   }
 

@@ -1,3 +1,4 @@
+import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
@@ -120,6 +121,7 @@ import {
   gitBaseFilesResultSchema,
   gitPathsParamsSchema,
   gitPullResultSchema,
+  gitPushParamsSchema,
   gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
@@ -175,8 +177,12 @@ import {
   sessionsGetResultSchema,
   sessionsMarkReadParamsSchema,
   sessionsMarkReadResultSchema,
+  sessionsDeleteParamsSchema,
+  sessionsDeleteResultSchema,
   sessionsMarkUnreadParamsSchema,
   sessionsMarkUnreadResultSchema,
+  sessionsUnsentParamsSchema,
+  sessionsUnsentResultSchema,
   sessionsPinParamsSchema,
   sessionsPinResultSchema,
   sessionsKeepParamsSchema,
@@ -406,11 +412,16 @@ export const methods = {
   },
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },
+  "sessions.unsent": { params: sessionsUnsentParamsSchema, result: sessionsUnsentResultSchema },
   "sessions.pin": { params: sessionsPinParamsSchema, result: sessionsPinResultSchema },
   "sessions.keep": { params: sessionsKeepParamsSchema, result: sessionsKeepResultSchema },
   /** Snoozes a session until a time, or wakes it. */
   "sessions.goOn": { params: sessionsGoOnParamsSchema, result: sessionsGoOnResultSchema },
   "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
+  "sessions.delete": {
+    params: sessionsDeleteParamsSchema,
+    result: sessionsDeleteResultSchema,
+  },
   "sessions.archive": { params: sessionsArchiveParamsSchema, result: sessionsArchiveResultSchema },
   /** Marks a session read, or read up to the timeline `seq` the client has shown. */
   "sessions.markRead": {
@@ -454,6 +465,7 @@ export const methods = {
     params: timelineUnsubscribeParamsSchema,
     result: timelineUnsubscribeResultSchema,
   },
+  "git.init": { params: gitTargetParamsSchema, result: z.object({}) },
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
   "git.commits": { params: gitCommitsParamsSchema, result: gitCommitsResultSchema },
@@ -471,7 +483,7 @@ export const methods = {
   /** Fast-forwards the current branch to its upstream. */
   "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
   /** Pushes the current branch to the branch of the same name on its remote. */
-  "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
+  "git.push": { params: gitPushParamsSchema, result: gitPushResultSchema },
   /** Writes the text of a commit from the changes, with the model that writes titles. */
   "git.writeMessage": { params: gitWriteMessageParamsSchema, result: gitWriteMessageResultSchema },
   "git.branches": { params: gitTargetParamsSchema, result: gitBranchesResultSchema },
@@ -481,6 +493,7 @@ export const methods = {
   ...pullRequestMethods,
   ...linkMethods,
   ...imageMethods,
+  ...mediaMethods,
   ...portMethods,
   ...recordMethods,
   ...recordReceiverMethods,
@@ -626,6 +639,10 @@ export const methods = {
   "attachments.upload": {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
+  },
+  "attachments.cancelUpload": {
+    params: attachmentsUploadParamsSchema.pick({ transfer: true }),
+    result: z.object({}),
   },
   /**
    * Gives the bytes of a stored recording, for playing it. Fails with `not_found` for an id that

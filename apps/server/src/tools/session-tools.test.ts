@@ -14,6 +14,21 @@ import { tick } from "./test-secrets.ts";
 
 const catalogue = catalogueOf(firstTools());
 
+test("only the person can delete an archived session", async () => {
+  const { sessions, start, call, peer, data } = setup();
+  const session = start();
+  await sessions.archive({ session, archived: true });
+  for (const name of ["sessions.delete", "session_delete"])
+    expect(await call(name, { session })).toEqual({ unknownTool: name });
+  expect(await call("session_update", { session, delete: true })).toHaveProperty("error");
+  expect(data(session).archivedAt).not.toBeNull();
+  peer.request(501, "sessions.delete", { session });
+  await vi.waitFor(() =>
+    expect(peer.sent).toContainEqual(expect.objectContaining({ id: 501, result: {} })),
+  );
+  expect(sessions.read({ sessions: [session] }).missing).toEqual([session]);
+});
+
 test("all session tools load through find_tools and have strict bounded schemas", () => {
   expect(sessionTools.map((tool) => tool.name)).toEqual([
     "agent_list",
@@ -199,6 +214,17 @@ describe("starting through the caller's token", () => {
     expect(logs.filter((line) => line.includes("session_start"))).toEqual([
       expect.stringMatching(/too_many_sessions.*1 session/),
     ]);
+  });
+
+  test("deleting the starter leaves a session it started working independently", async () => {
+    const { launch, caller, data, sessions } = setup();
+    const {
+      session: { id },
+    } = await launch();
+    await sessions.archive({ session: caller, archived: true });
+    sessions.deleteArchived(caller);
+    expect(data(id)).toMatchObject({ startedBy: null, state: "working" });
+    expect(sessions.read({ sessions: [caller] }).missing).toEqual([caller]);
   });
 
   test("inherits the project, agent and ceiling but leaves model defaults alone and marks only the tool message", async () => {
@@ -1198,6 +1224,13 @@ test("worktree pages include self, archived, missing and removed records, with a
   expect(new SessionStore(db).listWorktrees(project)).toHaveLength(21);
   const full = await result<Page>("worktree_list", {});
   expect(full.worktrees).toHaveLength(20);
+  const detached = randomUUID();
+  attach.run(detached, project, null, "/kept", "/kept", "kept", '{"kind":"current"}', "ready", 334);
+  expect((await result<Page>("worktree_list", {})).worktrees[0]).toMatchObject({
+    session: null,
+    title: "Deleted session",
+    folder: "/kept",
+  });
   expect(full.next).toBeTruthy();
   expect(encodedBytes(full)).toBeLessThanOrEqual(8192);
   expect(await result("worktree_list", { project: "other" })).toEqual({

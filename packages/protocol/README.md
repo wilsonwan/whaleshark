@@ -226,6 +226,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.keep`           | `session`: a session's id. `kept`: a boolean.                                                     | An empty object. See [Sessions of automations](#sessions-of-automations).                                                         |
 | `sessions.snooze`         | `session`: a session's id. `until`: a time, or `null`.                                            | An empty object. See [Snoozes](#snoozes).                                                                                         |
 | `sessions.goOn`           | `session`: a session's id. `on`: a boolean.                                                       | An empty object. See [Snoozes](#snoozes).                                                                                         |
+| `sessions.delete`         | `session` is an archived session's id.                                                            | An empty object. See [Archiving](#archiving).                                                                                     |
 | `sessions.archive`        | `session`: a session's id. `archived`: a boolean.                                                 | An empty object. See [Archiving](#archiving).                                                                                     |
 | `sessions.markRead`       | `session`: a session's id. `seq`, optional: an integer from 0 to 2^53 - 1.                        | An empty object. See [Read marks](#read-marks).                                                                                   |
 | `sessions.markUnread`     | `session`: a session's id.                                                                        | An empty object. See [Read marks](#read-marks).                                                                                   |
@@ -558,6 +559,8 @@ A server that has this announces `project-choices`. With an older server, a clie
 
 ### Making a new folder
 
+With `no-folder`, `sessions.start` takes `"no-folder"` as the project for a fresh empty folder under the server's data folder. Its project has `withoutFolder: true` and the name "Without a folder". Give `projects.create` its `session` as well as the name and optional parent to move it there, keeping the project id. The destination must be absent or empty.
+
 `projects.create` takes `{ name, parent? }`, makes the folder and adds it as a project. It returns `{ project }`. A server that has it announces `new-folder`. With an older server, a client does not offer it.
 
 - Without `parent`, the folder goes into the [folder for new projects](#where-projects-come-from), which the server makes when it is missing. A `parent` must exist and be writable.
@@ -857,6 +860,8 @@ An entry has these fields:
 - `sessions.unqueue` takes `session` and `entry`, an entry's id, and gives an empty object. It removes a `follow-up` entry. It fails with `not_found` when the session has no entry with the id, as when the entry was just sent, and with `already_sent` for a `steer` entry, which is already with the agent.
 - `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment that is left out becomes `pending` again. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. To another server, a user edits an entry by removing it and sending it again.
 
+With `queue-revisions`, each entry starts at revision zero. A missing `revision` means zero on both the entry and the edit request. Send the `revision` from when editing began. Each successful edit increases it by one. A mismatch returns `conflict` and leaves the message and its files alone.
+
 #### Steering
 
 - An agent that offers steering says so in `capabilities.steer` of `agents.list`. A `steer` send to any other agent fails with `unsupported`.
@@ -983,14 +988,16 @@ Each session has one read mark, on the server, which every client sees: `unread`
 - The server holds at most 2,000 sessions that are not archived. Archived sessions do not count, and have no cap apart from the disk.
 - Archiving or unarchiving is a session change like any other: the session comes in `directory.changed` with its `archivedAt`, followed by the machine with its new `archivedSessions`. A client that holds an archived session keeps or drops it as it needs. A reset leaves out archived sessions. An older client, which does not know `archivedAt`, keeps showing an archived session until its next reset.
 
+With `delete-session`, `sessions.delete` removes one archived session. The machine change carries its id in `deletedSession` with the new archive count. Clients drop that session and ignore older replies for it. A cursor from before the deletion gets a reset.
+
 ### Listing archived sessions
 
 `sessions.archived` lists archived sessions, newest archived first, a page at a time.
 
 - It takes `before`, optional: where the previous page ended, as `at`, a time, and `id`, a session's id. And `query`, optional: 1 to 200 characters, counted as code points, not only white space.
 - It replies with `epoch`, the directory's epoch; `sessions`, at most 50 archived sessions as entities; and `next`, where the page ended, when more may follow, or `null`. A client passes `next` as `before` for the next page.
-- The order is by `archivedAt`, newest first, then by `id`, descending.
-- With a `query`, a session matches when every word of it, split on white space, appears in its title or its project's name, in any order, ignoring case as JavaScript's `toLowerCase` gives it. Only the first 10 words count. Characters in the query have no special meaning.
+- The order is by `archivedAt`, newest first, then by `id`, descending. With `session-search`, an exact branch or linked number comes first among the rows read. Pass back the entire `next` as `before`, including `resume` when present, so the following pages include any matches that made room for exact hits.
+- With a `query`, a session matches when every word of it, split on white space, appears in its title or its project's name, in any order, ignoring case as JavaScript's `toLowerCase` gives it. Only the first 10 words count. With `session-search` on both sides, the words also match a branch or one linked title, and a number with or without `#` matches a linked number. The optional `search` field of a session carries the last known checkout branch and the numbers and titles of linked pull requests and issues. Without a checkout branch the worktree branch counts.
 - One call reads at most 20,000 stored archived sessions. When it reaches that without filling its page, it replies with what it found, which may be nothing, and `next` set to where it stopped.
 
 ### Searching conversations
@@ -1780,7 +1787,18 @@ A `path` or `oldPath` a client sends, and every path in a status or a diff, is:
 
 Anything else fails with `invalid_params`, with a message that does not hold the path. `gitPathSchema` in `src/git.ts` checks these rules. A path may hold any other character, such as a space, a newline or a leading `-`. Git refuses a path that leads through a symbolic link. For an untracked file the server also checks that Git lists exactly that path, and fails with `not_found` otherwise, so no file outside the repository is ever read.
 
+### `git.init`
+
+With `git-init`, send the same `target` as for `git.status`. The server runs `git init` as for a new
+folder and returns `{}`. It refuses a folder already in a repository. For a folder below the root,
+`worktrees.bases` includes `insideRepository: true`. In a bare repository or inside a Git directory,
+`git.status` includes `gitDirectory: true` and `worktrees.bases` fails with `git_failed`.
+
 ### `git.status`
+
+With `git-status-pages`, a cut list includes `next` beside `repository`. Send it back as `after` with
+the same target for the next page. It names the last file by `group` (0 to 3 in the order below)
+and `path`. Each page reads the current folder again and keeps the same entry and byte limits.
 
 It takes `target`. Its result has `folder`, the working folder's real path, and `repository`, the status below, or `null` when the folder is not in a repository.
 
@@ -1895,7 +1913,7 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 | `git.stage` with `all`     | `git add --all`, run from the repository's top-level folder, so it takes every change in the repository, untracked files included, except those that likely hold a secret.                                                                           | 60 seconds  |
 | `git.unstage` with `paths` | `git reset -q --pathspec-from-file=- --pathspec-file-nul`, the paths NUL-separated on its input. The paths go back to what the HEAD holds, and the files in the working folder are left alone. On a branch with no commit yet, they leave the index. | 60 seconds  |
 | `git.unstage` with `all`   | `git reset -q -- .`, run from the repository's top-level folder: the same for every staged path. A merge or another operation in progress stays in progress.                                                                                         | 60 seconds  |
-| `git.commit`               | `git commit --cleanup=whitespace --file=-`, the message on its input, so a line that starts with `#` is kept and no editor opens. The id is read with `git rev-parse HEAD` after Git ends.                                                           | 300 seconds |
+| `git.commit`               | `git commit --cleanup=whitespace --file=-`, the message on its input, so a line that starts with `#` is kept and no editor opens. Git prints the full id in its commit summary with `-c core.abbrev=no`.                                             | 300 seconds |
 | `git.fetch`                | `git fetch --no-write-fetch-head <remote>`, with the remote's own configured refspecs.                                                                                                                                                               | 120 seconds |
 | `git.pull`                 | `git pull --ff-only --no-rebase --no-autostash`.                                                                                                                                                                                                     | 120 seconds |
 | `git.startBranch`          | `git switch --quiet --no-track --create <branch>`.                                                                                                                                                                                                   | 60 seconds  |
@@ -1906,8 +1924,9 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 - **`git.writeMessage`** takes `session` and a boolean `staged`, and changes nothing. It returns `message`, one line of at most 200 characters, and `generated`. The title writer writes it from the changes, the first request of the session and the subjects of the last 10 commits. With `staged` it describes only the index, with `paths` (1 to 1,000) only those files, otherwise every change with untracked files. When no model wrote it, `generated` is false and `message` is the title of the session, which can be empty. Without changes `message` is empty. The server keeps the last text of each session, so asking again about the same changes asks no model. An older server answers `unknown_method`. It never reads a file that likely holds a secret.
 - **Paths** travel on Git's input, never on its command line, so 1,000 long paths fit. A path that Git does not know and that matches nothing fails with `git_failed` with Git's reason, and nothing is staged. A path that names a folder holding a change fails with `not_found`, because Git would take every change in the folder. A staged rename is unstaged by naming both its paths. A path Git ignores is never staged, and `all` never stages an ignored file.
 - **The message** is trimmed at both ends; an empty one fails with `invalid_params`, "Write a commit message first." The server never changes or adds to it: no trailer, no footer, no co-author line. What is committed is what is staged. There is no "commit all".
-- **Remote for fetch and push.** The current branch's remote (`branch.<name>.remote`); else `origin` when it exists; else the only remote; else `no_remote`. Push looks at `branch.<name>.pushRemote` and `remote.pushDefault` first when they are set. A remote whose name starts with `-` or holds `=` is never chosen, as Git could read it as an option or split a setting at it.
-- **Push** sends the current branch to the branch of the same name, even when its upstream has another name. It is never forced, with no `--force`, no `+` and no `--force-with-lease`, and it sets a missing upstream. Tags follow the user's configuration.
+- **Push after commit.** With `git-push-expected`, `git.push` accepts an optional `expected` with the original repository `root`, the original `branch` and the new commit id as `head`. The server must still have the matching commit from `git.commit` and the same remote name and resolved push URLs it saw before committing. A mismatch or missing record stops the push. Git pushes that id to the named branch, then sets the upstream if needed. Without the feature, the client leaves the push to the user.
+- **Remote for fetch and push.** The current branch's remote (`branch.<name>.remote`); else `origin` when it exists; else the only remote; else `no_remote`. Push looks at `branch.<name>.pushRemote` and `remote.pushDefault` first when they are set. Push stops with `no_remote` if the first configured remote is unavailable. The value `.`, which Git writes for a branch that follows a local one, counts as not set. A remote whose name starts with `-` or holds `=` is never chosen, as Git could read it as an option or split a setting at it.
+- **Push** sends the current branch to the branch of the same name, even when its upstream has another name. It is never forced, with no `--force`, no `+` and no `--force-with-lease`, and it sets a missing upstream. When a clone does not fetch the new branch, the server adds a fetch mapping for that branch and records its remote tip. Tags follow the user's configuration.
 - **Pull** is fast-forward only. It never makes a merge commit, never rebases and never stashes, whatever `pull.rebase`, `pull.ff` or `rebase.autoStash` say, and a pull that cannot fast-forward changes nothing. When it fails and the branch is both ahead and behind its upstream, it gives `diverged`. `updated` compares the HEAD before and after.
 - **A failing hook** makes no commit, and the staged files stay staged. The message ends with the hook's last output line.
 
@@ -1995,6 +2014,8 @@ The starting connection alone gets each change as a `forge.signInChanged` event 
 One sign-in runs at a time on a machine, and another fails with `setup_busy`. It stops when its connection ends. `forge_unavailable` says how to install or update `gh`. While the server's environment has `GH_TOKEN` or `GITHUB_TOKEN`, which `gh` uses in place of a sign-in, `forge.signIn` fails with `not_allowed`.
 
 ### Forge browser
+
+With `kept-filters`, the apps share `forge.issueFilters` and `forge.pullRequestFilters` as personal settings. Each holds up to 20 entries in menu order, each with a distinct `name` and the `filter` of the corresponding list, including `sort`.
 
 Every read takes a Git `target` with either `project` or `session`. It uses the push remote of that folder on the machine that owns it. The lists and individual issues and pull requests include the `repository` as `{ forge, owner, name }`. Item numbers range from 1 to 2,147,483,647. No text parameter accepts NUL.
 

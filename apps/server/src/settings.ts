@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  archiveAfterMergeSchema,
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   agentPreferencesSchema,
@@ -72,7 +73,9 @@ export const defaultSettings: SettingsValues = {
   promptSuggestions: true,
   keepAwake: true,
   keepRecord: true,
+  archiveAfterMerge: "off",
   updateByItself: true,
+  updateAgents: false,
 };
 
 interface ValueSchema<T> {
@@ -95,6 +98,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   priceOverrides: priceOverridesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
+  archiveAfterMerge: archiveAfterMergeSchema,
   snoozeUntilLimit: z.boolean(),
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
@@ -107,6 +111,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   keepAwake: z.boolean(),
   keepRecord: z.boolean(),
   updateByItself: z.boolean(),
+  updateAgents: z.boolean(),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
@@ -148,6 +153,7 @@ const settingAccess: Record<Name, Rule> = {
   projectsFolder: { access: "person", confirm: false },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
+  archiveAfterMerge: { access: "person", confirm: false },
   snoozeUntilLimit: { access: "agent", confirm: true },
   defaultPermissionMode: { access: "widenable", confirm: true },
   defaultProjectTrust: { access: "widenable", confirm: true },
@@ -163,6 +169,7 @@ const settingAccess: Record<Name, Rule> = {
   keepAwake: { access: "agent", confirm: true },
   keepRecord: { access: "person", confirm: false },
   updateByItself: { access: "person", confirm: false },
+  updateAgents: { access: "person", confirm: false },
 };
 
 export function settingChange(

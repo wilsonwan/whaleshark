@@ -17,7 +17,7 @@ import {
   type PullRequestState,
 } from "./publish";
 import { errorCode } from "@whaleshark/protocol";
-import { appFailures, newKey, type Failure, type Outcome } from "../sessions";
+import { appFailures, newKey, type Failure, type Outcome, failed } from "../sessions";
 import { getCommitDraft, setCommitDraft } from "./drafts";
 import {
   commitAvailability,
@@ -43,6 +43,8 @@ import type {
   BranchChoice,
   GitRepository,
   GitSource,
+  RepositoryFields,
+  RepositoryOwners,
   GitStatus,
   Published,
   PublishFields,
@@ -57,6 +59,7 @@ export type WriteAction =
   | "fetch"
   | "pull"
   | "push"
+  | "putOnGitHub"
   | "publish"
   | "switchBranch"
   | "branch";
@@ -87,6 +90,7 @@ export type SuggestionState =
   | { kind: "unsupported" };
 
 export interface GitSnapshot extends PullRequestState {
+  creating?: boolean;
   readingConnection?: number | null;
   form: SavedDraft | null;
   suggestion: SuggestionState | null;
@@ -157,6 +161,10 @@ export interface GitStore {
   startBranch: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
+  offersGitHub: (repository: GitRepository) => boolean;
+  owners: () => Promise<Outcome<RepositoryOwners>>;
+  cancelCreation: () => void;
+  putOnGitHub: (fields: RepositoryFields) => Promise<void>;
   push: (primary?: boolean) => Promise<void>;
   dispose: () => void;
 }
@@ -591,6 +599,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       refusedFor = availability.reason;
       return;
     }
+    const branch = current?.branch;
     const all = current?.counts.staged === 0;
     let pushing = false;
     const outcome = await write(
@@ -611,9 +620,15 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         const result = await source.commit(session, message, autoStage);
         if (!push || !result.ok || source.machine() !== machine) return result;
         const { status } = result.value;
-        const repo = status === null ? current : status.repository;
-        if (
+        const repo = status?.repository;
+        const changed =
+          !branch ||
           !repo ||
+          repo.root !== current.root ||
+          repo.branch !== branch ||
+          repo.head !== result.value.commit;
+        if (
+          !changed &&
           !pushAvailability(repo, { connected: source.connection() !== null, running: false })
             .enabled
         )
@@ -628,7 +643,15 @@ export function createGitStore(source: GitSource, session: string): GitStore {
           committed(message);
           memory.pending?.onPush?.(message, status);
         } else showPushing(message, status);
-        const pushed = await source.push(session, transfer?.run);
+        if (changed)
+          return failed<never>(
+            "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+          );
+        const pushed = await source.push(session, transfer?.run, {
+          root: current.root,
+          branch,
+          head: result.value.commit,
+        });
         return pushed.ok
           ? { ...result, value: { ...result.value, status: pushed.value.status } }
           : pushed;
@@ -728,7 +751,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const finished = memory.pending.action;
     if (!outcome.ok) {
       if (outcome.failure.code === errorCode.gitInterrupted) memory.result = outcome;
-      else if (finished === "push") memory.pushFailure = outcome.failure.message;
+      else if (finished === "push" || finished === "putOnGitHub")
+        memory.pushFailure = outcome.failure.message;
     }
     memory.pending = null;
     save();
@@ -983,8 +1007,28 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         pulledText,
       );
     },
+    offersGitHub: (repo) => !!repo.noRemote && source.supportsGitHubCreation(),
+    owners: () => source.owners(session),
+    cancelCreation: () => set({ creating: false, notice: null }),
+    putOnGitHub: async (fields) => {
+      const current = repository();
+      const result = await write(
+        "putOnGitHub",
+        !!current?.head &&
+          pushAvailability(current, moment()).enabled &&
+          source.supportsGitHubCreation(),
+        () => source.putOnGitHub(session, fields),
+        () => null,
+      );
+      if (result?.ok) set({ creating: false });
+    },
     push: async (primary = false) => {
       const current = repository();
+      if (current?.noRemote && source.supportsGitHubCreation()) {
+        if (current.head && pushAvailability(current, moment()).enabled)
+          set({ creating: true, notice: null });
+        return;
+      }
       await write(
         "push",
         current !== null && pushAvailability(current, moment()).enabled,

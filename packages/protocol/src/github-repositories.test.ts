@@ -1,5 +1,9 @@
 import { expect, test } from "vite-plus/test";
-import { repositoryAddress, sameRepository } from "./github-repositories.ts";
+import {
+  gitHubRepositoryMethods,
+  repositoryAddress,
+  sameRepository,
+} from "./github-repositories.ts";
 
 const widget = {
   url: "https://github.com/acme/widget.git",
@@ -58,4 +62,18 @@ test("GitHub tells no upper from lower case", () => {
     true,
   );
   expect(sameRepository({ owner: "acme", name: "a" }, { owner: "acme", name: "b" })).toBe(false);
+});
+
+test("creating a repository requires an explicit visibility and valid GitHub names", () => {
+  const schema = gitHubRepositoryMethods["git.putOnGitHub"].params;
+  const input = { target: { session: "s1" }, owner: "team", name: "garden" };
+  expect(schema.safeParse(input).success).toBe(false);
+  for (const change of [
+    { owner: "../team" },
+    { name: ".." },
+    { name: "team/garden" },
+    { name: "a".repeat(101) },
+  ]) {
+    expect(schema.safeParse({ ...input, private: true, ...change }).success).toBe(false);
+  }
 });

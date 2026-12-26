@@ -2,7 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import java.io.File
+import java.io.IOException
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import org.json.JSONArray
@@ -111,11 +113,11 @@ internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<
         if (!asks && !(own && lively)) return@mapNotNull null
         WidgetSession(
             NoticeDestination(machine, row.id),
-            row.title,
-            row.project,
+            hideKeys(row.title),
+            hideKeys(row.project),
             session.state,
             row.status.words,
-            row.sentence,
+            row.sentence?.let(::hideKeys),
             session.pinnedAt,
             session.unread,
             row.at,
@@ -175,14 +177,14 @@ private fun <T> JSONObject?.known(most: Int, read: (JSONObject) -> T): Known<T> 
     return Known(items, optLong("at"), optBoolean("live"))
 }
 
-private fun JSONObject.session() =
+private fun JSONObject.session(mask: (String) -> String) =
     WidgetSession(
         NoticeDestination(getString("machine"), getString("session")),
-        getString("title"),
-        getString("project"),
+        mask(getString("title")),
+        mask(getString("project")),
         SessionState.entries.find { it.name == getString("state") } ?: SessionState.IDLE,
         getString("status"),
-        if (has("line")) getString("line") else null,
+        if (has("line")) mask(getString("line")) else null,
         if (has("pinnedAt")) getLong("pinnedAt") else null,
         getBoolean("unread"),
         getLong("at"),
@@ -203,10 +205,21 @@ internal class WidgetStore(private val file: File) {
         if (!file.isFile || file.length() > MOST_WIDGET_BYTES) return WidgetState()
         return try {
             val root = JSONObject(file.readText())
-            WidgetState(
-                root.optJSONObject("sessions").known(MOST_CANDIDATES) { it.session() },
-                root.optJSONObject("limits").known(MOST_WIDGET_ROWS) { it.limit() },
-            )
+            var changed = false
+            fun masked(text: String) = hideKeys(text).also { if (it != text) changed = true }
+            val state =
+                WidgetState(
+                    root.optJSONObject("sessions").known(MOST_CANDIDATES) { it.session(::masked) },
+                    root.optJSONObject("limits").known(MOST_WIDGET_ROWS) { it.limit() },
+                )
+            if (changed) {
+                try {
+                    write(state)
+                } catch (_: IOException) {
+                    return state
+                }
+            }
+            state
         } catch (_: JSONException) {
             WidgetState()
         }

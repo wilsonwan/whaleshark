@@ -76,14 +76,15 @@ internal class CardDesk(
 
 internal val LocalCardDesk = staticCompositionLocalOf<CardDesk?> { null }
 
-/** What the card tells when a build is on more than one device. */
-private val firstOf =
-    listOf(
-        BuildOpening.STARTING,
-        BuildOpening.INSTALLING,
-        BuildOpening.FAILED,
-        BuildOpening.OPEN,
-    )
+private val Device.isOpeningBuild
+    get() = opened?.state == BuildOpening.STARTING || opened?.state == BuildOpening.INSTALLING
+
+/** What the card tells first: a build on its way, then the last one that was opened. */
+private fun lastOpened(latest: String?) =
+    compareByDescending<Device> { it.isOpeningBuild }
+        .thenByDescending { it.opened?.seq ?: 0 }
+        .thenByDescending { it.id == latest }
+        .thenByDescending { it.opened?.state == BuildOpening.FAILED }
 
 private fun Device.takesBuilds(emulators: Emulators?) =
     state == DeviceState.READY ||
@@ -166,12 +167,19 @@ private fun ReadyBuild(
         else desk.machine.devices.list?.devices.orEmpty()
     val emulators = desk?.machine?.devices?.list?.emulators
     val takers = devices.filter { it.takesBuilds(emulators) }
+    val live = desk?.machine?.devices?.isLive(connection) == true
+    val latest = desk?.machine?.devices?.buildDevices?.get(build.build)
     val told =
         devices
             .filter { it.opened?.build == build.build }
-            .minByOrNull { firstOf.indexOf(it.opened?.state) }
+            .filter {
+                it.opened?.state != BuildOpening.OPEN || live && it.state == DeviceState.READY
+            }
+            .minWithOrNull(lastOpened(latest))
     var asking by remember(build.build) { mutableStateOf(false) }
     var refusal by remember(build.build) { mutableStateOf<String?>(null) }
+    // An opening that began after it, also one from another app, says more than the refusal.
+    LaunchedEffect(build.build, told?.opened?.seq, told?.isOpeningBuild) { refusal = null }
     val installs = desk?.machine?.installs?.takeIf { build.platform == DevicePlatform.ANDROID }
     val stage = installs?.stages?.get(build.build)
     val installed = if (stage == null) rememberInstalled(installs, build) else null
@@ -316,7 +324,10 @@ private fun OpenHere(
             ask(false)
             when (reply) {
                 is Failure -> refuse(reply.message)
-                is Success -> if (beside) desk.show(reply.value)
+                is Success -> {
+                    desk.machine.devices.buildDevices[build] = reply.value
+                    if (beside) desk.show(reply.value)
+                }
             }
         }
     }

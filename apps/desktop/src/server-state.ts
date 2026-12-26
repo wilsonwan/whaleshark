@@ -33,6 +33,7 @@ export type StateBody =
       dropped?: true;
       /** The computer did not answer at its address, so the hub leads to it. */
       throughHub?: true;
+      forwardByServer?: true;
     }
   /** No file at the socket's path, or the connection was refused. */
   | { state: "not-running"; connectedBefore: boolean }

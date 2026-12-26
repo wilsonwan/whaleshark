@@ -163,7 +163,7 @@ const fileItem = item.extend({
     .optional(),
 });
 const milestoneTitle = boundedText(255).refine(noNul);
-const issueFilter = z.object({
+export const issueFilter = z.object({
   state: z.enum(["open", "closed", "all"]).optional(),
   query: codePointsUpTo(256)
     .refine(noNul)
@@ -175,7 +175,7 @@ const issueFilter = z.object({
   milestone: milestoneTitle.optional(),
   sort: z.enum(["updated", "created", "comments"]).optional(),
 });
-const pullFilter = issueFilter.extend({
+export const pullFilter = issueFilter.extend({
   state: z.enum(["open", "closed", "all", "merged"]).optional(),
   milestone: milestoneTitle.refine((title) => title !== "none").optional(),
   review: z.enum([...review.options, "requested-from-me"]).optional(),
@@ -568,7 +568,9 @@ export const forgeMethods = {
       .refine(({ items, unreadable }) => items.length + unreadable <= 100),
   },
   "forge.fileDiff": {
-    params: fileItem.extend({ path: forgeFilePathSchema }),
+    params: fileItem
+      .extend({ path: forgeFilePathSchema, since: headCommit.optional() })
+      .refine(({ since, comparison }) => !since || !!comparison),
     result: forgeFileDiffSchema,
   },
   "forge.startText": {

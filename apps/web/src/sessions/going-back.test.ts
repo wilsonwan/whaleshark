@@ -1,6 +1,6 @@
 import { goingBackFeature } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
-import { connectedState, fakeServer, result } from "../test/server";
+import { expect, test, vi } from "vite-plus/test";
+import { connectedState, fakeServer, liveSource, result } from "../test/server";
 import { ok } from "./project-actions";
 import { createServerSource } from "./server-source";
 
@@ -58,4 +58,30 @@ test("starting anew needs the server feature and sends the summary choice", asyn
   expect(asked()).toEqual([
     ["sessions.switchAgent", { session: "s1", agent: "fake", giveSummary: true }],
   ]);
+});
+
+test("a guarded replacement sends the last seen position", async () => {
+  const { source, asked } = connected([goingBackFeature, "guarded-edits"]);
+  void source.send("s1", "Why?", "start", [], undefined, undefined, "m1", undefined, 12);
+  expect(asked()).toEqual([
+    ["sessions.send", { session: "s1", text: "Why?", replaces: "m1", replaceThrough: 12 }],
+  ]);
+});
+
+test("after going back a replacement stops at the last visible item before Undo", async () => {
+  const { fake, source } = await liveSource();
+  const stop = source.subscribeTimeline("s1", { item: vi.fn(), reload: vi.fn() });
+  fake.replyTo(
+    "timeline.subscribe",
+    result({
+      epoch: "e1",
+      seq: 8,
+      reset: true,
+      older: false,
+      items: [{ id: "m1", seq: 1, rev: 1, time: 1, kind: "user", text: "One" }],
+    }),
+  );
+  await vi.waitFor(() => expect(source.timelinePosition("s1")).toBe(8));
+  expect(source.timelinePosition("s1", "visible")).toBe(1);
+  stop();
 });

@@ -1,8 +1,10 @@
 import { writeSavedSetting } from "../saved-settings";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { markWords } from "../test/selection";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
-import { failed, noCapabilities, ok } from "../sessions";
+import { useSideChat } from "./use-side-chat";
+import { SourceProvider, failed, noCapabilities, ok } from "../sessions";
 import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
 import {
   createMockSource,
@@ -131,6 +133,28 @@ test("a question is answered in the panel, which keeps the chat while another se
   expect(await screen.findByText(sideReply)).toBeTruthy();
 });
 
+test("a chat that finishes while reopening accepts another question", async () => {
+  const { user, source } = await start();
+  const first = await source.openSideChat("a");
+  if (!first.ok) throw new Error(first.failure.message);
+  await source.askSideChat(first.value.id, "Why?");
+  const snapshot = await source.openSideChat("a");
+  expect(snapshot).toMatchObject({ value: { working: true } });
+  const opening = deferred<void>();
+  vi.spyOn(source, "openSideChat").mockImplementationOnce(async () => {
+    await opening.promise;
+    return snapshot;
+  });
+  await shortcut();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  await act(async () => opening.resolve());
+  const side = within(await panel());
+  await side.findByText(sideReply);
+  expect(side.queryByRole("button", { name: "Send" })).toBeTruthy();
+  await user.type(await box(), "When?{Enter}");
+  expect(await side.findByText("When?")).toBeTruthy();
+});
+
 test("an answer can be stopped, and nothing more is asked until then", async () => {
   const { user, source } = await start();
   const ask = vi.spyOn(source, "askSideChat");
@@ -179,6 +203,40 @@ test("a question that did not go out stays in the box", async () => {
   await user.type(await box(), "Why?{Enter}");
   expect(await within(await panel()).findByText("Still answering")).toBeTruthy();
   expect((await box()).value).toBe("Why?");
+});
+
+test("a concurrent replacement opens the winning chat without Undo", async () => {
+  const source = createMockSource({ projects: [], sessions: [session("a")] });
+  const open = source.openSideChat;
+  const first = await open("a");
+  if (!first.ok) throw new Error(first.failure.message);
+  await source.askSideChat(first.value.id, "Why?");
+  await source.stopSideChat(first.value.id);
+  const stop = source.subscribeTimeline(first.value.id, { item: () => {}, reload: () => {} });
+  const { result } = renderHook(() => useSideChat("a"), {
+    wrapper: ({ children }) => <SourceProvider source={source}>{children}</SourceProvider>,
+  });
+  await waitFor(() => expect(result.current.chat?.id).toBe(first.value.id));
+  const pending = deferred<void>();
+  vi.spyOn(source, "openSideChat").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return open(...args);
+  });
+  await act(async () => {
+    const renewal = result.current.renew();
+    const next = await open("a", first.value.id);
+    if (!next.ok) throw new Error(next.failure.message);
+    await source.askSideChat(next.value.id, "Which port?");
+    pending.resolve();
+    await renewal;
+  });
+  stop();
+  expect(result.current.chat).toMatchObject({ working: true, deleted: false });
+  expect(result.current.replaced).toBeUndefined();
+  await act(async () => {
+    await result.current.stop();
+    expect(await result.current.ask("And now?", [])).toBe(true);
+  });
 });
 
 test("a rejected Undo keeps an answer that finished while waiting", async () => {
@@ -437,4 +495,14 @@ test("a retry that costs more shows the warning alongside the conversation", asy
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(side.getByText("Why?")).toBeTruthy();
   expect(side.queryByText(/costs more/)).toBeTruthy();
+});
+
+test("a plan keeps the usual Ask action when this agent has no side chat", async () => {
+  const { source } = await start({ capable: false });
+  await act(async () =>
+    source.put({ sessions: [session("a", { plan: [{ state: "doing", text: "Find the port" }] })] }),
+  );
+  markWords(await screen.findByText("Find the port"));
+  expect(screen.getByRole("button", { name: "Ask about this" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
 });

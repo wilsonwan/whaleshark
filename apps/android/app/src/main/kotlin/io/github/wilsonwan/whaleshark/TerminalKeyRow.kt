@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -95,7 +96,7 @@ private fun signName(sign: Char) =
 /** The keys that a phone lacks. The most used ones stay, and one button opens the others. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TerminalKeyRow(terminal: ShownTerminal) {
+internal fun TerminalKeyRow(terminal: ShownTerminal, room: Dp) {
     val held = terminal.held
     val drawing = terminal.drawing
     val enabled = terminal.ready
@@ -110,32 +111,42 @@ internal fun TerminalKeyRow(terminal: ShownTerminal) {
     @Composable
     fun Command(key: CommandKey, color: Color = MaterialTheme.colorScheme.onSurface) =
         PressKey(key.name, key.name, null, enabled, color) { terminal.command(key.sign) }
+    @Composable
+    fun ExtraKeys() {
+        HoldKey("alt", "Alt", held.alt, enabled) { held.alt = it }
+        Keys(others)
+        for (sign in SIGNS) PressKey(sign.toString(), signName(sign), null, enabled) {
+            terminal.take()
+            drawing.press(sign)
+        }
+        for (key in commands) Command(key)
+    }
+
+    val inline = room < touchTarget * 2 + 12.dp
     Column(
-        Modifier.padding(horizontal = 8.dp, vertical = 4.dp).testTag("terminal-keys"),
+        Modifier.heightIn(max = room.coerceAtLeast(touchTarget + 8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("terminal-keys"),
         Arrangement.spacedBy(4.dp),
     ) {
-        if (all)
+        if (all && !inline)
             FlowRow(
-                Modifier.fillMaxWidth()
+                Modifier.weight(1f, fill = false)
+                    .fillMaxWidth()
                     .heightIn(max = 240.dp)
                     .verticalScroll(rememberScrollState())
                     .testTag("terminal-all-keys"),
                 Arrangement.spacedBy(4.dp),
                 Arrangement.spacedBy(4.dp),
             ) {
-                HoldKey("alt", "Alt", held.alt, enabled) { held.alt = it }
-                Keys(others)
-                for (sign in SIGNS) PressKey(sign.toString(), signName(sign), null, enabled) {
-                    terminal.take()
-                    drawing.press(sign)
-                }
-                for (key in commands) Command(key)
+                ExtraKeys()
             }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 Arrangement.spacedBy(4.dp),
             ) {
+                if (all && inline) ExtraKeys()
                 Keys(leading)
                 HoldKey("ctrl", "Control", held.ctrl, enabled) { held.ctrl = it }
                 Keys(upAndDown)

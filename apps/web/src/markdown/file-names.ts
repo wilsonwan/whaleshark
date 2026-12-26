@@ -1,3 +1,4 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
 import { unescaped } from "./picture-path";
 
 /** A file that a text names, with the line it points at. */
@@ -22,11 +23,16 @@ const extension = /[^/\\]\.[A-Za-z][A-Za-z0-9_]{0,11}$/;
 const folderThenName = /[/\\][^/\\]+$/;
 const codeName = /^\.?[A-Za-z][\w-]*$/;
 
-function fileIn(word: string, alone: boolean): FileName | undefined {
+function fileIn(word: string, allowBare: boolean): FileName | undefined {
   if (word.length > longestName || /^[a-z][a-z0-9+.-]+:\/\/|^www\.|^mailto:/i.test(word)) return;
   const line = lineAfterColon.exec(word) ?? lineAfterHash.exec(word);
   const name = line ? word.slice(0, line.index) : word;
-  if (!extension.test(name) && !folderThenName.test(name) && !(alone && codeName.test(name)))
+  if (
+    !extension.test(name) &&
+    !(name.lastIndexOf(".") > 0 && mediaTypeFor(name)) &&
+    !folderThenName.test(name) &&
+    !(allowBare && codeName.test(name))
+  )
     return;
   return line ? { name, line: Number(line[1]) } : { name };
 }
@@ -34,8 +40,9 @@ function fileIn(word: string, alone: boolean): FileName | undefined {
 /**
  * Splits a text at the words that look like the name of a file. Whether there is such a file is not
  * known here. With `code`, a word by itself without an ending counts too, such as `Makefile`.
+ * In terminal output it can also stand beside other words.
  */
-export function namedPieces(text: string, code = false): NamedPiece[] {
+export function namedPieces(text: string, code: boolean | "terminal" = false): NamedPiece[] {
   const pieces: NamedPiece[] = [];
   let from = 0;
   for (const match of text.matchAll(words)) {
@@ -43,7 +50,7 @@ export function namedPieces(text: string, code = false): NamedPiece[] {
     const start = match.index + (opening.exec(match[0])?.[0].length ?? 0);
     const open = match[0].slice(start - match.index);
     const word = extension.test(open) ? open : open.replace(closing, "");
-    const file = fileIn(word, code && match[0] === text);
+    const file = fileIn(word, code === "terminal" || (code && match[0] === text));
     if (!file) continue;
     if (start > from) pieces.push({ text: text.slice(from, start) });
     pieces.push({ text: word, file });

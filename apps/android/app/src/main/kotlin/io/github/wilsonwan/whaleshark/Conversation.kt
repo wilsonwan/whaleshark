@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LimitAction
@@ -369,14 +370,9 @@ internal fun Conversation(
             }
         }
     }
-    val mendable =
-        remember(state, session.archivedAt) {
-            if (session.archivedAt == null) state.mendableEnd() else null
-        }
-    val failedEnd =
-        remember(state, session.archivedAt) {
-            if (session.archivedAt == null) state.failedEnd() else null
-        }
+    val canRetry = session.archivedAt == null && session.state != SessionState.NEEDS_YOU
+    val mendable = remember(state, canRetry) { if (canRetry) state.mendableEnd() else null }
+    val failedEnd = remember(state, canRetry) { if (canRetry) state.failedEnd() else null }
     fun keep(key: String, grown: Float) {
         val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
         if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
@@ -408,6 +404,7 @@ internal fun Conversation(
     val running = works || session.state == SessionState.NEEDS_YOU
     val closing = remember(rows, running) { rows.closingAnswers(running) }
     val ask = controls?.takeIf { session.archivedAt == null }
+    val quotes = machine.quoteActions(store.session)
     val goingBack = machine.goingBack(store.session)
     val switched =
         remember(state.items) { state.items.lastOrNull { it.content is ItemContent.AgentSwitch } }
@@ -468,6 +465,7 @@ internal fun Conversation(
                             }
                         CompositionLocalProvider(
                             LocalSessionPictures provides pictures,
+                            LocalQuotes provides quotes,
                             LocalMessageActions provides actions,
                         ) {
                             QuoteActions(
@@ -613,7 +611,25 @@ internal fun Conversation(
                     (shown.item.content as? ItemContent.Request)?.let {
                         RecordSheet(
                             it,
-                            { TrustLater(machine, session.project, it, connected) },
+                            {
+                                if (offered) {
+                                    val pictures =
+                                        remember(store) {
+                                            SessionPictures(machine.pictures, store.session) { _, _
+                                                ->
+                                            }
+                                        }
+                                    val images =
+                                        it.answers.orEmpty().flatMap { answer ->
+                                            answer.attachments.filter { file ->
+                                                file.kind == AttachmentKind.IMAGE
+                                            }
+                                        }
+                                    if (images.isNotEmpty())
+                                        SentPictures(pictures, shown.item.id, images)
+                                }
+                                TrustLater(machine, session.project, it, connected)
+                            },
                             close,
                         )
                     }

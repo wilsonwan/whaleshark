@@ -17,11 +17,13 @@ import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.protocol.Request
@@ -162,6 +164,7 @@ class FakeMachine(
                         put("branchNaming", "prefix")
                         put("branchInstructions", "")
                         put("continueAfterLimit", false)
+                        put("archiveAfterMerge", "off")
                         put("snoozeUntilLimit", false)
                         put("promptSuggestions", true)
                         put("keepAwake", true)
@@ -314,11 +317,20 @@ class FakeMachine(
 
     /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
     fun haveSideChats() {
-        features = features + SIDE_CHATS
+        features = features + SIDE_CHATS + REPLACE_SIDE_CHAT
         capabilities("sideChat")
     }
 
     private suspend fun tell(chat: JsonObject) = emit(Event("sideChats.changed", chat))
+
+    suspend fun replaceAside(session: String, text: String) {
+        val before = checkNotNull(sideChats.of(session)).string("id")
+        val id = sideChats.open(session, true).string("id")
+        tell(checkNotNull(sideChats[before]))
+        append(id, "user") { put("text", text) }
+        sideChats.mark(id, "empty", false)
+        tell(sideChats.mark(id, "working", true))
+    }
 
     /** Answers the open question of a side chat. */
     suspend fun answerAside(chat: String, text: String) {
@@ -1008,8 +1020,13 @@ class FakeMachine(
         if (call.method.startsWith("sideChats."))
             return if (SIDE_CHATS in features) ok(aside(call, params))
             else refused("unknown_method")
-        if (id != null && sideChats[id] != null && call.method == "timeline.subscribe")
-            return ok(subscription(id, params["cursor"]?.jsonObject))
+        if (id != null && call.method == "timeline.subscribe") {
+            val chat = sideChats[id]
+            if (chat != null) {
+                if (chat["empty"] == JsonPrimitive(false)) tell(chat)
+                return ok(subscription(id, params["cursor"]?.jsonObject))
+            }
+        }
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         if (call.method.startsWith("schedules.")) {
@@ -1043,6 +1060,7 @@ class FakeMachine(
                 )
             "sessions.archived" -> return ok(archived(params))
             "sessions.search" -> return ok(places(params.string("query")))
+            "sessions.unsent" -> return ok()
             "sessions.get" -> {
                 val ids = params.getValue("sessions").jsonArray
                 fun entry(id: JsonElement) = entries[EntityKey("session", id.jsonPrimitive.content)]
@@ -1179,7 +1197,12 @@ class FakeMachine(
             "projects.setApart",
             "projects.setTrust" -> {
                 val entity =
-                    if (call.method == "projects.add" || call.method == "projects.create") {
+                    if (call.method == "projects.create" && "session" in params) {
+                        val id = data(params.string("session")).string("project")
+                        val name = params.string("name")
+                        val parent = params["parent"]?.jsonPrimitive?.content ?: "/home/projects"
+                        project(id, name, "${parent.trimEnd('/')}/$name")
+                    } else if (call.method == "projects.add" || call.method == "projects.create") {
                         val path =
                             params["path"]?.jsonPrimitive?.content
                                 ?: "/home/projects/${params.string("name")}"
@@ -1342,6 +1365,7 @@ class FakeMachine(
             "git.pull",
             "git.push",
             "git.switchBranch",
+            "git.putOnGitHub",
             "git.startBranch" -> return ok(files.write(call.method))
             "git.writeMessage" ->
                 return ok(
@@ -1449,7 +1473,23 @@ class FakeMachine(
             "agents.models" ->
                 return models[params.string("agent")]?.let { ok(it) } ?: refused("unsupported")
             "sessions.start" -> {
-                val project = params.string("project")
+                val wanted = params.string("project")
+                val project =
+                    if (wanted == NO_FOLDER && NO_FOLDER in features) {
+                        val key = "private-${directorySeq + 1}"
+                        val folder = project(key, "Without a folder", "/data/$key")
+                        change(
+                            folder.updated {
+                                put(
+                                    "data",
+                                    folder.getValue("data").jsonObject.updated {
+                                        put("withoutFolder", true)
+                                    },
+                                )
+                            }
+                        )
+                        key
+                    } else wanted
                 if (EntityKey("project", project) !in entries) return refused("not_found")
                 val agent = params.string("agent")
                 if (
@@ -1491,6 +1531,11 @@ class FakeMachine(
                 val source = entries.getValue(EntityKey("session", id))
                 change(source.updated { put("id", copy) })
                 return ok(buildJsonObject { put("session", copy) })
+            }
+            "sessions.delete" -> {
+                entries.remove(EntityKey("session", id))
+                countArchives(id)
+                return ok()
             }
             "sessions.archive" -> {
                 val value = params.getValue("archived").jsonPrimitive.boolean
@@ -1812,13 +1857,14 @@ class FakeMachine(
 
     private fun isArchived(id: String) = entries.getValue(EntityKey("session", id)).at() != null
 
-    private suspend fun countArchives() {
+    private suspend fun countArchives(deleted: String? = null) {
         change(
             buildJsonObject {
                 put("kind", "machine")
                 put("id", "m")
                 putJsonObject("data") {
                     put("name", "Fake")
+                    if (deleted != null) put("deletedSession", deleted)
                     put("archivedSessions", entries.values.count { it.at() != null })
                 }
             }

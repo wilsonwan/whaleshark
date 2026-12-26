@@ -144,6 +144,8 @@ type Operation =
   | "createPullRequest"
   | "defaultBranch"
   | "listRepositories"
+  | "repositoryOwners"
+  | "createRepository"
   | "readRepository"
   | "gitProtocol"
   | "checks"
@@ -157,6 +159,17 @@ export interface GhOptions {
   log: (line: string) => void;
   onSignedOut?: (reason: MethodError) => void;
   onRateLimit?: (reason: MethodError) => void;
+}
+
+export function tokenVariable(env: AgentEnvironment) {
+  return ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => env[name]);
+}
+
+export function grantScope(env: AgentEnvironment, scope: string) {
+  const variable = tokenVariable(env);
+  return variable
+    ? `Renew ${variable} with ${scope} permission on the computer with the folder.`
+    : `Run gh auth refresh -h github.com -s ${scope} on the computer with the folder.`;
 }
 
 function environment(base: AgentEnvironment) {
@@ -284,11 +297,12 @@ export class GhRunner {
   async withinDeadline<T>(
     request: ForgeRequest,
     work: (signal: AbortSignal) => Promise<T>,
-    download = false,
+    kind: "api" | "download" | "local" = "api",
   ): Promise<T> {
     const { clock } = this.#options;
     request.signal.throwIfAborted();
-    this.checkLimit();
+    if (kind !== "local") this.checkLimit();
+    const download = kind === "download";
     const remaining = request.startedAt + (download ? logDeadlineMs : timeLimitMs) - clock.now();
     const expired = download ? logTimeout : timedOut;
     if (remaining <= 0) throw expired();
@@ -315,10 +329,14 @@ export class GhRunner {
    * `GitHubToolNeeded` where the server can get one.
    */
   program(request: ForgeRequest): Promise<Program> {
-    return this.withinDeadline(request, async (signal) => {
-      const env = environment(await untilAborted(this.#options.environment(), signal));
-      return { command: await this.#program(env, signal, configFolders(env)), env };
-    });
+    return this.withinDeadline(
+      request,
+      async (signal) => {
+        const env = environment(await untilAborted(this.#options.environment(), signal));
+        return { command: await this.#program(env, signal, configFolders(env)), env };
+      },
+      "local",
+    );
   }
 
   /**
@@ -330,8 +348,10 @@ export class GhRunner {
   ): Promise<{ command: string; protocol: "https" | "ssh" } | undefined> {
     try {
       const program = await this.program(request);
-      const { stdout } = await this.withinDeadline(request, (signal) =>
-        this.#logged("gitProtocol", () => execute(program, gitProtocolArgs, signal)),
+      const { stdout } = await this.withinDeadline(
+        request,
+        (signal) => this.#logged("gitProtocol", () => execute(program, gitProtocolArgs, signal)),
+        "local",
       );
       return {
         command: program.command,
@@ -450,7 +470,7 @@ export class GhRunner {
           this.#slots.release(!!sink);
         }
       },
-      !!sink,
+      sink ? "download" : "api",
     );
   }
 
@@ -466,8 +486,10 @@ export class GhRunner {
       const probe = { startedAt: clock.now(), signal: shared };
       try {
         return await this.#logged("version", async () => {
-          const output = await this.withinDeadline(probe, (signal) =>
-            execute({ command, env }, ["--version"], signal),
+          const output = await this.withinDeadline(
+            probe,
+            (signal) => execute({ command, env }, ["--version"], signal),
+            "local",
           );
           checkVersion(output, folders);
           if (ours) tool.renew();
@@ -813,7 +835,11 @@ function apiReply(
     );
   }
   if (operation === "readItems" && graphError && http === "200") return json;
-  if (http === "403" || hasGraphError("FORBIDDEN")) {
+  if (
+    http === "403" ||
+    hasGraphError("FORBIDDEN") ||
+    (operation === "repositoryOwners" && hasGraphError("INSUFFICIENT_SCOPES"))
+  ) {
     const fallback = "This GitHub sign-in may not do that in this repository.";
     throw new MethodError(
       errorCode.forgeNoPermission,

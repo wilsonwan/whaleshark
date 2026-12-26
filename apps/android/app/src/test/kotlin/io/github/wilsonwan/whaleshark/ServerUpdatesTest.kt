@@ -175,12 +175,18 @@ class ServerUpdatesTest : ShellFixture() {
         tap("server-update-keep")
         assertTrue(updates.calls.isEmpty())
         tap("server-now-m")
+        machine.change(session("b", "Sort the seeds", "working"))
+        flush()
         tap("server-update-anyway")
-        assertEquals(listOf("now"), updates.calls)
+        assertEquals(listOf("interrupt [a]"), updates.calls)
+        tap("server-now-m")
+        tag("server-update-question").assertTextContains("“Sort the seeds”", substring = true)
+        tap("server-update-anyway")
+        assertEquals(listOf("interrupt [a]", "interrupt [a, b]"), updates.calls)
         updates.busy = false
         tap("server-now-m")
         tag("server-update-question").assertDoesNotExist()
-        assertEquals(listOf("now", "now"), updates.calls)
+        assertEquals(listOf("interrupt [a]", "interrupt [a, b]", "now"), updates.calls)
     }
 
     @Test

@@ -165,9 +165,18 @@ export class Builds {
     }
   }
 
-  /** Removes the files of sessions that were deleted. */
+  /** Removes the files of sessions that were deleted, but not the builds that a copy still shows. */
   removeSessions(sessions: readonly string[]): void {
-    for (const session of sessions) this.#removeAt(this.#folderOf(session));
+    const scan = new StoredFileScan(this.#options, "builds");
+    const deleted = new Set(sessions);
+    const shown = new Set(
+      this.#ready(scan)
+        .filter(({ session }) => deleted.has(session))
+        .map(({ session }) => session),
+    );
+    if (!scan.complete) return;
+    for (const session of sessions)
+      if (!shown.has(session)) this.#removeAt(this.#folderOf(session));
   }
 
   #folderOf(session: string): string {

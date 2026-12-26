@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
+import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
@@ -18,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.protocol.GitWritten
 import io.github.wilsonwan.whaleshark.protocol.LinkedPull
 import io.github.wilsonwan.whaleshark.protocol.MAX_STAGED_PATHS
+import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.PublishedPull
 import io.github.wilsonwan.whaleshark.protocol.PullCommit
@@ -37,6 +39,8 @@ import io.github.wilsonwan.whaleshark.protocol.gitUnstage
 import io.github.wilsonwan.whaleshark.protocol.gitWriteMessage
 import io.github.wilsonwan.whaleshark.protocol.proposePullRequest
 import io.github.wilsonwan.whaleshark.protocol.publishPullRequest
+import io.github.wilsonwan.whaleshark.protocol.putOnGitHub
+import io.github.wilsonwan.whaleshark.protocol.repositoryOwners
 import io.github.wilsonwan.whaleshark.protocol.validBranchName
 import io.github.wilsonwan.whaleshark.protocol.validCommitMessage
 import io.github.wilsonwan.whaleshark.protocol.validPullBody
@@ -309,6 +313,7 @@ internal class GitWork(
     val pushes: Boolean
         get() {
             val repository = repository ?: return false
+            if (offersGitHub) return false
             val read = reading
             return repository.branch != null &&
                 (repository.upstream != null ||
@@ -553,12 +558,42 @@ internal class GitWork(
         }
     }
 
+    val offersGitHub: Boolean
+        get() =
+            repository?.noRemote == true &&
+                machine.connection?.features?.contains(PUT_ON_GITHUB) == true
+
+    var owners by mutableStateOf<List<String>?>(null)
+        private set
+
+    fun openGitHub() {
+        if (running != null || !offersGitHub || refusal(GitStep.PUSH) != null) return
+        run(GitStep.PUSH, { send(repositoryOwners(target)) }) { owners = it }
+    }
+
+    fun closeGitHub() {
+        owners = null
+        problem = null
+    }
+
+    fun putFolder(owner: String, name: String, private: Boolean) {
+        if (running != null || refusal(GitStep.PUSH) != null || owners?.contains(owner) != true)
+            return
+        run(GitStep.PUSH, { send(putOnGitHub(target, owner, name, private)) }) {
+            closeGitHub()
+            changes.take(it.status)
+            readPull()
+        }
+    }
+
     /** Does [step]. A commit can be pushed right after it, with [thenPush]. */
-    fun start(step: GitStep, thenPush: Boolean = false) {
+    fun start(step: GitStep, thenPush: Boolean = false, expected: GitRepository? = null) {
+        if (step == GitStep.PUSH && offersGitHub) return openGitHub()
         if (running != null) return
         problem = refusal(step)?.let { GitProblem("$it.") }
         if (problem != null) return
         val written = message
+        val before = repository ?: return
         val connection = machine.connection ?: return
         val id =
             if (
@@ -568,20 +603,45 @@ internal class GitWork(
                 java.util.UUID.randomUUID().toString()
             else null
         transfer = id?.let { Transfer(connection, it) }
-        run(step, { change(step, id) }) {
+        run(step, { change(step, id, expected) }) {
             if (step == GitStep.COMMIT) commitMade(written)
             changes.take(it.status)
             if (step == GitStep.BRANCH) readPull()
-            if (thenPush) start(GitStep.PUSH)
+            if (thenPush) {
+                val after = it.status?.repository
+                when {
+                    machine.connection != connection ||
+                        before.branch == null ||
+                        after == null ||
+                        before.root != after.root ||
+                        before.branch != after.branch ||
+                        it.commit == null ||
+                        after.head != it.commit ->
+                        problem =
+                            GitProblem(
+                                "Committed, but the repository, branch or commit changed. Nothing was pushed."
+                            )
+                    GIT_PUSH_EXPECTED !in connection.features ->
+                        problem =
+                            GitProblem(
+                                "Committed, but this server cannot check the branch and commit. Check them and push separately."
+                            )
+                    else -> start(GitStep.PUSH, expected = after)
+                }
+            }
         }
     }
 
-    private suspend fun SessionActions.Writes.change(step: GitStep, id: String?) =
+    private suspend fun SessionActions.Writes.change(
+        step: GitStep,
+        id: String?,
+        expected: GitRepository?,
+    ) =
         when (step) {
             GitStep.COMMIT -> commitChosen()
             GitStep.FETCH -> send(gitFetch(target, id))
             GitStep.PULL -> send(gitPull(target, id))
-            GitStep.PUSH -> send(gitPush(target, id))
+            GitStep.PUSH -> send(gitPush(target, id, expected))
             GitStep.SWITCH -> error("Choose a branch first")
             GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")

@@ -242,7 +242,11 @@ export class Images {
     const sent =
       message.kind === "user"
         ? message.attachments?.find(({ id }) => id === attachment)
-        : undefined;
+        : message.kind === "request"
+          ? message.answers
+              ?.flatMap((answer) => answer.attachments ?? [])
+              .find(({ id }) => id === attachment)
+          : undefined;
     if (sent?.kind !== "image" || sent.mediaType === null || sent.mediaType === "audio/wav") {
       throw notInSession();
     }

@@ -52,7 +52,7 @@ describe("a build", () => {
     const { opens, build, row, reaches, platform } = await setup(pixel);
     expect(await opens.open(build)).toBe(pixel.id);
     await reaches(pixel.id, "open");
-    expect(row(pixel.id)?.build).toEqual({ id: build.id, state: "open" });
+    expect(row(pixel.id)?.build).toEqual({ id: build.id, state: "open", seq: 1 });
     expect(platform.installed.map(String)).toEqual(["the app"]);
     expect(platform.opened).toEqual([{ app, isFresh: true }]);
   });
@@ -64,6 +64,10 @@ describe("a build", () => {
     expect(platform.installed).toEqual([]);
     emulators.boot(id);
     await reaches(id, "open");
+    expect(row(id)?.build).toMatchObject({ seq: 1 });
+    await opens.open(build, id);
+    await reaches(id, "open");
+    expect(row(id)?.build).toMatchObject({ seq: 2 });
   });
 
   test("fails before connecting to install a build removed while the emulator starts", async () => {

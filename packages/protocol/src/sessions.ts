@@ -72,6 +72,7 @@ export const sessionSchema = z.object({
 export type Session = z.output<typeof sessionSchema>;
 
 export const sessionsStartParamsSchema = z.object({
+  /** With no-folder, "no-folder" asks for a new empty folder just for this session. */
   project: entityIdSchema,
   agent: agentIdSchema,
   /** The mode to start in. The default mode, or the nearest the agent offers, when absent. */
@@ -186,6 +187,8 @@ export const sessionsSendParamsSchema = z
      * conversation, and a running turn stops first. For servers with `going-back`.
      */
     replaces: itemIdSchema.optional(),
+    /** Refuse the replacement if a turn or user message began after this timeline sequence. */
+    replaceThrough: safeCount().optional(),
     quotes: quoteLinksSchema.optional(),
   })
   .refine(textOrAttachments, noText);
@@ -213,6 +216,7 @@ export const queueEntrySchema = z
   .object({
     /** Unique within the session. */
     id: queueEntryIdSchema,
+    revision: safeCount().optional(),
     kind: boundedText(maxQueueEntryKindLength),
     text: attachedMessageTextSchema,
     from: sessionAttributionSchema.optional(),
@@ -245,6 +249,7 @@ export const sessionsEditQueuedParamsSchema = z
   .object({
     session: entityIdSchema,
     entry: queueEntryIdSchema,
+    revision: safeCount().optional(),
     text: attachedMessageTextSchema,
     quotes: quoteLinksSchema.optional(),
     /** All the message carries from now on, in order: those it has already, and pending ones. */
@@ -456,6 +461,12 @@ export const sessionsRenameParamsSchema = z.object({
 
 export const sessionsRenameResultSchema = z.object({});
 
+export const sessionsUnsentParamsSchema = z.object({
+  device: entityIdSchema,
+  sessions: z.array(entityIdSchema).max(10000),
+});
+export const sessionsUnsentResultSchema = z.object({});
+
 export const sessionsPinParamsSchema = z.object({
   session: entityIdSchema,
   pinned: z.boolean(),
@@ -463,6 +474,7 @@ export const sessionsPinParamsSchema = z.object({
 
 export const sessionsPinResultSchema = z.object({});
 
+export const deleteSessionFeature = "delete-session";
 export const keepRunsFeature = "keep-runs";
 
 export const sessionsKeepParamsSchema = z.object({
@@ -514,6 +526,9 @@ export const sessionsMarkReadParamsSchema = z.object({
 
 export const sessionsMarkReadResultSchema = z.object({});
 
+export const sessionsDeleteParamsSchema = z.object({ session: entityIdSchema });
+export const sessionsDeleteResultSchema = z.object({});
+
 export const sessionsMarkUnreadParamsSchema = z.object({
   session: entityIdSchema,
 });
@@ -549,9 +564,19 @@ export const archivedQuerySchema = z.string().refine((text) => {
   return count >= 1 && count <= maxArchivedQueryLength && /\S/u.test(text);
 }, `expected 1 to ${maxArchivedQueryLength} characters, not only white space`);
 
+const archiveCursorSchema = archivedPlaceSchema.extend({
+  /** Where ordinary hits start, and whether more exact hits still come first. */
+  resume: z
+    .object({
+      after: archivedPlaceSchema.nullable(),
+      phase: z.enum(["exact", "ordinary"]),
+    })
+    .optional(),
+});
+
 export const sessionsArchivedParamsSchema = z.object({
   /** Where the previous page ended. The newest archived session first when absent. */
-  before: archivedPlaceSchema.optional(),
+  before: archiveCursorSchema.optional(),
   /** Words that each appear in a session's title or its project's name, ignoring case. */
   query: archivedQuerySchema.optional(),
 });
@@ -560,7 +585,7 @@ export const sessionsArchivedResultSchema = z.object({
   epoch: epochSchema,
   sessions: z.array(sessionEntitySchema).max(maxArchivedPageSessions),
   /** Where this page ended, when more archived sessions may follow; otherwise null. */
-  next: archivedPlaceSchema.nullable(),
+  next: archiveCursorSchema.nullable(),
 });
 
 /** The most ids one `sessions.get` reads. */

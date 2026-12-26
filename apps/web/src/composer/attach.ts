@@ -13,8 +13,9 @@ import { focusComposer } from "./focus";
  */
 export function useAttach(
   session: Session,
-): ((file: Promise<File>, missing: string) => Promise<void>) | null {
-  const source = useSource();
+): ((file: Promise<File>, missing: string, note?: string) => Promise<void>) | null {
+  const current = useSource();
+  const source = current.forMachine?.(session.machine) ?? current;
   const connection = useConnection();
   const capabilities = useCapabilities(source, session.agent);
   const canAttach =
@@ -23,11 +24,13 @@ export function useAttach(
     (!source.forMachine || connection.source !== "server" || connection.live);
   const { id } = session;
   const attach = useCallback(
-    async (file: Promise<File>, missing: string) => {
+    async (file: Promise<File>, missing: string, note?: string) => {
       const draft = sessionDraft(source, id);
       const taken = await file.catch(() => null);
       if (draft.read().taking) return;
-      const failure = taken ? addFiles(source, draft, [taken], capabilities) : missing;
+      const failure = taken
+        ? addFiles(source, draft, [taken], capabilities, undefined, note)
+        : missing;
       draft.update({ failure: failure || null });
       if (taken) focusComposer(id, "end");
     },

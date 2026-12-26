@@ -547,3 +547,29 @@ test("with the pane hidden an action waits for the first read, then runs", async
       .map((c) => c.action),
   ).toEqual(["status", "fetch"]);
 });
+
+test("a folder without a remote starts private and keeps the choice after a failure", async () => {
+  const { user, git } = await start({ root: "/work/garden", remote: null, upstream: null });
+  expect(commandById("git.push").title).toBe("Git: Put on GitHub");
+  await user.click(button("Put on GitHub"));
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Name" });
+  expect(name.value).toBe("garden");
+  expect(screen.getByRole("radio", { name: "Private" }).getAttribute("aria-checked")).toBe("true");
+  await user.click(screen.getByRole("combobox", { name: "Owner" }));
+  await user.click(await screen.findByRole("option", { name: "team" }));
+  await user.click(screen.getByRole("radio", { name: "Public" }));
+  expect(screen.getByText("Everyone can read all files and their history.")).toBeTruthy();
+  git.fail({
+    action: "putOnGitHub",
+    once: true,
+    code: errorCode.gitFailed,
+    message: "Could not push.",
+  });
+  await user.click(button("Put on GitHub"));
+  await screen.findByText("Could not push.");
+  await user.click(button("Put on GitHub"));
+  await screen.findByRole("button", { name: "Push" });
+  expect(
+    git.calls.filter((call) => call.action === "putOnGitHub").map((call) => call.params),
+  ).toEqual(Array(2).fill({ owner: "team", name: "garden", private: false }));
+});

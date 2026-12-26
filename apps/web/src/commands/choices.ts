@@ -137,7 +137,7 @@ export function refusal(keys: string, event?: KeyEventLike) {
         "home",
         "end",
       ].includes(key)) ||
-    ["enter", "tab", " ", "backspace"].includes(key) ||
+    (["enter", "tab", " ", "backspace"].includes(key) && keys !== "Ctrl+Shift+Enter") ||
     keys === "Alt+Up"
   )
     return "Keep this key for writing. Try another shortcut.";

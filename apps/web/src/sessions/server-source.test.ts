@@ -62,8 +62,8 @@ async function listAgentsOnConnect(fake: FakeServer, connection = 1) {
   await flush();
 }
 
-async function connected() {
-  const fake = fakeServer(connectedState(1));
+async function connected(features: string[] = []) {
+  const fake = fakeServer(connectedState(1, "0.0.0", features));
   const source = createServerSource(fake.server);
   await flush();
   await listAgentsOnConnect(fake);
@@ -392,6 +392,35 @@ describe("projects", () => {
   });
 });
 
+test("a deletion on another client drops just that session and its archive count", async () => {
+  const { fake, source } = await connected();
+  fake.subscribed(1, {
+    epoch: "e1",
+    seq: 3,
+    reset: true,
+    entities: [
+      projectEntity("p1", "One", 1),
+      sessionEntity("s1", 2, { archivedAt: 1 }),
+      sessionEntity("s2", 3),
+    ],
+  });
+  await flush();
+  const listener = vi.fn();
+  source.subscribe(listener);
+  fake.changed(1, "e1", 3, 4, [
+    {
+      kind: "machine",
+      id: "machine-1",
+      seq: 4,
+      data: { name: "forge", deletedSession: "s1", archivedSessions: 0 },
+    },
+  ]);
+  expect(source.getState()?.sessions.map((row) => row.id)).toEqual(["s2"]);
+  expect(listener).toHaveBeenCalledWith(
+    expect.objectContaining({ removedSessions: ["s1"], archivedCount: 0 }),
+  );
+});
+
 describe("a removed project", () => {
   test("its tombstone drops the project and its sessions, and keeps the others", async () => {
     const { fake, source } = await connected();
@@ -421,28 +450,34 @@ describe("a removed project", () => {
     );
   });
 
-  test("removal sends projects.removal and projects.remove, and gives the kept worktrees", async () => {
-    const { fake, source } = await connected();
-    fake.requests.length = 0;
-    const counted = source.projectRemoval("p1");
-    expect(fake.requests[0]).toMatchObject({ method: "projects.removal", params: { id: "p1" } });
-    const removal = {
-      sessions: 2,
-      running: 0,
-      terminals: 0,
-      automations: 0,
-      variables: 0,
-      worktrees: 0,
-      kept: { count: 0, listed: [] },
-    };
-    fake.reply({ outcome: "result", connection: 1, result: removal });
-    expect(await counted).toEqual({ ok: true, value: removal });
-    const removed = source.removeProject("p1");
-    expect(fake.requests[0]).toMatchObject({ method: "projects.remove", params: { id: "p1" } });
-    const kept = { count: 1, listed: [{ folder: "/w/a", branch: "a" }] };
-    fake.reply({ outcome: "result", connection: 1, result: { kept } });
-    expect(await removed).toEqual({ ok: true, value: kept });
-  });
+  test.each([false, true])(
+    "removal sends the count only when supported (%s) and gives the kept worktrees",
+    async (supported) => {
+      const { fake, source } = await connected(supported ? ["project-removal-count"] : []);
+      fake.requests.length = 0;
+      const counted = source.projectRemoval("p1");
+      expect(fake.requests[0]).toMatchObject({ method: "projects.removal", params: { id: "p1" } });
+      const removal = {
+        sessions: 2,
+        running: 0,
+        terminals: 0,
+        automations: 0,
+        variables: 0,
+        worktrees: 0,
+        kept: { count: 0, listed: [] },
+      };
+      fake.reply({ outcome: "result", connection: 1, result: removal });
+      expect(await counted).toEqual({ ok: true, value: removal });
+      const removed = source.removeProject("p1", removal.sessions);
+      expect(fake.requests[0]).toMatchObject({ method: "projects.remove", params: { id: "p1" } });
+      expect(fake.requests[0]?.params).toEqual(
+        supported ? { id: "p1", sessions: 2 } : { id: "p1" },
+      );
+      const kept = { count: 1, listed: [{ folder: "/w/a", branch: "a" }] };
+      fake.reply({ outcome: "result", connection: 1, result: { kept } });
+      expect(await removed).toEqual({ ok: true, value: kept });
+    },
+  );
 });
 
 describe("project actions", () => {
@@ -1149,6 +1184,48 @@ describe("answering and the other actions", () => {
     return { fake, result };
   }
 
+  test.each([true, false])(
+    "the other computer takes files with answers only when announced (%s)",
+    async (supported) => {
+      const fake = fakeServer(
+        connectedState(1, "0.0.0", supported ? ["answer-attachments"] : [], "studio"),
+      );
+      const source = createServerSource(fake.server);
+      await flush();
+      await listAgentsOnConnect(fake);
+      fake.requests.length = 0;
+      const result = source.answer("s1", "r1", {
+        kind: "question",
+        answers: [
+          {
+            chosen: [],
+            written: null,
+            attachments: [{ name: "plan.txt", id: "plan", kind: "file", size: 2, mediaType: null }],
+          },
+        ],
+      });
+      if (!supported) {
+        expect((await result).ok).toBe(false);
+        expect(fake.requests).toEqual([]);
+      } else {
+        expect(fake.requests[0]).toMatchObject({
+          method: "sessions.answer",
+          params: {
+            session: "s1",
+            request: "r1",
+            answer: {
+              kind: "question",
+              answers: [{ chosen: [], written: null, attachments: ["plan"] }],
+            },
+          },
+        });
+        fake.reply({ outcome: "result", connection: 1, result: {} });
+        expect((await result).ok).toBe(true);
+      }
+      source.close();
+    },
+  );
+
   test("an approval, a question, a dismissal and a trust answer call sessions.answer", async () => {
     const answers = [
       [{ kind: "approval", choice: "once" } as const, { kind: "approval", choice: "once" }],
@@ -1506,7 +1583,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(fake.requests[0]).toMatchObject({ method: "sessions.queue", params: { session: "s1" } });
     reply(fake, {
       entries: [
-        { id: "q1", kind: "follow-up", text: "One", at: 10 },
+        { id: "q1", kind: "follow-up", text: "One", at: 10, revision: 3 },
         { id: "q2", kind: "steer", text: "Two", at: 20 },
         { id: "q3", kind: "a-kind-from-later", text: "Three", at: 30 },
       ],
@@ -1514,11 +1591,21 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await result).toEqual({
       ok: true,
       value: [
-        { id: "q1", kind: "follow-up", text: "One", at: 10 },
+        { id: "q1", kind: "follow-up", text: "One", at: 10, revision: 3 },
         { id: "q2", kind: "steer", text: "Two", at: 20 },
         { id: "q3", kind: "unknown", text: "Three", at: 30 },
       ],
     });
+  });
+
+  test("editQueued sends the revision opened for editing", async () => {
+    const { fake, result } = await call((source) => source.editQueued("s1", "q1", "mine", [], 3));
+    expect(fake.requests[0]).toMatchObject({
+      method: "sessions.editQueued",
+      params: { session: "s1", entry: "q1", text: "mine", revision: 3 },
+    });
+    reply(fake);
+    expect(await result).toEqual({ ok: true, value: undefined });
   });
 
   test("unqueue calls sessions.unqueue with the entry", async () => {

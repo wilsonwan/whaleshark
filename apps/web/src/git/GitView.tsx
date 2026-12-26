@@ -16,6 +16,7 @@ import { ScrollArea } from "../ui/ScrollArea";
 import { BranchSearch } from "./BranchSearch";
 import { plainText } from "./paths";
 import { ActionButton } from "./ActionButton";
+import { PutOnGitHub } from "./PutOnGitHub";
 import { CommitBox } from "./CommitBox";
 import { FileLists } from "./FileLists";
 import { dropFocusRequest, focusPendingRequest, registerFocusTarget } from "./focus";
@@ -170,6 +171,7 @@ function Actions({
 }) {
   const { running } = snapshot;
   const stop = moment.connected && !snapshot.stop?.primary ? snapshot.stop?.press : null;
+  const create = store.offersGitHub(repository);
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
       <ActionButton
@@ -191,10 +193,14 @@ function Actions({
         onClick={() => void store.pull()}
       />
       <ActionButton
-        label="Push"
-        tooltip="Push to the remote"
+        label={create ? "Put on GitHub" : "Push"}
+        tooltip={create ? "Create a repository and push this branch" : "Push to the remote"}
         icon={<ArrowUp />}
-        availability={pushAvailability(repository, moment)}
+        availability={
+          create && !repository.head
+            ? { enabled: false, reason: "Make a commit first" }
+            : pushAvailability(repository, moment)
+        }
         busy={running === "push"}
         stop={stop}
         onClick={() => void store.push()}
@@ -286,10 +292,26 @@ function Loaded({
             repository={repository}
             disabled={agent || moment.running || !moment.connected}
           />
-          <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
-          <Notices status={status} running={agent} />
-          <NoticeLine snapshot={snapshot} />
-          <CommitBox store={store} snapshot={snapshot} repository={repository} moment={moment} />
+          {snapshot.creating ? (
+            <PutOnGitHub
+              store={store}
+              repository={repository}
+              moment={moment}
+              snapshot={snapshot}
+            />
+          ) : (
+            <>
+              <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
+              <Notices status={status} running={agent} />
+              <NoticeLine snapshot={snapshot} />
+              <CommitBox
+                store={store}
+                snapshot={snapshot}
+                repository={repository}
+                moment={moment}
+              />
+            </>
+          )}
         </ScrollArea>
       </ShareOfPane>
       <div className="flex min-h-0 flex-1 flex-col ">

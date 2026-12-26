@@ -148,6 +148,13 @@ internal fun NotificationScreen(
             ) { on ->
                 watch.updateSetup { copy(asks = on) }
             }
+            if (watch.previewsNotSaved) {
+                Text(
+                    "Could not save this change. Previews may return when the app restarts.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Action("Retry", "retry-notification-asks") { watch.retryPreviews() }
+            }
             Text("2. Background use", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Without this, Android may cut the connection while the phone is idle, and notifications come late or not at all."

@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
+  fileNamesFeature,
   maxTerminalCols,
   maxTerminalRows,
   minTerminalCols,
@@ -14,7 +15,19 @@ import { matchesShortcut } from "../commands/shortcuts";
 import { plainText } from "../git/paths";
 import { clamp } from "../ui/size";
 import type { Excerpt } from "../composer";
-import type { Failure } from "../sessions";
+import {
+  folderOwner,
+  useConnection,
+  useSourceState,
+  type Session,
+  type Failure,
+} from "../sessions";
+import { useDesktop } from "../connection";
+import { useOpenAddress } from "../browser";
+import { useFiles, openFile } from "../files";
+import { openPage } from "../help";
+import { Revealed } from "../ui/Revealed";
+import { hiddenLinks, printedLinks, type LinkActions } from "./links";
 import { useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -62,6 +75,7 @@ function connect(
   list: TerminalList,
   progress: (message: string | null) => void,
   selected: (place: LinesPlace | null) => void,
+  links: LinkActions & { lifetime: AbortController },
 ) {
   let current = record;
   let terminal: Terminal | undefined;
@@ -184,10 +198,12 @@ function connect(
       rows: size.rows,
       scrollback: 1000,
       disableStdin: true,
-      linkHandler: { activate() {} },
+      linkHandler: hiddenLinks(links),
       windowOptions: { getIconTitle: false, getWinTitle: false },
       ...appearance(element),
     });
+    links.leave();
+    for (const provider of printedLinks(screen, links)) screen.registerLinkProvider(provider);
     limitReports(screen);
     terminal = screen;
     fit = new FitAddon();
@@ -198,6 +214,7 @@ function connect(
     input.setAttribute("aria-label", label(current));
     screen.onSelectionChange(place);
     screen.onScroll(() => {
+      links.leave();
       if (screen.hasSelection()) place();
     });
     screen.onData((text) => {
@@ -275,6 +292,8 @@ function connect(
   function stop() {
     if (stopped) return;
     stopped = true;
+    links.lifetime.abort();
+    links.leave();
     stream.stop();
     inputLifetime.abort();
     queue.stop();
@@ -288,6 +307,7 @@ function connect(
   }
   return {
     sync,
+    columns: () => terminal?.cols,
     focus: () => terminal?.focus(),
     stop,
     clipboard,
@@ -315,13 +335,52 @@ function connect(
 const label = (record: TerminalRecord) =>
   plainText(record.name + (record.title ? ", " + record.title : ""));
 
+interface Hint {
+  x: number;
+  y: number;
+  right: number;
+  address?: string;
+  blocked?: boolean;
+  mac: boolean;
+}
+
+function LinkHint({ hint }: { hint: Hint }) {
+  const element = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = element.current!;
+    const beside = hint.right + box.offsetWidth + 20 < innerWidth;
+    const left = beside ? hint.right + 12 : hint.x - box.offsetWidth / 2;
+    const above = hint.y - box.offsetHeight - 16;
+    const top = beside ? hint.y - box.offsetHeight / 2 : above < 8 ? hint.y + 18 : above;
+    box.style.left = clamp(left, 8, innerWidth - box.offsetWidth - 8) + "px";
+    box.style.top = clamp(top, 8, innerHeight - box.offsetHeight - 8) + "px";
+  }, [hint]);
+  return createPortal(
+    <div
+      ref={element}
+      role="tooltip"
+      className="floating-layer pointer-events-none fixed z-50 max-h-[50vh] max-w-80 overflow-hidden rounded-row px-2.5 py-1.5 text-small wrap-anywhere"
+    >
+      {hint.address && (
+        <div>
+          <Revealed text={hint.address} controls />
+        </div>
+      )}
+      {!hint.blocked && (hint.mac ? "Command+click to open" : "Ctrl+click to open")}
+    </div>,
+    document.body,
+  );
+}
+
 export default function Screen({
+  session,
   list,
   record,
   port,
   menu,
   ask,
 }: {
+  session: Session;
   ask: ((excerpt: Excerpt) => void) | null;
   menu: HTMLDivElement | null;
   list: TerminalList;
@@ -337,9 +396,50 @@ export default function Screen({
   const theme = useAppearance();
   const dark = useShowsDark();
   useLayoutEffect(() => () => connection.current?.dispose(), []);
-  const openTerminal = useEffectEvent((port: TerminalPort) =>
-    connect(element.current!, port, record, list, progress, setSelected),
-  );
+  const [hint, setHint] = useState<Hint>();
+  const platform = useDesktop().platform;
+  const mac = platform ? platform === "macos" : /Mac/.test(navigator.platform);
+  const browse = useOpenAddress(session);
+  const status = useConnection();
+  const branch = folderOwner(session, useSourceState()?.sessions).worktree?.branch;
+  const { store } = useFiles(session.id, branch);
+  const canLocate =
+    status.source === "sample" ||
+    (status.state.state === "connected" && status.state.features.includes(fileNamesFeature));
+  const openTerminal = useEffectEvent((port: TerminalPort) => {
+    const lifetime = new AbortController();
+    return connect(element.current!, port, record, list, progress, setSelected, {
+      lifetime,
+      mac,
+      hint(event, range, address, blocked) {
+        const cols = connection.current?.columns();
+        const rect = element.current?.getBoundingClientRect();
+        if (!cols || !rect || lifetime.signal.aborted) return;
+        const right =
+          range.start.y === range.end.y
+            ? rect.left + (rect.width * range.end.x) / cols
+            : rect.right;
+        setHint({ x: event.clientX, y: event.clientY, right, address, blocked, mac });
+      },
+      leave: () => setHint(undefined),
+      external: openPage,
+      local:
+        browse &&
+        ((url) => {
+          void browse(url, lifetime.signal).then((ok) => {
+            if (!ok && !lifetime.signal.aborted)
+              list.report({ message: "Could not open the page." });
+          });
+        }),
+      locate: canLocate
+        ? async (names) => {
+            const reply = await store.source.locate(session.id, names);
+            return reply.ok ? reply.value : [];
+          }
+        : undefined,
+      file: openFile,
+    });
+  });
   useLayoutEffect(() => {
     if (!port) return;
     connection.current?.dispose();
@@ -360,6 +460,7 @@ export default function Screen({
   useLayoutEffect(() => connection.current?.theme(), [theme, dark]);
   return (
     <>
+      {hint && <LinkHint hint={hint} />}
       {port && message === null ? <p role="status">Attaching…</p> : null}
       {port && message ? (
         <p role="alert">

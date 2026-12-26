@@ -1,20 +1,12 @@
 import { Dialog } from "@base-ui/react/dialog";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  LoaderCircle,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, LoaderCircle, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { plainText } from "../git";
-import { savePicture } from "./save";
+import { PictureActions } from "./PictureActions";
 import type { PictureRef } from "./store";
 import { paperOf, usePicture } from "./use-picture";
 
@@ -161,12 +153,10 @@ export function PictureViewer({
               disabled={picture.state !== "shown"}
               onClick={toggleZoom}
             />
-            <IconButton
-              label="Save"
-              icon={<Download />}
-              focusableWhenDisabled
-              disabled={picture.state !== "shown"}
-              onClick={() => picture.state === "shown" && savePicture(named.name, picture.url)}
+            <PictureActions
+              key={named.id}
+              name={named.name}
+              url={picture.state === "shown" ? picture.url : undefined}
             />
             <Dialog.Close render={<IconButton label="Close" icon={<X />} />} />
           </div>

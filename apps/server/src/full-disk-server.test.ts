@@ -20,6 +20,7 @@ import {
   waitForAgentItem,
   waitForState,
 } from "./test-session-server.ts";
+import { TestClock } from "./test-sessions.ts";
 import { freeSpaceFile } from "./test-setups.ts";
 import type { ProtocolClient } from "./test-support.ts";
 
@@ -130,5 +131,44 @@ test("a failed stop write warns the person and still stops the turn", async () =
     code: "storage_full",
     message:
       "The agent stopped, but it may start again if the server restarts before there is space on the disk.",
+  });
+}, 30_000);
+
+test("deleting an automation waits for disk space and survives a crash", async () => {
+  leave(roomFrom);
+  const server = await start("filling-disk");
+  const client = await connect();
+  const project = await addProject(client);
+  const session = await startSession(client, "fake", project);
+  const at = Date.now() + 120_000;
+  const { schedule } = await client.client.call("schedules.create", {
+    name: "Tide",
+    enabled: true,
+    prompt: "silent",
+    script: "echo tide",
+    trigger: { kind: "time", time: { kind: "once", at } },
+    target: { kind: "self", session },
+  });
+  const params = { id: schedule.id };
+  leave(fullBelow - 1);
+  expect(await refusal(client.client.call("schedules.delete", params))).toMatchObject({
+    code: "storage_full",
+  });
+  expect(await client.client.call("schedules.get", params)).toEqual({ schedule });
+  expect(await refusal(client.client.call("projects.remove", { id: project }))).toMatchObject({
+    code: "storage_full",
+  });
+  const { sessions } = await client.client.call("sessions.get", { sessions: [session] });
+  expect(sessions[0]?.data.archivedAt).toBeNull();
+  leave(roomFrom);
+  await client.client.call("schedules.delete", params);
+  server.child.kill("SIGKILL");
+  await server.exited;
+  await start("worktree-cleanup");
+  const later = await connect();
+  writeFileSync(join(home, "advance"), String(at - new TestClock().now() + 1));
+  await later.client.call("ping", {});
+  expect(await refusal(later.client.call("schedules.get", params))).toMatchObject({
+    code: "not_found",
   });
 }, 30_000);

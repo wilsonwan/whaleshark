@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
+import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
+import io.github.wilsonwan.whaleshark.protocol.ARCHIVE_AFTER_MERGE
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
@@ -14,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
+import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
@@ -34,10 +38,14 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GIT_INIT
+import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
+import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
+import io.github.wilsonwan.whaleshark.protocol.GUARDED_EDITS
 import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.Guests
 import io.github.wilsonwan.whaleshark.protocol.Hello
@@ -48,28 +56,35 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PROOFS
+import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
+import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
@@ -155,6 +170,10 @@ internal class ProtocolSession(
             GIT_COMMITS,
             GIT_AUTO_STAGE,
             "git-stop",
+            GIT_INIT,
+            GIT_STATUS_PAGES,
+            PUT_ON_GITHUB,
+            GIT_PUSH_EXPECTED,
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,
@@ -163,23 +182,31 @@ internal class ProtocolSession(
             MISSIONS,
             START_ANEW,
             COMPUTER_USE,
+            AGENT_UPDATES,
+            ARCHIVE_AFTER_MERGE,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,
             CHANGE_NOTICES,
             CONVERSATION_SEARCH,
+            SESSION_SEARCH,
             SPEECH_RECOMMENDATION,
+            ANSWER_ATTACHMENTS,
             SAY_INSTEAD,
             SIDE_CHATS,
+            REPLACE_SIDE_CHAT,
             FILE_NAMES,
             FILE_VIEWS,
+            MEDIA,
             GO_ON,
             SESSIONS_GO_ON,
             GOING_BACK,
+            GUARDED_EDITS,
             QUOTE_PLACES,
             KEEP_RUNS,
             MANUAL_WAKE,
             SUGGEST_NAME,
+            DELETE_SESSION,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
@@ -188,20 +215,25 @@ internal class ProtocolSession(
             NEW_FOLDER,
             "review-requests",
             "pull-chains",
+            "forge-since-look",
+            NO_FOLDER,
             GITHUB_REPOSITORIES,
             "github-run-approval",
             SHARED_PROJECTS,
             PROJECT_PLACES,
             PROJECT_RELOCATION,
             PROJECT_CHOICES,
+            PROJECT_REMOVAL_COUNT,
             FOLDER_COMMANDS,
             FOLDER_PINS,
             SavedSettings.FEATURE,
+            SavedSettings.KEPT_FILTERS,
             Hub.FEATURE,
             HubMcp.FEATURE,
             Hub.REACH,
             AppRecord.FEATURE,
             QUEUE_EDITS,
+            QUEUE_REVISIONS,
             TERMINAL_READ,
             QUEUE_ACTIONS,
             DEVICES,

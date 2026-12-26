@@ -12,6 +12,9 @@ puts the old name back.
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
 should be and what must stay as it is.
 
+For a question on its own, choose **No folder** at the end of the list. To keep the work in
+a folder of your own, choose **Make it a folder** in the session menu and give it a name and a place.
+
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
@@ -62,6 +65,8 @@ should be and what must stay as it is.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+- Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
+  box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
 
 When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
 with the next message, including one in the queue. Earlier messages stay above a line, and the
@@ -76,6 +81,10 @@ words as a quote above your question. Press the cross on a label to leave it out
 
 Press a quote in your sent message to go back to the answer. Whaleshark loads earlier messages if
 it needs to and marks the answer for a moment. This works in a side chat too.
+
+You can also ask about words in the plan, a Markdown file once it has loaded in Files, a proof note
+or a page the agent made. The quote tells the agent where the words came from, including the line
+numbers for a file.
 
 ## Change what you asked
 
@@ -145,7 +154,9 @@ It goes away when you write or leave the session.
   that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
-  there are several. **Dismiss** lets the agent go on without one.
+  there are several. If the agent takes attachments, you can add a picture or file to each written
+  answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
+  **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 
 ## When the agent fails
@@ -170,6 +181,11 @@ You can write while the agent works. Here is what Send does by default.
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
 hold Send on the phone.
+
+Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
+sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
+connected computers, or the first unread answer if no request waits. You stay here if nothing
+waits, the send fails or the message waits for a connection.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
@@ -209,6 +225,11 @@ session**, **Not committed** or **Against base branch**. On the phone, choose
 **Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
 file folds it. A changed picture shows before and after.
 
+If the folder is outside a Git repository, press **Start Git here** in **Changes** or in the folder’s
+settings. Your files appear as new, and you can use a worktree once you make the first commit.
+
+For a long list of changed files, press **Show more** to read the next files.
+
 Choose **Commits** to see the commits since the base branch, 50 at a time, with new commits
 appearing at the top as the agent works. Pick one to see what it changed, compared with its first
 parent for a merge.
@@ -245,6 +266,8 @@ table, with the first row kept in sight.
 
 ## Commit, push and open a pull request
 
+If the folder has no remote, press **Put on GitHub** and choose an owner and a name. The repository is private unless you choose **Public**, which lets everyone read all the files and their history.
+
 On the desktop, open **Git** in the tools pane. The message is written for you when you open it. Change
 it if you like: what you typed stays. The button with the wand writes it again, and **Undo** brings your
 own text back.
@@ -280,6 +303,11 @@ file that is left out because it likely holds a secret stands below the button, 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
 
+## Play sound and video
+
+Press **Play** in **Files**, on an attachment or under a file the agent names. You can move along
+the line while the file loads, even from another computer, or save it if your device cannot play it.
+
 ## Look at pictures
 
 A session shows the pictures you sent and the pictures from your folder that the agent puts in an
@@ -292,6 +320,8 @@ one of the same message with the arrow keys, and save it.
 **Files** shows picture files too. The phone also shows them in the changes, where a GIF does not move.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
+
+Press **Copy picture** to paste the picture into another app. On the phone, open it first.
 
 ## Look at what the agent built
 
@@ -316,6 +346,9 @@ On the computer, open **Page size and colour** in the browser bar to try a phone
 own size, turn the page on its side or see it in light or dark. The page shrinks to fit, and the agent
 sees the size and colours you chose until you close the tab.
 
+In **Browser** on the desktop, choose **Point at something**, press a place and write what should be
+different. Press Enter to add the note and a picture to your message, or Escape to leave.
+
 The agent can film the browser only while you share it with **Share with agent** and let it use the page.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
 browser says **Recording** in red. Press **Stop** beside it to end the film. The agent then does not film
@@ -329,6 +362,13 @@ session and are deleted with it. When all of them take more than 2 GiB, the olde
 In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
+
+## Open a link in the terminal
+
+On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to open it,
+or a file name to go to the line shown in **Files**. On the desktop and phone, pages on the session’s
+computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in
+your own browser.
 
 ## Ask about lines of a terminal
 
@@ -535,6 +575,10 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 ## Keep order
 
 On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+You can also find a session by its folder,
+part of its branch name or the title or number of a linked pull request or issue. An exact branch
+name or number, like `142` or `#142`, comes first.
+
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
 order and `timeout` anywhere in the message.
 
@@ -543,5 +587,9 @@ shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the
 **Reset** or **Reset all** brings back the usual keys.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
-without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not
-deleted.
+without a timer. Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
+
+In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
+week after all its pull requests have merged and work has stopped. This is off at first and leaves
+alone pinned sessions, sessions of a project and sessions you bring back and write in again.

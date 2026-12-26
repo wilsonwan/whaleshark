@@ -213,6 +213,25 @@ describe("switching a session's model", () => {
     expect(storedModel(db, id)).toEqual({ model: null, thinking_level: null });
   });
 
+  test("replacement time does not count against the model deadline", async () => {
+    const { sessions, db, running, manual, pending, pendingModels, clock, report } = setup();
+    manual.replaces = manual.switches = manual.modelSwitches = true;
+    const session = await running();
+    const mode = sessions.setMode({ session, mode: "ask" });
+    await tick();
+    const model = sessions.setModel({ session, model: "large", thinkingLevel: "high" });
+    const result = model.catch((error: unknown) => error);
+    await tick();
+    clock.advance(modeSwitchMs + 1);
+    report({ type: "turn-ended", outcome: "done" });
+    pending[0]!.settle({ outcome: "switched" });
+    await mode;
+    await tick();
+    pendingModels[0]!.settle({ outcome: "switched" });
+    expect(await result).toEqual({});
+    expect(storedModel(db, session)).toEqual({ model: "large", thinking_level: "high" });
+  });
+
   test("a switch the agent does not answer within 10 seconds times out and stores nothing; a late success closes the agent", async () => {
     const { sessions, db, id, manual, pendingModels, clock, last, logs } = await afterTurn();
     manual.modelSwitches = true;

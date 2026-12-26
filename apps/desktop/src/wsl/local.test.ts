@@ -143,6 +143,66 @@ test("keeps the choice of another system, also after it is renamed", async () =>
   expect(again.started(attachScript)).toEqual(["New name"]);
 });
 
+test("trying again uses the remaining system after the selected one was removed", async () => {
+  const { windows, machines, state, linux, started } = fixture();
+  windows.state.registry = both;
+  machines.start();
+  await state({ state: "not-installed", reason: "missing" });
+  windows.state.registry = systems(ids.debian, [{ id: ids.debian, name: "Debian" }]);
+  await machines.retry("local");
+  await vi.waitFor(() => expect(linux.connection.attempting).toBe(false));
+  expect(linux.connection.state).toMatchObject({ state: "not-installed", reason: "missing" });
+  expect(started(attachScript)).toEqual(["Ubuntu", "Debian"]);
+});
+
+test("checks for Linux again when the confirmed system disappeared", async () => {
+  const { windows, machines, state, linux, setup, calls } = fixture();
+  windows.state.registry = systems(ids.ubuntu, [{ id: ids.ubuntu, name: "Ubuntu" }]);
+  rmSync(windows.systemd, { recursive: true });
+  machines.start();
+  await state({ state: "not-installed", reason: "no-systemd" });
+  windows.state.registry = undefined;
+  expect(await setup.invoke("enableSystemd", "local", ids.ubuntu)).toMatchObject({ ok: false });
+  await vi.waitFor(() => expect(linux.connection.attempting).toBe(false));
+  expect(linux.connection.state).toMatchObject({ state: "not-installed", reason: "no-linux" });
+  expect(calls.filter((call) => call[0] === "wsl.exe")).toHaveLength(1);
+});
+
+test("clears the systemd warning before announcing a replacement system", async () => {
+  const { windows, machines, state, linux, setup, calls } = fixture();
+  windows.state.registry = both;
+  rmSync(windows.systemd, { recursive: true });
+  machines.start();
+  await state({ state: "not-installed", reason: "no-systemd" });
+  const published: string[] = [];
+  linux.onChange(({ chosen }) => {
+    if (chosen === ids.debian) published.push(linux.connection.state.state);
+  });
+  windows.state.registry = systems(ids.debian, [{ id: ids.debian, name: "Debian" }]);
+  mkdirSync(windows.systemd);
+  windows.command("sh", "cat >/dev/null; echo WHALESHARK-SETUP");
+  expect(await setup.invoke("enableSystemd", "local", ids.ubuntu)).toMatchObject({ ok: false });
+  const reply = await setup.invoke("enableSystemd", "local", ids.debian);
+  await state({ state: "not-installed", reason: "missing" });
+  expect.soft(published).toEqual(["connecting"]);
+  expect.soft(reply.ok).toBe(false);
+  expect(calls.filter((call) => call.includes("root") || call.includes("--terminate"))).toEqual([]);
+});
+
+test("drops a queued confirmation when a retry finds systemd running", async () => {
+  const { windows, machines, state, setup, calls } = fixture();
+  windows.state.registry = both;
+  rmSync(windows.systemd, { recursive: true });
+  machines.start();
+  await state({ state: "not-installed", reason: "no-systemd" });
+  mkdirSync(windows.systemd);
+  windows.command("sh", "cat >/dev/null; echo WHALESHARK-SETUP");
+  await machines.retry("local");
+  const reply = await setup.invoke("enableSystemd", "local", ids.ubuntu);
+  expect(reply).toMatchObject({ ok: false, message: "The server state changed. Check again." });
+  expect(calls.some((call) => call.includes("root"))).toBe(false);
+});
+
 test("asks to turn on systemd, then restarts only the chosen system", async () => {
   const { windows, machines, state, setup, calls } = fixture();
   windows.state.registry = both;
@@ -154,9 +214,47 @@ test("asks to turn on systemd, then restarts only the chosen system", async () =
   // The stand-in's administrator is this test's own user, who cannot write `/etc`.
   const spawn = windows.command;
   spawn("mktemp", "exit 1");
-  expect(await setup.invoke("enableSystemd", "local")).toMatchObject({ ok: false });
+  expect(await setup.invoke("enableSystemd", "local", ids.ubuntu)).toMatchObject({ ok: false });
   expect(terminated()).toEqual([]);
   expect(calls.some((call) => call.includes("root"))).toBe(true);
+});
+
+test("turns on systemd in the system shown even if the Windows default changes", async () => {
+  const { windows, machines, state, setup, calls } = fixture();
+  windows.state.registry = both;
+  rmSync(windows.systemd, { recursive: true });
+  machines.start();
+  await state({ state: "not-installed", reason: "no-systemd" });
+  windows.command("sh", "cat >/dev/null; echo WHALESHARK-SETUP");
+  expect(await setup.invoke("enableSystemd", "local", ids.debian)).toMatchObject({ ok: false });
+  windows.state.registry = both.replace(ids.ubuntu, ids.debian);
+  mkdirSync(windows.systemd);
+  expect(await setup.invoke("enableSystemd", "local", ids.ubuntu)).toMatchObject({ ok: true });
+  await state({ state: "not-installed", reason: "missing" });
+  expect(calls.filter((call) => call[0] === "wsl.exe").map((call) => call.slice(1, 3))).toEqual([
+    ["--distribution", "Ubuntu"],
+    ["--distribution", "Ubuntu"],
+    ["--terminate", "Ubuntu"],
+    ["--distribution", "Ubuntu"],
+    ["--distribution", "Ubuntu"],
+  ]);
+});
+
+test("does not restart a replacement with the same name", async () => {
+  const { windows, machines, linux, state, setup, calls } = fixture();
+  windows.state.registry = both;
+  rmSync(windows.systemd, { recursive: true });
+  machines.start();
+  await state({ state: "not-installed", reason: "no-systemd" });
+  windows.command("sh", "cat >/dev/null; echo WHALESHARK-SETUP");
+  const restart = linux.restart.bind(linux);
+  vi.spyOn(linux, "restart").mockImplementation((...args) => {
+    windows.state.registry = systems(ids.debian, [{ id: ids.debian, name: "Ubuntu" }]);
+    return restart(...args);
+  });
+  const reply = await setup.invoke("enableSystemd", "local", ids.ubuntu);
+  expect(calls.some((call) => call.includes("--terminate"))).toBe(false);
+  expect(reply.ok).toBe(false);
 });
 
 describe("the space for the server", () => {

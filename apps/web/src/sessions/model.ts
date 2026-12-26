@@ -2,6 +2,7 @@ import { displayTitle } from "./title";
 import type {
   AgentVariable,
   FolderCommand,
+  SessionSearch,
   LinksSummary,
   NewSessionAgent,
   SessionBackground,
@@ -23,6 +24,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  withoutFolder?: true;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
   /** The environment variables its sessions start with. Absent when there are none. */
@@ -131,6 +133,7 @@ interface SessionFields {
   pullRequest: PullRequestSummary | null;
   /** Absent when its server keeps only one pull request for a session. */
   links?: LinksSummary;
+  search?: SessionSearch;
 }
 
 export type Session = SessionFields &

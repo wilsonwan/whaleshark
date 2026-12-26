@@ -1,41 +1,21 @@
 import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import {
-  defaultMachine,
+  useMachineStores,
   families,
   ownerOf,
   useSource,
   useSourceState,
   type Session,
-  type SessionSource,
 } from "../sessions";
 import type { ProofItem } from "../timeline";
 import type { MissionDetail, MissionRow, Missions } from "../sessions";
-
-export interface MissionStore {
-  machine: string;
-  store: Missions;
-}
 
 export interface ListedMission extends MissionRow {
   machine: string;
 }
 
-export function storesOf(source: SessionSource, machines: readonly string[]): MissionStore[] {
-  if (!source.forMachine) {
-    const state = source.getState();
-    const machine = source.machineId ?? defaultMachine(state?.filter, state?.machines);
-    return source.missions ? [{ machine, store: source.missions }] : [];
-  }
-  return machines.flatMap((machine) => {
-    const store = source.forMachine!(machine).missions;
-    return store ? [{ machine, store }] : [];
-  });
-}
-
-function useStores(): MissionStore[] {
-  const source = useSource();
-  const ids = (useSourceState()?.machines ?? []).map((machine) => machine.id).join("\n");
-  const stores = useMemo(() => storesOf(source, ids.split("\n").filter(Boolean)), [source, ids]);
+function useStores() {
+  const stores = useMachineStores((source) => source.missions);
   const [, changed] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     const stops = stores.map(({ store }) => store.subscribe(changed));

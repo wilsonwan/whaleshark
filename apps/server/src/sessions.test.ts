@@ -60,6 +60,82 @@ describe("starting and sending", () => {
     expect(await sessions.sessionPoints({ session })).toMatchObject({ points: [{ copy: true }] });
   });
 
+  test.each([
+    "during",
+    "after",
+    "restart",
+    "undo",
+    "upgrade",
+    "upgrade undo",
+    "upgrade nested",
+    "upgrade command",
+  ])("a waiting copy stops before the original's next message (%s)", async (when) => {
+    const source = setup({ copies: true });
+    const session = await source.running("one");
+    source.report({ type: "reference", reference: "ses_a" });
+    source.report({ type: "point", point: { before: "msg_one" } });
+    source.report({ type: "turn-ended", outcome: "done" });
+    const copyFrom = (id: string) =>
+      source.sessions.copySession({ session: id, item: source.items(id)[0]!.id }).session;
+    const first = copyFrom(session);
+    const copy = when === "upgrade nested" ? copyFrom(first) : first;
+    if (when === "upgrade command") {
+      source.sessions.send({ session, text: "/extension" });
+      await tick();
+      source.report({ type: "turn-ended", outcome: "done" });
+    }
+    if (when.endsWith("undo"))
+      await source.sessions.goBack({ session: copy, item: source.items(copy)[0]!.id });
+    source.sessions.send({ session, text: "two" });
+    await tick();
+    const ask = { session: copy, text: "remember" };
+    if (when === "during") {
+      source.sessions.send(ask);
+      await tick();
+    }
+    source.report({ type: "point", point: { before: "msg_two" } });
+    source.report({ type: "turn-ended", outcome: "done" });
+    if (when !== "during") {
+      source.sessions.send({ session, text: "three" });
+      await tick();
+      source.report({ type: "point", point: { before: "msg_three" } });
+      source.report({ type: "turn-ended", outcome: "done" });
+    }
+    const upgrade = when.startsWith("upgrade");
+    if (upgrade) {
+      source.db.exec(`UPDATE sessions SET copy_of = json_remove(copy_of, '$.upTo'),
+          went_back = json_remove(went_back, '$.session.copyOf.upTo')`);
+    }
+    const target = upgrade || when === "restart" ? setup({ copies: true, db: source.db }) : source;
+    if (when.endsWith("undo")) await target.sessions.undoGoBack({ session: copy });
+    if (when !== "during") target.sessions.send(ask);
+    await tick();
+    expect(target.last().options.copyOf).toEqual({
+      reference: "ses_a",
+      upTo: { before: "msg_two" },
+    });
+  });
+
+  test("a completed message cannot be copied while its folder is being removed", async () => {
+    const { sessions, running, report } = setup({ copies: true });
+    const session = await running();
+    report({ type: "reference", reference: "conversation" });
+    report({ type: "turn-ended", outcome: "done" });
+    const { points } = await sessions.sessionPoints({ session });
+    expect(points[0]?.copy).toBe(true);
+    const active = await running();
+    const stopping = sessions.stopProject(projectId, [session, active]);
+    try {
+      expect(refusalOf(() => sessions.copySession({ session, item: points[0]!.item }))).toEqual({
+        code: "session_busy",
+        message: "The folder is being removed",
+      });
+    } finally {
+      report({ type: "turn-ended", outcome: "done" });
+      await stopping;
+    }
+  });
+
   test.each(["start", "queue", "steer"] as const)(
     "a quote keeps the answer with the sent message, outside the agent input (%s)",
     async (delivery) => {
@@ -101,7 +177,12 @@ describe("starting and sending", () => {
       sessions.send({ session, text: "Why?", delivery: "queue" });
       const entry = sessions.queue({ session }).entries.at(-1)!.id;
       sessions.editQueued({ session, entry, text: "> A\n\nWhy?", quotes });
-      sessions.editQueued({ session, entry, text: changed ? "> B\n\nWhy?" : "> A\n\nWhen?" });
+      sessions.editQueued({
+        session,
+        entry,
+        revision: sessions.queue({ session }).entries.at(-1)!.revision,
+        text: changed ? "> B\n\nWhy?" : "> A\n\nWhen?",
+      });
     }
     for (const changed of [false, true]) {
       report({ type: "turn-ended", outcome: "done" });

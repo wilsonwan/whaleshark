@@ -5,10 +5,13 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   fileViewsFeature,
+  answerAttachmentsFeature,
   grownItemsFeature,
   maxFilePageBytes,
+  sessionSearchFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
+  noFolderFeature,
   type DirectoryChanged,
   type TimelineChanged,
   type Entity,
@@ -50,6 +53,14 @@ import { Files } from "./files-methods.ts";
 import { allKeys, openCloudKeys } from "./cloud-keys.ts";
 import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
+import {
+  cleanPrivateFolders,
+  movePrivateFolder,
+  removeEmptyPrivateFolder,
+  startWithoutFolder,
+  restorePrivateFolder,
+  privateRoot,
+} from "./private-folders.ts";
 import { createProject } from "./new-folder.ts";
 import { PullRequests } from "./pull-requests.ts";
 import { Forges } from "./forge.ts";
@@ -112,6 +123,7 @@ import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
+import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
@@ -295,6 +307,7 @@ export function createProjectHandlers(
     directory: parts.directory,
     log: parts.log,
     limit: options.maxProjects,
+    privateRoot: privateRoot(parts.dataDir),
     defaultTrust: options.defaultTrust,
   });
   const folders = new Folders({
@@ -383,9 +396,11 @@ function serverHandlers(
     log: parts.log,
     changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.archiveAfterMerge !== undefined) mergeArchive.changed();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
+      if (params.updateAgents !== undefined) setups.daily.schedule();
       if (params.keepAwake !== undefined) awake?.update();
       if (params.keepRecord !== undefined) record.keep(params.keepRecord);
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
@@ -591,6 +606,7 @@ function serverHandlers(
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
+    restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
       run: (params) => sessionWorktrees.move(params),
@@ -643,7 +659,7 @@ function serverHandlers(
       readBuild: (id, path, signal, keep) => files.readBuild(id, path, signal, keep),
       readPicture: (id, path, signal) => files.readPicture(id, path, signal),
     },
-    archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    archivedCount: (count, deleted) => parts.machine.setArchivedSessions(count, deleted),
     shared: (id) => guests?.shared(id),
     away: {
       caller: (id) => linkedWork.awaySessions.caller(id),
@@ -664,6 +680,7 @@ function serverHandlers(
     modeChanged: (id) => browser.withdrawControl(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
+    sideChatWorking: (id) => sideChats?.working(id) ?? false,
     closeTerminals: async (id, removal) => {
       await Promise.all([
         closeSessionTerminals(terminals, id, parts.log, removal),
@@ -686,7 +703,12 @@ function serverHandlers(
     socket: options.forwardSocket,
     fail: parts.fail,
   });
-  const runGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const gitOptions = {
+    environment: () => environments.get(),
+    clock: sessionClock,
+    processes: parts.processes,
+  };
+  const runGit = gitRunner(gitOptions);
   const gitHub = new GitHub({
     tool: gitHubTool,
     environment: () => environments.get(),
@@ -730,7 +752,7 @@ function serverHandlers(
     projects,
     removal: (session) => sessions.whenRemoved(session),
   });
-  const pointsGit = gitRunner({ environment: () => environments.get(), clock: sessionClock });
+  const pointsGit = gitRunner(gitOptions);
   folderFiles = new FolderFiles({
     points: new FilePoints({ git: pointsGit, clock: sessionClock, dataDir: parts.dataDir }),
     store: new PointStore(parts.db),
@@ -761,7 +783,9 @@ function serverHandlers(
     targets: gitTargets,
     log: parts.log,
   });
+  const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
+    dataDir: parts.dataDir,
     runGit,
     clock: sessionClock,
     targets: gitTargets,
@@ -880,6 +904,7 @@ function serverHandlers(
     recovered: () => {
       schedules.resumeMoves(true);
       cleanup.start();
+      mergeArchive.start();
     },
     db: parts.db,
     sessions,
@@ -947,7 +972,24 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  const mergeArchive = new MergeArchive({
+    db: parts.db,
+    clock: sessionClock,
+    sessions,
+    choice: () => settings.values.archiveAfterMerge,
+    refresh: (session) => pullRequests.after(session, "turn", { ended: "all" }),
+    fail: parts.fail,
+  });
+  sessions.onMerged = () => mergeArchive.changed();
+  parts.onStop(async () => mergeArchive.close());
   const cleanup = new WorktreeCleanup({
+    cleanPrivateFolders: () =>
+      cleanPrivateFolders(
+        parts.db,
+        projects,
+        sessionClock.now(),
+        settings.values.worktreeIdleDays ?? 14,
+      ),
     clock: sessionClock,
     store: new SessionStore(parts.db),
     sessions,
@@ -962,7 +1004,7 @@ function serverHandlers(
   });
   parts.onStop(() => cleanup.close());
   async function checkStart(params: ParsedParams<"sessions.start">) {
-    const { adapter } = sessions.checkStart(params);
+    const { adapter } = sessions.checkStart(params, params.project === noFolderFeature);
     refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
@@ -992,6 +1034,11 @@ function serverHandlers(
     if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
     const { worktree } = params;
+    if (params.project === noFolderFeature) {
+      if (worktree || params.from || delivery || activeSender(params))
+        throw new MethodError(errorCode.invalidParams, "Choose a folder for this session.");
+      return startWithoutFolder(parts.dataDir, projects, sessions, params);
+    }
     if (worktree !== undefined)
       return record.time("step", { "whaleshark.step": "worktree" }, () =>
         sessionWorktrees.start({ ...params, worktree }),
@@ -1038,7 +1085,6 @@ function serverHandlers(
     recordings,
     schedules: {
       visible: (project) => schedules.visible(project),
-      delete: (id) => schedules.delete(id),
     },
     terminals,
     closeTerminals: (target) =>
@@ -1142,6 +1188,9 @@ function serverHandlers(
     rawLog.close();
   });
   const setups = new AgentSetups({
+    db: parts.db,
+    adapters: options.adapters,
+    enabled: () => settings.values.updateAgents === true,
     signInEnvironment,
     models,
     dataDir: parts.dataDir,
@@ -1324,15 +1373,19 @@ function serverHandlers(
     ...handlers,
     "projects.create": async (params) => ({
       project: clientProject(
-        await createProject(params, {
-          home: parts.home,
-          folders,
-          projectsFolder,
-          projects,
-          runGit,
-          clock: sessionClock,
-          log: parts.log,
-        }).then((project) => shared.joined(project)),
+        await (
+          params.session
+            ? movePrivateFolder(params.session, params, projects, sessions, folders)
+            : createProject(params, {
+                home: parts.home,
+                folders,
+                projectsFolder,
+                projects,
+                runGit,
+                clock: sessionClock,
+                log: parts.log,
+              })
+        ).then((project) => shared.joined(project)),
       ),
     }),
     "projects.add": async (params) => {
@@ -1469,7 +1522,18 @@ function serverHandlers(
     "sessions.copy": (params) => sessions.copySession(params),
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
-    "sessions.answer": (params) => sessions.answer(params),
+    "sessions.answer": (params, call?: Call) => {
+      if (
+        params.answer.kind === "question" &&
+        params.answer.answers?.some((answer) => answer.attachments?.length) &&
+        !call?.features?.includes(answerAttachmentsFeature)
+      )
+        throw new MethodError(
+          errorCode.unsupported,
+          "This connection cannot send files with an answer.",
+        );
+      return sessions.answer(params);
+    },
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
@@ -1479,17 +1543,35 @@ function serverHandlers(
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params),
+    "sessions.unsent": (params) => mergeArchive.unsent(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
+    "sessions.delete": async ({ session }) => {
+      await terminals.settled();
+      await folderFiles?.settled(session);
+      if (terminals.opening(session) || terminals.list({ session }).length)
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Close the session’s terminals before deleting it.",
+        );
+      const release = folderFiles?.releaseFiles(session);
+      const { project, ...deleted } = sessions.deleteArchived(session);
+      search.refresh();
+      removals.removeFiles(deleted);
+      await release?.();
+      if (removeEmptyPrivateFolder(parts.db, projects.get(project))) await removals.remove(project);
+      return {};
+    },
     "sessions.archive": async (params) => {
       missions.checkArchive(params);
       return sessions.archive(params);
     },
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
-    "sessions.archived": (params) => sessions.archivedPage(params),
+    "sessions.archived": (params, call) =>
+      sessions.archivedPage(params, call.features?.includes(sessionSearchFeature)),
     "sessions.get": (params) => sessions.read(params),
     "sessions.search": (params) => search.find(params),
     "projects.setTrust": (params) => {
@@ -1544,7 +1626,8 @@ function serverHandlers(
       return {};
     },
     "projects.removal": ({ id }) => removals.preview(id),
-    "projects.remove": ({ id }) => removals.remove(id).finally(() => search.refresh()),
+    "projects.remove": ({ id, sessions }) =>
+      removals.remove(id, sessions).finally(() => search.refresh()),
     ...saved.handlers,
     "favorites.add": (params) => {
       favorites.add(params);
@@ -1610,6 +1693,7 @@ function serverHandlers(
     "forge.signInStop": ({ run }, call) => gitHubSignIn.stop(run, call),
     ...reads,
     ...writes,
+    "git.init": (params) => gitWriter.init(params),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.commits": (params) => git.commits(params),
@@ -1617,11 +1701,17 @@ function serverHandlers(
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),
     "git.commit": (params) => gitWriter.commit(params),
+    "git.repositoryOwners": () => gitHub.repositoryOwners(forges.request()),
+    "git.putOnGitHub": async (params) => {
+      const result = await gitWriter.putOnGitHub(params, publication);
+      if (params.target.session) pullRequests.after(params.target.session, "push");
+      return result;
+    },
     "git.stop": ({ run }, call) => gitWriter.stop(run, call.transfers),
     "git.fetch": (params, call) => gitWriter.fetch(params, call.transfers),
     "git.pull": (params, call) => gitWriter.pull(params, call.transfers),
     "git.push": async (params, call) => {
-      const result = await gitWriter.push(params, call.transfers);
+      const result = await gitWriter.push(params, call.transfers, publication);
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },
@@ -1649,6 +1739,14 @@ function serverHandlers(
           : params,
       ),
     "computer.use": readUse,
+    "media.read": async ({ source, offset, length, version }) => {
+      if ("session" in source)
+        return files.media(source.session, source.path, offset, length, version);
+      if (version !== undefined && version !== source.attachment)
+        throw new MethodError(errorCode.changed, "This attachment changed.");
+      const { size, bytes } = await attachments.readPart(source.attachment, offset, length);
+      return { size, version: source.attachment, data: bytes.toString("base64") };
+    },
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);
@@ -1695,6 +1793,10 @@ function serverHandlers(
         { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
         call.transfers,
       ),
+    "attachments.cancelUpload": ({ transfer }, call) => {
+      attachments.cancelUpload(transfer, call.transfers);
+      return {};
+    },
     "attachments.read": (params) => attachments.read(params.id),
     "files.search": async (params, call) => {
       const search = new AbortController();

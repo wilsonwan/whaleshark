@@ -45,10 +45,33 @@ import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { chooseTarget, startNewSession } from "./start";
+import { chooseTarget, pendingStart, startNewSession } from "./start";
 import { newSessionKey, remember, resetNewSession } from "./memory";
 
 beforeEach(useFastClock);
+
+test("draft recovery during a desktop start leaves the sent message cleared", async () => {
+  resetNewSession();
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
+  const draft = draftFor(newSessionKey, "local");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  draft.update({ text: "Build" });
+  write.mockRestore();
+  const start = startNewSession(
+    { ...source, forMachine: () => source },
+    { project: "p1", agent: "a", text: "Build", mode: null, model: null, thinkingLevel: null },
+    vi.fn(),
+  );
+  vi.advanceTimersByTime(5000);
+  const pending = pendingStart(draft);
+  await start;
+  source.put({ sessions: [session("late", { project: "p1" })] });
+  expect(draft.read().text).toBe("");
+  expect(pending).toBe(true);
+});
 
 async function switchBeforeReply(outcome: StartOutcome) {
   resetNewSession();
@@ -225,6 +248,7 @@ describe("the project picker", () => {
       "alpha",
       "delta",
       "Add a folder…",
+      "No folder",
     ]);
   });
   test("is labelled Project, starts on the first project, lists every project by name, and then starts on the project of the last session opened", async () => {
@@ -233,7 +257,12 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("alpha");
     await user.click(projectPicker());
     const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual(["alpha", "beta", "Add a folder…"]);
+    expect(options.map((option) => option.textContent)).toEqual([
+      "alpha",
+      "beta",
+      "Add a folder…",
+      "No folder",
+    ]);
     await user.keyboard("{Escape}");
     await show({ kind: "session", id: "s1" });
     await show({ kind: "new" });
@@ -241,8 +270,49 @@ describe("the project picker", () => {
     expect(projectPicker().textContent).toContain("beta");
   });
 
-  test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
+  test("starts with no folder and moves the session from its menu", async () => {
     const { user, source } = start({ projects: [] });
+    await listed();
+    expect(projectPicker().textContent).toBe("No folder");
+    expect(screen.queryByRole("combobox", { name: "Folder or worktree" })).toBeNull();
+    await user.type(field(), "Hello{Enter}");
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    expect(source.getState()?.projects[0]?.withoutFolder).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Session menu" }));
+    expect(screen.queryByText("Linked PRs and issues")).toBeNull();
+    await user.click(await screen.findByText("Make it a folder"));
+    const dialog = within(await screen.findByRole("dialog", { name: "Make it a folder" }));
+    await user.type(dialog.getByLabelText("Name"), "Notes");
+    await user.click(dialog.getByRole("button", { name: "Make it a folder" }));
+    await waitFor(() => expect(source.getState()?.projects[0]?.name).toBe("Notes"));
+    expect(source.getState()?.projects[0]?.withoutFolder).toBeUndefined();
+  });
+
+  test.each([false, true])(
+    "goes from no folder to the first folder added, unless a message was begun: %s",
+    async (begun) => {
+      const { user, source } = start({ projects: [] });
+      await listed();
+      expect(projectPicker().textContent).toBe("No folder");
+      if (begun) await user.type(field(), "Hello");
+      act(() => source.put({ projects: [project("p1", "alpha")] }));
+      expect(projectPicker().textContent).toBe(begun ? "No folder" : "alpha");
+    },
+  );
+
+  test("with no projects, says to add one in place of the pickers, and the field stays", async () => {
+    const source = createMockSource(
+      { projects: [], sessions: [] },
+      { ...quiet, agents: [agent("a")] },
+    );
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      live: true,
+      machine: "test machine",
+      tooOld: false,
+      state: connectedState(1, undefined, []),
+    });
+    const { user } = renderApp({ source });
     const main = screen.getByRole("main");
     expect(await within(main).findByText("Add a folder to start a session")).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Folder" })).toBeNull();
@@ -828,6 +898,20 @@ describe("choosing a worktree", () => {
     await user.click(picker("Folder"));
     await user.click(await screen.findByRole("option", { name: "p2" }));
     await waitFor(() => expect(place().textContent).toBe("In the folder"));
+  });
+  test("a new repository starts in the folder until the first commit", async () => {
+    const source = setup({
+      ...sampleBases(),
+      current: { branch: "main", commit: null },
+      local: [],
+      remote: [],
+      default: { kind: "current" },
+    });
+    const { user } = renderApp({ source });
+    await screen.findByText("You can use a worktree after the first commit.");
+    await user.type(message(), "hello");
+    expect(send().disabled).toBe(false);
+    expect(place().textContent).toBe("In the folder");
   });
   test("a project without Git is said as it is, with nothing to try again", async () => {
     const source = setup();

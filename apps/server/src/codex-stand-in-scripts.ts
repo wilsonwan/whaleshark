@@ -1193,6 +1193,15 @@ export const standInScripts: Record<string, StandInScript> = {
     await finish(player);
   },
 
+  async "unknown-status"(player) {
+    await begin(player, "unknown-status");
+    await say(player, defaultText, true);
+    await player.notify("turn/completed", {
+      threadId: player.thread,
+      turn: { ...player.turnObject("completed", null), status: "cancelled" },
+    });
+  },
+
   async fail(player) {
     await begin(player, "fail");
     await say(player, [failedText], true);

@@ -1,4 +1,4 @@
-import { useDeliveryChoice } from "../settings";
+import { useDeliveryChoice, useMergeArchive } from "../settings";
 import { useFolderCommands, startTerminal, canCreate, terminalFocus } from "../terminals";
 import { useOrderedFolders } from "../folder-pins";
 import { useSavedSetting } from "../saved-settings";
@@ -199,7 +199,11 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
         <span className={cx("truncate", !session.title && "text-muted")}>
           <TitleText title={session.title} />
         </span>
-        {item.kind === "inside" ? <FoundLine line={item.place.line} /> : null}
+        {item.kind === "inside" ? (
+          <FoundLine line={item.place.line} />
+        ) : item.reason ? (
+          <FoundLine line={[{ text: item.reason, found: false }]} />
+        ) : null}
       </span>
       {badge ? <Badge>{badge}</Badge> : null}
       {machine && (
@@ -264,6 +268,7 @@ export function CommandPalette() {
   const machines = useMachinesStore();
   const { platform } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
+  const mergeArchive = useMergeArchive();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -423,7 +428,9 @@ export function CommandPalette() {
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));
       if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
-      const settings = findSettings(text, platform, deliveryChoice).map(settingChoice);
+      const settings = findSettings(text, platform, deliveryChoice, mergeArchive).map(
+        settingChoice,
+      );
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;
@@ -599,8 +606,10 @@ export function CommandPalette() {
                       aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
-                      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[inside=true]:py-1"
-                      data-inside={item.kind === "inside"}
+                      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[detail=true]:py-1"
+                      data-detail={
+                        item.kind === "inside" || (item.kind === "session" && !!item.reason)
+                      }
                     >
                       <ItemContent item={item} several={several} />
                     </Autocomplete.Item>

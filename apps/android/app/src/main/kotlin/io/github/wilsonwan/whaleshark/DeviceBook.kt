@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.BuildOpening
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
@@ -57,6 +58,11 @@ internal class DeviceBook(val machine: MachineSessions) {
 
     /** The device on the page of a session. Without one the page shows all devices. */
     val shown = mutableStateMapOf<String, String>()
+
+    /**
+     * The device that each build was last opened on, for servers that do not number the openings.
+     */
+    val buildDevices = mutableStateMapOf<String, String>()
 
     /**
      * The emulator that the person started in the list of a session, which shows it once it runs.
@@ -180,9 +186,18 @@ internal class DeviceBook(val machine: MachineSessions) {
         Snapshot.withMutableSnapshot {
             source = connection
             list = others
-            for (device in others.devices) known[device.id] = device
-            for (places in listOf(shown, awaited)) for ((session, id) in places.toMap()) moved[id]
-                ?.let { places[session] = it }
+            for (device in others.devices) {
+                val previous = known.put(device.id, device)
+                val opening = device.opened ?: continue
+                if (opening == previous?.opened) continue
+                if (
+                    opening.state == BuildOpening.STARTING ||
+                        opening.state == BuildOpening.INSTALLING
+                )
+                    buildDevices[opening.build] = device.id
+            }
+            for (places in listOf(shown, awaited, buildDevices)) for ((session, id) in
+                places.toMap()) moved[id]?.let { places[session] = it }
             for ((session, id) in awaited.toMap()) if (find(id)?.failure != null)
                 awaited.remove(session)
             if (taken in moved) taken = null

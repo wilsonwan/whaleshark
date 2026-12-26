@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Insets
+import android.view.WindowInsets
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
@@ -13,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 private val shownLines =
     listOf("$ pnpm dev", "starting", "", "Error: port in use", "  at server.ts", "")
@@ -126,6 +129,74 @@ class TerminalScreenTest : ShellFixture() {
         settle()
         assertTrue(drawing.closed)
         assertEquals(emptyMap<String, Long>(), terminals.attached)
+    }
+
+    private fun TestScope.showKeyboard(statusBar: Int = 0) {
+        val before = tag("terminal-screen").getBoundsInRoot().bottom
+        compose.runOnIdle {
+            val keyboard =
+                WindowInsets.Builder()
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, statusBar, 0, 0))
+                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 144))
+                    .build()
+            compose.activity.window.decorView.dispatchApplyWindowInsets(keyboard)
+        }
+        settle()
+        assertTrue(tag("terminal-screen").getBoundsInRoot().bottom < before)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-mdpi")
+    fun terminalTabsLeaveOutputVisibleAboveTheKeyboard() = runTest {
+        enter {
+            add("a", "Terminal 1")
+            add("b", "Terminal 2")
+        }
+        showKeyboard(statusBar = 24)
+        tap("key-All")
+        tag("terminal-screen").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        tag("key-Alt").assertIsDisplayed()
+        tag("key-All").assertIsDisplayed()
+        tag("terminal-b").performScrollTo().performClick()
+        settle()
+        tag("terminal-b").assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w560dp-h360dp-land-mdpi")
+    fun extraKeysShareTheRowWhenTabsLeaveNoRoom() = runTest {
+        enter {
+            add("a", "Terminal 1")
+            add("b", "Terminal 2")
+        }
+        showKeyboard()
+        tap("key-All")
+        tag("key-Alt").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        tag("key-Pipe").performScrollTo().assertIsDisplayed().performClick()
+        settle()
+        assertEquals("|", typed.joinToString(""))
+        tag("terminal-screen").assertIsDisplayed()
+        tag("key-Stop").assertIsDisplayed()
+        tag("key-All").assertIsDisplayed().performClick()
+        tag("key-Alt").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w560dp-h400dp-land-mdpi")
+    fun expandedKeysLeaveRoomAboveTheKeyboard() = runTest {
+        enter()
+        showKeyboard()
+        tap("key-All")
+        for (name in listOf("key-All", "key-Stop", "terminal-screen", "terminal-all-keys")) tag(
+                name
+            )
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        tap("key-Stop")
+        settle()
+        assertEquals("ctrl+c", typed.joinToString(""))
+        tap("key-All")
+        tag("terminal-all-keys").assertDoesNotExist()
     }
 
     @Test

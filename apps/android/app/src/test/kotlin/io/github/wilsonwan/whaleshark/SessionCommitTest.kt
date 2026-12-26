@@ -87,6 +87,33 @@ class SessionCommitTest : ShellFixture() {
 
     private fun JsonObject.paths() = getValue("paths").jsonArray.map { it.jsonPrimitive.content }
 
+    private suspend fun TestScope.openWithCheckedPush(): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "git-push-expected"
+        openList(fake)
+        return fake
+    }
+
+    @Test
+    fun switchingBranchesAfterCommitStopsThePush() = runTest {
+        val fake = openWithCheckedPush()
+        val files = fake.files
+        fake.pull()
+        files.status = files.status(files.changed("a.kt"), branch = "topic")
+        files.after["git.commit"] =
+            files.status(branch = "main").with("head" to JsonPrimitive("b".repeat(40)))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        press("git-next")
+        assertEquals(1, fake.params("git.commit").size)
+        assertTrue(fake.params("git.push").isEmpty())
+        tag("git-problem")
+            .assertTextEquals(
+                "Committed, but the repository, branch or commit changed. Nothing was pushed."
+            )
+    }
+
     @Test
     fun fetchAndPullFromTheMenuCanBeStopped() = runTest {
         val fake =
@@ -167,11 +194,14 @@ class SessionCommitTest : ShellFixture() {
     fun onlyThePushAfterACommitCanBeStopped() = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
-        fake.features = listOf("git-stop")
+        fake.features = listOf("git-stop", "git-push-expected")
         openList(fake)
         val files = fake.files
         files.status = files.status(files.changed("a.kt"))
-        files.after["git.commit"] = files.status(upstream = files.upstream(ahead = 1))
+        files.after["git.commit"] =
+            files
+                .status(upstream = files.upstream(ahead = 1))
+                .with("head" to JsonPrimitive("b".repeat(40)))
         val commit = fake.hold("git.commit")
         val push = fake.hold("git.push")
         fake.answers("git.stop") { JsonObject(emptyMap()) }
@@ -322,13 +352,15 @@ class SessionCommitTest : ShellFixture() {
 
     @Test
     fun allFilesAreCommittedThenPushedThenOffered() = runTest {
-        val fake = openList()
+        val fake = openWithCheckedPush()
         val files = fake.files
         fake.pull()
         files.status =
             files.status(files.changed("a.kt"), files.untracked("b.kt"), branch = "topic")
         files.after["git.commit"] =
-            files.status(branch = "topic", upstream = files.upstream(ahead = 1))
+            files
+                .status(branch = "topic", upstream = files.upstream(ahead = 1))
+                .with("head" to JsonPrimitive("b".repeat(40)))
         files.after["git.push"] =
             files.status(branch = "topic", upstream = files.upstream(ahead = 0))
         files.ahead = true
@@ -350,6 +382,10 @@ class SessionCommitTest : ShellFixture() {
         assertFalse(exists("git-problem"))
         assertFalse(exists("git-message"))
         assertEquals(1, fake.params("git.push").size)
+        val expected = fake.params("git.push").single().getValue("expected").jsonObject
+        assertEquals(JsonPrimitive("/work/app"), expected["root"])
+        assertEquals(JsonPrimitive("topic"), expected["branch"])
+        assertEquals(JsonPrimitive("b".repeat(40)), expected["head"])
         tag("git-upstream").assertTextEquals("origin/topic, up to date")
         tag("git-next").assertTextEquals("Open a PR")
     }
@@ -1005,5 +1041,54 @@ class SessionCommitTest : ShellFixture() {
         openMenu()
         assertFalse(exists("git-publish"))
         tag("git-fetch").assertExists()
+    }
+
+    @Test
+    fun pushChangesToPutOnGitHubWhenTheServerStartsOfferingIt() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(noRemote = true)
+        openChanges()
+        openMenu()
+        tag("git-push").assertExists()
+        tag("git-github").assertDoesNotExist()
+        press("git-refresh")
+        fake.features = fake.features + "put-on-github"
+        fake.restart()
+        settle()
+        openMenu()
+        tag("git-push").assertDoesNotExist()
+        tag("git-github").assertExists()
+    }
+
+    @Test
+    fun putFolderOnGitHub() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "put-on-github"
+        openList(fake)
+        fake.files.status = fake.files.status(noRemote = true)
+        fake.answers("git.repositoryOwners") {
+            buildJsonObject {
+                putJsonArray("owners") {
+                    addJsonObject { put("login", "sam") }
+                    addJsonObject { put("login", "team") }
+                }
+            }
+        }
+        openChanges()
+        openMenu()
+        press("git-github")
+        tag("github-name").assertTextContains("app")
+        tag("github-public").assertIsOff()
+        press("github-owner-team")
+        tag("github-public").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithText("Everyone can read all files and their history.").assertExists()
+        tag("github-put").performScrollTo().performClick()
+        settle()
+        val sent = fake.params("git.putOnGitHub").single()
+        assertEquals("team", sent.getValue("owner").jsonPrimitive.content)
+        assertEquals("app", sent.getValue("name").jsonPrimitive.content)
+        assertFalse(sent.getValue("private").jsonPrimitive.boolean)
     }
 }

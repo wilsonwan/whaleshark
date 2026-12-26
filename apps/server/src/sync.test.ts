@@ -127,6 +127,7 @@ describe("on the real server", () => {
           subagentFailures: 3,
           continueAfterLimit: false,
           snoozeUntilLimit: false,
+          archiveAfterMerge: "off",
           worktreeSweep: false,
           worktreeIdleDays: 14,
           allowPortForwardStreams: true,
@@ -139,6 +140,7 @@ describe("on the real server", () => {
           keepAwake: true,
           keepRecord: true,
           updateByItself: true,
+          updateAgents: false,
         },
       },
       {

@@ -6,7 +6,7 @@ import {
   type Attachment,
   type WorktreeBase,
 } from "@whaleshark/protocol";
-import { isExcerptKind, type Excerpt } from "./excerpts";
+import { pictureSource, withNotes, isExcerptKind, type Excerpt } from "./excerpts";
 
 export interface Place {
   machine: string;
@@ -19,7 +19,7 @@ export interface StartedFrom {
   number: number;
 }
 
-export type DraftFile = Attachment & { restoredBy?: string };
+export type DraftFile = Attachment & { restoredBy?: string; note?: string };
 
 export interface SavedDraft extends SavedMessage {
   kept?: readonly SavedMessage[];
@@ -38,6 +38,7 @@ export interface SavedMessage {
   /** Whether a key in it was masked. */
   hidden?: true;
   pending?: { id: string; pasted: string }[];
+  uncertainRemoval?: true;
   /**
    * `since` is when the server had the file, in milliseconds since the epoch. A file of a message
    * that was sent, which `again` tells, does not go away.
@@ -139,13 +140,37 @@ export function draftFileOf(value: unknown): DraftFile | undefined {
   return restoredBy ? { ...file.data, restoredBy } : file.data;
 }
 
+export function restoreNotes(excerpts: readonly Excerpt[], files: DraftFile[]) {
+  return excerpts.filter(({ kind, source, text }) => {
+    if (kind !== "comments") return true;
+    const file = files.find((file) => file.kind === "image" && source === pictureSource(file.id));
+    if (!file) return true;
+    const prefix = file.name + " · ";
+    if (!text.startsWith(prefix)) return true;
+    file.note = text.slice(prefix.length);
+    return false;
+  });
+}
+
 export function replacedOf(value: unknown): SavedDraft["replaces"] {
   const { item, text, restoration } = record(value) ?? {};
   if (typeof item !== "string" || typeof text !== "string") return;
   return { item, text, restoration: string(restoration) };
 }
 
-function parse(raw: string): SavedDraft | null {
+function parse(raw: string) {
+  const draft = parseStored(raw);
+  if (!draft) return null;
+  for (const message of [draft, ...(draft.kept ?? [])]) {
+    message.excerpts = restoreNotes(
+      message.excerpts ?? [],
+      message.files?.map((row) => row.file) ?? [],
+    );
+  }
+  return draft;
+}
+
+function parseStored(raw: string): SavedDraft | null {
   let value: Record<string, unknown> | undefined;
   try {
     value = record(JSON.parse(raw));
@@ -190,16 +215,17 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     project: string(value.project),
     ...(replaces && { replaces }),
     ...(value.hidden === true && { hidden: true }),
+    ...(value.uncertainRemoval === true && { uncertainRemoval: true }),
     files,
   };
 }
 
-export function readDraft(place: Place): { raw: string | null; saved: SavedDraft | null } {
+export function readDraft(place: Place) {
   let raw: string | null;
   try {
     raw = drafts.read(place);
   } catch {
-    raw = null;
+    return { raw: null, saved: null, unavailable: true };
   }
   return { raw, saved: raw === null ? null : parse(raw) };
 }
@@ -227,7 +253,7 @@ function dropPasteCopy(kept: string) {
     if (key === kept) continue;
     const raw = localStorage.getItem(key);
     if (raw === null) continue;
-    const saved = parse(raw);
+    const saved = parseStored(raw);
     if (!saved) continue;
     const file = pasteFiles(saved)[0];
     if (file) delete file.pasted;
@@ -246,7 +272,7 @@ function dropOldest(kept: string) {
     .flatMap((key) => {
       const raw = localStorage.getItem(key);
       if (raw === null) return [];
-      const draft = parse(raw);
+      const draft = parseStored(raw);
       return draft?.kept?.length ? [] : [{ key, raw, after: null, at: draft?.at ?? 0 }];
     });
   const oldest = others.reduce<(typeof others)[number] | undefined>(
@@ -284,18 +310,29 @@ function storeWithRoom(key: string, raw: string) {
   }
 }
 
+export function savedExcerpts(words: readonly Excerpt[], files: readonly DraftFile[]) {
+  const all = withNotes(words, files);
+  const excerpts = all.map((row) => ({ ...row, text: hideKeys(row.text) }));
+  return { excerpts, masked: excerpts.some((row, i) => row.text !== all[i]!.text) };
+}
+
 function masked(message: SavedMessage): SavedMessage {
   const text = hideKeys(message.text);
-  const excerpts = message.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
-  const files = message.files?.map((row) =>
-    row.pasted ? { ...row, pasted: hideKeys(row.pasted) } : row,
+  const { excerpts, masked } = savedExcerpts(
+    message.excerpts ?? [],
+    message.files?.map((row) => row.file) ?? [],
   );
+  const files = message.files?.map((row) => ({
+    ...row,
+    file: { ...row.file, note: undefined },
+    pasted: row.pasted && hideKeys(row.pasted),
+  }));
   const pending = message.pending?.map((row) => ({ ...row, pasted: hideKeys(row.pasted) }));
   const hidden =
     pending?.some((row, i) => row.pasted !== message.pending?.[i]?.pasted) ||
     files?.some((row, i) => row.pasted !== message.files?.[i]?.pasted) ||
     text !== message.text ||
-    excerpts?.some((row, i) => row.text !== message.excerpts?.[i]?.text);
+    masked;
   const replaces = message.replaces && {
     ...message.replaces,
     text: hideKeys(message.replaces.text),
@@ -339,7 +376,7 @@ function savedSize(keys: string[], replaced?: string) {
 export function writeDraft(
   place: Place,
   draft: Omit<SavedDraft, "at"> | null,
-  undo?: { before: string; after: string | null },
+  mode?: { before: string; after: string | null } | "retry",
 ) {
   const key = drafts.keyOf(place);
   try {
@@ -349,15 +386,23 @@ export function writeDraft(
       return { raw: null, omitted: false };
     }
     const previous = localStorage.getItem(key);
-    if (undo && previous === undo.after) {
-      localStorage.setItem(key, undo.before);
-      return { raw: undo.before, omitted: false };
+    if (mode && mode !== "retry" && previous === mode.after) {
+      localStorage.setItem(key, mode.before);
+      return { raw: mode.before, omitted: false };
     }
     const saved = {
       ...masked({ ...draft, at: Date.now() }),
       kept: draft.kept?.map(masked),
     };
     let raw = JSON.stringify(saved);
+    if (mode === "retry") {
+      const others = drafts.keys().filter((other) => other !== key);
+      if (others.length >= mostSavedDrafts || raw.length + savedSize(others) > mostSavedCharacters)
+        return { raw: undefined, omitted: false };
+      localStorage.setItem(key, raw);
+      checkedLengths.set(key, raw.length);
+      return { raw, omitted: false };
+    }
     if (previous && previous.length > mostSavedCharacters && raw.length <= previous.length) {
       localStorage.setItem(key, raw);
       return { raw, omitted: false };

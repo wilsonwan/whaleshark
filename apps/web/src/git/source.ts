@@ -17,6 +17,8 @@ import {
 import type { Outcome } from "../sessions";
 
 export type BranchChoice = Result<"git.branches">["branches"][number];
+export type RepositoryFields = Omit<Params<"git.putOnGitHub">, "target">;
+export type RepositoryOwners = Result<"git.repositoryOwners">;
 export type Account = Result<"forge.account">;
 export type PullRequestReading = Result<"pullRequests.get"> & {
   /** Whether a new pull request joins the session's others instead of replacing one. */
@@ -29,10 +31,7 @@ export type Published = Result<"pullRequests.publish">;
 export type { LinkedPullRequest, GitRepository, GitStatusEntry };
 export type GitDiff = GitDiffResult;
 
-export interface GitStatus {
-  folder: string;
-  repository: GitRepository | null;
-}
+export type GitStatus = Result<"git.status">;
 
 export type DiffSide = "staged" | "unstaged" | "base" | "commit";
 export type BranchCommits = Result<"git.commits">;
@@ -97,7 +96,7 @@ export interface GitSource {
   /** A number that changes each time the app connects, or null while it is not connected. */
   connection: () => number | null;
   subscribeConnection: (listener: () => void) => () => void;
-  status: (session: string) => Promise<Outcome<GitStatus>>;
+  status: (session: string, after?: GitStatus["next"]) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
   commits: (session: string, offset: number) => Promise<Outcome<BranchCommits>>;
   baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;
@@ -115,7 +114,14 @@ export interface GitSource {
   stop?: (run: string) => Promise<Outcome<Result<"git.stop">>>;
   fetch: (session: string, run?: string) => Promise<Outcome<WriteResult>>;
   pull: (session: string, run?: string) => Promise<Outcome<PullResult>>;
-  push: (session: string, run?: string) => Promise<Outcome<PushResult>>;
+  push: (
+    session: string,
+    run?: string,
+    expected?: Params<"git.push">["expected"],
+  ) => Promise<Outcome<PushResult>>;
+  supportsGitHubCreation: () => boolean;
+  owners: (session: string) => Promise<Outcome<RepositoryOwners>>;
+  putOnGitHub: (session: string, fields: RepositoryFields) => Promise<Outcome<PushResult>>;
 }
 
 const GitContext = createContext<GitSource | null>(null);

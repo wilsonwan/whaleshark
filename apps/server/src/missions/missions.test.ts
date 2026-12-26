@@ -57,9 +57,12 @@ function setup(options: Parameters<typeof sessionSetup>[0] = {}) {
     h.peer.request(id, method, params);
     await settle();
     await meanwhile?.();
-    const reply = h.peer.sent.find((message) => message.type === "reply" && message.id === id) as
-      | { result?: Result<M>; error?: { code: string; message: string } }
-      | undefined;
+    const answer = () =>
+      h.peer.sent.find((message) => message.type === "reply" && message.id === id) as
+        | { result?: Result<M>; error?: { code: string; message: string } }
+        | undefined;
+    for (let i = 0; i < 100 && !answer(); i++) await settle();
+    const reply = answer();
     if (!reply) throw new Error(`No reply to ${method}`);
     return reply;
   };
@@ -1034,6 +1037,18 @@ test("retrying a project archive finishes putting away a worker that was switchi
   for (const key of [chief, session]) expect(h.data(key).archivedAt).not.toBeNull();
   await h.ask("missions.archive", { id, archived: false });
   for (const key of [chief, session]) expect(h.data(key).archivedAt).toBeNull();
+});
+
+test("a project can resume after an archived session of a part is deleted", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  await h.end(session);
+  await h.ask("sessions.archive", { session, archived: true });
+  h.sessions.deleteArchived(session);
+  expect((await h.ask("missions.get", { id })).mission.session).toBe(chief);
+  expect(await launchPart(h, chief, part!)).not.toBe(session);
 });
 
 test("after a restart the coordinator hears what it missed", async () => {

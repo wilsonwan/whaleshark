@@ -72,6 +72,7 @@ describe("queue entries", () => {
         kind: "\u0001".repeat(maxQueueEntryKindLength),
         text: "\u0001".repeat(maxMessageLength),
         at: Number.MAX_SAFE_INTEGER,
+        revision: Number.MAX_SAFE_INTEGER,
         from: { session: "\u0001".repeat(200) },
         attachments: Array.from({ length: maxMessageAttachments }, (_, number) => ({
           id: String(number).padStart(maxAttachmentIdLength, "a"),

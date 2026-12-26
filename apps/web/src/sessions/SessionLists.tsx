@@ -44,6 +44,7 @@ import {
 } from "./data";
 import {
   arrangeList,
+  withoutFolderGroup,
   foldTime,
   needsYouGroup,
   newGroup,
@@ -60,6 +61,7 @@ import { arrange, folderOwner, sectionOf, sessionOrder, type Section, type Sessi
 import { useFolderOrder } from "../folder-pins";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
+import { useMakeFolder } from "./MakeFolder";
 import { RowMenuItems } from "./RowMenu";
 import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
@@ -305,6 +307,7 @@ function useArchivedPages(
 export { ProjectSessions } from "./ProjectSessions";
 
 export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLElement | null }) {
+  const makeFolder = useMakeFolder();
   const source = useSource();
   const desktop = useDesktop();
   const state = useSourceState();
@@ -362,10 +365,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const entries = useMemo(() => {
     const all = joinProjects(state?.projects ?? []);
+    const ofProject = new Map(
+      all.flatMap((entry) => entry.projects.map(({ id }) => [id, entry.id] as const)),
+    );
+    for (const row of state?.projects ?? [])
+      if (row.withoutFolder) ofProject.set(row.id, withoutFolderGroup);
     return {
       all,
       byId: new Map(all.map((entry) => [entry.id, entry])),
-      ofProject: new Map(all.flatMap((entry) => entry.projects.map(({ id }) => [id, entry.id]))),
+      ofProject,
     };
   }, [state?.projects]);
   const { lists, earlier } = useMemo(() => {
@@ -528,6 +536,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   });
 
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [deleting, setDeleting] = useState<MenuState | null>(null);
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
   );
@@ -851,6 +860,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           Needs you
         </GroupHeading>
       );
+    if (grouping === "project" && group === withoutFolderGroup)
+      return <GroupHeading key={group}>Without a folder</GroupHeading>;
     const named = groupNames.get(group);
     if (named) return <GroupHeading key={group}>{named}</GroupHeading>;
     const entry = grouping === "project" ? entries.byId.get(group) : undefined;
@@ -1079,7 +1090,44 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           <Button onClick={() => void undoLast(undo)}>Undo</Button>
         </div>
       )}
+      {makeFolder.dialog}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
+      {deleting && currentRoute(deleting) && sectionNow(deleting.id) === "archived" && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null);
+          }}
+          title={
+            <span className="block text-balance wrap-anywhere whitespace-normal">
+              Delete “{sessionTitle(deleting.session)}”?
+            </span>
+          }
+          description={
+            <span className="block text-balance">
+              This cannot be undone. Files in the folder stay.
+            </span>
+          }
+          footer={
+            <>
+              <Button onClick={() => setDeleting(null)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setDeleting(null);
+                  if (!currentRoute(deleting)) return;
+                  if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
+                  void run(deleting.session, "delete", () =>
+                    deleting.source.deleteSession(deleting.id),
+                  );
+                }}
+              >
+                Delete
+              </Button>
+            </>
+          }
+        />
+      )}
       {archive && confirming && confirming.length > 0 && (
         <Dialog
           open
@@ -1131,6 +1179,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             <SelectionMenuItems applicable={offered} busy={acting} act={actOnSelection} />
           ) : (
             <RowMenuItems
+              onMakeFolder={makeFolder.show}
               session={menuSession}
               section={menu.section}
               renameKey="F2"
@@ -1144,6 +1193,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 if (action === "pin" || action === "unpin") return perform(menu, action);
                 void run(menuSession, action, call);
               }}
+              onDelete={() => setDeleting(menu)}
               onRename={() => {
                 setMenu({ ...menu, open: false, renaming: true });
                 startRename(menu.id, menu.section);

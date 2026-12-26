@@ -1,6 +1,7 @@
 export { FilesView } from "./FilesView";
 export {
   FilesProvider,
+  useFiles,
   openFile,
   refreshFiles,
   searchFiles,

@@ -1,3 +1,4 @@
+import { useUpdateAll } from "./UpdateAll";
 import { useRef, useState } from "react";
 import { AgentMark } from "../agent-line";
 import { canRun, type AgentList } from "../new-session";
@@ -36,6 +37,7 @@ export function AgentRows({
   const shown = all || !found.length ? [...found, ...missing] : found;
   return (
     <div ref={rows} tabIndex={-1} className="flex flex-col outline-none">
+      {useUpdateAll(setups, shown)}
       {shown.map((agent) => {
         const words = installWords(setups, agent, agents);
         const { install, signIn } = offers(agent);

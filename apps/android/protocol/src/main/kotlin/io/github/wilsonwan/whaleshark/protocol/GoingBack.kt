@@ -6,6 +6,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val GOING_BACK = "going-back"
+const val GUARDED_EDITS = "guarded-edits"
 
 /** What going back to a message brings back. */
 enum class GoesBack {

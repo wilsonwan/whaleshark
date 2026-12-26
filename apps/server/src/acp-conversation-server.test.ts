@@ -120,6 +120,25 @@ test("Copilot reports live commands, context and corrected model names and lists
   expect(await declaration()).toEqual(before);
 });
 
+test("Copilot restores a default selected before the first message after restart", async () => {
+  await serve("copilot-conversation");
+  let client = await connect();
+  const session = await startSession(client, "copilot", await projectFor(client), "ask");
+  await client.client.call("sessions.setModel", {
+    session,
+    model: "three",
+    thinkingLevel: "medium",
+  });
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(lastAgentText(await items(client, session))).toBe("three medium");
+  await restart("copilot-conversation");
+  client = await connect();
+  writeFileSync(join(folder, "stand-in-script"), "priced");
+  await client.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(lastAgentText(await items(client, session))).toBe("one low");
+});
+
 test("listing, switching and resuming a choice", async () => {
   await serve(setup);
   let client = await connect();

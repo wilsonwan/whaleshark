@@ -1,11 +1,18 @@
 import { ModeIcon, modeName, modeSentences, permissionModes, startingMode } from "../permissions";
 import type { Agent } from "../sessions";
-import { defaultPermissionMode } from "../settings";
 import { ChoiceCard, ChoiceCards } from "../ui/ChoiceCard";
-import { useChoice } from "./choice";
+import type { useChoice } from "./choice";
 
-export function PermissionStep({ agent, titleId }: { agent: Agent; titleId: string }) {
-  const { value, locked, problem, choose } = useChoice(defaultPermissionMode);
+export function PermissionStep({
+  agent,
+  titleId,
+  choice,
+}: {
+  agent: Agent;
+  titleId: string;
+  choice: ReturnType<typeof useChoice<string>>;
+}) {
+  const { value, locked, problem, choose } = choice;
   const offered = permissionModes.filter((mode) =>
     agent.modes?.some((entry) => entry.mode === mode),
   );

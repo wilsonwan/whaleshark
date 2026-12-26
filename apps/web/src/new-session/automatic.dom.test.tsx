@@ -1,8 +1,14 @@
 import type { Entity, Result } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test } from "vite-plus/test";
+import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import type { Microphone } from "../dictation";
+import { deviceVoice } from "../read-aloud";
+import { chunks, hush, joined, voice } from "../test/sound";
+import { draftFor, newSessionKey } from "../composer";
+import { createMockDictationSource } from "../test/app";
 import { writeSavedSetting } from "../saved-settings";
 import { deferred } from "../test/agents";
+import { chooseMode, closePicker, shownMode } from "../test/composer-picker";
 import type { Computer } from "../test/hub";
 import { openApp } from "../test/hub-app";
 import { agent, flush, machine, sessionEntity } from "../test/server";
@@ -24,9 +30,12 @@ const atlas = (id: string): Entity => ({
 });
 
 /** Kiln shares its work. Lamp has the same project under another id. */
-async function start(shares = true) {
+async function start(
+  shares = true,
+  dictation = createMockDictationSource({ ticker: () => () => {} }),
+) {
   let choose = (): Choice | Promise<Choice> => ({ state: "none", message: "Not set" });
-  const { user, computers } = openApp(["Kiln", "Lamp"], (all) => {
+  const { user, computers, workspace } = openApp(["Kiln", "Lamp"], (all) => {
     for (const [index, one] of all.entries()) {
       const entities = [machine(one.name, 1), atlas(`p${index + 1}`)];
       if (index === 1)
@@ -38,7 +47,18 @@ async function start(shares = true) {
         });
       Object.assign(one.answers, {
         "directory.subscribe": () => ({ epoch: "e", seq: 1, reset: true, entities }),
-        "agents.list": () => ({ agents: [agent("fake", "Fake")] }),
+        "timeline.fetch": () => ({ items: [], older: false }),
+        "agents.list": () => ({
+          agents: [
+            {
+              ...agent("fake", "Fake"),
+              permissionModes: [
+                { mode: "ask", enforcedBy: "agent" },
+                { mode: "full-access", enforcedBy: "agent" },
+              ],
+            },
+          ],
+        }),
         "worktrees.bases": () => ({
           current: { branch: "main", commit: null },
           local: [],
@@ -51,7 +71,7 @@ async function start(shares = true) {
         "sessions.start": () => {
           one.emit({
             name: "directory.changed",
-            data: { epoch: "e", after: 1, seq: 2, entities: [sessionEntity("new", 2)] },
+            data: { epoch: "e", previous: 1, seq: 2, entities: [sessionEntity("new", 2)] },
           } as never);
           return { session: sessionEntity("new", 2) };
         },
@@ -66,6 +86,7 @@ async function start(shares = true) {
     kiln.tellLinks({ uses: true, shares });
     await flush();
   });
+  workspace.tools.get(kiln.connection)!.dictation = dictation;
   act(() => chooseTarget(kiln.connection));
   const connection = await screen.findByRole("combobox", { name: "Connection" });
   const send = async (text: string) => {
@@ -114,6 +135,180 @@ test("it says that it waits in line, goes on by itself, and can be stopped", asy
     .map((one) => (one as { ticket: string }).ticket);
   expect(tickets[0]).toBe(tickets[1]);
   expect(tickets[2]).not.toBe(tickets[0]);
+});
+
+test("changing permissions cancels Automatic until the person sends again", async () => {
+  const h = await start();
+  const choice = deferred<Choice>();
+  h.answers(() => choice.promise);
+  await chooseMode(h.user, "Full access");
+  await closePicker(h.user);
+  await h.send("Build it");
+  expect(h.kiln.of("computerLinks.choose")).toHaveLength(1);
+  await chooseMode(h.user, "Ask for everything");
+  expect(shownMode()).toBe("Ask for everything");
+  await closePicker(h.user);
+  await act(async () => {
+    choice.resolve({ state: "chosen", computer: h.lamp.id });
+    await flush();
+  });
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+    "Build it",
+  );
+  await h.user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect(h.lamp.of("sessions.start")).toEqual([expect.objectContaining({ mode: "ask" })]),
+  );
+});
+
+test("waiting for a computer blocks dictation and cancels the start if the draft changes", async () => {
+  const h = await start();
+  const choice = deferred<Choice>();
+  const answers: Choice[] = [{ state: "waiting", place: 1 }];
+  h.answers(() => answers.shift() ?? choice.promise);
+  await h.send("Fix the build");
+  await screen.findByText(/All computers are full/);
+  const dictate = screen.getByRole<HTMLButtonElement>("button", { name: "Dictate" });
+  expect(dictate.disabled).toBe(true);
+  await h.user.keyboard("{Control>}{Shift>}D{/Shift}{/Control}");
+  const draft = draftFor(newSessionKey, h.kiln.connection);
+  expect(draft.read().dictation).toBeUndefined();
+  const text = "Fix the build. Keep the existing API";
+  act(() => draft.update({ text }));
+  expect(screen.queryByText(/All computers are full/)).toBeNull();
+  expect(dictate.disabled).toBe(false);
+  await act(async () => {
+    choice.resolve({ state: "chosen", computer: h.lamp.id });
+    await flush();
+  });
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+  expect(draft.read().text).toBe(text);
+});
+
+async function queuedConversation() {
+  vi.stubGlobal("speechSynthesis", {
+    getVoices: () => [{ voiceURI: "v1", name: "Voice", lang: "en", localService: true }],
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  writeSavedSetting("readAloud.from", deviceVoice);
+  const ticks = new Set<() => void>();
+  const stop = vi.fn(async () => {});
+  const pieces = ["Fix the build"];
+  const open = vi.fn<Microphone["start"]>(async () => stop);
+  const h = await start(
+    true,
+    createMockDictationSource({
+      pieces,
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+      microphone: { start: open, inputs: async () => [], watchInputs: () => () => {} },
+    }),
+  );
+  const choice = deferred<Choice>();
+  const answers: Choice[] = [{ state: "waiting", place: 1 }];
+  h.answers(() => answers.shift() ?? choice.promise);
+  const talk = { name: "Voice conversation" };
+  await h.user.click(await screen.findByRole("button", talk));
+  await waitFor(() => expect(open).toHaveBeenCalledOnce());
+  const record = () =>
+    act(async () => {
+      for (const piece of chunks(joined(hush(600), voice(1200), hush(1200))))
+        open.mock.calls.at(-1)![1](piece);
+    });
+  const tick = () =>
+    act(async () => {
+      for (const run of ticks) run();
+    });
+  const speak = async () => {
+    await record();
+    await tick();
+    await screen.findByText(/All computers are full/);
+  };
+  await speak();
+  return { h, open, stop, choice, answers, speak, talk, record, tick, pieces };
+}
+
+test.each(["Mute", "Pause"])(
+  "a queued voice request keeps %s when the session opens",
+  async (name) => {
+    const { h, open, choice } = await queuedConversation();
+    await h.user.click(screen.getByRole("button", { name }));
+    h.kiln.answers["sessions.send"] = () => ({});
+    await act(async () => choice.resolve({ state: "chosen", computer: h.kiln.id }));
+    await waitFor(() => expect(h.kiln.of("sessions.send")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("What should your agent do?")).toBeNull());
+    const panel = within(await screen.findByRole("region", { name: "Voice conversation" }));
+    expect(open).toHaveBeenCalledOnce();
+    await h.user.click(panel.getByRole("button", { name: name === "Mute" ? "Mute" : "Resume" }));
+    expect(open).toHaveBeenCalledTimes(2);
+  },
+);
+
+async function creatingConversation() {
+  const queued = await queuedConversation();
+  const { h, open, choice } = queued;
+  h.kiln.answers["sessions.send"] = () => ({});
+  const create = deferred<void>();
+  const startSession = h.kiln.answers["sessions.start"]!;
+  h.kiln.answers["sessions.start"] = async (params) => {
+    await create.promise;
+    return startSession(params);
+  };
+  await act(async () => choice.resolve({ state: "chosen", computer: h.kiln.id }));
+  await screen.findByText("Starting the session");
+  await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  await queued.record();
+  return { ...queued, create };
+}
+
+test("speech during session creation follows the first message on the same microphone", async () => {
+  const { h, open, stop, create, pieces, tick } = await creatingConversation();
+  await act(async () => create.resolve());
+  await waitFor(() => expect(screen.queryByText("What should your agent do?")).toBeNull());
+  pieces[0] = "Then test it";
+  await tick();
+  expect(h.kiln.of("sessions.send")).toMatchObject([
+    { text: "Fix the build" },
+    { text: "Then test it" },
+  ]);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+test.each(["Mute", "Pause"])(
+  "%s during a pending follow-up stays chosen in the new session",
+  async (name) => {
+    const { h, open, create, tick } = await creatingConversation();
+    await h.user.click(screen.getByRole("button", { name }));
+    await act(async () => create.resolve());
+    await waitFor(() => expect(screen.queryByText("What should your agent do?")).toBeNull());
+    await tick();
+    expect(h.kiln.of("sessions.send")).toHaveLength(1);
+    expect(open).toHaveBeenCalledTimes(2);
+    await h.user.click(screen.getByRole("button", { name: name === "Mute" ? "Mute" : "Resume" }));
+    expect(open).toHaveBeenCalledTimes(3);
+  },
+);
+
+test("a voice conversation stops listening while Automatic waits and resumes when stopped", async () => {
+  const { h, open, stop, choice, answers, speak, talk } = await queuedConversation();
+  expect(stop).toHaveBeenCalledOnce();
+  await h.user.click(screen.getByRole("button", { name: "Stop waiting" }));
+  expect(open).toHaveBeenCalledTimes(2);
+  answers.push({ state: "waiting", place: 1 });
+  await speak();
+  await h.user.click(screen.getByRole("button", { name: "End" }));
+  expect(screen.queryByRole("button", talk)).toBeNull();
+  await h.user.click(screen.getByRole("button", { name: "Stop waiting" }));
+  await act(async () => choice.resolve({ state: "chosen", computer: h.lamp.id }));
+  expect(h.lamp.of("sessions.start")).toEqual([]);
 });
 
 test("changing folders stops the wait and keeps the replacement message", async () => {

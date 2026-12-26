@@ -46,7 +46,12 @@ export function NoteBox({
           onOpen={ignore}
         />
       </div>
-      <IconButton label="Remove the note" icon={<Trash2 />} onClick={() => review.remove(note)} />
+      <IconButton
+        label="Remove the note"
+        icon={<Trash2 />}
+        disabled={disabled}
+        onClick={() => review.remove(note)}
+      />
     </div>
   );
 }

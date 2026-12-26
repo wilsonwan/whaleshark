@@ -9,6 +9,11 @@ export const tooManyRequestsText = `The agent asked for more than ${maxOpenReque
 
 export const unshownRequestText = "The agent asked something the server could not show";
 
+export interface AnswerLimits {
+  minItems?: number;
+  maxItems?: number;
+}
+
 export type AnswerForm =
   | {
       kind: "approval";
@@ -16,12 +21,16 @@ export type AnswerForm =
     }
   | {
       kind: "question";
-      questions: readonly { labels: ReadonlySet<string>; multiple: boolean; written: boolean }[];
+      questions: readonly ({
+        labels: ReadonlySet<string>;
+        multiple: boolean;
+        written: boolean;
+      } & AnswerLimits)[];
     }
   | { kind: "trust" }
   | { kind: "secret" };
 
-export function answerForm(details: RequestDetails): AnswerForm {
+export function answerForm(details: RequestDetails, limits?: readonly AnswerLimits[]): AnswerForm {
   if (details.kind === "approval") {
     return {
       kind: "approval",
@@ -37,7 +46,8 @@ export function answerForm(details: RequestDetails): AnswerForm {
   if (details.kind === "secret") return { kind: "secret" };
   return {
     kind: "question",
-    questions: details.questions.map((question) => ({
+    questions: details.questions.map((question, index) => ({
+      ...limits?.[index],
       labels: new Set(question.options.map((option) => option.label)),
       multiple: question.multiple,
       written: question.written,
@@ -149,10 +159,16 @@ function questionProblem(question: QuestionForm, given: QuestionAnswer): string 
   if (!question.multiple && given.chosen.length > 1) {
     return "chooses more than one option, where one is allowed";
   }
-  if (!question.written && given.written !== null) {
+  const written = given.written !== null || !!given.attachments?.length;
+  if (!question.written && written) {
     return "is written, where the question takes no written answer";
   }
-  if (given.chosen.length === 0 && given.written === null) return "is empty";
+  const values = given.chosen.length + Number(written);
+  if (!values) return "is empty";
+  if (question.minItems !== undefined && values < question.minItems)
+    return `needs at least ${count(question.minItems, "value")}`;
+  if (question.maxItems !== undefined && values > question.maxItems)
+    return `takes at most ${count(question.maxItems, "value")}`;
   return undefined;
 }
 

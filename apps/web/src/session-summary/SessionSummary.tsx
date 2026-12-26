@@ -1,3 +1,4 @@
+import { SelectionArea } from "../composer";
 import {
   CalendarClock,
   Check,
@@ -17,6 +18,7 @@ import { useScheduleLabel } from "../schedules";
 import {
   Dot,
   type LinkedItem,
+  isWithoutFolder,
   linkedItemIcons,
   projectName,
   type Session,
@@ -222,6 +224,7 @@ function useFacts(session: Session) {
 
 function Content({ session, facts }: { session: Session; facts: ReturnType<typeof useFacts> }) {
   const { plan, totals, whole, subagents, links, limit } = facts;
+  const withoutFolder = isWithoutFolder(useSourceState(), session.project);
   const working = openSteps(plan);
   return (
     <>
@@ -232,13 +235,13 @@ function Content({ session, facts }: { session: Session; facts: ReturnType<typeo
       )}
       <Group>
         <Where session={session} />
-        <Branch session={session} />
-        {totals && <Changes totals={whole ? totals : null} />}
+        {!withoutFolder && <Branch session={session} />}
+        {!withoutFolder && totals && <Changes totals={whole ? totals : null} />}
         {session.schedule && <StartedByAutomation id={session.schedule} />}
         <StartedBySession session={session} />
         {plan && !working && <ToDo plan={plan} />}
       </Group>
-      {links.length > 0 && (
+      {!withoutFolder && links.length > 0 && (
         <Group>
           <Links items={links} />
         </Group>
@@ -309,7 +312,11 @@ export function SessionSummary({
     className: "relative order-2",
     "aria-description": warns ? low.join(", ") : undefined,
   };
-  const content = <Content session={session} facts={facts} />;
+  const content = (
+    <SelectionArea session={session} close={() => setOver(false)}>
+      <Content session={session} facts={facts} />
+    </SelectionArea>
+  );
   return (
     <>
       <PageHeader>

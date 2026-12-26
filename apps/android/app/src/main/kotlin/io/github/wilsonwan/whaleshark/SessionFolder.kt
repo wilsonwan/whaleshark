@@ -14,7 +14,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 @Immutable
 internal class SessionFolder(
     val path: String?,
-    val files: NamedFiles? = null,
+    val newFiles: (() -> NamedFiles)? = null,
     val open: ((FilePlace) -> Unit)? = null,
 ) {
     fun shown(path: String) = pathInside(path, this.path)
@@ -23,7 +23,7 @@ internal class SessionFolder(
      * The place in the folder that a [word], or the address of a link, names. It is null when no
      * page can show it. Only a link counts while the server has not said that there is such a file.
      */
-    fun place(word: String, link: Boolean): FilePlace? {
+    fun place(word: String, link: Boolean, files: NamedFiles?): FilePlace? {
         if (open == null) return null
         val place = named(word, link) ?: return null
         val known = files?.of(place.path)

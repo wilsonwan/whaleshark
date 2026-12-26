@@ -118,6 +118,7 @@ data class RefusedSetting(val name: String, val reason: String) {
 /** What a server that announces [FEATURE] keeps for the person's other devices. */
 object SavedSettings {
     const val FEATURE = "saved-settings"
+    const val KEPT_FILTERS = "kept-filters"
     const val CHANGED = "savedSettings.changed"
 
     /** The most settings in one [put]. */

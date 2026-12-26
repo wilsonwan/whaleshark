@@ -43,6 +43,20 @@ class AutomationDraftTest {
         good.copy(time = TimeDraft(TimeKind.EVERY, "UTC", minutes = minutes))
 
     @Test
+    fun retriesAfterStorageRecoversWithoutAnotherEdit() = runBlocking {
+        val forms = load()
+        val draft = AutomationDraft("Name", "Unsent", typed = true)
+        forms[new] = draft
+        assertTrue(file.mkdir())
+        val saving = launch { forms.keep() }
+        withTimeout(5000) { while (!forms.background.failed) delay(5) }
+        assertTrue(file.delete())
+        withTimeout(5000) { while (forms.background.failed) delay(5) }
+        saving.cancelAndJoin()
+        assertEquals(draft, load()[new])
+    }
+
+    @Test
     fun theLimitsAreThoseOfTheServer() {
         assertNull(problem(good))
         assertNull(problem(good.copy(name = "🐋".repeat(60), prompt = "🐋".repeat(8000))))

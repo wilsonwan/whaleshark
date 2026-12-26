@@ -1,3 +1,5 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
+import { MediaFile } from "../sessions";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
@@ -34,7 +36,7 @@ function AttachmentChip({
   const length = chipLength(chip);
   const [open, setOpen] = useState(false);
   const paste = chip.paste;
-  const name = paste ? "Pasted text" : file.name;
+  const name = paste ? "Pasted text" : (file.note?.split("\n", 1)[0] ?? file.name);
   const size = paste
     ? paste.lines === 1
       ? "1 line"
@@ -46,7 +48,7 @@ function AttachmentChip({
   const description = useId();
   const [playFailure, setPlayFailure] = useState<string>();
   const message = state === "failed" || state === "gone" ? chip.message : playFailure;
-  return (
+  const regular = (
     <span
       role="group"
       aria-label={`${name}, ${size}, ${recording ? "recording" : file.kind}, ${state === "gone" ? "no longer on the server" : state}`}
@@ -143,6 +145,26 @@ function AttachmentChip({
       )}
     </span>
   );
+  if (chip.state !== "ready" || file.kind !== "file" || paste || !mediaTypeFor(name))
+    return regular;
+  return (
+    <MediaFile name={name} attachment={chip.file.id} otherwise={regular}>
+      <span className="flex min-w-0 items-center gap-1">
+        <span className="min-w-0 flex-1 truncate">
+          <Revealed text={name} />
+        </span>
+        <span className="text-muted">{size}</span>
+        {remove && (
+          <IconButton
+            label={`Remove ${name}`}
+            icon={<X />}
+            disabled={disabled}
+            onClick={() => remove(chip)}
+          />
+        )}
+      </span>
+    </MediaFile>
+  );
 }
 
 export function AttachmentChips({
@@ -159,7 +181,13 @@ export function AttachmentChips({
   disabled?: boolean;
 }) {
   return chips.length ? (
-    <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto">
+    <div
+      className={
+        remove || !chips.some((chip) => mediaTypeFor(chip.file.name))
+          ? "flex max-h-36 flex-wrap gap-1 overflow-y-auto"
+          : "flex flex-wrap gap-1"
+      }
+    >
       {chips.map((chip, index) => (
         <AttachmentChip
           key={chip.paste?.id ?? index}

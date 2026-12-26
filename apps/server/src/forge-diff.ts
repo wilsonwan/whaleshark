@@ -63,8 +63,8 @@ function complete(patch: string, hunks: Hunk[], file: ForgeChangedFile) {
 }
 
 export function fileDiff(file: ForgeChangedFile, patch: unknown): ForgeFileDiff {
-  const { binary, additions, deletions, ...paths } = file;
-  const diff = { ...paths, linesOmitted: 0 };
+  const { binary, additions, deletions, path, oldPath, change } = file;
+  const diff = { path, ...(oldPath && { oldPath }), change, linesOmitted: 0 };
   function hidden(shown: Exclude<ForgeFileDiff["shown"], true>): ForgeFileDiff {
     return {
       diff: { ...diff, binary: true },

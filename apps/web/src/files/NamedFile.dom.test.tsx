@@ -1,8 +1,8 @@
 import { act, screen, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
-import { failed } from "../sessions";
+import { failed, ok } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
-import { click, viewer } from "../test/files";
+import { click, setup, viewer } from "../test/files";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
@@ -64,4 +64,37 @@ test("a server that cannot find files leaves plain words", async () => {
   const body = await read(answer, { locate: async () => failed("Too old", "unknown_method") });
   expect(links(body)).toEqual([]);
   expect(body.textContent).toContain("I changed src/pay/retry.ts:3 and retry.ts:2, not");
+});
+
+test("a short name opens the file named in its own answer", async () => {
+  const pay = "src/pay/index.ts";
+  const orders = "src/orders/index.ts";
+  const { source } = setup(
+    { [pay]: { text: "pay" }, [orders]: { text: "orders" } },
+    {
+      async locate(_session, names) {
+        const full = names.filter((name) => name === pay || name === orders);
+        return ok(
+          names.map((name) => (name === "index.ts" ? (full.length === 1 ? full[0]! : null) : name)),
+        );
+      },
+    },
+  );
+  await openSession("s1");
+  const conversation = within(screen.getByRole("region", { name: "Conversation" }));
+  const short = () => conversation.getAllByRole("button", { name: "index.ts" });
+  await act(async () => {
+    source.write("s1", agentItem(1, `See ${pay} and index.ts.`));
+  });
+  expect((await conversation.findByRole("button", { name: "index.ts" })).title).toBe(`Open ${pay}`);
+  await act(async () => {
+    source.write("s1", userItem(2));
+    source.write("s1", agentItem(3, `See ${orders} and index.ts.`));
+  });
+  await conversation.findByRole("button", { name: orders });
+  expect(short().map((link) => link.title)).toEqual([`Open ${pay}`, `Open ${orders}`]);
+  await click(short()[1]!);
+  expect(viewer(orders)).toBeTruthy();
+  await click(short()[0]!);
+  expect(viewer(pay)).toBeTruthy();
 });

@@ -56,6 +56,9 @@ In the desktop app, **PRs**, **Issues** and **Runs** are lists. What waits for y
 what is yours, then the rest, and at the end what was merged or closed last. Each filter that is on
 stands under the search. Press it to clear it.
 
+In **Filters**, choose **Keep these filters** and give them a name to use the same search, filters and
+order in any folder. You can keep 20 for issues and 20 for pull requests, and press a name to use it.
+
 What you choose opens beside the list, or in its place in a small window. In a large window the first
 one is already there. It counts as read only once you open or use it.
 
@@ -66,8 +69,9 @@ your review. Rest the pointer on a row to see its labels, people and sessions.
 The page of a pull request says at the top if it can be merged, and why not. **Fix with an agent**
 starts a session about the failed checks. **Activity** has the comments, reviews and commits in the
 order they happened, with the place to write a comment at the end. In **Files** you open a file, press
-a line number to comment on it, and tick the files you have reviewed. The ticks stay in the app until
-you close it, or until a new commit.
+a line number to comment on it, and tick the files you have reviewed. The ticks stay until you close the app or
+the file changes. For a file marked **Changed since you looked**, choose **Only what is new** to see
+what changed since you ticked it, or the whole change if the earlier commit is gone.
 
 When you choose **Start a review**, your comments wait until you send them together. A bar at the
 bottom says how many wait. Press **Finish review** to send them.

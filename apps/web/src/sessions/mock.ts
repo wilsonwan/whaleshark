@@ -65,7 +65,7 @@ import {
   compareArchived,
   drawerSessions,
   keepIdentity,
-  maxSearchResults,
+  archiveHits,
   placeOf,
   type ArchivedPlace,
 } from "./archived";
@@ -303,6 +303,7 @@ export const sampleSettings: MachineSettings = {
   subagentsRunning: 4,
   subagentDepth: 4,
   allowPortForwardStreams: true,
+  updateAgents: false,
   defaultPermissionMode: "full-access",
   projectsFolder: null,
   defaultProjectTrust: "ask",
@@ -320,6 +321,7 @@ export const sampleSettings: MachineSettings = {
   agentPreferences: {},
   onlyModels: {},
   promptSuggestions: true,
+  archiveAfterMerge: "off",
   keepAwake: true,
   keepRecord: true,
   onlyHere: [],
@@ -1203,9 +1205,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const search = (refused: Failure | undefined): Outcome<readonly Session[]> | null => {
       if (token !== searchToken) return null;
       if (refused) return { ok: false, failure: refused };
-      const found = allArchived()
-        .filter((session) => sessionMatches(session, projectName(state, session.project), text))
-        .slice(0, maxSearchResults);
+      const found = archiveHits(
+        allArchived().filter((session) =>
+          sessionMatches(session, projectName(state, session.project), text),
+        ),
+        text,
+      );
       giveOut(found);
       return ok(found.map((session) => find(session.id) ?? session));
     };
@@ -1288,11 +1293,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  const editQueued: SessionSource["editQueued"] = (session, entry, text, ids) =>
+  const editQueued: SessionSource["editQueued"] = (session, entry, text, ids, revision) =>
     onWaiting(session, entry, (found, held, target) => {
+      if ((revision ?? 0) !== (target.revision ?? 0))
+        return refusal("This message changed while you were editing it.", errorCode.conflict);
       const attachments = (target.attachments ?? []).filter(({ id }) => ids.includes(id));
       const { attachments: _all, ...rest } = target;
-      const changed = { ...rest, text, ...(attachments.length && { attachments }) };
+      const changed = {
+        ...rest,
+        text,
+        revision: (revision ?? 0) + 1,
+        ...(attachments.length && { attachments }),
+      };
       return setQueue(
         found,
         held.map((candidate) => (candidate === target ? changed : candidate)),
@@ -1544,7 +1556,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
       Promise.resolve({ outcome: "not-started", failure: { message, code } });
-    if (!state.projects.some((candidate) => candidate.id === project)) {
+    if (project !== "no-folder" && !state.projects.some((candidate) => candidate.id === project)) {
       return notStarted(`No folder has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
     if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
@@ -1571,6 +1583,21 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     let id: string;
     do id = `started-${++started}`;
     while (find(id));
+    if (project === "no-folder") {
+      project = "private-" + id;
+      publish({
+        projects: [
+          {
+            machine: "local",
+            id: project,
+            name: "Without a folder",
+            path: "/data/without-folder/" + project,
+            trust: "ask",
+            withoutFolder: true,
+          },
+        ],
+      });
+    }
     const created = worktree ? trees.create(id, project, worktree, text) : null;
     if (created && !created.ok)
       return Promise.resolve({ outcome: "not-started", failure: created.failure });
@@ -1973,6 +2000,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     wake: (id) => snooze(id, null),
     goOn,
     archive: (id) => archive(id, true),
+    deleteSession: (id) =>
+      gated("delete", id, (entry) => {
+        if (entry.archivedAt === null)
+          return refusal("Archive the session before deleting it.", errorCode.notAllowed);
+        publish({ removedSessions: [id] });
+        return done;
+      }),
     unarchive: (id) => archive(id, false),
     markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
     markUnread,
@@ -1993,6 +2027,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,
     readRecording: uploads.readRecording,
+    openMedia: async () => failed("This file is not available."),
     readPicture: uploads.readPicture,
     readVideo: uploads.readVideo,
     send,
@@ -2058,7 +2093,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       write(session, restored);
       return Promise.resolve(ok(pageRecord(restored)));
     },
-    timelinePosition: (session) => timeline(session).last,
+    timelinePosition: (session, boundary) =>
+      boundary === "visible" ? timeline(session).items.at(-1)?.seq : timeline(session).last,
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);
@@ -2129,7 +2165,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [project] });
       return Promise.resolve(ok(project));
     },
-    createProject({ name, parent }) {
+    createProject({ name, parent, session }) {
       const checked = folders.checkParent(parent ?? state.settings?.projectsFolder ?? undefined);
       if (!checked.ok) return Promise.resolve(checked);
       if (!folders.make(checked.value, name, repo()))
@@ -2139,6 +2175,21 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
             errorCode.alreadyExists,
           ),
         );
+      if (session) {
+        const original = state.projects.find(
+          (row) => row.id === find(session)?.project && row.withoutFolder,
+        );
+        if (!original) return Promise.resolve(failed("This session already has a folder."));
+        const project: Project = {
+          machine: original.machine,
+          id: original.id,
+          name,
+          path: entryPath(checked.value, name),
+          trust: original.trust,
+        };
+        publish({ projects: [project] });
+        return Promise.resolve(ok(project));
+      }
       return this.addProject(entryPath(checked.value, name)).then((added) => {
         if (!added.ok) return added;
         const project: Project = { ...added.value, trust: "trusted" };

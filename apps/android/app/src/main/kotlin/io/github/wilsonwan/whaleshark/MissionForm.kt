@@ -51,16 +51,25 @@ internal fun NewMission(
     started: (connection: String, id: String) -> Unit,
 ) {
     val able = sources.filter { it.takesMissions }
-    var chosen by retain { mutableStateOf<String?>(null) }
-    val source = able.find { it.id == chosen } ?: able.firstOrNull()
-    val sessions = source?.sessions
+    val draft = retain { MissionDraft(originalComputer = able.firstOrNull()?.id) }
+    val source = sources.find { it.id == draft.computer }
+    val sessions = source?.takeIf { it.takesMissions || it.connected == null }?.sessions
+    fun move(id: String) {
+        draft.computer = id
+        draft.folders = emptyList()
+        draft.coordinator = null
+        draft.worker = null
+        draft.mode = null
+    }
+    val goBack = missionBack(draft, back, sessions?.missions?.starting == true)
     if (sessions == null) {
-        Page("New project", back) {
-            for (one in sources) Box(missionSide) { ConnectionStatus(one.state) }
+        Page("New project", goBack) {
+            if (able.isNotEmpty()) ComputerRow(source, able, true, ::move)
+            if (source != null) Box(missionSide) { ConnectionStatus(source.state) }
+            else for (one in sources) Box(missionSide) { ConnectionStatus(one.state) }
         }
         return
     }
-    val draft = retain { MissionDraft() }
     val book = sessions.missions
     DisposableEffect(book) { onDispose(book::forgetStart) }
     MissionForm(
@@ -69,17 +78,11 @@ internal fun NewMission(
         source,
         sessions,
         draft,
-        back,
+        goBack,
         busy = book.starting,
         failure = book.startProblem,
-        computers = able.takeIf { it.size > 1 }.orEmpty(),
-        move = {
-            chosen = it
-            draft.folders = emptyList()
-            draft.coordinator = null
-            draft.worker = null
-            draft.mode = null
-        },
+        computers = able.takeIf { list -> list.any { it.id != source.id } }.orEmpty(),
+        move = ::move,
     ) { plan ->
         book.start(plan) { started(source.id, it.id) }
     }
@@ -103,13 +106,30 @@ internal fun ChangeMission(source: HomeSource, id: String, close: () -> Unit) {
         source,
         sessions,
         draft,
-        close,
+        missionBack(draft, close, desk.busy),
         desk.busy,
         desk.problem,
     ) { next ->
         val call = Missions.change(id, checkNotNull(draft.before), next)
         if (call == null) close() else desk.act(call) { close() }
     }
+}
+
+@Composable
+private fun missionBack(draft: MissionDraft, back: (() -> Unit)?, busy: Boolean): (() -> Unit)? {
+    if (back == null) return null
+    var discarding by remember { mutableStateOf(false) }
+    BackHandler(draft.changed && !busy) { discarding = true }
+    if (discarding)
+        Confirm(
+            if (draft.before == null) "Discard this new project?" else "Discard your changes?",
+            "Discard",
+            { discarding = false },
+        ) {
+            discarding = false
+            back()
+        }
+    return { if (draft.changed) discarding = true else back() }
 }
 
 @Composable
@@ -155,20 +175,9 @@ private fun MissionForm(
         if (found == null) send(plan)
     }
     fun wrong(field: MissionField) = problem?.field == field
-    var discarding by remember { mutableStateOf(false) }
-    BackHandler(draft.changed && back != null && !busy) { discarding = true }
-    if (discarding)
-        Confirm(
-            if (draft.before == null) "Discard this new project?" else "Discard your changes?",
-            "Discard",
-            { discarding = false },
-        ) {
-            discarding = false
-            back?.invoke()
-        }
     Page(
         title,
-        back?.let { { if (draft.changed) discarding = true else it() } },
+        back,
         bottom = {
             Column(missionSide.fillMaxWidth().padding(vertical = 8.dp)) {
                 val message = problem?.message ?: failure
@@ -247,22 +256,22 @@ private val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.
 
 @Composable
 private fun ComputerRow(
-    source: HomeSource,
+    source: HomeSource?,
     computers: List<HomeSource>,
     enabled: Boolean,
     move: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    NavRow("Computer", "project-computer", value = source.name, enabled = enabled) { open = true }
+    NavRow("Computer", "project-computer", value = source?.name, enabled = enabled) { open = true }
     if (open)
         Picks("Computer", { open = false }) {
             for (other in computers) Option(
                 other.name,
                 "project-on-${other.id}",
-                selected = other.id == source.id,
+                selected = other.id == source?.id,
             ) {
                 open = false
-                if (other.id != source.id) move(other.id)
+                if (other.id != source?.id) move(other.id)
             }
         }
 }
@@ -352,7 +361,7 @@ private fun MissionMore(
                     "Project tools are available once the agent confirms its permissions."
                 else null,
         ) {
-            draft.coordinator = it
+            draft.coordinator = it.takeUnless { it == start }
         }
     AgentRow(
         "Model of its sessions",
@@ -362,7 +371,7 @@ private fun MissionMore(
         draft.worker ?: start,
         enabled,
     ) {
-        draft.worker = it
+        draft.worker = it.takeUnless { fresh && it == start }
     }
     Stepper("Sessions at once", draft.maxSessions, 1..MissionLimits.SESSIONS, enabled) {
         draft.maxSessions = it

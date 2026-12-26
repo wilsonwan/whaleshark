@@ -76,6 +76,7 @@ internal class MachineSessions(
     /** Keeps the videos of proofs on this phone while the app runs. */
     lateinit var proofVideos: ProofVideos
 
+    var mediaFilms: (android.media.MediaDataSource) -> Film = { PhoneFilm(it) }
     var films: (File) -> Film = { PhoneFilm(it) }
 
     /** Whether the sentences of a video are read aloud on this phone. */
@@ -103,6 +104,8 @@ internal class MachineSessions(
                 newSession.conversation != null ||
                 gitHub.running ||
                 mcp.signIn.running
+
+    var dictationMachine: (cloud: Boolean) -> MachineSessions? = { this }
 
     /** The engine the person chose for dictation on this connection. */
     var dictationEngine: () -> String = { LOCAL_ENGINE }
@@ -188,10 +191,6 @@ internal class MachineSessions(
     private val returns = mutableMapOf<String, GoingBackState>()
 
     fun goingBack(id: String) = returns.getOrPut(id) { GoingBackState(this, id) }
-
-    private val fileNames = mutableMapOf<String, NamedFiles>()
-
-    fun namedFiles(id: String) = fileNames.getOrPut(id) { NamedFiles(this, id) }
 
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
@@ -281,9 +280,21 @@ internal class MachineSessions(
                 val epoch = snapshot.cursor?.epoch
                 val shown = last?.until(snapshot) ?: snapshot
                 fun session(key: String) = shown.session(key)?.data as? EntityData.Session
+                fun waiting(row: EntityData.Session?) =
+                    row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
+                val answers = drafts.answers
+                if (epoch != null)
+                    for (key in answers.restored(machineId, epoch)) {
+                        val request = waiting(session(key.session))
+                        if (request?.id == key.request && request.at == key.at) continue
+                        val words = answers.written(key)
+                        val chips = answers.chips(key)
+                        answers.forget(key)
+                        returnWords(key, "question", words, chips)
+                    }
                 composers.entries.removeAll { (key, controls) ->
                     val row = session(key)
-                    val summary = row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }
+                    val summary = waiting(row)
                     val known = controls.epoch
                     val removed = known != null && known != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {

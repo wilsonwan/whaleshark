@@ -54,6 +54,41 @@ async function start({
 }
 
 describe("a page for a project", () => {
+  test("a plain folder on an older server has no Git action", async () => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [],
+      bases: { p1: null },
+    });
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: connectedState(1),
+      live: true,
+      tooOld: false,
+      machine: "Computer",
+    });
+    const list = vi.spyOn(source, "listBases");
+    renderApp({ source });
+    act(() => showView({ kind: "project", id: "p1" }));
+    await waitFor(() => expect(list).toHaveBeenCalledWith("p1"));
+    expect(screen.queryByText("Start Git here")).toBeNull();
+  });
+  test("start Git in the project and replace the action with the first commit hint", async () => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [],
+      bases: { p1: null },
+    });
+    const startGit = vi.spyOn(source, "startGit").mockResolvedValueOnce(failed("Cannot start Git"));
+    const { user } = renderApp({ source });
+    act(() => showView({ kind: "project", id: "p1" }));
+    await user.click(await screen.findByText("Start Git here"));
+    await screen.findByText("Cannot start Git");
+    await user.click(screen.getByText("Start Git here"));
+    expect(startGit).toHaveBeenCalledWith({ project: "p1" });
+    await screen.findByText("You can use a worktree after the first commit.");
+    expect(screen.queryByText("Start Git here")).toBeNull();
+  });
   test("New session here opens a new session in the project", async () => {
     const { user, page } = await start();
     await user.click(page.getByRole("button", { name: "New session here" }));

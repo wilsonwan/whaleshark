@@ -719,6 +719,7 @@ test("archive and restore are atomic across groups, including a child restored b
   release();
   release2();
   h.sessions.send({ session: b, ...input });
+  expect(() => h.sessions.deleteArchived(h.caller)).toThrow("A subagent is still working");
   expect(h.data(a).archivedAt).not.toBeNull();
   expect(h.data(h.caller).archivedAt).not.toBeNull();
   await tick();
@@ -1418,3 +1419,19 @@ test.each(["started", "queued", "refused"])(
     expect(after.queue(h.caller)).toHaveLength(delivery === "queued" ? 1 : 0);
   },
 );
+
+test("deleting a middle subagent cannot take the inherited worktree from its child", async () => {
+  const h = scene({ isFolder: async () => true });
+  const owner = worktreeOwner(h);
+  const middle = await h.child(owner);
+  const child = await h.child(middle);
+  expect(h.opened(child).options.folder).toBe("/tree");
+  h.finish(child);
+  await tick();
+  h.finish(middle);
+  await tick();
+  if (h.data(middle).state === "working") h.finish(middle);
+  await h.sessions.archive({ session: middle, archived: true });
+  expect(() => h.sessions.deleteArchived(middle)).toThrow("worktree");
+  expect(h.data(child).parent).toBe(middle);
+});

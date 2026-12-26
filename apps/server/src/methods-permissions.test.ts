@@ -134,6 +134,7 @@ describe("settings.update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      archiveAfterMerge: "off",
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -146,6 +147,7 @@ describe("settings.update", () => {
       keepAwake: true,
       keepRecord: true,
       updateByItself: true,
+      updateAgents: false,
     });
     const seq = directory.seq;
     expect(await call("settings.update", { defaultPermissionMode: "accept-edits" })).toMatchObject({
@@ -166,6 +168,7 @@ describe("settings.update", () => {
       subagentFailures: 3,
       continueAfterLimit: false,
       snoozeUntilLimit: false,
+      archiveAfterMerge: "off",
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
@@ -178,6 +181,7 @@ describe("settings.update", () => {
       keepAwake: true,
       keepRecord: true,
       updateByItself: true,
+      updateAgents: false,
     });
     expect(directory.seq).toBe(seq + 1);
     expect(logs).toContain("Set the setting defaultPermissionMode to accept-edits");

@@ -79,7 +79,11 @@ const focus = vi.fn();
 const getAllWindows = vi.fn();
 const contents = Object.assign(new EventEmitter(), {
   reload,
-  session: { setPermissionCheckHandler, setPermissionRequestHandler: vi.fn() },
+  session: {
+    protocol: { handle: vi.fn() },
+    setPermissionCheckHandler,
+    setPermissionRequestHandler: vi.fn(),
+  },
   setWindowOpenHandler: vi.fn(),
   isDestroyed: () => false,
   send: vi.fn(),

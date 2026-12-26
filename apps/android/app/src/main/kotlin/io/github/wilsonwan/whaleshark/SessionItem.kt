@@ -162,6 +162,8 @@ internal fun SessionItem(
     showProject: Boolean = true,
     /** The title of the session of another computer that the row stands below. */
     starter: String? = null,
+    reason: String? = null,
+    fromArchive: Boolean = false,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -180,7 +182,7 @@ internal fun SessionItem(
     val busy = machine?.rowActions?.busy(row.id) == true
     val target = {
         if (machine != null && connection != null && epoch != null)
-            RowTarget(machine, connection, epoch, row, section)
+            RowTarget(machine, connection, epoch, row, section, fromArchive)
         else null
     }
     val sides =
@@ -225,16 +227,15 @@ internal fun SessionItem(
                 }
             }
             val watched = isWatched(SessionAt(source.id, row.id))
-            val wake =
-                "Until you wake it"
-                    .takeIf {
-                        section == Section.SNOOZED && row.session.snoozedUntil == UNTIL_WOKEN
-                    }
+            val until = row.session.snoozedUntil.takeIf { section == Section.SNOOZED }
+            val wake = "Until you wake it".takeIf { until == UNTIL_WOKEN }
+            val wakeDescription = wake ?: until?.let { "Until ${rememberTimeWords().day(it, now)}" }
             val label = buildString {
-                if (wake != null) append("$wake, ")
+                if (wakeDescription != null) append("$wakeDescription, ")
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
                 if (starter != null) append(", started by $starter")
+                if (reason != null) append(", ${revealHidden(reason).text}")
                 if (watched) append(", a guest watches now")
                 if (found != null)
                     append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
@@ -280,9 +281,10 @@ internal fun SessionItem(
                         Sentence(
                             row,
                             listOfNotNull(
+                                reason?.let { revealHidden(it).text },
                                 row.owner?.label,
                                 source.name.takeIf { showConnection && !away },
-                                row.project.takeIf { showProject },
+                                row.project.takeIf { showProject && reason != row.project },
                             ),
                             found,
                             Modifier.weight(1f),

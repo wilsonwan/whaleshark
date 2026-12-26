@@ -27,7 +27,9 @@ internal fun Connected.offersSideChat(session: EntityData.Session, agent: Agent?
 /** The side chat of a [session] and its message box, which keeps what is written in it. */
 internal class SideChatState(override val machine: MachineSessions, val session: String) :
     Dictated {
-    private val key = DraftKey(machine.machineId, "side-chat:$session")
+    private val key = DraftKey(machine.machineId, SIDE_CHAT_PREFIX + session)
+
+    var showRequested by mutableStateOf(false)
 
     var chat by mutableStateOf<SideChat?>(null)
         private set
@@ -88,6 +90,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
             machine.composer?.let(machine.dictation::leave)
             place?.let { machine.drafts.belongsTo(key, Origin(it.project)) }
             follow()
+            if (connection == null) chat?.let { launch { read(it.id) } }
         }
         if (connection != null && chat?.deleted != true) ready(connection)
     }
@@ -108,13 +111,10 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     private fun follow() {
         changes =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    machine.link.events.collect { event ->
-                        val next = readSideChatEvent(event) ?: return@collect
-                        if (next.id == chat?.id && !taking) chat = next
-                    }
+                machine.link.events.collect { event ->
+                    val next = readSideChatEvent(event) ?: return@collect
+                    if (next.id == chat?.id && !taking) chat = next
                 }
-                chat?.let { read(it.id) }
             }
     }
 
@@ -138,7 +138,12 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         taking = false
         return when (result) {
             is SessionResult.Failure -> {
+                if (replaces != null && result.code == "conflict")
+                    machine.connection?.let {
+                        return open(it)
+                    }
                 failure = result.displayMessage()
+                if (open && timeline == null) chat?.let { read(it.id) }
                 null
             }
             is SessionResult.Success -> {
@@ -246,10 +251,10 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     /** Starts a new chat in the place of this one. */
     fun renew() {
         val connection = machine.connection ?: return
-        val before = chat?.takeUnless { it.empty || it.deleted }?.id
+        val before = chat?.takeUnless { it.empty || it.deleted }?.id ?: return ready(connection)
         openedAt = machine.clock.markNow()
         launch {
-            take(before) { machine.actions.sideChats.open(connection, session, fresh = true) }
+            take(before) { machine.actions.sideChats.open(connection, session, replace = before) }
         }
     }
 

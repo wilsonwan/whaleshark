@@ -171,6 +171,49 @@ test("disconnecting the device ends a wait for the person without acting", async
   expect(platform.done).toEqual([]);
 });
 
+test("a screen reference expires when another emulator takes the same id", async () => {
+  const { platform, all, agent, call } = setup();
+  const watching = all.follow();
+  onTestFinished(watching.stop);
+  platform.items = [item(0, "button", "Add")];
+  await agent.read(call);
+  platform.devices = [];
+  platform.tell();
+  platform.devices = [{ ...pixel, name: "Small phone" }];
+  platform.items = [item(0, "button", "Delete")];
+  platform.tell();
+  await expect(agent.act(call, { type: "tap", ref: 1 })).rejects.toThrow("not there any more");
+  expect(platform.done).toEqual([]);
+});
+
+test("a screen reference expires when the emulator changes between watches", async () => {
+  const { platform, agent, call } = setup({ ...pixel, mark: "first" });
+  platform.items = [item(0, "button", "Add")];
+  await agent.read(call);
+  expect(platform.watchers).toBe(0);
+  platform.devices = [{ ...pixel, mark: "second" }];
+  platform.items = [item(0, "button", "Delete")];
+  await expect(agent.act(call, { type: "tap", ref: 1 })).rejects.toThrow("not there any more");
+  expect(platform.done).toEqual([]);
+});
+
+test("a screen reference expires when a listed phone goes offline and comes back", async () => {
+  const ready = { ...phone, mark: "same" };
+  const { platform, all, agent, call } = setup(ready);
+  const named = { ...call, device: phone.id };
+  const watching = all.follow();
+  onTestFinished(watching.stop);
+  platform.items = [item(0, "button", "Add")];
+  await agent.read(named);
+  platform.devices = [{ ...ready, state: "offline" }];
+  platform.tell();
+  platform.devices = [ready];
+  platform.items = [item(0, "button", "Delete")];
+  platform.tell();
+  await expect(agent.act(named, { type: "tap", ref: 1 })).rejects.toThrow("not there any more");
+  expect(platform.done).toEqual([]);
+});
+
 test("approval does not transfer to another device with the same id", async () => {
   const { platform, agent, call, approve } = setup();
   approve.mockImplementationOnce(async () => {

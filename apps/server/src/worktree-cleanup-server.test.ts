@@ -59,8 +59,27 @@ async function scene() {
     await client.call("ping", {});
   };
   await advance(15 * 86_400_000);
-  return { client, peer, server, merged, idle, dirty, advance, env };
+  return { project, client, peer, server, merged, idle, dirty, advance, env };
 }
+
+test("detached worktrees still undergo cleanup and project removal checks", async () => {
+  const { client, project, merged, idle, dirty, advance, server } = await scene();
+  for (const { session } of [merged, idle, dirty]) {
+    await client.call("sessions.archive", { session, archived: true });
+    await client.call("sessions.delete", { session });
+  }
+  const review = await client.call("worktrees.cleanupPlan", {});
+  expect(review.proposed.map((item) => item.folder)).toEqual([merged.folder, idle.folder]);
+  expect(review.skipped).toMatchObject([{ branch: "dirty", reason: "changes" }]);
+  await client.call("settings.update", { worktreeSweep: true });
+  await advance(60_000);
+  await server.waitForLog(/Automatic worktree cleanup removed 1, changed 0, failed 0/);
+  expect(existsSync(merged.folder)).toBe(false);
+  expect(existsSync(idle.folder)).toBe(true);
+  await client.call("projects.remove", { id: project.id });
+  expect(existsSync(idle.folder)).toBe(false);
+  expect(existsSync(join(dirty.folder, "loose"))).toBe(true);
+});
 
 test("a socket client selects one worktree and sees the removed session in the directory", async () => {
   const { client, peer, merged, idle, dirty } = await scene();

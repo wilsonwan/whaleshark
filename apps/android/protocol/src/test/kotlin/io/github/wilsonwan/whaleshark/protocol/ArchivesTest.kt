@@ -44,6 +44,15 @@ class ArchivesTest {
         }
     }
 
+    @Test
+    fun searchReturnsTheCursorIncludingWhereToResumeOrdinaryMatches() {
+        val page =
+            """{"epoch":"e","sessions":[],"next":{"at":1,"id":"a","resume":{"phase":"exact","after":{"at":2,"id":"b"}}}}"""
+        val fields = Fields(Json.parseToJsonElement(page).jsonObject, "page")
+        val next = readArchived(fields).next
+        assertEquals(fields.required("next"), archivedSessions(next, "cache").params["before"])
+    }
+
     private fun row(index: Int) = buildJsonObject {
         put("kind", "session")
         put("id", index.toString().padStart(200, '\u0001'))

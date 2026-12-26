@@ -1,3 +1,5 @@
+import { clipboardItems } from "../test/clipboard";
+import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type Outcome } from "../sessions";
@@ -476,6 +478,7 @@ describe("viewing and searching", () => {
 
   test("a picture file is shown and opens over the window", async () => {
     const app = setup({ "public/map.png": { hidden: "binary", size: 2048 } });
+    const { items, write } = clipboardItems();
     const url = "data:image/png;base64,AA==";
     const readPicture = vi.spyOn(app.source, "readPicture").mockResolvedValue(ok(url));
     await openSession("s1");
@@ -488,6 +491,9 @@ describe("viewing and searching", () => {
       id: "public/map.png",
     });
     const shown = await screen.findByRole("button", { name: "Open picture, map.png" });
+    await click(screen.getByRole("button", { name: "Copy picture" }));
+    expect(write).toHaveBeenCalledOnce();
+    expect((await items[0]!["image/png"]!).type).toBe("image/png");
     expect(viewer("public/map.png").textContent).not.toContain("Binary file");
     await click(shown);
     expect(screen.getByRole("dialog").textContent).toContain("map.png");
@@ -716,4 +722,98 @@ test("Files offers recovery for a worktree already missing at startup", async ()
   );
   expect(tree()).toBeTruthy();
   expect(screen.getByText("Worktrees not found: /lost")).toBeTruthy();
+});
+
+test("only a finished Markdown file offers its words and exact lines to either chat", async () => {
+  const { user, source } = await start({
+    "notes.txt": { text: "Same" },
+    "walk.MD": { text: "Same\nSame\nAgain" },
+  });
+  const ask = vi.spyOn(source, "askSideChat");
+  await click(item(/^notes.txt,/));
+  markWords(viewer("notes.txt").querySelector("[data-line]")!);
+  expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+  await click(item(/^walk.MD,/));
+  markWords(viewer("walk.MD").querySelector("p")!);
+  await user.click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(screen.getByRole("group", { name: "Words from walk.MD" }).textContent).toContain("Again");
+  await click(screen.getByText("Raw"));
+  const lines = viewer("walk.MD").querySelectorAll("[data-line]");
+  markWords(lines[1]!, lines[2]!);
+  expect(screen.getByRole("button", { name: "Ask about this" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Ask in side chat" }));
+  const side = await screen.findByRole("region", { name: "Side chat" });
+  expect(within(side).getByRole("group", { name: "Words from walk.MD:2-3" })).toBeTruthy();
+  await user.type(
+    await within(side).findByRole("textbox", { name: "Ask a quick question" }),
+    "Why?{Enter}",
+  );
+  await waitFor(() =>
+    expect(ask).toHaveBeenCalledWith(
+      expect.any(String),
+      "From walk.MD:2-3:\n\n> Same\n> Again\n\nWhy?",
+    ),
+  );
+});
+
+test("a Markdown file has no quote while the next part is still arriving", async () => {
+  const held = deferred<Outcome<FilesReadResult>>();
+  const { files } = await start({ "route.md": { text: "walk" } });
+  files.read
+    .mockResolvedValueOnce(ok(page("wa", { next: 2, size: 4 })))
+    .mockReturnValueOnce(held.promise);
+  await click(item(/^route.md,/));
+  await click(screen.getByText("Raw"));
+  const line = () => viewer("route.md").querySelector("[data-line]")!;
+  markWords(line());
+  expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+  await act(async () => held.resolve(ok(page("lk", { start: 2, size: 4 }))));
+  markWords(line());
+  await click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(screen.getByRole("group", { name: "Words from route.md:1" }).textContent).toContain(
+    "walk",
+  );
+});
+
+test("asking from a wide file shows and focuses the conversation", async () => {
+  const { user } = await start({ "Walk.md": { text: "River" } });
+  await click(item(/^Walk.md/));
+  await click(screen.getByText("Raw"));
+  await user.click(screen.getByRole("button", { name: "Make wide" }));
+  markWords(viewer("Walk.md").querySelector("[data-line]")!);
+  await user.click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(screen.getByRole("main", { hidden: true }).hasAttribute("inert")).toBe(false);
+  await waitFor(() =>
+    expect(document.activeElement === screen.getByLabelText("Message")).toBe(true),
+  );
+});
+
+test("a changed Markdown file offers neither action on its old lines", async () => {
+  const data = { "Walk.md": { text: "River" } };
+  await start(data);
+  await click(item(/^Walk.md/));
+  data["Walk.md"] = { text: "Bridge" };
+  await focusWindow();
+  const file = viewer("Walk.md");
+  expect(file.textContent).toContain("This file changed on disk.");
+  markWords(file.querySelector("p")!);
+  expect(screen.queryByRole("button", { name: "Ask about this" })).toBeNull();
+  await click(screen.getByText("Raw"));
+  markWords(file.querySelector("[data-line]")!);
+  expect(screen.queryByRole("button", { name: "Ask about this" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
+});
+
+test("a clipped Markdown file offers neither action", async () => {
+  const { files } = await start({ "Walk.md": { text: "River" } });
+  const limit = 8 * 1024 * 1024;
+  files.read.mockResolvedValueOnce(
+    ok(page("River\n".repeat(100).padEnd(limit, "x"), { next: limit, size: limit + 1 })),
+  );
+  await click(item(/^Walk.md/));
+  const file = viewer("Walk.md");
+  expect(file.textContent).toContain("The rest of this file is not shown");
+  markWords(file.querySelector("[data-line]")!);
+  expect(screen.queryByRole("button", { name: "Ask about this" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
 });

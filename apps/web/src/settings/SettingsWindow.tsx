@@ -1,4 +1,4 @@
-import { useDeliveryChoice } from "./scope";
+import { useDeliveryChoice, useMergeArchive } from "./scope";
 import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, Search } from "lucide-react";
 import { AwayBar } from "../composer";
@@ -200,10 +200,14 @@ function SettingsSidebar({
   };
   const { platform } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
+  const mergeArchive = useMergeArchive();
   const update = useWaitingUpdate();
   const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
-  const items = [...findSettings(query, platform, deliveryChoice), ...findShortcuts(query)];
+  const items = [
+    ...findSettings(query, platform, deliveryChoice, mergeArchive),
+    ...findShortcuts(query),
+  ];
   const categories = categoriesOn(platform)
     .map((category) => ({
       ...category,

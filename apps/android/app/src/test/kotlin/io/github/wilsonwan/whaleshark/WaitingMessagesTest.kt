@@ -37,6 +37,108 @@ class WaitingMessagesTest : ConversationFixture() {
 
     private fun top(id: String) = tag(id).getUnclippedBoundsInRoot().top
 
+    private suspend fun TestScope.loseRemovalReply(): FakeMachine {
+        val fake = openRunning(*three)
+        val reply = fake.hold("sessions.unqueue")
+        tag("remove-b").performClick()
+        settle()
+        assertEquals(listOf("a", "c"), fake.order())
+        tag("undo-b").performClick()
+        settle()
+        fake.drop()
+        settle()
+        reply.complete(Unit)
+        return fake
+    }
+
+    @Test
+    fun undoRemainsAvailableAfterLosingTheRemovalReply() = runTest {
+        val fake = openRunning(*three)
+        val reply = fake.hold("sessions.unqueue")
+        tag("remove-b").performClick()
+        settle()
+        fake.drop()
+        settle()
+        reply.complete(Unit)
+        tag("undo-b").performClick()
+        settle()
+        fake.connect()
+        settle()
+        assertEquals(listOf("a", "b", "c"), fake.order())
+    }
+
+    @Test
+    fun undoWhileOfflineAfterConfirmedRemovalWaitsForReconnect() = runTest {
+        val fake = openRunning(*three)
+        tag("remove-b").performClick()
+        settle()
+        fake.drop()
+        settle()
+        tag("undo-b").performClick()
+        settle()
+        fake.connect()
+        settle()
+        assertEquals(listOf("a", "b", "c"), fake.order())
+        assertTrue(sessions.composer!!.draft.empty)
+    }
+
+    private suspend fun TestScope.loseRestoreReply(): FakeMachine {
+        val fake = openRunning(*three)
+        val reply = fake.hold("sessions.restoreQueued")
+        tag("remove-b").performClick()
+        settle()
+        tag("undo-b").performClick()
+        settle()
+        assertEquals(listOf("a", "b", "c"), fake.order())
+        fake.drop()
+        settle()
+        reply.complete(Unit)
+        return fake
+    }
+
+    @Test
+    fun aLostRestoreReplyDoesNotDuplicateTheNextTurn() = runTest {
+        val fake = loseRestoreReply()
+        fake.setQueue("s", listOf(three[0], three[2]))
+        fake.publish(
+            "s",
+            row(5).changed {
+                put("id", "b")
+                put("text", "second")
+            },
+        )
+        fake.connect()
+        settle()
+        assertTrue(sessions.composer!!.draft.empty)
+    }
+
+    @Test
+    fun aLostRestoreReplyDoesNotDuplicateTheMessage() = runTest {
+        val fake = loseRestoreReply()
+        fake.connect()
+        settle()
+        tag("edit-b").assertExists()
+        assertTrue(sessions.composer!!.draft.empty)
+    }
+
+    @Test
+    fun undoAfterALostRemovalReplyKeepsAnExpiredMessageInTheBox() = runTest {
+        val fake = loseRemovalReply()
+        fake.failNext("sessions.restoreQueued", "not_found", "too late")
+        fake.connect()
+        settle()
+        tag("message").assertTextContains("second")
+    }
+
+    @Test
+    fun undoAfterALostRemovalReplyRestoresTheMessageOnReconnect() = runTest {
+        val fake = loseRemovalReply()
+        fake.connect()
+        settle()
+        assertEquals(listOf("a", "b", "c"), fake.order())
+        tag("edit-b").assertExists()
+    }
+
     @Test
     fun aRemovedMessageBecomesUndoInItsOwnPlaceAndReturnsThere() = runTest {
         val fake = openRunning(*three)

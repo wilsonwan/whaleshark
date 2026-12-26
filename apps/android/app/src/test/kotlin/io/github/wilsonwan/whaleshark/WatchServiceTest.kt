@@ -14,6 +14,8 @@ import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.watch.NoticeDelivery
 import io.github.wilsonwan.whaleshark.watch.sessionData
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -259,11 +261,35 @@ class WatchServiceTest : ShellFixture() {
         awaitTag("search")
     }
 
-    private suspend fun TestScope.answerWhileAnotherSessionRuns(): FakeMachine {
+    @Test
+    fun turningPreviewsOnRestoresApprovalButtons() = runTest {
         grant()
         val fake = openList()
-        fake.setState("working", "s2")
-        promote()
+        val files = WatchFiles(app.noBackupFilesDir, 0)
+        fun approval() = active.single { it.id == 1 }.notification
+        val release = CountDownLatch(1)
+        val main = Thread.currentThread()
+        app.pauseStorage = {
+            if (Thread.currentThread() !== main) check(release.await(30, TimeUnit.SECONDS))
+        }
+        try {
+            owner.updateSetup { copy(asks = false) }
+            compose.waitUntil(10000) { !files.setup().asks }
+            showApproval(fake)
+            compose.waitForIdle()
+            assertTrue(approval().actions.isNullOrEmpty())
+            owner.updateSetup { copy(asks = true) }
+            assertFalse(owner.asks)
+        } finally {
+            app.pauseStorage = null
+            release.countDown()
+        }
+        compose.waitUntil(10000) { owner.asks }
+        testScheduler.runCurrent()
+        assertFalse(approval().actions.isNullOrEmpty())
+    }
+
+    private suspend fun TestScope.showApproval(fake: FakeMachine) {
         fake.play("s1", Turn.APPROVAL)
         testScheduler.runCurrent()
         val snapshot = fake.directory.snapshot.value
@@ -278,6 +304,14 @@ class WatchServiceTest : ShellFixture() {
         )
         owner.refresh()
         testScheduler.runCurrent()
+    }
+
+    private suspend fun TestScope.answerWhileAnotherSessionRuns(): FakeMachine {
+        grant()
+        val fake = openList()
+        fake.setState("working", "s2")
+        promote()
+        showApproval(fake)
         val notice = active.single { it.id == 1 }.notification
         owner.notices.answer(shadowOf(notice.actions.first().actionIntent).savedIntent)
         testScheduler.runCurrent()

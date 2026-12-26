@@ -1555,3 +1555,28 @@ test.each([true, false])(
     expect(b.last().preview).toEqual({ size: null, scheme: "app" });
   },
 );
+
+test("only the visible loaded page can be captured, and a point cannot follow a navigation", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  expect(b.last().pointing).toBe(true);
+  wc.executeJavaScriptInIsolatedWorld.mockClear();
+  await b.command("picture");
+  expect(wc.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  await b.command("place", { rect });
+  await b.command("picture", { view: 999 });
+  await b.command("point", { x: 1.1, y: 0 });
+  expect(wc.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  await b.command("picture");
+  expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(1);
+  await b.command("place", { rect: null });
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValue({ role: "button" });
+  expect(await b.command("point", { x: 0, y: 1 })).toEqual({ role: "button" });
+  const pending = b.command("point", { x: 0.2, y: 0.3 });
+  wc.url = origin + "/other";
+  wc.emit("did-navigate-in-page", {}, wc.url, true);
+  expect(await pending).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 import { type FileName, linkedFile } from "./file-names";
@@ -39,7 +40,7 @@ export type Block =
   | { type: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; children: Inline[] }
   | { type: "list"; ordered: boolean; start: number; items: ListItem[] }
   | { type: "blockquote"; children: Block[] }
-  | { type: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+  | { type: "table"; source: string; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { type: "rule" }
   /** `closed` is false for a fenced block whose closing fence has not arrived yet. */
   | { type: "code"; lang: string | null; text: string; closed: boolean };
@@ -139,6 +140,15 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         const address = attr(token, "src");
         const href = normalizeLink(address);
         const alt = plainText(token.children);
+        const media = linkedFile(address);
+        if (media && mediaTypeFor(media.name)) {
+          push({
+            type: "file",
+            file: media,
+            children: [{ type: "text", value: alt || media.name }],
+          });
+          break;
+        }
         const path = paragraph && stack.length === 0 ? picturePath(address) : null;
         if (path !== null) {
           const name = path.slice(path.lastIndexOf("/") + 1);
@@ -233,7 +243,7 @@ function blocks(cursor: Cursor, close: string | null): Block[] {
         out.push({ type: "blockquote", children: blocks(cursor, "blockquote_close") });
         break;
       case "table_open":
-        out.push(table(cursor));
+        out.push(table(cursor, cursor.lines.slice(...token.map!).join("\n")));
         break;
       case "hr":
         out.push({ type: "rule" });
@@ -280,7 +290,7 @@ function taskItem(children: Block[]): ListItem {
   return { checked: null, children };
 }
 
-function table(cursor: Cursor): Block {
+function table(cursor: Cursor, source: string): Block {
   const align: Align[] = [];
   const head: Inline[][] = [];
   const rows: Inline[][][] = [];
@@ -304,7 +314,7 @@ function table(cursor: Cursor): Block {
       else row?.push(cell);
     }
   }
-  return { type: "table", align, head, rows };
+  return { type: "table", source, align, head, rows };
 }
 
 export function parseMarkdown(text: string, formulas = true, streaming = false): Block[] {

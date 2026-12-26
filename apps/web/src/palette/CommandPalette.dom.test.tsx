@@ -787,19 +787,56 @@ describe("the names of automations", () => {
     updatedAt: 2,
     disabledReason: null,
   };
-  const row: Entity = {
+  const row = {
     kind: "schedule",
     id,
     seq: 1,
     data: { enabled: false, updatedAt: 2, nextDueAt: null, lastRun: null },
-  };
+  } satisfies Entity;
+
+  test("are searchable after reconnecting the same computer", async () => {
+    const { user, computers, list, workspace } = openApp(["Kiln"], ([one]) => {
+      one!.connect(["schedule-checks"]);
+      one!.answers["directory.subscribe"] = () => ({
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [machine("Kiln", 1), row],
+      });
+      one!.answers["schedules.get"] = () => ({ schedule });
+    });
+    const kiln = computers[0]!;
+    const search = async () => {
+      await machinesConnected(workspace.source, 1);
+      expect(workspace.source.forMachine!(kiln.connection).schedules!.snapshot().rows.has(id)).toBe(
+        true,
+      );
+      await openPalette(user);
+      await user.paste("herons");
+    };
+    await search();
+    await waitFor(() => expect(titles()).toContain(schedule.name));
+    await user.keyboard("{Escape}");
+    await closed();
+    vi.spyOn(kiln, "summary").mockReturnValueOnce({ ...kiln.summary(), active: false });
+    act(list);
+    await machinesConnected(workspace.source, 0);
+    act(list);
+    await search();
+    await waitFor(() => expect(titles()).toContain(schedule.name));
+  });
 
   async function chooseAutomation() {
     const { fake, source } = await liveSource({ entities: [row] });
-    const connect = async (connection: number) => {
+    const connect = async (connection: number, entities: Entity[] = []) => {
       act(() => fake.setState(connectedState(connection, "0.0.0", ["schedule-checks"])));
       await act(async () =>
-        fake.subscribed(connection, { epoch: "e1", seq: 1, reset: false, entities: [] }),
+        fake.subscribed(connection, {
+          epoch: "e1",
+          seq: entities.at(-1)?.seq ?? 1,
+          reset: false,
+          entities,
+        }),
       );
     };
     await connect(2);
@@ -828,6 +865,19 @@ describe("the names of automations", () => {
     expect(titles()).toEqual([schedule.name]);
   });
 
+  test("are refreshed when renamed while disconnected", async () => {
+    const { fake, user, connect, answer } = await chooseAutomation();
+    await answer(result({ schedule }, 2));
+    expect(titles()).toEqual([schedule.name]);
+    act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    const renamed = { ...schedule, name: "Count the otters", updatedAt: 3 };
+    await connect(3, [{ ...row, seq: 2, data: { ...row.data, updatedAt: renamed.updatedAt } }]);
+    expect(titles()).not.toContain(schedule.name);
+    await answer(result({ schedule: renamed }, 3));
+    await user.paste("otters");
+    expect(titles()).toEqual([renamed.name]);
+  });
+
   test("are read again when the palette opens after a refused read", async () => {
     const { user, step, answer, palette } = await chooseAutomation();
     await answer({ outcome: "error", code: "internal", message: "Not now" });
@@ -838,4 +888,37 @@ describe("the names of automations", () => {
     await answer(result({ schedule }, 2));
     expect(titles()).toEqual([schedule.name]);
   });
+});
+
+test("a linked number and a full branch come before titles, with the reason below each hit", async () => {
+  const { user } = start([
+    session("title", { title: "Check 142 and fix/cache", lastActivity: T0 }),
+    session("linked", {
+      title: "Review changes",
+      archivedAt: T0,
+      search: {
+        links: [
+          { number: 10, title: "Notes" },
+          { number: 142, title: "Refresh tokens" },
+        ],
+      },
+    }),
+    session("branch", {
+      title: "Retry requests",
+      worktree: { branch: "fix/cache", state: "ready" },
+    }),
+  ]);
+  const dialog = await openPalette(user);
+  const input = within(dialog).getByRole("combobox");
+  async function find(text: string, expected: string[], reason: string) {
+    await user.clear(input);
+    await user.type(input, text);
+    await waitFor(() => expect(options(dialog, "Sessions")).toEqual(expected));
+    expect(within(dialog).getByText(reason)).toBeTruthy();
+  }
+  await find("142", ["Review changes", "Check 142 and fix/cache"], "#142 Refresh tokens");
+  await find("#142", ["Review changes"], "#142 Refresh tokens");
+  await find("tokens", ["Review changes"], "#142 Refresh tokens");
+  await find("CACHE", ["Check 142 and fix/cache", "Retry requests"], "fix/cache");
+  await find("fix/cache", ["Retry requests", "Check 142 and fix/cache"], "fix/cache");
 });

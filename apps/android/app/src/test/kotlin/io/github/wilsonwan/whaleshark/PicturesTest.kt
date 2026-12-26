@@ -1,14 +1,21 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.ComponentDialog
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
+import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -30,6 +37,17 @@ internal fun testPng(width: Int, height: Int): ByteArray {
     return out.toByteArray()
 }
 
+internal fun FakeMachine.mediaReplies() {
+    features = features + "media" + "file-names"
+    answers("media.read") {
+        buildJsonObject {
+            put("size", 3)
+            put("version", "v")
+            put("data", "YWJj")
+        }
+    }
+}
+
 class PicturesTest : ShellFixture() {
     private fun TestScope.settle() =
         repeat(6) {
@@ -47,10 +65,13 @@ class PicturesTest : ShellFixture() {
         putJsonArray("attachments") {
             for (name in names) addJsonObject {
                 put("id", "id-${name.substringBefore('.')}")
-                put("kind", if (name.endsWith(".txt")) "file" else "image")
+                put("kind", if (name.endsWith(".txt") || isMediaName(name)) "file" else "image")
                 put("name", name)
                 put("size", 100)
-                put("mediaType", if (name.endsWith(".txt")) null else "image/png")
+                put(
+                    "mediaType",
+                    if (name.endsWith(".txt") || isMediaName(name)) null else "image/png",
+                )
             }
         }
     }
@@ -82,10 +103,15 @@ class PicturesTest : ShellFixture() {
         supply(fake)
         openSavedMachine()
         awaitTag("sessions")
+        shell.machines.value!!.single().sessions!!.mediaFilms = {
+            ScriptedFilm(testScheduler.timeSource, 42000).also { films.add(it) }
+        }
         tap("session-s1")
         settle()
         return fake
     }
+
+    private val films = mutableListOf<ScriptedFilm>()
 
     private fun pictures() = compose.onAllNodesWithTag("picture")
 
@@ -120,6 +146,94 @@ class PicturesTest : ShellFixture() {
     }
 
     private fun FakeMachine.asked() = params("images.read")
+
+    @Test
+    fun mediaOpensTheUploadAndTheFileInItsOwnSession() = runTest {
+        val fake =
+            conversation(sent("take.wav"), reply("![](preview.webm)")) {
+                mediaReplies()
+                locatedFiles["preview.webm"] = "clips/preview.webm"
+            }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("media-play").fetchSemanticsNodes().size == 2
+        }
+        val requests = fake.params("media.read")
+        assertTrue(requests.all { it["offset"] == JsonPrimitive(0) })
+        val sources = requests.map { it.getValue("source").jsonObject }
+        assertTrue(sources.any { it["attachment"] == JsonPrimitive("id-take") })
+        assertTrue(
+            sources.any {
+                it["session"] == JsonPrimitive("s1") &&
+                    it["path"] == JsonPrimitive("clips/preview.webm")
+            }
+        )
+    }
+
+    @Test
+    fun tableGivesThePlayerRoomBelowItsLink() = runTest {
+        conversation(reply("| Take |\n| --- |\n| [Listen](take.wav) |")) {
+            mediaReplies()
+            locatedFiles["take.wav"] = "take.wav"
+        }
+        words("0:00 / 0:42")
+        tag("proof-time").assertWidthIsAtLeast(48.dp)
+        val link = compose.onNodeWithText("Listen").fetchSemanticsNode().boundsInRoot
+        assertTrue(tag("media-play").fetchSemanticsNode().boundsInRoot.top >= link.bottom)
+    }
+
+    @Test
+    fun preparedVideoCanPlayBeforeItsLengthIsKnown() = runTest {
+        conversation(sent("clip.webm")) { mediaReplies() }
+        words("0:00 / 0:42")
+        val film = films.single()
+        compose.runOnIdle {
+            film.prepared = false
+            film.duration = -1
+        }
+        tag("media-play").assertIsNotEnabled()
+        compose.runOnIdle { film.prepared = true }
+        tag("proof-time").assertIsNotEnabled()
+        assertFalse(film.moves)
+        tap("media-play")
+        assertTrue(film.moves)
+        compose.runOnIdle { film.duration = 42000 }
+        tag("proof-time").performSemanticsAction(SemanticsActions.SetProgress) {
+            assertTrue(it(9000f))
+        }
+        assertEquals(9000L, film.at)
+    }
+
+    @Test
+    fun draftWaitsForPlayAndCanSeek() = runTest {
+        val fake = conversation(reply("Ready")) { mediaReplies() }
+        val chip = UploadChip(Attachment("take", AttachmentKind.FILE, "take.wav", 3, null))
+        compose.runOnIdle {
+            app.drafts[DraftKey("m", "s1")] = Draft("", chips = listOf(chip))
+        }
+        words("0:00 / 0:42")
+        assertEquals(
+            JsonPrimitive("take"),
+            fake.params("media.read").single()["source"]!!.jsonObject["attachment"],
+        )
+        val film = films.single()
+        assertFalse(film.moves)
+        tag("proof-time").performSemanticsAction(SemanticsActions.SetProgress) {
+            assertTrue(it(12000f))
+        }
+        assertEquals(12000L, film.at)
+        tap("media-play")
+        assertTrue(film.moves)
+        tap("media-play")
+        assertFalse(film.moves)
+    }
+
+    @Test
+    fun anOlderComputerIsNeverAskedForMedia() = runTest {
+        val fake = conversation(sent("take.wav"), reply("Watch [the cut](preview.webm)."))
+        words("File · take.wav · 100 bytes")
+        assertTrue(fake.params("media.read").isEmpty())
+    }
 
     @Test
     fun picturesOfAMessageOpenOneScreenToSwipeAndBackClosesIt() = runTest {
@@ -279,7 +393,25 @@ class PicturesTest : ShellFixture() {
     }
 
     @Test
-    fun aPictureIsSharedAndSavedAsItsOwnFile() = runTest {
+    fun aSecondPictureReplacesTheClipboardFile() = runTest {
+        val context = compose.activity
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        suspend fun copy(bytes: ByteArray): Uri {
+            assertNull(context.copyPicture("map.png", PictureFile(bytes, "image/png")))
+            return checkNotNull(clipboard.primaryClip!!.getItemAt(0).uri)
+        }
+        val first = copy(testPng(40, 20))
+        val bytes = testPng(20, 40)
+        val second = copy(bytes)
+        val resolver = context.contentResolver
+        assertThrows(java.io.FileNotFoundException::class.java) {
+            resolver.openInputStream(first)?.close()
+        }
+        assertArrayEquals(bytes, resolver.openInputStream(second)!!.use { it.readBytes() })
+    }
+
+    @Test
+    fun aPictureIsCopiedSharedAndSavedAsItsOwnFile() = runTest {
         val bytes = testPng(40, 20)
         conversation(sent("one.png")) {
             imageRead()
@@ -288,6 +420,29 @@ class PicturesTest : ShellFixture() {
         shown(1)
         pictures()[0].performClick()
         whole("one.png")
+        tap("picture-copy")
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose
+                .onAllNodesWithContentDescription("Picture copied")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        tag("picture-copy")
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+        compose.mainClock.advanceTimeBy(2100)
+        tag("picture-copy").assertContentDescriptionEquals("Copy picture")
+        emptyFolder(compose.activity.cacheDir, "captures")
+        val clip = checkNotNull(clipboard.primaryClip)
+        assertTrue(clip.description.hasMimeType("image/png"))
+        val copied = checkNotNull(clip.getItemAt(0).uri)
+        assertArrayEquals(
+            bytes,
+            compose.activity.contentResolver.openInputStream(copied)!!.use { it.readBytes() },
+        )
         tap("picture-share")
         val activity = shadowOf(compose.activity)
         var chooser: Intent? = null

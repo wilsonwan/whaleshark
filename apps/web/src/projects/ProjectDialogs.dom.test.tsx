@@ -2,6 +2,7 @@ import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ProjectRemoval } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { deferred } from "../test/agents";
 import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import {
@@ -467,7 +468,7 @@ describe("removing a project", () => {
     });
     const counts = vi.spyOn(source, "projectRemoval").mockResolvedValue(ok(removal));
     const remove = vi.spyOn(source, "removeProject");
-    return { counts, remove, ...renderApp({ source }) };
+    return { counts, remove, ...renderApp({ source }), source };
   }
 
   async function openFromSettings(user: ReturnType<typeof renderApp>["user"]) {
@@ -479,6 +480,20 @@ describe("removing a project", () => {
   }
 
   afterEach(() => act(() => writeSavedSetting("sidebar.grouping", "none")));
+
+  test("a session arriving during the final count needs another click", async () => {
+    const { user, source, counts, remove } = start();
+    const dialog = within(await openFromSettings(user));
+    await dialog.findByText(/3 sessions will be deleted/);
+    const preview = deferred<void>();
+    counts.mockReturnValueOnce(preview.promise.then(() => ok(removal)));
+    await user.click(dialog.getByRole("button", { name: "Remove folder" }));
+    counts.mockResolvedValue(ok({ ...removal, sessions: 4 }));
+    act(() => source.put({ sessions: [session("3", { project: "a" })] }));
+    await act(async () => preview.resolve());
+    expect(remove).not.toHaveBeenCalled();
+    expect(await dialog.findByText(/4 sessions will be deleted/)).toBeTruthy();
+  });
 
   test("the Projects page offers it and lists what goes, Cancel keeps it, and removing from the sidebar heading closes the open session with a notice", async () => {
     const { user, remove } = start();
@@ -522,7 +537,7 @@ describe("removing a project", () => {
     dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
     await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
     await user.click(within(dialog).getByRole("button", { name: "Remove folder" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a"));
+    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a", removal.sessions));
     expect(await screen.findByText("The folder Alpha was removed from Whaleshark")).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();

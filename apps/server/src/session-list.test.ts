@@ -603,6 +603,7 @@ describe("archiving", () => {
     expect(data(id).archivedAt).toBeNull();
     report({ type: "turn-ended", outcome: "done" });
     sessions.setHold(id, { reason: "a build", until: clock.now() + minute });
+    expect(refusalOf(() => sessions.deleteArchived(id)).code).toBe("session_busy");
     expect(data(id).state).toBe("working");
     expect(await asyncRefusalOf(() => sessions.archive({ session: id, archived: true }))).toEqual(
       busy,
@@ -684,6 +685,83 @@ describe("archiving", () => {
     report({ type: "turn-ended", outcome: "done" });
     expect(seen.length).toBeGreaterThan(0);
   });
+});
+
+test("only an archived session can be deleted and deletion frees its queue after a restart", async () => {
+  const h = setup({ maxQueued: 1 });
+  const id = h.start();
+  expect(refusalOf(() => h.sessions.deleteArchived(id))).toMatchObject({
+    message: expect.stringContaining("Archive"),
+  });
+  h.sessions.send({ session: id, text: "one" });
+  await tick();
+  expect(refusalOf(() => h.sessions.deleteArchived(id))).toMatchObject({
+    code: "session_busy",
+    message: expect.stringContaining("finish"),
+  });
+  h.sessions.send({ session: id, text: "two", delivery: "queue" });
+  h.report({ type: "turn-ended", outcome: "failed", error: "Stopped" });
+  await h.sessions.archive({ session: id, archived: true });
+  const next = setup({ db: h.db, maxQueued: 1 });
+  next.sessions.deleteArchived(id);
+  expect(next.sessions.read({ sessions: [id] }).missing).toEqual([id]);
+  for (const table of ["timeline_items", "queue_entries"])
+    expect(h.db.prepare(`SELECT 1 FROM ${table} WHERE session_id=?`).get(id)).toBeUndefined();
+  const session = next.start();
+  next.sessions.send({ session, text: "one" });
+  next.sessions.send({ session, text: "two", delivery: "queue" });
+  expect(next.data(session).queue?.count).toBe(1);
+});
+
+test("deletion removes sent, queued and undone files and keeps files still in a copy", async () => {
+  const { db, start, sessions } = setup();
+  const first = start();
+  const copy = start();
+  await sessions.archive({ session: first, archived: true });
+  const add = db.prepare(
+    "INSERT INTO attachments (id,kind,name,size,file,state,since,session_id) VALUES (?, 'file','test',1,'test',?,0,?)",
+  );
+  for (const id of ["shared", "only", "undone"]) add.run(id, "sent", null);
+  add.run("waiting", "queued", first);
+  add.run("resent", "queued", first);
+  db.exec("UPDATE attachments SET entry_id='entry', position=0 WHERE id='resent'");
+  const message = (...ids: string[]) =>
+    JSON.stringify({ kind: "user", attachments: ids.map((id) => ({ id })) });
+  const item = db.prepare(
+    "INSERT INTO timeline_items (session_id,seq,id,rev,open,body) VALUES (?,1,'message',1,0,?)",
+  );
+  item.run(first, message("only", "shared"));
+  item.run(copy, message("shared", "resent"));
+  db.prepare(
+    "INSERT INTO left_items (session_id,seq,id,rev,open,body) VALUES (?,2,'old',2,0,?)",
+  ).run(first, message("undone"));
+  expect(sessions.deleteArchived(first).attachments.sort()).toEqual(["only", "undone", "waiting"]);
+  expect(db.prepare("SELECT id FROM attachments ORDER BY id").all()).toEqual([
+    { id: "resent" },
+    { id: "shared" },
+  ]);
+  expect(
+    db
+      .prepare("SELECT state,session_id,entry_id,position FROM attachments WHERE id='resent'")
+      .get(),
+  ).toEqual({
+    state: "sent",
+    session_id: null,
+    entry_id: null,
+    position: null,
+  });
+});
+
+test("a queued message to another session keeps its sender", async () => {
+  const { db, start, sessions } = setup();
+  const session = start();
+  const other = start();
+  await sessions.archive({ session, archived: true });
+  db.prepare(
+    "INSERT INTO queue_entries (session_id,id,position,kind,text,at,sender,ceiling,hops) VALUES (?, 'm',1,'follow-up','go',1,?,'ask',1)",
+  ).run(other, session);
+  expect(() => sessions.deleteArchived(session)).toThrow("queued message");
+  expect(db.prepare("SELECT sender FROM queue_entries").get()?.sender).toBe(session);
 });
 
 describe("queued messages of archived sessions", () => {
@@ -913,6 +991,84 @@ describe("sessions.archived", () => {
     expect(seen).toEqual(expected);
   });
 
+  test("an exact branch precedes a full page of newer titles without losing the displaced rows", () => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
+    ).run(projectId);
+    const titles = Array.from({ length: 110 }, (_, index) => ({
+      id: pad(index),
+      at: 200 - index,
+      title: "Review cache",
+    }));
+    archive(db, [...titles, { id: "exact", at: 1 }]);
+    const { sessions } = setup({ db });
+    sessions.links.setCheckout("exact", { branch: "cache" });
+    const first = sessions.archivedPage({ query: "cache" }, true);
+    expect(first.sessions[0]?.id).toBe("exact");
+    const second = sessions.archivedPage({ query: "cache", before: first.next! }, true);
+    const third = sessions.archivedPage({ query: "cache", before: second.next! }, true);
+    expect([first, second, third].flatMap((page) => page.sessions.map((row) => row.id))).toEqual([
+      "exact",
+      ...titles.map((row) => row.id),
+    ]);
+    expect(third.next).toBeNull();
+  });
+
+  test("all pages of exact branch hits precede a newer title", () => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
+    ).run(projectId);
+    const branches = Array.from({ length: 51 }, (_, i) => ({ id: pad(i), at: 100 - i }));
+    archive(db, [{ id: "title", at: 101, title: "Review main" }, ...branches]);
+    const { sessions } = setup({ db });
+    for (const { id } of branches) sessions.links.setCheckout(id, { branch: "main" });
+    const first = sessions.archivedPage({ query: "main" }, true);
+    expect(first.sessions.map((row) => row.id)).toEqual(branches.slice(0, 50).map((row) => row.id));
+    const second = sessions.archivedPage({ query: "main", before: first.next! }, true);
+    expect(second.sessions.map((row) => row.id)).toEqual([pad(50)]);
+    const third = sessions.archivedPage({ query: "main", before: second.next! }, true);
+    expect(third.sessions.map((row) => row.id)).toEqual(["title"]);
+    expect(third.next).toBeNull();
+  });
+
+  test("archive search includes stored branches and issues only for clients that support them", () => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'Payments', '/srv/api', 'trusted')",
+    ).run(projectId);
+    archive(db, [{ id: "a", at: 5, title: "Review changes" }]);
+    const { sessions } = setup({ db });
+    sessions.links.setCheckout("a", { branch: "fix/cache" });
+    sessions.links.saveIssue(
+      "a",
+      {
+        forge: "github",
+        repository: { host: "github.com", owner: "team", name: "api" },
+        number: 142,
+        title: "Refresh tokens",
+        state: "open",
+        url: null,
+        linkedBy: "person",
+        linkedAt: 1,
+        checkedAt: 1,
+      },
+      "named",
+    );
+    for (const query of ["142", "#142", "refresh TOKENS", "fix/cache", "CACHE"]) {
+      expect(sessions.archivedPage({ query }).sessions).toEqual([]);
+      expect(sessions.archivedPage({ query }, true).sessions).toMatchObject([
+        {
+          id: "a",
+          data: {
+            search: { branch: "fix/cache", links: [{ number: 142, title: "Refresh tokens" }] },
+          },
+        },
+      ]);
+    }
+  });
+
   test("a query matches every word in the title or the project's name, in any order and any case, and only the first 10 words count", () => {
     const db = memoryDatabase();
     db.prepare(
@@ -951,6 +1107,14 @@ describe("sessions.archived", () => {
       Array.from({ length: count }, (_, index) => ({ id: pad(index), at: count - index })),
     );
     const { sessions } = setup({ db });
+    sessions.links.setCheckout(pad(maxArchivedReads), { branch: "cache" });
+    const bounded = sessions.archivedPage({ query: "cache" }, true);
+    expect(bounded.sessions).toEqual([]);
+    expect(
+      sessions
+        .archivedPage({ query: "cache", before: bounded.next! }, true)
+        .sessions.map((row) => row.id),
+    ).toEqual([pad(maxArchivedReads)]);
     const first = sessions.archivedPage({ query: "nothing" });
     expect(first.sessions).toEqual([]);
     expect(first.next).toEqual({ at: 5 + 1, id: pad(maxArchivedReads - 1) });
@@ -1051,6 +1215,16 @@ describe("the worktree of a session", () => {
       );
     return scene.sessions.start({ project: projectId, agent: "test" }, worktree).session.id;
   }
+
+  test("a copy keeps its worktree owner until it no longer shares the worktree", async () => {
+    const h = setup();
+    const session = inWorktree(h);
+    const copy = h.start();
+    h.db.prepare("UPDATE sessions SET worktree_id=? WHERE id=?").run(worktree.id, copy);
+    await h.sessions.archive({ session, archived: true });
+    expect(() => h.sessions.deleteArchived(session)).toThrow("Another session still uses");
+    expect(h.data(session).worktree?.branch).toBe(worktree.branch);
+  });
 
   test.each(["send", "shutdown", "clock"] as const)(
     "the reset rechecks a %s during the worktree wait",

@@ -170,6 +170,52 @@ class AgentSetupsTest {
         testScheduler.runCurrent()
     }
 
+    @Test
+    fun updatesOnlyIncludeOutdatedAgentsWithAnUnattendedCommand() = runTest {
+        prepare(unattended = true)
+        val old = agent.copy(state = AgentState.OUTDATED)
+        assertEquals(listOf(old), store.updates(listOf(agent, old, old.copy(setup = null))))
+        store.install(connection, old)
+        assertTrue(store.updates(listOf(old)).isEmpty())
+    }
+
+    @Test
+    fun onlyTheUpdateBeingSentIsLaunching() = runTest {
+        prepare(unattended = true)
+        val first = agent.copy(state = AgentState.OUTDATED)
+        val next = first.copy(id = "other")
+        val gate = fake.hold("agents.setupStart")
+        fake.setupStart = setupRun(action = INSTALL)
+        store.updateAll(connection, listOf(first, next))
+        assertEquals("Updating…", store.installWords(first))
+        assertEquals("Waiting…", store.installWords(next))
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("agents.setupStart").size)
+        assertEquals("Updating…", store.installWords(first))
+        assertEquals("Waiting…", store.installWords(next))
+        assertNotNull(store.blocked(next.id, INSTALL))
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("agents.setupStart").size)
+    }
+
+    @Test
+    fun aBusyAgentDoesNotPreventTheNextUpdate() = runTest {
+        prepare(unattended = true)
+        val first = agent.copy(state = AgentState.OUTDATED)
+        val next = first.copy(id = "other")
+        fake.failNext("agents.setupStart", "session_busy", "A session is working.")
+        fake.setupStart = setupRun(action = INSTALL, agent = next.id)
+        store.updateAll(connection, listOf(first, next))
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf(first.id, next.id),
+            fake.params("agents.setupStart").map { it.getValue("agent").jsonPrimitive.content },
+        )
+        assertEquals("A session is working.", store.installFailure(first)?.reason)
+        assertEquals("Updating…", store.installWords(next))
+    }
+
     private fun start(action: SetupAction = SIGN_IN, provider: String = "") {
         fake.setupStart = setupRun(action = action)
         store.review(connection, agent, action)

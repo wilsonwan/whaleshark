@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import android.Manifest
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,12 +113,37 @@ class FirstTalkTest {
             run()
         }
 
-        fun talk() {
+        val settings = ReadAloudSettings()
+        var phone: String? = null
+
+        fun talk(on: MachineSessions = machine) {
+            val output = FakeSpeakers(quick = true)
+            machine.speakers = { output }
+            val entry =
+                MachineEntry(on.machineId, "Office", "sam", listOf(Address("office.example", 22)))
+            val computer = Machine(entry, "Office", null, on.project, on, null, null)
+            val reading =
+                ReadAloud(
+                    settings,
+                    MutableStateFlow(listOf(computer)),
+                    ReadAloudPlayer(scope.backgroundScope, { output }, output.turn) { 1.0 },
+                    { {} },
+                    {
+                        phone = settings.phoneVoice
+                        object : Voice {
+                            override fun say(text: String) =
+                                object : Utterance {
+                                    override suspend fun next(): Sound? = null
+                                }
+                        }
+                    },
+                    scope.backgroundScope,
+                )
             machine.dictation.prepareConversation(
                 owner,
                 checkNotNull(machine.connection),
                 speaker,
-                ReadAloudChoice(),
+                reading,
                 { true },
             ) {
                 begun = it
@@ -325,6 +352,130 @@ class FirstTalkTest {
         assertTrue(ready(conversation = true))
         talk()
         assertTrue(begun is ComputerSpeaker)
+    }
+
+    @Test
+    fun losingTheSeparateCloudConnectionClosesSetupAndAllowsAnotherTry() = test {
+        val remote = Rig(scope)
+        remote.fake.dictation.state =
+            remote.fake.dictation.state.cloud(provider("groq", true, false))
+        remote.open("dictation-engines")
+        fake.dictation.state = fake.dictation.state.with(model("nano", "absent"))
+        open("dictation-engines")
+        voice.chooseCloud("groq")
+        remote.machine.dictationEngine = { voice.engine("remote") }
+        machine.dictationMachine = { cloud -> if (cloud) remote.machine else machine }
+        press()
+        assertEquals("groq", sheet?.service?.id)
+        remote.fake.drop()
+        remote.fake.connect()
+        run()
+        assertNull(sheet)
+        assertTrue(owner.failure.orEmpty().contains("Lost the connection"))
+        press()
+        get()
+        assertEquals(1, remote.fake.params("dictation.consent").size)
+    }
+
+    @Test
+    fun cloudSetupUsesTheCloudComputerWhenTheFallbackModelIsMissing() = test {
+        val other = Rig(scope)
+        other.fake.dictation.state =
+            other.fake.dictation.state
+                .with(model("nano", "absent"))
+                .cloud(provider("xai", false, false))
+        other.open("dictation-engines")
+        other.machine.dictationEngine = { voice.engine("other") }
+        fake.dictation.state = fake.dictation.state.cloud(provider("groq", false, false))
+        open("dictation-engines")
+        voice.chooseCloud("groq")
+        machine.dictationMachine = { cloud -> if (cloud) machine else other.machine }
+        press()
+        assertEquals("groq", sheet?.service?.id)
+        get("secret")
+        assertEquals(1, fake.params("dictation.setKey").size)
+        assertEquals(1, fake.params("dictation.consent").size)
+        assertTrue(other.fake.params("dictation.consent").isEmpty())
+        changed(fake.dictation.state.cloud(provider("groq", true, true)))
+        assertTrue(ready())
+        press()
+        assertEquals(JsonPrimitive("groq"), fake.params("dictation.begin").single()["engine"])
+        machine.dictation.cancel(owner)
+    }
+
+    @Test
+    fun aCloudServiceWithoutConsentFallsBackToTheChosenModelComputer() = test {
+        val other = Rig(scope)
+        other.open("dictation-engines")
+        fake.dictation.state = fake.dictation.state.cloud(provider("groq", true, false))
+        open("dictation-engines")
+        voice.chooseCloud("groq")
+        machine.dictationMachine = { cloud -> if (cloud) machine else other.machine }
+        press()
+        assertTrue(fake.params("dictation.begin").isEmpty())
+        assertEquals(
+            JsonPrimitive("local"),
+            other.fake.params("dictation.begin").single()["engine"],
+        )
+        machine.dictation.cancel(owner)
+    }
+
+    @Test
+    fun theChosenCloudVoiceSpeaksEvenWhenThePhoneCan() = test {
+        FakeReadAloud(fake)
+            .cloud(mapOf("keySet" to JsonPrimitive(true), "consented" to JsonPrimitive(true)))
+        open(READ_ALOUD)
+        settings.choose { copy(with = ReadWith.CLOUD, service = "groq") }
+        talk()
+        assertTrue(checkNotNull(begun).say("Hello"))
+        assertEquals(
+            startReading("Hello", ReadingVoice.Cloud("groq", "speech-1", "eve")).params,
+            fake.params("readAloud.start").singleOrNull(),
+        )
+    }
+
+    @Test
+    fun theChosenModelSpeaksOnAnotherComputer() = test {
+        open()
+        val other = FakeMachine(scope.backgroundScope)
+        FakeReadAloud(other)
+        val kiln =
+            MachineSessions(
+                other,
+                "kiln",
+                scope.backgroundScope,
+                MutableStateFlow(null),
+                machine.worker,
+            )
+        other.connect()
+        settings.choose { copy(with = ReadWith.MODEL, modelComputer = "kiln") }
+        settings.chooseModelVoice("michael")
+        talk(kiln)
+        assertTrue(checkNotNull(begun).say("Hello"))
+        assertEquals(
+            startReading("Hello", ReadingVoice.Model("michael")).params,
+            other.params("readAloud.start").singleOrNull(),
+        )
+        assertTrue(fake.params("readAloud.subscribe").isEmpty())
+    }
+
+    @Test
+    fun theChosenPhoneVoiceSpeaks() = test {
+        open()
+        settings.choose { copy(with = ReadWith.DEVICE) }
+        settings.choosePhoneVoice("second")
+        talk()
+        assertTrue(checkNotNull(begun).say("Hello"))
+        assertEquals("second", phone)
+    }
+
+    @Test
+    fun anUnavailableChoiceDoesNotUseThePhoneInstead() = test {
+        open()
+        settings.choose { copy(with = ReadWith.MODEL, modelComputer = "away") }
+        talk()
+        assertNull(begun)
+        assertEquals(NOT_HERE, owner.failure)
     }
 
     @Test

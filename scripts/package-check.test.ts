@@ -77,6 +77,7 @@ test("only the built desktop and web app belong in the archive", () => {
   expect(() => checkArchive([...files, "/node_modules"])).toThrow();
   checkArchive([
     ...files,
+    "/web/media-worker-DgAQAdn3.js",
     "/web/assets/index.css",
     "/web/assets/inter.woff2",
     "/web/assets/antigravity-color-DgAQAdn3.svg",
@@ -88,6 +89,7 @@ test("only the built desktop and web app belong in the archive", () => {
     "/web/assets/index.js.map",
     "/web/assets/icons/mark.svg",
     "/web/mark.svg",
+    "/web/index.js",
   ])
     expect(() => checkArchive([...files, asset]), asset).toThrow("Unexpected asar entry");
 });

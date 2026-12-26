@@ -1,8 +1,9 @@
+import { SelectionBar, useWordActions } from "../composer";
 import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { plainText } from "../git/paths";
 import { inSentence, useNoticeMachine } from "../machines/name";
-import { useConnection } from "../sessions";
+import { useConnection, useSourceState, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { Place, Visual, Visuals } from "./visuals";
@@ -53,11 +54,13 @@ export function VisualBody({
   place,
   className,
   children,
+  close,
 }: {
   visuals: Visuals;
   visual: Visual;
   place: Place;
   className?: string;
+  close?: () => void;
   /** Goes around the page's room, for a place that sizes or cuts it. */
   children: (room: ReactNode) => ReactNode;
 }) {
@@ -77,10 +80,62 @@ export function VisualBody({
         {notice.again && <Button onClick={() => visuals.load(visual)}>Try again</Button>}
       </div>
     );
-  return children(<Room visuals={visuals} visual={visual} place={place} />);
+  return children(<Room visuals={visuals} visual={visual} place={place} close={close} />);
 }
 
-function Room({ visuals, visual, place }: { visuals: Visuals; visual: Visual; place: Place }) {
+function PageSelection({
+  session,
+  visual,
+  visuals,
+  beforeAsk,
+}: {
+  session: Session;
+  visual: Visual;
+  visuals: Visuals;
+  beforeAsk: (ask: () => void) => void;
+}) {
+  const actions = useWordActions(session);
+  const words = visual.selection!;
+  const root = visual.surface!.element;
+  if (root.closest("[inert]")) return null;
+  const range = {
+    getBoundingClientRect() {
+      const box = root.getBoundingClientRect();
+      return new DOMRect(
+        box.left + words.x * box.width,
+        box.top + words.top * box.height,
+        0,
+        (words.bottom - words.top) * box.height,
+      );
+    },
+  };
+  return (
+    <SelectionBar
+      floating
+      root={root}
+      {...actions}
+      beforeAsk={beforeAsk}
+      page={{
+        range,
+        excerpt: { kind: "cited", source: `the page “${visual.title}”`, text: words.text },
+      }}
+      dismiss={() => visuals.dismissSelection(visual)}
+    />
+  );
+}
+
+function Room({
+  visuals,
+  visual,
+  place,
+  close,
+}: {
+  visuals: Visuals;
+  visual: Visual;
+  place: Place;
+  close?: (() => void) | undefined;
+}) {
+  const session = useSourceState()?.sessions.find((s) => s.id === visuals.session);
   const room = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (room.current) return visuals.enter(visual, place, room.current);
@@ -106,6 +161,18 @@ function Room({ visuals, visual, place }: { visuals: Visuals; visual: Visual; pl
           shown && "opacity-0",
         )}
       />
+      {here && session && visual.selection && visual.surface && (
+        <PageSelection
+          session={session}
+          visual={visual}
+          visuals={visuals}
+          beforeAsk={(ask) => {
+            if (place === "full" && !close) return visuals.leaveFull(ask);
+            close?.();
+            ask();
+          }}
+        />
+      )}
       {!shown && (
         <span role="status" className="sr-only">
           Loading visual

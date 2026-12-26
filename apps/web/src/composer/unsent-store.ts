@@ -2,6 +2,8 @@ import { hideKeys } from "@whaleshark/protocol";
 import type { Delivery } from "../sessions";
 import {
   draftFileOf,
+  restoreNotes,
+  savedExcerpts,
   type DraftFile,
   excerptsOf,
   placeStore,
@@ -9,7 +11,7 @@ import {
   type Place,
   type SavedDraft,
 } from "./draft-store";
-import { withExcerpts, type Excerpt } from "./excerpts";
+import { withExcerpts, withNotes, type Excerpt } from "./excerpts";
 
 export interface UnsentMessage {
   /** Made on this device. The server takes a message with the same key once. */
@@ -33,6 +35,7 @@ export interface UnsentMessage {
   /** Whether a key in it was masked, so that it is no longer what the person wrote. */
   hidden?: true;
   replaces?: SavedDraft["replaces"];
+  replaceThrough?: number;
   /** The ids of those of its files that an earlier message had. */
   again?: readonly string[];
 }
@@ -46,8 +49,12 @@ const states: readonly unknown[] = [
 ] satisfies UnsentMessage["state"][];
 
 /** The message as the agent gets it. */
-export const fullText = ({ excerpts, text }: Pick<UnsentMessage, "excerpts" | "text">) =>
-  withExcerpts(excerpts, text);
+export const fullText = ({
+  excerpts,
+  text,
+  files,
+}: Pick<UnsentMessage, "excerpts" | "text" | "files">) =>
+  withExcerpts(withNotes(excerpts, files), text);
 
 function attemptOf(value: unknown): UnsentMessage["attempt"] {
   if (value === "keyed") return value;
@@ -85,7 +92,7 @@ function messageOf(value: unknown): UnsentMessage[] {
       ...(typeof row.originalKey === "string" && { originalKey: row.originalKey }),
       at: row.at,
       text: row.text,
-      excerpts: excerptsOf(row),
+      excerpts: restoreNotes(excerptsOf(row), files),
       files,
       delivery: row.delivery as Delivery,
       state: row.state as UnsentMessage["state"],
@@ -94,6 +101,9 @@ function messageOf(value: unknown): UnsentMessage[] {
       ...(row.archived === true && { archived: true }),
       ...(row.hidden === true && { hidden: true }),
       ...(replaces && { replaces }),
+      ...(typeof row.replaceThrough === "number" &&
+        Number.isSafeInteger(row.replaceThrough) &&
+        row.replaceThrough >= 0 && { replaceThrough: row.replaceThrough }),
       ...(again && { again }),
     },
   ];
@@ -101,14 +111,16 @@ function messageOf(value: unknown): UnsentMessage[] {
 
 function masked(message: UnsentMessage): UnsentMessage {
   const text = hideKeys(message.text);
-  const excerpts = message.excerpts.map((row) => ({ ...row, text: hideKeys(row.text) }));
-  const files = message.files.map((file) =>
-    file.pasted ? { ...file, pasted: hideKeys(file.pasted) } : file,
-  );
+  const { excerpts, masked } = savedExcerpts(message.excerpts, message.files);
+  const files = message.files.map((file) => ({
+    ...file,
+    note: undefined,
+    pasted: file.pasted && hideKeys(file.pasted),
+  }));
   const hidden =
-    files.some((file, i) => file.pasted !== message.files[i]?.pasted) ||
+    masked ||
     text !== message.text ||
-    excerpts.some((row, i) => row.text !== message.excerpts[i]!.text);
+    files.some((file, i) => file.pasted !== message.files[i]?.pasted);
   const replaces = message.replaces && {
     ...message.replaces,
     text: hideKeys(message.replaces.text),

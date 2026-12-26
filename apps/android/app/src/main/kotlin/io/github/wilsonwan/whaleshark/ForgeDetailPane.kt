@@ -60,7 +60,7 @@ internal fun ForgeDetailPane(
     proposal: IssueProposal,
     positions: MutableMap<String, LazyListState>,
     folded: MutableMap<String, Boolean>,
-    viewed: MutableMap<String, Boolean>,
+    viewed: MutableMap<LookKey, FileLook>,
     diffPosition: LazyListState,
     linked: (String) -> Unit,
 ) {

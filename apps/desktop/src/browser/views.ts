@@ -9,6 +9,7 @@ import {
   type BrowserFilmEnding,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
+import { picture, pointedAt } from "./point";
 import { readPage, metadata, perform, settled, documentCurrent, discard } from "./reader";
 import {
   screen,
@@ -151,6 +152,7 @@ export function browsers(
       scale: row.scale,
       sharing: row.sharing,
       actions: row.actions,
+      pointing: true,
       filming: row.film && !row.film.ending ? true : undefined,
       address: row.address,
       title: row.title,
@@ -839,6 +841,34 @@ export function browsers(
       return new Promise<{ current: number; total: number } | undefined>((finish) => {
         row.search = { request, finish };
       });
+    }
+    if (action === "picture" || action === "point") {
+      if (
+        !row ||
+        !row.wc ||
+        row.view !== view ||
+        row.load !== load ||
+        row.state !== "loaded" ||
+        count !== (action === "picture" ? 6 : 8)
+      )
+        return;
+      const wc = row.wc;
+      const address = row.address;
+      const valid = () =>
+        current(row) &&
+        row.load === load &&
+        row.state === "loaded" &&
+        !wc.isDestroyed() &&
+        wc.getURL() === address &&
+        allowed(row, address);
+      if (!valid() || (action === "picture" && !readable(row))) return;
+      try {
+        const result = await (action === "picture" ? picture(wc) : pointedAt(wc, data.x, data.y));
+        if (valid()) return result;
+      } catch {
+        return;
+      }
+      return;
     }
     if (typeof action !== "string") return;
     if (!["place", "focus", "back", "forward", "reload", "dismiss"].includes(action))

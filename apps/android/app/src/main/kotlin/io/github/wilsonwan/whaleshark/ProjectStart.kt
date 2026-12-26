@@ -18,6 +18,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.NewSessionAgent
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -190,7 +192,6 @@ private fun StartPlace.lacks(wanted: NewSessionAgent): Boolean {
     return !ModelChoice(wanted.model, wanted.thinkingLevel, wanted.fast).offeredBy(models)
 }
 
-/** Nothing for a project without Git, whose sessions always work in its folder. */
 @Composable
 private fun PlaceStart(
     sheet: ProjectEditor,
@@ -203,7 +204,21 @@ private fun PlaceStart(
     LaunchedEffect(lead.connection, lead.project.id) {
         offers.observe(lead.connection, lead.project.id)
     }
-    val worktree = offers.bases?.worktreeByDefault ?: return
+    if (offers.failure?.code == ErrorCodes.NOT_A_REPOSITORY) {
+        StartGit(
+            lead.sessions,
+            FileTarget.Project(lead.project.id),
+            offers::retry,
+            lead.machine.name.takeIf { places.size > 1 },
+        )
+    }
+    val bases = offers.bases ?: return
+    if (bases.insideRepository) GitNote(INSIDE_REPOSITORY)
+    if (bases.needsFirstCommit) {
+        GitNote(FIRST_COMMIT)
+        return
+    }
+    val worktree = bases.worktreeByDefault
     val names = mapOf(false to "The folder", true to "A new worktree")
     StartRow(
         "Work in",

@@ -476,7 +476,7 @@ private fun RequestBody(details: RequestDetails, request: PendingRequest) {
         }
         is RequestDetails.Questions ->
             details.questions.forEachIndexed { index, question ->
-                QuestionGroup(question, index, request.responses[index], !request.busy) {
+                QuestionGroup(request, question, index, request.responses[index], !request.busy) {
                     request.update(index, it)
                 }
             }
@@ -546,6 +546,7 @@ private fun RequestButtons(
                     !enabled -> "Sending the answer."
                     responses.any { it.written.attempted != null } ->
                         "Correct the answers over the limit."
+                    request.waitingForFiles -> "Wait for uploads or remove failed attachments."
                     !answer.matches(details) -> "Answer every question."
                     else -> null
                 }
@@ -719,6 +720,7 @@ private fun ApprovalButtons(
 
 @Composable
 private fun QuestionGroup(
+    request: PendingRequest,
     question: Question,
     index: Int,
     response: Response,
@@ -787,12 +789,56 @@ private fun QuestionGroup(
         }
         if (question.written) {
             if (question.options.isNotEmpty()) HorizontalDivider()
+            val agent = request.attachmentAgent()
+            var menu by remember { mutableStateOf(false) }
+            if (response.written.chips.isNotEmpty())
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    Arrangement.spacedBy(8.dp),
+                ) {
+                    response.written.chips.forEachIndexed { at, chip ->
+                        key(chip) {
+                            DraftAttachment(
+                                chip,
+                                at,
+                                !enabled,
+                                {},
+                                agent?.let { { request.retryFile(index, chip) } },
+                            ) {
+                                update {
+                                    it.copy(written = it.written.withChips(it.written.chips - chip))
+                                }
+                            }
+                        }
+                    }
+                }
             WrittenAnswer(
                 response.written,
                 if (question.options.isEmpty()) "Your answer" else "Something else",
                 "written-$index",
                 title.text,
                 enabled,
+                leading = {
+                    when {
+                        agent == null -> Icon(LineIcons.pencil, null, Modifier.size(20.dp))
+                        !enabled -> PlusButton("attach-off", enabled = false) {}
+                        else ->
+                            AttachButton(
+                                agent.images,
+                                agent.files,
+                                request to index,
+                                { !request.busy && request.attachmentAgent() == agent },
+                                menu,
+                                { menu = it },
+                                picking = { active ->
+                                    if (active) request.picking.add(index)
+                                    else request.picking.remove(index)
+                                },
+                            ) { files, errors ->
+                                request.attach(index, files, errors)
+                            }
+                    }
+                },
             ) { text ->
                 update { it.write(text, question.multiple) }
             }
@@ -811,6 +857,7 @@ internal fun WrittenAnswer(
     tag: String,
     question: String,
     enabled: Boolean,
+    leading: @Composable () -> Unit = { Icon(LineIcons.pencil, null, Modifier.size(20.dp)) },
     change: (String) -> Unit,
 ) {
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
@@ -828,9 +875,7 @@ internal fun WrittenAnswer(
                 .semantics { contentDescription = "$hint: $question" },
             enabled,
             placeholder = { Text(hint) },
-            leadingIcon = {
-                Icon(LineIcons.pencil, contentDescription = null, Modifier.size(20.dp))
-            },
+            leadingIcon = leading,
             isError = draft.attempted != null,
             maxLines = 8,
             colors = clearField(),

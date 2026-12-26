@@ -1,4 +1,7 @@
+import { sentAttachments, deleteUnshared } from "./attachments/store.ts";
 import type { DatabaseSync } from "node:sqlite";
+import { errorCode } from "@whaleshark/protocol";
+import { MethodError } from "./method-error.ts";
 
 export const projectIdentityKey = (id: string) => "projectIdentity/" + id;
 
@@ -50,49 +53,101 @@ export function deleteProjectRecords(
       )
       .get(project)?.n,
   );
+  const files = deleteRecords(db, ofProject, project);
+  db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(project);
+  db.prepare("DELETE FROM settings WHERE name = 'folder-commands:' || ?").run(project);
+  db.prepare("DELETE FROM word_list_terms WHERE project_id = ?").run(project);
+  db.prepare("DELETE FROM settings WHERE name = ?").run(projectIdentityKey(project));
+  db.prepare("UPDATE projects SET removed_at = ?, env = '[]' WHERE id = ?").run(now, project);
+  return { sessions, archived, ...files };
+}
+
+export function deleteSessionRecords(db: DatabaseSync, id: string) {
+  if (
+    db
+      .prepare("SELECT 1 FROM schedules WHERE json_extract(definition, '$.target.session') = ?")
+      .get(id)
+  )
+    throw new MethodError(
+      errorCode.notAllowed,
+      "An automation writes to this session. Change or delete the automation first.",
+    );
+  if (db.prepare("SELECT 1 FROM schedules WHERE creator = ?").get(id))
+    throw new MethodError(
+      errorCode.notAllowed,
+      "This session made an automation. Delete the automation first.",
+    );
+  if (db.prepare("SELECT 1 FROM queue_entries WHERE sender = ? AND session_id <> ?").get(id, id))
+    throw new MethodError(
+      errorCode.notAllowed,
+      "Another session still has a queued message from this one. Send or remove it first.",
+    );
+  if (db.prepare("SELECT 1 FROM sessions WHERE copied_from = ?").get(id)) {
+    if (db.prepare("SELECT 1 FROM pages WHERE session_id = ? AND removed = 0").get(id))
+      throw new MethodError(errorCode.notAllowed, "A copy of this session still uses its pages.");
+    db.prepare(
+      "UPDATE sessions SET copied_from = (SELECT copied_from FROM sessions WHERE id = ?1) WHERE copied_from = ?1",
+    ).run(id);
+  }
+  const linked = db
+    .prepare("SELECT id FROM sessions WHERE started_by = ? OR parent_id = ?")
+    .all(id, id)
+    .map((row) => String(row.id));
+  const sent = [
+    ...sentAttachments(db, id, "timeline_items"),
+    ...sentAttachments(db, id, "left_items"),
+  ];
+  db.prepare(`UPDATE worktrees SET last_turn_end = max(coalesce(last_turn_end, 0),
+    (SELECT last_activity FROM sessions WHERE id = ?1)) WHERE session_id = ?1`).run(id);
+  const files = deleteRecords(db, "SELECT id FROM sessions WHERE id = ?", id, sent);
+  return { deleted: { sessions: [id], archived: 1, ...files }, linked };
+}
+
+function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: string[] = []) {
   const attachments = db
-    .prepare(`SELECT id FROM attachments WHERE session_id IN (${ofProject})`)
-    .all(project)
+    .prepare(`UPDATE attachments SET state = 'sent', session_id = NULL, entry_id = NULL, position = NULL
+      WHERE session_id IN (${selected}) RETURNING id`)
+    .all(key)
     .map((row) => String(row.id));
   const pages = db
-    .prepare(`SELECT file FROM pages WHERE session_id IN (${ofProject})
+    .prepare(`SELECT file FROM pages WHERE session_id IN (${selected})
       UNION ALL SELECT v.file FROM page_versions v JOIN pages p ON p.id = v.page_id
-      WHERE p.session_id IN (${ofProject})`)
-    .all(project, project)
+      WHERE p.session_id IN (${selected})`)
+    .all(key, key)
     .map((row) => String(row.file));
-  const run = (sql: string) => db.prepare(sql).run(project);
+  const run = (sql: string) => db.prepare(sql).run(key);
   run(`INSERT OR IGNORE INTO removed_sessions (id, agent, agent_reference, title)
     SELECT id, agent, agent_reference, title FROM sessions
-    WHERE project_id = ? AND id IN (SELECT session_id FROM usage)`);
+    WHERE id IN (${selected}) AND id IN (SELECT session_id FROM usage)`);
   run(`UPDATE sessions SET started_by = NULL
-    WHERE started_by IN (${ofProject}) AND project_id <> ?1`);
+    WHERE started_by IN (${selected})`);
   run(`UPDATE sessions SET parent_id = NULL
-    WHERE parent_id IN (${ofProject}) AND project_id <> ?1`);
-  run(`UPDATE queue_entries SET sender = NULL WHERE sender IN (${ofProject})`);
-  run(`UPDATE timeline_items SET child_id = NULL WHERE child_id IN (${ofProject})`);
-  run(`DELETE FROM attachments WHERE session_id IN (${ofProject})`);
-  run(`DELETE FROM pending_subagent_reports WHERE parent_id IN (${ofProject})`);
-  run(`DELETE FROM worktree_moves WHERE session_id IN (${ofProject})`);
+    WHERE parent_id IN (${selected})`);
+  run(`UPDATE queue_entries SET sender = NULL WHERE sender IN (${selected})`);
+  run(`UPDATE timeline_items SET child_id = NULL WHERE child_id IN (${selected})`);
+  run(`DELETE FROM pending_subagent_reports WHERE parent_id IN (${selected})`);
+  run(`DELETE FROM worktree_moves WHERE session_id IN (${selected})`);
   run(
-    "DELETE FROM settings WHERE name IN (SELECT 'instead:' || id FROM sessions WHERE project_id = ?)",
+    `DELETE FROM settings WHERE name IN (SELECT 'instead:' || id FROM sessions WHERE id IN (${selected}))`,
   );
   run(`DELETE FROM settings WHERE name IN (
-    SELECT 'queue-quotes:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${ofProject})
+    SELECT 'queue-revision:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${selected})
+  )`);
+  run(`DELETE FROM settings WHERE name IN (
+    SELECT 'queue-quotes:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${selected})
   )`);
   run(
-    `DELETE FROM settings WHERE name IN (SELECT 'turn-recovery:' || id FROM sessions WHERE project_id = ?)`,
+    `DELETE FROM settings WHERE name IN (SELECT 'turn-recovery:' || id FROM sessions WHERE id IN (${selected}))`,
   );
-  run(`DELETE FROM settings WHERE name GLOB 'discarded-message:*' AND value IN (${ofProject})`);
-  run(`DELETE FROM queue_entries WHERE session_id IN (${ofProject})`);
-  run(`DELETE FROM timeline_items WHERE session_id IN (${ofProject})`);
-  run(
-    "UPDATE sessions SET worktree_id = NULL, started_by = NULL, parent_id = NULL WHERE project_id = ?",
-  );
-  run("DELETE FROM worktrees WHERE project_id = ?");
-  run("DELETE FROM sessions WHERE project_id = ?");
-  run("DELETE FROM word_list_terms WHERE project_id = ?");
-  run("DELETE FROM settings WHERE name = 'folder-commands:' || ?");
-  db.prepare("DELETE FROM settings WHERE name=?").run(projectIdentityKey(project));
-  db.prepare("UPDATE projects SET removed_at = ?, env = '[]' WHERE id = ?").run(now, project);
-  return { sessions, archived, attachments, pages };
+  run(`DELETE FROM settings WHERE name GLOB 'discarded-message:*' AND value IN (${selected})`);
+  for (const kind of ["restored/", "merged/", "autoArchive/"])
+    run(
+      `DELETE FROM settings WHERE name IN (SELECT '${kind}' || id FROM sessions WHERE id IN (${selected}))`,
+    );
+  run(`DELETE FROM queue_entries WHERE session_id IN (${selected})`);
+  run(`DELETE FROM timeline_items WHERE session_id IN (${selected})`);
+  run(`UPDATE sessions SET worktree_id = NULL WHERE id IN (${selected})`);
+  run(`UPDATE worktrees SET session_id = NULL WHERE session_id IN (${selected})`);
+  run(`DELETE FROM sessions WHERE id IN (${selected})`);
+  return { attachments: deleteUnshared(db, [...sent, ...attachments]), pages };
 }

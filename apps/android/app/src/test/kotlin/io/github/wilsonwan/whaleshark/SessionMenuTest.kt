@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -16,6 +18,41 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class SessionMenuTest : ShellFixture() {
+    @Test
+    fun makeFolderMovesTheSessionOnItsComputer() = runTest {
+        val folder = FakeMachine.project().sessionData { put("withoutFolder", true) }
+        val row = FakeMachine.session("s1").sessionData { put("pinnedAt", 1) }
+        val other = FakeMachine.session("s2", "other").sessionData { put("pinnedAt", 2) }
+        val fake =
+            FakeMachine(backgroundScope, listOf(folder, row, FakeMachine.project("other"), other))
+        fake.features = listOf(NO_FOLDER, SESSION_LINKS)
+        openList(fake)
+        testScheduler.runCurrent()
+        text("Without a folder").assertExists()
+        more("s2")
+        tag("menu-links").assertExists()
+        tag("make-folder").assertDoesNotExist()
+        dismissSheet()
+        more("s1")
+        tag("session-changes").assertDoesNotExist()
+        tag("menu-links").assertDoesNotExist()
+        tap("make-folder")
+        tag("folder-name").performTextInput("Notes")
+        tag("folder-parent").performTextInput("/work")
+        tap("save-folder")
+        testScheduler.runCurrent()
+        val params = fake.params("projects.create").single()
+        assertEquals(JsonPrimitive("Notes"), params["name"])
+        assertEquals(JsonPrimitive("/work"), params["parent"])
+        assertEquals(JsonPrimitive("s1"), params["session"])
+        compose.waitForIdle()
+        text("Without a folder").assertDoesNotExist()
+        tap("search")
+        tag("project-p").assertTextEquals("Notes").performClick()
+        tap("session-search-close")
+        tag("session-s1").assertExists()
+    }
+
     private fun text(value: String) = compose.onNodeWithText(value)
 
     private fun TestScope.choose(value: String) {
@@ -71,6 +108,40 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
+    fun deleteOnlyFromArchiveAfterConfirmation() = runTest {
+        val fake =
+            FakeMachine(
+                    backgroundScope,
+                    listOf(
+                        FakeMachine.project(),
+                        FakeMachine.session("s1").sessionData { put("title", "First draft") },
+                    ),
+                )
+                .apply { features = features + "delete-session" }
+        openList(fake)
+        more("s1")
+        text("Delete").assertDoesNotExist()
+        choose("Archive")
+        tap("side-sheet-open")
+        tap("manage-archives")
+        flush()
+        more("s1")
+        choose("Delete")
+        text("Delete “\u2068First draft\u2069”? This cannot be undone. Files in the folder stay.")
+            .assertExists()
+        tap("cancel-delete")
+        assertTrue(fake.params("sessions.delete").isEmpty())
+        choose("Delete")
+        tap("confirm-delete")
+        flush()
+        assertEquals(
+            listOf(buildJsonObject { put("session", "s1") }),
+            fake.params("sessions.delete"),
+        )
+        text("No archived sessions.").assertExists()
+    }
+
+    @Test
     fun bothEntrancesPinReadSnoozeWakeAndNeedsYou() = runTest {
         val fake = openList()
         tag("session-s1").performTouchInput { longClick() }
@@ -98,6 +169,9 @@ class SessionMenuTest : ShellFixture() {
         text("Until I wake it").assertDoesNotExist()
         choose("For 3 hours")
         tap("snoozed")
+        val until = fake.params("sessions.snooze").single()["until"]!!.jsonPrimitive.long
+        val clock = TimeWords(java.time.ZoneId.systemDefault(), hours24 = false).clock(until)
+        tag("session-s1").assert(hasContentDescription(clock, substring = true))
         more("s1")
         text("Unpin").assertDoesNotExist()
         choose("Wake now")
@@ -257,6 +331,7 @@ class SessionMenuTest : ShellFixture() {
         text("Pin").assertDoesNotExist()
         text("Snooze").assertDoesNotExist()
         text("Rename").assertIsEnabled()
+        text("Delete").assertDoesNotExist()
         fake.holdDirectory = true
         val reply = fake.hold("sessions.archive")
         choose("Unarchive")

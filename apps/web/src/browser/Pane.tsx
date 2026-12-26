@@ -10,7 +10,8 @@ import { eventKey, matchesShortcut, parseShortcut, shortcutCode } from "../comma
 import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
-import { useSource } from "../sessions";
+import { usePoint } from "./Point";
+import { useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import { IconButton } from "../ui/IconButton";
@@ -29,9 +30,9 @@ const browserBindings = browserKeys.map(({ keys, action }) => {
 });
 
 export function Pane({
+  current,
   browser,
   target,
-  agent,
   negotiated,
   actions,
   problem,
@@ -40,9 +41,9 @@ export function Pane({
   forwarded,
   children,
 }: {
+  current: Session;
   browser: DesktopBrowser;
   target: Target;
-  agent: string;
   negotiated: boolean;
   actions: boolean;
   problem: string | null;
@@ -53,6 +54,7 @@ export function Pane({
   children?: ReactNode;
 }) {
   const { machine, session, route } = target;
+  const { agent } = current;
   const pane = browser.pane;
   const description = useId();
   const source = useSource();
@@ -73,6 +75,9 @@ export function Pane({
   const attempt = useRef(0);
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
+  const pointing = usePoint(current, pane, ready ? active : undefined);
+  const size = active?.preview?.size;
+  const marking = !!pointing.stage;
   const address = view?.address ?? "";
   const shown = view?.state === "loading" ? last || address : address || last;
   const written = edit ?? shown;
@@ -161,10 +166,10 @@ export function Pane({
     load = active?.load;
   useLayoutEffect(() => setFinding(false), [viewId, load, ready]);
   const placeView = useEffectEvent(() => {
-    if (!pane || !body.current || !active || !ready) return;
+    if (marking || !pane || !body.current || !active || !ready) return;
     return placeNative(body.current, (rect) => pane.place(active, rect));
   });
-  useLayoutEffect(() => placeView(), [pane, viewId, load, ready]);
+  useLayoutEffect(() => placeView(), [pane, viewId, load, ready, marking]);
   async function submit(text: string) {
     if (!connection || !pane || problem) return;
     const n = ++attempt.current;
@@ -274,10 +279,11 @@ export function Pane({
               change={(next) => pane.preview(active, next, app)}
             />
           )}
+          {pointing.button}
           <IconButton
             label="Focus browser"
             icon={<PanelTopOpen />}
-            disabled={!ready}
+            disabled={!ready || marking}
             onClick={() => active && pane?.control(active, "focus")}
           />
           <IconButton
@@ -369,6 +375,7 @@ export function Pane({
             {status}
           </p>
         )}
+        {pointing.error}
         {invalid && (
           <p role="alert" className="text-error">
             {messages.blocked}
@@ -384,7 +391,22 @@ export function Pane({
         ) : (
           children
         ))}
-      <div ref={body} className="mx-2 mb-2 min-h-0 flex-1" />
+      <div ref={body} className="mx-2 mb-2 min-h-0 flex-1">
+        {size && marking ? (
+          <div className="[container-type:size] flex size-full items-center justify-center">
+            <div
+              style={{
+                width: `min(${size.width}px, 100cqw, 100cqh * ${size.width / size.height})`,
+                aspectRatio: `${size.width} / ${size.height}`,
+              }}
+            >
+              {pointing.stage}
+            </div>
+          </div>
+        ) : (
+          pointing.stage
+        )}
+      </div>
     </div>
   );
 }
