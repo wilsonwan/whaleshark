@@ -425,6 +425,7 @@ internal class Shell(
     val machines = MutableStateFlow<List<Machine>?>(null)
     val message = MutableStateFlow<String?>(null)
     private val changes = Mutex()
+    private val hubRoutes = mutableMapOf<String, List<Address>>()
     private val entries
         get() = machines.value.orEmpty().map { it.entry }
 
@@ -447,13 +448,24 @@ internal class Shell(
             lists.keepOnly(ids)
             for (id in ids) lists.read(id)?.let { firstLists[id] = it }
         }
+        hubRoutes.clear()
+        hubRoutes.putAll(withContext(Dispatchers.IO) { engine.learnedWays.hubRoutes() })
         for ((id, identity) in seen) identity.server?.let { renameComputer(id, it) }
         publish(saved.entries)
     }
 
     private fun publish(all: List<MachineEntry>) {
         val permission = allowed()
-        connections.update(all.mapNotNull { it.reachable(Build.VERSION.SDK_INT, permission) })
+        connections.update(
+            all.mapNotNull { entry ->
+                entry.reachable(Build.VERSION.SDK_INT, permission)
+                    ?: hubRoutes[entry.id]
+                        .orEmpty()
+                        .filterNot(Address::isLan)
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { entry.copy(onlyLearned = it.toSet()) }
+            }
+        )
         val previous = machines.value.orEmpty().associateBy { it.entry.id }
         val entries = all.associateBy { it.id }
         for ((id, machine) in previous) {
@@ -623,9 +635,35 @@ internal class Shell(
         }
 
     suspend fun fromHub(computer: ListedComputer): JoinResult = changes.withLock {
+        if (!computer.canConnect) return@withLock JoinResult.NoAccess
+        try {
+            val addresses = computer.reachedAt().distinctBy { it.toString().lowercase() }
+            val result = joinFromHub(computer, addresses)
+            if (result !is JoinResult.Joined) return@withLock result
+            val entry = entries.first { it.id == result.connection }
+            val extra = addresses.filter { address -> entry.addresses.none(address::same) }
+            if (extra.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    engine.learnedWays.keepHub(entry.id, computer.id, extra)
+                }
+                hubRoutes[entry.id] = extra
+                val connection = connections.get(entry.id)
+                if (connection == null || connection.entry.onlyLearned != null) publish(entries)
+                if (connection != null && connections.get(entry.id) === connection)
+                    connection.hubRoutesChanged()
+            }
+            result
+        } catch (_: IOException) {
+            JoinResult.NotSaved(SAVE_FAILED)
+        }
+    }
+
+    private suspend fun joinFromHub(
+        computer: ListedComputer,
+        addresses: List<Address>,
+    ): JoinResult {
         val keys = computer.keys()
-        if (!computer.canConnect || keys.isEmpty()) return@withLock JoinResult.NoAccess
-        val addresses = computer.reachedAt().distinctBy { it.toString().lowercase() }
+        if (keys.isEmpty()) return JoinResult.NoAccess
         val saved = entries.filter { seen[it.id]?.server == computer.id }
         val knownAt = entries.filter { entry ->
             entry.addresses.any { address -> addresses.any(address::same) }
@@ -644,36 +682,30 @@ internal class Shell(
                     return@withContext emptySet()
                 byId.ifEmpty { byAddress }.ifEmpty { keys.toSet() }
             }
-        val key = keys.firstOrNull { it in before } ?: return@withLock JoinResult.OtherKey
+        val key = keys.firstOrNull { it in before } ?: return JoinResult.OtherKey
         for (one in knownAt) {
             val expected = expected(one.id)
-            if (expected.isNotEmpty() && key.fingerprint !in expected)
-                return@withLock JoinResult.OtherKey
+            if (expected.isNotEmpty() && key.fingerprint !in expected) return JoinResult.OtherKey
         }
         val pins = addresses.take(MAX_ADDRESSES).associateWith { key }
         val entry = saved.firstOrNull() ?: computer.form(pins.keys).duplicate(entries)
         if (entry != null) {
             if (seen[entry.id]?.server?.let { it != computer.id } == true)
-                return@withLock JoinResult.OtherKey
-            return@withLock try {
-                if (pins.keys.all { address -> entry.addresses.any(address::same) })
-                    pinTo(entry, pins, automatic = true)
-                else
-                    withContext(NonCancellable) {
-                        val old =
-                            entry.addresses.filter { address -> pins.keys.none(address::same) }
-                        val next =
-                            entry.copy(addresses = (pins.keys.toList() + old).take(MAX_ADDRESSES))
-                        val updated = entries.map { if (it.id == entry.id) next else it }
-                        withContext(Dispatchers.IO) { file.write(updated, next, pins) }
-                        publish(updated)
-                        JoinResult.Joined(entry.id)
-                    }
-            } catch (_: IOException) {
-                JoinResult.NotSaved(SAVE_FAILED)
-            }
+                return JoinResult.OtherKey
+            val extra = addresses.filter { address -> entry.addresses.none(address::same) }
+            val merged = (entry.addresses + extra).take(MAX_ADDRESSES)
+            val retained = pins.filterKeys { address -> merged.any(address::same) }
+            return if (merged == entry.addresses) pinTo(entry, retained, automatic = true)
+            else
+                withContext(NonCancellable) {
+                    val next = entry.copy(addresses = merged)
+                    val updated = entries.map { if (it.id == entry.id) next else it }
+                    withContext(Dispatchers.IO) { file.write(updated, next, retained) }
+                    publish(updated)
+                    JoinResult.Joined(entry.id)
+                }
         }
-        withContext(NonCancellable) { saveComputer(computer, pins, automatic = true) }
+        return withContext(NonCancellable) { saveComputer(computer, pins, automatic = true) }
     }
 
     private suspend fun saveComputer(
@@ -852,6 +884,7 @@ internal class Shell(
                 seen[old.id]
                     ?.takeIf { moved }
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
+                if (moved) hubRoutes.remove(old.id)
                 if (next == null) added.remove(old.id)
                 changeKeys {
                     if (next == null && server != null) known.remember(server, pins(old))

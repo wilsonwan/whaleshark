@@ -33,6 +33,18 @@ class LearnedWaysTest {
     }
 
     @Test
+    fun aConnectionSavingItsLastAddressKeepsTheHubsNewerRoutes() {
+        ways.keepHub(id, "server-1", listOf(home))
+        val before = ways.of(id)
+        ways.keepHub(id, "server-1", listOf(tailnet))
+        ways.keep(id, before.copy(last = home))
+        val saved = LearnedWays(temporary.root).of(id)
+        assertEquals(listOf(tailnet), saved.fromHub)
+        assertEquals(listOf(tailnet), saved.addresses)
+        assertEquals(home, saved.last)
+    }
+
+    @Test
     fun aForgottenConnectionLeavesTheOthers() {
         val second = "machine-2"
         ways.keep(id, learned)

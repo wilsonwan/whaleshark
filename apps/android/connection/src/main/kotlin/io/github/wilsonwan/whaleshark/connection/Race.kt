@@ -51,11 +51,14 @@ internal fun ConnectionParts.routes(
         if (learned.server == null) emptyList()
         else
             learned.addresses.filter { one ->
-                one !in refused && acceptsWay(one) && entry.addresses.none(one::same)
+                one !in refused &&
+                    entry.onlyLearned?.contains(one) != false &&
+                    (one in learned.fromHub || acceptsWay(one)) &&
+                    entry.addresses.none(one::same)
             }
     val learnedRoad = Road(road.client, awaitHub = road.awaitHub, isLearned = true)
-    return (entry.addresses.distinct().map { Route(it, road) } +
-            told.map { Route(it, learnedRoad) })
+    val given = if (entry.onlyLearned == null) entry.addresses.distinct() else emptyList()
+    return (given.map { Route(it, road) } + told.map { Route(it, learnedRoad) })
         .sortedByDescending { it.address == learned.last }
 }
 
