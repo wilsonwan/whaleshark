@@ -216,6 +216,7 @@ export class Forwards {
     if (current())
       return {
         browser: client.browser,
+        preview: client.browserPreview,
         url: parsed ?? new URL("http://127.0.0.1:" + actual),
         current,
         signal: target.signal,

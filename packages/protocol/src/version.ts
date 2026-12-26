@@ -9,6 +9,7 @@ import {
   guestsOutsideFeature,
 } from "./guests.ts";
 import { changeNoticesFeature } from "./notifications.ts";
+import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
@@ -273,6 +274,7 @@ export const androidAppName = "whaleshark-android";
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
+ * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
  */
@@ -283,6 +285,7 @@ export const serverFeatures: readonly string[] = [
   "clientRequests",
   "browserActions",
   browserFilmFeature,
+  browserPreviewFeature,
   "project-icons",
   faviconFeature,
   "dictation-engines",

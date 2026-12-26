@@ -1,5 +1,7 @@
 import {
   agentIdSchema,
+  browserPreview,
+  type BrowserPreview,
   BrowserReadError,
   browserDeadlineMs,
   type BrowserActInput,
@@ -18,7 +20,7 @@ import {
   type Rectangle,
 } from "electron";
 import { randomBytes } from "node:crypto";
-import { isolatedView, restrictPageSession } from "../page-view";
+import { showScheme, isolatedView, restrictPageSession } from "../page-view";
 import { placeView, shortcuts } from "../view-placement";
 import { browserChannels } from "../server-channels";
 import { positive, targetValid, type Target, type Forwards } from "./forwards";
@@ -69,6 +71,9 @@ interface View {
     finish: (result?: { current: number; total: number }) => void;
   };
   shown?: WebContentsView;
+  preview?: BrowserPreview;
+  scheme?: "light" | "dark";
+  scale?: number;
   presses?: ReturnType<typeof newWindows>;
   placement?: ReturnType<typeof placeView>;
   sharing?: "starting" | "shared" | "stopped" | "failed";
@@ -83,6 +88,9 @@ interface View {
   film?: Film;
   reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
   retire: () => void;
+}
+function tabKey(t: Target) {
+  return JSON.stringify([t.machine, t.session]);
 }
 function key(t: Target) {
   return JSON.stringify([t.machine, t.route, t.session]);
@@ -111,6 +119,7 @@ export function browsers(
   devPort: number,
 ) {
   const live = new Map<string, View>();
+  const previews = new Map<string, { preview: BrowserPreview; scheme: "light" | "dark" }>();
   const ended = new Map<string, ReturnType<typeof snapshot>>();
   const slots: Slot[] = [];
   let serial = 0;
@@ -137,6 +146,9 @@ export function browsers(
       view: row.view,
       load: row.load,
       state: row.state,
+      preview: row.state === "empty" ? undefined : row.preview,
+      scheme: row.scheme,
+      scale: row.scale,
       sharing: row.sharing,
       actions: row.actions,
       filming: row.film && !row.film.ending ? true : undefined,
@@ -316,8 +328,8 @@ export function browsers(
     if (!wc || !shown) throw new BrowserReadError();
     const { scaleFactor } = screen.getDisplayMatching(win.getBounds());
     const { width, height } = shown.getBounds();
-    const size = { width: width * scaleFactor, height: height * scaleFactor };
-    const page = filmPage(wc, size, line, () => film.finish("failed"));
+    const size = row.preview?.size ?? { width: width * scaleFactor, height: height * scaleFactor };
+    const page = filmPage(wc, size, line, () => film.finish("failed"), !!row.preview?.size);
     const finish = async (reason: BrowserFilmEnding) => {
       const pending = film.ending;
       if (pending && !(pending === "asked" && reason === "person")) return;
@@ -392,7 +404,8 @@ export function browsers(
     if (state !== "empty") ended.set(id, snapshot(row));
     if (ended.size > 128) ended.delete(ended.keys().next().value!);
     send(row);
-    const { wc, slot } = row;
+    const { slot } = row;
+    const wc = row.shown?.webContents;
     const destroyed =
       wc && !wc.isDestroyed()
         ? new Promise<void>((resolve) => wc.once("destroyed", () => resolve()))
@@ -473,7 +486,7 @@ export function browsers(
       if (current(row) && row.load === load && row.state === "loading") end(row, "failed");
     });
   }
-  function attach(row: View) {
+  async function attach(row: View) {
     const partition = row.slot.partition;
     requests(
       partition,
@@ -483,14 +496,7 @@ export function browsers(
     );
     const view = isolatedView(partition);
     row.shown = view;
-    const wc = (row.wc = view.webContents);
-    let failed: number | undefined;
-    guard(
-      wc,
-      (url) => allowed(row, url),
-      (state) => report(row, state),
-    );
-    row.presses = newWindows(wc, (url) => follow(row, url));
+    const wc = view.webContents;
     row.placement = placeView(
       win,
       view,
@@ -503,6 +509,32 @@ export function browsers(
         holdFilm(row, true);
         if (!row.pending) row.action?.cancel();
       },
+      (bounds, zoom) => {
+        const size = row.preview?.size;
+        if (!size) return;
+        const scale = Math.min(zoom, bounds.width / size.width, bounds.height / size.height);
+        wc.setZoomFactor(1);
+        wc.enableDeviceEmulation({
+          screenPosition: "desktop",
+          screenSize: size,
+          viewPosition: { x: 0, y: 0 },
+          viewSize: size,
+          deviceScaleFactor: 0,
+          scale,
+        });
+        if (row.scale !== scale / zoom) {
+          row.scale = scale / zoom;
+          send(row);
+        }
+        const width = Math.min(bounds.width, 2 * Math.ceil((size.width * scale) / 2));
+        const height = Math.min(bounds.height, 2 * Math.ceil((size.height * scale) / 2));
+        return {
+          x: bounds.x + (bounds.width - width) / 2,
+          y: bounds.y + (bounds.height - height) / 2,
+          width,
+          height,
+        };
+      },
     );
     wc.on("found-in-page", (_event, result) => {
       if (result.finalUpdate && result.requestId === row.search?.request && current(row))
@@ -510,6 +542,22 @@ export function browsers(
     });
     wc.on("render-process-gone", () => end(row, "failed"));
     wc.on("destroyed", () => end(row, "failed"));
+    if (row.scheme) {
+      if (row.preview?.size) view.setBounds({ x: 0, y: 0, ...row.preview.size });
+      // Chromium loses a colour override made before the view has a renderer.
+      await wc.loadURL("about:blank");
+      if (!current(row)) return;
+      await showScheme(wc, row.scheme);
+      if (!current(row)) return;
+    }
+    row.wc = wc;
+    let failed: number | undefined;
+    guard(
+      wc,
+      (url) => allowed(row, url),
+      (state) => report(row, state),
+    );
+    row.presses = newWindows(wc, (url) => follow(row, url));
     wc.on("did-start-navigation", (event) => {
       if (!event.isMainFrame || !current(row) || !allowed(row, event.url) || event.isSameDocument)
         return;
@@ -600,6 +648,7 @@ export function browsers(
       row.state = "loaded";
       send(row);
     });
+    if (row.preview) send(row);
     loadAddress(row, wc, row.choice.url.href);
   }
   function acquire() {
@@ -641,10 +690,15 @@ export function browsers(
     }
     if (!slot) return;
     slot.busy = true;
-    ended.delete(id);
+    const saved = choice.preview ? previews.get(tabKey(target)) : undefined;
+    for (const [previous, notice] of ended)
+      if (notice.machine === target.machine && notice.session === target.session)
+        ended.delete(previous);
     const row: View = {
       target,
       choice,
+      preview: choice.preview ? (saved?.preview ?? { size: null, scheme: "app" }) : undefined,
+      scheme: saved?.scheme,
       slot,
       view: ++serial,
       load: 0,
@@ -667,7 +721,7 @@ export function browsers(
         if (!current(row)) return true;
         if (port === active.port) throw Error("Reserved");
         await pin(slot.partition, choice.url.origin, active.port);
-        if (current(row)) attach(row);
+        if (current(row)) await attach(row);
         return true;
       })
       .catch(() => {
@@ -697,6 +751,48 @@ export function browsers(
     }
     if (action === "load" && count === 6 && positive(connection) && bounded(text))
       return open(target, connection, text);
+    if (action === "closeTab" && count === 4) {
+      const tab = tabKey(target);
+      if (!row && [...live.values()].some((other) => tabKey(other.target) === tab)) return;
+      previews.delete(tab);
+      if (row?.preview) end(row, "empty");
+      ended.delete(id);
+      return;
+    }
+    if (action === "dismiss" && !row && count === 6) {
+      const previous = ended.get(id);
+      if (previous && previous.view === view && previous.load === load) {
+        ended.delete(id);
+        previews.delete(tabKey(target));
+      }
+      return;
+    }
+    if (action === "preview") {
+      if (!row?.preview || !row.wc || row.view !== view || row.load !== load || count !== 8) return;
+      const parsed = browserPreview.safeParse(data.preview);
+      if (!parsed.success || (data.app !== "light" && data.app !== "dark")) return;
+      const next = parsed.data;
+      const scheme = next.scheme === "app" ? data.app : next.scheme;
+      if (
+        row.preview.size?.width !== next.size?.width ||
+        row.preview.size?.height !== next.size?.height
+      ) {
+        row.film?.finish("person");
+        if (!next.size) row.wc.disableDeviceEmulation();
+        row.scale = undefined;
+      }
+      previews.set(tabKey(target), { preview: next, scheme });
+      row.preview = next;
+      if (row.scheme !== scheme) {
+        row.scheme = scheme;
+        void showScheme(row.wc, scheme).catch(() => {
+          if (current(row) && row.scheme === scheme) end(row, "failed");
+        });
+      }
+      row.placement?.update();
+      send(row);
+      return;
+    }
     if (action === "stopFilm") {
       if (row && row.view === view && count === 6) row.film?.finish("person");
       return;
@@ -749,7 +845,10 @@ export function browsers(
       return forwards.request(input);
     if (!row || row.view !== view || row.load !== load || count !== (action === "place" ? 7 : 6))
       return;
-    if (action === "dismiss") return end(row, "empty");
+    if (action === "dismiss") {
+      previews.delete(tabKey(target));
+      return end(row, "empty");
+    }
     if (action === "place") {
       if (!bounds(rect) || row.state === "loading") return row.placement?.place(null);
       if (rect) {
@@ -790,6 +889,7 @@ export function browsers(
   }
   function clear() {
     for (const row of live.values()) end(row, "empty");
+    previews.clear();
     ended.clear();
     bindings = [];
   }

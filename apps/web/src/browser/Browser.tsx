@@ -20,7 +20,7 @@ import {
   type Action,
 } from "./desktop";
 
-export function BrowserLabel({ session }: { session: Session | null }) {
+export function useBrowserTab(session: Session | null) {
   const desktop = useDesktop();
   const sample = useMachinesStore()?.sampleBrowser;
   const machine = useMachines().machines.find((m) => m.id === session?.machine);
@@ -32,17 +32,27 @@ export function BrowserLabel({ session }: { session: Session | null }) {
     setShared(undefined);
     const parsed = id && splitId(id);
     if (!parsed || !route || !machine?.active) return;
-    return pane?.watch({ machine: parsed.machine, session: parsed.id, route }, undefined, (view) =>
-      setShared(
-        view.sharing === "shared"
-          ? view.actions
-            ? "Shared with agent · read and control"
-            : "Shared with agent · read only"
-          : undefined,
-      ),
+    return pane?.watch(
+      { machine: parsed.machine, session: parsed.id, route },
+      undefined,
+      (view) => {
+        setShared(
+          view.sharing === "shared"
+            ? view.actions
+              ? "Shared with agent · read and control"
+              : "Shared with agent · read only"
+            : undefined,
+        );
+      },
     );
   }, [pane, id, route, machine?.active]);
-  return shared ? <span className="text-accent">Browser · {shared}</span> : "Browser";
+  return {
+    label: shared ? <span className="text-accent">Browser · {shared}</span> : "Browser",
+    close() {
+      const parsed = id && splitId(id);
+      if (parsed && route) pane?.closeTab({ machine: parsed.machine, session: parsed.id, route });
+    },
+  };
 }
 
 export function Browser({ session }: { session: Session | null }) {

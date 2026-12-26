@@ -1,5 +1,7 @@
 import { useSavedSetting } from "../saved-settings";
 import { Find } from "./Find";
+import { useShowsDark } from "../theme";
+import { PageSize } from "./PageSize";
 import { ArrowLeft, ArrowRight, RotateCw, X, PanelTopOpen } from "lucide-react";
 import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { browserKeys } from "../commands";
@@ -149,6 +151,12 @@ export function Pane({
       off();
     };
   }, [machine, session, route, pane, shortcuts]);
+  const app = useShowsDark() ? "dark" : "light";
+  useLayoutEffect(() => {
+    const preview = active?.preview;
+    if (active && preview && active.scheme !== (preview.scheme === "app" ? app : preview.scheme))
+      pane?.preview(active, preview, app);
+  }, [active, app, pane]);
   const viewId = active?.view,
     load = active?.load;
   useLayoutEffect(() => setFinding(false), [viewId, load, ready]);
@@ -258,6 +266,14 @@ export function Pane({
               }}
             />
           </form>
+          {pane && active?.preview && (
+            <PageSize
+              key={active.view}
+              preview={active.preview}
+              scale={active.scale}
+              change={(next) => pane.preview(active, next, app)}
+            />
+          )}
           <IconButton
             label="Focus browser"
             icon={<PanelTopOpen />}
@@ -348,7 +364,7 @@ export function Pane({
             <Revealed controls text={view.title} />
           </div>
         )}
-        {status && (
+        {status && !(view?.preview && view.state === "loaded") && (
           <p role="status" className="text-muted">
             {status}
           </p>

@@ -310,10 +310,14 @@ agent uses it, for at most 3 minutes. What the
 agent says about it is below the picture. The button at the end of the line of time reads it aloud with
 your voice for **Read aloud**, and the video waits for a sentence that takes longer.
 
+On the computer, open **Page size and colour** in the browser bar to try a phone, a tablet or your
+own size, turn the page on its side or see it in light or dark. The page shrinks to fit, and the agent
+sees the size and colours you chose until you close the tab.
+
 The agent can film the browser only while you share it with **Share with agent** and let it use the page.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
 browser says **Recording** in red. Press **Stop** beside it to end the film. The agent then does not film
-the browser again before your next message. The film also ends when you stop sharing.
+the browser again before your next message. The film also ends when you stop sharing or change the page size, including when you turn it on its side.
 
 Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
 session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.

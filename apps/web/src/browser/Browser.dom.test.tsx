@@ -748,3 +748,88 @@ test("the find buttons follow the count and closing clears the highlights", asyn
   expect(request).toHaveBeenCalledWith({ ...cmd("find"), text: "", direction: "start" });
   expect(request).toHaveBeenCalledWith(cmd("focus"));
 });
+
+test("only a supported tab offers size and colour, including on a forwarded page", async () => {
+  const { user, emit, request } = await startView();
+  emit(shown);
+  const label = "Page size and colour";
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  const preview = { size: null, scheme: "app" };
+  emit({ ...shown, preview });
+  const app = request.mock.calls.find(([args]) => args.action === "preview")?.[0];
+  expect(app).toMatchObject({
+    ...cmd("preview"),
+    preview,
+    app: expect.stringMatching(/light|dark/),
+  });
+  await user.click(button(label));
+  expect(button("Rotate page").disabled).toBe(true);
+  await user.click(screen.getByText("Phone"));
+  const phone = { size: { width: 390, height: 844 }, scheme: "app" };
+  expect(request).toHaveBeenCalledWith({ ...app, preview: phone });
+  emit({ ...shown, preview: phone, scale: 0.526 });
+  expect(screen.getByText("53%")).toBeTruthy();
+  await user.click(button("Rotate page"));
+  expect(request).toHaveBeenCalledWith({
+    ...app,
+    preview: { ...phone, size: { width: 844, height: 390 } },
+  });
+  await user.click(screen.getByText("Tablet"));
+  expect(request).toHaveBeenCalledWith({
+    ...app,
+    preview: { ...phone, size: { width: 820, height: 1180 } },
+  });
+  for (const scheme of ["Dark", "Light", "Like the app"]) {
+    request.mockClear();
+    await user.click(button(scheme));
+    const next = { ...phone, scheme: scheme === "Like the app" ? "app" : scheme.toLowerCase() };
+    expect(request).toHaveBeenCalledWith({ ...app, preview: next });
+    emit({ ...shown, preview: next, scale: 0.526 });
+  }
+  await user.click(screen.getByText("Custom"));
+  const width = screen.getByLabelText("Width");
+  for (const value of ["0", "1.5", "4097", ""]) {
+    fireEvent.change(width, { target: { value } });
+    expect(button("Apply").disabled).toBe(true);
+  }
+  fireEvent.change(width, { target: { value: "641" } });
+  fireEvent.change(screen.getByLabelText("Height"), { target: { value: "480" } });
+  await user.click(button("Apply"));
+  expect(request).toHaveBeenCalledWith({
+    ...app,
+    preview: { ...phone, size: { width: 641, height: 480 } },
+  });
+  request.mockClear();
+  await user.click(screen.getByText("Fits the pane"));
+  expect(request).toHaveBeenCalledWith(app);
+});
+
+test("switching tools keeps a preview, closing its tab dismisses it even from another tool", async () => {
+  const { user, emit, request } = await startView(start);
+  emit({
+    ...shown,
+    preview: { size: { width: 390, height: 844 }, scheme: "dark" },
+    scheme: "dark",
+    scale: 1,
+  });
+  expect(screen.queryByText("Loaded")).toBeNull();
+  expect(screen.getByText("100%")).toBeTruthy();
+  act(() => showToolsTab("files"));
+  expect(request).not.toHaveBeenCalledWith({ ...views, action: "closeTab" });
+  await user.click(button("Close Browser"));
+  expect(request).toHaveBeenCalledWith({ ...views, action: "closeTab" });
+});
+
+test("only Like the app follows changes to the app colours", async () => {
+  const { request, emit } = await startView();
+  act(() => writeSavedSetting("theme", "light"));
+  const preview = { size: null, scheme: "app" };
+  emit({ ...shown, preview, scheme: "light" });
+  request.mockClear();
+  act(() => writeSavedSetting("theme", "dark"));
+  expect(request).toHaveBeenCalledWith({ ...cmd("preview"), preview, app: "dark" });
+  emit({ ...shown, preview: { ...preview, scheme: "dark" }, scheme: "dark" });
+  request.mockClear();
+  act(() => writeSavedSetting("theme", "light"));
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "preview" }));
+});
