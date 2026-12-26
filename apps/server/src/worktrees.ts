@@ -399,6 +399,10 @@ export class Worktrees {
       params.branch === undefined
         ? await this.#formBranch(budget, located, params.id, params.hint ?? "")
         : await this.#checkBranch(budget, located, params.id, params.branch);
+    for (let i = branch.indexOf("/"); i >= 0; i = branch.indexOf("/", i + 1)) {
+      const parent = branch.slice(0, i);
+      if (await this.#commit(budget, located, `refs/heads/${parent}`)) throw branchExists(parent);
+    }
     params.check?.();
     const plan = await this.#plan(params, located, place, branch, commit);
     let result: GitOutput | undefined;
@@ -913,6 +917,28 @@ export class Worktrees {
     if (outputLines(output.stdout, 1)[0] !== branch) throw invalid();
   }
 
+  async #branchTaken(
+    budget: Budget,
+    located: Located,
+    candidate: string,
+    remotes: readonly string[],
+  ) {
+    const output = await budget.git({
+      cwd: located.root,
+      args: [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        `refs/heads/${candidate}`,
+        ...remotes.map((remote) => `refs/remotes/${remote}/${candidate}`),
+      ],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    checkExit(output, { folders: located.folders });
+    return output.stdout.length !== 0;
+  }
+
   async #checkBranch(
     budget: Budget,
     located: Located,
@@ -920,9 +946,7 @@ export class Worktrees {
     branch: string,
   ): Promise<string> {
     await this.#checkBranchName(budget, located, branch);
-    if ((await this.#commit(budget, located, `refs/heads/${branch}`)) !== null) {
-      throw branchExists(branch);
-    }
+    if (await this.#branchTaken(budget, located, branch, [])) throw branchExists(branch);
     if (this.#options.held.branch(located.common, branch, id)) {
       throw new MethodError(
         errorCode.branchExists,
@@ -953,20 +977,7 @@ export class Worktrees {
     for (const candidate of suffixed(name)) {
       if (candidate === own) return candidate;
       if (this.#options.held.branch(located.common, candidate, id)) continue;
-      const output = await budget.git({
-        cwd: located.root,
-        args: [
-          "for-each-ref",
-          "--count=1",
-          "--format=%(refname)",
-          `refs/heads/${candidate}`,
-          ...remotes.map((remote) => `refs/remotes/${remote}/${candidate}`),
-        ],
-        maxStdout: maxSmallOutputBytes,
-        overflow: "fail",
-      });
-      checkExit(output, { folders: located.folders });
-      if (output.stdout.length === 0) return candidate;
+      if (!(await this.#branchTaken(budget, located, candidate, remotes))) return candidate;
     }
     throw new MethodError(
       errorCode.branchExists,
@@ -1952,7 +1963,7 @@ function shown(name: string): string {
   return Array.from(name.replace(controlCharacters, "")).slice(0, 200).join("");
 }
 
-async function isFolder(path: string): Promise<boolean> {
+export async function isFolder(path: string): Promise<boolean> {
   try {
     return (await lstat(path)).isDirectory();
   } catch (error) {

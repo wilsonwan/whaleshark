@@ -629,6 +629,23 @@ describe("archiving", () => {
     expect(last().options.reference).toBe("conversation-1");
   });
 
+  test("moving keeps terminals until an ordinary archive", async () => {
+    const { sessions, start, closedTerminals } = setup();
+    const session = start();
+    await sessions.archive({ session, archived: true }, undefined, {
+      kind: "session-move",
+      direction: "to",
+      computer: projectId,
+      session: "there",
+      name: "Desk",
+      code: false,
+    });
+    expect(closedTerminals).toEqual([]);
+    await sessions.archive({ session, archived: false });
+    await sessions.archive({ session, archived: true });
+    expect(closedTerminals).toEqual([session]);
+  });
+
   test("archiving closes the terminals of that session only", async () => {
     const { sessions, start, closedTerminals } = setup();
     const id = start();

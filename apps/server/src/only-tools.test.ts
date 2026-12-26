@@ -112,6 +112,7 @@ describe("Codex", () => {
       async (method) => (method === "mcpServerStatus/list" ? servers : features),
       "thread",
       names,
+      "whaleshark/0.180.0",
     );
 
   test("gets every server it has configured turned off, beside its own tools", () => {
@@ -123,6 +124,15 @@ describe("Codex", () => {
     expect(config).toMatchObject({
       "features.shell_tool": false,
       "features.hooks": false,
+      "features.code_mode": false,
+      "features.request_permissions_tool": false,
+      "features.config_tools": false,
+      "features.sleep_tool": false,
+      "features.memories": false,
+      "features.prevent_idle_sleep": false,
+      "features.default_mode_request_user_input": false,
+      "features.send_message_to_user_async": false,
+      "features.standalone_web_search": false,
       "features.plugins": false,
       "features.apps": false,
       web_search: "disabled",
@@ -141,6 +151,94 @@ describe("Codex", () => {
     expect(await problem({ data: off }, { data: [notes, own] })).toBeUndefined();
   });
 
+  const defaults = `
+    api_key_cyber_access_programs api_key_model_discovery auth_elicitation
+    bedrock_setup_wizard browser_annotation_api cli_daybreak code_mode_host
+    code_mode_host_output_truncation code_mode_interrupt collaboration_modes
+    command_sessions_world_state compaction_image_budget concurrent_reasoning_summaries
+    content_item_kinds daemon_auto_start daemon_updates defer_async_user_messaging
+    defer_goal_tools deferred_tool_world_state enable_request_compression fast_mode
+    gateway_setup_wizard gcp_setup_wizard guardian_approval
+    guardian_include_additional_context guardian_reuse_parent_compaction
+    hide_model_catalog_in_context in_app_browser in_app_chat in_app_dictation
+    in_app_local_automation in_app_updates in_app_voice incremental_tools
+    incremental_tools_legacy incremental_tools_legacy_gcp instant_interrupt item_ids
+    mcp_connection_sharing mcp_lazy_stdio_startup mcp_oauth_refresh_coordination
+    mcp_shared_repl_cwd mentions_v2 model_catalog_in_context model_catalog_lookup
+    omit_skill_descriptions pets pets_creation plugin_sharing
+    prediction_preserve_parent_tools realtime_conversation reasoning_effort_override
+    resize_all_images retain_client_tool_outputs shell_snapshot
+    skill_mcp_dependency_install sqlite steer system_proxy_fallback terminal_resize_reflow
+    tool_call_mcp_elicitation tool_search_always_defer_mcp_tools tui_app_server
+    tui_workspace ultrafast_mode unbounded_connection_retries unified_exec
+    unified_exec_tty unified_image_budget untrusted_as_tool_output workspace_dependencies
+    worktrees write_stdin_approval
+  `
+    .trim()
+    .split(/\s+/u)
+    .map((name) => ({ name, enabled: true, defaultEnabled: true }));
+
+  function unfilteredProblem(agent: string, extra: unknown[] = []) {
+    return codexProblem(
+      async (method, params) => {
+        if (method === "mcpServerStatus/list") return { data: [own] };
+        if (params.cursor === "more") return { data: [...defaults, ...extra] };
+        return {
+          data: (params.names as string[]).map((name) => ({ name, enabled: false })),
+          nextCursor: "more",
+        };
+      },
+      "thread",
+      names,
+      agent,
+    );
+  }
+
+  test("requires every restricted feature in the full 0.177.4 catalogue", async () => {
+    const found = await codexProblem(
+      async (method) => (method === "mcpServerStatus/list" ? { data: [own] } : { data: off }),
+      "thread",
+      names,
+      "whaleshark/0.177.4",
+    );
+    expect(found).toBe("Codex did not say which tools are on");
+  });
+
+  test("accepts the extra defaults returned by 0.177.4", async () => {
+    expect(await unfilteredProblem("whaleshark/0.177.4 (Linux)")).toBeUndefined();
+  });
+
+  test.each(["whaleshark/0.177.40", "whaleshark/0.181.0", ""])(
+    "does not assume the same defaults for %s",
+    async (agent) => {
+      expect(await unfilteredProblem(agent)).toContain("unified_exec");
+    },
+  );
+
+  test("accepts a newer version that says each restricted feature is off", async () => {
+    const found = await codexProblem(
+      async (method, params) =>
+        method === "mcpServerStatus/list"
+          ? { data: [own] }
+          : { data: (params.names as string[]).map((name) => ({ name, enabled: false })) },
+      "thread",
+      names,
+      "whaleshark/0.181.0",
+    );
+    expect(found).toBeUndefined();
+  });
+
+  test("names every unexpected feature, including settings and unreadable states", async () => {
+    expect(
+      await unfilteredProblem("whaleshark/0.177.4", [
+        { name: "shell_tool", enabled: true, defaultEnabled: true },
+        { name: "unknown", enabled: true, defaultEnabled: true },
+        { name: "pets", enabled: true, defaultEnabled: false },
+        { name: "unified_exec", defaultEnabled: true },
+      ]),
+    ).toBe("Codex kept tools of its own (shell_tool, unknown, pets, unified_exec)");
+  });
+
   test("is read to the last page of its servers", async () => {
     const pages: Record<string, unknown> = {
       first: { data: [own], nextCursor: "next" },
@@ -153,6 +251,7 @@ describe("Codex", () => {
           : { data: off },
       "thread",
       names,
+      "whaleshark/0.180.0",
     );
     expect(found).toBe("Codex kept another MCP server");
   });

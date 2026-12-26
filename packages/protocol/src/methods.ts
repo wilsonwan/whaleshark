@@ -1,4 +1,4 @@
-import type { webhookMethods } from "./webhooks.ts";
+import { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
 import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
@@ -654,13 +654,14 @@ export const methods = {
     params: attachmentsReadParamsSchema,
     result: attachmentsReadResultSchema,
   },
+  ...webhookMethods,
   ...scheduleMethods,
   ...missionMethods,
   ...sessionMoveMethods,
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
-type CallMethods = typeof methods & typeof webhookMethods;
+type CallMethods = typeof methods;
 export type CallName = keyof CallMethods;
 
 export type Params<M extends CallName> = z.input<CallMethods[M]["params"]>;

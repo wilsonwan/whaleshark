@@ -326,7 +326,14 @@ internal fun RowText(
         modifier.heightIn(min = 56.dp).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
         Arrangement.Center,
     ) {
-        val line = listOfNotNull(status, files?.takeIf { text.isNotBlank() && !problem })
+        val sender =
+            entry.from
+                ?.takeIf { word == null }
+                ?.let {
+                    if (AwaySession.ofStarter(it) == null) "From another session"
+                    else "From a session on another computer"
+                }
+        val line = listOfNotNull(sender, status, files?.takeIf { text.isNotBlank() && !problem })
         if (line.isNotEmpty())
             Text(
                 line.joinToString(" · "),

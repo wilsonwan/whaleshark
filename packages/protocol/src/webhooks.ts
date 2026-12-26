@@ -42,13 +42,18 @@ export const webhookFilterSchema = z.strictObject({
 });
 export type WebhookFilter = z.output<typeof webhookFilterSchema>;
 
+const { isRawJSON } = JSON as JSON & { isRawJSON?: (value: unknown) => boolean };
+
+export function webhookContainer(value: unknown): value is object {
+  return value !== null && typeof value === "object" && !isRawJSON?.(value);
+}
+
 /** Reads only own JSON fields and zero-based array positions. Missing paths give undefined. */
 export function webhookValue(body: unknown, key: string): unknown {
   if (!validWebhookPath(key)) return undefined;
   let value = body;
   for (const part of key.split(".")) {
-    if (typeof value !== "object" || value === null || !Object.hasOwn(value, part))
-      return undefined;
+    if (!webhookContainer(value) || !Object.hasOwn(value, part)) return undefined;
     if (Array.isArray(value) && !/^\d+$/.test(part)) return undefined;
     value = (value as Record<string, unknown>)[part];
   }
@@ -66,9 +71,10 @@ export function matchesWebhook(
   return filter.conditions.every(({ path, op, text }) => {
     const value = webhookValue(body, path);
     if (op === "exists") return value !== undefined;
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")
+    const scalar = isRawJSON?.(value) ? JSON.stringify(value) : value;
+    if (typeof scalar !== "string" && typeof scalar !== "number" && typeof scalar !== "boolean")
       return false;
-    const actual = String(value);
+    const actual = String(scalar);
     if (op === "contains") return actual.includes(text);
     return op === "is" ? actual === text : actual !== text;
   });

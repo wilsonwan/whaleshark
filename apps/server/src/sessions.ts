@@ -2096,8 +2096,8 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * Archives a session that runs no turn, clearing its snooze in the same transaction, and closes its agent and then its terminals; or unarchives it. The directory changes, the
-   * session's then the machine's, before the terminals close.
+   * Archives a session that runs no turn, clearing its snooze in the same transaction, and closes its agent.
+   * Terminals close after the directory changes unless the session moved to another computer.
    */
   async archive(
     params: ParsedParams<"sessions.archive">,
@@ -2180,7 +2180,8 @@ export class Sessions implements ToolSessions {
       void this.#closeAgent(live, "its session was archived");
     }
     const close = this.#options.closeTerminals;
-    if (archived && close) await Promise.all(affected.map((live) => close(live.record.id)));
+    if (archived && !moved && close)
+      await Promise.all(affected.map((live) => close(live.record.id)));
     return {};
   }
 
@@ -2375,6 +2376,17 @@ export class Sessions implements ToolSessions {
   isArchived(id: string): boolean {
     const record = this.#find(id)?.record ?? this.#store.session(id);
     return record !== undefined && record.archivedAt !== null;
+  }
+
+  shouldCloseArchivedTerminals(id: string): boolean {
+    let record = this.#store.session(id);
+    if (!record || record.archivedAt === null) return false;
+    while (record.parent && record.archiveGroup) {
+      const parent = this.#store.session(record.parent);
+      if (parent?.archiveGroup !== record.archiveGroup) break;
+      record = parent;
+    }
+    return this.#moveState(record)?.step !== "done";
   }
 
   /** Reads sessions by id, archived or not. */
@@ -7443,6 +7455,7 @@ export interface SentBy {
 }
 
 function scheduledInput(schedule?: Scheduled) {
+  if (schedule && !schedule.id) return { accepted: schedule.accepted };
   return (
     schedule && {
       automatic: "schedule" as const,

@@ -61,6 +61,7 @@ const reachSetting = "hub.reach";
 const leftOutSetting = "hub.reachOut";
 
 export interface HubOptions {
+  hubChanged?: () => void;
   id: string;
   db: DatabaseSync;
   dataDir: string;
@@ -158,6 +159,7 @@ export class Hub {
       if (this.#chosen() === this.#hub) return;
       this.#use();
       this.#changed();
+      options.hubChanged?.();
       this.#guests?.hubChanged();
       this.#links?.hubChanged();
       this.#tellOfHub();

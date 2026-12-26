@@ -33,6 +33,17 @@ class WaitingMessagesTest : ConversationFixture() {
         return fake
     }
 
+    @Test
+    fun waitingMessagesShowWhenAnotherSessionSentThem() = runTest {
+        val away = "away-from:3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b:other"
+        openRunning(
+            queued("a", "first").changed { putJsonObject("from") { put("session", "child") } },
+            queued("b", "second").changed { putJsonObject("from") { put("session", away) } },
+        )
+        tag("edit-a").assertTextContains("From another session")
+        tag("edit-b").assertTextContains("From a session on another computer")
+    }
+
     private val three = arrayOf(queued("a", "first"), queued("b", "second"), queued("c", "third"))
 
     private fun top(id: String) = tag(id).getUnclippedBoundsInRoot().top

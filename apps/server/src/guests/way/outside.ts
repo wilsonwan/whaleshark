@@ -1,6 +1,11 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { errorCode, type GuestAudience, type GuestsOutside } from "@whaleshark/protocol";
+import {
+  webhookPort,
+  errorCode,
+  type GuestAudience,
+  type GuestsOutside,
+} from "@whaleshark/protocol";
 import { isSystemError } from "../../exit.ts";
 import { MethodError } from "../../method-error.ts";
 import type { SessionClock } from "../../timeline.ts";
@@ -16,7 +21,8 @@ import {
   type Secret,
 } from "./proof.ts";
 import { holdsDevice, type WayPlaces } from "./places.ts";
-import { WayRun, type WayEnd, type WayNews } from "./run.ts";
+import { Device, type Port } from "./device.ts";
+import type { WayEnd, WayNews } from "./run.ts";
 import type { WaySource } from "./source.ts";
 import type { OutsideStore } from "./store.ts";
 import {
@@ -49,7 +55,9 @@ export const pauses = [1000, 5000, 30_000, 2 * 60_000, 10 * 60_000];
 const steadyMs = 10 * 60_000;
 
 export interface OutsideOptions {
-  store: OutsideStore;
+  device?: Device;
+  hooks?: boolean;
+  store: Pick<OutsideStore, "choice" | "change">;
   source: WaySource;
   launcher: WayLauncher;
   clock: SessionClock;
@@ -68,6 +76,22 @@ export interface OutsideOptions {
   changed: () => void;
 }
 
+function hookText(text: string | undefined) {
+  switch (text) {
+    case texts.confirm:
+    case texts.otherName:
+      return "Webhooks will have this name. Once it gets a certificate, the name stays in public lists. Continue only if anyone may read it.";
+    case texts.ready:
+      return "It opens when at least one webhook is on.";
+    case texts.checking:
+      return "Checking that deliveries reach this webhook receiver.";
+    case texts.noPage:
+      return "Waiting for the webhook receiver to start.";
+    default:
+      return text;
+  }
+}
+
 type Shown = Pick<GuestsOutside, "is" | "text" | "link" | "confirm">;
 type State = Extract<WayAnswer, { kind: "state" }>;
 
@@ -77,13 +101,14 @@ type State = Extract<WayAnswer, { kind: "state" }>;
  */
 export class Outside {
   readonly #options: OutsideOptions;
+  readonly device: Device;
   #wanted = false;
   /** Whether the page for guests works now. */
   #hasPage = false;
   /** Whether a person asked to sign in. It never happens by itself. */
   #signingIn = false;
   #leaving = false;
-  #run: WayRun | undefined;
+  #run: Port | undefined;
   #fetching: AbortController | undefined;
   #state: State | undefined;
   #built = 0;
@@ -106,6 +131,7 @@ export class Outside {
 
   constructor(options: OutsideOptions) {
     this.#options = options;
+    this.device = options.device ?? new Device();
     this.#shown = this.#resting;
   }
 
@@ -128,9 +154,11 @@ export class Outside {
 
   get state(): GuestsOutside {
     const { to, name } = this.#options.store.choice;
+    const text = this.#options.hooks ? hookText(this.#shown.text) : this.#shown.text;
     return {
       to,
       ...this.#shown,
+      ...(text && { text }),
       ...(to !== "here" && name !== null && { name }),
       notes: this.#notes,
       signedIn: this.#hasDevice,
@@ -168,7 +196,7 @@ export class Outside {
   }
 
   /** Changes whom it lets in, as a person said. Throws when `name` is not what it has to be. */
-  choose(to: GuestAudience, name?: string): void {
+  choose(to: GuestAudience, name?: string, active = true): void {
     const { store } = this.#options;
     const before = store.choice;
     if (this.#leaving && to !== "here") throw new MethodError(errorCode.conflict, texts.leaving);
@@ -182,9 +210,16 @@ export class Outside {
       throw new MethodError(errorCode.conflict, texts.otherNameAsked);
     if (before.isLeaving && !this.#forget()) throw new MethodError(errorCode.failed, texts.notLeft);
     if (to !== before.to) this.#close();
-    store.change({ to, ...(name !== undefined && { name, port: 443 }) });
+    store.change({
+      to,
+      ...(name !== undefined && { name, port: this.#options.hooks ? webhookPort : 443 }),
+    });
     if (to !== before.to || name !== undefined) this.#options.moved();
-    this.lookAgain();
+    if (active) this.lookAgain();
+    else {
+      this.rest();
+      this.#signingIn = true;
+    }
   }
 
   /** Tries at once what waits or stopped, as a person asked for it. */
@@ -238,7 +273,8 @@ export class Outside {
     store.change({ to: "here", name: null, isLeaving: true });
     if (!run) this.rest();
     if (isNew) moved();
-    if (!run && !holdsDevice(this.#options.places.own)) return this.#left(true);
+    if (!run && !this.device.active && !holdsDevice(this.#options.places.own))
+      return this.#left(true);
     this.#leaving = true;
     this.#close();
     this.#show({ is: "busy", text: texts.leaving });
@@ -327,7 +363,7 @@ export class Outside {
       this.#fetching = fetching;
       this.#show({ is: "busy", text: texts.fetching });
       try {
-        program = await source.fetch(fetching.signal);
+        program = await this.device.fetch(fetching.signal, (signal) => source.fetch(signal));
       } catch (error) {
         if (fetching.signal.aborted) return;
         log(`Could not fetch the way for guests: ${String(error)}`);
@@ -342,33 +378,38 @@ export class Outside {
 
   #launch(program: string): void {
     const { launcher, clock, places, log } = this.#options;
-    const run: WayRun = new WayRun({
-      clock,
-      outside: places.proof,
-      up: ({ built, moved }) => {
-        this.#built = built;
-        if (this.#leaving) return run.send({ kind: "sign-out" });
-        if (moved && !this.#signingIn) return this.#halt({ is: "stopped", text: texts.copied });
-        this.#show({ is: "busy", text: texts.connecting });
-        run.send({ kind: "resume" });
-      },
-      heard: (news) => {
-        if (this.#run === run) this.#heard(news);
-      },
-      failed: (why, detail) => {
-        if (this.#run !== run) return;
-        log(`The way for guests ended: ${why} (${detail})`);
-        if (!this.#leaving) return this.#failed(why);
-        if (why !== "taken") return this.#left(false);
-        this.#end();
-        this.#startTimer = clock.setTimeout(() => this.#launch(program), pauses[0] as number);
-      },
-    });
-    this.#run = run;
     try {
-      mkdirSync(places.proof, { recursive: true, mode: 0o700 });
-      writeFileSync(join(places.proof, "secret"), "", { mode: 0o600 });
-      run.begin(launcher.start(program, places.own));
+      const run: Port = this.device.join(
+        !!this.#options.hooks,
+        {
+          clock,
+          outside: places.proof,
+          up: ({ built, moved }) => {
+            this.#built = built;
+            if (this.#leaving) return run.send({ kind: "sign-out" });
+            if (moved && !this.#signingIn) return this.#halt({ is: "stopped", text: texts.copied });
+            this.#show({ is: "busy", text: texts.connecting });
+            run.send({ kind: "resume" });
+          },
+          heard: (news) => {
+            if (this.#run === run) this.#heard(news);
+          },
+          failed: (why, detail) => {
+            if (this.#run !== run) return;
+            log(`The way for guests ended: ${why} (${detail})`);
+            if (!this.#leaving) return this.#failed(why);
+            if (why !== "taken") return this.#left(false);
+            this.#end();
+            this.#startTimer = clock.setTimeout(() => this.#launch(program), pauses[0] as number);
+          },
+        },
+        () => {
+          mkdirSync(places.proof, { recursive: true, mode: 0o700 });
+          writeFileSync(join(places.proof, "secret"), "", { mode: 0o600 });
+          return launcher.start(program, places.own);
+        },
+      );
+      this.#run = run;
     } catch (error) {
       log(`Could not start the way for guests: ${String(error)}`);
       if (this.#leaving) this.#left(false);
@@ -453,6 +494,7 @@ export class Outside {
         return this.#prover?.visited(news);
       case "signed-out":
         if (this.#leaving) this.#left(news.told);
+        else this.#halt({ is: "stopped", text: texts.signedOut });
         return;
     }
   }
@@ -530,6 +572,7 @@ export class Outside {
     clock.clearTimeout(this.#stepTimer);
     this.#opening = false;
     this.#openedAt = clock.now();
+    if (this.#options.hooks && port !== webhookPort) return this.#failed("wrong");
     if (port !== choice.port) {
       store.change({ port });
       this.#options.moved();
@@ -540,14 +583,17 @@ export class Outside {
   }
 
   #wasShut({ n, why, link }: Extract<WayAnswer, { kind: "shut" }>): void {
-    if (why === "asked" || n !== this.#opens) return;
+    if (n !== this.#opens) return;
     const { text, link: page } = this.#shown;
     this.#close();
     const isBefore = why === "old" && this.#options.clock.now() < this.#built;
     const stop = isBefore ? texts.wrongClock : shutStops[why];
     if (stop) return this.#halt({ is: "stopped", text: stop });
     if (why === "failed") return this.#failed("wrong");
-    const step = shutSteps[why];
+    const step =
+      this.#options.hooks && why === "port"
+        ? "Webhooks need port 8443. Check the Tailscale rules and whether guest links already use it."
+        : shutSteps[why];
     if (!step) {
       if (this.#shown.is !== "step") this.#show({ is: "busy", text: texts.connecting });
       return this.#state?.state === "running" ? this.#lookLater() : undefined;
@@ -582,6 +628,7 @@ export class Outside {
         clock,
         send: (order) => run.send(order),
         expect,
+        hooks: !!this.#options.hooks,
         isOpen: this.#shown.is === "on",
         done: (isRight) => (isRight ? this.#proven(run) : this.#failed("wrong")),
       },
@@ -589,7 +636,7 @@ export class Outside {
     this.#prover.start();
   }
 
-  #proven(run: WayRun): void {
+  #proven(run: Port): void {
     const { clock } = this.#options;
     this.#proofTimer = clock.setTimeout(() => this.#prove(), proofEveryMs);
     if (this.#shown.is !== "on") {
@@ -599,10 +646,10 @@ export class Outside {
       this.#show({ is: "on" });
       this.#options.turned(true);
     } else this.#options.changed();
-    if (this.to === "anyone") void this.#reach(run);
+    if (!this.#options.hooks && this.to === "anyone") void this.#reach(run);
   }
 
-  async #reach(run: WayRun): Promise<void> {
+  async #reach(run: Port): Promise<void> {
     const { ask = askOutside, clock, expect } = this.#options;
     const { origin } = this;
     if (origin === undefined) return;

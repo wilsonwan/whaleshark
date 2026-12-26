@@ -11,7 +11,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { commitAll, git, initRepository, write, writeGitWrapper } from "./git-test-support.ts";
+import {
+  commitAll,
+  git,
+  gitExitCode,
+  initRepository,
+  write,
+  writeGitWrapper,
+} from "./git-test-support.ts";
 import { worktreeStartsBusyMessage } from "./session-worktrees.ts";
 import { waitForStep } from "./worktree-test-support.ts";
 import {
@@ -37,6 +44,66 @@ vi.setConfig({ testTimeout: 120_000 });
 useWorktreeScene();
 
 describe("moving a session into a worktree", () => {
+  test.each([
+    ["feature", "feature/test"],
+    ["feature/test", "feature"],
+  ])("a branch conflict with %s allows another move after restart", async (existing, branch) => {
+    const scene = await open();
+    git(env, repo, "branch", existing);
+    const session = await inProject(scene);
+    write(repo, "a.txt", "edit");
+    await expect(scene.call("sessions.moveToWorktree", { session, branch })).rejects.toMatchObject({
+      code: "branch_exists",
+    });
+    expect(moveRow(scene)).toBeUndefined();
+    const next = await open({ db: scene.db });
+    await next.call("sessions.moveToWorktree", { session, branch: "retry" });
+    expect(readFileSync(join((await next.details(session)).folder, "a.txt"), "utf8")).toBe("edit");
+  });
+
+  test("checks a configured branch prefix before saving", async () => {
+    const scene = await open();
+    await scene.call("settings.update", { branchPrefix: "feature/" });
+    git(env, repo, "branch", "feature");
+    const session = await inProject(scene);
+    write(repo, "a.txt", "edit");
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "branch_exists",
+    });
+    expect(moveRow(scene)).toBeUndefined();
+  });
+
+  test("moves edits in a reftable repository", async ({ skip }) => {
+    if (gitExitCode(env, repo, "refs", "migrate", "--ref-format=reftable") !== 0) skip();
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "a.txt", "edit");
+    await scene.call("sessions.moveToWorktree", { session, branch: "run" });
+    expect(readFileSync(join((await scene.details(session)).folder, "a.txt"), "utf8")).toBe("edit");
+    expect(status()).toBe("");
+    expect(privateRefs()).toBe("");
+    expect(moveRow(scene)).toBeUndefined();
+  });
+
+  test("swaps nested directories and files in both folders", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "a/b/file", "old");
+    write(repo, "other", "base");
+    commitAll(env, repo);
+    rmSync(join(repo, "a"), { recursive: true });
+    rmSync(join(repo, "other"));
+    write(repo, "a", "new");
+    write(repo, "other/b/file", "nested");
+    const before = status();
+    await scene.call("sessions.moveToWorktree", { session, branch: "run" });
+    const { folder } = await scene.details(session);
+    expect(status(folder)).toBe(before);
+    expect(readFileSync(join(folder, "a"), "utf8")).toBe("new");
+    expect(readFileSync(join(folder, "other/b/file"), "utf8")).toBe("nested");
+    expect(status()).toBe("");
+  });
+
   test("an unchanged tracked file keeps its private permissions in both folders", async () => {
     const scene = await open();
     const session = await inProject(scene);

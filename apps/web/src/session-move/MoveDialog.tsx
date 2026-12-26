@@ -165,8 +165,14 @@ export function MoveDialog({
     : (options.find((o) => !o.reason && o.agents?.some((a) => a.id === session.agent)) ??
       options.find((o) => !o.reason));
   const computer = selected?.machine.serverId;
+  if (!choice && computer) choose(computer);
   const folders = selected?.folders ?? [];
-  const place = folders.length === 1 ? folders[0]?.id : folders.find((p) => p.id === folder)?.id;
+  const place = folder
+    ? folders.find((p) => p.id === folder)?.id
+    : folders.length === 1
+      ? folders[0]?.id
+      : undefined;
+  if (!folder && place) setFolder(place);
   const agents = selected?.agents ?? [];
   const same = agents.some((a) => a.id === session.agent);
   const chosen = same ? session.agent : agents.find((a) => a.id === agent)?.id;
@@ -174,7 +180,7 @@ export function MoveDialog({
   const repo = info?.repository;
   const code = !!repo && !repo.problem && include;
   const bytes = (info?.bytes ?? 0) + (code ? repo.bytes : 0);
-  const over = bytes > maxSessionMoveBytes;
+  const over = (info?.bytes ?? 0) > maxSessionMoveBytes;
   const move =
     info && !over && place && chosen && origin && computer && local
       ? () =>
@@ -184,7 +190,7 @@ export function MoveDialog({
               computer: origin,
               project: place,
               code,
-              bytes,
+              bytes: info.bytes,
               wanted: {
                 agent: chosen,
                 mode: mode && isPermissionMode(mode) ? mode : "ask",
@@ -260,7 +266,7 @@ export function MoveDialog({
               </button>
             );
           })}
-          {folders.length > 1 && (
+          {(folders.length > 1 || (folders.length === 1 && !place)) && (
             <Select
               aria-label="Folder"
               placeholder="Choose a folder"
@@ -291,10 +297,12 @@ export function MoveDialog({
           <Summary inspection={inspection} code={code} bytes={bytes} />
           {over && (
             <p role="alert" className="text-error">
-              The limit is 1 GB.{" "}
-              {code && inspection.bytes <= maxSessionMoveBytes
-                ? "Leave out your code to move this session."
-                : "The conversation is too large to move."}
+              The conversation is too large to move. The limit is 1 GB.
+            </p>
+          )}
+          {!over && bytes > maxSessionMoveBytes && (
+            <p>
+              The estimate is over 1 GB. The computers will check the actual size before sending.
             </p>
           )}
         </>

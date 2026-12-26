@@ -327,7 +327,7 @@ export class MoveFiles {
     wanted: Entry,
     from: string,
     raw: boolean,
-    replacesDirectory = false,
+    replacedFolders: ReadonlySet<string> | false = false,
     sourceFolder?: string,
     confirm?: () => Promise<void>,
     journal?: (item: Displacement | null) => void,
@@ -402,7 +402,24 @@ export class MoveFiles {
           await rename(file, held);
           displaced = true;
           if (!same(await contents(held, this.algorithm, this.check), expected)) throw changed();
-        } else if (replacesDirectory && (await statAt(file))?.isDirectory()) await rmdir(file);
+        } else if (
+          replacedFolders &&
+          replacedFolders.has(path) &&
+          (await statAt(file))?.isDirectory()
+        ) {
+          const children = [...replacedFolders].filter((child) => child.startsWith(path + "/"));
+          for (const child of children.sort((a, b) => b.length - a.length)) {
+            this.check();
+            await parent(root, child, false, async (dir) => {
+              if ((await statAt(dir))?.isDirectory()) {
+                await inPlace();
+                await rmdir(dir);
+              }
+            });
+          }
+          await inPlace();
+          await rmdir(file);
+        }
         await inPlace();
         if (wanted) await link(temporary, file);
         if (!same(await check(), wanted)) throw changed();

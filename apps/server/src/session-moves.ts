@@ -130,6 +130,11 @@ const refusal = (reason: Refusal["reason"], bytes?: number): Refusal => ({
   reason,
   message: problems[reason] + (bytes === undefined ? "" : ` The move needs ${bytes} bytes.`),
 });
+const recovering = {
+  state: "refused",
+  reason: "busy",
+  message: "This computer is recovering session moves. Try again shortly.",
+} as const;
 const unavailable = () =>
   new MethodError(
     errorCode.unsupported,
@@ -257,7 +262,7 @@ export class ComputerMoves {
   #refusal(
     session: string,
   ): Extract<Result<"sessions.inspectMove">, { state: "refused" }> | undefined {
-    if (!this.ready()) throw unavailable();
+    if (!this.ready()) return recovering;
     if (this.#atLimit()) return { state: "refused", reason: "busy", message: problems.busy };
     if (this.#options.guest(session))
       return {
@@ -269,7 +274,7 @@ export class ComputerMoves {
   }
 
   async #expect(offer: MoveOffer): Promise<Result<"sessions.expectMove">> {
-    if (!this.ready()) throw unavailable();
+    if (!this.ready()) return recovering;
     const { links, project, packing, clock, choose } = this.#options;
     const { computer, bytes, code, wanted } = offer;
     const source = links.source(computer);
@@ -277,7 +282,8 @@ export class ComputerMoves {
     if (!project(offer.project)) return refusal("project");
     if (this.#atLimit()) return refusal("busy");
     try {
-      if (!(await packing.space(offer.project, bytes, code))) return refusal("space", bytes);
+      if (!(await packing.space(offer.project, code ? 0 : bytes, code)))
+        return refusal("space", bytes);
     } catch (error) {
       return {
         state: "refused",
@@ -298,12 +304,7 @@ export class ComputerMoves {
     for (const [key, entry] of this.#tickets) {
       if (entry.attempt) {
         if (!this.#in.has(entry.id)) abandoned ??= key;
-      } else if (
-        entry.expires <= now ||
-        (entry.offer.computer === computer && entry.offer.session === offer.session)
-      ) {
-        this.#tickets.delete(key);
-      }
+      } else if (entry.expires <= now) this.#tickets.delete(key);
     }
     if (this.#tickets.size >= maxTickets) {
       if (!abandoned) return refusal("busy");
@@ -362,6 +363,17 @@ export class ComputerMoves {
     const { offer, id } = ticket;
     if (this.#atLimit() || this.#in.has(id)) return stream.send({ reason: "busy" });
     if (!project(offer.project)) return stream.send({ reason: "project" });
+    if (!ticket.attempt) {
+      for (const [key, other] of this.#tickets) {
+        if (
+          other !== ticket &&
+          !other.attempt &&
+          other.offer.computer === computer &&
+          other.offer.session === asked.session
+        )
+          this.#tickets.delete(key);
+      }
+    }
     ticket.attempt = asked.attempt;
     ticket.tries++;
     const ceiling = lower(asked.mode, source.most ?? asked.mode);

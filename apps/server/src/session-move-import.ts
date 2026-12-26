@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import {
+  awaySessionId,
+  readAwaySession,
   maxAudioBytes,
   maxAgentTextLength,
   maxFileBytes,
@@ -19,6 +21,7 @@ import {
   permissionModes,
   safeCount,
   subagentLimits,
+  subagentWord,
   sessionMoveItemSchema,
   type Attachment,
   type TimelineItem,
@@ -42,13 +45,13 @@ import {
   queued,
   roster,
 } from "./session-move-conversation.ts";
-import type { IncomingMove, MovePackingOptions } from "./session-move-pack.ts";
+import { MoveProblem, type IncomingMove, type MovePackingOptions } from "./session-move-pack.ts";
 import { check, Reader } from "./session-move-stream.ts";
 import { SessionStore, type SessionRecord } from "./session-store.ts";
 import { maxQueued, maxSessions } from "./sessions.ts";
 import { isOpen } from "./timeline.ts";
 
-const start = z.strictObject({ version: z.literal(1), members: roster });
+const start = z.strictObject({ version: z.literal([1, 2]), members: roster });
 const version = z.strictObject({
   title: pageTitleSchema,
   size: safeCount().max(maxPageHtmlBytes),
@@ -145,7 +148,11 @@ export class ImportConversation {
     const store = new SessionStore(db);
     const links = new LinkStore(db);
     const attachments = new AttachmentStore(db);
-    const { members } = start.parse(reader.record());
+    const { members, version: format } = start.parse(reader.record());
+    if (format === 1 && members.some((member) => member.queue))
+      throw new MoveProblem(
+        "Update the sending computer before moving a session with queued messages so their senders are kept.",
+      );
     const [root] = members;
     check(root.id === move.session && root.parent === null);
     check(
@@ -208,6 +215,14 @@ export class ImportConversation {
       records.push(record);
       if (commit) store.insertSession(record);
     }
+    const sender = (session: string) => {
+      const local = sessions.get(session);
+      if (local) return local;
+      if (readAwaySession(session)) return session;
+      const away = awaySessionId({ role: "from", computer: move.computer, session });
+      check(readAwaySession(away));
+      return away;
+    };
     const seen = new Map<string, string>();
     let bytes = attachments.storedBytes();
     const part = (path: string, size: number): FilePart => ({
@@ -274,10 +289,7 @@ export class ImportConversation {
         );
         itemIds.add(item.id);
         previous = item.seq;
-        if (item.kind === "user" && item.from)
-          item.from = {
-            session: sessions.get(item.from.session) ?? this.#local("from", item.from.session),
-          };
+        if (item.kind === "user" && item.from) item.from.session = sender(item.from.session);
         if (item.kind === "page") item.page = pageId(item.page);
         if (item.kind === "proof" && item.shows.kind === "prototype")
           item.shows.page = pageId(item.shows.page);
@@ -312,15 +324,22 @@ export class ImportConversation {
       }
       const queueIds = new Set<string>();
       for (let n = 0; n < m.queue; n++) {
-        const { entry, links: quotes } = queued.parse(reader.record());
+        const { entry, origin, links: quotes } = queued.parse(reader.record());
         check(!queueIds.has(entry.id));
         queueIds.add(entry.id);
         kinds.parse(entry.kind);
+        if (origin) {
+          const previous = origin.session;
+          origin.session = sender(previous);
+          if (subagentWord({ from: { session: previous }, text: entry.text }))
+            entry.text = entry.text.replace(`" (${previous}) `, () => `" (${origin.session}) `);
+        }
         if (commit) {
           store.restoreEntry(
             id,
             {
               ...entry,
+              ...(origin && { origin }),
               kind: "held",
             },
             [...queueIds],

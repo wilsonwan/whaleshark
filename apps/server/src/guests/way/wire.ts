@@ -5,23 +5,25 @@ export const maxWayAnswerBytes = 8 * 1024;
 
 export type OutsideAudience = "network" | "anyone";
 
-export type WayOrder =
+export type WayOrder = { hooks?: true } &
   /** Tries everything in the cage that must be refused. `home` is a folder outside of it that holds a file `secret`. */
-  | { kind: "prove"; home: string }
-  /** Connects the device that was signed in before, and does nothing without one. */
-  | { kind: "resume" }
-  | { kind: "sign-in" }
-  /** Takes the device out of the network, forgets its key and ends the program. */
-  | { kind: "sign-out" }
-  /** `name` is the public name that a person agreed to. What is said about it repeats `n`. */
-  | { kind: "open"; n: number; to: OutsideAudience; name: string }
-  | { kind: "shut" }
-  | { kind: "look"; n: number }
-  /** Sends `ask`, in base64, to the public name as a guest would. */
-  | { kind: "visit"; n: number; ask: string }
-  | { kind: "ping"; n: number }
-  | { kind: "close"; connection: number }
-  | { kind: "sent"; connection: number; bytes: number };
+  (
+    | { kind: "prove"; home: string }
+    /** Connects the device that was signed in before, and does nothing without one. */
+    | { kind: "resume" }
+    | { kind: "sign-in" }
+    /** Takes the device out of the network, forgets its key and ends the program. */
+    | { kind: "sign-out" }
+    /** `name` is the public name that a person agreed to. What is said about it repeats `n`. */
+    | { kind: "open"; n: number; to: OutsideAudience; name: string }
+    | { kind: "shut" }
+    | { kind: "look"; n: number }
+    /** Sends `ask`, in base64, to the public name as a guest would. */
+    | { kind: "visit"; n: number; ask: string }
+    | { kind: "ping"; n: number }
+    | { kind: "close"; connection: number }
+    | { kind: "sent"; connection: number; bytes: number }
+  );
 
 /** Every try of the program in its cage, and the one error that shows that the cage refused it. */
 export const wayRefusals = {
@@ -126,19 +128,31 @@ export const wayAnswerSchema = z.discriminatedUnion("kind", [
     until: count,
   }),
   /** It asks for the certificate, after so many tries that failed. */
-  z.strictObject({ kind: z.literal("certificate"), failed: count }),
+  z.strictObject({
+    kind: z.literal("certificate"),
+    hooks: z.literal(true).optional(),
+    failed: count,
+  }),
   z.strictObject({
     kind: z.literal("opened"),
+    hooks: z.literal(true).optional(),
     n: number,
     to: z.enum(["network", "anyone"]),
     name,
     port: port.min(1),
   }),
-  z.strictObject({ kind: z.literal("shut"), n: number, why: whyShut, link: link.optional() }),
+  z.strictObject({
+    kind: z.literal("shut"),
+    hooks: z.literal(true).optional(),
+    n: number,
+    why: whyShut,
+    link: link.optional(),
+  }),
   /** A better page than the one that came with `shut`. */
-  z.strictObject({ kind: z.literal("page"), n: number, link }),
+  z.strictObject({ kind: z.literal("page"), hooks: z.literal(true).optional(), n: number, link }),
   z.strictObject({
     kind: z.literal("serves"),
+    hooks: z.literal(true).optional(),
     n: number,
     to: z.enum(["", "network", "anyone"]),
     port,
@@ -147,6 +161,7 @@ export const wayAnswerSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("visited"),
+    hooks: z.literal(true).optional(),
     n: number,
     got: z
       .base64()
@@ -156,6 +171,7 @@ export const wayAnswerSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("connection"),
+    hooks: z.literal(true).optional(),
     connection,
     address: z.union([z.ipv4(), z.ipv6()]),
     /** Whether the program itself is the visitor. */

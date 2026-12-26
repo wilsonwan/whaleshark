@@ -35,6 +35,7 @@ import {
 } from "./git-move-scratch.ts";
 import type { RunGit } from "./git-run.ts";
 import { maxSmallOutputBytes, type GitTargets, type Run } from "./git-target.ts";
+import { isSystemError } from "./exit.ts";
 import { MethodError } from "./method-error.ts";
 import { inTransaction, SessionStore } from "./session-store.ts";
 import type { Sessions } from "./sessions.ts";
@@ -42,6 +43,7 @@ import type { SessionClock } from "./timeline.ts";
 import { linkedRecord } from "./worktree-presence.ts";
 import {
   cleanUpTimeLimitMs,
+  isFolder,
   isLinked,
   findRecord,
   notARepositoryMessage,
@@ -196,6 +198,28 @@ function identical(a: Located, b: Located) {
   );
 }
 
+async function moveBranchStamp(budget: Budget, { source, plan }: Saved) {
+  const ref = "refs/heads/" + plan.branch;
+  try {
+    const loose = await stamp(join(source.common, ref));
+    if (loose) return loose;
+  } catch (error) {
+    if (!isSystemError(error) || error.code !== "ENOTDIR") throw error;
+  }
+  const git = new MoveGit(budget.run, source.root);
+  if ((await git.command(["rev-parse", "--show-ref-format"])).toString().trim() !== "reftable")
+    return null;
+  const entry = await git.command([
+    "for-each-ref",
+    "--count=1",
+    "--format=%(objectname) %(refname) %(symref)",
+    ref,
+  ]);
+  if (!entry.length) return null;
+  if (entry.toString() !== `${plan.commit} ${ref} \n`) throw unsafe();
+  return "reftable/" + plan.commit;
+}
+
 async function repositoryId(source: Located) {
   const ids = await Promise.all([source.gitDir, source.common, source.root].map(fileIdentity));
   if (ids.some((id) => !id)) throw unsafe();
@@ -337,7 +361,7 @@ async function apply(budget: Budget, saved: Saved) {
       to,
       to ? join(saved.temp, to.oid) : "",
       !!to,
-      folders.has(path),
+      folders,
       parents.get(dirname(path)) ?? (dirname(path) === "." ? saved.checkout : undefined),
     );
     progress.run(saved.plan.id);
@@ -392,8 +416,7 @@ async function undoFiles(budget: Budget, saved: Saved) {
   const known = new Map(saved.folders);
   const checkDirectory = async (path: string) => {
     const folder = join(plan.folder, path);
-    const stat = await statAt(folder);
-    if (!stat?.isDirectory()) return false;
+    if (!(await isFolder(folder))) return false;
     if (
       (await realpath(folder)) !== folder ||
       (known.has(path) && (await fileIdentity(folder)) !== known.get(path))
@@ -475,7 +498,7 @@ async function undoFiles(budget: Budget, saved: Saved) {
       (await fileIdentity(plan.folder)) !== folderId ||
       (await stamp(indexFile)) !== indexStamp ||
       (await stamp(join(admin, "HEAD"))) !== headStamp ||
-      (await stamp(join(source.common, "refs/heads", plan.branch))) !== saved.branchStamp ||
+      (await moveBranchStamp(budget, saved)) !== saved.branchStamp ||
       (await statAt(indexFile + ".lock"))
     )
       throw unsafe();
@@ -728,9 +751,9 @@ export class SessionMoves {
                 prefixOf(source) + new TextDecoder("utf-8", { fatal: true }).decode(path),
                 identity,
               ]),
-            madeBranch: async (plan) => {
+            madeBranch: async () => {
               if (!record) throw unsafe();
-              const branchStamp = await stamp(join(source.common, "refs/heads", plan.branch));
+              const branchStamp = await moveBranchStamp(budget, record.saved);
               if (!branchStamp) throw unsafe();
               record.saved.branchStamp = branchStamp;
               this.#persist(record);
@@ -844,7 +867,7 @@ export class SessionMoves {
     if ((await repositoryId(source)) !== saved.repositoryId) throw unsafe();
     if (record.phase === "saved") {
       await verifySaved(cleanup, saved);
-      const branch = await stamp(join(source.common, "refs/heads", plan.branch));
+      const branch = await moveBranchStamp(cleanup, saved);
       if (!saved.branchStamp || branch !== saved.branchStamp) {
         const ref = await cleanup.run({
           cwd: source.root,
@@ -852,7 +875,9 @@ export class SessionMoves {
           maxStdout: maxSmallOutputBytes,
           overflow: "fail",
         });
-        if (ref.code !== 1 || (await statAt(plan.folder))) throw unsafe();
+        const unrecorded =
+          !saved.branchStamp && branch === "reftable/" + plan.commit && ref.code === 0;
+        if ((!unrecorded && ref.code !== 1) || (await statAt(plan.folder))) throw unsafe();
       }
       await cleanScratch(source.gitDir, saved);
       if (await statAt(plan.folder)) await undoFiles(cleanup, saved);
@@ -865,7 +890,7 @@ export class SessionMoves {
           )
             throw unsafe();
           if (
-            (await stamp(join(source.common, "refs/heads", plan.branch))) !== saved.branchStamp ||
+            (await moveBranchStamp(cleanup, saved)) !== saved.branchStamp ||
             (await statAt(plan.folder))
           )
             throw unsafe();
@@ -999,7 +1024,7 @@ export class SessionMoves {
               clean,
               join(base, path),
               false,
-              folders.has(path),
+              folders,
               changes[i].sourceFolder,
               confirm,
               journal,
