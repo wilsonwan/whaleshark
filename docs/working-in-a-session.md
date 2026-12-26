@@ -62,6 +62,8 @@ should be and what must stay as it is.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+- Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
+  box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
 
 When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
 with the next message, including one in the queue. Earlier messages stay above a line, and the
@@ -302,6 +304,8 @@ one of the same message with the arrow keys, and save it.
 **Files** shows picture files too. The phone also shows them in the changes, where a GIF does not move.
 Press a picture on the phone to open it. Pinch or press twice to zoom, and swipe for the next one of
 the same message. You can share it or save it to the phone.
+
+Press **Copy picture** to paste the picture into another app. On the phone, open it first.
 
 ## Look at what the agent built
 

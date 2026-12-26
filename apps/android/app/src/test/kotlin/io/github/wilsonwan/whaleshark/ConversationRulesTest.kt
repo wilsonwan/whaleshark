@@ -11,6 +11,25 @@ import org.junit.Test
 
 class ConversationRulesTest {
     @Test
+    fun revealedTableWordsKeepTheTableAndTheirAnswerPart() = runTest {
+        val table = "| Name | Count |\n| --- | --- |\n| Oak\u200btree | 3 |"
+        val answer =
+            MarkdownSource(
+                "a",
+                listOf("a" to 1L, "b" to 1L),
+                table,
+                streaming = false,
+                ends = listOf(table.indexOf("Oak"), table.length),
+            )
+        val block = parseMarkdown(table, answer = answer).single() as MarkdownBlock.Table
+        val cell = markedText(block.rows.last().first())
+        val tree = cell.subSequence(cell.length - 4, cell.length)
+        assertEquals("tree", tree.text)
+        assertEquals(table, tree.getStringAnnotations(TABLE_SOURCE, 0, tree.length).single().item)
+        assertEquals("b", tree.getStringAnnotations(ANSWER_PART, 0, tree.length).single().item)
+    }
+
+    @Test
     fun githubBlocksAndInlineFormatting() = runTest {
         val body =
             parseMarkdown(

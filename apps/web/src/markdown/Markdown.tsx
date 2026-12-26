@@ -13,6 +13,7 @@ import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
 import { CitationIcon } from "./CitationIcon";
 import { Formula } from "./Formula";
+import { Table } from "./Table";
 import { CodeBlock } from "./CodeBlock";
 import { type FileName, namedPieces } from "./file-names";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
@@ -251,46 +252,40 @@ function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
         );
       case "table":
         return (
-          <div
-            key={index}
-            data-table=""
-            className="max-w-full overflow-x-auto rounded-card border border-line"
-          >
-            <table className="w-full border-collapse text-ui wrap-normal">
-              <thead className="bg-fill text-small text-muted">
-                <tr data-leaf>
-                  {node.head.map((cell, column) => (
-                    <th
+          <Table key={index} source={node.source}>
+            <thead className="bg-fill text-small text-muted">
+              <tr data-leaf>
+                {node.head.map((cell, column) => (
+                  <th
+                    key={column}
+                    className={cx(
+                      "px-3.5 py-2 text-left font-normal whitespace-nowrap last:pr-11",
+                      node.align[column] && alignClass[node.align[column]],
+                    )}
+                  >
+                    {inlines(cell, options)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {node.rows.map((row, line) => (
+                <tr key={line} data-leaf>
+                  {node.head.map((_, column) => (
+                    <td
                       key={column}
                       className={cx(
-                        "px-3.5 py-2 text-left font-normal whitespace-nowrap",
+                        "border-t border-line px-3.5 py-2 align-top whitespace-nowrap last:pr-11",
                         node.align[column] && alignClass[node.align[column]],
                       )}
                     >
-                      {inlines(cell, options)}
-                    </th>
+                      {inlines(row[column] ?? [], options)}
+                    </td>
                   ))}
                 </tr>
-              </thead>
-              <tbody>
-                {node.rows.map((row, line) => (
-                  <tr key={line} data-leaf>
-                    {node.head.map((_, column) => (
-                      <td
-                        key={column}
-                        className={cx(
-                          "border-t border-line px-3.5 py-2 align-top whitespace-nowrap",
-                          node.align[column] && alignClass[node.align[column]],
-                        )}
-                      >
-                        {inlines(row[column] ?? [], options)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </Table>
         );
       case "rule":
         return <hr key={index} className="border-0 border-t border-line" />;

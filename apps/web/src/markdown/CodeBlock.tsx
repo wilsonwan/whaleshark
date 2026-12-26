@@ -1,10 +1,7 @@
-import { Check, Copy } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Revealed } from "../ui/Revealed";
-import { IconButton } from "../ui/IconButton";
+import { CopyButton } from "../ui/CopyButton";
 import { highlight, highlightedNow, languageName, type HighlightedCode } from "./highlight";
-
-export const copiedFor = 2000;
 
 interface Highlighted {
   lang: string;
@@ -45,31 +42,11 @@ export const CodeBlock = memo(function CodeBlock({
   }, [wanted, lang, code]);
   const tokens = wanted && result?.lang === lang && result.text === code ? result.code : null;
 
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = () => {
-    const done = () => {
-      setCopied(true);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), copiedFor);
-    };
-    try {
-      navigator.clipboard?.writeText(code).then(done, () => {});
-    } catch {
-      return;
-    }
-  };
-
   return (
     <div className="min-w-0 overflow-hidden rounded-card bg-fill">
       <div className="flex h-8 items-center justify-between gap-2 border-b border-line pr-0.5 pl-3">
         <span className="truncate text-meta text-subtle">{renderText(languageName(lang))}</span>
-        <IconButton
-          label={copied ? "Copied" : "Copy code"}
-          icon={copied ? <Check /> : <Copy />}
-          onClick={copy}
-        />
+        <CopyButton what="code" write={() => navigator.clipboard?.writeText(code)} />
       </div>
       <pre
         data-leaf

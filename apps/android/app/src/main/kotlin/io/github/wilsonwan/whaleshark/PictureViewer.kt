@@ -29,6 +29,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The pictures of one message, one at a time over the whole window. */
@@ -128,6 +129,24 @@ private fun PictureBar(
             scope.with { file ->
                 val folder = (context.applicationContext as WhalesharkApp).captures.await()
                 context.sharePicture(folder, picture.name, file)
+            }
+        }
+        var copied by remember(picture) { mutableStateOf(false) }
+        LaunchedEffect(copied) {
+            if (copied) {
+                delay(2000)
+                copied = false
+            }
+        }
+        IconAction(
+            if (copied) LineIcons.check else LineIcons.copy,
+            if (copied) "Picture copied" else "Copy picture",
+            "picture-copy",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            enabled = !busy,
+        ) {
+            scope.with { file ->
+                context.copyPicture(picture.name, file).also { copied = it == null }
             }
         }
         IconAction(
