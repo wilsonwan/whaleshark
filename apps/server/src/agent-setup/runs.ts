@@ -207,9 +207,9 @@ export class AgentSetups {
         errorCode.agentUnavailable,
         setupMessage(adapter.name, "Install ", " first."),
       );
-    const signIn = install ? undefined : this.#options.signInEnvironment(agent, environment);
-    const program = setupProgram(adapter, params, signIn?.lookup ?? environment, state);
-    const env = signIn?.env ?? installEnvironment(environment, home, program.env);
+    const signIn = this.#options.signInEnvironment(agent, environment);
+    const program = setupProgram(adapter, params, signIn.lookup, state, previous.program);
+    const env = install ? installEnvironment(environment, home, program.env) : signIn.env;
     if (this.#closed || (call && !this.#peers.has(call.transfers)))
       throw new MethodError(errorCode.notAllowed, "The connection has closed.");
     const others = [...this.#active.values()];
@@ -391,8 +391,8 @@ export class AgentSetups {
     if (this.#closed) return;
     const stopped = install && (outcome === "stopped" || !output);
     const changedVersion =
-      active.previous.executable !== undefined &&
-      active.previous.executable === check.executable &&
+      active.previous.program !== undefined &&
+      active.previous.program.command === check.program?.command &&
       active.previous.version !== null &&
       check.version !== active.previous.version;
     const succeeded = install

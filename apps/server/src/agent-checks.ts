@@ -15,7 +15,7 @@ export const checkCacheMs = 10_000;
 export const checkFailedMessage = "Whaleshark could not check this agent. Try again in a moment.";
 export const checkTimedOutMessage = `Whaleshark could not check this agent within ${checkMs / 1000} seconds. Try again in a moment.`;
 
-export type CheckedAgent = AgentCheck & { executable?: string };
+export type CheckedAgent = AgentCheck & { program?: { command: string; args: readonly string[] } };
 
 export type SignInEnvironment = (
   agent: string,
@@ -119,9 +119,9 @@ export class AgentChecks {
             env && {
               setup: setupOffer(
                 adapter.setup,
-                env,
+                this.#options.signInEnvironment?.(adapter.id, env).lookup ?? env,
                 check.state,
-                this.#options.signInEnvironment?.(adapter.id, env).lookup,
+                check.program,
               ),
             }),
           permissionModes: this.#options.modes.offered(adapter.id),
@@ -170,12 +170,12 @@ export class AgentChecks {
         log(`The check of the agent ${adapter.id} did not finish within ${checkMs / 1000} seconds`);
       }, checkMs);
     });
-    let executable: string | undefined;
+    let program: CheckedAgent["program"];
     const checked = (async () => {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
       controller.signal.throwIfAborted();
-      executable = adapter.setup?.signIn?.program(run.env)?.command;
+      program = adapter.setup?.signIn?.program(run.env);
       return adapter.check({ env: run.env, clean: run.clean, signal: controller.signal });
     })();
     try {
@@ -183,7 +183,7 @@ export class AgentChecks {
       if (check.state === "unknown" && !controller.signal.aborted) {
         log(`The check of the agent ${adapter.id} could not tell whether it can start a session`);
       }
-      return { ...limit(check, scrub), ...(executable && { executable }) };
+      return { ...limit(check, scrub), ...(program && { program }) };
     } catch (error) {
       if (error instanceof MissingSecretError) {
         log(`The check of the agent ${adapter.id} could not read a secret environment variable`);
