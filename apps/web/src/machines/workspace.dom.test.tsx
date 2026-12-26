@@ -389,6 +389,15 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
       target: { session: raw },
       commit,
     });
+  void git.baseFiles(key);
+  const run = crypto.randomUUID();
+  void git.fetch(key, run);
+  void git.stop?.(run);
+  expect(b.requests.find((r) => r.method === "git.fetch")?.params).toEqual({
+    target: { session: raw },
+    run,
+  });
+  expect(b.requests.find((r) => r.method === "git.stop")?.params).toEqual({ run });
   void git.account();
   void git.getPullRequest(key);
   void files.list(key);

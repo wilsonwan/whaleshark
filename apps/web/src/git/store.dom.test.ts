@@ -74,6 +74,55 @@ const listed = (store: GitStore, list: ListName) =>
 const callsOf = (source: ReturnType<typeof setup>["source"], action: string) =>
   source.calls.filter((call) => call.action === action);
 
+test("returning to a running push keeps Stop and shows what reached the remote", async () => {
+  const { source, store } = await started({}, { hold: ["push"] });
+  const runs: string[] = [];
+  source.canStop = () => true;
+  source.stop = async (run) => {
+    runs.push(run);
+    return { ok: true, value: {} };
+  };
+  const pending = store.push();
+  store.dispose();
+  const next = createGitStore(source, "s1");
+  next.attach();
+  await next.afterFirstRead();
+  const stop = next.getSnapshot().stop!;
+  stop.press();
+  stop.press();
+  expect(runs).toHaveLength(1);
+  expect(next.getSnapshot().stop).toBeNull();
+  const message = "The remote already has this commit.";
+  source.fail({ action: "push", code: errorCode.gitInterrupted, message });
+  source.pending()[0]!.release();
+  await pending;
+  expect(next.getSnapshot().notice).toMatchObject({ text: message, failed: false });
+  next.dispose();
+});
+
+test("a push checked while away is reported once on return", async () => {
+  const { source, store } = await started({}, { hold: ["push"] });
+  source.canStop = () => true;
+  source.stop = async () => ({ ok: true, value: {} });
+  const pending = store.push();
+  store.getSnapshot().stop!.press();
+  store.dispose();
+  const message = "The remote already has this commit.";
+  source.fail({ action: "push", code: errorCode.gitInterrupted, message });
+  source.pending()[0]!.release();
+  await pending;
+  const next = createGitStore(source, "s1");
+  next.attach();
+  await next.afterFirstRead();
+  expect(next.getSnapshot().notice).toMatchObject({ text: message, failed: false });
+  next.acknowledgePublish();
+  next.dispose();
+  const again = createGitStore(source, "s1");
+  again.attach();
+  expect(again.getSnapshot().notice).toBeNull();
+  again.dispose();
+});
+
 describe("when the status is read", () => {
   test("not again for a turn that ended while the view was hidden, since showing it reads", async () => {
     const { source, store } = setup();
@@ -642,6 +691,35 @@ describe("the store of the open session", () => {
     await running;
     expect(returned.getSnapshot().running).toBeNull();
     expect(first.getSnapshot()).toBe(before);
+  });
+
+  test("returning during commit lets Stop target the subsequent push", async () => {
+    const source = sourceOf();
+    source.setHold(["commit", "push"]);
+    source.canStop = () => true;
+    const push = vi.spyOn(source, "push");
+    const stop = vi.fn(async () => ({ ok: true as const, value: {} }));
+    source.stop = stop;
+    const first = gitStoreFor(source, "s1");
+    first.attach();
+    await first.afterFirstRead();
+    first.setMessage("Work");
+    const running = first.commitAndPush();
+    gitStoreFor(source, "s2");
+    const returned = gitStoreFor(source, "s1");
+    returned.attach();
+    await returned.afterFirstRead();
+    expect(returned.getSnapshot().stop).toBeNull();
+    source.pending()[0]!.release();
+    await flush();
+    expect(returned.getSnapshot().stop?.primary).toBe(true);
+    returned.getSnapshot().stop!.press();
+    expect(push).toHaveBeenCalledWith("s1", expect.any(String));
+    expect(stop).toHaveBeenCalledWith(push.mock.calls[0]![1]);
+    source.fail({ action: "push", code: errorCode.gitInterrupted, message: "Push stopped." });
+    source.pending()[0]!.release();
+    await running;
+    expect(returned.getSnapshot().notice).toMatchObject({ failed: false, text: "Push stopped." });
   });
 
   test("returning during commit preserves a new draft and shows a failed push", async () => {

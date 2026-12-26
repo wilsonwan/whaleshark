@@ -1739,6 +1739,8 @@ A session's state lives in the directory, and its items in its timeline: they ar
 
 ## Git
 
+With `git-stop`, a fetch, pull or push can carry a fresh UUID in `run`. On the same connection, `git.stop` takes that `run` and returns an empty object even if the call has ended. After `git_interrupted`, show the message and read the status again.
+
 `git.status` and `git.diff` read where a working folder stands in Git, and change nothing in the folder or in the repository. `git.stage`, `git.unstage`, `git.commit`, `git.fetch`, `git.pull`, `git.push` and `git.startBranch` change it, one write at a time per repository, and each returns the status after it.
 
 ### The target

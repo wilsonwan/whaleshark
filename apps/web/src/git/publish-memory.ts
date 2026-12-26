@@ -15,10 +15,18 @@ export function editDraft(form: SavedDraft, fields: Partial<PublishDraft>): Save
   return { ...form, ...fields, edits };
 }
 
+export interface Transfer {
+  run: string;
+  primary: boolean;
+  connection: number | null;
+  stopping: boolean;
+}
+
 interface PublishMemory {
   draft: SavedDraft | null;
   formState: "closed" | "open" | "unsupported";
   pending: {
+    transfer?: Transfer;
     action: WriteAction;
     done: Promise<unknown>;
     onPush?: (message: string, status: GitStatus | null) => void;

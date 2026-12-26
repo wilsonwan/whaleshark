@@ -10,6 +10,7 @@ export function ActionButton({
   icon,
   availability,
   busy = false,
+  stop,
   variant,
   onClick,
 }: {
@@ -18,9 +19,18 @@ export function ActionButton({
   icon?: ReactNode;
   availability: Availability;
   busy?: boolean;
+  stop?: (() => void) | null | undefined;
   variant?: ButtonVariant;
   onClick: () => void;
 }) {
+  if (busy && stop)
+    return (
+      <Tooltip content="Stop Git">
+        <Button variant={variant} onClick={stop}>
+          Stop
+        </Button>
+      </Tooltip>
+    );
   return (
     <Tooltip content={availability.enabled ? tooltip : availability.reason}>
       <Button

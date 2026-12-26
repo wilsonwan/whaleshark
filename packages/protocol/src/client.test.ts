@@ -86,6 +86,7 @@ describe("client connection", () => {
           "read-aloud",
           "automation-notifications",
           "session-links",
+          "git-stop",
           "phones",
           "timeline-edits",
           "github-sign-in",

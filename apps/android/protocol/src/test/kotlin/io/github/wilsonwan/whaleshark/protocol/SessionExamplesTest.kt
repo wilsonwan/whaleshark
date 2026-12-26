@@ -837,9 +837,10 @@ class SessionExamplesTest {
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
             "git.commit" -> gitCommit(target(), p.str("message"))
-            "git.fetch" -> gitFetch(target())
-            "git.pull" -> gitPull(target())
-            "git.push" -> gitPush(target())
+            "git.stop" -> gitStop(p.str("run"))
+            "git.fetch" -> gitFetch(target(), p["run"]?.jsonPrimitive?.content)
+            "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
+            "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
                 if (p["staged"]?.jsonPrimitive?.boolean == true) null
@@ -1178,6 +1179,7 @@ class SessionExamplesTest {
                 "git.stage",
                 "git.unstage",
                 "git.commit",
+                "git.stop",
                 "git.fetch",
                 "git.pull",
                 "git.push",
