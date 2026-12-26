@@ -1015,12 +1015,16 @@ test("an empty connection offers the templates, a template can bring a script, a
   await user.click(within(grid).getByRole("button", { name: /^Morning briefing/ }));
   const dialog = within(screen.getByRole("dialog", { name: "New automation" }));
   expect(dialog.getByLabelText("Name")).toHaveProperty("value", "Morning briefing");
-  const on = dialog.getByRole("switch", { name: "On" });
+  expect(dialog.getByText("Off")).toBeTruthy();
+  const on = dialog.getByRole("switch", { name: "Run on schedule" });
   expect(on.getAttribute("aria-checked")).toBe("false");
   expect(dialog.queryByText(/^Next: /)).toBeNull();
   await user.click(on);
+  expect(dialog.getByText("On")).toBeTruthy();
+  expect(on.getAttribute("aria-checked")).toBe("true");
   expect(dialog.getByText(/^Next: .*08:30$/)).toBeTruthy();
   await user.click(on);
+  expect(dialog.getByText("Off")).toBeTruthy();
   expect(write).not.toHaveBeenCalled();
   await user.click(dialog.getByRole("button", { name: "Save" }));
   expect(write.mock.calls[0]?.[2]).toMatchObject({
@@ -1137,7 +1141,7 @@ test("Duplicate opens the form with a switched off copy, and only Save makes it"
   await more(user, "Duplicate");
   const dialog = within(await screen.findByRole("dialog", { name: "New automation" }));
   expect(dialog.getByLabelText("Name")).toHaveProperty("value", "Review builds (copy)");
-  expect(dialog.getByRole("switch", { name: "On" }).getAttribute("aria-checked")).toBe("false");
+  expect(dialog.getByRole("switch", { name: "Run on schedule", checked: false })).toBeTruthy();
   expect(requests().some((r) => r.method === "schedules.create")).toBe(false);
   await user.click(dialog.getByRole("button", { name: "Save" }));
   const create = requests().find((r) => r.method === "schedules.create")!;

@@ -29,6 +29,17 @@ internal class MessageInput(
     val draft
         get() = machine.drafts[key]
 
+    var showAdd by mutableStateOf(false)
+    var showKept by mutableStateOf(false)
+    var showPrompts by mutableStateOf(false)
+
+    fun leave() {
+        focus(false)
+        showAdd = false
+        showKept = false
+        showPrompts = false
+    }
+
     val offersLater
         get() = editable() && machine.drafts.offersLater(key)
 

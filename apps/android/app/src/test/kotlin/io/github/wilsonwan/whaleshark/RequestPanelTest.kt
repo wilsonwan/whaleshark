@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNativeHardwareRenderer
@@ -244,6 +245,10 @@ class RequestPanelTest : ConversationFixture() {
             .performClick()
         settle()
         tag("attach-camera").assertExists()
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp")
+        compose.activityRule.scenario.recreate()
+        showConversation(machine)
+        settle()
         tag("attach-photo").assertExists()
         tag("attach-file").performClick()
         val activity = compose.activity

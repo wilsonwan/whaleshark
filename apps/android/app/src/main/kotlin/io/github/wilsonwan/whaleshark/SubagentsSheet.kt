@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -131,6 +133,28 @@ internal class SubagentsView(
     val direct: Boolean = false,
 ) {
     var chosen by mutableStateOf(chosen)
+
+    companion object {
+        val saver =
+            Saver<SubagentsView?, Bundle>(
+                { view ->
+                    view?.let {
+                        Bundle().apply {
+                            putStringArray("among", it.among?.toTypedArray())
+                            putString("chosen", it.chosen)
+                            putBoolean("direct", it.direct)
+                        }
+                    }
+                },
+                {
+                    SubagentsView(
+                        it.getStringArray("among")?.toSet(),
+                        it.getString("chosen"),
+                        it.getBoolean("direct"),
+                    )
+                },
+            )
+    }
 }
 
 internal class SubagentsShown(
