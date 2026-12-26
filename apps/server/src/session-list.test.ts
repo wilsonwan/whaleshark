@@ -913,6 +913,84 @@ describe("sessions.archived", () => {
     expect(seen).toEqual(expected);
   });
 
+  test("an exact branch precedes a full page of newer titles without losing the displaced rows", () => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
+    ).run(projectId);
+    const titles = Array.from({ length: 110 }, (_, index) => ({
+      id: pad(index),
+      at: 200 - index,
+      title: "Review cache",
+    }));
+    archive(db, [...titles, { id: "exact", at: 1 }]);
+    const { sessions } = setup({ db });
+    sessions.links.setCheckout("exact", { branch: "cache" });
+    const first = sessions.archivedPage({ query: "cache" }, true);
+    expect(first.sessions[0]?.id).toBe("exact");
+    const second = sessions.archivedPage({ query: "cache", before: first.next! }, true);
+    const third = sessions.archivedPage({ query: "cache", before: second.next! }, true);
+    expect([first, second, third].flatMap((page) => page.sessions.map((row) => row.id))).toEqual([
+      "exact",
+      ...titles.map((row) => row.id),
+    ]);
+    expect(third.next).toBeNull();
+  });
+
+  test("all pages of exact branch hits precede a newer title", () => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
+    ).run(projectId);
+    const branches = Array.from({ length: 51 }, (_, i) => ({ id: pad(i), at: 100 - i }));
+    archive(db, [{ id: "title", at: 101, title: "Review main" }, ...branches]);
+    const { sessions } = setup({ db });
+    for (const { id } of branches) sessions.links.setCheckout(id, { branch: "main" });
+    const first = sessions.archivedPage({ query: "main" }, true);
+    expect(first.sessions.map((row) => row.id)).toEqual(branches.slice(0, 50).map((row) => row.id));
+    const second = sessions.archivedPage({ query: "main", before: first.next! }, true);
+    expect(second.sessions.map((row) => row.id)).toEqual([pad(50)]);
+    const third = sessions.archivedPage({ query: "main", before: second.next! }, true);
+    expect(third.sessions.map((row) => row.id)).toEqual(["title"]);
+    expect(third.next).toBeNull();
+  });
+
+  test("archive search includes stored branches and issues only for clients that support them", () => {
+    const db = memoryDatabase();
+    db.prepare(
+      "INSERT INTO projects (id, name, path, trust) VALUES (?, 'Payments', '/srv/api', 'trusted')",
+    ).run(projectId);
+    archive(db, [{ id: "a", at: 5, title: "Review changes" }]);
+    const { sessions } = setup({ db });
+    sessions.links.setCheckout("a", { branch: "fix/cache" });
+    sessions.links.saveIssue(
+      "a",
+      {
+        forge: "github",
+        repository: { host: "github.com", owner: "team", name: "api" },
+        number: 142,
+        title: "Refresh tokens",
+        state: "open",
+        url: null,
+        linkedBy: "person",
+        linkedAt: 1,
+        checkedAt: 1,
+      },
+      "named",
+    );
+    for (const query of ["142", "#142", "refresh TOKENS", "fix/cache", "CACHE"]) {
+      expect(sessions.archivedPage({ query }).sessions).toEqual([]);
+      expect(sessions.archivedPage({ query }, true).sessions).toMatchObject([
+        {
+          id: "a",
+          data: {
+            search: { branch: "fix/cache", links: [{ number: 142, title: "Refresh tokens" }] },
+          },
+        },
+      ]);
+    }
+  });
+
   test("a query matches every word in the title or the project's name, in any order and any case, and only the first 10 words count", () => {
     const db = memoryDatabase();
     db.prepare(
@@ -951,6 +1029,14 @@ describe("sessions.archived", () => {
       Array.from({ length: count }, (_, index) => ({ id: pad(index), at: count - index })),
     );
     const { sessions } = setup({ db });
+    sessions.links.setCheckout(pad(maxArchivedReads), { branch: "cache" });
+    const bounded = sessions.archivedPage({ query: "cache" }, true);
+    expect(bounded.sessions).toEqual([]);
+    expect(
+      sessions
+        .archivedPage({ query: "cache", before: bounded.next! }, true)
+        .sessions.map((row) => row.id),
+    ).toEqual([pad(maxArchivedReads)]);
     const first = sessions.archivedPage({ query: "nothing" });
     expect(first.sessions).toEqual([]);
     expect(first.next).toEqual({ at: 5 + 1, id: pad(maxArchivedReads - 1) });

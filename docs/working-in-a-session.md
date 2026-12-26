@@ -543,6 +543,10 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 ## Keep order
 
 On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+You can also find a session by its folder,
+part of its branch name or the title or number of a linked pull request or issue. An exact branch
+name or number, like `142` or `#142`, comes first.
+
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
 order and `timeout` anywhere in the message.
 

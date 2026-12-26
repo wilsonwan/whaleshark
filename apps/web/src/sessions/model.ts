@@ -2,6 +2,7 @@ import { displayTitle } from "./title";
 import type {
   AgentVariable,
   FolderCommand,
+  SessionSearch,
   LinksSummary,
   NewSessionAgent,
   SessionBackground,
@@ -131,6 +132,7 @@ interface SessionFields {
   pullRequest: PullRequestSummary | null;
   /** Absent when its server keeps only one pull request for a session. */
   links?: LinksSummary;
+  search?: SessionSearch;
 }
 
 export type Session = SessionFields &

@@ -43,6 +43,38 @@ class ArchivePaneTest : ConversationFixture() {
     }
 
     @Test
+    fun exactIssueLeadsNewerArchiveTitlesAndShowsItsName() = runTest {
+        val newer =
+            FakeMachine.session("newer").sessionData {
+                put("title", "Release 142")
+                put("archivedAt", 2)
+            }
+        val linked =
+            FakeMachine.session("linked").sessionData {
+                put("title", "Review 142")
+                put("archivedAt", 1)
+                put(
+                    "search",
+                    Json.parseToJsonElement(
+                        """{"links":[{"number":142,"title":"Refresh tokens"}]}"""
+                    ),
+                )
+            }
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), newer, linked))
+        fake.features += "session-search"
+        browse(fake)
+        tap("archive-search")
+        tag("archive-query").performTextReplacement("142")
+        settle()
+        await(hasTestTag("session-linked"))
+        fun top(id: String) = tag("session-$id").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("linked") < top("newer"))
+        compose
+            .onNodeWithText("#142 Refresh tokens", substring = true, useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun scrollThroughReleasedRowsAndBack() = runTest {
         val fake =
             FakeMachine(

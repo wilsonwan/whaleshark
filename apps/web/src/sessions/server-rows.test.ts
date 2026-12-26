@@ -1015,3 +1015,24 @@ describe("agents' names", () => {
     expect(fake.waiting()).toEqual(["agents.list"]);
   });
 });
+
+test("an older server keeps the ten newest archive titles even when a branch matches", async () => {
+  const { fake, source } = await live();
+  const search = source.searchArchived("cache");
+  const titles = Array.from({ length: 10 }, (_, i) =>
+    archivedEntity(String(i), 1, 20 - i, { title: "cache" }),
+  );
+  page(
+    fake,
+    [
+      ...titles,
+      archivedEntity("old", 1, 1, {
+        title: "cache",
+        worktree: { branch: "cache", state: "ready" },
+      }),
+    ],
+    null,
+  );
+  const result = await search;
+  expect(result?.ok && result.value.map((row) => row.id)).toEqual(titles.map((row) => row.id));
+});

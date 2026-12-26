@@ -52,6 +52,8 @@ internal data class HomeRow(
     val row: SessionRow,
     /** The title of the session of another computer that it stands below. */
     val starter: String? = null,
+    val reason: String? = null,
+    val exact: Boolean = false,
 ) {
     val key
         get() = "$connection/${row.id}"
@@ -62,6 +64,37 @@ internal data class HomeRow(
     val asks
         get() = row.session.subagentState == SubagentState.ASKS
 }
+
+private val spaces = Regex("\\s+")
+
+internal fun HomeRow.match(query: String, extended: Boolean): HomeRow? {
+    val inTitle = row.title.contains(query, ignoreCase = true)
+    if (!extended) return takeIf { inTitle }
+    val search = row.session.search
+    val branch = search?.branch
+    val links = search?.links.orEmpty()
+    fun SearchLink.label() = "#$number ${title.oneLine()}".trimEnd()
+    val number = query.removePrefix("#")
+    links
+        .find { it.number.toString() == number }
+        ?.let {
+            return copy(reason = it.label(), exact = true)
+        }
+    if (branch.equals(query, ignoreCase = true)) return copy(reason = branch, exact = true)
+    if (inTitle) return this
+    val words = query.split(spaces)
+    fun String.holds() = words.all { contains(it, ignoreCase = true) }
+    if (branch != null && branch.holds()) return copy(reason = branch)
+    links
+        .find { it.title.holds() }
+        ?.let {
+            return copy(reason = it.label())
+        }
+    return if (row.project.holds()) copy(reason = row.project) else null
+}
+
+internal fun searchResults(active: List<HomeRow>, archived: List<HomeRow>) =
+    (active + archived).sortedByDescending { it.exact }
 
 internal data class HomeList(
     val waiting: List<HomeRow>,
@@ -99,11 +132,12 @@ internal fun homeList(
     now: Long,
     search: String = "",
     across: SessionsAcross = SessionsAcross(),
+    extended: Set<String> = emptySet(),
 ): HomeList {
     val words = search.trim()
     val listed =
         if (words.isEmpty()) all.filter { it.asks || across.ownerOf(it.at) == null }.nested()
-        else all.filter { it.row.title.contains(words, ignoreCase = true) }
+        else all.mapNotNull { it.match(words, it.connection in extended) }
     val starters = if (words.isEmpty()) listed.starters(across) else emptyMap()
     val below =
         listed

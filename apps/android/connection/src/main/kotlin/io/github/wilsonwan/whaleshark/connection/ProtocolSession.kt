@@ -72,6 +72,7 @@ import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
@@ -171,6 +172,7 @@ internal class ProtocolSession(
             Guests.LOANS,
             CHANGE_NOTICES,
             CONVERSATION_SEARCH,
+            SESSION_SEARCH,
             SPEECH_RECOMMENDATION,
             SAY_INSTEAD,
             SIDE_CHATS,

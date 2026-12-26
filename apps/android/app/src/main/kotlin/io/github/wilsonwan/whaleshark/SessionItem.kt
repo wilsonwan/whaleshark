@@ -162,6 +162,7 @@ internal fun SessionItem(
     showProject: Boolean = true,
     /** The title of the session of another computer that the row stands below. */
     starter: String? = null,
+    reason: String? = null,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -235,6 +236,7 @@ internal fun SessionItem(
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
                 if (starter != null) append(", started by $starter")
+                if (reason != null) append(", ${revealHidden(reason).text}")
                 if (watched) append(", a guest watches now")
                 if (found != null)
                     append(", ${revealHidden(found.line.joinToString("") { it.text }).text}")
@@ -280,9 +282,10 @@ internal fun SessionItem(
                         Sentence(
                             row,
                             listOfNotNull(
+                                reason?.let { revealHidden(it).text },
                                 row.owner?.label,
                                 source.name.takeIf { showConnection && !away },
-                                row.project.takeIf { showProject },
+                                row.project.takeIf { showProject && reason != row.project },
                             ),
                             found,
                             Modifier.weight(1f),

@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FoundPlace
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 import kotlinx.coroutines.delay
@@ -181,13 +182,20 @@ internal fun HomePane(
     }
     val search = view.search
     val across = sources.across()
+    val extended =
+        shown.filter { SESSION_SEARCH in it.connected?.features.orEmpty() }.map { it.id }.toSet()
     val list =
-        remember(rows, now, search, across) {
-            homeList(rows, now, search.orEmpty(), across)
+        remember(rows, now, search, across, extended) {
+            homeList(rows, now, search.orEmpty(), across, extended)
         }
     val words = search?.let(::searchWords).orEmpty()
     val further = rememberWordSearch(words, sources)
-    val archived = if (words.isEmpty()) emptyList() else further.archived(shown, filter)
+    val archived =
+        if (words.isEmpty()) emptyList()
+        else
+            further.archived(shown, filter).map {
+                it.match(words, it.connection in extended) ?: it
+            }
     val inside = if (words.isEmpty()) emptyList() else further.inside(shown, filter)
     val byId = sources.associateBy { it.id }
     val onlyEarlier = list.waiting.isEmpty() && list.recent.isEmpty() && list.earlier.isNotEmpty()
@@ -265,6 +273,7 @@ internal fun HomePane(
                                         menu,
                                         swipes = swipes,
                                         starter = row.starter,
+                                        reason = row.reason,
                                     ) {
                                         actions.open(source.id, it, null)
                                     }
@@ -288,7 +297,7 @@ internal fun HomePane(
                                 if (open) rows(rows)
                             }
                             if (words.isNotEmpty()) {
-                                group("Titles", list.all + archived)
+                                group("Sessions", searchResults(list.all, archived))
                                 if (inside.isNotEmpty())
                                     item(contentType = "section") {
                                         SectionHeading("In the conversation")

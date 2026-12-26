@@ -3,7 +3,7 @@ package io.github.wilsonwan.whaleshark.protocol
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.*
 
-data class ArchivePlace(val at: Long, val id: String)
+data class ArchivePlace(val at: Long, val id: String, internal val resume: JsonElement? = null)
 
 data class ArchivedPage(val epoch: String, val sessions: List<Entity>, val next: ArchivePlace?)
 
@@ -24,7 +24,11 @@ internal fun readArchived(f: Fields): ArchivedPage {
         if (f.required("next") == JsonNull) null
         else
             f.fields("next").let {
-                ArchivePlace(it.count("at"), it.text("id", Limits.MAX_ENTITY_ID_LENGTH))
+                ArchivePlace(
+                    it.count("at"),
+                    it.text("id", Limits.MAX_ENTITY_ID_LENGTH),
+                    it.json["resume"],
+                )
             }
     return ArchivedPage(
         f.text("epoch", Limits.MAX_EPOCH_LENGTH),
@@ -67,6 +71,7 @@ fun archivedSessions(before: ArchivePlace? = null, query: String? = null) =
                     require(before.at in 0..MAX_SAFE_INTEGER)
                     put("at", before.at)
                     put("id", entityId(before.id))
+                    before.resume?.let { put("resume", it) }
                 }
             if (query != null) {
                 require(fitsArchiveQuery(query) && archiveQuery(query) != null)

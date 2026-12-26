@@ -32,6 +32,7 @@ import {
   maxMessageLength,
   subagentLimits,
   maxQueryWords,
+  matchSession,
   maxSessionQueue,
   maxSnoozeMs,
   untilWoken,
@@ -2132,23 +2133,65 @@ export class Sessions implements ToolSessions {
   }
 
   /**
-   * A page of the archived sessions, newest archived first, read from the database one row at a
+   * A page of archived sessions, exact search hits first, read from the database one row at a
    * time: at most `maxArchivedPageSessions` sessions, from at most `maxArchivedReads` rows read.
    */
-  archivedPage(params: ParsedParams<"sessions.archived">): Result<"sessions.archived"> {
+  archivedPage(
+    params: ParsedParams<"sessions.archived">,
+    extended = false,
+  ): Result<"sessions.archived"> {
     const words = params.query === undefined ? [] : queryWords(params.query);
-    const found: SessionRecord[] = [];
-    let read = 0;
+    const search = extended && words.length > 0;
+    const prioritize = search && words.length === 1;
+    const resume = prioritize ? params.before?.resume : undefined;
+    const pending = resume?.phase === "ordinary" ? params.before : undefined;
+    const start = pending ? (resume?.after ?? undefined) : params.before;
+    const exact: SessionRecord[] = [];
+    const ordinary: ArchivedRow["record"][] = [];
     let last: ArchivedPlace | undefined;
-    for (const row of this.#store.archived(params.before, maxArchivedReads)) {
-      read++;
-      last = { at: row.record.archivedAt, id: row.record.id };
-      if (!matches(row, words)) continue;
-      found.push(row.record);
-      if (found.length === maxArchivedPageSessions) break;
+    for (const row of this.#store.archived(start, maxArchivedReads)) {
+      const { record, projectName } = row;
+      if (
+        pending &&
+        (record.archivedAt < pending.at ||
+          (record.archivedAt === pending.at &&
+            Buffer.compare(Buffer.from(record.id), Buffer.from(pending.id)) < 0))
+      )
+        break;
+      last = { at: record.archivedAt, id: record.id };
+      const hit = search ? matchSession(record, projectName, words) : undefined;
+      if (hit?.exact) {
+        if (!pending) exact.push(record);
+      } else if (
+        resume?.phase !== "exact" &&
+        ordinary.length <= maxArchivedPageSessions &&
+        (search ? hit : matchesWords(row, words))
+      ) {
+        ordinary.push(record);
+      }
+      if (exact.length === maxArchivedPageSessions) break;
+      if (pending && (record.id === pending.id || ordinary.length === maxArchivedPageSessions))
+        break;
+      if (!prioritize && ordinary.length === maxArchivedPageSessions) break;
     }
-    const full = found.length === maxArchivedPageSessions || read === maxArchivedReads;
-    const next = last !== undefined && full && this.#store.archivedAfter(last) ? last : null;
+    const room = maxArchivedPageSessions - exact.length;
+    const found = [...exact, ...ordinary.slice(0, room)];
+    const through = pending ?? last;
+    const more = through && this.#store.archivedAfter(through);
+    let next: Result<"sessions.archived">["next"] =
+      through && more ? { at: through.at, id: through.id } : null;
+    if (pending && last && last.id !== pending.id && this.#store.archivedAfter(last)) {
+      next = { ...pending, resume: { phase: "ordinary", after: last } };
+    } else if (through && (resume?.phase === "exact" || ordinary.length > room)) {
+      const end = ordinary[room - 1];
+      const after = end
+        ? { at: end.archivedAt, id: end.id }
+        : resume
+          ? resume.after
+          : (start ?? null);
+      const phase = more && !room ? "exact" : "ordinary";
+      next = { ...through, resume: { phase, after } };
+    }
     const seq = this.#options.directory.seq;
     return {
       epoch: this.#options.directory.epoch,
@@ -3722,6 +3765,7 @@ export class Sessions implements ToolSessions {
       },
       publish: (worktree: SessionWorktree) => {
         live.record = { ...live.record, worktree };
+        if (live.record.search?.branch) this.#syncLinks(live);
         this.#put(live);
         return { id, data: this.#data(live) };
       },
@@ -6198,13 +6242,14 @@ export class Sessions implements ToolSessions {
     if (this.#syncLinks(live)) this.#put(live);
   }
   #syncLinks(live: Live) {
-    const { pullRequest, links } = this.#store.links.summaries(live.record.id);
+    const { pullRequest, links, search } = this.#store.links.summaries(live.record.id);
     if (
       isDeepStrictEqual(pullRequest, live.record.pullRequest) &&
+      isDeepStrictEqual(search, live.record.search) &&
       isDeepStrictEqual(links, live.record.links)
     )
       return false;
-    live.record = { ...live.record, pullRequest, links };
+    live.record = { ...live.record, pullRequest, links, search };
     return true;
   }
   setCheckout(session: string, checkout: Checkout) {
@@ -6924,10 +6969,6 @@ function queryWords(query: string): string[] {
     .split(/\s+/u)
     .filter((word) => word !== "")
     .slice(0, maxQueryWords);
-}
-
-function matches(row: ArchivedRow, words: readonly string[]): boolean {
-  return matchesWords(row, words);
 }
 
 function matchesWords(

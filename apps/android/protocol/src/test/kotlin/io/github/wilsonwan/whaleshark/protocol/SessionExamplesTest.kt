@@ -335,6 +335,25 @@ class SessionExamplesTest {
                                             row.jsonObject.getValue("name")
                                         } ?: emptyList()
                                     )
+                                value is EntityData.Session &&
+                                    it.name == "search" &&
+                                    field != null -> {
+                                    // An older server sends only the branch of the worktree.
+                                    val search = fields["search"] as? JsonObject
+                                    val worktree = fields["worktree"] as? JsonObject
+                                    buildJsonObject {
+                                        put(
+                                            "branch",
+                                            search?.get("branch")
+                                                ?: worktree?.get("branch")
+                                                ?: JsonNull,
+                                        )
+                                        put(
+                                            "links",
+                                            search?.get("links") ?: JsonArray(emptyList()),
+                                        )
+                                    }
+                                }
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]

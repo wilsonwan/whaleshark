@@ -199,7 +199,11 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
         <span className={cx("truncate", !session.title && "text-muted")}>
           <TitleText title={session.title} />
         </span>
-        {item.kind === "inside" ? <FoundLine line={item.place.line} /> : null}
+        {item.kind === "inside" ? (
+          <FoundLine line={item.place.line} />
+        ) : item.reason ? (
+          <FoundLine line={[{ text: item.reason, found: false }]} />
+        ) : null}
       </span>
       {badge ? <Badge>{badge}</Badge> : null}
       {machine && (
@@ -599,8 +603,10 @@ export function CommandPalette() {
                       aria-label={item.kind === "file" ? plainText(item.path) : undefined}
                       value={item}
                       onClick={() => choose(item)}
-                      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[inside=true]:py-1"
-                      data-inside={item.kind === "inside"}
+                      className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[detail=true]:py-1"
+                      data-detail={
+                        item.kind === "inside" || (item.kind === "session" && !!item.reason)
+                      }
                     >
                       <ItemContent item={item} several={several} />
                     </Autocomplete.Item>

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
+  type SessionSearch,
   type LinksSummary,
   quoteLinksSchema,
   maxQuoteLinks,
@@ -87,6 +88,7 @@ export interface SessionRecord {
   archivedAt: number | null;
   pullRequest: PullRequestSummary | null;
   links?: LinksSummary;
+  search?: SessionSearch;
   worktree: SessionWorktree | null;
 }
 

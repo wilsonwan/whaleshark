@@ -1310,3 +1310,28 @@ test("computer use belongs to the requested computer even with the same session 
   });
   expect(localRead).not.toHaveBeenCalled();
 });
+
+test("an older computer's branch cannot displace newer titles from another computer", async () => {
+  const { source, a, b } = await live();
+  const search = source.searchArchived("cache");
+  await tick();
+  await page(a, "e0", [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+  b.replyTo(
+    "sessions.archived",
+    result({
+      epoch: "e1",
+      sessions: [
+        archivedEntity("old", 1, 1, {
+          title: "cache",
+          worktree: { branch: "cache", state: "ready" },
+        }),
+      ],
+      next: null,
+    }),
+  );
+  await tick();
+  const answer = await search;
+  expect(answer?.ok && answer.value.map((row) => row.archivedAt)).toEqual([
+    11, 10, 9, 8, 7, 6, 5, 4, 3, 2,
+  ]);
+});

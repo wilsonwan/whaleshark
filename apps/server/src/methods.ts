@@ -7,6 +7,7 @@ import {
   fileViewsFeature,
   grownItemsFeature,
   maxFilePageBytes,
+  sessionSearchFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
   type DirectoryChanged,
@@ -1493,7 +1494,8 @@ function serverHandlers(
     },
     "sessions.markRead": (params) => sessions.markRead(params),
     "sessions.markUnread": (params) => sessions.markUnread(params),
-    "sessions.archived": (params) => sessions.archivedPage(params),
+    "sessions.archived": (params, call) =>
+      sessions.archivedPage(params, call.features?.includes(sessionSearchFeature)),
     "sessions.get": (params) => sessions.read(params),
     "sessions.search": (params) => search.find(params),
     "projects.setTrust": (params) => {

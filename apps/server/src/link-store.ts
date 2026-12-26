@@ -56,13 +56,13 @@ export type LinkMode = "update" | "found" | "named";
 export const linkColumns = `(SELECT json_group_array(json_object('id', l.id, 'forge', l.forge,
     'repository', json_object('host', l.host, 'owner', l.owner, 'name', l.name),
     'linkedAt', l.linked_at, 'linkedBy', l.linked_by, 'checkedAt', l.checked_at,
-    'number', l.number, 'state', l.state, 'head', l.head, 'base', l.base,
+    'number', l.number, 'title', l.title, 'state', l.state, 'head', l.head, 'base', l.base,
     'checks', json_extract(l.checks, '$.summary'), 'details', json(l.details),
     'held', json_extract(l.checks, '$.held'),
     'summary', json(l.summary), 'watch', json(lw.summary)))
     FROM session_pull_requests l LEFT JOIN pull_request_watches lw ON lw.link = l.id
     WHERE l.session_id = s.id) AS pulls,
-  (SELECT count(*) FROM session_issues i WHERE i.session_id = s.id) AS issues,
+  (SELECT json_group_array(json_object('number', i.number, 'title', i.title)) FROM session_issues i WHERE i.session_id = s.id) AS issues,
   s.checkout`;
 
 const tables = { pullRequest: "session_pull_requests", issue: "session_issues" };
@@ -109,14 +109,23 @@ function storedCheckout(value: unknown, branch: unknown): Checkout {
 
 export function pullSummaries(row: Record<string, unknown>): PullSummaries {
   const pulls = JSON.parse(String(row.pulls)) as (PullPlace & {
+    title: string;
     summary: PullRequestSummary;
     held?: number;
     watch: unknown;
   })[];
   for (const pull of pulls) if (pull.held) pull.waiting = pull.held === pull.summary.failed;
-  const main = mainPull(pulls, storedCheckout(row.checkout, row.worktree_branch));
-  const links = linksSummary(pulls, Number(row.issues));
+  const checkout = storedCheckout(row.checkout, row.worktree_branch);
+  const main = mainPull(pulls, checkout);
+  const issues = JSON.parse(String(row.issues)) as { number: number; title: string }[];
+  const links = linksSummary(pulls, issues.length);
+  const branch = row.checkout ? checkout.branch : null;
+  const search = {
+    ...(branch && { branch }),
+    links: [...pulls.map(({ number, title }) => ({ number, title })), ...issues],
+  };
   return {
+    ...((branch || links) && { search }),
     pullRequest: main
       ? pullRequestSummarySchema.parse({
           ...main.summary,

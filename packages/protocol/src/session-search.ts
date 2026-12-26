@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { entityIdSchema, epochSchema } from "./directory.ts";
+import { entityIdSchema, epochSchema, type SessionSearch } from "./directory.ts";
 import { safeCount } from "./messages.ts";
 import { archivedQuerySchema, sessionEntitySchema } from "./sessions.ts";
 import { itemIdSchema } from "./timeline.ts";
@@ -42,3 +42,39 @@ export const sessionsSearchResultSchema = z.object({
 
 export type FoundPiece = z.output<typeof foundPieceSchema>;
 export type FoundPlace = z.output<typeof foundPlaceSchema>;
+
+export const sessionSearchFeature = "session-search";
+
+export interface SessionHit {
+  exact: boolean;
+  reason?: string;
+}
+
+/** Matches lower-case words. Only a whole branch or link number takes precedence over a title. */
+export function matchSession(
+  session: { title: string; worktree: { branch: string } | null; search?: SessionSearch },
+  project: string,
+  words: readonly string[],
+): SessionHit | undefined {
+  const [first] = words;
+  if (!first) return;
+  const branch = session.search?.branch ?? session.worktree?.branch;
+  const links = session.search?.links ?? [];
+  const describes = (link: SessionSearch["links"][number]) =>
+    `#${link.number} ${link.title}`.trimEnd();
+  if (words.length === 1) {
+    const numbered = links.find((link) => String(link.number) === first.replace(/^#/, ""));
+    if (numbered) return { exact: true, reason: describes(numbered) };
+    if (branch?.toLowerCase() === first) return { exact: true, reason: branch };
+  }
+  const holds = (text: string) => {
+    const lower = text.toLowerCase();
+    return words.every((word) => lower.includes(word));
+  };
+  if (holds(session.title)) return { exact: false };
+  if (branch && holds(branch)) return { exact: false, reason: branch };
+  const link = links.find((item) => holds(item.title));
+  if (link) return { exact: false, reason: describes(link) };
+  if (holds(session.title + " " + project)) return { exact: false, reason: project };
+  return;
+}

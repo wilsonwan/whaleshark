@@ -213,6 +213,7 @@ function sessionOf(
     ...(data.line && { line: data.line }),
     ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
+    ...(data.search && { search: data.search }),
     pullRequest: data.pullRequest ?? null,
     ...(server.state === "connected" &&
       server.features.includes("session-links") && {

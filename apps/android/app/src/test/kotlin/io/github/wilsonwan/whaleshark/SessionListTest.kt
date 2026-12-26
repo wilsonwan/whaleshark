@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.SearchLink
+import io.github.wilsonwan.whaleshark.protocol.SessionSearch
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,6 +12,30 @@ internal fun DirectorySnapshot.home(now: Long = 0) =
     homeList(sessions().map { HomeRow("m", it) }, now)
 
 class SessionListTest {
+    @Test
+    fun exactSearchResultsLeadAcrossComputersAndArchives() {
+        val data = session(DONE, 10, title = "Review changes")
+        val search =
+            SessionSearch(
+                "fix/cache",
+                listOf(SearchLink(7, "Notes"), SearchLink(142, "Refresh tokens")),
+            )
+        val linked = HomeRow("studio", SessionRow("a", data.copy(search = search), "Harbor"))
+        val title = HomeRow("laptop", SessionRow("a", data.copy(title = "142 fix/cache"), "Demo"))
+        assertNull(linked.match("cache", false))
+        assertNull(linked.match("14", true))
+        assertEquals("Harbor", linked.match("harb", true)?.reason)
+        assertEquals("#142 Refresh tokens", linked.match("TOKENS", true)?.reason)
+        for (query in listOf("142", "#142", "fix/cache")) {
+            val hit = checkNotNull(linked.match(query, true))
+            assertEquals(if (query == "fix/cache") query else "#142 Refresh tokens", hit.reason)
+            assertEquals(listOf(hit, title), searchResults(listOf(title), listOf(hit)))
+        }
+        val part = checkNotNull(linked.match("CACHE", true))
+        assertEquals("fix/cache", part.reason)
+        assertEquals(listOf(title, part), searchResults(listOf(title, part), emptyList()))
+    }
+
     @Test
     fun archiveSnoozePinAndWaitingPrecedenceAndTies() {
         val pin = session(DONE, 3, title = "אב").copy(pinnedAt = 12, unread = true)

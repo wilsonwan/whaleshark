@@ -551,9 +551,19 @@ export const archivedQuerySchema = z.string().refine((text) => {
   return count >= 1 && count <= maxArchivedQueryLength && /\S/u.test(text);
 }, `expected 1 to ${maxArchivedQueryLength} characters, not only white space`);
 
+const archiveCursorSchema = archivedPlaceSchema.extend({
+  /** Where ordinary hits start, and whether more exact hits still come first. */
+  resume: z
+    .object({
+      after: archivedPlaceSchema.nullable(),
+      phase: z.enum(["exact", "ordinary"]),
+    })
+    .optional(),
+});
+
 export const sessionsArchivedParamsSchema = z.object({
   /** Where the previous page ended. The newest archived session first when absent. */
-  before: archivedPlaceSchema.optional(),
+  before: archiveCursorSchema.optional(),
   /** Words that each appear in a session's title or its project's name, ignoring case. */
   query: archivedQuerySchema.optional(),
 });
@@ -562,7 +572,7 @@ export const sessionsArchivedResultSchema = z.object({
   epoch: epochSchema,
   sessions: z.array(sessionEntitySchema).max(maxArchivedPageSessions),
   /** Where this page ended, when more archived sessions may follow; otherwise null. */
-  next: archivedPlaceSchema.nullable(),
+  next: archiveCursorSchema.nullable(),
 });
 
 /** The most ids one `sessions.get` reads. */

@@ -108,6 +108,7 @@ sealed interface EntityData {
         val archivedAt: Long? = null,
         val pullRequest: SessionPull? = null,
         val links: LinkSummary? = null,
+        val search: SessionSearch? = null,
         val fast: Boolean = false,
         val ultracode: Boolean = false,
         val worktree: WorktreeState? = null,
@@ -477,6 +478,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
+        search = readSessionSearch(data),
         links = data.nullable("links") { _, _ -> readLinkSummary(data.fields("links")) },
         pinnedAt = data.nullable("pinnedAt", ::readCount).takeIf { archived == null },
         snoozedUntil = data.nullable("snoozedUntil", ::readCount).takeIf { archived == null },
