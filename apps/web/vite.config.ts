@@ -19,6 +19,15 @@ export default defineConfig({
     withheldGrammars(),
     licenceList(),
     {
+      // Every browser engine the app runs in reads WOFF2, so the two older copies of each font stay out.
+      name: "formula-fonts",
+      enforce: "pre",
+      transform(code, id) {
+        if (id.split("?")[0].endsWith("/katex/dist/katex.css"))
+          return code.replace(/,\s*url\([^)]*\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, "");
+      },
+    },
+    {
       name: "production-csp",
       apply: "build",
       transformIndexHtml() {
