@@ -195,6 +195,131 @@ class SessionCommitTest : ShellFixture() {
         assertTrue(fake.params("git.status").size > reads)
     }
 
+    private suspend fun TestScope.openWithEdit(staged: String? = null): FakeMachine {
+        val fake = openList()
+        fake.pull()
+        fake.account("signed-in")
+        val files = fake.files
+        files.commitText = "Save"
+        files.status = files.status(files.changed("a.kt", staged = staged), branch = "topic")
+        openChanges()
+        return fake
+    }
+
+    private suspend fun TestScope.openMixedChanges(): FakeMachine {
+        val fake = openList()
+        fake.pull()
+        fake.account("signed-in")
+        val files = fake.files
+        files.commitText = "Save"
+        files.status =
+            files.status(
+                files.changed("a.kt", staged = "modified"),
+                files.changed("b.kt"),
+                branch = "topic",
+            )
+        openChanges()
+        return fake
+    }
+
+    private fun TestScope.reselectAll() {
+        way("choose-files")
+        press("choose-1")
+        press("choose-1")
+    }
+
+    @Test
+    fun mixedChangesCommitAllAfterReselecting() = runTest {
+        val fake = openMixedChanges()
+        reselectAll()
+        way("commit-only")
+        assertEquals(JsonPrimitive(true), fake.params("git.stage").singleOrNull()?.get("all"))
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun mixedChangesPublishAllAfterReselecting() = runTest {
+        val fake = openMixedChanges()
+        reselectAll()
+        way("commit-publish")
+        assertEquals(JsonPrimitive(true), fake.params("git.stage").singleOrNull()?.get("all"))
+        assertEquals(1, fake.params("pullRequests.publish").size)
+    }
+
+    @Test
+    fun mixedChangesSuggestTextForTheIndex() = runTest {
+        val fake = openMixedChanges()
+        assertEquals(JsonPrimitive(true), fake.params("git.writeMessage").single()["staged"])
+    }
+
+    @Test
+    fun mixedChangesShowTheStagedCount() = runTest {
+        openMixedChanges()
+        openMenu()
+        press("git-publish")
+        tag("pull-plan").assertTextContains("Commits 1 of 2 changed files", substring = true)
+    }
+
+    @Test
+    fun preparedCommitKeepsTheStagedVersion() = runTest {
+        val fake = openWithEdit("modified")
+        way("commit-only")
+        assertEquals(1, fake.params("git.commit").size)
+        assertTrue(fake.params("git.stage").isEmpty())
+    }
+
+    @Test
+    fun preparedProposalKeepsTheStagedVersion() = runTest {
+        val fake = openWithEdit("modified")
+        openMenu()
+        press("git-publish")
+        assertEquals(1, fake.params("pullRequests.generate").size)
+        assertTrue(fake.params("git.stage").isEmpty())
+    }
+
+    private fun FakeMachine.stageEdit() {
+        files.status = files.status(files.changed("a.kt", staged = "modified"), branch = "topic")
+    }
+
+    private fun FakeMachine.assertPublishedIndex() {
+        val commit = params("pullRequests.publish").single().getValue("commit").jsonObject
+        assertEquals(JsonPrimitive(false), commit["all"])
+        assertTrue(params("git.stage").isEmpty())
+    }
+
+    @Test
+    fun preparedPublishChecksForNewlyStagedChangesOnOlderServers() = runTest {
+        val fake = openWithEdit()
+        openMenu()
+        press("git-publish")
+        fake.stageEdit()
+        press("git-next")
+        fake.assertPublishedIndex()
+    }
+
+    @Test
+    fun preparedQuickPublishChecksForNewlyStagedChangesOnOlderServers() = runTest {
+        val fake = openWithEdit()
+        fake.stageEdit()
+        way("commit-publish")
+        fake.assertPublishedIndex()
+    }
+
+    @Test
+    fun automaticCommitLeavesNewlyStagedFilesToTheServer() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-auto-stage")
+        openList(fake)
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        tag("git-message").performTextInput("Save")
+        way("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertEquals(JsonPrimitive(true), fake.params("git.commit").single()["all"])
+    }
+
     @Test
     fun allFilesAreCommittedThenPushedThenOffered() = runTest {
         val fake = openList()

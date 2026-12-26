@@ -5,6 +5,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
 } from "node:fs";
@@ -36,6 +37,47 @@ vi.setConfig({ testTimeout: 120_000 });
 useWorktreeScene();
 
 describe("moving a session into a worktree", () => {
+  test("an unchanged tracked file keeps its private permissions in both folders", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "private", "data");
+    commitAll(env, repo);
+    const original = join(repo, "private");
+    chmodSync(original, 0o600);
+    const inode = statSync(original).ino;
+    write(repo, "a.txt", "edit");
+    await scene.call("sessions.moveToWorktree", { session, branch: "run" });
+    const { folder } = await scene.details(session);
+    expect(statSync(join(folder, "private")).mode & 0o777).toBe(0o600);
+    expect(statSync(original).mode & 0o777).toBe(0o600);
+    expect(statSync(original).ino).toBe(inode);
+    expect(status()).toBe("");
+  });
+
+  test("clearing keeps private source permissions and leaves unchanged contents in place", async () => {
+    const scene = await open();
+    const session = await inProject(scene);
+    const paths = ["same", "different"];
+    for (const path of paths) write(repo, path, "base");
+    commitAll(env, repo);
+    for (const path of paths) {
+      write(repo, path, "prepared");
+      chmodSync(join(repo, path), 0o600);
+    }
+    git(env, repo, "add", ...paths);
+    write(repo, "same", "base");
+    const original = statSync(join(repo, "same")).ino;
+    await scene.call("sessions.moveToWorktree", { session, branch: "run" });
+    const { folder } = await scene.details(session);
+    for (const path of paths) {
+      expect(statSync(join(folder, path)).mode & 0o777).toBe(0o600);
+      expect(readFileSync(join(repo, path), "utf8")).toBe("base");
+      expect(statSync(join(repo, path)).mode & 0o777).toBe(0o600);
+    }
+    expect(statSync(join(repo, "same")).ino).toBe(original);
+    expect(status()).toBe("");
+  });
+
   test("preserves separate index and work tree bytes, modes, links, deletions and ignored copies at the session cap", async () => {
     const scene = await open({ maxSessions: 1 });
     const session = await inProject(scene);
@@ -57,17 +99,24 @@ describe("moving a session into a worktree", () => {
     chmodSync(join(repo, "mode"), 0o755);
     write(repo, "bin", Buffer.from([0, 255, 1]));
     write(repo, "odd\nname", "work");
+    write(repo, "private", "data");
+    write(repo, "script", "data");
+    chmodSync(join(repo, "private"), 0o600);
+    chmodSync(join(repo, "script"), 0o700);
     const before = status();
     const result = await scene.call("sessions.moveToWorktree", { session, branch: "run" });
     expect(result).toMatchObject({
       session: { id: session, data: { worktree: { branch: "run", state: "ready" } } },
-      moved: { paths: 8, untrackedBytes: 15 },
+      moved: { paths: 10, untrackedBytes: 23 },
       copied: { files: 1 },
       left: { count: 0 },
       submodules: { count: 0 },
     });
     const { folder } = await scene.details(session);
     expect(status(folder)).toEqual(before);
+    expect(["private", "script"].map((path) => statSync(join(folder, path)).mode & 0o777)).toEqual([
+      0o600, 0o700,
+    ]);
     expect(git(env, folder, "show", ":a.txt")).toBe("stage");
     expect(readFileSync(join(folder, "a.txt"), "utf8")).toBe("unstaged");
     expect(readFileSync(join(folder, "bin"))).toEqual(Buffer.from([0, 255, 1]));

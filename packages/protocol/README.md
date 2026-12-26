@@ -1913,6 +1913,8 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 
 ### Files that likely hold a secret
 
+With `git-auto-stage`, `git.commit` accepts optional `all: true`. It stages all changes only when nothing is staged, in the same write slot as the commit. The same rule applies to `pullRequests.publish` with `commit.all`.
+
 The server leaves a new file that most likely holds a secret out of `all`, in `git.stage` and in the commit of `pullRequests.publish`, and marks it with `leftOut` in the status. Staging it by its path always works. The writer of a commit text or of a pull request's text never gets the contents of such a file, new or not. When a commit of `all` in `pullRequests.publish` would hold nothing else, no commit is made, and the branch is published as it is.
 
 A file counts by its name, in any case, or by its beginning:
@@ -2077,7 +2079,7 @@ A session can link to several pull requests, see [Session links](#session-links)
 
 The full link has `number`, nullable `url`, `title`, `state`, `head`, `base`, `headCommit`, `checks`, `checkedAt` (milliseconds since the epoch) and `linkedBy`. A branch lookup writes `branch` and publish writes `published`. The other kinds are in [Session links](#session-links). Treat unfamiliar link kinds like any other link. Checks include a `summary`, full `counts` for passed, failed, pending and skipped, up to 100 `items` with a name, state and nullable URL, and a `truncated` flag.
 
-Publish checks the branch, Git state, remote, sign-in and base before writing. Optional `commit` has a `message` as for `git.commit` and a boolean `all`. When true, it stages all changes first. Otherwise it commits only the index. The commit and push share the folder's Git write slot. Another publish of the session gets `git_busy` until the first finishes. Publish reuses an open or draft pull request without editing it. The reply has `created`, the new `commit` id if any, `pushed` with the remote and branch as in `git.push`, and the full `pullRequest`. If a later step fails, the error message says which Git steps succeeded.
+Publish checks the branch, Git state, remote, sign-in and base before writing. Optional `commit` has a `message` as for `git.commit` and a boolean `all`. When true, it stages all changes first if nothing is staged. Otherwise it commits only the index. The commit and push share the folder's Git write slot. Another publish of the session gets `git_busy` until the first finishes. Publish reuses an open or draft pull request without editing it. The reply has `created`, the new `commit` id if any, `pushed` with the remote and branch as in `git.push`, and the full `pullRequest`. If a later step fails, the error message says which Git steps succeeded.
 
 A turn ending refreshes a session with links or one with an upstream on a forge. Refreshes run one at a time per session and concurrent requests share one follow-up. Within 15 seconds of completion the server returns the stored links. A user refresh with `force: true`, a successful session push and a publish bypass that interval. Background errors leave the session and its links unchanged. There is no polling.
 

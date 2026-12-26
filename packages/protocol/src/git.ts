@@ -325,6 +325,7 @@ export const gitWriteResultSchema = z.object({ status: statusAfterWrite });
 
 export const gitCommitParamsSchema = z.object({
   target: gitTargetSchema,
+  all: z.literal(true).optional(),
   /** Trimmed at both ends before it is checked. */
   message: z
     .string()

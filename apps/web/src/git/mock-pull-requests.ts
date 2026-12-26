@@ -1,6 +1,6 @@
 import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions";
-import { commit, push, stage, type MockRepository } from "./mock-repository";
+import { commit, push, type MockRepository } from "./mock-repository";
 import type { LinkedPullRequest, Published, PublishFields, PullRequestReading } from "./source";
 
 export function summaryOf(link: LinkedPullRequest): PullRequestSummary {
@@ -85,11 +85,7 @@ export function publishSample(
     return failed("The base and head branches are the same.", errorCode.sameBranch);
   let id: string | undefined;
   if (fields.commit) {
-    if (fields.commit.all) {
-      const staged = stage(repo, { all: true });
-      if (!staged.ok) return staged;
-    }
-    const committed = commit(repo, fields.commit.message);
+    const committed = commit(repo, fields.commit.message, fields.commit.all);
     if (!committed.ok) return committed;
     id = committed.value;
   }

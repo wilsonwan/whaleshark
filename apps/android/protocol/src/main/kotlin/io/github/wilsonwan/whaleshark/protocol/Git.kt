@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
 const val GIT_COMMITS = "git-commits"
+const val GIT_AUTO_STAGE = "git-auto-stage"
 
 data class BranchCommit(val id: String, val subject: String, val at: Long)
 
@@ -321,14 +322,15 @@ fun gitUnstage(target: FileTarget, paths: List<String>? = null) =
 fun validCommitMessage(text: String) =
     text.trim().let { it.codePointCount(0, it.length) in 1..MAX_COMMIT_MESSAGE }
 
-/** Commits what is staged. */
-fun gitCommit(target: FileTarget, message: String) =
+/** With [all], stages changes first if the index has no staged changes. */
+fun gitCommit(target: FileTarget, message: String, all: Boolean = false) =
     SessionCall(
         GitWrites.commit,
         buildJsonObject {
             require(validCommitMessage(message))
             fileTarget(target)
             put("message", message)
+            if (all) put("all", true)
         },
     )
 
@@ -360,13 +362,12 @@ fun gitStartBranch(target: FileTarget, hint: String) =
         },
     )
 
-/** Asks for the text of a commit of these [paths], or of every change without them. */
-fun gitWriteMessage(session: String, paths: List<String>? = null) =
+fun gitWriteMessage(session: String, paths: List<String>? = null, staged: Boolean = false) =
     SessionCall(
         GitWrites.writeMessage,
         buildJsonObject {
             put("session", entityId(session))
-            put("staged", false)
+            put("staged", staged)
             if (paths != null) {
                 require(paths.size in 1..MAX_STAGED_PATHS && paths.all(::validFilePath))
                 putJsonArray("paths") { for (path in paths.distinct()) add(path) }
