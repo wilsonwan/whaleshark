@@ -1,3 +1,4 @@
+import type { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
 import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
@@ -659,13 +660,15 @@ export const methods = {
 } as const satisfies Record<string, MethodSpec>;
 
 export type MethodName = keyof typeof methods;
+type CallMethods = typeof methods & typeof webhookMethods;
+export type CallName = keyof CallMethods;
 
-export type Params<M extends MethodName> = z.input<(typeof methods)[M]["params"]>;
+export type Params<M extends CallName> = z.input<CallMethods[M]["params"]>;
 
 /** A method's params, as parsed by its schema: what a server's handler is given. */
-export type ParsedParams<M extends MethodName> = z.output<(typeof methods)[M]["params"]>;
+export type ParsedParams<M extends CallName> = z.output<CallMethods[M]["params"]>;
 
-export type Result<M extends MethodName> = z.output<(typeof methods)[M]["result"]>;
+export type Result<M extends CallName> = z.output<CallMethods[M]["result"]>;
 
 export function isMethodName(name: string): name is MethodName {
   return Object.hasOwn(methods, name);

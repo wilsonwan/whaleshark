@@ -31,8 +31,6 @@ private const val MAX_ZONE_LENGTH = 64
 private const val MAX_RUN_OUTPUT = 2_048
 const val MAX_DAILY_TIMES = 24
 
-private val scheduleId = Regex("[A-Za-z0-9_-]{22}")
-
 /** An outcome this version does not know is read as [UNKNOWN]. */
 enum class RunOutcome(val wire: String) {
     STARTING("starting"),
@@ -140,7 +138,7 @@ data class ScheduleRun(
 data class ScheduleRuns(val runs: List<ScheduleRun>, val more: Boolean)
 
 private fun Fields.scheduleId(key: String) =
-    string(key).also { if (!scheduleId.matches(it)) invalid(at(key), "expected an automation id") }
+    string(key).also { if (!randomId.matches(it)) invalid(at(key), "expected an automation id") }
 
 private fun Fields.outcome() =
     string("outcome").let { word ->
@@ -329,7 +327,7 @@ internal fun readScheduleRuns(f: Fields) =
 
 private fun key(id: String) = buildJsonObject { put("id", id.also { require(isScheduleId(it)) }) }
 
-fun isScheduleId(id: String) = scheduleId.matches(id)
+fun isScheduleId(id: String) = randomId.matches(id)
 
 fun getSchedule(id: String) = SessionCall(SessionMethods.schedule, key(id))
 

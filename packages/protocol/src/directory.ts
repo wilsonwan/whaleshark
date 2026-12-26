@@ -68,7 +68,9 @@ export const subagentSettings = {
   subagentFailures: z.int().min(1).max(10),
 };
 
-export const scheduleIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+const randomId = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
+export const scheduleIdSchema = randomId;
+export const webhookIdSchema = randomId;
 export const missionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const runOutcomeSchema = z.enum([
   "starting",
@@ -735,6 +737,8 @@ export const entityKinds = {
     }),
   },
   mcp: { data: mcpDirectorySchema },
+  /** One entity with id `machine`. Refresh status, list and open history when its revision changes. */
+  webhooks: { data: z.object({ revision: safeCount() }) },
   schedule: {
     data: z.union([
       z.object({ removed: z.literal(true) }),
