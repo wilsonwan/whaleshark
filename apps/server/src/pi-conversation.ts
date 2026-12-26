@@ -218,7 +218,12 @@ export class PiConversation {
     };
     if (this.#ready) return prompt();
     const upTo = this.#output.reference === undefined ? this.#output.copyOf?.upTo : undefined;
-    if (upTo && "before" in upTo) this.#cutCopy(upTo.before);
+    if (upTo && "before" in upTo)
+      return this.#cutCopy(upTo.before, () => this.#open(active, prompt));
+    this.#open(active, prompt);
+  }
+
+  #open(active: Active, prompt: () => void) {
     this.#rpc.send("get_state", (record) => {
       if (!record.success) return this.#fail(piError(record.error, this.#output.clean));
       const id = fields(record.data) ? record.data.sessionId : undefined;
@@ -275,14 +280,15 @@ export class PiConversation {
   }
 
   /** Pi copies a whole conversation only, so its copy is copied once more, up to the entry. */
-  #cutCopy(entryId: string) {
+  #cutCopy(entryId: string, onCut: () => void) {
     this.#rpc.send(
       "fork",
       (record) => {
-        if (!record.success || (fields(record.data) && record.data.cancelled === true))
-          this.#fail(
-            piError(record.error, this.#output.clean, "Pi could not go back to that message."),
-          );
+        if (record.success && fields(record.data) && record.data.cancelled === false)
+          return onCut();
+        this.#fail(
+          piError(record.error, this.#output.clean, "Pi could not go back to that message."),
+        );
       },
       { entryId },
     );
