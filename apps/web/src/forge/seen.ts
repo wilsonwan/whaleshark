@@ -39,23 +39,30 @@ export function isUnread(
   return !!row.unread && (seenHere.get(key(row, project)) ?? 0) < row.updatedAt;
 }
 
+function confirmationKey(
+  row: Pick<ForgePullRequestSummary, "url" | "number">,
+  view: { machine: string; project: string },
+) {
+  return JSON.stringify([view.machine, key(row, view.project)]);
+}
+
 const confirmedHere = new Map<string, number>();
 
 /** Records that the server accepted the pull request as seen at `updatedAt`. */
 export function confirmSeen(
   row: Pick<ForgePullRequestSummary, "url" | "number">,
-  project: string,
+  view: { machine: string; project: string },
   updatedAt: number,
 ) {
-  const id = key(row, project);
+  const id = confirmationKey(row, view);
   confirmedHere.set(id, Math.max(confirmedHere.get(id) ?? 0, updatedAt));
 }
 
 /** Whether the server already accepted the pull request as seen at `updatedAt` or later. */
 export function isConfirmedSeen(
   row: Pick<ForgePullRequestSummary, "url" | "number">,
-  project: string,
+  view: { machine: string; project: string },
   updatedAt: number,
 ) {
-  return (confirmedHere.get(key(row, project)) ?? 0) >= updatedAt;
+  return (confirmedHere.get(confirmationKey(row, view)) ?? 0) >= updatedAt;
 }

@@ -1,7 +1,23 @@
 import { type SessionSource, type Project, failed, type Outcome } from "../sessions";
 import type { filterFor } from "./Filters";
 import { repositoryKey } from "./navigation";
-import type { Reply } from "./source";
+import type { ForgeSource, Reply, Request } from "./source";
+
+export async function readRuns(forge: ForgeSource, params: Request<"runs">) {
+  let result = await forge.runs(params);
+  if (!params.filter?.pullRequest) return result;
+  let unreadable = 0;
+  while (result.ok && !result.value.items.length && result.value.next) {
+    unreadable += result.value.unreadable;
+    result = await forge.runs({ ...params, cursor: result.value.next });
+  }
+  if (result.ok && unreadable)
+    return {
+      ...result,
+      value: { ...result.value, unreadable: unreadable + result.value.unreadable },
+    };
+  return result;
+}
 
 export type Page = Reply<"issues" | "runs" | "pullRequests">;
 export type ListFilter = NonNullable<ReturnType<typeof filterFor>>;
@@ -117,7 +133,7 @@ export async function readProjectPage(
     const params = { limit: 30, ...(cursor && { cursor }), ...(refresh && { refresh: true }) };
     const result =
       filter.tab === "runs"
-        ? await forge.runs({ ...params, filter: filter.value })
+        ? await readRuns(forge, { ...params, filter: filter.value })
         : filter.tab === "issues"
           ? await forge.issues({ ...params, filter: filter.value })
           : await forge.pullRequests({ ...params, filter: filter.value });

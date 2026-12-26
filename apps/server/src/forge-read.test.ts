@@ -52,6 +52,7 @@ function fixture() {
       next: start + limit < total ? String(start + limit) : null,
       total,
       unreadable: 1,
+      capped: false,
     };
   });
   const forge: Forge = {
@@ -85,7 +86,7 @@ function fixture() {
     merge: async () => ({ merged: true, commit: null }),
     setAutoMerge: async () => ({ enabled: false, method: null }),
     setPullRequestState: async () => pull,
-    runBranch: async () => "topic",
+    runBranch: async () => ({ branch: "topic" }),
     listRuns,
     downloadLog: async (_repo, job, sink, request) => {
       expect(request.folders).toContain(folder);
@@ -428,12 +429,12 @@ test("run caches distinguish ids and effective filters and refresh both the list
     expect(branch).toHaveBeenCalledTimes(2);
     await list({ target, filter: { pullRequest: 42, event: "push" } });
     expect(listRuns).toHaveBeenCalledTimes(3);
-    branch.mockResolvedValue("moved");
+    branch.mockResolvedValue({ branch: "moved" });
     await expect(list({ ...params, cursor: fresh.next! })).rejects.toMatchObject({
       code: "invalid_params",
     });
-    expect((await list(params)).total).toBe(1001);
-    expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved" });
+    expect((await list(params)).total).toBe(29);
+    expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved", pullRequest: 42 });
   } finally {
     branch.mockRestore();
     db.close();

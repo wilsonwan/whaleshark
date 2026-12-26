@@ -705,7 +705,7 @@ export class PullRequests {
     }
   }
 
-  /** Looks for the pull request of the checked out branch when none is linked. */
+  /** Looks for the pull request of the checked out branch when no open one is linked. */
   async #find(
     session: string,
     { reason, recovery }: Refresh,
@@ -726,7 +726,7 @@ export class PullRequests {
     if (!lookup) return undefined;
     if (!recovery) {
       const checkout = { branch, forge: lookup.forge.id, repository: lookup.repository };
-      if (pulls.some((pull) => ofBranch(pull, checkout))) return undefined;
+      if (pulls.some((pull) => isOpen(pull) && ofBranch(pull, checkout))) return undefined;
       if (
         pulls.length &&
         branch === (await remoteHead(location.run, location.repository.root, target!.remote))

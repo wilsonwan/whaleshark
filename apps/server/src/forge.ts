@@ -123,6 +123,11 @@ export interface NewPullRequest {
 
 export type Account = Result<"forge.account">;
 
+export interface RunBranch {
+  branch: string;
+  fork?: { repository: string; commit: string };
+}
+
 export interface ForgePage<T> {
   items: T[];
   next: string | null;
@@ -318,14 +323,14 @@ export interface Forge {
     request: ForgeWriteRequest,
   ): Promise<ForgeRunSummary>;
   readonly cache: ForgeCache;
-  runBranch(repository: ForgeRepository, number: number, request: ForgeRequest): Promise<string>;
+  runBranch(repository: ForgeRepository, number: number, request: ForgeRequest): Promise<RunBranch>;
   listRuns(
     repository: ForgeRepository,
-    filter: Omit<ForgeRunFilter, "pullRequest">,
+    filter: ForgeRunFilter & Partial<RunBranch>,
     cursor: string | null,
     limit: number,
     request: ForgeRequest,
-  ): Promise<ForgePage<ForgeRunSummary>>;
+  ): Promise<ForgePage<ForgeRunSummary> & { capped: boolean }>;
   readRun(repository: ForgeRepository, run: string, request: ForgeRequest): Promise<ForgeRun>;
   listIssues(
     repository: ForgeRepository,

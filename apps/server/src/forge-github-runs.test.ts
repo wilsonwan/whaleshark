@@ -193,7 +193,7 @@ test("unusable or mismatched pull request heads cannot widen a list", async () =
   gh.answer({ json: { ...pull, number: 43 } });
   await expect(read()).rejects.toMatchObject(failed);
   gh.answer({ json: { ...pull, head: { ref: "x".repeat(255) } } });
-  expect(await read()).toBe("x".repeat(255));
+  expect(await read()).toEqual({ branch: "x".repeat(255) });
   expect(gh.api().every(({ args }) => args[1] === pulls + "/42")).toBe(true);
 });
 

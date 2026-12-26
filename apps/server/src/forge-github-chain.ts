@@ -1,4 +1,5 @@
 import type { ForgePullRequest } from "@whaleshark/protocol";
+import { isOpen } from "./link-state.ts";
 import { record, text } from "./forge-github-fields.ts";
 import { nodes, nullable, number, pullState } from "./forge-github-map.ts";
 
@@ -42,15 +43,15 @@ export function pullChain(repo: Node, current: Node, scrub?: (value: string) => 
   include(repo.recent);
   const searched = new Set<string>();
 
-  function extend(below: boolean) {
-    while (layers.length < limit) {
+  function extend(below: boolean, capacity = limit) {
+    while (layers.length < capacity) {
       const ref = below ? layers[0]!.base : layers.at(-1)!.head;
       if (ref === main) return;
-      const candidate = [...known.values()].find((p) => (below ? p.head : p.base) === ref);
-      if (!candidate) {
-        if (truncated && !searched.has(ref)) return ref;
-        return;
-      }
+      const matches = [...known.values()].filter((p) => (below ? p.head : p.base) === ref);
+      const open = matches.find(isOpen);
+      if (!open && truncated && !searched.has(ref)) return ref;
+      const candidate = open ?? matches[0];
+      if (!candidate) return;
       if (layers.some((p) => p.number === candidate.number)) return;
       if (below) layers.unshift(candidate);
       else layers.push(candidate);
@@ -59,7 +60,7 @@ export function pullChain(repo: Node, current: Node, scrub?: (value: string) => 
 
   function lookup() {
     const parent = extend(true);
-    const child = extend(false);
+    const child = extend(false, parent ? limit - 1 : limit);
     if (layers.length === limit || (!parent && !child)) return;
     const variables = { ...(parent && { parent }), ...(child && { child }) };
     const declarations = Object.keys(variables)

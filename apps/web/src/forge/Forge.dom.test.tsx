@@ -469,6 +469,23 @@ describe("lists, search and items", () => {
     await press("f", true);
     expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
   });
+  test("a pull filter looks past an empty branch page for matches", async () => {
+    const { forge } = setup();
+    const runs = await forge.runs({ limit: 1 });
+    if (!runs.ok) throw Error();
+    await command("runs");
+    await click(button("Filters"));
+    const list = vi
+      .spyOn(forge, "runs")
+      .mockResolvedValueOnce(ok({ ...runs.value, items: [], next: "more", total: 0 }))
+      .mockResolvedValueOnce(ok({ ...runs.value, next: null, total: 1 }));
+    await change("Pull request number", "100");
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    expect(screen.queryByText("No matching runs.")).toBeNull();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "more" }));
+    expect(row(1001)).toBeTruthy();
+  });
+
   test("run filters cannot be kept", async () => {
     setup();
     await command("issues");
@@ -706,6 +723,27 @@ describe("machines and routes", () => {
     });
   };
   const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
+
+  test("opening the same pull on two machines marks it seen once on each", async () => {
+    const { here, there } = await start();
+    const a = vi.spyOn(here.forge, "markSeen");
+    const b = vi.spyOn(there.forge, "markSeen");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    cleanup.push(() => focus.mockRestore());
+    const view = {
+      kind: "forge",
+      project: whole,
+      machine: forgeId,
+      tab: "pullRequests",
+      item: "123",
+    } as const;
+    await act(async () => showView(view));
+    expect(b).toHaveBeenCalledTimes(1);
+    await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
+    expect(a.mock.calls).toEqual(b.mock.calls);
+    await act(async () => showView(view));
+    expect(b).toHaveBeenCalledTimes(1);
+  });
 
   test("a server without kept filters still offers the usual filters", async () => {
     const { there } = await start();
