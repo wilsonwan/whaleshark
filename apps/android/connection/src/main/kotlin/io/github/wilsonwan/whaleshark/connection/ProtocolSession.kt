@@ -211,6 +211,7 @@ internal class ProtocolSession(
             FOLDER_COMMANDS,
             FOLDER_PINS,
             SavedSettings.FEATURE,
+            SavedSettings.KEPT_FILTERS,
             Hub.FEATURE,
             HubMcp.FEATURE,
             Hub.REACH,

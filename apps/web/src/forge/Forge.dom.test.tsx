@@ -26,6 +26,7 @@ import { folder } from "../sessions/mock-folders";
 import { forgetAllProjectsAnswers } from "./AllList";
 import { reviewCountEveryMs } from "./review-count";
 import { defaultFields, rememberShow, showOf, showsFor, withShow } from "./show";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { restoreRealTimers } from "../test/timers";
 
 describe("lists, search and items", () => {
@@ -459,6 +460,95 @@ describe("lists, search and items", () => {
     await press("f", true);
     expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
   });
+  test("run filters cannot be kept", async () => {
+    setup();
+    await command("issues");
+    await click(button("Filters"));
+    expect(screen.getByText("Keep these filters")).toBeTruthy();
+    await command("runs");
+    await click(button("Filters"));
+    expect(screen.getByLabelText("Branch", { selector: "input" })).toBeTruthy();
+    expect(screen.queryByText("Keep these filters")).toBeNull();
+  });
+
+  test("a name must be new and an oversized setting leaves earlier filters alone", async () => {
+    const items = Array.from({ length: 16 }, (_, i) => ({
+      name: "Work " + i,
+      filter: { labels: Array<string>(5).fill("🌱".repeat(99)) },
+    }));
+    writeSavedSetting("forge.issueFilters", items);
+    setup();
+    await command("issues");
+    await click(button("Filters"));
+    await addLabel("🌱".repeat(100));
+    await click(screen.getByText("Keep these filters"));
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(save.disabled).toBe(true);
+    await change("Name", "Work 0");
+    expect(save.disabled).toBe(true);
+    await change("Name", "Today");
+    await click(save);
+    expect(screen.getByText("No room for these filters.")).toBeTruthy();
+    expect(readSavedSetting("forge.issueFilters")).toEqual(items);
+  });
+
+  test("keep, rename, change, remove and undo an issue filter", async () => {
+    const { forge } = setup();
+    const list = vi.spyOn(forge, "issues");
+    const press = (name: string) => click(screen.getByRole("button", { name }));
+    await command("issues");
+    await click(button("Filters"));
+    await addLabel("missing here");
+    await press("Keep these filters");
+    await change("Name", " First ");
+    await press("Save");
+    await press("More for First");
+    await press("Rename");
+    await change("Name", "Morning");
+    await press("Save");
+    await addLabel("also missing");
+    await press("More for Morning");
+    await press("Use current filters");
+    await press("More for Morning");
+    await press("Remove");
+    expect(readSavedSetting("forge.issueFilters")).toEqual([]);
+    await press("Undo");
+    await change("Author", "Me");
+    await press("Morning");
+    expect(list.mock.lastCall?.[0].filter).toEqual({
+      state: "open",
+      sort: "updated",
+      labels: ["missing here", "also missing"],
+    });
+    expect(await screen.findByText("No matching issues.")).toBeTruthy();
+    expect(readSavedSetting("forge.pullRequestFilters")).toEqual([]);
+  });
+
+  test("twenty pull request filters from another device restore search, sort and draft", async () => {
+    const filter = {
+      state: "merged",
+      query: "book",
+      draft: false,
+      sort: "comments",
+      labels: ["missing"],
+    } as const;
+    writeSavedSetting(
+      "forge.pullRequestFilters",
+      Array.from({ length: 20 }, (_, index) => ({
+        name: "Kept " + index,
+        filter: { ...filter, labels: [...filter.labels] },
+      })),
+    );
+    const { forge } = setup();
+    const list = vi.spyOn(forge, "pullRequests");
+    await click(screen.getByRole("button", { name: "Forge" }));
+    await click(button("Filters"));
+    expect(screen.queryByText("Keep these filters")).toBeNull();
+    await click(screen.getByText("Kept 19"));
+    expect(list.mock.lastCall?.[0].filter).toEqual(filter);
+    expect(within(region()).getByLabelText<HTMLInputElement>("Search").value).toBe("book");
+  });
+
   test("Me and None are the words for yourself and nobody, and five labels are the most", async () => {
     const { forge } = setup();
     await command("issues");
@@ -548,9 +638,9 @@ describe("machines and routes", () => {
     const bind = vi.fn(() => forge);
     source.forge = bind;
     const listeners = new Set<() => void>();
-    const connected = (n: number): ConnectionStatus => ({
+    const connected = (n: number, features: string[] = []): ConnectionStatus => ({
       source: "server",
-      state: connectedState(n, "1", [], id),
+      state: connectedState(n, "1", features, id),
       machine: id,
       live: true,
       tooOld: false,
@@ -563,9 +653,9 @@ describe("machines and routes", () => {
         listeners.delete(listener);
       };
     };
-    function change(n: number) {
+    function change(n: number, features: string[] = []) {
       connection = n
-        ? connected(n)
+        ? connected(n, features)
         : {
             source: "server",
             state: {
@@ -607,6 +697,37 @@ describe("machines and routes", () => {
     });
   };
   const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
+
+  test("a server without kept filters still offers the usual filters", async () => {
+    const { there } = await start();
+    await act(async () =>
+      showView({ kind: "forge", project: whole, machine: forgeId, tab: "issues" }),
+    );
+    await tick();
+    await click(within(region()).getByRole("button", { name: "Filters" }));
+    expect(screen.getByRole("combobox", { name: "Sort" })).toBeTruthy();
+    expect(screen.queryByText("Keep these filters")).toBeNull();
+    await click(within(region()).getByRole("button", { name: "Filters" }));
+    act(() => there.change(2, ["kept-filters"]));
+    await tick();
+    await click(within(region()).getByRole("button", { name: "Filters" }));
+    expect(screen.getByText("Keep these filters")).toBeTruthy();
+  });
+
+  test("All folders offers kept filters when only a listed remote supports them", async () => {
+    const { there, machines } = await start();
+    act(() => {
+      there.change(2, ["kept-filters"]);
+      machines.set([local, { ...remote, selection: undefined }]);
+    });
+    await tick();
+    await act(async () =>
+      showView({ kind: "forge", project: "", machine: "", tab: "issues", all: "chosen" }),
+    );
+    await tick();
+    await click(within(region()).getByRole("button", { name: "Filters" }));
+    expect(screen.getByText("Keep these filters")).toBeTruthy();
+  });
 
   test("the fixed project survives machine filtering, archived links use their own route and the last chosen project wins", async () => {
     const { here, there, machines } = await start();
@@ -766,6 +887,25 @@ describe("All folders", () => {
     renderApp({ source });
     return { source, forge: (id: string) => source.forge(id) };
   }
+
+  test("All folders applies the kept label and order to both repositories", async () => {
+    const filter = { sort: "created", state: "open", labels: ["missing"] } as const;
+    writeSavedSetting("forge.pullRequestFilters", [
+      { name: "Waiting", filter: { ...filter, labels: ["missing"] } },
+    ]);
+    const alpha = vi.fn(createMockForgeSource("alpha").pullRequests);
+    const beta = vi.fn(createMockForgeSource("beta").pullRequests);
+    setup(["alpha", "beta"], { alpha: { pullRequests: alpha }, beta: { pullRequests: beta } });
+    await act(async () => showView(allView));
+    await settle();
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Filters" })),
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Waiting" })));
+    await settle();
+    for (const reads of [alpha, beta]) expect(reads.mock.lastCall?.[0].filter).toEqual(filter);
+    expect(screen.getByText("No matching pull requests.")).toBeTruthy();
+  });
 
   test("All folders lists every project's pull requests waiting for my review, newest first", async () => {
     rememberShow("pullRequests", "needs-review");

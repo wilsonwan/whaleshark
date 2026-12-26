@@ -8,7 +8,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
+import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
+import io.github.wilsonwan.whaleshark.saved.KeptFilter
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
@@ -23,6 +26,7 @@ class ForgeScreenTest : ShellFixture() {
         reviewRequests: Boolean = false,
         revert: Boolean = false,
         sinceLook: Boolean = false,
+        keep: Boolean = false,
     ): FakeMachine {
         val fake =
             FakeMachine(
@@ -39,6 +43,7 @@ class ForgeScreenTest : ShellFixture() {
         if (reviewRequests) fake.features += "review-requests"
         if (revert) fake.features += GITHUB_REVERT
         if (sinceLook) fake.features += "forge-since-look"
+        if (keep) fake.features += "kept-filters"
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -162,10 +167,132 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun desktopSearchWithDefaultStateAndOrderLeavesNoFilterChip() = runTest {
+        browser(keep = true)
+        val filter = ForgeFilter(query = "morning", state = "open", sort = "updated")
+        compose.runOnIdle {
+            app.shared[Settings.pullRequestFilters] = listOf(KeptFilter("Today", filter))
+        }
+        openForgeFilters()
+        tap("kept-filter-0")
+        flush()
+        tag("forge-search").assertTextContains("morning")
+        tap("forge-search-close")
+        flush()
+        tag("forge-filtered").assertDoesNotExist()
+    }
+
+    @Test
+    fun oversizedSaveLeavesEarlierFiltersIntact() = runTest {
+        browser(keep = true)
+        val filter = ForgeFilter(labels = List(5) { "🌱".repeat(99) })
+        val earlier = List(16) { KeptFilter("Work $it", filter) }
+        compose.runOnIdle { app.shared[Settings.pullRequestFilters] = earlier }
+        openForgeFilters()
+        tap("kept-filter-0")
+        flush()
+        openForgeFilters()
+        tag("keep-filters").performScrollTo().performClick()
+        tag("field-Name").performScrollTo().performTextReplacement("Today")
+        tag("save-filter").performScrollTo().performClick()
+        compose.onNodeWithText("No room for these filters.").performScrollTo().assertIsDisplayed()
+        assertEquals(earlier, app.shared[Settings.pullRequestFilters])
+    }
+
+    @Test
+    fun keepAndApplyBeforeSearchStarts() = runTest {
+        val fake = browser(keep = true)
+        tap("forge-ISSUES")
+        flush()
+        tap("forge-search-open")
+        val before = fake.params("forge.issues").size
+        tag("forge-search").performTextReplacement("morning")
+        tap("forge-filters")
+        assertEquals(before, fake.params("forge.issues").size)
+        compose.mainClock.advanceTimeBy(500)
+        flush()
+        tap("keep-filters")
+        tag("field-Name").performTextReplacement("Today")
+        tap("save-filter")
+        assertEquals("morning", app.shared[Settings.issueFilters].single().filter.query)
+        tap("author-me")
+        tap("apply-filters")
+        flush()
+        tag("forge-search").assertTextContains("morning")
+        val fields = fake.params("forge.issues").last().getValue("filter").jsonObject
+        assertEquals(JsonPrimitive("morning"), fields["query"])
+        assertEquals(JsonPrimitive("@me"), fields["author"])
+    }
+
+    @Test
+    fun keptIssueFiltersFromAnotherDeviceWithAMissingLabel() = runTest {
+        val fake = browser(keep = true)
+        tap("forge-ISSUES")
+        flush()
+        openForgeFilters()
+        val filter = ForgeFilter(query = "book", labels = listOf("missing"), sort = "created")
+        compose.runOnIdle {
+            app.shared[Settings.issueFilters] = List(20) { KeptFilter("Work $it", filter) }
+        }
+        tag("keep-filters").assertDoesNotExist()
+        fake.forge.enqueue(
+            "issues",
+            fake.forge.example("issues").changed {
+                put("items", JsonArray(emptyList()))
+                put("next", JsonNull)
+            },
+        )
+        tag("kept-filter-19").performScrollTo().performClick()
+        flush()
+        val fields = fake.params("forge.issues").last().getValue("filter").jsonObject
+        assertEquals(JsonArray(listOf(JsonPrimitive("missing"))), fields["labels"])
+        assertEquals(JsonPrimitive("created"), fields["sort"])
+        assertEquals(JsonPrimitive("book"), fields["query"])
+        tag("forge-search").assertTextContains("book")
+        compose.onNodeWithText("No issues here.").assertExists()
+    }
+
+    @Test
+    fun keptFilters() = runTest {
+        val fake = browser(keep = true)
+        openForgeFilters()
+        tap("author-me")
+        tap("filter-Sort-comments")
+        tap("keep-filters")
+        tag("field-Name").performTextReplacement("Mine")
+        tap("save-filter")
+        tap("filter-more-0")
+        tap("rename-filter")
+        tag("field-Name").performTextReplacement("Today")
+        tap("save-filter")
+        tag("kept-filter-0").assertTextEquals("Today")
+        tap("filter-more-0")
+        tap("remove-filter")
+        tag("kept-filter-0").assertDoesNotExist()
+        tap("undo-filter")
+        tap("assignee-none")
+        tap("filter-more-0")
+        tap("update-filter")
+        tap("clear-filters")
+        tap("kept-filter-0")
+        flush()
+        val fields = fake.params("forge.pullRequests").last().getValue("filter").jsonObject
+        assertEquals(JsonPrimitive("@me"), fields["author"])
+        assertEquals(JsonPrimitive("comments"), fields["sort"])
+        assertEquals(JsonPrimitive("none"), fields["assignee"])
+        tap("forge-ISSUES")
+        flush()
+        openForgeFilters()
+        tag("kept-filter-0").assertDoesNotExist()
+        tag("keep-filters").assertExists()
+    }
+
+    @Test
     fun filtersSummaryAndBack() = runTest {
         val fake = browser()
         openForgeFilters()
         flush()
+        tag("keep-filters").assertDoesNotExist()
         tap("author-me")
         tap("apply-filters")
         flush()

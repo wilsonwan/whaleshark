@@ -57,6 +57,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
+import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 import kotlinx.coroutines.delay
@@ -144,6 +145,7 @@ internal fun ForgeHome(
     }
     val sheet = overview.sheet
     var searching by rememberSaveable(tab) { mutableStateOf(filter.query != null) }
+    var searchKey by rememberSaveable(tab) { mutableStateOf(0) }
     var typed by rememberSaveable(tab) { mutableStateOf(filter.query.orEmpty()) }
     val query = typed.ifBlank { null }
     val searchError = if (tab == ForgeTab.RUNS) null else forgeTextError(typed, 256)
@@ -158,7 +160,12 @@ internal fun ForgeHome(
         submitSearch()
     }
     val only = machines.source(chosen)
-    val filtered = filter.copy(query = null) != ForgeFilter()
+    val filtered =
+        filter.copy(
+            query = null,
+            state = filter.state.takeUnless { it == "open" },
+            sort = filter.sort.takeUnless { it == "updated" },
+        ) != ForgeFilter()
     val loading = shown.any { overview.loading(it) }
     var pulled by remember { mutableStateOf(false) }
     LaunchedEffect(loading) { if (!loading) pulled = false }
@@ -195,6 +202,7 @@ internal fun ForgeHome(
                             overview.choose(it)
                         }
                     },
+                    searchKey = tab to searchKey,
                 ) {
                     searching = false
                     typed = ""
@@ -270,10 +278,27 @@ internal fun ForgeHome(
     if (sheet is ForgeSheet.Filters)
         key(tab) {
             LaunchedEffect(only) { if (only != null) overview.loadChoices(only) }
+            val canKeep = machines.any { machine ->
+                shown.any { it.machine == machine.machine.entry.id } &&
+                    (machine.state as? Connected)?.features?.contains(SavedSettings.KEPT_FILTERS) ==
+                        true
+            }
             ForgeFilters(
                 sheet,
                 only?.let { overview.choices(it) },
                 { overview.sheet = null },
+                query = query,
+                restore =
+                    if (canKeep)
+                        { kept ->
+                            if (kept.query.orEmpty() != typed) {
+                                searchKey++
+                                typed = kept.query.orEmpty()
+                                searching = typed.isNotEmpty()
+                            }
+                            overview.setFilter(kept)
+                        }
+                    else null,
             ) {
                 overview.setFilter(it.copy(query = overview.filter().query))
             }

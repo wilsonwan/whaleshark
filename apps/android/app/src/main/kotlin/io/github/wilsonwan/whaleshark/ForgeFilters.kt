@@ -87,6 +87,8 @@ internal fun ForgeFilters(
     draft: ForgeSheet.Filters,
     choices: ForgeChoices?,
     close: () -> Unit,
+    query: String? = null,
+    restore: ((ForgeFilter) -> Unit)? = null,
     apply: (ForgeFilter) -> Unit,
 ) {
     val tab = draft.tab
@@ -131,6 +133,13 @@ internal fun ForgeFilters(
                 }
                 FilterField("Actor", { filter.actor }) { filter = filter.copy(actor = it) }
             } else {
+                if (restore != null) {
+                    val current = filter.copy(query = query)
+                    KeptFilters(tab, current.takeIf { runCatching { it.json(tab) }.isSuccess }) {
+                        restore(it)
+                        close()
+                    }
+                }
                 Options(
                     "State",
                     listOf("open", "closed", "all") + if (pulls) listOf("merged") else emptyList(),

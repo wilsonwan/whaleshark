@@ -2009,6 +2009,8 @@ One sign-in runs at a time on a machine, and another fails with `setup_busy`. It
 
 ### Forge browser
 
+With `kept-filters`, the apps share `forge.issueFilters` and `forge.pullRequestFilters` as personal settings. Each holds up to 20 entries in menu order, each with a distinct `name` and the `filter` of the corresponding list, including `sort`.
+
 Every read takes a Git `target` with either `project` or `session`. It uses the push remote of that folder on the machine that owns it. The lists and individual issues and pull requests include the `repository` as `{ forge, owner, name }`. Item numbers range from 1 to 2,147,483,647. No text parameter accepts NUL.
 
 - `forge.issues` and `forge.pullRequests` take optional `filter`, `cursor`, `limit` and `refresh`. They return summaries in `items`, the forge's `total`, the count of skipped `unreadable` items, `next` and `capped`. The default limit is 30, with a range of 1 to 50. Only the first 1,000 search results are reachable. When the cap cuts the list short, `capped` is true and `next` is null.

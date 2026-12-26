@@ -87,7 +87,9 @@ private val keptElsewhere = setOf("notify.asked") + FileView.entries.map { it.ra
 private val freeOfValues =
     (SettingNames.everywhere + SettingNames.computer)
         .filter { it.startsWith("readAloud.") }
-        .toSet() - setOf("readAloud.service", "readAloud.skipCode") + "readAloud.deviceVoice"
+        .toSet() - setOf("readAloud.service", "readAloud.skipCode") +
+        "readAloud.deviceVoice" +
+        setOf("forge.issueFilters", "forge.pullRequestFilters")
 
 /** Settings of the shared list that this app has too. */
 private val here
@@ -100,6 +102,8 @@ private val stateNames =
     mapOf(
         PhoneSettings::class.java to
             mapOf(
+                "issueFilters" to setOf("forge.issueFilters"),
+                "pullRequestFilters" to setOf("forge.pullRequestFilters"),
                 "theme" to setOf("theme"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),

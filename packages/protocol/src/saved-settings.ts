@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { issueFilter, pullFilter, type ForgePullRequestFilter } from "./forge.ts";
 import { cloudProviders } from "./dictation.ts";
 import { serverIdSchema } from "./directory.ts";
 import { maxReadAloudSpeed, minReadAloudSpeed, readAloudServices } from "./read-aloud.ts";
@@ -127,6 +129,35 @@ function shortcuts() {
   };
 }
 
+export interface KeptFilter {
+  name: string;
+  filter: ForgePullRequestFilter;
+}
+
+function keptFilters(filter: typeof issueFilter | typeof pullFilter) {
+  const max = 20;
+  const schema = z
+    .array(
+      z.strictObject({
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(maxNameLength)
+          .refine((name) => !/\p{Cc}/u.test(name)),
+        filter: filter.strict(),
+      }),
+    )
+    .max(max)
+    .refine((items) => new Set(items.map((item) => item.name)).size === items.length);
+  return {
+    kind: "filters" as const,
+    max,
+    initial: [] as KeptFilter[],
+    read: (value: unknown): KeptFilter[] | undefined => schema.safeParse(value).data,
+  };
+}
+
 function computers() {
   return {
     kind: "computers" as const,
@@ -218,6 +249,8 @@ export const savedSettings = {
   "forge.pullRequests": everywhere(
     oneOf(["needs-review", "mine", "assigned", "everything"], "everything"),
   ),
+  "forge.issueFilters": everywhere(keptFilters(issueFilter)),
+  "forge.pullRequestFilters": everywhere(keptFilters(pullFilter)),
   "forge.issues": everywhere(oneOf(["assigned", "mine", "everything"], "everything")),
 
   /** The figures the Usage page showed last. */

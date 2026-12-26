@@ -65,6 +65,7 @@ internal val announcedFeatures =
         "folder-commands",
         "folder-pins",
         "saved-settings",
+        "kept-filters",
         "hub",
         "hub-mcp",
         "hub-reach",

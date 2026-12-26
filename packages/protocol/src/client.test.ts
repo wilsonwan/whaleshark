@@ -103,6 +103,7 @@ describe("client connection", () => {
           "github-revert",
           "forge-since-look",
           "saved-settings",
+          "kept-filters",
           "new-folder",
           "other-computers",
           "git-switch",

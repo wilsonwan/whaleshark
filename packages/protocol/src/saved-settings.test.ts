@@ -49,3 +49,26 @@ test.each([
   }
   expect(savedSettings[name].initial).toBe(sizes.default);
 });
+
+test.each(["forge.issueFilters", "forge.pullRequestFilters"] as const)(
+  "%s keeps twenty distinct names with valid filters",
+  (key) => {
+    const items = Array.from({ length: 20 }, (_, i) => ({
+      name: String(i),
+      filter: { sort: "comments", labels: ["unknown"] },
+    }));
+    const { read, belongs } = savedSettings[key];
+    expect(belongs).toBe("everywhere");
+    expect(read(items)).toEqual(items);
+    expect(read([...items, { name: "21", filter: {} }])).toBeUndefined();
+    expect(read([items[0], items[0]])).toBeUndefined();
+    for (const name of ["", " ", "a".repeat(65)])
+      expect(read([{ name, filter: {} }])).toBeUndefined();
+    for (const filter of [{ sort: "wrong" }, { branch: "main" }, { labels: [""] }])
+      expect(read([{ name: "A", filter }])).toBeUndefined();
+    const pulls = [
+      { name: "Ready", filter: { draft: false, checks: "passed", review: "approved" } },
+    ];
+    expect(read(pulls)).toEqual(key === "forge.issueFilters" ? undefined : pulls);
+  },
+);
