@@ -57,6 +57,7 @@ async function setup() {
   write(folder, "a", "hello");
   commitAll(env, folder);
   git(env, folder, "branch", "-M", "topic");
+  const head = git(env, folder, "rev-parse", "HEAD").trim();
   const bin = gh.env.PATH;
   const fail = join(root, "fail");
   writeGitWrapper(
@@ -66,7 +67,7 @@ async function setup() {
 case "$*" in
   *"remote add "*) if test -f '${fail}'; then exit 1; fi;;
   *"push --porcelain"*) if test -f '${fail}-push'; then printf '!\\trefs/heads/topic:refs/heads/topic\\t[remote rejected] (refusing to create workflow without workflow scope)\\n'; exit 1; fi
-    case "$*" in *"auth git-credential"*"--set-upstream"*"origin refs/heads/topic:refs/heads/topic") exit 0;; esac
+    case "$*" in *"auth git-credential"*"origin ${head}:refs/heads/topic") exit 0;; esac
     exit 1;;
 esac
 for arg in "$@"; do if test "$arg" = push; then exit 1; fi; done`,
@@ -197,4 +198,30 @@ test("public creation posts the chosen visibility and pushes the current branch"
   expect(await put("sam", false)).toMatchObject({ branch: "topic", remote: "origin" });
   const post = gh.api().find((call) => call.args[1] === "user/repos" && call.args.includes("POST"));
   expect(JSON.parse(post!.input)).toMatchObject({ name: "garden", private: false });
+});
+
+test("a changed checkout stops GitHub creation before contacting GitHub", async () => {
+  const { gh, env, client, target } = await setup();
+  gh.answer(
+    { code: 1 },
+    { RepositoryOwners: owners, "orgs/team/repos": { status: 201, json: created } },
+  );
+  const checkout = {
+    root: folder,
+    branch: "topic",
+    head: git(env, folder, "rev-parse", "HEAD").trim(),
+  };
+  git(env, folder, "branch", "-m", "other");
+  const failure = await refusal(
+    client.call("git.putOnGitHub", {
+      target,
+      owner: "team",
+      name: "garden",
+      private: true,
+      checkout,
+    }),
+  );
+  expect(failure.message).toContain("checkout changed");
+  expect(gh.api()).toEqual([]);
+  expect(git(env, folder, "remote")).toBe("");
 });

@@ -981,3 +981,11 @@ test("a pending suggestion cannot publish to an unnamed base", async () => {
   source.pending()[0]!.release();
   store.dispose();
 });
+
+test("ordinary push carries the displayed checkout", async () => {
+  const { source, store } = await started();
+  const push = vi.spyOn(source, "push");
+  const { root, branch, head } = repositoryOf(store);
+  await store.push();
+  expect(push).toHaveBeenCalledWith("s1", undefined, undefined, { root, branch, head });
+});

@@ -311,16 +311,28 @@ export class GitWriter {
           "This branch has no upstream, so there is nothing to pull. Push it first.",
         );
       }
-      const remote = await upstreamRemote(scene, branch);
-      const output = await scene.run({
-        cwd: scene.repository.root,
-        args: ["pull", "--ff-only", "--no-rebase", "--no-autostash"],
-        maxStdout: maxWriteStdoutBytes,
-        overflow: "drop",
-      });
+      const { remote, name: remoteName } = await upstreamRemote(scene, branch);
+      const merge = await configValue(scene, `branch.${branch}.merge`);
+      if (!merge) throw new MethodError(errorCode.noUpstream, "The upstream changed.");
+      const run = (args: string[]) =>
+        scene.run({
+          cwd: scene.repository.root,
+          args,
+          maxStdout: maxWriteStdoutBytes,
+          overflow: "drop",
+        });
+      const fetched = await run(["fetch", "--end-of-options", remoteName, merge]);
+      if (fetched.code !== 0)
+        throw authenticationFailure(fetched.stderr, remote) ?? failed(scene, fetched.stderr);
+      checkCheckout(await statusBefore(scene), { root: before.root, branch, head: before.head });
+      const output = await run([
+        "merge",
+        "--ff-only",
+        "--no-autostash",
+        "--no-overwrite-ignore",
+        "FETCH_HEAD",
+      ]);
       if (output.code !== 0) {
-        const signIn = authenticationFailure(output.stderr, remote);
-        if (signIn !== undefined) throw signIn;
         const after = await statusAfter(scene);
         const now = after?.repository?.upstream;
         if (now?.ahead && now.behind) {
@@ -343,7 +355,8 @@ export class GitWriter {
   ): Promise<Result<"git.push">> {
     return this.#remote("git.push", params, owner, async (scene) => {
       const before = await statusBefore(scene);
-      const { expected } = params;
+      const { expected, checkout } = params;
+      checkCheckout(before, checkout, "The checkout changed. Nothing was pushed.");
       checkCheckout(
         before,
         expected,
@@ -380,7 +393,7 @@ export class GitWriter {
         remote,
         branch,
         before.upstream !== null,
-        expected?.head,
+        expected?.head ?? checkout?.head,
       );
       return { ...pushed, status: await statusAfter(scene) };
     });
@@ -464,6 +477,7 @@ export class GitWriter {
   putOnGitHub(params: ParsedParams<"git.putOnGitHub">, publication: Publication) {
     return this.#write("git.putOnGitHub", params.target, async (scene) => {
       const before = await statusBefore(scene);
+      checkCheckout(before, params.checkout, "The checkout changed. Nothing was pushed.");
       checkNoOperation(before);
       const branch = checkBranch(before);
       return publishBranch(scene, before, branch, params, publication);
@@ -961,7 +975,7 @@ async function publishBranch(
     }
     progress = "Created " + path + " and added origin. Could not push.";
     const tool = await github.program(request());
-    const pushed = await pushBranch(scene, "origin", branch, false, undefined, tool);
+    const pushed = await pushBranch(scene, "origin", branch, false, before.head, tool);
     receipt.clear();
     return { ...pushed, status: await statusAfter(scene) };
   } catch (error) {
@@ -1287,12 +1301,13 @@ async function selectRemote(
   return useRemote(scene, remote);
 }
 
-async function upstreamRemote(scene: Scene, branch: string): Promise<string> {
+async function upstreamRemote(scene: Scene, branch: string) {
   const value = await configValue(scene, `branch.${branch}.remote`);
-  if (value === undefined) return "the remote";
-  if ((await remoteNames(scene)).includes(value)) return useRemote(scene, value);
+  if (value === undefined) throw new MethodError(errorCode.noUpstream, "The upstream changed.");
+  if ((await remoteNames(scene)).includes(value))
+    return { remote: await useRemote(scene, value), name: value };
   scene.remoteUrls.push(value);
-  return "the remote";
+  return { remote: "the remote", name: value };
 }
 
 async function useRemote(scene: Scene, remote: string): Promise<string> {

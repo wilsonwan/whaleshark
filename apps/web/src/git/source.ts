@@ -121,6 +121,7 @@ export interface GitSource {
     session: string,
     run?: string,
     expected?: Params<"git.push">["expected"],
+    checkout?: Params<"git.push">["checkout"],
   ) => Promise<Outcome<PushResult>>;
   supportsGitHubCreation: () => boolean;
   owners: (session: string) => Promise<Outcome<RepositoryOwners>>;

@@ -1,3 +1,4 @@
+import { checkoutChanged } from "./publish";
 import {
   errorCode,
   gitSwitchFeature,
@@ -6,6 +7,7 @@ import {
   type Result,
   putOnGitHubFeature,
   gitPushExpectedFeature,
+  gitPushCheckoutFeature,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
@@ -77,6 +79,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let autoStage = false;
   let checksPublish = false;
   let checksPush = false;
+  let checksCheckout = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
@@ -87,6 +90,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
     checksPublish = state.state === "connected" && state.features.includes("pull-publish-expected");
+    checksCheckout = state.state === "connected" && state.features.includes(gitPushCheckoutFeature);
     checksPush = state.state === "connected" && state.features.includes(gitPushExpectedFeature);
     several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
@@ -125,6 +129,13 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       return failed(message, outcome.code);
     }
     return failed(appFailures[outcome.reason]);
+  }
+
+  async function checkStatus(session: string, checkout: Params<"git.push">["checkout"]) {
+    const latest = await call("git.status", { target: { session } });
+    if (!latest.ok) return latest;
+    if (checkoutChanged(latest.value.repository, checkout))
+      return failed<never>("The checkout changed. Nothing was pushed.");
   }
 
   const reading = (outcome: Outcome<Result<"pullRequests.get">>): Outcome<PullRequestReading> =>
@@ -204,22 +215,35 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.fetch", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     pull: (session, run): Promise<Outcome<PullResult>> =>
       call("git.pull", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
-    push: (session, run, expected): Promise<Outcome<PushResult>> =>
-      expected && !checksPush
-        ? Promise.resolve(
-            failed(
-              "Committed, but this server cannot check the branch and commit. Check them and push separately.",
-            ),
-          )
-        : call(
-            "git.push",
-            { target: { session }, ...(run && { run }), ...(expected && { expected }) },
-            gitWriteTimeoutsMs.remote,
-          ),
+    push: async (session, run, expected, checkout): Promise<Outcome<PushResult>> => {
+      if (expected && !checksPush)
+        return failed(
+          "Committed, but this server cannot check the branch and commit. Check them and push separately.",
+        );
+      const refusal = checkout && !checksCheckout && (await checkStatus(session, checkout));
+      if (refusal) return refusal;
+      return call(
+        "git.push",
+        {
+          target: { session },
+          ...(run && { run }),
+          ...(expected && { expected }),
+          ...(checkout && checksCheckout && { checkout }),
+        },
+        gitWriteTimeoutsMs.remote,
+      );
+    },
     supportsGitHubCreation: () => creation,
     owners: (session) => call("git.repositoryOwners", { target: { session } }),
-    putOnGitHub: (session, fields) =>
-      call("git.putOnGitHub", { target: { session }, ...fields }, gitWriteTimeoutsMs.remote),
+    putOnGitHub: async (session, { checkout, ...fields }) => {
+      const refusal = checkout && !checksCheckout && (await checkStatus(session, checkout));
+      if (refusal) return refusal;
+      return call(
+        "git.putOnGitHub",
+        { target: { session }, ...fields, ...(checksCheckout && checkout && { checkout }) },
+        gitWriteTimeoutsMs.remote,
+      );
+    },
     close: stopStates,
   };
 }

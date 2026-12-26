@@ -92,7 +92,7 @@ export type SuggestionState =
   | { kind: "unsupported" };
 
 export interface GitSnapshot extends PullRequestState {
-  creating?: boolean;
+  creating?: RepositoryFields["checkout"];
   readingConnection?: number | null;
   form: SavedDraft | null;
   suggestion: SuggestionState | null;
@@ -1041,30 +1041,39 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     },
     offersGitHub: (repo) => !!repo.noRemote && source.supportsGitHubCreation(),
     owners: () => source.owners(session),
-    cancelCreation: () => set({ creating: false, notice: null }),
+    cancelCreation: () => set({ creating: undefined, notice: null }),
     putOnGitHub: async (fields) => {
+      const checkout = snapshot.creating;
+      if (!checkout) return;
       const current = repository();
       const result = await write(
         "putOnGitHub",
         !!current?.head &&
           pushAvailability(current, moment()).enabled &&
           source.supportsGitHubCreation(),
-        () => source.putOnGitHub(session, fields),
+        () => source.putOnGitHub(session, { ...fields, checkout }),
         () => null,
       );
-      if (result?.ok) set({ creating: false });
+      if (result?.ok) set({ creating: undefined });
     },
     push: async (primary = false) => {
       const current = repository();
+      const checkout =
+        current?.branch && current.head
+          ? { root: current.root, branch: current.branch, head: current.head }
+          : undefined;
       if (current?.noRemote && source.supportsGitHubCreation()) {
-        if (current.head && pushAvailability(current, moment()).enabled)
-          set({ creating: true, notice: null });
+        if (checkout && pushAvailability(current, moment()).enabled)
+          set({ creating: checkout, notice: null });
         return;
       }
       await write(
         "push",
         current !== null && pushAvailability(current, moment()).enabled,
-        (run) => source.push(session, run),
+        (run) =>
+          checkout
+            ? source.push(session, run, undefined, checkout)
+            : Promise.resolve(failed<never>("Make a commit first.")),
         pushedText,
         primary,
       );

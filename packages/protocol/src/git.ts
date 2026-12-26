@@ -433,11 +433,13 @@ export const gitPullResultSchema = z.object({
   status: statusAfterWrite,
 });
 
+const pushCheckout = gitCheckoutSchema
+  .omit({ repository: true })
+  .extend({ head: gitCommitIdSchema });
+
 export const gitPushParamsSchema = gitTargetParamsSchema.extend({
-  expected: gitCheckoutSchema
-    .omit({ repository: true })
-    .extend({ head: gitCommitIdSchema })
-    .optional(),
+  expected: pushCheckout.optional(),
+  checkout: pushCheckout.optional(),
 });
 
 export const gitPushResultSchema = z.object({
