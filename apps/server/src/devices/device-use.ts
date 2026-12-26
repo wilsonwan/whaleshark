@@ -37,6 +37,7 @@ interface Use {
   act?: DeviceAct;
   actedAt: number;
   touchedAt?: number;
+  taken?: boolean;
   touches: number;
 }
 
@@ -86,9 +87,18 @@ export class DeviceUses {
     if (!isKnown) this.#update();
   }
 
+  take(device: string, session: string) {
+    const use = this.#use(device);
+    use.taken = true;
+    use.session = session;
+    use.touches++;
+    this.#update();
+  }
+
   giveBack(device: string): void {
     const use = this.#uses.get(device);
     if (!use) return;
+    use.taken = false;
     use.touchedAt = undefined;
     this.#update();
   }
@@ -136,7 +146,7 @@ export class DeviceUses {
 
   /**
    * Does the work once no person and no other agent uses the device. Rejects with `DeviceBusy` after
-   * a minute, and with the reason of the signal when that fires first.
+   * a minute outside an explicit takeover, and with the reason of the signal when that fires first.
    */
   async run<T>(
     device: string,
@@ -145,14 +155,22 @@ export class DeviceUses {
     signal: AbortSignal,
     work: () => Promise<T>,
   ): Promise<T> {
-    const until = this.#options.clock.now() + maxWaitMs;
+    let until = this.#options.clock.now() + maxWaitMs;
     const use = this.#use(device);
     const check = this.guard(device, act);
     const turn = (attempt: () => Use | DeviceBusy) =>
-      this.#turn(signal, until, () => {
-        check();
-        return attempt();
-      });
+      this.#turn(
+        signal,
+        () => {
+          const now = this.#options.clock.now();
+          if (use.taken) until = now + maxWaitMs;
+          return until - now;
+        },
+        () => {
+          check();
+          return attempt();
+        },
+      );
     await turn(() => this.#claim(use, session));
     try {
       await turn(() => this.#begin(device, use, act));
@@ -187,13 +205,17 @@ export class DeviceUses {
   }
 
   /** Asks again whenever something changed. `attempt` takes the turn at once when it is free. */
-  async #turn(signal: AbortSignal, until: number, attempt: () => Use | DeviceBusy): Promise<Use> {
+  async #turn(
+    signal: AbortSignal,
+    timeLeft: () => number,
+    attempt: () => Use | DeviceBusy,
+  ): Promise<Use> {
     for (;;) {
       signal.throwIfAborted();
       const got = attempt();
       if (!(got instanceof DeviceBusy)) return got;
       const { clock } = this.#options;
-      const left = until - clock.now();
+      const left = timeLeft();
       if (left <= 0) throw got;
       const next = new Promise<void>((resolve) => {
         const go = () => {
@@ -226,13 +248,14 @@ export class DeviceUses {
   }
 
   #ownerOf(use: Use): string | undefined {
-    if (!use.session || use.calls > 0) return use.session;
+    if (use.taken || !use.session || use.calls > 0) return use.session;
     const isKept = this.#options.clock.now() - use.actedAt < keepMs;
     return isKept && this.#options.isWorking(use.session) ? use.session : undefined;
   }
 
   /** The milliseconds until the agent goes on, or 0 when no person uses the device. */
   #personLeft(device: string, use: Use): number {
+    if (use.taken) return personMs;
     if (use.touchedAt === undefined) return 0;
     if (this.#options.isHeld(device)) return personMs;
     return Math.max(0, use.touchedAt + personMs - this.#options.clock.now());

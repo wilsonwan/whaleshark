@@ -3,7 +3,8 @@ import type { Session } from "../sessions";
 
 /** The person asked for the list, also where only one device can be shown. */
 export const wholeList = Symbol("list");
-type Choice = string | typeof wholeList;
+export const sessionDesktop = Symbol("desktop");
+type Choice = typeof sessionDesktop | string | typeof wholeList;
 type SessionKey = Pick<Session, "machine" | "id">;
 
 /** The session of the conversation around it. */
@@ -28,8 +29,8 @@ export function chooseDevice(session: SessionKey, choice: Choice): void {
   for (const listener of listeners) listener();
 }
 
-export const useChosenDevice = (session: Session) =>
-  useSyncExternalStore(subscribe, () => chosen.get(keyOf(session)));
+export const useChosenDevice = (session: Session | null) =>
+  useSyncExternalStore(subscribe, () => (session ? chosen.get(keyOf(session)) : undefined));
 
 export interface BuildChoice {
   seq?: number | undefined;

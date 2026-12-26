@@ -338,10 +338,12 @@ export class Devices {
       if (answer?.type === "renew") line.restart();
       const input = answer ? undefined : decodeDeviceInput(data);
       if (view.desktop) {
+        if (answer || (!view.desktop.controls && this.#controller(device))) return;
         const action = input ?? decodeDesktopInput(data);
         if (
           !action ||
           action.type === "rotate" ||
+          (action.type === "pointer" && action.buttons > 7 && !view.desktop.controls) ||
           (action.type === "key" && ["home", "back", "recents"].includes(action.key)) ||
           (action.type === "touch" && (action.finger !== 0 || !view.fingers.touch(action)))
         )
@@ -357,6 +359,38 @@ export class Devices {
       );
     this.#views.add(view);
     return view;
+  }
+
+  #controller(device: string) {
+    return [...this.#views].find((view) => view.device === device && view.desktop?.controls);
+  }
+
+  control(transfers: Transfers, transfer: number, action: "take" | "copy") {
+    const view = [...this.#views].find(
+      (v) => v.client?.transfers === transfers && v.client.transfer === transfer,
+    );
+    if (!view?.desktop)
+      throw new MethodError(errorCode.notFound, "This desktop is no longer shown.");
+    if (action === "copy") {
+      if (!view.desktop.controls) throw new MethodError(errorCode.failed, "Take over first.");
+      return { text: view.desktop.clipboard };
+    }
+    if (!view.desktop.controls && this.#controller(view.device))
+      throw new MethodError(errorCode.conflict, "Another window controls this desktop.");
+    const session = this.desktops?.rows().find((row) => row.id === view.device)?.session;
+    if (!session) throw new MethodError(errorCode.notFound, "That desktop has stopped.");
+    view.desktop.controls = true;
+    this.uses.take(view.device, session);
+    return {};
+  }
+
+  giveBack(transfers: Transfers, device: string) {
+    const owner = this.#controller(device);
+    if (owner?.desktop) {
+      if (owner.client?.transfers !== transfers) return;
+      owner.desktop.giveBack();
+    }
+    this.uses.giveBack(device);
   }
 
   detach(transfers: Transfers, transfer: number): void {
@@ -426,6 +460,7 @@ export class Devices {
 
   #leave(view: View): void {
     if (view.desktop) {
+      if (view.desktop.controls) this.uses.giveBack(view.device);
       const closed = view.desktop.stop();
       this.#closing.add(closed);
       void closed.then(() => this.#closing.delete(closed));

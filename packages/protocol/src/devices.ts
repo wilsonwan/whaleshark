@@ -12,6 +12,7 @@ import { boundedText } from "./messages.ts";
 
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
+export const desktopControlFeature = "desktop-control";
 export const agentDesktopsFeature = "agent-desktops";
 /** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
 export const deviceUseFeature = "device-use";
@@ -217,6 +218,10 @@ export const deviceMethods = {
       quality: z.enum(deviceQualities),
     }),
     result: z.object({}),
+  },
+  "devices.control": {
+    params: z.object({ transfer: transferSchema, action: z.enum(["take", "copy"]) }),
+    result: z.object({ text: z.string().optional() }),
   },
   /** Lets the agent go on that waits because a person used the device. */
   "devices.giveBack": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },

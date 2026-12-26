@@ -2824,12 +2824,14 @@ A desktop starts at 1280 × 800. A size change precedes the next full picture. A
 
 Input works in all three qualities. Finger 0 holds the left button, scroll moves the wheel and text may temporarily replace the desktop clipboard to paste Unicode. Rotate and Android Home do nothing. Two more client frames use the same big-endian numbers and places as above. `encodeDesktopInput` makes them. Receivers without the feature skip them.
 
-| First byte | Then                                                                                                           |
-| ---------- | -------------------------------------------------------------------------------------------------------------- |
-| 8, pointer | One byte for all buttons held (1 left, 2 middle, 4 right, added together, 0 for hover), then the 4-byte place. |
-| 9, keysym  | One byte for down (1) or up (0), then the unsigned 4-byte X keysym.                                            |
+| First byte | Then                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 8, pointer | One byte for all buttons held (1 left, 2 middle, 4 right, plus 8 and 16 for the two side buttons during explicit control, added together, 0 for hover), then the 4-byte place. |
+| 9, keysym  | One byte for down (1) or up (0), then the unsigned 4-byte X keysym.                                                                                                            |
 
-The server releases held buttons and keys when the transfer ends. The same rules for handing control back to an agent apply as on an emulator.
+The server releases held buttons and keys when the transfer ends. Ordinary input follows the same rules for handing control back to an agent as on an emulator.
+
+With both `agent-desktops` and `desktop-control` negotiated, `devices.control` takes `{ transfer, action }` on an attached desktop. With `action: "take"` it returns `{}` and holds the device for this view even without input. Another view cannot take it until this one calls `devices.giveBack` or its transfer ends. Agent input and requests to open programs wait throughout the hold, even past the usual minute. With `action: "copy"` the controlling view gets `{ text }`, the latest text from the desktop clipboard, or an empty string if none is available. Paste uses the usual text frames. Side buttons use the TigerVNC extended mouse button encoding when the display supports it. Without `desktop-control` the ordinary input timeout applies and the desktop app offers watch only.
 
 On Linux x64 and arm64, agents that receive the server’s tools can use their session’s own desktop. The first call starts it if needed. If TigerVNC, Openbox or D-Bus is missing, the tool names the missing programs and gives the installation command on Debian, Ubuntu, Fedora and Arch. Only a person can approve downloading [cua-driver 0.86.0](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.86.0), even in full access. The server checks the archive’s SHA-256 and keeps the program in its data folder. Each desktop runs a separate copy until it stops.
 

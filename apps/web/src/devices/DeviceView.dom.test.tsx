@@ -6,9 +6,10 @@ import {
   type Device,
   type Params,
 } from "@whaleshark/protocol";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { moveDevicesOut } from "./moved-out";
+import { handledShortcut } from "../test/keys";
 import { resetToolTabs } from "../test/app";
 import { agentWith } from "../test/agents";
 import { showView } from "../history";
@@ -231,6 +232,10 @@ function secondWindow() {
   const frame = document.body.appendChild(document.createElement("iframe"));
   const own = frame.contentWindow!;
   const page = own.document;
+  vi.spyOn(
+    page.createElement("canvas").constructor.prototype as HTMLCanvasElement,
+    "getContext",
+  ).mockReturnValue({ drawImage } as never);
   const close = vi.fn(() => void own.dispatchEvent(new Event("pagehide")));
   own.close = close;
   const open = vi.spyOn(window, "open").mockReturnValue(own);
@@ -721,4 +726,71 @@ test("the phone that the agent of the session uses is shown, and says when it sl
   expect(screen.queryByText("The screen is off")).toBeNull();
   await at.changed({ tools: "ready", devices: [{ ...used, isAsleep: true }] });
   screen.getByText("The screen is off");
+});
+
+test("the tools menu opens the session desktop in one press and its own window starts wide", async () => {
+  const second = secondWindow();
+  const at = await startApp(["devices", "agent-desktops", "desktop-control"]);
+  await at.user.click(screen.getByRole("button", { name: "Tools pane" }));
+  await at.list({
+    tools: "missing",
+    devices: [
+      {
+        kind: "desktop",
+        name: "Work",
+        id: "desktop/1",
+        session: "s1",
+        platform: "linux",
+        state: "ready",
+      },
+      pixel,
+    ],
+  });
+  await at.user.click(await screen.findByRole("button", { name: /Device · Linux desktop/ }));
+  expect((await at.attached()).device).toBe("desktop/1");
+  vi.spyOn(window.screen, "availWidth", "get").mockReturnValue(1920);
+  await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
+  await second.inside.findByRole("img", { name: "Screen of Work" });
+  const { transfer } = await at.attached();
+  const image = { isFull: true, isImage: true, time: 1, bytes: new Uint8Array(8) };
+  await at.frames(transfer, encodeDeviceSize(1080, 2400), ...encodeDevicePicture(image, 99));
+  const clipboard = { readText: vi.fn(async () => "paste here"), writeText: vi.fn() };
+  Object.defineProperty(second.own.navigator, "clipboard", {
+    value: clipboard,
+    configurable: true,
+  });
+  const click = (name: string) => at.user.click(second.inside.getByRole("button", { name }));
+  const answer = async (value: object) =>
+    act(async () => {
+      at.fake.replyTo("devices.control", result(value));
+      await flush();
+    });
+  await click("Take over");
+  await answer({});
+  await click("Paste text on desktop");
+  expect(clipboard.readText).toHaveBeenCalledOnce();
+  await click("Copy text from desktop clipboard");
+  await answer({ text: "from Linux" });
+  expect(clipboard.writeText).toHaveBeenCalledWith("from Linux");
+  const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+  const field = second.inside.getByRole("textbox", { name: /F8/ });
+  fireEvent.keyDown(field, { key: "k", ctrlKey: true });
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  fireEvent.keyDown(field, { key: "F8" });
+  handledShortcut(second.page.activeElement!, "k", { ctrlKey: true });
+  expect(focus).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  fireEvent.keyDown(second.page.activeElement!, { key: "k", ctrlKey: true });
+  await screen.findByRole("dialog", { name: "Command palette" });
+  expect(focus).toHaveBeenCalled();
+  await at.user.keyboard("{Escape}");
+  await click("Give back");
+  expect(second.open.mock.calls[0]?.[2]).toContain("width=1280");
+  await at.user.click(second.inside.getByRole("button", { name: /Show all devices/ }));
+  expect(second.open).toHaveBeenCalledOnce();
+  await at.user.click(second.inside.getByRole("button", { name: "Stop Work" }));
+  expect(at.requests("devices.stop")[0]?.params).toEqual({ device: "desktop/1" });
+  await at.user.click(screen.getByRole("button", { name: /^Linux desktop/ }));
+  expect(second.close).toHaveBeenCalledOnce();
+  await screen.findByRole("img", { name: "Screen of Work" });
 });

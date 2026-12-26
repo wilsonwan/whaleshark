@@ -4,6 +4,8 @@ import { DesktopControl } from "./desktop-input.ts";
 import { desktopPng } from "./desktop-png.ts";
 import { openRfb, readRfb, request } from "./rfb.ts";
 
+type DesktopMessage = DesktopInput | DeviceInput | "confirm" | "renew" | "stop" | "release" | "low";
+
 async function watch(
   port: MessagePort,
   { path, quality }: { path: string; quality: DeviceQuality },
@@ -41,7 +43,7 @@ async function watch(
       request(socket, current, !full);
     }
   };
-  port.on("message", (input: DesktopInput | DeviceInput | "confirm" | "renew" | "stop" | "low") => {
+  port.on("message", (input: DesktopMessage) => {
     if (stopped) return;
     if (input === "stop") {
       stopped = true;
@@ -51,7 +53,8 @@ async function watch(
       port.close();
       socket.end();
       setTimeout(() => socket.destroy(), 500).unref();
-    } else if (input === "low") quality = "low";
+    } else if (input === "release") control.release();
+    else if (input === "low") quality = "low";
     else if (input === "confirm") {
       waiting = false;
       advance();
@@ -76,7 +79,13 @@ async function watch(
         advance();
       },
       (data, extended) => {
-        if (!stopped) control.cut(data, extended);
+        if (stopped) return;
+        const previous = control.clipboard;
+        control.cut(data, extended);
+        if (previous !== control.clipboard) port.postMessage({ clipboard: control.clipboard });
+      },
+      () => {
+        control.extendedButtons = true;
       },
     );
   } catch (error) {

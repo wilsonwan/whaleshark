@@ -5,6 +5,7 @@ describe("compatibility", () => {
   test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
       "agent-desktops",
+      "desktop-control",
       "dictation",
       "portForwardStreams",
       "portForwardFamily",

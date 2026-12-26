@@ -1,5 +1,7 @@
 import {
   encodeDeviceAnswer,
+  encodeDesktopInput,
+  type DesktopInput,
   encodeDeviceInput,
   type DeviceAnswer,
   type DeviceEnding,
@@ -24,7 +26,8 @@ export type ScreenMessage = Uint8Array | { ended: DeviceEnding } | null;
 export interface ShownScreen {
   reply: Promise<Outcome<unknown>>;
   answer(answer: DeviceAnswer): void;
-  act(input: DeviceInput): void;
+  act(input: DeviceInput | DesktopInput): void;
+  control(action: "take" | "copy"): Promise<Outcome<{ text?: string | undefined }>>;
   close(): void;
 }
 
@@ -38,6 +41,7 @@ export interface DevicePort {
   ): ShownScreen;
   /** Lets the agent go on that waits because the person used the device. */
   giveBack(device: string): void;
+  startDesktop(session: string): Promise<Outcome<{ device: string }>>;
   /** Starts an emulator, or lets it wait. `device` in the answer is its id from then on. */
   start(device: string): Promise<Outcome<{ device: string }>>;
   /** Stops an emulator, or ends its wait. */
@@ -109,6 +113,7 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
       giveBack(device) {
         void call("devices.giveBack", { device });
       },
+      startDesktop: (session) => call("devices.start", { session }),
       start: (device) => call("devices.start", { device }),
       stop: (device) => call("devices.stop", { device }),
       create: (settings) => call("devices.create", { settings }),
@@ -143,7 +148,15 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
         return {
           reply: call("devices.attach", { device, transfer, quality }),
           answer: (answer) => server.sendData?.(transfer, encodeDeviceAnswer(answer), connection),
-          act: (input) => server.sendData?.(transfer, encodeDeviceInput(input), connection),
+          control: (action) => call("devices.control", { transfer, action }),
+          act: (input) =>
+            server.sendData?.(
+              transfer,
+              input.type === "pointer" || input.type === "keysym"
+                ? encodeDesktopInput(input)
+                : encodeDeviceInput(input),
+              connection,
+            ),
           close() {
             stopData?.();
             stopEvents();

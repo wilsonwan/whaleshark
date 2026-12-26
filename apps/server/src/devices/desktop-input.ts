@@ -27,6 +27,7 @@ const utf8 = 1;
 export class DesktopControl {
   readonly #write: (bytes: Buffer) => void;
   readonly #held = new Set<number>();
+  extendedButtons = false;
   #buttons = 0;
   #x = 0;
   #y = 0;
@@ -59,7 +60,11 @@ export class DesktopControl {
   }
 
   #pointer(buttons: number) {
-    const bytes = Buffer.of(5, buttons, 0, 0, 0, 0);
+    // ExtendedPointerEvent reserves bit seven for an extra byte after the coordinates.
+    const extra = buttons >> 7;
+    const bytes = Buffer.alloc(extra ? 7 : 6);
+    bytes.set([5, (buttons & 127) | (extra ? 128 : 0)]);
+    if (extra) bytes[6] = extra;
     bytes.writeUInt16BE(this.#x, 2);
     bytes.writeUInt16BE(this.#y, 4);
     this.#write(bytes);
@@ -97,7 +102,9 @@ export class DesktopControl {
         this.#right = this.#wheel(this.#right + input.right, 32, 64);
         return;
       case "pointer":
-        this.#buttons = input.buttons;
+        // RFB buttons 4–7 are wheels. The side buttons are 8 and 9.
+        this.#buttons =
+          (input.buttons & 7) | (this.extendedButtons ? (input.buttons & 24) << 4 : 0);
         break;
       case "touch":
         if (input.finger !== 0 || (input.phase !== "down" && !this.#buttons)) return;
@@ -131,6 +138,10 @@ export class DesktopControl {
     const length = Buffer.alloc(4);
     length.writeUInt32BE(value.length);
     this.#send(provide | utf8, deflateSync(Buffer.concat([length, value])));
+  }
+
+  get clipboard() {
+    return this.#clipboard;
   }
 
   cut(bytes: Buffer, extended: boolean) {
@@ -205,6 +216,7 @@ export class DesktopControl {
     this.#restoreClipboard();
     for (const symbol of this.#held) this.#key(symbol, false);
     if (this.#buttons) this.#pointer(0);
+    this.#buttons = this.#down = this.#right = 0;
     return this.#ownsClipboard ? this.#clipboard : undefined;
   }
 }

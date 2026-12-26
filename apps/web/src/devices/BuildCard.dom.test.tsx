@@ -333,3 +333,17 @@ test("a server that opens no builds is not asked for devices by the card", async
   expect(within(card()).queryAllByRole("button")).toEqual([]);
   expect(at.requests("devices.list")).toEqual([]);
 });
+
+test("Android builds cannot be opened on a Linux desktop", async () => {
+  await start(
+    listOf(pixel, {
+      ...pixel,
+      id: "desktop/one",
+      kind: "desktop",
+      platform: "linux",
+      session: "s1",
+    }),
+    ["devices", "builds", "agent-desktops"],
+  );
+  expect(button("Choose a device")).toBeNull();
+});

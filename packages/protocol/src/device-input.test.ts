@@ -62,7 +62,7 @@ test("desktop frames are separate from ordinary input and confirmations", () => 
   for (const input of [
     { type: "keysym", keysym: 0xffe1, down: true },
     { type: "keysym", keysym: 0x100ffff, down: false },
-    { type: "pointer", x: 1, y: 0, buttons: 5 },
+    { type: "pointer", x: 1, y: 0, buttons: 31 },
   ] as const) {
     const bytes = encodeDesktopInput(input);
     expect(decodeDesktopInput(bytes)).toEqual(input);
@@ -70,6 +70,6 @@ test("desktop frames are separate from ordinary input and confirmations", () => 
     expect(decodeDeviceAnswer(bytes)).toBeUndefined();
     expect(decodeDeviceInput(bytes)).toBeUndefined();
   }
-  expect(decodeDesktopInput(Uint8Array.of(8, 8, 0, 0, 0, 0))).toBeUndefined();
+  expect(decodeDesktopInput(Uint8Array.of(8, 32, 0, 0, 0, 0))).toBeUndefined();
   expect(decodeDesktopInput(Uint8Array.of(9, 2, 0, 0, 0, 1))).toBeUndefined();
 });
