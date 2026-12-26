@@ -169,13 +169,14 @@ internal fun CommentPanel(comments: ReviewComments, sent: () -> Unit) {
         if (count > 0)
             Action(
                 when {
+                    comments.saving -> "Saving…"
                     comments.sending -> "Sending…"
                     count == 1 -> "Send 1 comment"
                     else -> "Send $count comments"
                 },
                 "comments-send",
                 Modifier.fillMaxWidth(),
-                enabled = !comments.sending,
+                enabled = !comments.busy,
                 look = Look.FILLED,
             ) {
                 comments.send(sent)

@@ -223,15 +223,53 @@ class SessionChangesTest : ShellFixture() {
         tag("change-0").assert(folded("Folded"))
     }
 
+    private suspend fun TestScope.startSavingComments() {
+        oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Name it.")
+        openMenu()
+        tap("comments-add")
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun savingCommentsDoesNotLeaveTheConversationAfterBack() = runTest {
+        startSavingComments()
+        systemBack()
+        awaitTag("conversation")
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            app.drafts[DraftKey("m", "s1")].excerpts.isNotEmpty()
+        }
+        settle()
+        tag("conversation").assertExists()
+        compose.onNodeWithContentDescription("From 1 comment: ", substring = true).assertExists()
+    }
+
+    @Test
+    fun savingCommentsShowsSavingAndDisablesBothActions() = runTest {
+        startSavingComments()
+        tag("comments-send").assertTextEquals("Saving…").assertIsNotEnabled()
+        openMenu()
+        tag("comments-add").assertIsNotEnabled()
+    }
+
     @Test
     fun commentsCanGoIntoTheMessageBox() = runTest {
         val fake = oneFile()
         openFiles()
         write("Line 2, added: return a;", "Name it.")
+        val file =
+            app.noBackupFilesDir.resolve("drafts").resolve(draftFileName(DraftKey("m", "s1")))
+        assertTrue(file.mkdirs())
         menu("comments-add")
-        repeat(3) { settle() }
+        tag("changes-page").assertExists()
+        awaitNode(hasText("Could not save the message on this device.")).assertIsDisplayed()
+        tag("comments-send").assertTextEquals("Send 1 comment")
+        assertTrue(file.delete())
+        menu("comments-add")
+        awaitNode(hasContentDescription("From 1 comment: ", substring = true)).assertExists()
         tag("changes-page").assertDoesNotExist()
-        compose.onNodeWithContentDescription("From 1 comment: ", substring = true).assertExists()
         assertTrue(fake.params("sessions.send").isEmpty())
     }
 

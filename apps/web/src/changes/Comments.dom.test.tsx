@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { startWithEdits } from "../test/git";
 import { commentsOf } from "./comments";
 import { resetComments } from "./index";
@@ -57,6 +57,29 @@ test("the comments can go into the message box, to write more around them", asyn
   expect(send.mock.lastCall?.[1]).toBe(
     "src/a.ts, line 1\n> new one\n\nName it\n\nThen run the tests",
   );
+});
+
+test("comments still wait after reopening if the message could not be saved", async () => {
+  const { user, show, leave } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Name it{Enter}");
+  const setItem = localStorage.setItem.bind(localStorage);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (key.startsWith("whaleshark.draft.")) throw new Error("full");
+    setItem(key, value);
+  });
+  await user.click(within(panel).getByRole("button", { name: "Add to message" }));
+  write.mockRestore();
+  const failure = within(panel).queryByText("Could not save the message on this device.");
+  resetComments();
+  await leave();
+  const again = await show();
+  expect(within(again.file).queryByText("Name it")).toBeTruthy();
+  expect(failure).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Words from 1 comment" })).toBeNull();
+  await user.click(within(again.panel).getByRole("button", { name: "Add to message" }));
+  screen.getByRole("group", { name: "Words from 1 comment" });
 });
 
 test("a comment that could not be sent stays with the reason, and what is typed or waits is there again after the page was left or the app closed", async () => {

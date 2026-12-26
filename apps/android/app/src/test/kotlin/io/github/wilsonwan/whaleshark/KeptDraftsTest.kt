@@ -133,6 +133,27 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun commentsWaitUntilTheMessageIsSaved() = runTest {
+        val drafts = load()
+        val machine = owner(FakeMachine(backgroundScope), drafts)
+        val comments = ReviewComments(machine, "s", null)
+        comments.start("a.ts", LinePlace(false, 1, "let a", "row"))
+        comments.open!!.text = "Name it"
+        comments.save()
+        val waiting = comments.waiting.single()
+        assertTrue(folder.createNewFile())
+        checkNotNull(comments.addToMessage { fail("The message was not saved") }).join()
+        assertEquals(listOf(waiting), comments.waiting)
+        assertTrue(comments.failure!!.contains("save"))
+        assertTrue(drafts[inSession].empty)
+        assertTrue(folder.delete())
+        checkNotNull(comments.addToMessage { assertTrue(comments.waiting.isEmpty()) }).join()
+        assertTrue(comments.waiting.isEmpty())
+        assertNull(comments.failure)
+        assertEquals(commentsMessage(listOf(waiting)), load()[inSession].excerpts.single().text)
+    }
+
+    @Test
     fun aCompleteTemporaryDraftIsDiscarded() {
         DraftFiles { phone.root }.write(SavedDraft(inSession, "unfinished"))
         val temporary = folder.resolve("draft1.tmp")

@@ -494,6 +494,16 @@ internal fun ShellScreen(shell: Shell) {
                     val chosen by rememberUpdatedState(all.find { it.entry.id == subject })
                     val sessions = machine?.sessions
                     val opened = if (machine != null) session else null
+                    fun closeFiles() {
+                        if (
+                            over == FILES &&
+                                place == Place.SESSIONS &&
+                                pages.isEmpty() &&
+                                session == opened &&
+                                machine?.sessions === sessions
+                        )
+                            back()
+                    }
                     val sessionPages = remember { mutableStateListOf<String>() }
                     val removed = sessions?.removedWithProject
                     LaunchedEffect(removed) {
@@ -1631,7 +1641,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
-                                                                                back,
+                                                                                ::closeFiles,
                                                                             )
                                                                     route == TERMINAL ->
                                                                         if (opened != null)

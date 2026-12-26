@@ -1,7 +1,7 @@
 import { maxMessageLength } from "@whaleshark/protocol";
 import { List, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { focusComposer, joinExcerpts, sessionDraft, worktreeBlock } from "../composer";
+import { focusComposer, sessionDraft, worktreeBlock } from "../composer";
 import { PathText } from "../git";
 import { useCapabilities } from "../new-session";
 import { agentRunning, useConnection, useSource, type Session } from "../sessions";
@@ -83,7 +83,11 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
       source: count,
       text: commentsMessage(written),
     };
-    draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
+    if (!draft.saveExcerpt(excerpt)) {
+      setFailure("Could not save the message on this device.");
+      return;
+    }
+    setFailure(null);
     comments.sent(written);
     focusComposer(session.id);
   };
