@@ -1969,6 +1969,20 @@ describe("quote reply", () => {
     fireEvent(document, new Event("selectionchange"));
   }
 
+  test("only the words selected in an answer link back after sending", async () => {
+    const { user, send } = await setup();
+    const part = screen.getByText("small");
+    fireEvent.pointerDown(part, { button: 0, pointerType: "mouse" });
+    select((range) => range.selectNodeContents(part));
+    fireEvent.pointerUp(part, { button: 0 });
+    await user.click(screen.getByRole("button", { name: "Ask about this" }));
+    await user.type(messageField(), "> small{Enter}");
+    expect(send.mock.calls[0]?.[1]).toBe("> small\n\n> small");
+    const link = await screen.findByTitle("Go to answer");
+    await user.click(link);
+    expect(document.querySelector("[data-target]")?.textContent).toContain("small");
+  });
+
   test("selected words stay out of the message box until they are asked about", async () => {
     const { user, send } = await setup();
     const waits = () => screen.queryByRole("group", { name: /^Words from/ });

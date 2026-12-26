@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
+import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SideChats
@@ -18,8 +20,15 @@ internal constructor(private val client: SessionClient, private val worker: Coro
     suspend fun open(source: Connected, session: String, fresh: Boolean = false) =
         on(source) { SideChats.open(session, fresh) }
 
-    suspend fun send(source: Connected, chat: String, text: String) =
-        on(source) { SideChats.send(chat, text) }
+    suspend fun send(
+        source: Connected,
+        chat: String,
+        text: String,
+        quotes: List<QuoteLink> = emptyList(),
+    ) =
+        on(source) {
+            SideChats.send(chat, text, if (QUOTE_PLACES in source.features) quotes else emptyList())
+        }
 
     suspend fun stop(source: Connected, chat: String) = on(source) { SideChats.stop(chat) }
 

@@ -217,13 +217,13 @@ internal fun UserText(
             }
     val notes =
         remember(message.text, author) { if (author == null) notesIn(message.text) else null }
-    val (quotes, text) =
-        remember(message.text, watch == null, author == null) {
+    val (quotes, text, links, before) =
+        remember(message, watch == null, author == null) {
             when {
                 watch != null -> SentText(emptyList(), revealHidden(message.text.forgePlain()).text)
                 author != null -> SentText(emptyList(), revealHidden(message.text).text)
                 notes != null -> SentText(emptyList(), "")
-                else -> message.text.sentText()
+                else -> message.text.sentText(message.quotes)
             }
         }
     val pictures = LocalSessionPictures.current
@@ -282,7 +282,9 @@ internal fun UserText(
                 }
             }
             quotes.forEachIndexed { index, quote ->
-                SentQuote(quote, index, expanded) { quoteOverflow = true }
+                before[index]?.let { Text(it, style = style) }
+                val go = links[index]?.let(LocalQuoteAction.current)
+                SentQuote(quote, index, expanded, go) { quoteOverflow = true }
             }
             val bare = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
             if (text.isNotEmpty() || bare)

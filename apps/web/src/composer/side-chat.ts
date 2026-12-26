@@ -12,6 +12,11 @@ export function sideChatDraft(source: SessionSource, session: Pick<Session, "id"
 
 export function askInSideChat(source: SessionSource, session: Session, excerpt: Excerpt) {
   const draft = sideChatDraft(source, session);
-  draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
+  draft.update({
+    excerpts: joinExcerpts(draft.read().excerpts, [
+      { kind: excerpt.kind, source: excerpt.source, text: excerpt.text },
+    ]),
+    failure: null,
+  });
   openSideChat();
 }

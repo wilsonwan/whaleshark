@@ -203,6 +203,10 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
         put("kind", excerpt.kind.name)
         put("source", excerpt.source)
         put("text", excerpt.text)
+        excerpt.place?.let {
+            put("item", it.item)
+            put("seq", it.seq)
+        }
     }
 }
 
@@ -251,6 +255,9 @@ private fun excerpts(row: JsonObject) =
             ExcerptKind.entries.find { it.name == excerpt.needed("kind") } ?: ExcerptKind.QUOTE,
             excerpt.needed("source"),
             excerpt.needed("text"),
+            excerpt["item"]?.jsonPrimitive?.contentOrNull?.let { id ->
+                excerpt["seq"]?.jsonPrimitive?.longOrNull?.let { AnswerPlace(id, it) }
+            },
         )
     }
 

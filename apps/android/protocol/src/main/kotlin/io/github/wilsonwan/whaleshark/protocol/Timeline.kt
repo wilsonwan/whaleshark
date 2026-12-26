@@ -15,6 +15,10 @@ data class TimelineItem(
     val encodedBytes: Int,
 )
 
+const val QUOTE_PLACES = "quote-places"
+
+data class QuoteLink(val item: String, val seq: Long, val start: Int, val end: Int)
+
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
@@ -27,6 +31,7 @@ sealed interface ItemContent {
         val from: String? = null,
         /** Set when the server wrote it to wake the coordinator of a mission. */
         val news: MissionNews? = null,
+        val quotes: List<QuoteLink> = emptyList(),
     ) : ItemContent
 
     data class Notice(
@@ -440,6 +445,16 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     f.fields("from").text("session", ProtocolLimits.MAX_ENTITY_ID_LENGTH)
                 },
                 f.optional("news", ::readMissionNews),
+                if ("quotes" !in f.json) emptyList()
+                else
+                    f.list("quotes", max = 64) {
+                        QuoteLink(
+                            it.text("item", ProtocolLimits.MAX_ITEM_ID_LENGTH),
+                            it.count("seq"),
+                            it.count("start").toInt(),
+                            it.count("end").toInt(),
+                        )
+                    },
             )
         "notice" ->
             ItemContent.Notice(

@@ -1,4 +1,4 @@
-import { errorCode, messageKeysFeature } from "@whaleshark/protocol";
+import { errorCode, messageKeysFeature, quotePlacesFeature } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import {
   agentRunning,
@@ -15,7 +15,7 @@ import {
 } from "../sessions";
 import type { Place } from "./draft-store";
 import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
-import { joinExcerpts } from "./excerpts";
+import { joinExcerpts, quoteLinks } from "./excerpts";
 import { tooLong } from "./length";
 import {
   fullText,
@@ -376,10 +376,15 @@ async function handOver(
 ) {
   const text = fullText(message);
   const files = message.files.map(({ id }) => id);
+  const quotes = hasFeature(source.getConnection(), quotePlacesFeature)
+    ? quoteLinks(message.excerpts)
+    : [];
   const key = message.attempt === "keyed" ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
     const again = files.some((id) => message.again?.includes(id)) || undefined;
     const replaces = message.replaces?.item;
+    if (quotes.length)
+      return source.send(session.id, text, delivery, files, again, key, replaces, quotes);
     if (replaces !== undefined)
       return source.send(session.id, text, delivery, files, again, key, replaces);
     if (key || again) return source.send(session.id, text, delivery, files, again, key);

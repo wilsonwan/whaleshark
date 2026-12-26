@@ -1558,6 +1558,7 @@ export class Sessions implements ToolSessions {
           origin,
           report: source?.push?.id,
           key: params.key,
+          quotes: params.quotes,
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
@@ -1609,6 +1610,8 @@ export class Sessions implements ToolSessions {
     };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text });
+      if (params.quotes?.length)
+        this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
       this.#store.finishReport(source?.push?.id);
       schedule?.accepted();
       job?.accepted();
@@ -1673,13 +1676,14 @@ export class Sessions implements ToolSessions {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
     };
-    inTransaction(this.#options.db, () => {
-      this.#store.removeEntry(live.record.id, entry.id);
+    const quotes = inTransaction(this.#options.db, () => {
+      const links = this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id);
       this.#options.attachments.returnEntry(live.record.id, entry.id, now);
+      return links;
     });
     const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
-    removals.add(removed, live.queue, now);
+    removals.add({ ...removed, quotes }, live.queue, now);
     this.#removed.set(params.session, removals);
     this.#changeQueue(live);
     this.#put(live);
@@ -1700,7 +1704,7 @@ export class Sessions implements ToolSessions {
       attachments.returnEntry(live.record.id, entry.id, now);
       const kept = attachments.check(params.attachments ?? [], adapter.id, takenKinds(adapter));
       attachments.queue(ids(kept), live.record.id, entry.id, now);
-      this.#store.editEntry(live.record.id, entry.id, params.text);
+      this.#store.editEntry(live.record.id, entry.id, params.text, params.quotes);
       if (entry.watch) this.#releaseWatch(live, entry.id);
     });
     this.#changeQueue(live);
@@ -1739,6 +1743,7 @@ export class Sessions implements ToolSessions {
     inTransaction(this.#options.db, () => {
       const kept = attachments.check(removed.attachments, adapter.id, takenKinds(adapter));
       this.#store.restoreEntry(live.record.id, entry, removed.order);
+      if (removed.quotes) this.#store.saveQueueLinks(live.record.id, entry.id, removed.quotes);
       attachments.queue(ids(kept), live.record.id, entry.id, now);
     });
     this.#removed.get(params.session)?.delete(entry.id);
@@ -2585,8 +2590,11 @@ export class Sessions implements ToolSessions {
     );
     await this.#quiet(live, "an earlier message takes the place of its conversation");
     return (
-      this.send({ ...params, [cutting]: this.#cutBefore(live, item) }).pending ??
-      Promise.resolve({})
+      this.send({
+        ...params,
+        [cutting]: this.#cutBefore(live, item),
+        quotes: this.#store.replacementQuotes(live.record.id, item, params.text, params.quotes),
+      }).pending ?? Promise.resolve({})
     );
   }
 
@@ -5370,7 +5378,8 @@ export class Sessions implements ToolSessions {
       }
       if (parent)
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
-      if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
+      const queuedLinks =
+        entry !== undefined ? this.#store.removeEntry(live.record.id, entry) : undefined;
       const left = this.#leftOff(next.id);
       const goesOn = input.kind === "message" && input.automatic === "restart";
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
@@ -5453,6 +5462,7 @@ export class Sessions implements ToolSessions {
               input.attachments.map(publicAttachment),
               turn,
               entry ?? input.key,
+              this.#store.quoteLinks(next.id, input.text, queuedLinks ?? input.quotes),
             ),
           );
         }
@@ -5726,13 +5736,18 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
-      this.#store.removeEntry(live.record.id, entry.id);
+      const links = this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
       this.pages.told(turn.told.get(entry.id));
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
         entry.id,
-        userContent(text, attachments.map(publicAttachment), entry.origin?.session),
+        userContent(
+          text,
+          attachments.map(publicAttachment),
+          entry.origin?.session,
+          this.#store.quoteLinks(next.id, text, links),
+        ),
         now,
       );
       next.seq = live.timeline.seq;

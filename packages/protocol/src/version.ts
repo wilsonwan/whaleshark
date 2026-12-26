@@ -63,6 +63,7 @@ export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
+export const quotePlacesFeature = "quote-places";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -143,6 +144,7 @@ export const supportedFeatures: readonly string[] = [
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
   missionsFeature,
@@ -206,6 +208,7 @@ export const androidAppName = "whaleshark-android";
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
  * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
  * restart, and an update need not wait for the sessions.
+ * `quote-places`: it keeps the places of quoted answers with sent messages.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
@@ -342,6 +345,7 @@ export const serverFeatures: readonly string[] = [
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
   missionsFeature,

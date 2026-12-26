@@ -56,13 +56,14 @@ object SideChats {
             },
         )
 
-    fun send(chat: String, text: String) =
+    fun send(chat: String, text: String, quotes: List<QuoteLink> = emptyList()) =
         SessionCall(
             sent,
             buildJsonObject {
                 require(validMessage(text))
                 put("chat", entityId(chat))
                 put("text", text)
+                if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             },
         )
 

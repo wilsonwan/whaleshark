@@ -1,9 +1,10 @@
-import { queueRestoreMs } from "@whaleshark/protocol";
+import { queueRestoreMs, type QuoteLink } from "@whaleshark/protocol";
 import type { QueuedEntry } from "./session-store.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export interface RemovedEntry {
   entry: QueuedEntry & { text: string };
+  quotes?: QuoteLink[];
   attachments: readonly string[];
   before: readonly string[];
   /** The ids of the entries that stood after it, in their order. */
@@ -44,7 +45,12 @@ export class RemovedEntries {
     const removed = this.#entries.get(id);
     if (!removed) return undefined;
     const order = this.#order(queue).filter((other) => other === id || !this.#entries.has(other));
-    return { entry: removed.entry, attachments: removed.attachments, order };
+    return {
+      entry: removed.entry,
+      attachments: removed.attachments,
+      quotes: removed.quotes,
+      order,
+    };
   }
 
   #order(queue: readonly QueuedEntry[]) {

@@ -171,7 +171,7 @@ export function routed(
         const chat = await s.openSideChat(key, fresh);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
-    askSideChat: (id, text) => entity(id, (s, key) => s.askSideChat(key, text)),
+    askSideChat: (id, ...args) => entity(id, (s, key) => s.askSideChat(key, ...args)),
     stopSideChat: (id) => entity(id, (s, key) => s.stopSideChat(key)),
     deleteSideChat: (id) => entity(id, (s, key) => s.deleteSideChat(key)),
     restoreSideChat: (id) =>

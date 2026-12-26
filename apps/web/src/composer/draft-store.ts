@@ -1,5 +1,6 @@
 import {
   attachmentSchema,
+  quotePlaceSchema,
   hideKeys,
   worktreeBaseSchema,
   type Attachment,
@@ -116,9 +117,17 @@ export function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerp
   if (typeof quote === "string")
     return [{ kind: "quote", source: "the conversation", text: quote }];
   return (Array.isArray(excerpts) ? (excerpts as unknown[]) : []).flatMap((row) => {
-    const { kind, source, text } = record(row) ?? {};
+    const { kind, source, text, place } = record(row) ?? {};
+    const parsed = quotePlaceSchema.safeParse(place);
     return typeof source === "string" && typeof text === "string"
-      ? [{ kind: isExcerptKind(kind) ? kind : "quote", source, text }]
+      ? [
+          {
+            kind: isExcerptKind(kind) ? kind : "quote",
+            source,
+            text,
+            ...(parsed.success && { place: parsed.data }),
+          },
+        ]
       : [];
   });
 }

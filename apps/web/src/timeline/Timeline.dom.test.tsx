@@ -1984,7 +1984,62 @@ describe("the timeline in the app", () => {
     });
   });
 
+  test("a quote reveals an answer hidden in Minimal", async () => {
+    setUp({
+      items: [
+        agentDraft("a1", "First answer"),
+        agentDraft("a2", "Last answer"),
+        {
+          kind: "user",
+          id: "sent",
+          text: "> First\n\nWhy?",
+          time: T0,
+          quotes: [{ item: "a1", seq: 1, start: 0, end: 7 }],
+        },
+      ],
+    });
+    const region = await open();
+    act(() => writeSavedSetting("reader.mode", "Minimal"));
+    expect(screen.queryByText("First answer")).toBeNull();
+    fireEvent.click(within(region).getByTitle("Go to answer"));
+    expect(region.querySelector("[data-target]")?.textContent).toContain("First answer");
+  });
+
   describe("older items", () => {
+    test.each(["answer", "gone"])(
+      "a quote loads its place and only marks the same answer (%s)",
+      async (item) => {
+        const items: ItemDraft[] = [
+          agentDraft("answer", "The source"),
+          ...Array.from({ length: 105 }, (_, i) => userDraft("u" + i)),
+          {
+            kind: "user",
+            id: "sent",
+            time: T0,
+            text: "> source\n\n> source\n\nWhy?",
+            quotes: [{ item, seq: 1, start: 0, end: 8 }],
+          },
+        ];
+        setUp({ items });
+        const region = await open();
+        expect(screen.queryByText("The source")).toBeNull();
+        const link = within(region).getByTitle("Go to answer");
+        expect(link.textContent).toBe("source");
+        expect(region.querySelector("blockquote")?.textContent).toBe("source");
+        fireEvent.click(link);
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 3 + 50));
+        const target = () => region.querySelector("[data-target]");
+        if (item === "gone") {
+          expect(target()).toBeNull();
+          expect(within(region).queryByTitle("Go to answer")).toBeNull();
+        } else {
+          expect(target()?.textContent).toContain("The source");
+          expect(target()?.classList.contains("outline-transparent")).toBe(false);
+          await act(() => vi.advanceTimersByTimeAsync(2000));
+          expect(target()).toBeNull();
+        }
+      },
+    );
     function longSetUp(count: number) {
       const items = Array.from({ length: count }, (_, index) => userDraft(`u${index + 1}`));
       const result = setUp({ items });

@@ -59,6 +59,7 @@ import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
+import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
@@ -167,6 +168,7 @@ internal class ProtocolSession(
             GO_ON,
             SESSIONS_GO_ON,
             GOING_BACK,
+            QUOTE_PLACES,
             KEEP_RUNS,
             MANUAL_WAKE,
             AGENT_FIELDS,

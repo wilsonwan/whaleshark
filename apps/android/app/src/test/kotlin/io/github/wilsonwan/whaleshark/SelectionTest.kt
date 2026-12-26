@@ -51,7 +51,156 @@ class SelectionTest : ConversationFixture() {
             "> Shipping\n\nFrom when?",
             machine.params("sessions.send").single().getValue("text").jsonPrimitive.content,
         )
+        assertFalse("quotes" in machine.params("sessions.send").single())
         tag("excerpt-0").assertDoesNotExist()
+    }
+
+    @Test
+    fun aQuoteCarriesItsPlaceWhenTheComputerKnowsIt() = runTest {
+        val machine =
+            open(2, { if (it == 1) row(it) else said(it, "Shipping is free.") }) {
+                drop()
+                features = listOf(QUOTE_PLACES)
+                connect()
+            }
+        holdFirstWord("Shipping is free.")
+        tag("ask-selection").performClick()
+        settle()
+        tag("message").performTextInput("When?")
+        tag("send").performClick()
+        settle()
+        val sent = machine.params("sessions.send").single()
+        assertEquals("> Shipping\n\nWhen?", sent["text"]?.jsonPrimitive?.content)
+        val quote = sent.getValue("quotes").jsonArray.single().jsonObject
+        assertEquals("a2", quote.getValue("item").jsonPrimitive.content)
+    }
+
+    @Test
+    fun repeatedWordsInTheSecondPartKeepThatPart() = runTest {
+        val machine =
+            open(
+                3,
+                {
+                    when (it) {
+                        1 -> row(it)
+                        2 -> said(it, "Second choice.\n\n")
+                        else -> said(it, "Second paragraph.")
+                    }
+                },
+            ) {
+                drop()
+                features = listOf(QUOTE_PLACES)
+                connect()
+            }
+        holdFirstWord("Second paragraph.")
+        tag("ask-selection").performClick()
+        settle()
+        tag("message").performTextInput("When?")
+        tag("send").performClick()
+        settle()
+        val sent = machine.params("sessions.send").single()
+        val quote = sent.getValue("quotes").jsonArray.single().jsonObject
+        assertEquals("a3", quote.getValue("item").jsonPrimitive.content)
+        assertEquals(3L, quote.getValue("seq").jsonPrimitive.long)
+    }
+
+    @Test
+    fun aRepeatedNameInCodeKeepsThePartWithTheCode() = runTest {
+        val machine =
+            open(
+                3,
+                {
+                    when (it) {
+                        1 -> row(it)
+                        2 -> said(it, "Second choice.\n\n")
+                        else -> said(it, "~~~\nSecond()\n~~~")
+                    }
+                },
+            ) {
+                drop()
+                features = listOf(QUOTE_PLACES)
+                connect()
+            }
+        holdFirstWord("Second()")
+        tag("ask-selection").performClick()
+        settle()
+        tag("message").performTextInput("When?")
+        tag("send").performClick()
+        settle()
+        val sent = machine.params("sessions.send").single()
+        assertEquals(
+            "a3",
+            sent.getValue("quotes").jsonArray.single().jsonObject["item"]?.jsonPrimitive?.content,
+        )
+    }
+
+    @Test
+    fun identicalExcerptsKeepTheFirstPlace() {
+        val first = Excerpt(ExcerptKind.QUOTE, "Agent", "Same", AnswerPlace("a", 1))
+        val second = first.copy(place = AnswerPlace("b", 2))
+        val draft = Draft().withExcerpts(listOf(first, second))
+        assertEquals("> Same", draft.message)
+        assertEquals(listOf(first), draft.excerpts)
+    }
+
+    private fun quoted(seq: Int, item: String, another: Boolean = false) = buildJsonObject {
+        row(seq).forEach { (key, value) -> put(key, value) }
+        put("text", if (another) "> Shipping\n\n> free\n\nWhen?" else "> Shipping\n\nWhen?")
+        putJsonArray("quotes") {
+            addJsonObject {
+                put("item", item)
+                put("seq", 1)
+                put("start", 0)
+                put("end", 10)
+            }
+            if (another)
+                addJsonObject {
+                    put("item", "a1")
+                    put("seq", 1)
+                    put("start", 12)
+                    put("end", 18)
+                }
+        }
+    }
+
+    @Test
+    fun theQuoteLoadsAnEarlierAnswer() = runTest {
+        open(
+            110,
+            {
+                when (it) {
+                    1 -> said(it, "Shipping is free.")
+                    110 -> quoted(it, "a1")
+                    else -> row(it)
+                }
+            },
+        ) {
+            drop()
+            features = listOf(QUOTE_PLACES)
+            connect()
+        }
+        await(hasTestTag("sent-quote-0"))
+        tag("sent-quote-0").performClick()
+        repeat(12) { settle() }
+        await(hasText("Shipping is free."))
+        tag("marked-answer").assertExists()
+        compose.mainClock.advanceTimeBy(2100)
+        tag("marked-answer").assertDoesNotExist()
+    }
+
+    @Test
+    fun aDifferentAnswerAtThatPlaceDoesNotGetALink() = runTest {
+        open(
+            2,
+            { if (it == 1) said(it, "Shipping is free.") else quoted(it, "gone", another = true) },
+        ) {
+            drop()
+            features = listOf(QUOTE_PLACES)
+            connect()
+        }
+        await(hasTestTag("sent-quote-0"))
+        tag("sent-quote-0").assertHasNoClickAction()
+        tag("sent-quote-1").assertHasClickAction()
     }
 
     @Test
@@ -59,12 +208,23 @@ class SelectionTest : ConversationFixture() {
         val words = "> One\n> two\n\n> Three\n\nWhy?\n> not this"
         open(1, { JsonObject(row(it) + ("text" to JsonPrimitive(words))) })
         await(hasText("Why?\n> not this"))
-        tag("sent-quote-0").assertTextEquals("One\ntwo")
+        tag("sent-quote-0").assertTextEquals("One\ntwo").assertHasNoClickAction()
         tag("sent-quote-1").assertTextEquals("Three")
         tag("sent-quote-2").assertDoesNotExist()
         text("Why?\n> not this").performTouchInput { longClick() }
         text("Copy").performClick()
         assertEquals(words, copied())
+    }
+
+    @Test
+    fun onlyTheSelectedQuoteHasAPlace() {
+        val excerpt = Excerpt(ExcerptKind.QUOTE, "Agent", "🐋\nA", AnswerPlace("a", 1))
+        val excerpts = listOf(excerpt.copy(place = null), excerpt)
+        val links = excerpts.quoteLinks()
+        val sent = excerpts.with("> hand\n\nWhy?").sentText(links)
+        assertEquals(listOf("🐋\nA", "🐋\nA", "hand"), sent.quotes)
+        assertEquals(mapOf(1 to links.single()), sent.links)
+        assertEquals("Why?", sent.text)
     }
 
     @Test

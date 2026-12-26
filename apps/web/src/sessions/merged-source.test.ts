@@ -607,6 +607,35 @@ test("translate timeline references but keep the server's item ids and unknown i
   expect(a.requests).toEqual([]);
 });
 
+test.each([true, false])(
+  "quotes use the other computer's features (supported: %s)",
+  async (supported) => {
+    const { source, b } = await live();
+    b.setState(connectedState(2, "1", supported ? ["quote-places"] : [], forgeId));
+    directory(b, "e1", 2);
+    await tick();
+    const quotes = [{ item: "answer", seq: 1, start: 0, end: 3 }];
+    const text = "> A\n\nWhy?";
+    const sent = source.send(
+      forgeId + "/" + raw,
+      text,
+      "start",
+      [],
+      undefined,
+      undefined,
+      undefined,
+      quotes,
+    );
+    expect(b.requests.find((r) => r.method === "sessions.send")?.params).toEqual({
+      session: raw,
+      text,
+      ...(supported && { quotes }),
+    });
+    b.replyTo("sessions.send", result({}, 2));
+    expect((await sent).ok).toBe(true);
+  },
+);
+
 test("a missing awaited start is reported even when it never reached the merged array", async () => {
   const { source, b } = await live();
   const start = source.startSession({

@@ -253,6 +253,27 @@ test.each(["opening", "refresh"])(
   },
 );
 
+test("pressing a quote in the side chat marks its own answer briefly", async () => {
+  const { user } = await start();
+  await shortcut();
+  await user.type(await box(), "Why?{Enter}");
+  const side = await panel();
+  const answer = await within(side).findByText(sideReply);
+  const range = document.createRange();
+  range.getBoundingClientRect = () => new DOMRect();
+  range.selectNodeContents(answer);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  await user.click(within(side).getByRole("button", { name: "Ask about this" }));
+  await user.type(await box(), "When?{Enter}");
+  const quote = await within(side).findByTitle("Go to answer");
+  fireEvent.click(quote);
+  expect(side.querySelector("[data-target]")?.textContent).toContain(sideReply);
+  await act(() => vi.advanceTimersByTimeAsync(2100));
+  expect(side.querySelector("[data-target]")).toBeNull();
+});
+
 test("selected words of the session go to the side chat", async () => {
   const { user, source } = await start();
   const ask = vi.spyOn(source, "askSideChat");

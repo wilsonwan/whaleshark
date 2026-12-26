@@ -222,7 +222,9 @@ describe("after the app starts again", () => {
   test("a message has its text, excerpts and files, and a new session its issue and base", () => {
     a().update({
       text: "Look at @src/a.ts",
-      excerpts: [{ kind: "quote", source: "You", text: "Said before" }],
+      excerpts: [
+        { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
+      ],
       chips: [{ state: "ready", file, since: Date.now() }],
     });
     draftFor("a", "other").update({ text: "elsewhere" });
@@ -233,7 +235,9 @@ describe("after the app starts again", () => {
     reload();
     expect(a().read()).toMatchObject({
       text: "Look at @src/a.ts",
-      excerpts: [{ kind: "quote", source: "You", text: "Said before" }],
+      excerpts: [
+        { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
+      ],
       chips: [{ state: "ready", file }],
       failure: null,
     });

@@ -69,6 +69,7 @@ export function readerRows(
   mode: Mode,
   active: boolean,
   names: TurnNames = noNames,
+  revealed?: string,
 ) {
   const rows: ReaderRow[] = [];
   const closing = closingAnswers(items, active);
@@ -105,7 +106,7 @@ export function readerRows(
       }
     }
     if (item.kind === "agent") {
-      if (mode === "Minimal" && !finalAnswers.has(item)) continue;
+      if (mode === "Minimal" && item.id !== revealed && !finalAnswers.has(item)) continue;
       if (!previous && lastModel && item.model && lastModel !== item.model) label = item.model;
       if (item.model) lastModel = item.model;
     }

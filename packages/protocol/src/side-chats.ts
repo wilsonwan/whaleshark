@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
+import { quoteLinksSchema } from "./timeline.ts";
 import { messageTextSchema } from "./sessions.ts";
 
 export const sideChatsFeature = "side-chats";
@@ -36,7 +37,7 @@ export const sideChatMethods = {
     result: z.object({ chat: sideChatSchema }),
   },
   "sideChats.send": {
-    params: oneChat.extend({ text: messageTextSchema }),
+    params: oneChat.extend({ text: messageTextSchema, quotes: quoteLinksSchema.optional() }),
     result: z.object({}),
   },
   "sideChats.stop": { params: oneChat, result: z.object({}) },

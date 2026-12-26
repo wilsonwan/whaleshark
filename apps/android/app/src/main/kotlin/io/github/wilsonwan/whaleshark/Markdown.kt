@@ -16,7 +16,12 @@ import org.intellij.markdown.parser.MarkdownParser
 internal sealed interface MarkdownBlock {
     data class Prose(val text: AnnotatedString, val heading: Boolean = false) : MarkdownBlock
 
-    data class Code(val language: String?, val text: String) : MarkdownBlock
+    data class Code(val language: String?, val words: AnnotatedString) : MarkdownBlock {
+        constructor(language: String?, text: String) : this(language, AnnotatedString(text))
+
+        val text
+            get() = words.text
+    }
 
     data class Table(val rows: List<List<AnnotatedString>>) : MarkdownBlock
 
@@ -49,7 +54,7 @@ internal data class MarkdownSource(
     /** The item whose text holds the character at [offset]. */
     fun itemAt(offset: Int): String = revisions.getOrNull(ends.count { it <= offset })?.first ?: id
 
-    val plain = if (streaming || reveal) null else plainParagraphs(text)
+    val plain = if (streaming || reveal || ends.isNotEmpty()) null else plainParagraphs(text)
 }
 
 private const val MAX_PLAIN_PARAGRAPHS = 8
@@ -71,9 +76,10 @@ private fun plainParagraphs(text: String): List<MarkdownBlock>? {
 }
 
 internal class MarkdownCache(
-    private val parse: suspend (String) -> List<MarkdownBlock> = { parseMarkdown(it) },
+    private val parse: (suspend (String) -> List<MarkdownBlock>)? = null,
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },
     private val worker: CoroutineDispatcher = Dispatchers.Default,
+    private val pictures: Boolean = false,
 ) {
     private class Entry(
         val revisions: List<Pair<String, Long>>,
@@ -96,7 +102,7 @@ internal class MarkdownCache(
         val blocks =
             withContext(worker) {
                 try {
-                    parse(source.text)
+                    parse?.invoke(source.text) ?: parseMarkdown(source.text, pictures, source)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -124,12 +130,13 @@ internal fun List<MarkdownBlock>.pictures(): List<MarkdownBlock.Picture> = flatM
 internal suspend fun parseMarkdown(
     source: String,
     pictures: Boolean = false,
+    answer: MarkdownSource? = null,
 ): List<MarkdownBlock> {
     val context = currentCoroutineContext()
     val parser =
         MarkdownParser(GFMFlavourDescriptor(), cancellationToken = { context.ensureActive() })
     val root = parser.buildMarkdownTreeFromString(source as CharSequence)
-    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures)
+    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures, answer)
     return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
 }
 
@@ -141,12 +148,14 @@ internal const val FILE = "file"
 
 /** Marks what stands as code among words. */
 internal const val CODE = "code"
+internal const val ANSWER_PART = "answer-part"
 private const val MAX_INDENT_LEVELS = 8
 
 private class MarkdownReader(
     private val source: String,
     private val references: LinkMap,
     private val pictures: Boolean,
+    private val answer: MarkdownSource?,
 ) {
     private val ASTNode.raw
         get() = source.substring(startOffset, endOffset)
@@ -192,7 +201,12 @@ private class MarkdownReader(
                     add(
                         MarkdownBlock.Code(
                             language,
-                            code(node).removePrefix("\n").removeSuffix("\n"),
+                            code(node).let { words ->
+                                val start = if (words.startsWith("\n")) 1 else 0
+                                val end =
+                                    if (words.endsWith("\n")) words.length - 1 else words.length
+                                words.subSequence(start, maxOf(start, end))
+                            },
                         )
                     )
                 }
@@ -266,16 +280,20 @@ private class MarkdownReader(
         else subSequence(first, text.indexOfLast { !it.isWhitespace() } + 1)
     }
 
-    private fun code(node: ASTNode) = buildString {
+    private fun code(node: ASTNode) = buildAnnotatedString {
         for (part in node.children) {
             when (part.type) {
                 Token.CODE_FENCE_CONTENT,
-                Token.EOL -> append(part.raw)
-                Token.CODE_LINE ->
-                    append(
-                        if (part.raw.startsWith('\t')) part.raw.drop(1)
-                        else part.raw.removePrefix("    ")
-                    )
+                Token.EOL -> words(part.startOffset, part.endOffset)
+                Token.CODE_LINE -> {
+                    val indent =
+                        when {
+                            part.raw.startsWith('\t') -> 1
+                            part.raw.startsWith("    ") -> 4
+                            else -> 0
+                        }
+                    words(part.startOffset + indent, part.endOffset)
+                }
             }
         }
     }
@@ -295,6 +313,21 @@ private class MarkdownReader(
         return definition.child(Block.LINK_DESTINATION)?.raw?.removeSurrounding("<", ">")
     }
 
+    private fun AnnotatedString.Builder.words(from: Int, until: Int) {
+        if (answer == null || answer.ends.isEmpty()) {
+            append(source.substring(from, until))
+            return
+        }
+        var at = from
+        while (at < until) {
+            val end = minOf(until, answer.ends.firstOrNull { it > at } ?: until)
+            val start = length
+            append(source.substring(at, end))
+            addStringAnnotation(ANSWER_PART, answer.itemAt(at), start, length)
+            at = end
+        }
+    }
+
     private fun AnnotatedString.Builder.draw(node: ASTNode) {
         fun contents() = node.children.forEach { draw(it) }
         when (node.type) {
@@ -305,12 +338,7 @@ private class MarkdownReader(
             Block.CODE_SPAN ->
                 withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) {
                     val start = length
-                    append(
-                        source.substring(
-                            node.children.first().endOffset,
-                            node.children.last().startOffset,
-                        )
-                    )
+                    words(node.children.first().endOffset, node.children.last().startOffset)
                     addStringAnnotation(CODE, "", start, length)
                 }
             Block.IMAGE -> node.children.lastOrNull()?.let { link(it, true) }
@@ -328,7 +356,7 @@ private class MarkdownReader(
             GfmToken.TILDE ->
                 if (node.parent?.type !in listOf(Block.EMPH, Block.STRONG, Gfm.STRIKETHROUGH))
                     append(node.raw)
-            else -> append(node.raw)
+            else -> words(node.startOffset, node.endOffset)
         }
     }
 

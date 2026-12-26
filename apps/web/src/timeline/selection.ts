@@ -1,8 +1,11 @@
+import type { QuoteLink } from "@whaleshark/protocol";
 import { createContext } from "react";
 import type { Excerpt } from "../composer";
 
 /** Puts words into the message box, or null when it cannot take any. */
 export const AskContext = createContext<((excerpt: Excerpt) => void) | null>(null);
+
+export const QuoteAction = createContext<(link: QuoteLink) => (() => void) | null>(() => null);
 
 export interface SelectedWords {
   range: Range;
@@ -33,7 +36,15 @@ export function selectedWords(root: HTMLElement): SelectedWords | null {
   if (!body || !root.contains(body)) return null;
   const text = selection.toString().replace(/^\s*\n|\s+$/g, "");
   if (!text.trim()) return null;
-  return { range, excerpt: { kind: "quote", source: sourceOf(body), text } };
+  const answer = body.closest<HTMLElement>("article[data-item][data-answer]");
+  const place = answer?.dataset.item && {
+    item: answer.dataset.item,
+    seq: Number(answer.dataset.answer),
+  };
+  return {
+    range,
+    excerpt: { kind: "quote", source: sourceOf(body), text, ...(place && { place }) },
+  };
 }
 
 export const sourceOf = (body: Element) =>

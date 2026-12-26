@@ -32,6 +32,7 @@ internal data class SessionPlace(
     val item: String,
     val seq: Long,
     val above: Int = 0,
+    val mark: Boolean = false,
 )
 
 internal class MachineSessions(

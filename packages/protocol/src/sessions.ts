@@ -14,6 +14,7 @@ import {
   requestIdSchema,
   sessionAttributionSchema,
   itemIdSchema,
+  quoteLinksSchema,
   timelineItemSchema,
   maxChoiceIdLength,
   maxWrittenLength,
@@ -185,6 +186,7 @@ export const sessionsSendParamsSchema = z
      * conversation, and a running turn stops first. For servers with `going-back`.
      */
     replaces: itemIdSchema.optional(),
+    quotes: quoteLinksSchema.optional(),
   })
   .refine(textOrAttachments, noText);
 
@@ -244,6 +246,7 @@ export const sessionsEditQueuedParamsSchema = z
     session: entityIdSchema,
     entry: queueEntryIdSchema,
     text: attachedMessageTextSchema,
+    quotes: quoteLinksSchema.optional(),
     /** All the message carries from now on, in order: those it has already, and pending ones. */
     attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
   })
