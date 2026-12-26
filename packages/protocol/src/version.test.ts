@@ -30,6 +30,7 @@ describe("compatibility", () => {
       "github-sign-in",
       "github-tool",
       "forge-comparison",
+      "forge-confirmation",
       "saved-settings",
       "new-folder",
       "other-computers",

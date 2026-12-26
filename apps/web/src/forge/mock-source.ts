@@ -447,9 +447,13 @@ export function createMockForgeSource(
       for (const thread of pullThreads(number)) thread.outdated = true;
       return ok({ accepted: true });
     },
-    merge: ({ number, expectedHead }) => {
+    merge: ({ number, expectedBase, expectedHead }) => {
       const row = pull(number);
-      if (row.headCommit !== expectedHead) return conflict();
+      if (
+        row.headCommit !== expectedHead ||
+        (expectedBase !== undefined && row.base !== expectedBase)
+      )
+        return conflict();
       if (row.state !== "open" || row.mergeable === "conflicting")
         return failed(
           "GitHub cannot merge this pull request in its current state.",
@@ -543,7 +547,11 @@ export function createMockForgeSource(
       return ok({ subIssues: recount(number) });
     },
     rerunRun: ({ run, failedOnly }) => changeRun(run, false, failedOnly),
-    cancelRun: ({ run }) => changeRun(run, true),
+    cancelRun: ({ run, expectedAttempt }) => {
+      if (expectedAttempt !== undefined && runs.get(run)?.attempt !== expectedAttempt)
+        return conflict();
+      return changeRun(run, true);
+    },
     account: () => ok({ state: "signed-in", login: author.login }),
     choices: ({ reviewers }) =>
       ok({

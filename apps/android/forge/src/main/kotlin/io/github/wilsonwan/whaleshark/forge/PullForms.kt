@@ -122,7 +122,7 @@ private fun ForgeForm.validate(view: Browser): String? {
     return null
 }
 
-internal fun ForgeForm.pullRequest(): SessionCall<out ForgeChange> =
+internal fun ForgeForm.pullRequest(confirmation: Submission?): SessionCall<out ForgeChange> =
     with(place.destination) {
         val n = checkNotNull(number)
         when (action) {
@@ -151,6 +151,7 @@ internal fun ForgeForm.pullRequest(): SessionCall<out ForgeChange> =
                 merge(
                     n,
                     checkNotNull(commit),
+                    confirmation?.let { checkNotNull(it.pull).summary.base },
                     method,
                     title.takeIf { method != "rebase" && it.isNotEmpty() },
                     body.takeIf { method != "rebase" && it.isNotEmpty() },

@@ -485,6 +485,9 @@ test("sample runs distinguish an attempt from its number and change both list an
   expect(await f.run({ run: p.run })).toMatchObject({
     value: { run: { attempt: 2, status: "queued", canCancel: true, canRerun: false } },
   });
+  expect(await f.cancelRun({ ...p, expectedAttempt: 1 })).toMatchObject({
+    failure: { code: "forge_conflict" },
+  });
   await f.cancelRun(p);
   expect(await f.runs({ filter: { status: "completed", pullRequest: 101 } })).toMatchObject({
     value: { items: [{ id: p.run, result: "cancelled" }] },
@@ -807,6 +810,9 @@ test("sample pull state changes use the original head and preserve repository ow
     failure: { code: "merge_refused" },
   });
   await check(105, { state: "open" });
+  expect(await f.merge({ ...pullRequests.merge, expectedBase: "develop" })).toMatchObject({
+    failure: { code: "forge_conflict" },
+  });
   expect(await f.merge(pullRequests.merge)).toEqual(ok({ merged: true, commit: "c".repeat(40) }));
   await check(101, { state: "merged", viewer: { canMerge: false } });
   await f.setPullRequestState({ ...pull, number: 118, state: "closed" });

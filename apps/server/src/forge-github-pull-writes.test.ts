@@ -51,6 +51,12 @@ afterEach(() => {
   );
 });
 
+test("a changed base stops a merge even with the confirmed head", async () => {
+  const input = { ...squash, expectedBase: "develop" };
+  await expect(gh.forge.merge(repository, 42, input, request())).rejects.toMatchObject(conflict);
+  expect(changes(gh)).toEqual([]);
+});
+
 test("a moved head stops every guarded operation and a stale edit stops before dispatch", async () => {
   gh.answer(
     {},

@@ -37,6 +37,7 @@ internal val announcedFeatures =
         "agent-fields",
         "github-sign-in",
         "github-tool",
+        "forge-confirmation",
         "new-folder",
         "review-requests",
         "github-repositories",

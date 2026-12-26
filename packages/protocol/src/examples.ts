@@ -6384,7 +6384,10 @@ const forgeWriteExamples = {
     params: [{ ...destination, run: "1001", failedOnly: true }],
     result: [{ run: runSummary }],
   },
-  "forge.cancelRun": { params: [{ ...destination, run: "1001" }], result: [{ run: runSummary }] },
+  "forge.cancelRun": {
+    params: [{ ...destination, run: "1001", expectedAttempt: runSummary.attempt }],
+    result: [{ run: runSummary }],
+  },
 };
 const existingPull = { ...destination, number: pullSummary.number };
 const expectedHead = pullSummary.headCommit;
@@ -6460,6 +6463,7 @@ const pullWriteExamples = {
         ...existingPull,
         method: "squash",
         expectedHead,
+        expectedBase: pullSummary.base,
         title: pullSummary.title,
         message: "Fix the expiry.",
       },

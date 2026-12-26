@@ -257,9 +257,11 @@ data class ForgeDestination(
             put("failedOnly", failedOnly)
         }
 
-    fun cancel(run: String) =
+    fun cancel(run: String, attempt: Long) =
         call(ForgeWrites.cancelRun) {
             require(forgeReadId(run))
             put("run", run)
+            require(attempt in 1..MAX_SAFE_INTEGER)
+            put("expectedAttempt", attempt)
         }
 }

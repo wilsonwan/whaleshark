@@ -52,13 +52,14 @@ class ForgeWritesTest {
         d.edit(1, MAX_SAFE_INTEGER, "new", null)
         for (n in listOf(-1L, MAX_SAFE_INTEGER + 1)) rejects { d.edit(1, n, null, "") }
         rejects { d.edit(1, 1, null, null) }
+        for (attempt in listOf(0L, MAX_SAFE_INTEGER + 1)) rejects { d.cancel("1", attempt) }
         for (id in listOf("1", "9".repeat(40))) {
             d.rerun(id, true)
-            d.cancel(id)
+            d.cancel(id, 2)
         }
         for (id in listOf("", "0", "01", "a", "1\u0000", "9".repeat(41))) {
             rejects { d.rerun(id, false) }
-            rejects { d.cancel(id) }
+            rejects { d.cancel(id, 2) }
         }
     }
 
@@ -136,7 +137,7 @@ class ForgeWritesTest {
                 d.child(n, 1, false),
                 d.child(n, 1, true),
                 d.rerun(id, true),
-                d.cancel(id),
+                d.cancel(id, 2),
             )
         assertEquals(ForgeWrites.methods - PullWrites.methods, calls.map { it.method }.toSet())
         fun fits(message: Message) {

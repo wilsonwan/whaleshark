@@ -151,6 +151,16 @@ test("issue actions use the detached session's push repository, send only select
   }
 });
 
+test("cancellation only reaches the confirmed attempt", async () => {
+  const { gh, client, destination } = await setup();
+  const cancel = (expectedAttempt: number) =>
+    client.call("forge.cancelRun", { ...destination, run: "97", expectedAttempt });
+  expect((await refusal(cancel(1))).code).toBe("forge_conflict");
+  expect(changes(gh)).toEqual([]);
+  expect((await cancel(2)).run.attempt).toBe(2);
+  expect(changes(gh)).toHaveLength(1);
+});
+
 test("reject invalid fields, changed destinations and stale edits before mutation, and recheck the sign-in before a second step", async () => {
   const { gh, params, client, destination, run } = await setup();
   for (const call of [
