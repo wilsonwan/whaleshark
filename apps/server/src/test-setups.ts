@@ -257,17 +257,22 @@ export const fewProjects = 3;
 
 const storageOnlyHandlers = (parts: ServerParts): Handlers => {
   parts.machine.start();
+  // Some setups stop at an early migration, before the table that dictation reads.
+  const hasSettings = parts.db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'saved_settings'")
+    .get();
   return {
     ...servesNothing,
     ...directoryHandlers(parts.directory),
-    ...createDictationHandlers(
-      {
-        ...parts,
-        saved: new SavedSettings(parts.db, () => Date.now()),
-        keys: openCloudKeys(parts.dataDir, parts.log).dictation,
-      },
-      fakeDictation,
-    ).handlers,
+    ...(hasSettings &&
+      createDictationHandlers(
+        {
+          ...parts,
+          saved: new SavedSettings(parts.db, () => Date.now()),
+          keys: openCloudKeys(parts.dataDir, parts.log).dictation,
+        },
+        fakeDictation,
+      ).handlers),
     ...recordHandlers(
       parts.dataDir,
       new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log }),

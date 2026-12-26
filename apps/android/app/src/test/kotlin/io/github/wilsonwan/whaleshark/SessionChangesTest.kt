@@ -604,13 +604,14 @@ class SessionChangesTest : ShellFixture() {
         val deletion = files.changed("a", staged = "deleted", unstaged = null)
         fake.answers("git.status") { params ->
             if ("after" in params) files.status(files.untracked("a"))
-            else buildJsonObject {
-                for ((key, value) in files.status(deletion)) put(key, value)
-                putJsonObject("next") {
-                    put("group", 1)
-                    put("path", "a")
+            else
+                buildJsonObject {
+                    for ((key, value) in files.status(deletion)) put(key, value)
+                    putJsonObject("next") {
+                        put("group", 1)
+                        put("path", "a")
+                    }
                 }
-            }
         }
         files.diffs["staged:a"] = files.diff("a", emptyList(), listOf("before"))
         files.diffs["unstaged:a"] = files.diff("a", listOf("after"))

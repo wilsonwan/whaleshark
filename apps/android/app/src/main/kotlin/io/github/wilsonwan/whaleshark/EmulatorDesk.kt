@@ -133,8 +133,7 @@ internal class EmulatorDesk(val machine: MachineSessions, private val book: Devi
         val open = form ?: return
         val previous = open.device ?: return
         val current = list.devices.singleOrNull { it.emulatorId == previous.emulatorId }
-        if (current == null || current.settings != open.old) close()
-        else open.device = current
+        if (current == null || current.settings != open.old) close() else open.device = current
     }
 
     private fun work(id: String, act: suspend (Connected) -> SessionResult<*>) {

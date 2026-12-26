@@ -52,7 +52,10 @@ internal val GitEntry.sides
         }
 
 internal val GitEntry.isNew
-    get() = kind == GitEntryKind.UNTRACKED || staged == "added" || (unstaged == "added" && staged != "deleted")
+    get() =
+        kind == GitEntryKind.UNTRACKED ||
+            staged == "added" ||
+            (unstaged == "added" && staged != "deleted")
 
 private fun GitStatus.byPath(): GitStatus {
     val repo = repository ?: return this

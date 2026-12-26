@@ -518,8 +518,10 @@ export class GitReader {
     const remotes = await remoteNames(run, root, hidden);
     const remote =
       comparison?.remote ??
-      (await baseRemote({ run, repository }, remotes, await currentBranch(run, root, hidden)));
-    if (!remote || !remotes.includes(remote)) return null;
+      (remotes.length > 0
+        ? await baseRemote({ run, repository }, remotes, await currentBranch(run, root, hidden))
+        : "origin");
+    if (!remote || (remotes.length > 0 && !remotes.includes(remote))) return null;
     const candidates = new Set(
       comparison?.branch
         ? [remote, ...(comparison.alternatives ?? [])].map(

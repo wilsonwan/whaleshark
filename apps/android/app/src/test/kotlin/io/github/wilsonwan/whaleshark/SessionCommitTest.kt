@@ -292,7 +292,11 @@ class SessionCommitTest : ShellFixture() {
     fun excludedEditsOnDiskCanStayOutOfTheCommit() = runTest {
         val fake = openList()
         val files = fake.files
-        files.status = files.status(files.changed("a", staged = "modified", unstaged = null), files.changed("b"))
+        files.status =
+            files.status(
+                files.changed("a", staged = "modified", unstaged = null),
+                files.changed("b"),
+            )
         files.commitText = "Save"
         openChanges()
         way("choose-files")
@@ -307,8 +311,11 @@ class SessionCommitTest : ShellFixture() {
     fun selectedRenameDescribesBothPaths() = runTest {
         val fake = openMixedChanges(checked = true)
         val files = fake.files
-        val rename = JsonObject(files.changed("new", staged = "renamed", unstaged = null) +
-            ("oldPath" to JsonPrimitive("old")))
+        val rename =
+            JsonObject(
+                files.changed("new", staged = "renamed", unstaged = null) +
+                    ("oldPath" to JsonPrimitive("old"))
+            )
         files.status = files.status(rename, files.changed("b.kt"), branch = "topic")
         press("back")
         tap("menu-New session")
@@ -318,8 +325,10 @@ class SessionCommitTest : ShellFixture() {
         press("git-write")
         openMenu()
         press("git-publish")
-        for (method in listOf("git.writeMessage", "pullRequests.generate"))
-            assertEquals(listOf("new", "old"), fake.params(method).last().paths())
+        for (method in listOf("git.writeMessage", "pullRequests.generate")) assertEquals(
+            listOf("new", "old"),
+            fake.params(method).last().paths(),
+        )
     }
 
     @Test
@@ -331,7 +340,8 @@ class SessionCommitTest : ShellFixture() {
         assertTrue(fake.params("git.unstage").isEmpty())
         assertTrue(fake.params("git.stage").isEmpty())
         assertTrue(fake.params("git.commit").isEmpty())
-        tag("git-problem").assertTextEquals("Excluded files have staged changes that differ from disk.")
+        tag("git-problem")
+            .assertTextEquals("Excluded files have staged changes that differ from disk.")
     }
 
     @Test
@@ -345,7 +355,8 @@ class SessionCommitTest : ShellFixture() {
         assertTrue(fake.params("git.unstage").isEmpty())
         assertTrue(fake.params("git.stage").isEmpty())
         assertTrue(fake.params("pullRequests.publish").isEmpty())
-        tag("git-problem").assertTextEquals("Excluded files have staged changes that differ from disk.")
+        tag("git-problem")
+            .assertTextEquals("Excluded files have staged changes that differ from disk.")
     }
 
     @Test
