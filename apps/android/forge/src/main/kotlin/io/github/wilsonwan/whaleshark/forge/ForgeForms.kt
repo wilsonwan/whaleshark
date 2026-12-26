@@ -18,6 +18,7 @@ enum class ForgeOperation(
 ) {
     CREATE("New issue"),
     EDIT("Edit"),
+    REVERT("Revert"),
     COMMENT("Comment"),
     CLOSE("Close", true),
     REOPEN("Reopen", draft = false),
@@ -107,6 +108,7 @@ data class ForgeForm(
     val method: String = "",
     val event: String = "comment",
     val lines: List<PendingLine> = emptyList(),
+    val asDraft: Boolean = false,
     val sent: Boolean = false,
     internal val protectedWrites: Set<List<Byte>> = emptySet(),
     internal val draftId: Long = 0,

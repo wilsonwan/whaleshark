@@ -247,6 +247,18 @@ export function Writes({
       ) {
         for (const cancel of reads ?? []) cancel();
       }
+      if (submitted?.form === "revertPullRequest" && result.ok && "number" in result.value) {
+        const sameDraft = unchanged();
+        if (sameDraft) entry.drafts.delete(submitted.form);
+        if (canSend() && sameDraft)
+          showView({
+            ...view,
+            origin: undefined,
+            item: String(result.value.number),
+            repository: repo,
+          });
+        return;
+      }
       const refreshList = conflict && !issue && !run && !pull;
       const version = readVersion?.();
       const fresh = () => here() && readVersion?.() === version;
@@ -307,7 +319,9 @@ export function Writes({
         blocked ||
         refreshList ||
         (after !== undefined && !after.ok);
-      if (report && conflict && latest) latest.conflict = true;
+      if (report && submitted?.form === "revertPullRequest" && !result.ok && conflict)
+        entry.notice = result.failure.message;
+      else if (report && conflict && latest) latest.conflict = true;
       if (!here()) return;
       if (refreshList) return reload();
       if (!after) return;

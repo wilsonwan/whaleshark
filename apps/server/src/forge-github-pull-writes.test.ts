@@ -57,6 +57,47 @@ test("a changed base stops a merge even with the confirmed head", async () => {
   expect(changes(gh)).toEqual([]);
 });
 
+test("revert checks state and write access and leaves conflicts to GitHub", async () => {
+  const revert = () =>
+    gh.forge.revertPullRequest(
+      repository,
+      42,
+      { title: "Undo", body: "", draft: false },
+      request(),
+    );
+  await expect(revert()).rejects.toMatchObject(conflict);
+  const mergedTarget = {
+    nameWithOwner: "acme/widget",
+    issueOrPullRequest: { ...target, state: "MERGED" },
+  };
+  for (const denied of [{ viewerPermission: "READ" }, { isArchived: true }]) {
+    gh.answer({}, { ...answers, PullTarget: repo({ ...mergedTarget, ...denied }) });
+    await expect(revert()).rejects.toMatchObject({ code: "forge_no_permission" });
+  }
+  expect(changes(gh)).toEqual([]);
+  gh.answer(
+    {},
+    {
+      ...answers,
+      PullTarget: repo(mergedTarget),
+      RevertPullRequest: {
+        status: 200,
+        json: {
+          data: { revertPullRequest: null },
+          errors: [
+            { type: "UNPROCESSABLE", path: ["revertPullRequest"], message: "Merge conflicts" },
+          ],
+        },
+      },
+    },
+  );
+  await expect(revert()).rejects.toMatchObject({
+    ...conflict,
+    message: expect.stringContaining("conflicts"),
+  });
+  expect(changes(gh)).toHaveLength(1);
+});
+
 test("a moved head stops every guarded operation and a stale edit stops before dispatch", async () => {
   gh.answer(
     {},

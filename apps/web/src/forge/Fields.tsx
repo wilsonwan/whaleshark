@@ -211,12 +211,25 @@ export function BodyField({
   );
 }
 
-export function TitleField({ title, change }: { title: string; change: (title: string) => void }) {
+export function TitleField({
+  title,
+  change,
+  readOnly,
+}: {
+  title: string;
+  readOnly?: boolean;
+  change: (title: string) => void;
+}) {
   return (
     <>
       <label>
         Title
-        <Input aria-label="Title" value={title} onChange={(e) => change(e.currentTarget.value)} />
+        <Input
+          aria-label="Title"
+          readOnly={readOnly}
+          value={title}
+          onChange={(e) => change(e.currentTarget.value)}
+        />
       </label>
       <Marks value={title} />
       <Remaining text={title} limit={256} />

@@ -148,6 +148,7 @@ const pullRequest = pullSummary.extend({
     canMerge: z.boolean(),
     canReview: z.boolean(),
     canRequestReviews: z.boolean().optional(),
+    canRevert: z.boolean().optional(),
   }),
 });
 
@@ -425,6 +426,10 @@ export const forgeMethods = {
           reviewers.length + teams.length > 0 && reviewers.length + teams.length <= 20,
       ),
     z.object({ accepted: z.literal(true) }),
+  ),
+  "forge.revertPullRequest": write(
+    existing.extend({ title, body: description, draft: z.boolean() }),
+    z.object({ number }),
   ),
   "forge.setDraft": write(existing.extend({ draft: z.boolean() }), changedPull),
   "forge.updateBranch": write(

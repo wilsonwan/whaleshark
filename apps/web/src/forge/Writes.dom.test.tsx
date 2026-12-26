@@ -488,6 +488,97 @@ describe("pull request actions", () => {
         item: String(number),
       }),
     );
+  test("Revert opens the new draft in the same project without a confirmation", async () => {
+    const forge = setup();
+    await act(async () =>
+      showView({
+        kind: "forge",
+        project: "p1",
+        machine: "local",
+        tab: "pullRequests",
+        item: "104",
+        origin: { session: "s", url: "https://github.com/example/p1/pull/104" },
+      }),
+    );
+    const send = vi.spyOn(forge, "revertPullRequest");
+    await press("Revert");
+    const form = within(dialog());
+    expect(form.getByLabelText<HTMLInputElement>("Title").value).toBe(
+      'Revert "Update the sidebar 104"',
+    );
+    expect(form.getByLabelText<HTMLTextAreaElement>("Description").value).toBe("Reverts #104.");
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "  " } });
+    const submit = form.getByRole("button", { name: "Create pull request" });
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "Undo" } });
+    fireEvent.change(form.getByLabelText("Description"), { target: { value: "Try later" } });
+    await click(form.getByRole("checkbox", { name: "Draft" }));
+    await click(submit);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      number: 104,
+      title: "Undo",
+      body: "Try later",
+      draft: true,
+    });
+    expect(currentView(getHistory())).toMatchObject({ item: "160", project: "p1" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button("Ready for review").hasAttribute("disabled")).toBe(false);
+  });
+  test("Revert uses the number when the original title would be too long", async () => {
+    const forge = await open(104);
+    const result = await forge.pullRequest({ number: 104 });
+    if (!result.ok) throw Error(result.failure.message);
+    const pull = { ...result.value.pullRequest, title: "a".repeat(256) };
+    expect(newPullEdit("revertPullRequest", pull).draft.title).toBe("Revert #104");
+  });
+  test("a pending revert locks the fields and stays open until the new pull opens", async () => {
+    const forge = await open(104);
+    const held = deferred<Outcome<Reply<"revertPullRequest">>>();
+    const send = vi.spyOn(forge, "revertPullRequest").mockReturnValue(held.promise);
+    await press("Revert");
+    const form = within(dialog());
+    await click(form.getByText("Create pull request"));
+    const title = form.getByLabelText<HTMLInputElement>("Title");
+    const body = form.getByLabelText<HTMLTextAreaElement>("Description");
+    const draft = form.getByRole("checkbox", { name: "Draft" });
+    expect(title.readOnly).toBe(true);
+    expect(body.readOnly).toBe(true);
+    expect(draft.hasAttribute("data-disabled")).toBe(true);
+    fireEvent.change(body, { target: { value: "later" } });
+    await click(draft);
+    fireEvent.keyDown(title, { key: "Escape" });
+    expect(dialog().contains(title)).toBe(true);
+    expect(form.queryByRole("button", { name: "Close" })).toBeNull();
+    const cancel = form.getByRole("button", { name: "Cancel" });
+    expect(cancel.hasAttribute("disabled")).toBe(true);
+    await click(cancel);
+    await act(async () => held.resolve(ok({ number: 105 })));
+    expect(send).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(currentView(getHistory())).toMatchObject({ item: "105" });
+  });
+  test("a late revert reply does not move you from another pull", async () => {
+    const forge = await open(104);
+    const held = deferred<Outcome<Reply<"revertPullRequest">>>();
+    const send = vi.spyOn(forge, "revertPullRequest").mockReturnValue(held.promise);
+    await press("Revert");
+    await click(within(dialog()).getByText("Create pull request"));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ draft: false }));
+    await show(101);
+    await act(async () => held.resolve(ok({ number: 160 })));
+    expect(currentView(getHistory())).toMatchObject({ item: "101" });
+  });
+  test("a conflict keeps the revert open on the original pull", async () => {
+    const forge = await open(104);
+    vi.spyOn(forge, "revertPullRequest").mockResolvedValue(
+      failed("GitHub found conflicts.", "forge_conflict"),
+    );
+    await press("Revert");
+    await click(within(dialog()).getByText("Create pull request"));
+    expect(within(dialog()).getByRole("alert").textContent).toBe("GitHub found conflicts.");
+    expect(currentView(getHistory())).toMatchObject({ item: "104" });
+  });
   async function open(n = 100) {
     const forge = setup();
     await show(n);
@@ -1097,7 +1188,10 @@ describe("forms", () => {
       if (mode === "closed") names.push("Reopen");
       for (const name of ["Merge", "Set automatic merging", "Update branch", "Convert to draft"])
         expect(screen.queryByRole("button", { name })).toBeNull();
-      if (mode === "merged") expect(screen.queryByText(/^(Close|Reopen)$/)).toBeNull();
+      if (mode === "merged") {
+        expect(screen.queryByText(/^(Close|Reopen)$/)).toBeNull();
+        expect(screen.queryByText("Revert")).toBeNull();
+      }
       if (mode !== "draft") {
         names.splice(names.indexOf("Review"), 1);
         expect(screen.queryByRole("button", { name: "Review", hidden: true })).toBeNull();

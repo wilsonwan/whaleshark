@@ -28,7 +28,7 @@ import { MethodError } from "./method-error.ts";
 
 const pullTarget = `query PullTarget($owner:String!,$name:String!,$number:Int!) {
   repository(owner:$owner,name:$name) {
-    nameWithOwner viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+    nameWithOwner viewerPermission isArchived mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
     issueOrPullRequest(number:$number) {
       __typename ... on PullRequest { id number state viewerDidAuthor author { login } headRefOid baseRefName updatedAt }
     }
@@ -47,6 +47,7 @@ const mutations = {
     "comment { id body author { login } createdAt updatedAt viewerCanUpdate pullRequest { number repository { nameWithOwner } } }",
   resolveReviewThread: "thread { id isResolved }",
   unresolveReviewThread: "thread { id isResolved }",
+  revertPullRequest: "revertPullRequest { number repository { nameWithOwner } }",
   updatePullRequest: summaryFields,
   markPullRequestReadyForReview: summaryFields,
   convertPullRequestToDraft: summaryFields,
@@ -124,7 +125,13 @@ export abstract class GitHubPullWrites extends GitHubWrites {
             errorCode.invalidParams,
             "This repository does not allow the selected merge method.",
           );
-        return { write: canWrite(repository), pull, pullRequestId: id(pull.id), path };
+        return {
+          write: canWrite(repository),
+          archived: repository.isArchived === true,
+          pull,
+          pullRequestId: id(pull.id),
+          path,
+        };
       },
       { query: pullTarget, variables: { owner: repo.owner, name: repo.name, number: n } },
     );
@@ -160,7 +167,7 @@ export abstract class GitHubPullWrites extends GitHubWrites {
   #graph<T>(
     repo: ForgeRepository,
     request: ForgeWriteRequest,
-    operation: Change | "reply" | "setThreadResolved" | "setAutoMerge",
+    operation: Change | "revertPullRequest" | "reply" | "setThreadResolved" | "setAutoMerge",
     field: keyof typeof mutations,
     input: object,
     parse: (data: Node) => T,
@@ -359,6 +366,34 @@ export abstract class GitHubPullWrites extends GitHubWrites {
       },
       { reviewers, team_reviewers: teams },
       this.mutation(repo, request, remove ? "DELETE" : "POST", remove ? 200 : 201),
+    );
+  }
+
+  async revertPullRequest(
+    repo: ForgeRepository,
+    n: number,
+    input: Parameters<Forge["revertPullRequest"]>[2],
+    request: ForgeWriteRequest,
+  ) {
+    const { pull, write, archived, pullRequestId } = await this.#target(repo, n, request);
+    if (!write || archived)
+      throw new MethodError(
+        errorCode.forgeNoPermission,
+        "You need write access to revert this pull request.",
+      );
+    if (pull.state !== "MERGED")
+      throw new MethodError(errorCode.forgeConflict, "Only a merged pull request can be reverted.");
+    return this.#graph(
+      repo,
+      request,
+      "revertPullRequest",
+      "revertPullRequest",
+      { pullRequestId, ...input },
+      (data) => {
+        const created = record(data.revertPullRequest);
+        if (!sameRepository(repo, created.repository) || created.number === n) invalid();
+        return { number: number(created.number) };
+      },
     );
   }
 

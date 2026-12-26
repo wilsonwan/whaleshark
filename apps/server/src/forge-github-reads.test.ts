@@ -167,6 +167,25 @@ test("a null rollup means no checks and unknown states make the row unreadable",
   ]);
 });
 
+test.each([
+  ["MERGED", "WRITE", false, true],
+  ["MERGED", "WRITE", true, false],
+  ["MERGED", "READ", false, false],
+  ["CLOSED", "ADMIN", false, false],
+] as const)(
+  "Revert on %s with %s access, archived %s",
+  async (state, viewerPermission, isArchived, allowed) => {
+    const gh = standIn(root);
+    gh.answer(none, {
+      Pull: repo({ viewerPermission, isArchived, issueOrPullRequest: { ...pull, state } }),
+      Threads: threads(),
+      Bodies: answer({ nodes: [comment] }),
+    });
+    const result = await gh.forge.readPullRequestFull(repository, 42, gh.request());
+    expect(!!result.viewer.canRevert).toBe(allowed);
+  },
+);
+
 test("authors cannot review their own open pull requests", async () => {
   const gh = standIn(root);
   gh.answer(none, {

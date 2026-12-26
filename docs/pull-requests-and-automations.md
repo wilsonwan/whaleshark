@@ -66,6 +66,9 @@ you close it, or until a new commit.
 When you choose **Start a review**, your comments wait until you send them together. A bar at the
 bottom says how many wait. Press **Finish review** to send them.
 
+If you have write access, press **Revert** on a merged pull request. Fill in the title and description
+or keep the ones shown, choose whether to make it a draft, and the new pull request opens.
+
 What you do in Forge happens on GitHub, under your name. Others can see it.
 
 ## Automations

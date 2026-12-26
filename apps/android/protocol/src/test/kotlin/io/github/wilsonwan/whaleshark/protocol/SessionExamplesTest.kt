@@ -1068,6 +1068,7 @@ class SessionExamplesTest {
                 "forge.editPullRequest",
                 "forge.requestReviews",
                 "forge.setDraft",
+                "forge.revertPullRequest",
                 "forge.updateBranch",
                 "forge.merge",
                 "forge.setAutoMerge",
@@ -1696,6 +1697,7 @@ class SessionExamplesTest {
                 "forge.editPullRequest",
                 "forge.requestReviews",
                 "forge.setDraft",
+                "forge.revertPullRequest",
                 "forge.updateBranch",
                 "forge.merge",
                 "forge.setAutoMerge",
@@ -1809,6 +1811,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.editPullRequest",
         "forge.requestReviews",
         "forge.setDraft",
+        "forge.revertPullRequest",
         "forge.updateBranch",
         "forge.merge",
         "forge.setAutoMerge",
@@ -1862,6 +1865,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.requestReviews" ->
                     d.requestReviews(number(), names("reviewers"), names("teams"), p.flag("remove"))
                 "forge.setDraft" -> d.setDraft(number(), p.flag("draft"))
+                "forge.revertPullRequest" ->
+                    d.revertPullRequest(number(), p.str("title"), p.str("body"), p.flag("draft"))
                 "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
                 "forge.merge" ->
                     d.merge(

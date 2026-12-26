@@ -148,6 +148,7 @@ type WriteInput<
     | "forge.requestReviews"
     | "forge.review"
     | "forge.merge"
+    | "forge.revertPullRequest"
     | "forge.editPullRequest"
     | "forge.setAutoMerge",
 > = WriteFields<ParsedParams<M>>;
@@ -207,6 +208,12 @@ export interface Forge {
     input: WriteInput<"forge.requestReviews">,
     request: ForgeWriteRequest,
   ): Promise<Result<"forge.requestReviews">>;
+  revertPullRequest(
+    repo: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.revertPullRequest">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.revertPullRequest">>;
   setDraft(
     repository: ForgeRepository,
     number: number,

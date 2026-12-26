@@ -56,6 +56,7 @@ data class PullViewer(
     val canMerge: Boolean,
     val canReview: Boolean,
     val canRequestReviews: Boolean = false,
+    val canRevert: Boolean? = null,
 )
 
 data class PullDetail(
@@ -160,6 +161,7 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                 viewer.boolean("canMerge"),
                 viewer.boolean("canReview"),
                 viewer.optional("canRequestReviews", ::readBoolean) ?: false,
+                viewer.optional("canRevert") { _, _ -> viewer.boolean("canRevert") },
             ),
             p.optional("requestedTeams") { _, _ ->
                     p.list("requestedTeams", max = 100, read = ::readForgeTeam)

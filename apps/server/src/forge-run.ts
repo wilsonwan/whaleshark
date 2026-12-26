@@ -121,6 +121,7 @@ const pullWrites = [
   "review",
   "setThreadResolved",
   "editPullRequest",
+  "revertPullRequest",
   "setDraft",
   "updateBranch",
   "merge",
@@ -811,6 +812,19 @@ function apiReply(
     throw new MethodError(
       errorCode.forgeNoPermission,
       operation === "setAutoMerge" ? diagnosticText(message, folders, fallback) : fallback,
+    );
+  }
+  if (
+    operation === "revertPullRequest" &&
+    (data?.data == null || record(data.data)?.revertPullRequest === null) &&
+    (http === "409" ||
+      hasGraphError("CONFLICT") ||
+      hasGraphMessage(/conflict|(?:could not|cannot|couldn[’\x27]t|can[’\x27]t) (?:be )?revert/i))
+  ) {
+    refusedChange();
+    throw new MethodError(
+      errorCode.forgeConflict,
+      "GitHub could not revert this pull request because of conflicts.",
     );
   }
   if (operation === "issueLabels" && hasGraphError("NOT_FOUND"))

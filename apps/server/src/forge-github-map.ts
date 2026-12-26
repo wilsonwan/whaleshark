@@ -423,6 +423,7 @@ export function pullDetail(
       canEdit: flag(data.viewerCanUpdate),
       canRequestReviews:
         (write || flag(data.viewerDidAuthor)) && (pull.state === "open" || pull.state === "draft"),
+      ...(write && repo.isArchived !== true && pull.state === "merged" && { canRevert: true }),
       canMerge: write && pull.state === "open",
       canReview:
         !flag(data.viewerDidAuthor) &&

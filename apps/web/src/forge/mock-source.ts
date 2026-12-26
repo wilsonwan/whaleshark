@@ -197,7 +197,8 @@ export function createMockForgeSource(
   }
   const body =
     "Send this now.\n\n![Layout](https://example.org/layout.png)\n\n<img src=x onerror=alert(1)> <script>alert(1)</script>\n\n[Unsafe](javascript:alert(1))";
-  const isPullNumber = (n: number) => n >= 100 && n < 160;
+  const pullNumbers = rows.map((n) => n + 99);
+  const isPullNumber = (n: number) => pullNumbers.includes(n);
 
   const file = { path: "README.md", binary: false, change: "modified" as const };
   const job = {
@@ -321,7 +322,7 @@ export function createMockForgeSource(
     runs.set(id, next);
     return ok({ run: next });
   }
-  let lastIssue = 159;
+  let lastNumber = 159;
   type Handlers = { [K in Read | Write]: (p: Request<K>) => Outcome<Reply<K>> };
   const threads = new Map<number, ForgeThread[]>();
   const requested = new Map<number, string[]>();
@@ -431,6 +432,14 @@ export function createMockForgeSource(
       requested.set(number, [...names]);
       return ok({ accepted: true });
     },
+    revertPullRequest: ({ number, title, body, draft }) => {
+      if (pull(number).state !== "merged") return conflict();
+      const created = ++lastNumber;
+      pullNumbers.unshift(created);
+      bodies.set(created, body);
+      updatePull(created, { title, state: draft ? "draft" : "open", head: "revert-" + number });
+      return ok({ number: created });
+    },
     setDraft: ({ number, draft }) => {
       if (pull(number).state !== (draft ? "open" : "draft")) return conflict();
       return ok({
@@ -481,7 +490,7 @@ export function createMockForgeSource(
   const handlers: Handlers = {
     ...pullWrites,
     createIssue: ({ title, body, labels, assignees, milestone, parent }) => {
-      const number = ++lastIssue;
+      const number = ++lastNumber;
       const now = Math.max(Date.now(), epoch + number);
       const row: ForgeIssueSummary = {
         ...issue(number),
@@ -564,14 +573,7 @@ export function createMockForgeSource(
         },
       }),
     issues: (p) => page(ordered([...issues.values()], p.filter).map(summary), p),
-    pullRequests: (p) =>
-      page(
-        ordered(
-          rows.map((n) => pull(n + 99)),
-          p.filter,
-        ),
-        p,
-      ),
+    pullRequests: (p) => page(ordered(pullNumbers.map(pull), p.filter), p),
     runs: (p) => {
       const f = p.filter ?? {};
       return page(
@@ -669,6 +671,7 @@ export function createMockForgeSource(
             canMerge: row.state === "open",
             canReview: true,
             canRequestReviews: row.state === "open" || row.state === "draft",
+            ...(row.state === "merged" && { canRevert: true }),
           },
         },
       });
@@ -823,6 +826,7 @@ export function createMockForgeSource(
     reply: checked("reply"),
     resolveThread: checked("resolveThread"),
     requestReviews: checked("requestReviews"),
+    revertPullRequest: checked("revertPullRequest"),
     setDraft: checked("setDraft"),
     updateBranch: checked("updateBranch"),
     merge: checked("merge"),

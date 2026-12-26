@@ -34,6 +34,7 @@ export type PullWrite =
   | "reply"
   | "resolveThread"
   | "requestReviews"
+  | "revertPullRequest"
   | "setDraft"
   | "updateBranch"
   | "merge"
@@ -111,6 +112,7 @@ export function routeForge(
     reply: (p) => send("reply", p),
     resolveThread: (p) => send("resolveThread", p),
     requestReviews: (p) => send("requestReviews", p),
+    revertPullRequest: (p) => send("revertPullRequest", p),
     setDraft: (p) => send("setDraft", p).then(qualifyPull),
     updateBranch: (p) => send("updateBranch", p),
     merge: (p) => send("merge", p),
