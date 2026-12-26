@@ -299,7 +299,8 @@ internal class AutomationBook(private val machine: MachineSessions) {
      */
     fun save(key: AutomationKey, target: ScheduleTarget?) {
         val connection = machine.connection ?: return
-        val draft = machine.drafts.automations[key] ?: return
+        val forms = machine.drafts.automations
+        val draft = forms[key] ?: return
         if (saving != null) return
         saving = key
         failure = null
@@ -315,8 +316,10 @@ internal class AutomationBook(private val machine: MachineSessions) {
                             .first { (snapshot, state) ->
                                 snapshot.schedule(it.id) != null || state !== connection
                             }
-                        machine.drafts.automations.drop(key)
-                        saved = key to it.id
+                        if (forms[key] === draft) {
+                            forms.drop(key)
+                            saved = key to it.id
+                        }
                     }
                 is SessionResult.Failure ->
                     failure =

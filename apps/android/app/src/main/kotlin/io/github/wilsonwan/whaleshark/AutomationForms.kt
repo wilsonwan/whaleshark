@@ -67,9 +67,15 @@ internal class AutomationForms(private val files: AutomationFormFile? = null) {
         entries = entries.filterKeys { it.machine != id }
     }
 
-    /** Drops the forms of the automations of [machine] that are gone. */
+    fun removed(machine: String, exists: (String) -> Boolean) = entries.filter { (key, draft) ->
+        key.machine == machine && key.id != null && draft.typed && !exists(key.id)
+    }
+
+    /** Drops untouched forms when their automation is gone. */
     fun retain(machine: String, exists: (String) -> Boolean) {
-        val kept = entries.filterKeys { it.machine != machine || it.id == null || exists(it.id) }
+        val kept = entries.filter { (key, draft) ->
+            draft.typed || key.machine != machine || key.id == null || exists(key.id)
+        }
         if (kept.size != entries.size) entries = kept
     }
 

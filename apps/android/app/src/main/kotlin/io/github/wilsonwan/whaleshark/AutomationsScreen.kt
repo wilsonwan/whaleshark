@@ -129,6 +129,7 @@ internal fun AutomationsScreen(
     selected: String?,
     refresh: Refresh?,
     open: (connection: String, id: String) -> Unit,
+    edit: (AutomationKey) -> Unit,
     /** Opens the form with these values, or as it was left when they are null. */
     form: (AutomationDraft?) -> Unit,
     make: (AutomationStart) -> Unit,
@@ -215,6 +216,21 @@ internal fun AutomationsScreen(
                 items(rows, { it.key }, { "automation" }) { row ->
                     AutomationItem(row, words, now, sources.size > 1, selected == row.key) {
                         open(row.source.id, row.automation.id)
+                    }
+                }
+            }
+            for (source in sources) {
+                if (source.directory.cursor == null || forms == null) continue
+                val removed = forms.removed(source.id) { source.directory.schedule(it) != null }
+                for ((key, draft) in removed) {
+                    item(key = "removed-${key.machine}/${key.id}") {
+                        NavRow(
+                            "Unsaved changes to a removed automation",
+                            "automation-removed-${key.id}",
+                            detail = draft.name ?: draft.prompt ?: source.name,
+                        ) {
+                            edit(key)
+                        }
                     }
                 }
             }
