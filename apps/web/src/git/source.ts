@@ -111,6 +111,7 @@ export interface GitSource {
   switchBranch: (session: string, branch: BranchTarget) => Promise<Outcome<WriteResult>>;
   startBranch: (session: string, hint: string) => Promise<Outcome<StartedBranch>>;
   commit: (session: string, message: string, all?: boolean) => Promise<Outcome<CommitResult>>;
+  checksPublish?: () => boolean;
   canAutoStage?: () => boolean;
   canStop?: () => boolean;
   stop?: (run: string) => Promise<Outcome<Result<"git.stop">>>;

@@ -75,6 +75,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let several = false;
   let stops = false;
   let autoStage = false;
+  let checksPublish = false;
   let checksPush = false;
   const listeners = new Set<() => void>();
 
@@ -85,6 +86,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     createBranch = state.state === "connected" && state.features.includes(gitCreateBranchFeature);
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
+    checksPublish = state.state === "connected" && state.features.includes("pull-publish-expected");
     checksPush = state.state === "connected" && state.features.includes(gitPushExpectedFeature);
     several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
@@ -135,6 +137,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
 
   return {
     sample: false,
+    checksPublish: () => checksPublish,
     canAutoStage: () => autoStage,
     canStop: () => stops,
     stop: (run) => call("git.stop", { run }),

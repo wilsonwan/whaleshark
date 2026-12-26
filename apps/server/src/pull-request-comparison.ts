@@ -87,6 +87,7 @@ export async function compareBranch(
   base: string,
   includeChanges: boolean,
   dataPath?: string,
+  paths?: readonly string[],
 ) {
   const work = newComparison(location);
   const { comparison, git } = work;
@@ -121,6 +122,14 @@ export async function compareBranch(
     }
   }
   if (!includeChanges && (!head || start === head)) return comparison;
+  if (includeChanges && paths) {
+    const only = new Set(paths);
+    if (head && start && start !== head)
+      await addTracked(work, [start, head], dataPath, undefined, only);
+    if (start) await addTracked(work, [start], dataPath, only);
+    await addUntracked(work, location, dataPath, only);
+    return comparison;
+  }
   const staged = includeChanges && (await work.isStaged());
   if (head || staged)
     await addTracked(
@@ -141,6 +150,7 @@ async function addTracked(
   between: readonly string[],
   dataPath: string | undefined,
   only?: ReadonlySet<string>,
+  exclude?: ReadonlySet<string>,
 ) {
   const command = [...diffCommand, ...between];
   const output = await git(
@@ -149,7 +159,7 @@ async function addTracked(
       dataPath,
     ),
   );
-  comparison.more = output.cut;
+  comparison.more ||= output.cut;
   const fields = output.stdout.toString("latin1").split("\0");
   let index = 0;
   while (fields[index]?.startsWith(":") && index + 2 < fields.length) index += 2;
@@ -158,6 +168,7 @@ async function addTracked(
     const bytes = Buffer.from(fields[2 * i + 1], "latin1");
     const path = decodeLine(bytes);
     if (only && !(path && only.has(path))) continue;
+    if (path && exclude?.has(path)) continue;
     if (++comparison.total > maxProposalFiles) continue;
     const stat = fields[index + i];
     const counts =

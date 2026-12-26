@@ -320,9 +320,31 @@ const distinctPaths = z
   .max(maxGitWritePaths)
   .refine((paths) => new Set(paths).size === paths.length, "expected no path twice");
 
+export const gitDestinationSchema = z.object({
+  forge: z.literal("github"),
+  owner: boundedText(39),
+  name: boundedText(100),
+});
+export const gitCheckoutSchema = z.object({
+  repository: gitDestinationSchema.optional(),
+  root: realPathSchema,
+  branch: boundedText(maxPathLength),
+  head: gitCommitIdSchema.nullable(),
+});
+
 export const gitPathsParamsSchema = z.union([
-  z.object({ target: gitTargetSchema, paths: distinctPaths, all: z.never().optional() }),
-  z.object({ target: gitTargetSchema, all: z.literal(true), paths: z.never().optional() }),
+  z.object({
+    expected: gitCheckoutSchema.optional(),
+    target: gitTargetSchema,
+    paths: distinctPaths,
+    all: z.never().optional(),
+  }),
+  z.object({
+    expected: gitCheckoutSchema.optional(),
+    target: gitTargetSchema,
+    all: z.literal(true),
+    paths: z.never().optional(),
+  }),
 ]);
 
 /** The status after the write, or null when it could not be read in time after a write that succeeded. */
@@ -412,12 +434,9 @@ export const gitPullResultSchema = z.object({
 });
 
 export const gitPushParamsSchema = gitTargetParamsSchema.extend({
-  expected: z
-    .object({
-      root: realPathSchema,
-      branch: boundedText(maxPathLength),
-      head: gitCommitIdSchema,
-    })
+  expected: gitCheckoutSchema
+    .omit({ repository: true })
+    .extend({ head: gitCommitIdSchema })
     .optional(),
 });
 

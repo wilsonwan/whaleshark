@@ -2,6 +2,9 @@ import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { z } from "zod";
 import { entityIdSchema, pullRequestSummarySchema, watchSummarySchema } from "./directory.ts";
 import {
+  gitCheckoutSchema,
+  gitDestinationSchema as repository,
+  gitWriteMessageParamsSchema,
   gitCommitIdSchema,
   gitCommitParamsSchema,
   gitPushResultSchema,
@@ -62,11 +65,6 @@ export const pullRequestSchema = z.object({
 export type LinkedPullRequest = z.output<typeof pullRequestSchema>;
 
 const session = z.object({ session: entityIdSchema });
-const repository = z.object({
-  forge: z.literal("github"),
-  owner: boundedText(39),
-  name: boundedText(100),
-});
 export const pullRequestWatchSchema = watchSummarySchema.extend({
   on: z.boolean(),
   by: z.enum(["person", "agent"]),
@@ -106,6 +104,7 @@ export const pullRequestMethods = {
     params: session.extend({
       base: pullRequestBranchSchema.optional(),
       includeChanges: z.boolean(),
+      paths: gitWriteMessageParamsSchema.shape.paths,
     }),
     result: z.object({
       title: boundedText(100).refine(
@@ -120,6 +119,7 @@ export const pullRequestMethods = {
   },
   "pullRequests.publish": {
     params: session.extend({
+      expected: gitCheckoutSchema.optional(),
       title: z
         .string()
         .trim()

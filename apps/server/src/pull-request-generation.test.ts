@@ -372,10 +372,14 @@ test("identical requests share work, different requests are busy and failure all
     throw new Error("private-exception");
   });
   adapter.pullRequestText = write;
-  const args = { base: "main" };
+  const args = { base: "main", includeChanges: true, paths: ["a"] };
   const first = generate(args);
   const second = generate(args);
-  for (const params of [{ base: "other" }, { ...args, includeChanges: true }])
+  for (const params of [
+    { ...args, base: "other" },
+    { ...args, includeChanges: false },
+    { ...args, paths: ["b"] },
+  ])
     await expect(generate(params)).rejects.toMatchObject({
       code: "generation_busy",
       message: "A title and description are already being written for this session.",
@@ -392,7 +396,7 @@ test("identical requests share work, different requests are busy and failure all
   adapter.pullRequestText = async () => "Next";
   expect((await generate(args)).generated).toBe(true);
   const summaries = logs.filter((line) => line.startsWith("pullRequests.generate"));
-  expect(summaries).toHaveLength(5);
+  expect(summaries).toHaveLength(6);
   expect(logs.join("\n")).not.toContain("private-exception");
 });
 
@@ -543,4 +547,37 @@ test("untracked names are literal files even when Git recognises them as argumen
     expect(texts[0]).toContain("A " + path + " +1 -0");
     expect(texts[0]).toContain("+added " + path + "\n");
   }
+});
+
+test("selected files supply working copies without replacing staged edits", async () => {
+  const { run, generate, texts } = await setup();
+  write(folder, "a", "prepared");
+  run("add", "a");
+  write(folder, "a", "chosen version");
+  write(folder, "other", "excluded version");
+  await generate({ base: "main", includeChanges: true, paths: ["a"] });
+  expect(texts[0]).toContain("chosen version");
+  expect(texts[0]).not.toMatch(/prepared|excluded version/);
+  expect(run("show", ":a")).toBe("prepared");
+});
+
+test("another branch cannot borrow a pending description", async () => {
+  const { run, adapter, generate } = await setup();
+  write(folder, "a", "topic change");
+  let finish: (answer: string) => void;
+  const started = new Promise<void>((ready) => {
+    adapter.pullRequestText = () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+        ready();
+      });
+  });
+  const params = { base: "main", includeChanges: true };
+  const first = generate(params);
+  await started;
+  run("switch", "-c", "other");
+  const second = generate(params);
+  finish!("First description");
+  await first;
+  await expect(second).rejects.toMatchObject({ code: "generation_busy" });
 });

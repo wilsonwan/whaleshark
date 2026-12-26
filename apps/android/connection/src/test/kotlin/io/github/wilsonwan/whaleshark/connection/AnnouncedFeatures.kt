@@ -16,6 +16,7 @@ internal val announcedFeatures =
         "session-links",
         "git-commits",
         "git-auto-stage",
+        "pull-publish-expected",
         "git-stop",
         "git-init",
         "git-status-pages",

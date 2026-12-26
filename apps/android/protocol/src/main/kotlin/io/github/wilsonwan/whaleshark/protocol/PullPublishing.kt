@@ -46,7 +46,12 @@ fun validPullTitle(text: String) =
 fun validPullBody(text: String) = text.codePointCount(0, text.length) <= MAX_PULL_BODY
 
 /** Asks for a title and a text. Without a [base] the server takes the one it suggests. */
-fun proposePullRequest(session: String, base: String?, includeChanges: Boolean) =
+fun proposePullRequest(
+    session: String,
+    base: String?,
+    includeChanges: Boolean,
+    paths: List<String>? = null,
+) =
     SessionCall(
         PullPublishing.generate,
         buildJsonObject {
@@ -54,6 +59,7 @@ fun proposePullRequest(session: String, base: String?, includeChanges: Boolean) 
             put("session", entityId(session))
             if (base != null) put("base", base)
             put("includeChanges", includeChanges)
+            if (paths != null) gitPaths(paths)
         },
     )
 
@@ -66,6 +72,8 @@ data class PullPlan(
     val base: String?,
     val draft: Boolean,
     val commit: PullCommit?,
+    val expected: GitRepository? = null,
+    val repository: ForgeRepository? = null,
 )
 
 fun publishPullRequest(session: String, plan: PullPlan) =
@@ -76,6 +84,7 @@ fun publishPullRequest(session: String, plan: PullPlan) =
             require(plan.base == null || validBranchName(plan.base))
             require(plan.commit == null || validCommitMessage(plan.commit.message))
             put("session", entityId(session))
+            expectedCheckout(plan.expected, plan.repository)
             put("title", plan.title)
             put("body", plan.body)
             if (plan.base != null) put("base", plan.base)

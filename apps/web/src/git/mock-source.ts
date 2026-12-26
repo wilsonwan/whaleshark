@@ -226,6 +226,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
 
   const source: MockGitSource = {
     sample: true,
+    checksPublish: () => true,
     canAutoStage: () => true,
     machine: () => machine,
     setMachine: (next) => {

@@ -1495,3 +1495,15 @@ test.each(["create", "clear"])(
     expect(error.message).not.toContain("push");
   },
 );
+
+test.each(["stage", "unstage"] as const)("a stale publish cannot %s files", async (action) => {
+  const scene = open();
+  write(repo, "mine", "work");
+  if (action === "unstage") await scene.stage({ all: true });
+  await expect(
+    scene[action]({
+      all: true,
+      expected: { root: repo, branch: "elsewhere", head: "a".repeat(40) },
+    }),
+  ).rejects.toMatchObject({ code: "git_failed" });
+});
