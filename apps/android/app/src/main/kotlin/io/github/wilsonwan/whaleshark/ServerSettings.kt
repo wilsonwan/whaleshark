@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
@@ -38,6 +39,21 @@ internal class ServerSettings(private val machine: MachineSessions) {
         get() =
             machine.link.directory.snapshot.value.entities[EntityKey("settings", "machine")]?.data
                 as? EntityData.Settings
+
+    var pendingUpdates by mutableStateOf<Boolean?>(null)
+
+    fun applyPendingUpdates() {
+        val wanted = pendingUpdates ?: return
+        val connection = machine.connection ?: return
+        if (AGENT_UPDATES !in connection.features) {
+            pendingUpdates = null
+            lastFailure = SaveFailure("Automatic updates were left out. Update the server.", false)
+            return
+        }
+        val now = current?.updateAgents ?: return
+        pendingUpdates = null
+        if (now != wanted) save(SettingsChange(updateAgents = wanted))
+    }
 
     fun save(change: SettingsChange, saved: () -> Unit = {}) {
         val connection = machine.connection

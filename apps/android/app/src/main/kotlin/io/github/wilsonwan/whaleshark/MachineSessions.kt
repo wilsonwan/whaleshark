@@ -278,6 +278,7 @@ internal class MachineSessions(
                 archives.observe()
                 moving.observe(snapshot)
                 agents.observe(id, snapshot, state as? Connected)
+                serverSettings.applyPendingUpdates()
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
                 val shown = last?.until(snapshot) ?: snapshot
@@ -425,6 +426,12 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     fun name(id: String) = cached.find { it.id == id }?.displayName ?: id
 
     private var kept by mutableStateOf<List<Agent>?>(null)
+    private var openedOn: Connected? = null
+
+    fun openPage(connection: Connected) {
+        refresh(connection, fresh = openedOn === connection && current(connection) != null)
+        openedOn = connection
+    }
 
     fun current(connection: Connected?) = result.takeIf { connection === source }
 

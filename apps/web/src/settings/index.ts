@@ -13,6 +13,12 @@ export {
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
 export { SwitchSetting } from "./SettingRows";
 export { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
-export { listNames, type Setting, useSetting, useTargetSetting } from "./setting";
+export {
+  listNames,
+  put as putSetting,
+  type Setting,
+  useSetting,
+  useTargetSetting,
+} from "./setting";
 export { PixelSetting, ZoomSetting } from "./SizeSettings";
 export { updateAgents } from "./machine-settings";

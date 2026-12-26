@@ -1,4 +1,5 @@
 import { maxOnlyModels, maxPreferredModels } from "@whaleshark/protocol";
+import type { SettingsTarget } from "../settings";
 import { Search } from "lucide-react";
 import {
   useCallback,
@@ -10,7 +11,7 @@ import {
   useState,
   type DragEvent,
 } from "react";
-import { canRun, useModelFavorites, useModelList } from "../new-session";
+import { canRun, isFavorite, useModelFavorites, useModelList } from "../new-session";
 import { agentRunning, useSource, useSourceState, type Agent, type Model } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -93,7 +94,9 @@ export function AgentModels({
   setup,
   locked,
   change,
+  computers,
 }: {
+  computers?: SettingsTarget[];
   agent: Agent;
   setup: AgentSetup;
   locked: boolean;
@@ -103,6 +106,23 @@ export function AgentModels({
   const runs = canRun(agent);
   const { list, reload } = useModelList(source, agent.id, runs, "recent");
   const { favorites, toggleFavorite, refused } = useModelFavorites(source);
+  const retryAdd = useRef<string | null>(null);
+  const [starError, setStarError] = useState<string>();
+  async function star(item: Parameters<typeof toggleFavorite>[0]) {
+    const was = isFavorite(favorites, item);
+    setStarError(undefined);
+    await Promise.all(
+      (computers ?? [])
+        .map(async (c) => {
+          const remote = c.source.favorites;
+          const models = remote?.models();
+          if (c.source === source || !remote || !models || was !== isFavorite(models, item)) return;
+          const message = await remote.toggle(item);
+          if (message) setStarError(c.name + ": " + message);
+        })
+        .concat(toggleFavorite(item)),
+    );
+  }
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState(everyProvider);
   const [tab, setTab] = useState<{ value: Tab; ids: ReadonlySet<string> }>({
@@ -182,7 +202,7 @@ export function AgentModels({
   function act(model: Model, action: ModelAction) {
     switch (action.kind) {
       case "star":
-        return void toggleFavorite({
+        return void star({
           agent: agent.id,
           model: model.id,
           name: model.name,
@@ -355,6 +375,7 @@ export function AgentModels({
           />
         </div>
       )}
+      {starError && <p role="alert">{starError}</p>}
       {refused && (
         <p role="alert" className="text-small text-error">
           {refused}
@@ -500,9 +521,18 @@ export function AgentModels({
         models={models}
         locked={locked}
         add={(id, name) => {
+          const retry = computers && retryAdd.current === id.trim();
           const result = added(setup, answered, id, name);
-          if ("error" in result) return result.error;
-          return editThenList(() => result.preference);
+          if ("error" in result && !retry) return result.error;
+          return editThenList((current) => {
+            if (retry && current.added?.some((entry) => entry.id === id.trim()))
+              return renamed(current, id.trim(), name);
+            const next = added(current, answered, id, name);
+            return "error" in next ? current : next.preference;
+          }).then((saved) => {
+            retryAdd.current = saved ? null : id.trim();
+            return saved;
+          });
         }}
       />
       <div className="-mx-3.5">

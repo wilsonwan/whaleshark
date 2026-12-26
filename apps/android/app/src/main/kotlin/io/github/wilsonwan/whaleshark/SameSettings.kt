@@ -278,35 +278,46 @@ internal fun DirectorySnapshot.settings() =
 
 /** Marks a setting with a value for one computer only, and leads back to the shared one. */
 @Composable
-internal fun OnlyHere(tag: String, enabled: Boolean, follow: () -> Unit) {
+internal fun OnlyHere(tag: String, enabled: Boolean, computer: String? = null, follow: () -> Unit) {
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("only-here-$tag"),
         Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Caption("Only on this computer")
-        Chip("Use the shared value", "follow-$tag", enabled = enabled, onClick = follow)
+        Caption("Only on ${computer ?: "this computer"}")
+        Chip(
+            "Use the shared value" + computer?.let { " on $it" }.orEmpty(),
+            "follow-$tag",
+            enabled = enabled,
+            onClick = follow,
+        )
     }
 }
 
+internal val modelSettings = setOf(FollowedSetting.AGENT_PREFERENCES, FollowedSetting.ONLY_MODELS)
+
 /** Whether the models that agents show on a computer are shared, with a way to change that. */
 @Composable
-internal fun SharedModels(sessions: MachineSessions) {
+internal fun SharedModels(sessions: MachineSessions, computer: String? = null) {
     val settings = sessions.link.directory.snapshot.collectAsState().value.settings() ?: return
     val onlyHere = settings.onlyHere ?: return
-    val names = setOf(FollowedSetting.AGENT_PREFERENCES, FollowedSetting.ONLY_MODELS)
+    val names = modelSettings
     val writer = sessions.serverSettings
     val enabled = sessions.link.state.collectAsState().value is MachineState.Connected
     if (names.any { it in onlyHere })
-        return OnlyHere("models", enabled && !writer.saving) { writer.follow(names) }
+        return OnlyHere("models", enabled && !writer.saving, computer) { writer.follow(names) }
     if (!LocalSharers.current.several) return
     FlowRow(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("shared-models"),
         Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Caption("Which models agents show is the same on all your computers.")
-        Chip("Keep for this computer only", "keep-models", enabled = enabled && !writer.saving) {
+        if (computer == null) Caption("Which models agents show is the same on all your computers.")
+        Chip(
+            "Keep for ${computer ?: "this computer"} only",
+            "keep-models",
+            enabled = enabled && !writer.saving,
+        ) {
             val now = settings.agentPreferences.orEmpty()
             writer.save(
                 SettingsChange(

@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -54,36 +55,107 @@ internal fun AgentState.status(): Status {
     )
 }
 
-@Composable
-internal fun AgentsScreen(
-    machine: Machine,
-    back: (() -> Unit)?,
-    choose: @Composable () -> Unit = {},
-    first: String? = null,
+internal class AgentComputer(
+    val machine: Machine,
+    val sessions: MachineSessions,
+    val connection: Connected,
+    current: EntityData.Settings?,
 ) {
-    val connection = machine.state() as? Connected
-    val agents = machine.sessions?.agents
-    val name = machine.name
-    val sessions = machine.sessions
-    val setups = sessions?.setups
-    RetainedEffect(agents) {
-        if (connection != null) agents?.refresh(connection)
-        setups?.open()
-        onRetire { setups?.leave() }
+    val name = machine.name.marked()
+    val setups = sessions.setups
+    val settings = sessions.serverSettings
+    val listed = sessions.agents.listed(connection)
+    val result = sessions.agents.current(connection)
+    val supportsUpdates = AGENT_UPDATES in connection.features
+    val automatic = current?.updateAgents.takeIf { supportsUpdates }
+    val updates = if (supportsUpdates) setups.updates(listed.orEmpty()) else emptyList()
+    val own = current?.onlyHere?.any { it in modelSettings } == true
+
+    fun refresh() = sessions.agents.refresh(connection, fresh = true)
+}
+
+internal class AgentCopy(val computer: AgentComputer, val agent: Agent) {
+    val name
+        get() = computer.name
+
+    val sessions
+        get() = computer.sessions
+
+    val connection
+        get() = computer.connection
+
+    val setups
+        get() = computer.setups
+}
+
+private fun summary(copies: List<AgentCopy>): String {
+    val groups = copies.groupBy {
+        if (it.agent.state == AgentState.OUTDATED) "Update" else it.agent.status().words
     }
+    if (groups.keys == setOf("Ready"))
+        return copies.singleOrNull()?.let { "Ready on ${it.name}" }
+            ?: "Ready on ${copies.size} computers"
+    return groups
+        .filterKeys { it != "Ready" }
+        .entries
+        .joinToString(" · ") { (state, group) ->
+            "$state on ${group.singleOrNull()?.name ?: group.size}"
+        }
+}
+
+@Composable
+internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: String?) {
     var opened by rememberSaveable { mutableStateOf(first) }
-    val setup = setups?.view
-    if (setup != null) {
-        key(setup) { AgentSetupScreen(sessions, setup, connection, name.marked()) }
+    val online = mutableListOf<AgentComputer>()
+    val away = mutableListOf<Machine>()
+    for (machine in machines) key(machine.entry.id) {
+        val connection = machine.state() as? Connected
+        val sessions = machine.sessions
+        val current = machine.directory().settings()
+        RetainedEffect(sessions) {
+            if (connection != null) sessions?.agents?.openPage(connection)
+            sessions?.setups?.open()
+            onRetire { sessions?.setups?.leave() }
+        }
+        if (connection != null && sessions != null)
+            online.add(AgentComputer(machine, sessions, connection, current))
+        else away.add(machine)
+    }
+    val several = online.size > 1
+    for (machine in machines) {
+        val sessions = machine.sessions ?: continue
+        val setup = sessions.setups.view ?: continue
+        key(setup) {
+            AgentSetupScreen(
+                sessions,
+                setup,
+                sessions.connection,
+                machine.name.marked(),
+                machines.size > 1,
+            )
+        }
         return
     }
-    val result = connection?.let { agents?.current(it) }
-    val listed = connection?.let { agents?.listed(it) }
-    val lastListed = remember(connection) { LastList() }
-    if (listed != null) lastListed.agents = listed
-    val page = (listed ?: lastListed.agents.takeIf { result == null })?.find { it.id == opened }
-    if (page != null && sessions != null && connection != null) {
-        AgentPage(sessions, page, connection) { opened = null }
+    val rows =
+        online
+            .flatMap { computer ->
+                computer.listed.orEmpty().map { AgentCopy(computer, it) }
+            }
+            .groupBy { it.agent.id }
+    val copies = opened?.let { rows[it] }
+    if (copies != null) {
+        val main = copies.maxBy {
+            (if (it.agent.models) 2 else 0) + (if (it.agent.isReady) 1 else 0)
+        }
+        AgentPage(
+            main.sessions,
+            main.agent,
+            main.connection,
+            copies.takeIf { several }.orEmpty(),
+            online,
+        ) {
+            opened = null
+        }
         return
     }
     Page(
@@ -93,67 +165,149 @@ internal fun AgentsScreen(
         actions =
             listOfNotNull(
                 HeaderAction(LineIcons.refreshCw, "Refresh", "agents-refresh") {
-                        connection?.let { agents?.refresh(it) }
+                        online.forEach { it.refresh() }
                     }
-                    .takeIf { result is SessionResult.Success }
+                    .takeIf { online.any { it.result is SessionResult.Success } }
             ),
     ) {
-        choose()
-        if (connection == null || agents == null || setups == null) {
-            Text("Connect to $name to see its agents.", Modifier.padding(16.dp))
+        if (machines.size == 1 && online.isEmpty()) {
+            Text("Connect to ${machines.single().name} to see its agents.", Modifier.padding(16.dp))
             return@Page
         }
-        when {
-            result is SessionResult.Failure -> {
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                    MessageLine(result.message)
-                }
-                Action("Try again", "agents-retry") { agents.refresh(connection) }
+        val single = online.singleOrNull()
+        val failure = single?.result as? SessionResult.Failure
+        if (single != null && failure != null && machines.size == 1) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                MessageLine(failure.message)
             }
-            listed == null -> Text("Loading…", Modifier.padding(16.dp).testTag("agents-loading"))
-            else -> {
-                val failure = setups.failure
-                if (failure != null) Action("Try again", "setup-retry") { setups.refresh() }
-                if (listed.isEmpty()) Text("No agents on $name.")
-                val automatic = machine.directory().settings()?.updateAgents
-                val settings = sessions.serverSettings
-                LazyColumn(
-                    Modifier.testTag("agent-list"),
-                    contentPadding = PaddingValues(vertical = 8.dp),
-                ) {
-                    if (failure != null) item { MessageLine(failure) }
-                    if (AGENT_UPDATES in connection.features) {
-                        if (automatic != null)
-                            item {
-                                SwitchRow(
-                                    "Update agents by itself while nothing is running",
-                                    "update-agents",
-                                    automatic,
-                                    enabled = !settings.saving,
-                                ) {
-                                    settings.save(SettingsChange(updateAgents = it))
-                                }
-                                settings.failure?.let { MessageLine(it) }
-                            }
-                        val updates = setups.updates(listed)
-                        if (updates.size >= 2)
-                            item {
-                                UpdateAll(setups, connection, updates)
-                            }
+            Action("Try again", "agents-retry") { single.refresh() }
+            return@Page
+        }
+        LazyColumn(
+            Modifier.testTag("agent-list"),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            for (machine in away) item {
+                val pending = machine.sessions?.serverSettings?.pendingUpdates
+                Caption(
+                    when {
+                        pending != null ->
+                            "${machine.name.marked()} will get the change when connected while the app is open."
+                        machine.sessions == null -> "${machine.name.marked()} was left out."
+                        else -> "${machine.name.marked()} is not connected."
+                    },
+                    Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            }
+            for (c in online) {
+                val on = if (several) " on ${c.name}" else ""
+                val prefix = if (several) "${c.name} · " else ""
+                if (c.result is SessionResult.Failure)
+                    item {
+                        MessageLine(prefix + c.result.message)
+                        Action("Try again$on", "agents-retry") { c.refresh() }
                     }
-                    items(listed, key = { it.id }) { agent ->
-                        AgentRow(
-                            agent,
-                            connection,
-                            sessions,
-                            sessions.agentPreferences.current.off(agent.id),
-                        ) {
-                            opened = agent.id
-                        }
+                else if (c.listed == null)
+                    item {
+                        Text("Loading$on…", Modifier.padding(16.dp).testTag("agents-loading"))
+                    }
+                else if (c.listed.isEmpty())
+                    item { Text(if (several) "No agents on ${c.name}." else "No agents.") }
+                c.setups.failure?.let { error ->
+                    item {
+                        Action("Try again$on", "setup-retry") { c.setups.refresh() }
+                        MessageLine(prefix + error)
                     }
                 }
+                c.settings.failure?.let { error -> item { MessageLine(prefix + error) } }
+                if (several && c.automatic == null)
+                    item {
+                        Caption(
+                            "${c.name} was left out of automatic updates.",
+                            Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
+            }
+            val supported = online.filter { it.automatic != null }
+            if (supported.isNotEmpty())
+                item {
+                    val on = supported.count { it.automatic == true }
+                    SwitchRow(
+                        "Update agents by itself while nothing is running",
+                        "update-agents",
+                        on == supported.size,
+                        "On for $on of ${supported.size}".takeIf { on in 1 until supported.size },
+                        enabled = supported.none { it.settings.saving },
+                    ) { wanted ->
+                        for (c in supported) {
+                            c.settings.pendingUpdates = null
+                            if (c.automatic != wanted)
+                                c.settings.save(SettingsChange(updateAgents = wanted))
+                        }
+                        for (machine in away) machine.sessions?.serverSettings?.pendingUpdates =
+                            wanted
+                    }
+                }
+            if (online.any { it.updates.isNotEmpty() })
+                item {
+                    Action(
+                        "Update all",
+                        "agents-update-all",
+                        Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        for (c in online) if (c.updates.isNotEmpty())
+                            c.setups.updateAll(c.connection, c.updates)
+                    }
+                }
+            items(rows.values.toList(), key = { it.first().agent.id }) { group ->
+                val copy = group.first()
+                val agent = copy.agent
+                if (several) CombinedAgent(group) { opened = agent.id }
+                else
+                    AgentRow(
+                        agent,
+                        copy.connection,
+                        copy.sessions,
+                        copy.sessions.agentPreferences.current.off(agent.id),
+                    ) {
+                        opened = agent.id
+                    }
             }
         }
+    }
+}
+
+@Composable
+private fun CombinedAgent(copies: List<AgentCopy>, open: () -> Unit) {
+    val agent = copies.first().agent
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClick = open)
+            .testTag("agent-${agent.id}")
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        Arrangement.spacedBy(16.dp),
+        Alignment.CenterVertically,
+    ) {
+        AgentIcon(agent.id, size = 24.dp)
+        Column(Modifier.weight(1f)) {
+            Text(agent.displayName.marked(), fontWeight = FontWeight.Medium)
+            Text(
+                summary(copies),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            for (copy in copies) {
+                val progress =
+                    copy.setups.busyWords(copy.agent)
+                        ?: copy.setups.installFailure(copy.agent)?.let {
+                            it.reason ?: "Install failed"
+                        }
+                if (progress != null) Caption("${copy.name} · $progress")
+            }
+        }
+        Icon(LineIcons.chevronRight, null)
     }
 }
 
@@ -224,11 +378,6 @@ private fun AgentFacts(
         )
         AgentStatus(agent, setups)
     }
-}
-
-/** The agents last read, kept so that an open agent page stays while the list is read again. */
-private class LastList {
-    var agents: List<Agent>? = null
 }
 
 @Composable

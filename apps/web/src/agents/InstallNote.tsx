@@ -67,10 +67,12 @@ export function InstallNote({
   agent,
   setups,
   className,
+  computer,
 }: {
   agent: Agent;
   setups: Setups;
   className?: string;
+  computer?: string;
 }) {
   const install = setups.installing(agent.id);
   const failure = offers(agent).install && !install ? setups.installFailure(agent.id) : undefined;
@@ -80,11 +82,13 @@ export function InstallNote({
     <div className={cx("flex flex-col gap-1", className)}>
       {failure && (
         <p role="alert" className="text-small text-error wrap-anywhere">
+          {computer && computer + " · "}
           {failure.reason ?? `${agent.name} was not installed. Details says more.`}
         </p>
       )}
       {run?.error && (
         <p role="alert" className="text-small text-error wrap-anywhere">
+          {computer && computer + " · "}
           {run.error}
         </p>
       )}

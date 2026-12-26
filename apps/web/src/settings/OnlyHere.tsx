@@ -6,12 +6,20 @@ import { Button } from "../ui/Button";
 import { useScope } from "./scope";
 
 /** Marks a setting with a value for one computer only, and leads back to the shared one. */
-export function OnlyHere({ disabled, onFollow }: { disabled: boolean; onFollow: () => void }) {
+export function OnlyHere({
+  disabled,
+  onFollow,
+  computer,
+}: {
+  computer?: string;
+  disabled: boolean;
+  onFollow: () => void;
+}) {
   return (
     <span className="mt-1 flex flex-wrap items-center gap-2 text-small text-muted">
-      Only on this computer
+      Only on {computer ?? "this computer"}
       <Button size="small" disabled={disabled} onClick={onFollow}>
-        Use the shared value
+        Use the shared value{computer && " on " + computer}
       </Button>
     </span>
   );
@@ -28,7 +36,9 @@ export function SharedOrOnlyHere({
   value,
   shared,
   disabled = false,
+  computer,
 }: {
+  computer?: string;
   source: SessionSource;
   settings: MachineSettings | null | undefined;
   names: FollowedSetting[];
@@ -55,6 +65,7 @@ export function SharedOrOnlyHere({
     <div className="text-small text-muted">
       {isOnlyHere ? (
         <OnlyHere
+          computer={computer}
           disabled={disabled || saving}
           onFollow={() => void run(source.followSharedSettings(names))}
         />
@@ -66,12 +77,13 @@ export function SharedOrOnlyHere({
             disabled={disabled || saving}
             onClick={() => void run(source.updateSettings({ ...value, scope: "here" }))}
           >
-            Keep for this computer only
+            Keep for {computer ?? "this computer"} only
           </Button>
         </p>
       )}
       {failure && (
         <p role="alert" className="text-error wrap-anywhere">
+          {computer && computer + ": "}
           {failure}
         </p>
       )}

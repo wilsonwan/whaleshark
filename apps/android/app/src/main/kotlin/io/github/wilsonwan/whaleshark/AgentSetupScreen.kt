@@ -32,8 +32,8 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 @Composable
 internal fun SetupFailure(setups: AgentSetups) {
     setups.failure?.let {
-        MessageLine(it)
-        Action("Try again", "setup-retry") { setups.refresh() }
+        MessageLine(it + LocalSetupComputer.current)
+        Action("Try again" + LocalSetupComputer.current, "setup-retry") { setups.refresh() }
     }
 }
 
@@ -112,13 +112,17 @@ private fun ProtectSetup(running: Boolean) {
         }
 }
 
+internal val LocalSetupComputer = compositionLocalOf { "" }
+
 @Composable
 internal fun AgentSetupScreen(
     machine: MachineSessions,
     target: SetupView,
     connection: Connected?,
     name: String,
+    several: Boolean = false,
 ) {
+    val on = if (several) " on $name" else ""
     val setups = machine.setups
     val agent = machine.agents.name(target.agent).marked()
     val run = target.run
@@ -130,21 +134,24 @@ internal fun AgentSetupScreen(
         run?.running == true && connection != null && setups.running(target.agent)?.id == run.id
     )
     BackHandler { setups.back() }
-    CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
-        Page(title, setups::back, Modifier.testTag("agent-setup")) {
+    CompositionLocalProvider(
+        LocalSaveableStateRegistry provides null,
+        LocalSetupComputer provides on,
+    ) {
+        Page(title + on, setups::back, Modifier.testTag("agent-setup")) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (review?.guided != true)
-                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(title + on, style = MaterialTheme.typography.titleMedium)
                 if (target.interrupted)
                     Text(
                         if (target.action == SIGN_IN)
                             "The connection was interrupted. A sign-in stops when its connection closes."
                         else "The connection was interrupted. Installations continue on $name."
                     )
-                target.error?.let { MessageLine(it) }
+                target.error?.let { MessageLine(if (several) "$name · $it" else it) }
                 SetupFailure(setups)
                 when {
                     target.unavailable -> Text("The setup result is unavailable.")
@@ -220,7 +227,7 @@ private fun RunDetails(
                 )
             SetupInput(setups, target, run.id, agent)
             Action(
-                if (setups.stopping(run.id)) "Stopping…" else "Stop",
+                if (setups.stopping(run.id)) "Stopping…" else "Stop" + LocalSetupComputer.current,
                 "setup-stop",
                 enabled = !setups.stopping(run.id),
             ) {
@@ -237,9 +244,11 @@ internal fun ConfirmStop(setups: AgentSetups, target: SetupView, id: String) {
     AlertDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         onDismissRequest = { target.confirmStop = false },
-        title = { Text("Stop signing in?") },
+        title = { Text("Stop signing in${LocalSetupComputer.current}?") },
         confirmButton = {
-            Action("Stop", "setup-confirm", look = Look.DANGER) { setups.stop(target, id) }
+            Action("Stop" + LocalSetupComputer.current, "setup-confirm", look = Look.DANGER) {
+                setups.stop(target, id)
+            }
         },
         dismissButton = {
             Action("Cancel", "setup-dismiss") { target.confirmStop = false }
@@ -287,7 +296,12 @@ private fun ReviewCommand(
     review.docs?.let {
         SetupLink(it, "Open documentation", "setup-docs") { setups.view === target && review.valid }
     }
-    Action("Start", "setup-start", enabled = review.accepts(provider), look = Look.FILLED) {
+    Action(
+        "Start" + LocalSetupComputer.current,
+        "setup-start",
+        enabled = review.accepts(provider),
+        look = Look.FILLED,
+    ) {
         setups.start(target, provider) { input.text.toString() == provider }
     }
     Action("Cancel", "setup-cancel", onClick = setups::back)
@@ -329,7 +343,7 @@ internal fun SetupInput(
         SwitchRow("Press Enter after it", "setup-with-enter", enter, side = 0.dp) { enter = it }
     Action(if (visible) "Hide" else "Show", "setup-show") { visible = !visible }
     Action(
-        "Send",
+        "Send" + LocalSetupComputer.current,
         "setup-send",
         enabled = !setups.sending(id) && validSetupInput(input.text.toString()),
         look = Look.FILLED,
@@ -343,7 +357,7 @@ internal fun SetupInput(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (key in if (guided) SetupKey.entries else oldKeys) {
             Action(
-                key.wire.replaceFirstChar { it.uppercase() },
+                key.wire.replaceFirstChar { it.uppercase() } + LocalSetupComputer.current,
                 "setup-${key.wire}",
                 enabled = !setups.sending(id),
             ) {
@@ -391,8 +405,10 @@ private fun SetupResult(
     if (connection == null) return
     when (val result = machine.agents.current(connection)) {
         is SessionResult.Failure -> {
-            MessageLine(result.message)
-            Action("Try again", "setup-agents-retry") { machine.agents.refresh(connection) }
+            MessageLine(result.message + LocalSetupComputer.current)
+            Action("Try again" + LocalSetupComputer.current, "setup-agents-retry") {
+                machine.agents.refresh(connection)
+            }
         }
         null -> Text("Refreshing agents…")
         is SessionResult.Success -> {
@@ -411,7 +427,7 @@ private fun SetupResult(
             ) {
                 val reason = machine.setups.blocked(agent.id, SIGN_IN)
                 Action(
-                    if (guided) "Try again" else "Sign in",
+                    (if (guided) "Try again" else "Sign in") + LocalSetupComputer.current,
                     "setup-again",
                     enabled = reason == null,
                     look = Look.FILLED,
