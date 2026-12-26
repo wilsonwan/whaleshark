@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vite-plus/test";
+import { deleteProjectRecords } from "../project-records.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { PointStore } from "./store.ts";
 
@@ -114,4 +115,18 @@ test.each([
   expect(
     db.prepare("SELECT files_before, files_after FROM turn_points WHERE turn = ?").get(turn),
   ).toEqual({ files_before: null, files_after: null });
+});
+
+test("undo keeps the keys of discarded messages until the project is removed", () => {
+  const db = longSession();
+  const store = new PointStore(db);
+  store.leave(session, 996);
+  db.exec("UPDATE timeline_items SET seq = seq + 10 WHERE seq > 990");
+  store.comeBack(session, 1000);
+  expect(store.hasLeft(session, "i991")).toBe(true);
+  expect(store.hasLeft(session, "i992")).toBe(false);
+  expect(store.hasLeft("s2", "i991")).toBe(false);
+
+  deleteProjectRecords(db, "p1", 1);
+  expect(store.hasLeft(session, "i991")).toBe(false);
 });
