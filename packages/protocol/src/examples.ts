@@ -6003,6 +6003,7 @@ const portExamples = {
 const shownDevices = [
   {
     id: "emulator-5554",
+    offId: "avd:Pixel_9",
     name: "Pixel 9",
     kind: "emulator",
     platform: "android",
@@ -6176,7 +6177,14 @@ const deviceExamples = {
     result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
   },
   "devices.change": {
-    params: [{ device: "avd:Whaleshark_1a2b3c4d", settings: { size: "small", version: "17" } }],
+    params: [
+      { device: "avd:Whaleshark_1a2b3c4d", settings: { size: "small", version: "17" } },
+      {
+        device: "avd:Whaleshark_1a2b3c4d",
+        settings: { size: "phone", version: "17", memory: 4 },
+        expected: { size: "phone", version: "17" },
+      },
+    ],
     result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
   },
   "devices.delete": { params: [{ device: "avd:Whaleshark_1a2b3c4d" }], result: [{}] },

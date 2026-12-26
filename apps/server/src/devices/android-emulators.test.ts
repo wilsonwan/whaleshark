@@ -159,7 +159,7 @@ describe("the emulators of a computer", () => {
     expect(found()).toEqual({ versions: ["17", "16"], hasMoreVersions: true });
     const id = await android.emulators.start(off.id);
     expect(id).toMatch(/^emulator-55[5-8][02468]$/);
-    expect(first()).toEqual({ ...off, id, state: "starting" });
+    expect(first()).toEqual({ ...off, offId: off.id, id, state: "starting" });
     await until(() => lines().length > 0, "the program");
     expect(lines()).toEqual([
       `-avd Pixel_9 -port ${id.slice(9)} -gpu host -no-window -no-audio -no-boot-anim -no-metrics -no-snapshot`,
@@ -169,7 +169,7 @@ describe("the emulators of a computer", () => {
     adb.set({ serial: id, state: "offline" });
     await until(() => first()?.state === "starting", "adb");
     const stopped = android.emulators.stop(id);
-    expect(first()).toEqual({ ...off, id, isStopping: true });
+    expect(first()).toEqual({ ...off, offId: off.id, id, isStopping: true });
     await android.emulators.close();
     await stopped;
     expect(first()).toEqual(off);
@@ -214,7 +214,7 @@ describe("the emulators of a computer", () => {
     const { android, adb, boot, first } = await setup("exit 1");
     boot("emulator-5580", () => adb.set());
     await until(() => first()?.state === "ready", "the emulator of somebody else");
-    expect(first()).toEqual({ ...off, id: "emulator-5580", state: "ready" });
+    expect(first()).toEqual({ ...off, offId: off.id, id: "emulator-5580", state: "ready" });
     await android.emulators.stop("emulator-5580");
     expect(first()).toEqual(off);
   });
@@ -246,21 +246,43 @@ describe("the emulators of a computer", () => {
 describe("an emulator of the server's own", () => {
   const settings = { size: "phone", version: "17" } as const;
 
+  async function managed(program: string) {
+    const { android, stop, adb, home } = await setup(program);
+    stop();
+    const devices = new Devices({
+      ...roomy(),
+      platform: android,
+      clock: systemSessionClock,
+      log: () => {},
+      isWorking: () => false,
+    });
+    onTestFinished(() => devices.stop());
+    await devices.follow().list;
+    return { devices, starts: devices.starts, android, adb, home };
+  }
+
+  test("a tracker restart keeps the slot of an Android Studio emulator", async () => {
+    const { devices, starts, adb, android } = await managed("exec sleep 30");
+    const id = await starts.create(settings);
+    adb.set({ serial: "emulator-5580", state: "device", shell: () => "Pixel_9\n17\n1\n" });
+    const ready = async () =>
+      (await devices.list()).devices.some(
+        (row) => row.id === "emulator-5580" && row.state === "ready",
+      );
+    await expect.poll(ready).toBe(true);
+    await starts.start(id);
+    adb.disconnectTrackers();
+    await expect.poll(() => adb.trackers).toBe(0);
+    await expect.poll(() => adb.trackers).toBe(1);
+    await expect.poll(ready).toBe(true);
+    expect(android.emulators.own).toHaveLength(0);
+    expect(starts.blocker(id)?.id).toBe("emulator-5580");
+  });
+
   test.each(["delete", "change"])(
     "a late %s cannot reach another emulator on the same port",
     async (action) => {
-      const { android, stop, adb } = await setup("exec sleep 30");
-      stop();
-      const devices = new Devices({
-        ...roomy(),
-        platform: android,
-        clock: systemSessionClock,
-        log: () => {},
-        isWorking: () => false,
-      });
-      onTestFinished(() => devices.stop());
-      await devices.follow().list;
-      const { starts } = devices;
+      const { devices, starts, android, adb } = await managed("exec sleep 30");
       const first = await starts.create(settings);
       const second = await starts.create({ ...settings, size: "tablet" });
       const { device } = await starts.start(first);
@@ -288,6 +310,27 @@ describe("an emulator of the server's own", () => {
     },
   );
 
+  test("a stale memory change leaves the new Android and its data alone", async () => {
+    const { devices, home, starts } = await managed("exit 1");
+    const old = { ...settings, version: "16" };
+    const id = await starts.create(old);
+    await starts.change(id, settings, old);
+    const data = join(home, "own", `${id.slice(4)}.avd`, "userdata-qemu.img");
+    writeFileSync(data, "apps");
+    await expect(starts.change(id, { ...old, memory: 4 }, old)).rejects.toThrow("settings");
+    expect(readFileSync(data, "utf8")).toBe("apps");
+    expect((await devices.list()).devices.find((row) => row.id === id)?.settings).toEqual(settings);
+  });
+
+  test("does not spawn when cancelled while finding a port", async () => {
+    const { android, home } = await setup("exec sleep 30");
+    const controller = new AbortController();
+    const started = android.emulators.start(off.id, controller.signal);
+    controller.abort();
+    await expect(started).rejects.toThrow();
+    expect(existsSync(join(home, "calls-home"))).toBe(false);
+  });
+
   test("is made beside those of the person, and starts from its own folder", async () => {
     const { android, own, home } = await setup("exec sleep 30");
     const { emulators } = android;
@@ -300,7 +343,14 @@ describe("an emulator of the server's own", () => {
     expect(readdirSync(join(home, ".android", "avd"))).toEqual(["Pixel_9.avd", "Pixel_9.ini"]);
     const running = await emulators.start(id);
     expect(emulators.offIdOf(running)).toBe(id);
-    expect(own()).toEqual({ ...off, id: running, name: "Phone", state: "starting", settings });
+    expect(own()).toEqual({
+      ...off,
+      offId: id,
+      id: running,
+      name: "Phone",
+      state: "starting",
+      settings,
+    });
     const calls = join(home, "calls-home");
     await until(() => existsSync(calls) && !!readFileSync(calls, "utf8"), "the program");
     expect(readFileSync(calls, "utf8")).toBe(`${join(home, "own")}\n`);

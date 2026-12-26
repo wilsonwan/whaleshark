@@ -250,12 +250,13 @@ export class AndroidEmulators implements PlatformEmulators {
     return this.#find(device).memory;
   }
 
-  async start(device: string): Promise<string> {
+  async start(device: string, signal?: AbortSignal): Promise<string> {
     const avd = this.#find(device);
     const program = this.#program;
     if (!program) throw new DeviceRefused("This computer has no program that runs emulators.");
     const env = await this.#options.environment();
     const port = await this.#freePort();
+    signal?.throwIfAborted();
     this.failures.delete(avd.name);
     const own = this.#spawn({ program, env, avd, port, way: this.#graphics.next() }, false);
     this.#changed();

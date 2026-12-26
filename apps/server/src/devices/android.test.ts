@@ -86,6 +86,50 @@ function watching(platform: Android) {
 }
 
 describe("the Android devices of a computer", () => {
+  test("identifies a replacement on the same port after adb restarts", async () => {
+    fake.set(emulator("First\n17\n1\n"));
+    const { told, stop } = watching(android());
+    try {
+      await until(() => told.length > 0, "first list");
+      await fake.close();
+      fake = new FakeAdb();
+      fake.set(emulator("Second\n16\n1\n"));
+      await fake.listen(port);
+      await until(
+        () => told.slice(1).some((list) => list.devices[0]?.state === "ready"),
+        "next ready emulator",
+      );
+      expect(told.at(-1)?.devices[0]?.name).toBe("Second");
+    } finally {
+      stop();
+    }
+  });
+
+  test("ignores identification still in flight from the last tracker", async () => {
+    let pending: Socket | undefined;
+    fake.set(
+      emulator("", {
+        feed: (_, socket) => {
+          pending = socket;
+          return true;
+        },
+      }),
+    );
+    const { told, stop } = watching(android());
+    try {
+      await until(() => !!pending, "first question");
+      fake.disconnectTrackers();
+      await until(() => fake.trackers === 0, "disconnect");
+      fake.set(emulator("Second\n16\n1\n"));
+      await until(() => fake.trackers === 1, "new tracker");
+      pending?.end("First\n17\n1\n");
+      await until(() => told.some((list) => list.devices[0]?.state === "ready"), "ready emulator");
+      expect(told.at(-1)?.devices[0]?.name).toBe("Second");
+    } finally {
+      stop();
+    }
+  });
+
   test("lists running emulators by name", async () => {
     fake.set(emulator("Pixel_9\n17\n1\n"));
     const { told, stop } = watching(android());

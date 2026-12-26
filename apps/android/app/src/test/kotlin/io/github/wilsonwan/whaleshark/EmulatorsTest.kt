@@ -160,6 +160,59 @@ class EmulatorsTest : ShellFixture() {
     }
 
     @Test
+    fun aPendingStartKeepsTheListOpenWhenReturning() = runTest {
+        enter()
+        answers("start", SMALL)
+        list()
+        press("start-$SMALL")
+        devices.has(SMALL, "waitsFor" to JsonPrimitive(PIXEL))
+        devices.moved(PIXEL, RUNNING, "ready")
+        settle()
+        press("back")
+        list()
+        tag("devices").assertIsDisplayed()
+        devices.has(SMALL, "offId" to JsonPrimitive(SMALL))
+        devices.moved(SMALL, "emulator-5556", "ready")
+        settle()
+        assertEquals("emulator-5556", asked("attach").last().text("device"))
+    }
+
+    @Test
+    fun aReplacementCannotInheritAQueuedStart() = runTest {
+        enter()
+        answers("start", SMALL)
+        list()
+        press("start-$SMALL")
+        devices.has(SMALL, "waitsFor" to JsonPrimitive(PIXEL))
+        settle()
+        val replacement = "avd:Replacement"
+        devices.moved(SMALL, replacement, "off")
+        devices.has(replacement, "waitsFor" to null)
+        settle()
+        devices.has(replacement, "offId" to JsonPrimitive(replacement))
+        devices.moved(replacement, RUNNING, "ready")
+        settle()
+        tag("devices").assertIsDisplayed()
+        assertTrue(asked("attach").isEmpty())
+    }
+
+    @Test
+    fun aCancelledWaitDoesNotOpenALaterStart() = runTest {
+        enter()
+        answers("start", SMALL)
+        list()
+        press("start-$SMALL")
+        devices.has(SMALL, "waitsFor" to JsonPrimitive(PIXEL))
+        settle()
+        devices.has(SMALL, "waitsFor" to null)
+        settle()
+        devices.moved(SMALL, RUNNING, "ready")
+        settle()
+        tag("devices").assertIsDisplayed()
+        assertTrue(asked("attach").isEmpty())
+    }
+
+    @Test
     fun aWaitingEmulatorOpensWhenItsTurnComes() = runTest {
         enter()
         answers("start", SMALL)
@@ -263,6 +316,19 @@ class EmulatorsTest : ShellFixture() {
     }
 
     @Test
+    fun changedSettingsCloseAnOldForm() = runTest {
+        enter()
+        devices.has(PIXEL, "settings" to made)
+        settle()
+        list()
+        press("edit-$PIXEL")
+        press("memory-6")
+        devices.has(PIXEL, "settings" to JsonObject(made + ("version" to JsonPrimitive("16"))))
+        settle()
+        assertEquals(0, count("emulator-sheet"))
+    }
+
+    @Test
     fun theSettingsSayWhatAChangeDoes() = runTest {
         enter()
         answers("change", RUNNING)
@@ -288,8 +354,43 @@ class EmulatorsTest : ShellFixture() {
         compose.onNodeWithText("There is no room on the disk.").assertIsDisplayed()
         tag("emulator-save").assertIsEnabled()
         press("emulator-save")
+        assertEquals(made, asked("change").last()["expected"])
         assertEquals(RUNNING, asked("change").last().text("device"))
         assertEquals(0, count("emulator-sheet"))
+    }
+
+    @Test
+    fun aDeletionFollowsOnlyTheSameEmulatorWhenItStarts() = runTest {
+        enter()
+        devices.has(PIXEL, "settings" to made)
+        settle()
+        list()
+        press("edit-$PIXEL")
+        press("emulator-delete")
+        devices.has(
+            PIXEL,
+            "id" to JsonPrimitive(RUNNING),
+            "offId" to JsonPrimitive(PIXEL),
+            "name" to JsonPrimitive("Renamed"),
+            "state" to JsonPrimitive("ready"),
+        )
+        settle()
+        press("emulator-delete-now")
+        assertEquals(RUNNING, asked("delete").single().text("device"))
+    }
+
+    @Test
+    fun aReplacementWithTheSameNameCannotInheritADeletion() = runTest {
+        enter()
+        devices.has(PIXEL, "settings" to made)
+        settle()
+        list()
+        press("edit-$PIXEL")
+        press("emulator-delete")
+        devices.moved(PIXEL, "avd:Replacement", "off")
+        settle()
+        assertEquals(0, count("emulator-sheet"))
+        assertTrue(asked("delete").isEmpty())
     }
 
     @Test
@@ -387,9 +488,22 @@ class EmulatorsTest : ShellFixture() {
         val pixel = device(PIXEL, "Pixel 9")
         assertEquals(
             mapOf(PIXEL to RUNNING),
-            list(device(RUNNING, "Pixel 9"), device("p2", "Pixel 9", DeviceKind.PHONE))
+            list(
+                    device(RUNNING, "Pixel 9").copy(state = DeviceState.STARTING),
+                    device("p2", "Pixel 9", DeviceKind.PHONE),
+                )
                 .movedSince(list(pixel)),
         )
+        assertEquals(
+            "avd:Whaleshark_1234abcd",
+            device("$RUNNING:Whaleshark_1234abcd", "Phone").emulatorId,
+        )
+        val previous = device(RUNNING, "Other").copy(state = DeviceState.READY)
+        val reused = previous.copy(name = pixel.name)
+        assertEquals(mapOf(PIXEL to RUNNING), list(reused).movedSince(list(previous, pixel)))
+        val running = device(RUNNING, "Renamed").copy(offId = PIXEL)
+        assertEquals(mapOf(PIXEL to RUNNING), list(running).movedSince(list(pixel)))
+        assertEquals(mapOf(RUNNING to PIXEL), list(pixel).movedSince(list(running)))
         assertEquals(emptyMap<String, String>(), list(pixel).movedSince(null))
         assertEquals(
             emptyMap<String, String>(),

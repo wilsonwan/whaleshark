@@ -55,6 +55,10 @@ export class FakeAdb {
     for (const socket of this.#trackers) socket.write(this.#list());
   }
 
+  disconnectTrackers(): void {
+    for (const socket of this.#trackers) socket.destroy();
+  }
+
   async close(): Promise<void> {
     for (const socket of this.#sockets) socket.destroy();
     await new Promise((resolve) => this.#server.close(resolve));

@@ -33,16 +33,31 @@ import kotlinx.serialization.json.jsonPrimitive
 /** The way to the devices of a computer. Without [runs] none of them can be seen now. */
 internal class DeviceWay(val label: String, val runs: Boolean, val open: () -> Unit)
 
+private val legacyRunningId = Regex("emulator-[0-9]+:(Whaleshark_[a-f0-9]{8})")
+
+internal val Device.emulatorId
+    get() = offId ?: legacyRunningId.matchEntire(id)?.let { "avd:${it.groupValues[1]}" } ?: id
+
 /** The new ids of the emulators that have another one than [before], as they started or ended. */
 internal fun DeviceList.movedSince(before: DeviceList?): Map<String, String> {
     fun DeviceList.withoutThoseOf(other: DeviceList) = devices.filter { one ->
-        one.kind == DeviceKind.EMULATOR && other.devices.none { it.id == one.id }
+        one.kind == DeviceKind.EMULATOR &&
+            other.devices.none { it.id == one.id && it.name == one.name }
     }
     if (before == null) return emptyMap()
     val new = withoutThoseOf(before)
     return before
         .withoutThoseOf(this)
-        .mapNotNull { old -> new.singleOrNull { it.name == old.name }?.let { old.id to it.id } }
+        .mapNotNull { old ->
+            new.singleOrNull {
+                    if (old.emulatorId != old.id || it.emulatorId != it.id)
+                        old.emulatorId == it.emulatorId
+                    else
+                        it.name == old.name &&
+                            (old.state == DeviceState.OFF) != (it.state == DeviceState.OFF)
+                }
+                ?.let { old.id to it.id }
+        }
         .toMap()
 }
 
@@ -139,8 +154,10 @@ internal class DeviceBook(val machine: MachineSessions) {
         val used = ready.find { it.use?.session == session }
         val only = used ?: ready.singleOrNull { it.kind == DeviceKind.EMULATOR }
         return DeviceWay(if (only != null) "Device" else "Devices", ready.isNotEmpty()) {
-            val last = shown[session] ?: awaited[session]
-            val device = used ?: ready.find { it.id == last } ?: only
+            val pending = awaited[session]
+            val device =
+                if (pending != null) ready.find { it.id == pending || it.offId == pending }
+                else used ?: ready.find { it.id == shown[session] } ?: only
             if (device == null) shown.remove(session) else show(session, device.id)
             openPage()
         }
@@ -182,7 +199,8 @@ internal class DeviceBook(val machine: MachineSessions) {
 
     private fun learn(connection: Connected, next: DeviceList) {
         val others = next.without(ownMark)
-        val moved = others.movedSince(list)
+        val before = list
+        val moved = others.movedSince(before)
         Snapshot.withMutableSnapshot {
             source = connection
             list = others
@@ -198,10 +216,17 @@ internal class DeviceBook(val machine: MachineSessions) {
             }
             for (places in listOf(shown, awaited, buildDevices)) for ((session, id) in
                 places.toMap()) moved[id]?.let { places[session] = it }
-            for ((session, id) in awaited.toMap()) if (find(id)?.failure != null)
-                awaited.remove(session)
+            for ((session, id) in awaited.toMap()) {
+                val current = find(id)
+                val queued = before?.devices?.find { it.id == id }?.waitsFor != null
+                val cancelled =
+                    queued &&
+                        (current == null ||
+                            (current.state == DeviceState.OFF && current.waitsFor == null))
+                if (current?.failure != null || cancelled) awaited.remove(session)
+            }
             if (taken in moved) taken = null
-            emulators.follow(others, moved)
+            emulators.follow(others)
         }
     }
 }

@@ -100,6 +100,21 @@ describe("the phones of a computer", () => {
     expect(list()).toEqual([{ ...first, connection: "wifi" }]);
   });
 
+  test("forget the old phone when another uses its adb address", async () => {
+    const { adb, list, platform } = await setup({
+      serial: network,
+      state: "device",
+      shell: new FakePhone().shell,
+    });
+    const old = list()[0]!.id;
+    adb.set();
+    await until(() => !list().length, "disconnection");
+    adb.set({ serial: network, state: "device", shell: () => details("another") });
+    await until(() => list()[0]?.state === "ready", "another phone");
+    expect(list()[0]?.id).not.toBe(old);
+    await expect(platform.picture(old)).rejects.toThrow("not connected");
+  });
+
   test("say that they are a tablet, or that Linux keeps them from the server", async () => {
     const tablet = details("T1").replace("nosdcard", "tablet,nosdcard");
     const { list } = await setup(

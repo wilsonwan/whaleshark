@@ -23,6 +23,7 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
     assertEquals(devices.size, read.devices.size)
     for ((one, device) in devices.zip(read.devices)) {
         assertEquals(one.text("id"), device.id)
+        assertEquals(one.text("offId"), device.offId)
         assertEquals(one.text("name"), device.name)
         assertEquals(one.text("kind"), device.kind.name.lowercase())
         assertEquals(one.text("platform"), device.platform.name.lowercase())

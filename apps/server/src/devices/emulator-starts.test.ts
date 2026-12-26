@@ -1,6 +1,7 @@
 import type { Device, DeviceList } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { TestClock } from "../test-sessions.ts";
+import { AgentDevices } from "./agent-devices.ts";
 import { Devices } from "./devices.ts";
 import { FakePlatform, pixel, roomy, tablet } from "./test-platform.ts";
 
@@ -35,7 +36,19 @@ async function setup(...running: Device[]) {
     }
   };
   const { starts } = devices;
-  return { ...computer, platform, emulators, devices, starts, working, memory, row, pass, stop };
+  return {
+    ...computer,
+    clock,
+    platform,
+    emulators,
+    devices,
+    starts,
+    working,
+    memory,
+    row,
+    pass,
+    stop,
+  };
 }
 
 const phone: Device = { ...pixel, id: "avd:Phone", name: "Phone", state: "off" };
@@ -63,6 +76,27 @@ describe("the start of an emulator", () => {
     await settled();
     expect(await started).toMatch(/^emulator-/);
     expect((await devices.list()).devices.some(({ waitsFor }) => waitsFor)).toBe(false);
+  });
+
+  test("stops a late launch after the person cancelled the wait", async () => {
+    const { starts, emulators } = await setup(pixel);
+    const launch = emulators.start.bind(emulators);
+    let resume!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    emulators.start = async (id) => {
+      await pending;
+      return launch(id);
+    };
+    const { started } = await starts.start(tablet.id);
+    emulators.end(pixel.id);
+    await settled();
+    await starts.stop(tablet.id);
+    await expect(started).rejects.toThrow("cancelled");
+    resume();
+    await settled();
+    expect(emulators.asked.at(-1)).toMatch(/^stop emulator-/);
   });
 
   test("waits in the order of the wishes, and may be given up", async () => {
@@ -109,6 +143,26 @@ describe("the start of an emulator", () => {
     expect((await devices.list()).emulators).toEqual({ atOnce: 2, memory: 64 * gigabyte });
   });
 
+  test.each([undefined, 12])("counts each starting emulator with %s GB free", async (free) => {
+    for (const first of [4, 8]) {
+      const { starts, emulators, memory, platform, row } = await setup();
+      memory.total = 16 * gigabyte;
+      memory.free = free && free * gigabyte;
+      starts.setAtOnce(3);
+      const third = { ...phone, id: "avd:Third" };
+      platform.devices = [...platform.devices, phone, third];
+      platform.tell();
+      emulators.needs = first * gigabyte;
+      const { device } = await starts.start(tablet.id);
+      if (!free) emulators.boot(device);
+      emulators.needs = (12 - first) * gigabyte;
+      expect((await starts.start(phone.id)).device).not.toBe(phone.id);
+      emulators.needs = 4 * gigabyte;
+      await starts.start(third.id);
+      expect(row(third.id)?.waitsFor).toBe(device);
+    }
+  });
+
   test("looks at the free memory first", async () => {
     const short = await setup();
     short.memory.free = 1.5 * gigabyte;
@@ -138,6 +192,29 @@ describe("the start of an emulator", () => {
 });
 
 describe("the end of an emulator", () => {
+  test("observations keep it awake without claiming control", async () => {
+    const { starts, emulators, devices, clock, pass } = await setup();
+    const agent = new AgentDevices({
+      devices,
+      clock,
+      computer: () => "office",
+      folder: async () => "",
+    });
+    const { device } = await starts.start(tablet.id, "one");
+    emulators.boot(device);
+    const call = { session: "one", device, signal: new AbortController().signal, check: () => {} };
+    await pass(20 * minute);
+    await agent.read(call);
+    await pass(20 * minute);
+    expect(emulators.asked).toHaveLength(1);
+    expect(devices.uses.of(device)).toBeUndefined();
+    await agent.picture(call);
+    await pass(20 * minute);
+    expect(emulators.asked).toHaveLength(1);
+    await pass(10 * minute);
+    expect(emulators.asked.at(-1)).toBe(`stop ${device}`);
+  });
+
   test("comes after 30 minutes without anybody, when an agent started it", async () => {
     const { starts, emulators, devices, pass, platform, stop } = await setup();
     const { device } = await starts.start(tablet.id, "one");
@@ -179,6 +256,30 @@ describe("an emulator of the server's own", () => {
   const settings = { size: "phone", version: "17" } as const;
   const smaller = { ...settings, size: "small" } as const;
 
+  test("rejects settings based on an older Android before stopping", async () => {
+    const { starts, emulators, platform } = await setup();
+    emulators.found = { versions: ["17"] };
+    platform.tell();
+    const made = await starts.create(settings);
+    const { device } = await starts.start(made);
+    const old = { ...settings, version: "16" };
+    await expect(starts.change(device, { ...old, memory: 4 }, old)).rejects.toThrow("settings");
+    expect(emulators.asked).toEqual([`start ${made}`]);
+  });
+
+  test("only one editor can save the same starting settings", async () => {
+    const { starts, emulators, platform } = await setup();
+    emulators.found = { versions: ["17"] };
+    platform.tell();
+    const id = await starts.create(settings);
+    const first = starts.change(id, smaller, settings);
+    await expect(starts.change(id, { ...settings, memory: 4 }, settings)).rejects.toThrow(
+      "settings",
+    );
+    await first;
+    expect(emulators.asked).toEqual([`change ${id}`]);
+  });
+
   test("is made only where that is possible", async () => {
     const { starts, emulators, platform, row } = await setup();
     await expect(starts.create(settings)).rejects.toThrow("cannot make emulators");
@@ -192,7 +293,7 @@ describe("an emulator of the server's own", () => {
     emulators.found = { versions: ["17"] };
     platform.tell();
     const made = await starts.create(settings);
-    expect(await starts.change(made, smaller)).toBe(made);
+    expect(await starts.change(made, smaller, settings)).toBe(made);
     expect(emulators.asked).toEqual([`change ${made}`]);
     const { device } = await starts.start(made);
     const stop = emulators.stop.bind(emulators);

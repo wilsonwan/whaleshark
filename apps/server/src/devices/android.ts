@@ -291,7 +291,7 @@ export class Android implements DevicePlatform {
       if (tools) changed(tools, devices, this.#foundEmulators(), this.setup.state(this.#missing()));
     };
 
-    const asking = new Set<string>();
+    const asking = new Map<string, symbol>();
     const answered = new Set<string>();
     let isHeldBack = true;
     let holdTimer: unknown;
@@ -308,6 +308,7 @@ export class Android implements DevicePlatform {
         list.filter(({ serial }) => !emulator.test(serial)),
         known,
       );
+      this.#phones.clear();
       for (const { device, serial } of phones) this.#phones.set(device.id, serial);
       tellWith([
         ...describeEmulators(
@@ -324,9 +325,12 @@ export class Android implements DevicePlatform {
     };
     const ask = async (serial: string, adb: Adb) => {
       if (asking.has(serial)) return;
-      asking.add(serial);
+      const request = Symbol();
+      asking.set(serial, request);
       const isThere = () =>
-        !isStopped && list.some((row) => row.serial === serial && row.state === "device");
+        !isStopped &&
+        asking.get(serial) === request &&
+        list.some((row) => row.serial === serial && row.state === "device");
       while (isThere() && !known.get(serial)?.hasStarted) {
         const printed = await adb.run(serial, detailsCommand).catch(() => undefined);
         if (!isThere()) break;
@@ -337,7 +341,7 @@ export class Android implements DevicePlatform {
         if (known.get(serial)?.hasStarted) break;
         await new Promise<void>((resolve) => clock.setTimeout(resolve, askAgainMs));
       }
-      asking.delete(serial);
+      if (asking.get(serial) === request) asking.delete(serial);
     };
 
     const track = async (): Promise<PlatformTools> => {
@@ -350,6 +354,9 @@ export class Android implements DevicePlatform {
             tools = "ready";
             this.#hasAdb = true;
             list = next;
+            for (const serial of asking.keys())
+              if (!next.some((row) => row.serial === serial && row.state === "device"))
+                asking.delete(serial);
             emulators.runs(
               new Set(list.map(({ serial }) => serial).filter((serial) => emulator.test(serial))),
             );
@@ -363,6 +370,12 @@ export class Android implements DevicePlatform {
             for (const { serial, state } of list) if (state === "device") void ask(serial, adb);
           },
           () => {
+            if (isStopped) return;
+            asking.clear();
+            answered.clear();
+            known.clear();
+            list = list.filter(({ serial }) => emulator.test(serial));
+            tell();
             timer = clock.setTimeout(begin, askAgainMs);
           },
         );
@@ -386,7 +399,6 @@ export class Android implements DevicePlatform {
     const begin = () => {
       stopTracking = undefined;
       stopLooking?.();
-      list = [];
       if (isStopped) return;
       void track()
         .catch((error: unknown): PlatformTools => {
@@ -434,6 +446,7 @@ function describeEmulators(
         id: started?.id ?? serial,
         serial,
         name,
+        offId: avd && offId(avd),
         title: avd?.title ?? titleOf(name),
         version: details?.version ?? avd?.version,
         settings: avd?.settings,
@@ -445,6 +458,7 @@ function describeEmulators(
       .filter(({ serial }) => !seen.has(serial))
       .map(({ serial, avd, id }) => ({
         ...avd,
+        offId: offId(avd),
         id,
         serial,
         version: avd.version,
@@ -455,10 +469,11 @@ function describeEmulators(
   ];
   const kind = { kind: "emulator", platform: "android" } as const;
   return [
-    ...running.map(({ id, serial, title, version, settings, mark, isReady }): Device => {
+    ...running.map(({ id, offId, serial, title, version, settings, mark, isReady }): Device => {
       const isStopping = emulators.isStopping(serial);
       return {
         id,
+        ...(offId && { offId }),
         name: title,
         ...kind,
         ...(version && { version }),

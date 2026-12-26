@@ -113,6 +113,7 @@ data class Device(
     val isStopping: Boolean = false,
     val settings: EmulatorSettings? = null,
     val needsUsbRules: Boolean = false,
+    val offId: String? = null,
 )
 
 /**
@@ -189,6 +190,7 @@ private fun readDevice(f: Fields): Device {
         f.isTrue("isStopping"),
         readEmulatorSettings(f),
         f.textOrNull("problem") == "usb-rules",
+        f.textOrNull("offId"),
     )
 }
 
