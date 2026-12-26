@@ -26,7 +26,7 @@ async function open(pieces: string[] = ["Check the", "connection", "."]) {
   const cancel = vi.spyOn(dictation, "cancel");
   const { user } = renderApp({ dictation });
   act(() => openSettings("dictation"));
-  await screen.findByRole("dialog", { name: "Dictation" });
+  await screen.findByRole("group", { name: "Dictation" });
   const area = within(screen.getByRole("region", { name: "Try it" }));
   return {
     user,

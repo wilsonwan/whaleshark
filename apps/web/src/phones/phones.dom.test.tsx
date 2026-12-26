@@ -33,7 +33,7 @@ async function connections(state: ServerState = connectedState(1, "0.7.0", featu
     desktop: { server: fake.server },
   });
   act(() => openSettings("connections"));
-  await screen.findByRole("dialog", { name: "Connections" });
+  await screen.findByRole("group", { name: "Connections" });
   await flush();
   const asked = (method: string) => fake.requests.filter((one) => one.method === method);
   return {
@@ -354,7 +354,7 @@ test("a phone on two computers has one row, and Remove goes to the right one", a
     desktop: { server: fake.server, machines: machines.part },
   });
   act(() => openSettings("connections"));
-  await screen.findByRole("dialog", { name: "Connections" });
+  await screen.findByRole("group", { name: "Connections" });
   await flush();
   const there = { ...phones[0]!, id: "4".repeat(32) };
   await act(async () => {
@@ -408,7 +408,7 @@ test("a phone is added over SSH with the address the app reached the computer at
     desktop: { server: fake.server, machines: machines.part },
   });
   act(() => openSettings("connections"));
-  await screen.findByRole("dialog", { name: "Connections" });
+  await screen.findByRole("group", { name: "Connections" });
   await flush();
   await user.click(add());
   await user.click(await screen.findByRole("menuitem", { name: "To Forge" }));

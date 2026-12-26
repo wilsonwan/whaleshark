@@ -1,18 +1,16 @@
 import { useDeliveryChoice, useMergeArchive } from "./scope";
 import { useSavedSetting } from "../saved-settings";
-import { ArrowLeft, Search } from "lucide-react";
-import { AwayBar } from "../composer";
+import { ArrowLeft, ChevronDown, Search, X } from "lucide-react";
 import { useDesktop } from "../connection";
 import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Activity, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { findSettings, findShortcuts, openSetting, type SettingsItem } from "./search";
 import { revealSetting, settingControl } from "./reveal";
 import {
   closeSettings,
-  focusAfterClose,
-  getOverlays,
+  overlayOpen,
   openSettings,
   showSettingsPage,
   useOverlays,
@@ -20,7 +18,6 @@ import {
 } from "../shell/overlays";
 import { leaveAgent, useAgentsPlace } from "../agents";
 import { cx } from "../ui/classes";
-import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Mark, Marked } from "../ui/Mark";
 import { useWaitingUpdate } from "../update";
@@ -29,139 +26,182 @@ import { addProjectButtonMark } from "./ProjectsPage";
 import { LeftOut, MachineScope } from "./MachineCaption";
 import { categoriesOn, innerPages, pagesOn } from "./pages";
 
-/** The least width that shows the list beside the page, in pixels. Below it they take turns. */
+/** The least width that shows the list beside the page, in pixels. Below it the page picker folds up. */
 const listBesideFrom = 760;
 
 const pageColumn = "mx-auto w-full max-w-[920px]";
 
 export function SettingsWindow({ inUse }: { inUse: string }) {
   useSavedSetting("keyboard.shortcuts");
-  const { settings, setting } = useOverlays();
+  const { settings, lastSettings } = useOverlays();
+  if (!lastSettings) return null;
+  return (
+    <Activity mode={settings ? "visible" : "hidden"}>
+      <SettingsPageView shown={lastSettings} inUse={inUse} />
+    </Activity>
+  );
+}
+
+function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string }) {
+  const { setting, focusAddProject } = useOverlays();
   const source = useSource();
-  const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");
-  if (settings !== null && settings !== lastPage) setLastPage(settings);
-  const shown = settings ?? lastPage;
   const inner = innerPages.find((entry) => entry.id === shown);
   const pages = pagesOn(useDesktop().platform);
   const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
-  const popup = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!setting) return;
     return revealSetting(() => content.current, setting.name);
   }, [setting]);
   const { agent } = useAgentsPlace();
+  const previousAgent = useRef(agent);
   useLayoutEffect(() => {
-    if (agent !== null && content.current) content.current.scrollTop = 0;
+    if (agent && previousAgent.current !== agent && content.current) content.current.scrollTop = 0;
+    previousAgent.current = agent;
   }, [agent]);
-  const [beside, measure] = useListBeside();
+  const beside = useListBeside(root);
+  const [query, setQuery] = useState("");
   const [choosing, setChoosing] = useState(false);
-  const [place, setPlace] = useState({ settings, setting });
-  if (place.settings !== settings || place.setting !== setting) {
-    setPlace({ settings, setting });
-    setChoosing(false);
-  }
   const update = useWaitingUpdate();
-  const listShown = beside || choosing;
-  const pageShown = beside || !choosing;
-  const turnTo = (list: boolean) => {
+  const picker = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element || element.contains(document.activeElement)) return;
+    (picker.current ?? element.querySelector<HTMLElement>("nav input") ?? element).focus({
+      preventScroll: true,
+    });
+  }, [beside]);
+  useLayoutEffect(() => {
+    setChoosing(false);
+    if (focusAddProject)
+      root.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`)?.focus();
+    else if (setting) settingControl(content.current, setting.name)?.focus({ preventScroll: true });
+  }, [shown, setting, focusAddProject]);
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        overlayOpen() ||
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-request-card]',
+          ),
+        ].some(
+          (layer) =>
+            layer.style.display !== "none" && !layer.closest("[data-closed],[hidden],[inert]"),
+        )
+      )
+        return;
+      event.preventDefault();
+      if (choosing && !beside) {
+        setChoosing(false);
+        picker.current?.focus();
+      } else closeSettings();
+    }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [choosing, beside]);
+  const selectPage = () => {
     if (beside) return;
-    flushSync(() => setChoosing(list));
-    popup.current
-      ?.querySelector<HTMLElement>(list ? "[aria-current=page]" : `[${backMark}]`)
-      ?.focus();
-  };
-  const initialFocus = () => {
-    const wanted = getOverlays().setting;
-    if (wanted) return settingControl(popup.current, wanted.name) ?? true;
-    if (!getOverlays().focusAddProject) return beside || popup.current;
-    return popup.current?.querySelector<HTMLElement>(`[${addProjectButtonMark}]`) ?? true;
+    setChoosing(false);
+    picker.current?.focus();
   };
   return (
-    <DialogFrame
-      ref={(element) => {
-        popup.current = element;
-        return measure(element);
+    <div
+      role="group"
+      data-settings-page=""
+      aria-label={page.title}
+      tabIndex={-1}
+      ref={root}
+      className="relative flex min-h-0 flex-1 overflow-hidden border-t border-line"
+      onBlur={(event) => {
+        if (!(
+          event.relatedTarget instanceof Element &&
+          event.relatedTarget.closest("[data-settings-picker]")
+        ))
+          setChoosing(false);
       }}
-      initialFocus={initialFocus}
-      open={settings !== null}
-      onOpenChange={(open) => {
-        if (!open) closeSettings();
-      }}
-      finalFocus={focusAfterClose}
-      className="settings-layer flex-row overflow-hidden"
     >
-      {listShown && (
+      {(beside || choosing) && (
         <SettingsSidebar
           page={inner?.parent.id ?? page.id}
-          alone={!beside}
-          onPage={() => turnTo(false)}
+          compact={!beside}
+          query={query}
+          setQuery={setQuery}
+          onPage={selectPage}
           onItem={() => setChoosing(false)}
         />
       )}
-      {pageShown && (
-        <div className="flex min-w-0 flex-1 flex-col">
-          <AwayBar className="border-b border-line" />
-          <div className="relative flex h-14 shrink-0 items-center px-5.5">
-            <div
-              className={cx(pageColumn, "flex items-center gap-1.5 pr-[clamp(0px,492px-50%,32px)]")}
-            >
-              {inner ? (
-                <IconButton
-                  autoFocus
-                  label={`Back to ${inner.parent.title}`}
-                  icon={<ArrowLeft aria-hidden />}
-                  onClick={() => openSettings(inner.parent.id, inner.title)}
-                />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex h-14 shrink-0 items-center gap-1.5 px-3 sm:px-5.5">
+          <div className={cx(pageColumn, "flex min-w-0 items-center gap-1.5")}>
+            {inner && (
+              <IconButton
+                autoFocus
+                label={`Back to ${inner.parent.title}`}
+                icon={<ArrowLeft aria-hidden />}
+                onClick={() => openSettings(inner.parent.id, inner.title)}
+              />
+            )}
+            <h2 aria-label={page.title} className="min-w-0 truncate text-heading">
+              {beside ? (
+                page.title
               ) : (
-                !beside && (
-                  <IconButton
-                    {...{ [backMark]: "" }}
-                    label={update ? `All settings, ${update.words}` : "All settings"}
-                    icon={
-                      <Marked tone={update?.tone}>
-                        <ArrowLeft aria-hidden />
-                      </Marked>
+                <Button
+                  ref={picker}
+                  data-settings-picker=""
+                  aria-expanded={choosing}
+                  aria-label={update ? `All settings, ${update.words}` : "All settings"}
+                  className="flex h-8 max-w-full items-center gap-1.5 rounded-row bg-control px-2 text-ui font-medium hover:bg-hover"
+                  onClick={() => {
+                    flushSync(() => setChoosing(!choosing));
+                    if (!choosing) {
+                      const nav = root.current?.querySelector("nav");
+                      (
+                        nav?.querySelector<HTMLElement>("[aria-current=page]") ??
+                        nav?.querySelector("input")
+                      )?.focus();
                     }
-                    onClick={() => turnTo(true)}
-                  />
-                )
+                  }}
+                >
+                  <span className="truncate">{page.title}</span>
+                  <Marked tone={update?.tone}>
+                    <ChevronDown aria-hidden className="size-4" />
+                  </Marked>
+                </Button>
               )}
-              <DialogTitle className="truncate text-heading">{page.title}</DialogTitle>
-              {"machines" in page && page.machines && (
-                <MachineScope own={page.machines === "own"} />
-              )}
-            </div>
-            <div className="absolute right-2.5">
-              <DialogCloseButton />
-            </div>
+            </h2>
+            {"machines" in page && page.machines && <MachineScope own={page.machines === "own"} />}
           </div>
-          <div
-            ref={content}
-            key={"holdsAll" in page && page.holdsAll ? page.id : `${page.id} ${source.routeKey}`}
-            className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
-          >
-            <div className={pageColumn}>
-              {setting?.because && page.id === shown ? (
-                <p className="py-1.5 text-small text-muted">{setting.because}</p>
-              ) : null}
-              {"machines" in page && page.machines === "all" && <LeftOut />}
-              {page.render(inUse)}
-            </div>
+          <IconButton label="Close" icon={<X aria-hidden />} onClick={closeSettings} />
+        </div>
+        <div
+          ref={content}
+          key={"holdsAll" in page && page.holdsAll ? page.id : `${page.id} ${source.routeKey}`}
+          className="min-h-0 flex-1 overflow-y-auto px-5.5 py-2"
+        >
+          <div className={pageColumn}>
+            {setting?.because && page.id === shown ? (
+              <p className="py-1.5 text-small text-muted">{setting.because}</p>
+            ) : null}
+            {"machines" in page && page.machines === "all" && <LeftOut />}
+            {page.render(inUse)}
           </div>
         </div>
-      )}
+      </div>
       <HelpDialogs inSettings />
-    </DialogFrame>
+    </div>
   );
 }
 
-const backMark = "data-settings-back";
-
-/** Whether the element is wide enough for both columns, and a ref callback that measures it. */
-function useListBeside() {
+function useListBeside(root: RefObject<HTMLElement | null>) {
   const [beside, setBeside] = useState(true);
-  const measure = useCallback((element: HTMLElement | null) => {
+  useLayoutEffect(() => {
+    const element = root.current;
     if (!element) return;
     const update = () => {
       const width = element.clientWidth;
@@ -172,19 +212,22 @@ function useListBeside() {
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
-  return [beside, measure] as const;
+  }, [root]);
+  return beside;
 }
 
 function SettingsSidebar({
   page,
-  alone,
+  compact,
+  query,
+  setQuery,
   onPage,
   onItem,
 }: {
   page: SettingsPage;
-  /** Whether it takes the whole window, with the page out of sight. */
-  alone: boolean;
+  compact: boolean;
+  query: string;
+  setQuery: (query: string) => void;
   onPage: () => void;
   /** After a single setting was opened, which takes the focus itself. */
   onItem: () => void;
@@ -202,7 +245,6 @@ function SettingsSidebar({
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
   const update = useWaitingUpdate();
-  const [query, setQuery] = useState("");
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = [
     ...findSettings(query, platform, deliveryChoice, mergeArchive),
@@ -222,18 +264,14 @@ function SettingsSidebar({
   return (
     <nav
       aria-label="Settings pages"
+      data-settings-picker=""
       className={cx(
         "flex flex-col gap-2 overflow-hidden bg-window px-3 py-3.5",
-        alone ? "min-w-0 flex-1 rounded-dialog" : "w-60 shrink-0 rounded-l-dialog",
+        compact
+          ? "absolute inset-x-3 top-12 z-10 max-h-[calc(100%-4rem)] rounded-dialog border border-line shadow-lg"
+          : "w-60 shrink-0 border-r border-line",
       )}
     >
-      {alone && <AwayBar className="-mx-3 -mt-3.5 border-b border-line" />}
-      {alone && (
-        <div className="flex items-center justify-between pl-2.5">
-          <DialogTitle className="text-heading">Settings</DialogTitle>
-          <DialogCloseButton />
-        </div>
-      )}
       <label className="flex h-8.5 shrink-0 items-center gap-2 rounded-full bg-control px-3.5 text-ui text-muted has-focus-visible:outline-2 has-focus-visible:outline-accent">
         <Search aria-hidden className="size-3.5 shrink-0" />
         <input
@@ -244,7 +282,7 @@ function SettingsSidebar({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Escape" && query) {
               event.preventDefault();
               event.stopPropagation();

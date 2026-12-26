@@ -3,14 +3,18 @@ import userEvent from "@testing-library/user-event";
 import { onTestFinished } from "vite-plus/test";
 import { ConnectionNotice, SetupProvider } from "../connection";
 import type { Desktop } from "../desktop/desktop";
+import { resetHistory } from "../history";
 import { MachinesProvider } from "../machines/context";
 import { createMachinesStore } from "../machines/store";
 import { SourceProvider, type SessionSource } from "../sessions";
 import { SettingsWindow } from "../settings/SettingsWindow";
-import { openSettings, resetOverlays } from "../shell/overlays";
+import { openSettings, resetOverlays, useOverlays } from "../shell/overlays";
 import { TooltipProvider } from "../ui/Tooltip";
 
-/** Draws the notice as a page with nothing to show yet does, with the settings window over it. */
+function Notice() {
+  return useOverlays().settings ? null : <ConnectionNotice hasData={false} />;
+}
+
 export function renderNotice({
   source,
   desktop = {},
@@ -18,6 +22,7 @@ export function renderNotice({
   source: SessionSource;
   desktop?: Desktop;
 }) {
+  resetHistory();
   resetOverlays();
   const store = desktop.server && desktop.machines ? createMachinesStore(desktop.machines) : null;
   const user = userEvent.setup();
@@ -26,7 +31,7 @@ export function renderNotice({
       <MachinesProvider store={store}>
         <TooltipProvider>
           <SetupProvider desktop={desktop}>
-            <ConnectionNotice hasData={false} />
+            <Notice />
             <SettingsWindow inUse="local" />
           </SetupProvider>
         </TooltipProvider>

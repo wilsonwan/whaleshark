@@ -128,7 +128,7 @@ const definitions: readonly Command[] = [
     words: ["preferences", "options", "appearance"],
     shortcut: "Ctrl+,",
     available: always,
-    run: () => openSettings(announceUpdate() ? "about" : "general"),
+    run: () => openSettings(announceUpdate() ? "about" : undefined),
   },
   {
     id: "settings.shortcuts",

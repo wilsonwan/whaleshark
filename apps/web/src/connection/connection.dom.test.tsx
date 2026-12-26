@@ -76,7 +76,7 @@ describe("the Connections button", () => {
     expect(connectionText()).toBe("Sample data");
     expect(screen.getByText("A sample session")).toBeTruthy();
     await user.click(connectionButton());
-    const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const page = within(await screen.findByRole("group", { name: "Connections" }));
     expect(
       page.getByText("This window shows sample data. It is not connected to a server."),
     ).toBeTruthy();
@@ -170,7 +170,7 @@ describe("the sidebar and Projects page", () => {
     expect(connectionText()).toBe("Reconnecting");
     await user.keyboard("{Control>}k{/Control}");
     await user.keyboard("open folders{Enter}");
-    const page = await screen.findByRole("dialog", { name: "Folders" });
+    const page = await screen.findByRole("group", { name: "Folders" });
     expect(within(page).getByText("No folders")).toBeTruthy();
   });
 
@@ -195,7 +195,7 @@ describe("the sidebar and Projects page", () => {
 describe("the Connections page", () => {
   async function openPage(user: ReturnType<typeof renderApp>["user"]) {
     await user.click(connectionButton());
-    return within(await screen.findByRole("dialog", { name: "Connections" }));
+    return within(await screen.findByRole("group", { name: "Connections" }));
   }
 
   test("in the desktop app, shows this computer with its state, name and version", async () => {

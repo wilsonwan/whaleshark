@@ -576,7 +576,7 @@ test("the workspace selector keeps namesakes separate, and Escape closes only th
     "build-linux",
   );
   await user.keyboard("{Escape}");
-  await screen.findByRole("dialog", { name: "MCP servers" });
+  await screen.findByRole("group", { name: "MCP servers" });
   expect(change).not.toHaveBeenCalled();
   await user.click(button("Remove docs"));
   await user.click(button("Confirm removal"));

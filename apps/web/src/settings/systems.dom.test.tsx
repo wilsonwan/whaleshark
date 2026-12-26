@@ -21,7 +21,7 @@ describe.each(systems)("on $system", ({ platform, windows }) => {
   test("the list has the Windows page only on Windows, and the other pages everywhere", async () => {
     start(platform);
     act(() => openSettings("connections"));
-    const dialog = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const dialog = within(await screen.findByRole("group", { name: "Connections" }));
     const names = pages()
       .getAllByRole("button")
       .map((button) => button.textContent);
@@ -33,7 +33,7 @@ describe.each(systems)("on $system", ({ platform, windows }) => {
   test("a link to the page opens it, or the first page without a reason that is not for it", async () => {
     start(platform);
     act(() => openSettings("windows", "Allow port forwarding", "Turn this on first."));
-    await screen.findByRole("dialog", { name: windows ? "Windows" : "General" });
+    await screen.findByRole("group", { name: windows ? "Windows" : "General" });
     expect(!!screen.queryByText("Turn this on first.")).toBe(windows);
     expect(
       pages()
@@ -47,13 +47,13 @@ describe.each(systems)("on $system", ({ platform, windows }) => {
     const query = "port forwarding";
     const { user } = start(platform);
     act(() => openSettings("general"));
-    await screen.findByRole("dialog", { name: "General" });
+    await screen.findByRole("group", { name: "General" });
     await user.click(pages().getByRole("searchbox", { name: "Search settings" }));
     await user.paste(query);
     expect(!!pages().queryByRole("button", { name: "Windows" })).toBe(windows);
     expect(!!pages().queryByText("No matching settings")).toBe(!windows);
     await user.keyboard("{Escape}{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "General" })).toBeNull());
     await user.keyboard("{Control>}k{/Control}");
     const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
     await user.click(palette.getByRole("combobox"));
@@ -100,7 +100,7 @@ test("port forwarding keeps the choice of computers, and changes the chosen one 
   const workspace = createWorkspace(desktop);
   const { user } = renderApp({ desktop, workspace });
   act(() => openSettings("windows"));
-  const dialog = within(await screen.findByRole("dialog", { name: "Windows" }));
+  const dialog = within(await screen.findByRole("group", { name: "Windows" }));
   const group = within(dialog.getByRole("region", { name: "Port forwarding" }));
   const allowed = () =>
     workspace.source

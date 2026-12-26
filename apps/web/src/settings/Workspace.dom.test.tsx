@@ -23,12 +23,12 @@ describe("Projects page", () => {
     await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
     await user.paste("folder settings");
     await user.keyboard("{Enter}");
-    return screen.findByRole("dialog", { name: "Folders" });
+    return screen.findByRole("group", { name: "Folders" });
   }
 
   async function showProjects() {
     act(() => openSettings("projects"));
-    return screen.findByRole("dialog", { name: "Folders" });
+    return screen.findByRole("group", { name: "Folders" });
   }
 
   const rowOf = (dialog: HTMLElement, name: string) =>
@@ -453,7 +453,7 @@ describe("Projects page", () => {
       await user.keyboard("{Escape}");
       expect(within(dialog).queryByRole("textbox", { name: "Folder name" })).toBeNull();
       expect(within(dialog).getByText("Alpha")).toBeTruthy();
-      expect(screen.getByRole("dialog", { name: "Folders" })).toBe(dialog);
+      expect(screen.getByRole("group", { name: "Folders" })).toBe(dialog);
       await waitFor(() => expect(document.activeElement).toBe(menu()));
 
       await user.clear(await chooseRename(user, row));
@@ -545,7 +545,7 @@ describe("Worktrees", () => {
   const input = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
   const open = async (page: "projects" | "worktrees") => {
     act(() => openSettings(page));
-    await screen.findByRole("dialog", { name: page === "projects" ? "Folders" : "Worktrees" });
+    await screen.findByRole("group", { name: page === "projects" ? "Folders" : "Worktrees" });
   };
 
   describe("a project's worktree settings", () => {
@@ -572,7 +572,7 @@ describe("Worktrees", () => {
       const { user } = renderApp({ source });
       await open("projects");
       await toggleWorktrees(user);
-      await within(screen.getByRole("dialog", { name: "Folders" })).findByText(
+      await within(screen.getByRole("group", { name: "Folders" })).findByText(
         "This folder does not use Git. Sessions work in the folder itself.",
       );
       expect(screen.queryByText("Start Git here")).toBeNull();
@@ -854,7 +854,7 @@ describe("Windows page", () => {
       const { source, fake } = await liveSource({ entities: [setting()] });
       const { user } = renderApp({ source, desktop: { platform: "windows" } });
       act(() => openSettings("windows"));
-      await screen.findByRole("dialog", { name: "Windows" });
+      await screen.findByRole("group", { name: "Windows" });
       expect(toggle().hasAttribute("data-disabled")).toBe(true);
       await user.click(toggle());
       expect((await source.updateSettings({ allowPortForwardStreams: true })).ok).toBe(false);

@@ -71,6 +71,21 @@ test("New automation opens a blank one or a template, and takes the focus back w
     await waitFor(() => expect(document.activeElement).toBe(button("New automation")));
   }
 });
+test("an automation edit survives a visit to Settings", async () => {
+  const { user, row } = await startSample();
+  await user.click(row);
+  await user.click(button("Edit"));
+  await user.type(await screen.findByLabelText("Name"), " draft");
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(within(await screen.findByRole("dialog")).getByLabelText("Name")).toHaveProperty(
+    "value",
+    daily + " draft",
+  );
+});
+
 test("Enter on a row opens its details with their title in focus, and Edit takes the focus back", async () => {
   const { user, row } = await startSample();
   row.focus();

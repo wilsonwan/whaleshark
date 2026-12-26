@@ -98,7 +98,7 @@ function start(
 }
 async function connections() {
   openConnections();
-  return within(await screen.findByRole("dialog", { name: "Connections" }));
+  return within(await screen.findByRole("group", { name: "Connections" }));
 }
 async function rowOf(name: string) {
   return within((await connections()).getByRole("group", { name }));
@@ -279,7 +279,7 @@ test("the page of a computer switches its updates off for that computer alone", 
 test("the switch is also in the settings that can be the same everywhere", async () => {
   renderApp();
   act(() => openSettings("sessions"));
-  const page = within(await screen.findByRole("dialog", { name: "Sessions" }));
+  const page = within(await screen.findByRole("group", { name: "Sessions" }));
   expect(page.getByRole("switch", { name: "Update by itself" })).toBeTruthy();
 });
 

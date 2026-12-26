@@ -123,6 +123,17 @@ function Terms({
             className="min-w-0 flex-1 bg-transparent text-primary outline-none placeholder:text-muted"
             disabled={count === 0}
             value={filter}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Escape" &&
+                filter &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229
+              ) {
+                event.preventDefault();
+                setFilter("");
+              }
+            }}
             onChange={(event) => setFilter(Array.from(event.target.value).slice(0, 64).join(""))}
           />
         </label>

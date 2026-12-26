@@ -829,7 +829,7 @@ test("a guest link that was made is shown unless all notifications are off, and 
     urgency: "normal",
   });
   await act(async () => click(guestKey));
-  expect(screen.getByRole("dialog", { name: "Hub" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Hub" })).toBeTruthy();
   writeSavedSetting("notify.on", false);
   send(fake, { ...guest, id: "again", guest: "BBBBBBBBBBBBBBBB" });
   expect(part.show).toHaveBeenCalledOnce();

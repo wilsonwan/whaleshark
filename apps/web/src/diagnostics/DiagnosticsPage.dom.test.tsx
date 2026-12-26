@@ -120,7 +120,7 @@ async function open(computers: readonly Computer[], desktop?: Desktop) {
     ...(desktop && { desktop, workspace: createWorkspace(desktop) }),
   });
   await act(async () => openSettings("diagnostics"));
-  const page = within(await screen.findByRole("dialog", { name: "Diagnostics" }));
+  const page = within(await screen.findByRole("group", { name: "Diagnostics" }));
   return { user, page, sources, connect };
 }
 
@@ -402,7 +402,11 @@ test("Ask an agent writes the facts into a new session, does not send them, and 
   const question = () =>
     screen.findByRole("dialog", { name: /Replace the message you were writing/ });
   await first.user.click(within(await question()).getByRole("button", { name: "Cancel" }));
-  expect(box.textContent).toContain("Git push failed 6 times");
+  await first.user.keyboard("{Escape}");
+  expect((await screen.findByRole("textbox", { name: /message/i })).textContent).toContain(
+    "Git push failed 6 times",
+  );
+  await act(async () => openSettings("diagnostics"));
   await first.user.click(await screen.findByRole("button", { name: other }));
   await first.user.click(within(await question()).getByRole("button", { name: "Replace" }));
   await waitFor(() =>
@@ -411,6 +415,9 @@ test("Ask an agent writes the facts into a new session, does not send them, and 
     ),
   );
   expect(start).not.toHaveBeenCalled();
+  await act(async () => openSettings("diagnostics"));
+  expect(screen.queryByRole("dialog", { name: /Replace the message you were writing/ })).toBeNull();
+  await screen.findByRole("group", { name: "Diagnostics" });
 });
 
 test("a long turn shows its steps and opens its session, and a session that is gone says so", async () => {
@@ -450,7 +457,7 @@ test("the columns are read with the keyboard and as a table", async () => {
   await user.keyboard("{End}");
   expect(told()).toBe(today);
   await user.keyboard("{Escape}");
-  expect(screen.getByRole("dialog", { name: "Diagnostics" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Diagnostics" })).toBeTruthy();
   const table = page.getByRole("table", { name: "Where the time went" });
   expect(within(table).getAllByRole("row")).toHaveLength(8);
   expect(

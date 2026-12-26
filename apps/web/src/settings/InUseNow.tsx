@@ -13,7 +13,6 @@ import {
   useConnection,
   SourceProvider,
 } from "../sessions";
-import { closeSettings } from "../shell";
 
 function SessionName({ id }: { id: string }) {
   const { source, state } = useSessionReference(id);
@@ -25,10 +24,7 @@ function SessionName({ id }: { id: string }) {
       type="button"
       title={title}
       className="flex min-w-0 items-center gap-1 text-left hover:underline"
-      onClick={() => {
-        closeSettings();
-        openSession(source, session);
-      }}
+      onClick={() => openSession(source, session)}
     >
       <span className="truncate">{title}</span>
       <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted" />

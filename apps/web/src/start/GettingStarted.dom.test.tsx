@@ -102,6 +102,10 @@ test("a fresh profile opens on the agents when the server runs, and Set up later
   expect(steps()).toHaveLength(7);
   await user.click(button("Folder"));
   expect(await heading("Add your first folder")).toBeTruthy();
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Escape}");
+  expect(await heading("Add your first folder")).toBeTruthy();
 });
 
 test("Escape, a press outside and shortcuts leave it open", async () => {
@@ -116,13 +120,18 @@ test("Escape, a press outside and shortcuts leave it open", async () => {
   expect(currentView(getHistory()).kind).toBe("start");
 });
 
-test("it waits for the settings window to close", async () => {
+test("settings opens during Getting started and returns to it", async () => {
   const { source } = await liveSource();
-  renderApp({ source, fresh: true });
-  act(() => openSettings("general"));
-  await screen.findByRole("dialog");
-  expect(currentView(getHistory()).kind).toBe("start");
+  const { user } = renderApp({ source, fresh: true });
+  await sheet();
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  expect(currentView(getHistory()).kind).toBe("settings");
   noSheet();
+  await user.keyboard("{Escape}");
+  await sheet();
+  act(() => openSettings("general"));
+  await screen.findByRole("group", { name: "General" });
   act(() => closeSettings());
   await sheet();
 });

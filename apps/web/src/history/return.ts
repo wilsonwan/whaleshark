@@ -2,7 +2,7 @@ import { showSession, type SessionSource, type SourceState } from "../sessions";
 import {
   currentView,
   getHistory,
-  seenView,
+  workingView,
   showView,
   subscribeHistory,
   type View,
@@ -23,7 +23,7 @@ const fieldsOf = {
   missions: [],
   mission: ["machine", "id"],
   forge: ["machine", "project", "tab"],
-} as const satisfies Record<View["kind"], readonly string[]>;
+} as const satisfies Record<Exclude<View["kind"], "settings">, readonly string[]>;
 
 function readPlace(): View | undefined {
   try {
@@ -32,7 +32,7 @@ function readPlace(): View | undefined {
       unknown
     > | null;
     if (typeof view?.kind !== "string" || !Object.hasOwn(fieldsOf, view.kind)) return undefined;
-    const fields = fieldsOf[view.kind as View["kind"]];
+    const fields = fieldsOf[view.kind as keyof typeof fieldsOf];
     return fields.every((field) => typeof view[field] === "string") ? (view as View) : undefined;
   } catch {
     return undefined;
@@ -41,7 +41,7 @@ function readPlace(): View | undefined {
 
 function savePlace() {
   try {
-    sessionStorage.setItem(openPlaceKey, JSON.stringify(seenView(getHistory())));
+    sessionStorage.setItem(openPlaceKey, JSON.stringify(workingView(getHistory())));
   } catch {
     return;
   }

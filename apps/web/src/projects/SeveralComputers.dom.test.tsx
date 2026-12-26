@@ -75,7 +75,7 @@ async function start({ office = [] as Entity[], laptop = [] as Entity[], relocat
     ).toHaveLength(2),
   );
   act(() => openSettings("projects"));
-  const page = within(await screen.findByRole("dialog", { name: "Folders" }));
+  const page = within(await screen.findByRole("group", { name: "Folders" }));
   const comes = (fake: FakeServer, entity: Entity) =>
     act(async () => fake.changed(1, "e", 1, 2, [{ ...entity, seq: 2 }]));
   const open = async (name: RegExp) => user.click(page.getByRole("button", { name }));

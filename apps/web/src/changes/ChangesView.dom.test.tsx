@@ -248,12 +248,14 @@ test.each(["Not committed", "Against base branch", "Commits"])(
     await chooseRange(user, panel, name);
     await within(panel).findByText("Start Git here");
     act(() => openSettings("projects"));
-    const dialog = within(await screen.findByRole("dialog", { name: "Folders" }));
+    const dialog = within(await screen.findByRole("group", { name: "Folders" }));
     await user.click(dialog.getByRole("button", { name: "Actions for p1" }));
     await user.click(await screen.findByRole("menuitemcheckbox", { name: "Worktrees" }));
     await user.click(await dialog.findByText("Start Git here"));
     await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Folders" })).toBeNull();
     await within(panel).findByRole("region", { name: "notes.txt, New" });
+    expect(range(panel).textContent).toBe("Not committed");
   },
 );
 
