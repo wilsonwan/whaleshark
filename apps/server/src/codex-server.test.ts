@@ -203,6 +203,17 @@ function sharedCodex() {
 describe("a turn", () => {
   const shared = sharedCodex();
 
+  test("an unknown completion status ends the turn without a stop", async () => {
+    const { client, session } = await shared.open();
+    expect(await turn(client, session, "unknown-status")).toBe("error");
+    expect(states(client, session)).toEqual(["idle", "working", "error"]);
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      kind: "turn-end",
+      outcome: "failed",
+      error: "Whaleshark could not tell how the Codex turn ended.",
+    });
+  });
+
   test("default goes working then done, and the timeline holds every item in its final version", async () => {
     const { server, client, session } = await shared.open();
     expect(states(client, session)).toEqual(["idle"]);

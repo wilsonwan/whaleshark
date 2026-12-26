@@ -229,7 +229,6 @@ export class PiTurn {
   #finish(message: Fields): boolean {
     if (message.role !== "assistant") return typeof message.role === "string";
     if (
-      !Array.isArray(message.content) ||
       typeof message.stopReason !== "string" ||
       !["pending", "stop", "length", "toolUse", "error", "aborted", "deferred"].includes(
         message.stopReason,
@@ -238,6 +237,13 @@ export class PiTurn {
       return false;
     if (message.errorMessage !== undefined && typeof message.errorMessage !== "string")
       return false;
+    if (message.stopReason === "error")
+      this.#assistantError = piError(
+        message.errorMessage,
+        this.#output.clean,
+        "Pi could not finish the turn.",
+      );
+    if (!Array.isArray(message.content)) return false;
     const blocks: { index: number; kind: BlockKind; text: string }[] = [];
     let size = this.#blocks.size;
     for (const [index, block] of (message.content as unknown[]).entries()) {
@@ -262,10 +268,7 @@ export class PiTurn {
       if (!previous && ++size > 1000) return false;
       blocks.push({ index, kind, text });
     }
-    this.#assistantError =
-      message.stopReason === "error"
-        ? piError(message.errorMessage, this.#output.clean, "Pi could not finish the turn.")
-        : undefined;
+    if (message.stopReason !== "error") this.#assistantError = undefined;
     for (const { index, kind, text } of blocks) this.#block(index, kind, text, "finish");
     this.#blocks.clear();
     this.#messageModel = undefined;

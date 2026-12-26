@@ -883,6 +883,11 @@ describe("the end of a turn", () => {
   test("a turn's end gives its outcome, with the error's message and details, or a general text", () => {
     const ends: [string, unknown, object][] = [
       ["completed", undefined, { outcome: "done" }],
+      [
+        "cancelled",
+        undefined,
+        { outcome: "failed", error: "Whaleshark could not tell how the Codex turn ended." },
+      ],
       ["interrupted", undefined, { outcome: "interrupted" }],
       [
         "failed",
