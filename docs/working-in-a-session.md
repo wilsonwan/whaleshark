@@ -8,7 +8,9 @@ You can close the app or turn off your phone, and the agent goes on.
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
 should be and what must stay as it is.
 
-- Press Shift+Enter for a new line.
+- On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
+  new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
+  and press Ctrl+Return (Cmd+Return on a Mac) to send.
 - A message you did not send stays in the box, also after you close the app.
 - Press **+**, then **Keep for later** to put the message and its files aside on this device.
   In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
@@ -148,14 +150,15 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 You can write while the agent works. Here is what Send does by default.
 
-| What you want                      | Desktop                | Phone                                      |
-| ---------------------------------- | ---------------------- | ------------------------------------------ |
-| Correct it now                     | **Send now**, or Enter | **Send now**                               |
-| Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
-| Stop it                            | **Stop**               | **Stop**                                   |
+| What you want                      | Desktop      | Phone                                      |
+| ---------------------------------- | ------------ | ------------------------------------------ |
+| Correct it now                     | **Send now** | **Send now**                               |
+| Send a message when it is finished | Alt+Enter    | Hold **Send now**, then **Send when done** |
+| Stop it                            | **Stop**     | **Stop**                                   |
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
-**Tell it at once** for Send and Enter. For the other choice, press Alt+Enter or hold Send on the phone.
+**Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
+hold Send on the phone.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 

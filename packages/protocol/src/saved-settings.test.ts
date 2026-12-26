@@ -12,6 +12,7 @@ test("every setting allows its own default", () => {
 
 describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
+    ["composer.returnKey", ["unknown", null, true]],
     ["reader.mode", ["Compact", null, 1]],
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],

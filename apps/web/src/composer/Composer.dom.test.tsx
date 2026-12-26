@@ -6,6 +6,7 @@ import {
   type Attachment,
   type SessionsCommandsResult,
   savedSettingsFeature,
+  queueEditsFeature,
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
@@ -72,6 +73,32 @@ const userMessages = () =>
     .map((article) => article.textContent);
 
 describe("sending", () => {
+  test("Return can add a line while Ctrl+Enter sends and Alt+Enter still queues", async () => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+    });
+    await openSession();
+    act(() => writeSavedSetting("composer.returnKey", "newline"));
+    await user.type(field(), "One{Enter}Two{Shift>}{Enter}{/Shift}Three");
+    expect(field().value).toBe("One\nTwo\nThree");
+    await hoverForTooltip(button("Send now")!);
+    expect(screen.getByText("Ctrl+Enter", { selector: "kbd" })).toBeTruthy();
+    expect(screen.getByText("Alt+Enter", { selector: "kbd" })).toBeTruthy();
+    for (const extra of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { repeat: true },
+      { shiftKey: true },
+    ])
+      fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true, ...extra });
+    expect(source.send).not.toHaveBeenCalled();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "One\nTwo\nThree", "steer");
+    await user.type(field(), "Later{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+  });
+
   test("Enter sends the text trimmed, the field empties at once and keeps focus, and the timeline goes to its end and follows", async () => {
     const { user, source } = start();
     const send = vi.spyOn(source, "send");
@@ -167,6 +194,23 @@ describe("sending", () => {
 });
 
 describe("the send and stop buttons", () => {
+  test("when Return adds a line and Send waits, Ctrl+Enter queues and Alt+Enter steers", async () => {
+    writeSavedSetting("composer.returnKey", "newline");
+    writeSavedSetting("sessions.waitForEnd", true);
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+      features: [savedSettingsFeature],
+    });
+    await openSession();
+    await user.type(field(), "One{Enter}Two");
+    expect(source.send).not.toHaveBeenCalled();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "One\nTwo", "queue");
+    await user.type(field(), "Now{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Now", "steer");
+  });
+
   test("waiting swaps Send and Enter with Alt+Enter, including their names", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],
@@ -651,6 +695,21 @@ describe("the queue", () => {
     fireEvent.keyDown(editor(), { key: "Enter" });
     expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"]);
     expect(field().value).toBe("");
+  });
+
+  test("Return can add lines in a waiting message and Cmd+Enter saves it", async () => {
+    writeSavedSetting("composer.returnKey", "newline");
+    const { user, source } = startQueue(three(), "working", {
+      features: [queueEditsFeature],
+    });
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.keyboard("{Enter}more{Shift>}{Enter}{/Shift}again");
+    fireEvent.keyDown(editor(), { key: "Enter", metaKey: true, isComposing: true });
+    fireEvent.keyDown(editor(), { key: "Enter", metaKey: true, keyCode: 229 });
+    expect(source.editQueued).not.toHaveBeenCalled();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One\nmore\nagain", []);
   });
 
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {

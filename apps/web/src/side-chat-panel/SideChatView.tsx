@@ -20,6 +20,7 @@ import {
   sideChatDraft,
   withExcerpts,
   type Excerpt,
+  useSendKey,
 } from "../composer";
 import { useSource, type Session } from "../sessions";
 import { SideConversation } from "../timeline";
@@ -39,6 +40,7 @@ const Quiet = ({ children }: { children: ReactNode }) => (
 
 export function SideChatView({ session }: { session: Session }) {
   const source = useSource();
+  const sendKey = useSendKey();
   const side = useSideChat(session.id);
   const { chat, failure, replaced, online } = side;
   const { id, project } = session;
@@ -186,6 +188,7 @@ export function SideChatView({ session }: { session: Session }) {
                 />
               </div>
               <EndButton
+                sendKey={sendKey}
                 action={
                   open?.working
                     ? { kind: "stop", label: "Stop" }

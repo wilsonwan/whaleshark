@@ -1,3 +1,5 @@
+import type { Desktop } from "../desktop";
+import { hoverForTooltip } from "../test/tooltip";
 import { writeSavedSetting } from "../saved-settings";
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
@@ -122,14 +124,16 @@ function start({
   sessions = [] as Session[],
   agents = [agent("a"), agent("b")],
   settings,
+  desktop,
 }: {
+  desktop?: Desktop;
   projects?: Project[];
   sessions?: Session[];
   agents?: Agent[];
   settings?: MachineSettings | null;
 } = {}) {
   const source = createMockSource({ projects, sessions, settings }, { ...quiet, agents });
-  return { ...renderApp({ source }), source };
+  return { ...renderApp({ source, desktop }), source };
 }
 
 type Rendered = ReturnType<typeof start>;
@@ -406,6 +410,19 @@ describe("what was chosen last", () => {
 });
 
 describe("sending", () => {
+  test("Return can add a line to the first message and Cmd+Enter starts the session", async () => {
+    writeSavedSetting("composer.returnKey", "newline");
+    const { user, source } = start({ desktop: { platform: "macos" } });
+    const starts = vi.spyOn(source, "startSession");
+    await listed();
+    await user.type(field(), "Add{Enter}tests");
+    expect(starts).not.toHaveBeenCalled();
+    await hoverForTooltip(send());
+    expect(screen.getByText("Cmd+Enter", { selector: "kbd" })).toBeTruthy();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(starts).toHaveBeenCalledWith(expect.objectContaining({ text: "Add\ntests" }));
+  });
+
   test("Enter starts the session with the trimmed text, in the chosen project with the chosen agent and mode", async () => {
     const { user, source } = start();
     const starts = vi.spyOn(source, "startSession");

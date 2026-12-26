@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
@@ -108,10 +109,12 @@ test("a card says what it is, and one press takes the work", async () => {
 });
 
 test("marks are numbered, changed and removed, and stay while the review is closed", async () => {
+  writeSavedSetting("composer.returnKey", "newline");
   const at = await start();
   await at.open();
   await at.mark(50, 50);
   await at.user.type(box(), "Bigger digits{Enter}");
+  expect(screen.queryByRole("textbox", { name: "What should be different here?" })).toBeNull();
   await at.mark(100, 20);
   expect(rows()).toEqual(["Bigger digits1", "Nothing written yet2"]);
   await at.mark(150, 80);
