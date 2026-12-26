@@ -71,21 +71,30 @@ internal fun McpPage(
     back: (() -> Unit)?,
     open: (String) -> Unit,
 ) {
+    val owner = LocalHub.current
+    val used = owner?.choice?.state?.collectAsState()?.value?.used
+    if (owner != null && used != null) {
+        HubList(owner, used, machines, back) { target, page ->
+            pick(target.entry.id)
+            open(page)
+        }
+        return
+    }
     val known = machine?.sessions?.mcpList()
     val connected = machine?.state() is MachineState.Connected
-    val place = machine?.mcpHub(machines)
-    val joined = place?.takeIf { !it.isHub }
     val add =
         HeaderAction(LineIcons.plus, "Add a server", "mcp-add", connected) { open(MCP_ADD) }
             .takeIf {
-                known != null &&
-                    (known.servers.isNotEmpty() || joined != null) &&
-                    known.servers.size < MAX_MCP_SERVERS
+                known != null && known.servers.isNotEmpty() && known.servers.size < MAX_MCP_SERVERS
             }
     ServerPage("MCP servers", "mcp", machine, machines, pick, back, actions = listOfNotNull(add)) {
         targets ->
         val sessions = targets.sessions
         val mcp = sessions.mcpList()
+        Caption(
+            "A hub can hold MCP servers for all your computers.",
+            Modifier.padding(horizontal = besideRow, vertical = 8.dp),
+        )
         when {
             mcp == null -> {
                 NeedsNewerServer(
@@ -95,7 +104,7 @@ internal fun McpPage(
                     it.sessions === sessions
                 }
             }
-            mcp.servers.isEmpty() && joined == null -> {
+            mcp.servers.isEmpty() -> {
                 Quiet(
                     LineIcons.plug,
                     "MCP servers give agents extra tools, such as your issues, notes or a database.",
@@ -112,10 +121,9 @@ internal fun McpPage(
                     "Extra tools for agents. Sign in once for all of them.",
                     Modifier.padding(horizontal = besideRow, vertical = 8.dp),
                 )
-                machine?.let { RanForOthers(it, mcp.servers, place?.isHub == true) }
-                joined?.let { OnTheHub(it, mcp.servers, connected, open) }
+                machine?.let { RanForOthers(it, mcp.servers, false) }
                 for (server in mcp.servers) key(server.id) {
-                    McpRow(sessions.mcp, server, connected, place) {
+                    McpRow(sessions.mcp, server, connected, null) {
                         open("$MCP_SERVER/${server.id}")
                     }
                 }
@@ -149,7 +157,7 @@ private fun Centred(content: @Composable () -> Unit) =
     }
 
 @Composable
-private fun McpRow(
+internal fun McpRow(
     book: McpBook,
     server: McpServer,
     connected: Boolean,

@@ -1,6 +1,7 @@
 import { useDeliveryChoice, useMergeArchive } from "./scope";
 import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, ChevronDown, Search, X } from "lucide-react";
+import { useHubNow } from "../hub";
 import { useDesktop } from "../connection";
 import { useSource } from "../sessions";
 import { Button } from "@base-ui/react/button";
@@ -45,6 +46,7 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
 function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string }) {
   const { setting, focusAddProject } = useOverlays();
   const source = useSource();
+  const hub = useHubNow();
   const inner = innerPages.find((entry) => entry.id === shown);
   const pages = pagesOn(useDesktop().platform);
   const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
@@ -175,7 +177,9 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
                 </Button>
               )}
             </h2>
-            {"machines" in page && page.machines && <MachineScope own={page.machines === "own"} />}
+            {"machines" in page && page.machines && !(page.id === "mcp" && hub?.used) && (
+              <MachineScope own={page.machines === "own"} />
+            )}
           </div>
           <IconButton label="Close" icon={<X aria-hidden />} onClick={closeSettings} />
         </div>

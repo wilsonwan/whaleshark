@@ -16,6 +16,7 @@ import { SourceProvider } from "../sessions";
 import { chooseScope } from "../settings";
 import { agent, flush, machine } from "../test/server";
 import { HubProvider, RunsOnHub } from "./index";
+import { setWindowSize } from "../test/app";
 import { openPage } from "../test/hub-app";
 import { idOf, type Computer } from "../test/hub";
 
@@ -131,6 +132,7 @@ async function openMcp({
   on = "Desk",
   shelf = [server("t1", tickets)],
   desk = [] as McpServer[],
+  lamp = [] as McpServer[],
   mcp = [{ server: "t1", computers: null, uses: [] }] as HubState["mcp"],
   hubFeatures = withMcp,
 } = {}) {
@@ -138,7 +140,7 @@ async function openMcp({
   const opened = await openPage("mcp", "MCP servers", ["Shelf", "Desk", "Lamp"], (computers) => {
     serve(computers[0]!, shelf, hubFeatures);
     serve(computers[1]!, desk);
-    serve(computers[2]!);
+    serve(computers[2]!, lamp);
   });
   const [hub, ...others] = opened.computers;
   await act(async () => {
@@ -160,18 +162,36 @@ const unfold = (user: UserEvent, name: string) =>
   user.click(row(name).getAllByRole("button", { expanded: false })[0]!);
 const dialog = async (name: string | RegExp) => within(await screen.findByRole("dialog", { name }));
 
-test("a computer that joined shows the servers of the hub beside its own", async () => {
-  const { desk } = await openMcp({ desk: [server("n1", notes)] });
-  const hub = within(await screen.findByRole("region", { name: "On the hub" }));
-  expect(hub.getByRole("group", { name: "hub-tickets" })).toBeTruthy();
-  expect(row("hub-tickets").getByText(/Runs on Shelf/)).toBeTruthy();
-  const own = within(screen.getByRole("region", { name: "Only on Desk" }));
-  expect(own.getByRole("group", { name: "notes" })).toBeTruthy();
-  expect(desk.of("hub.mcpLeaveOut")).toEqual([]);
-});
+test.each([
+  [1920, 1080],
+  [2560, 1440],
+  [3840, 2160],
+])(
+  "MCP settings show the hub and local servers in the main area at %i × %i",
+  async (width, height) => {
+    const { desk } = await openMcp({ desk: [server("n1", notes)] });
+    act(() => setWindowSize(width, height));
+    const main = within(screen.getByRole("main"));
+    const page = within(main.getByRole("group", { name: "MCP servers" }));
+    expect(page.getByRole("heading", { name: "MCP servers" })).toBeTruthy();
+    expect(page.getByRole("navigation", { name: "Settings pages" })).toBeTruthy();
+    expect(page.getByRole("button", { name: "Add a server" })).toBeTruthy();
+    expect(page.getByRole("button", { name: "Move all to the hub" })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Applies to" })).toBeNull();
+    expect(screen.getByText("They run on Shelf, for all your computers.")).toBeTruthy();
+    expect(screen.getByText("How this works")).toBeTruthy();
+    expect(screen.getByText("Only on one computer")).toBeTruthy();
+    expect(row("tickets").getByText("For other computers too")).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Desk" })).getByRole("group", { name: "notes" }),
+    ).toBeTruthy();
+    expect(desk.of("hub.mcpLeaveOut")).toEqual([]);
+  },
+);
 
 test("leaves a server of the hub out here, or for one agent", async () => {
   const { user, desk } = await openMcp();
+  await user.click(screen.getByRole("button", { name: "Use on Desk" }));
   await screen.findByRole("group", { name: "hub-tickets" });
   await unfold(user, "hub-tickets");
   await user.click(row("hub-tickets").getByText("Choose by folder or agent"));
@@ -206,18 +226,22 @@ test("chooses which computers may use a server, and shows which one did and when
 });
 
 test("a server that is not for this computer is not shown there", async () => {
-  await openMcp({ mcp: [{ server: "t1", computers: [idOf(3)], uses: [] }] });
+  const { user } = await openMcp({ mcp: [{ server: "t1", computers: [idOf(3)], uses: [] }] });
+  await user.click(screen.getByRole("button", { name: "Use on Desk" }));
   expect(await screen.findByText("No servers on the hub for Desk yet.")).toBeTruthy();
   expect(screen.queryByRole("group", { name: "hub-tickets" })).toBeNull();
 });
 
-test("a new server with a web address starts on the hub, and a program on this computer", async () => {
+test("both kinds start on the hub with local choices behind More", async () => {
   const { user, shelf } = await openMcp({ mcp: [], shelf: [] });
   await user.click(await screen.findByRole("button", { name: "Add a server" }));
   const add = await dialog("Add server");
+  expect(screen.queryByText("Only on one computer")).toBeNull();
+  expect(add.getByText("More").parentElement?.hasAttribute("open")).toBe(false);
+  await user.click(add.getByText("More"));
   const isOn = (name: string | RegExp) =>
-    add.getByRole("button", { name }).getAttribute("aria-pressed");
-  expect(isOn("Only on Desk")).toBe("true");
+    add.getByRole("radio", { name }).getAttribute("aria-checked");
+  expect(isOn("Only on Desk")).toBe("false");
   await user.click(add.getByRole("button", { name: "HTTP" }));
   expect(isOn(/^On the hub/)).toBe("true");
   expect(add.getByText(/The hub, Shelf, sees what agents send/)).toBeTruthy();
@@ -231,14 +255,14 @@ test("a new server with a web address starts on the hub, and a program on this c
     enabled: true,
     computers: null,
   });
-  expect(await screen.findByRole("group", { name: "hub-tickets" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "tickets" })).toBeTruthy();
 });
 
 test("says with whose rights a program runs on the hub, and limits the name there", async () => {
   const { user, shelf } = await openMcp({ mcp: [], shelf: [] });
   await user.click(await screen.findByRole("button", { name: "Add a server" }));
   const add = await dialog("Add server");
-  await user.click(add.getByRole("button", { name: /^On the hub/ }));
+  await user.click(add.getByText("More"));
   expect(add.getByText(/with the rights of your account there/)).toBeTruthy();
   await user.type(add.getByLabelText("Server name"), "a".repeat(29));
   await user.type(add.getByLabelText("Command"), "notes-mcp");
@@ -264,6 +288,7 @@ test("moves a server to the hub without its key, and offers to remove the old on
     { ...tickets, computers: null, moved: true, by: ownKept.app() },
   ]);
   expect(await screen.findByText(/It stays on here until the one on the hub works/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use on Desk" }));
   await screen.findByRole("group", { name: "hub-tickets" });
   expect(row("hub-tickets").getByText("Needs a key")).toBeTruthy();
   await act(async () =>
@@ -271,12 +296,17 @@ test("moves a server to the hub without its key, and offers to remove the old on
       mcpHere: { ...emptyHere, moved: [{ server: "own", to: "tickets", done: true }] },
     }),
   );
-  expect(row("tickets").getByText(/^Off here, because it runs on the hub now/)).toBeTruthy();
-  expect(row("tickets").getByRole("button", { name: "Remove tickets here" })).toBeTruthy();
+  const original = within(screen.getByRole("region", { name: "Desk" }));
+  expect(original.getByText(/^Off here, because it runs on the hub now/)).toBeTruthy();
+  expect(original.getByRole("button", { name: "Remove tickets here" })).toBeTruthy();
 });
 
 test("a refused move says why and keeps the server", async () => {
-  const { user, shelf, desk } = await openMcp({ desk: [server("own", tickets)], mcp: [] });
+  const { user, shelf, desk } = await openMcp({
+    desk: [server("own", tickets)],
+    shelf: [],
+    mcp: [],
+  });
   shelf.answers["hub.mcpAdd"] = undefined!;
   await unfold(user, "tickets");
   await user.click(row("tickets").getByRole("button", { name: "Move tickets to the hub" }));
@@ -288,27 +318,36 @@ test("a refused move says why and keeps the server", async () => {
 
 test("the key is added on the hub, which the button opens", async () => {
   const { user } = await openMcp({ shelf: [server("t1", tickets, "needs-secret")] });
+  await user.click(screen.getByRole("button", { name: "Use on Desk" }));
   await screen.findByRole("group", { name: "hub-tickets" });
+  const target = row("tickets").getByRole("button", { expanded: false });
   await user.click(
     row("hub-tickets").getByRole("button", { name: "Add the key on Shelf for tickets" }),
   );
+  expect(document.activeElement).toBe(target);
+  expect(target.getAttribute("aria-expanded")).toBe("true");
   expect(await screen.findByRole("button", { name: "Add the key for tickets" })).toBeTruthy();
 });
 
 test("a name that this computer has itself keeps the hub's server out, with the reason", async () => {
-  await openMcp({ desk: [server("own", { ...notes, name: "hub-tickets" })] });
-  const hub = within(await screen.findByRole("region", { name: "On the hub" }));
+  const { user } = await openMcp({ desk: [server("own", { ...notes, name: "hub-tickets" })] });
+  await user.click(screen.getByRole("button", { name: "Use on Desk" }));
+  const hub = within(await screen.findByRole("region", { name: "Use on Desk" }));
   expect(hub.getByText(/a server of Desk itself has or had the name hub-tickets/)).toBeTruthy();
 });
 
 test("an earlier version on the hub says that it is too old and no way to add there", async () => {
-  const { user } = await openMcp({ hubFeatures: [hubFeature, otherComputersFeature] });
+  const { user } = await openMcp({
+    hubFeatures: [hubFeature, otherComputersFeature],
+    mcp: undefined,
+  });
+  await unfold(user, "tickets");
+  for (const name of ["Edit tickets", "Remove tickets"])
+    expect(row("tickets").getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false);
   expect(
     await screen.findByText("The server on Shelf is too old to run MCP servers on the hub."),
   ).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Add a server" }));
-  const add = await dialog("Add server");
-  expect(add.queryByRole("button", { name: /^On the hub/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add a server" })).toBeNull();
 });
 
 test("without the hub the page shows what this computer last heard", async () => {
@@ -320,7 +359,10 @@ test("without the hub the page shows what this computer last heard", async () =>
     });
     await flush();
   });
+  expect(screen.queryByRole("button", { name: "Add a server" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
   expect(screen.getByText(/^This app is not connected to Shelf, which is the hub/)).toBeTruthy();
+  expect(screen.getByText("tickets")).toBeTruthy();
   expect(row("hub-tickets").getByRole("switch", { name: "Use hub-tickets on Desk" })).toBeTruthy();
 });
 
@@ -355,4 +397,155 @@ test("the question about a tool says that its server runs on the hub, and never 
     desk.tell({ mcpHere: { ...emptyHere, servers: [{ ...heard, taken: true }] } }),
   );
   expect(container.textContent).toBe("");
+});
+
+test("moves all only after confirmation and leaves the originals", async () => {
+  const { user, shelf, desk, lamp } = await openMcp({
+    shelf: [],
+    mcp: [],
+    desk: [server("a", notes)],
+    lamp: [server("a", tickets)],
+  });
+  const all = screen.getByRole("button", { name: "Move all to the hub" });
+  await user.click(all);
+  const first = await dialog("Move to Shelf?");
+  expect(first.getByText("notes · Desk")).toBeTruthy();
+  await user.click(first.getByRole("button", { name: "Cancel" }));
+  expect(shelf.of("hub.mcpAdd")).toEqual([]);
+  await user.click(all);
+  await user.click((await dialog("Move to Shelf?")).getByRole("button", { name: "Move" }));
+  await waitFor(() => expect(desk.of("hub.mcpMove")).toEqual([{ server: "a", to: "notes" }]));
+  await waitFor(() => expect(lamp.of("hub.mcpMove")).toEqual([{ server: "a", to: "tickets" }]));
+  expect(desk.of("mcp.remove")).toEqual([]);
+});
+
+test.each([false, true])(
+  "a resumed local program goes only to Desk (full hub %s)",
+  async (full) => {
+    const servers = Array.from({ length: 50 }, (_, i) =>
+      server("s" + i, { ...notes, name: "docs" + i }),
+    );
+    const { user, shelf, desk } = await openMcp(
+      full
+        ? {
+            shelf: servers,
+            mcp: servers.map((one) => ({ server: one.id, computers: null, uses: [] })),
+          }
+        : {},
+    );
+
+    desk.answers["mcp.add"] = () => ({ server: server("added", notes) });
+    await user.click(screen.getByRole("button", { name: "Add a server" }));
+    const add = await dialog("Add server");
+    if (full)
+      expect(add.getByRole<HTMLButtonElement>("button", { name: "Review" }).disabled).toBe(true);
+    await user.click(add.getByText("More"));
+    await user.click(add.getByRole("radio", { name: "Only on Desk" }));
+    await user.type(add.getByLabelText("Server name"), "notes");
+    await user.type(add.getByLabelText("Command"), "notes-mcp");
+    await user.click(add.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Add a server" }));
+    const resumed = await dialog("Add server");
+    expect(resumed.getByLabelText<HTMLInputElement>("Command").value).toBe("notes-mcp");
+    await user.click(resumed.getByRole("button", { name: "Review" }));
+    await user.click(resumed.getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(desk.of("mcp.add")).toHaveLength(1));
+    expect(shelf.of("hub.mcpAdd")).toEqual([]);
+  },
+);
+
+test.each([true, false])(
+  "import scans only the hub and reports whether sharing worked (%s)",
+  async (shared) => {
+    const { user, shelf, desk } = await openMcp();
+    if (!shared) shelf.answers["hub.mcpShare"] = undefined!;
+    shelf.answers["mcp.scanImports"] = () => ({
+      found: [
+        {
+          id: "a",
+          agent: "fake",
+          file: "settings.json",
+          name: "notes",
+          transport: notes.transport,
+        },
+      ],
+    });
+    shelf.answers["mcp.importServers"] = () => ({
+      servers: [{ id: "a", server: server("n1", { ...notes, enabled: false }) }],
+    });
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(await screen.findByRole("menuitem", { name: "From an agent…" }));
+    await waitFor(() => expect(shelf.of("mcp.scanImports")).toHaveLength(1));
+    expect(desk.of("mcp.scanImports")).toEqual([]);
+    const scan = await dialog("Import from an agent");
+    await user.click(await scan.findByRole("checkbox"));
+    await user.click(scan.getByRole("button", { name: "Review" }));
+    await user.click(scan.getByRole("button", { name: "Confirm import" }));
+    await waitFor(() =>
+      expect(shelf.of("hub.mcpShare")).toEqual([
+        { server: "n1", computers: null, by: ownKept.app() },
+      ]),
+    );
+    expect(desk.of("mcp.importServers")).toEqual([]);
+    const result = await dialog("Results");
+    expect(result.getByText(shared ? /Imported$/ : /Imported, but only on the hub/)).toBeTruthy();
+  },
+);
+
+test("a refusal stops the batch before it tells the original computers", async () => {
+  const { user, shelf, desk } = await openMcp({
+    shelf: [],
+    mcp: [],
+    desk: [server("a", notes), server("b", tickets)],
+  });
+  shelf.answers["hub.mcpAdd"] = undefined!;
+  await user.click(screen.getByRole("button", { name: "Move all to the hub" }));
+  await user.click((await dialog("Move to Shelf?")).getByRole("button", { name: "Move" }));
+  expect(await screen.findByText(/notes on Desk. No hub.mcpAdd/)).toBeTruthy();
+  expect(shelf.of("hub.mcpAdd")).toHaveLength(1);
+  expect(desk.of("hub.mcpMove")).toEqual([]);
+});
+
+test("a server private to the hub is shared in place", async () => {
+  const { user, shelf } = await openMcp({ mcp: [] });
+  const local = within(screen.getByRole("region", { name: "Shelf" }));
+  await user.click(local.getByRole("button", { name: "Move tickets to the hub" }));
+  await user.click(
+    (await dialog("Let other computers use tickets?")).getByRole("button", {
+      name: "Let them use it",
+    }),
+  );
+  await waitFor(() => expect(shelf.of("hub.mcpShare")).toHaveLength(1));
+  expect(shelf.of("hub.mcpAdd")).toEqual([]);
+  await waitFor(() => expect(screen.queryByText("Only on one computer")).toBeNull());
+});
+
+test("copying from a connection adds a shared server on the hub and leaves it off", async () => {
+  const { user, shelf, desk } = await openMcp({ desk: [server("n1", notes)] });
+  await user.click(screen.getByRole("button", { name: "Import" }));
+  await user.click(await screen.findByRole("menuitem", { name: "From another connection…" }));
+  const copy = await dialog("Copy from another connection");
+  await user.click(copy.getByRole("button", { name: "From Desk" }));
+  await user.click(copy.getByRole("checkbox"));
+  await user.click(copy.getByRole("button", { name: "Review" }));
+  await user.click(copy.getByRole("button", { name: "Confirm copy" }));
+  await waitFor(() =>
+    expect(shelf.of("hub.mcpAdd")).toEqual([
+      { ...notes, enabled: false, computers: null, by: ownKept.app() },
+    ]),
+  );
+  expect(desk.of("hub.mcpMove")).toEqual([]);
+});
+
+test("a disconnect closes an open form without switching to a local add", async () => {
+  const { user, shelf, desk } = await openMcp();
+  await user.click(screen.getByRole("button", { name: "Add a server" }));
+  await dialog("Add server");
+  await act(async () => {
+    shelf.disconnect();
+    await flush();
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add server" })).toBeNull());
+  expect(screen.queryByRole("button", { name: "Add a server" })).toBeNull();
+  expect(desk.of("mcp.add")).toEqual([]);
 });

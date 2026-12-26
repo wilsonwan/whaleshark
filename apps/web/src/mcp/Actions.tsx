@@ -9,7 +9,7 @@ import { Editor } from "./Editor";
 import type { Offer } from "./Offers";
 import { Review, Text } from "./Review";
 import { definition } from "./definition";
-import type { HubAdd, HubPlace } from "./place";
+import type { HubAdd, HubPlace, LocalAdd } from "./place";
 import { stale, type Action, type Change, type SignIn, type Progress } from "./source";
 
 export type Selection =
@@ -39,7 +39,7 @@ export function Actions({
   place?: HubPlace;
   conflict: boolean;
   close: () => void;
-  run: (action: Action | HubAdd, signal: AbortSignal) => Promise<string | undefined>;
+  run: (action: Action | HubAdd | LocalAdd, signal: AbortSignal) => Promise<string | undefined>;
   opener: HTMLElement | null;
 }) {
   const { row, kind } = selection;
@@ -67,7 +67,7 @@ export function Actions({
       invalidate(true);
     }
   }, [conflict, kind, busy]);
-  function send(action: Change | HubAdd | Omit<SignIn, "signal">) {
+  function send(action: Change | HubAdd | LocalAdd | Omit<SignIn, "signal">) {
     if (active.current || invalid || conflict) return;
     const controller = new AbortController();
     active.current = controller;

@@ -2,7 +2,7 @@ import { hubMcpPrefix, type McpServer } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { agoText, splitId, useMinuteClock, type Agent, type Project } from "../sessions";
-import { chooseScope, SettingsGroup } from "../settings";
+import { SettingsGroup } from "../settings";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
@@ -217,7 +217,11 @@ function OnHubRow({
       <Button
         variant={variant}
         aria-label={`${label} on ${hub.name} for ${row.name}`}
-        onClick={() => chooseScope(connection)}
+        onClick={() => {
+          const button = document.getElementById(`shared-mcp-${row.id}`);
+          button?.focus();
+          if (button?.getAttribute("aria-expanded") === "false") button.click();
+        }}
       >
         {label} on {hub.name}
       </Button>
@@ -308,10 +312,10 @@ export function HubServers({
 }) {
   const rows = hubRows(place, directory);
   const { here, problem, outdated } = place;
-  const message = problem ?? here?.message;
+  const message = outdated === place.computer.id ? problem : here?.message;
   return (
     <SettingsGroup
-      title="On the hub"
+      title={`Use on ${place.computer.name}`}
       caption={`Run on ${place.hub.name}`}
       note={
         message ? (
