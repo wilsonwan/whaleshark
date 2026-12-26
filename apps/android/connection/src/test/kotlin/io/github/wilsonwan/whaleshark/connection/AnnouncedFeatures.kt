@@ -81,6 +81,7 @@ internal val announcedFeatures =
         "kept-filters",
         "hub",
         "hub-mcp",
+        "hub-devices",
         "hub-reach",
         "computer-links",
         "record",

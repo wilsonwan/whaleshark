@@ -70,6 +70,7 @@ export interface PhonesOptions {
 }
 
 export class Phones {
+  removedByHub?: (key: string) => boolean;
   #options: PhonesOptions;
   #ssh: Ssh;
   #user: string;
@@ -78,6 +79,7 @@ export class Phones {
   #notes: PhoneNotes;
   #pairings = new Map<number, Pairing>();
   #lastNumber = 0;
+  readonly #replaced = new Map<string, string>();
   #open = new Map<string, Set<() => void>>();
   #followers = new Set<(phones: PairedPhone[]) => void>();
 
@@ -321,9 +323,12 @@ export class Phones {
   }
 
   /** Lets a device in that a person answered on another device, which is connected here. */
-  letIn({ key, name, by }: ParsedParams<"phones.letIn">): Result<"phones.letIn"> {
+  letIn(
+    { key, name, by }: ParsedParams<"phones.letIn">,
+    fromHub?: (id: string) => void,
+  ): Result<"phones.letIn"> {
     try {
-      const id = this.#add(Buffer.from(key, "base64"), phoneName(name), "keep", by);
+      const id = this.#add(Buffer.from(key, "base64"), phoneName(name), "keep", by, fromHub);
       this.#changed();
       return { state: "let-in", id };
     } catch (error) {
@@ -332,7 +337,15 @@ export class Phones {
     }
   }
 
-  #add(key: Buffer, name: string, existing: "keep" | "replace", by: string | undefined): string {
+  #add(
+    key: Buffer,
+    name: string,
+    existing: "keep" | "replace",
+    by: string | undefined,
+    fromHub?: (id: string) => void,
+  ): string {
+    if (!fromHub && this.removedByHub?.(key.toString("base64")))
+      throw new KeysFileError("Approve this device again on the hub first.");
     const encoded = encodedKey(key);
     const phones = this.#keys.read().own.filter(({ kind }) => kind === "phone");
     const before = phones.filter((phone) => phone.key === encoded);
@@ -342,11 +355,15 @@ export class Phones {
         `This computer already lets in ${maxPhones} devices. Remove one first.`,
       );
     const id = randomBytes(16).toString("hex");
+    fromHub?.(id);
     this.#keys.change({
       remove: (line) => line.kind === "phone" && line.key === encoded,
       add: phoneLineText(id, key),
     });
-    for (const phone of before) this.#notes.delete(phone.id);
+    for (const phone of before) {
+      if (this.#open.has(phone.id)) this.#replaced.set(phone.id, encoded);
+      this.#notes.delete(phone.id);
+    }
     this.#notes.set(id, { name, addedAt: this.#options.clock.now(), lastConnectedAt: null });
     this.#options.log(`Let a device in, ${id}`);
     this.#options.notify(deviceLetIn(key.toString("base64"), name, by));
@@ -380,7 +397,10 @@ export class Phones {
     this.#changed();
     return () => {
       cuts.delete(cut);
-      if (cuts.size === 0 && this.#open.get(id) === cuts) this.#open.delete(id);
+      if (cuts.size === 0 && this.#open.get(id) === cuts) {
+        this.#open.delete(id);
+        this.#replaced.delete(id);
+      }
       if (this.#isLetIn(id)) this.#connectedNow(id);
       this.#changed();
     };
@@ -419,6 +439,25 @@ export class Phones {
     }
   }
 
+  /** The keys also on lines written by hand, after taking away all our device lines for these keys. */
+  async removeKeys(keys: string[]): Promise<string[]> {
+    if (!keys.length) return [];
+    const encoded = new Map(keys.map((key) => [encodedKey(Buffer.from(key, "base64")), key]));
+    try {
+      const { own, hasElsewhere } = this.#keys.read();
+      const removed = own.filter((line) => line.kind === "phone" && encoded.has(line.key));
+      if (removed.length) {
+        this.#keys.change({ remove: (line) => line.kind === "phone" && encoded.has(line.key) });
+      }
+      const ids = removed.map((line) => line.id);
+      for (const [id, key] of this.#replaced) if (encoded.has(key)) ids.push(id);
+      await Promise.all(ids.map((id) => this.#endConnections(id)));
+      return [...encoded].filter(([ssh]) => hasElsewhere(ssh)).map(([, key]) => key);
+    } catch (error) {
+      throw keysFailure(error);
+    }
+  }
+
   async remove({ id }: ParsedParams<"phones.remove">): Promise<Result<"phones.remove">> {
     let keyElsewhere = false;
     try {
@@ -429,6 +468,11 @@ export class Phones {
     } catch (error) {
       throw keysFailure(error, `Remove the line that ends in whaleshark-phone-${id} by hand.`);
     }
+    await this.#endConnections(id);
+    return { keyElsewhere };
+  }
+
+  async #endConnections(id: string) {
     this.#notes.delete(id);
     try {
       await endSshSessions(id, this.#options.uid);
@@ -438,7 +482,6 @@ export class Phones {
     for (const cut of this.#open.get(id) ?? []) cut();
     this.#options.log(`Removed a phone, ${id}`);
     this.#changed();
-    return { keyElsewhere };
   }
 
   #owned(number: number, call: Peer): Pairing | undefined {

@@ -56,6 +56,46 @@ class HubTest {
     }
 
     @Test
+    fun devicesOfTheHub() {
+        val status = Hub.devices()
+        assertEquals(params("hub.devices").single(), status.params)
+        val (hub, member) = results("hub.devices").map { status.method.result(it) }
+        val device = checkNotNull(hub.list).devices.single()
+        assertEquals(device.key, member.affected.single().key)
+        assertEquals(true, hub.computers.single().on)
+        assertEquals(1L, hub.computers.single().applied)
+        val approve = Hub.approveDevice(device.key, "Pixel", "phone", "abcdef123456")
+        assertEquals(params("hub.approveDevice").single(), approve.params)
+        assertEquals(2L, approve.method.result(results("hub.approveDevice").single()))
+        val remove = Hub.removeDevice(device.key)
+        assertEquals(params("hub.removeDevice").single(), remove.params)
+        assertEquals(
+            Hub.Removal(3, true),
+            remove.method.result(results("hub.removeDevice").single()),
+        )
+        val on = Hub.switchDevices(KILN, true)
+        assertEquals(
+            params("hub.switchDevices"),
+            listOf(
+                    on,
+                    Hub.switchDevices(KILN, false),
+                    Hub.switchDevices(KILN, false, listOf(device.key)),
+                )
+                .map { it.params },
+        )
+        assertEquals(
+            listOf(false, true),
+            results("hub.switchDevices").map { on.method.result(it).done },
+        )
+        val computers = Hub.deviceComputers()
+        assertEquals(params("hub.deviceComputers").single(), computers.params)
+        assertEquals(
+            KILN,
+            computers.method.result(results("hub.deviceComputers").single()).single().id,
+        )
+    }
+
+    @Test
     fun everyStateIsRead() {
         val read = results("hub.subscribe").map { Hub.subscribe().method.result(it) }
         assertEquals(listOf(null) + List(6) { KILN }, read.map { it.hub })

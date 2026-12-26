@@ -28,9 +28,11 @@ import { Directory, type EntityChange } from "../directory.ts";
 import type { Call } from "../methods.ts";
 import { notificationHandlers } from "../notifications/handlers.ts";
 import type { Ssh } from "../phones/ssh.ts";
+import { PhonesWorld } from "../phones/test-phones.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import type { Delivery, Way } from "./courier.ts";
+import { HubDevices } from "./devices.ts";
 import { Hub, type HubOptions } from "./index.ts";
 import { lookMs, retryMs } from "./member.ts";
 import { visibleLine } from "./notice.ts";
@@ -889,4 +891,65 @@ test("the hub tells where it is only to a computer that joined", async () => {
   known = [...way.addresses, { address: "100.99.98.97", port: 22 }];
   expect(await take(lines[0]!)).toEqual({ state: "taken", addresses: known });
   expect(await take("f".repeat(32))).toEqual({ state: "gone" });
+});
+
+test("device reports belong to the member on the line and stop waiting when membership ends", async () => {
+  const { kiln, lines } = await hubWith(lampId);
+  kiln.hub.useDevices(undefined, () => null);
+  const hub = client(kiln.hub);
+  const take = (devices: object) =>
+    hub.call("hub.take", { member: lines[0], notices: [], devices });
+  const report = { on: true, applied: 0, elsewhere: [], description: null };
+  await expect(
+    take({ ...report, description: { ...way, id: thirdId, name: "Another" } }),
+  ).rejects.toThrow(/own/);
+  const list = { hub: hubId, seq: 0, devices: [], removed: [] };
+  expect(await take(report)).toEqual({ state: "taken", devices: list });
+  const waiting = take({ ...report, wait: true });
+  await pass(kiln, 25000);
+  expect(await waiting).toEqual({ state: "taken", devices: list });
+  const removed = take({ ...report, wait: true });
+  hub.call("hub.remove", { computer: lampId, name: "Lamp" });
+  expect(await removed).toEqual({ state: "gone" });
+  expect(await take(report)).toEqual({ state: "gone" });
+});
+
+test("device exchanges back off for ten failures and reset after success or a local change", async () => {
+  const lamp = computer(lampId);
+  const { clock, db } = lamp;
+  const start = clock.now();
+  const times: number[] = [];
+  const devices = new HubDevices({
+    id: lampId,
+    db,
+    clock,
+    phones: new PhonesWorld(root).phones,
+    current: () => null,
+    way: () => ({ ...way, folder: root }),
+    deliver: async (to) => {
+      times.push((clock.now() - start) / 1000);
+      if (times.length === 11) to.devices!({ hub: hubId, seq: 0, devices: [], removed: [] });
+      return times.length % 2 ? "taken" : "failed";
+    },
+  });
+  const change = (on: boolean) =>
+    devices.handlers["hub.switchDevices"]({ hub: hubId, on }, {} as Call);
+  devices.use(hubId);
+  await change(true);
+  for (const seconds of [0, 3, 6, 12, 24, 48, 60, 60, 60, 60, 60, 3, 3])
+    await pass(lamp, seconds * 1000);
+  expect(times).toEqual([0, 3, 9, 21, 45, 93, 153, 213, 273, 333, 393, 396, 399]);
+  const expectReset = async () => {
+    const count = times.length;
+    await pass(lamp, 0);
+    await pass(lamp, 3000);
+    expect(times).toHaveLength(count + 2);
+  };
+  devices.joined();
+  await expectReset();
+  devices.use(hubId);
+  await expectReset();
+  await change(false);
+  await expectReset();
+  devices.stop();
 });

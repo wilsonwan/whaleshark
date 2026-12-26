@@ -10,6 +10,8 @@ import { readServerId } from "../machine.ts";
 import type { Handlers } from "../methods.ts";
 import { SavedSettingsKeeper } from "./keeper.ts";
 
+type Guard = (value: unknown, phone: string) => string | undefined;
+
 type SavedSettingsHandlers = Pick<Handlers, "savedSettings.subscribe" | "savedSettings.put">;
 
 /**
@@ -22,6 +24,7 @@ export class SavedSettings {
   readonly #run = randomBytes(4).toString("hex");
   readonly #followers = new Map<object, (settings: SavedSetting[]) => void>();
   readonly #uses = new Map<string, () => void>();
+  readonly #guards = new Map<string, Guard>();
   readonly #watched = new Map<string, () => void>();
 
   constructor(db: DatabaseSync, now: () => number) {
@@ -53,7 +56,8 @@ export class SavedSettings {
   }
 
   /** Calls the listener after an app brought a change of the setting with exactly this name. */
-  onKept(name: string, listener: () => void) {
+  onKept(name: string, listener: () => void, guard?: Guard) {
+    if (guard) this.#guards.set(name, guard);
     this.#watched.set(name, listener);
   }
 
@@ -114,7 +118,14 @@ export class SavedSettings {
       return { settings: this.#keeper.list() };
     },
     "savedSettings.put": ({ settings }, call) => {
-      const { kept, refused } = this.#keeper.put(settings);
+      const blocked: { name: string; reason: string }[] = [];
+      const allowed = settings.filter(({ name, value }) => {
+        const reason = call.phone && this.#guards.get(name)?.(value, call.phone);
+        if (reason) blocked.push({ name, reason });
+        return !reason;
+      });
+      const { kept, refused } = this.#keeper.put(allowed);
+      refused.push(...blocked);
       this.tell(kept, call.transfers);
       const taken = new Set(kept.map(({ name }) => splitServerSettingName(name)?.setting));
       for (const setting of taken) if (setting !== undefined) this.#uses.get(setting)?.();
