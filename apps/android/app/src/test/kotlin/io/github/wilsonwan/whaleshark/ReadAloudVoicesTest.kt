@@ -250,6 +250,20 @@ class ReadAloudChoiceTest {
         assertEquals("server-1", settings.choice.computer)
         shared[Settings.readAloudCloudComputer] = "session"
         assertNull(settings.choice.computer)
+        settings.choose { copy(service = "groq") }
+        assertEquals("session", shared[Settings.readAloudCloudComputer])
+    }
+
+    @Test
+    fun changingServiceLeavesTheModelComputerAndAnUnsetCloudComputerAlone() {
+        val shared = sharedSettings()
+        val settings = ReadAloudSettings(shared = shared)
+        shared[Settings.readAloudWith] = "cloud"
+        shared[Settings.readAloudModelComputer] = "session"
+        val changes = mutableListOf<String>()
+        shared.onChange { changes.add(it) }
+        settings.choose { copy(service = "groq") }
+        assertEquals(listOf(Settings.readAloudService.name), changes)
     }
 
     @Test
