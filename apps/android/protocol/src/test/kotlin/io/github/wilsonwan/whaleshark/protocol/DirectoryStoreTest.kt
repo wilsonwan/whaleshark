@@ -64,6 +64,72 @@ class DirectoryStoreTest {
     }
 
     @Test
+    fun cancellingARefreshLetsTheConnectionRecover() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        val refresh = async(start = CoroutineStart.UNDISPATCHED) { store.refresh() }
+        refresh.cancel()
+        refresh.join()
+        server.send(reply(1, 2, true, machine(2)))
+        testScheduler.runCurrent()
+        server.send(changed(1, 2, machine(2)))
+        assertEquals(2L to null, subscribes().last())
+        server.send(reply(2, 2, true, machine(2)))
+        testScheduler.runCurrent()
+        assertTrue(store.activity.value.current && !store.activity.value.pending)
+        assertEquals(Cursor("e", 2), store.cursor)
+    }
+
+    @Test
+    fun aResetAfterPermanentDeletionRetiresOldWork() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 2, session(2, "working")))
+        val reconnect = subscribing(store)
+        server.send(reply(1, 5, true, machine(1)))
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("sessions.get"), server.sent.last()["method"])
+        server.send(
+            """{"type":"reply","id":2,"result":{"epoch":"e","sessions":[],"missing":["s"]}}"""
+        )
+        reconnect.await().getOrThrow()
+        assertTrue(store.activity.value.current && !store.activity.value.busy)
+        assertEquals(null, store.snapshot.value.session("s"))
+    }
+
+    @Test
+    fun aLookupFromAnotherEpochCannotRetireWork() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 2, session(2, "working")))
+        val reconnect = subscribing(store)
+        server.send(reply(1, 5, true, machine(1)))
+        testScheduler.runCurrent()
+        server.send(
+            """{"type":"reply","id":2,"result":{"epoch":"other","sessions":[],"missing":["s"]}}"""
+        )
+        reconnect.await().getOrThrow()
+        assertTrue(store.activity.value.busy && !store.activity.value.current)
+    }
+
+    @Test
+    fun aNewerArchivedRowCanAccountForWorkOmittedFromAReset() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 2, session(2, "working")))
+        val reconnect = subscribing(store)
+        server.send(reply(1, 5, true, machine(1)))
+        testScheduler.runCurrent()
+        val row = session(4, "idle").replace("created", "archivedAt\":4,\"created")
+        server.send(
+            """{"type":"reply","id":2,"result":{"epoch":"e","sessions":[$row],"missing":[]}}"""
+        )
+        reconnect.await().getOrThrow()
+        assertTrue(store.activity.value.current && !store.activity.value.busy)
+        assertEquals(4L, store.snapshot.value.session("s")?.seq)
+    }
+
+    @Test
     fun aChangeThatCannotBeReadIsReadAfreshAtOnce() = runTest {
         val store = store()
         subscribedAt(store, 1)

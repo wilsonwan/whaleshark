@@ -59,7 +59,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     }
 
     private fun sendAll() {
-        if (reachable() == null) return afterSend.clear()
+        if (reachable() == null) afterSend.clear()
         for (key in outbox.places(machine.machineId)) send(key)
     }
 
@@ -190,7 +190,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     fun send(session: String) = send(place(session))
 
     private fun send(place: DraftKey) {
-        if (reachable() == null || !sending.add(place)) return
+        if (!sending.add(place)) return
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 do {
@@ -204,8 +204,19 @@ internal class UnsentMessages(private val machine: MachineSessions) {
 
     /** Whether there may be more to send now. */
     private suspend fun sendNext(place: DraftKey): Boolean {
+        val message =
+            outbox[place].find { it.state != UnsentState.UNSURE || it.returnToNew != null }
+                ?: return false
+        val newSession = DraftKey(place.machine, null)
+        val drafts = machine.drafts
+        if (drafts.returned(place, message.key)) return finishReturn(place, message, place)
+        if (drafts.returned(newSession, message.key))
+            return finishReturn(place, message, newSession)
+        message.returnToNew?.let { new ->
+            val box = if (new) newSession else place
+            return giveBack(place, message, if (new) REMOVED else "The message was not sent.", box)
+        }
         val connection = reachable() ?: return false
-        val message = outbox[place].find { it.state != UnsentState.UNSURE } ?: return false
         val session = checkNotNull(place.session)
         if (machine.heldFor(session)?.blocks(message) == true) return false
         if (machine.drafts.edits(place) == message.key) {
@@ -220,13 +231,38 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val keys = MESSAGE_KEYS in connection.features
         if (tried && (message.hidden || row == null || !keys || !message.sentWithKey))
             return lookFor(place, message, connection, listed = row != null)
+        if (row == null) {
+            val project = message.project?.let { EntityKey("project", it) }
+            if (project != null && project !in directory.entities)
+                return giveBack(place, message, REMOVED, newSession)
+            val result = machine.actions.get(connection, listOf(session))
+            val now = machine.link.directory.snapshot.value
+            if (
+                reachable() !== connection ||
+                    now.reset != directory.reset ||
+                    now.session(session) != null ||
+                    message !in outbox[place]
+            )
+                return true
+            val reply = (result as? Success)?.value
+            when {
+                result is Failure && result.code == ErrorCodes.UNKNOWN_METHOD -> Unit
+                reply == null || reply.epoch != now.cursor?.epoch -> {
+                    delay(PAUSE)
+                    return true
+                }
+                reply.sessions.isEmpty() && reply.missing == listOf(session) ->
+                    return giveBack(place, message, REMOVED, newSession)
+                reply.sessions.singleOrNull()?.id != session || reply.missing.isNotEmpty() -> {
+                    delay(PAUSE)
+                    return true
+                }
+            }
+        }
         if (message.hidden) return giveBack(place, message, HIDDEN_IN_DRAFT)
-        if (row != null && (row.archivedAt == null || message.archived))
-            return hand(place, message, connection, row)
-        val project = message.project?.let { EntityKey("project", it) }
-        if (project == null || project in directory.entities)
+        if (row == null || row.archivedAt != null && !message.archived)
             return giveBack(place, message, ARCHIVED)
-        return giveBack(place, message, REMOVED, DraftKey(place.machine, null))
+        return hand(place, message, connection, row)
     }
 
     /** Empties the box of a message that was opened to change it, and left as it was. */
@@ -280,10 +316,14 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val warnings = machine.drafts.warnings
         if (place !in outbox.save()) {
             if (warnings[place] == SAVE_FAILED_MESSAGE) warnings.remove(place)
-        } else if (!keyed) {
+        } else if (
+            !keyed || message.state == UnsentState.WAITING && !machine.drafts.saveCurrent(place)
+        ) {
             update(place, message)
             warnings[place] = SAVE_FAILED_MESSAGE
-            return false
+            if (!keyed) return false
+            delay(PAUSE)
+            return true
         }
         suspend fun retry() {
             update(place, message)
@@ -395,8 +435,22 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             why,
             replaces = message.replaces.takeIf { box == place },
         )
+        return finishReturn(place, message, box)
+    }
+
+    private suspend fun finishReturn(
+        place: DraftKey,
+        message: UnsentMessage,
+        box: DraftKey,
+    ): Boolean {
+        while (!machine.drafts.saveCurrent(box, returned = message.key)) {
+            update(place, message.copy(state = UnsentState.UNSURE, returnToNew = box != place))
+            outbox.save()
+            delay(PAUSE)
+            if (!outbox.has(place, message.key)) return true
+        }
         outbox.change(place) { all -> all.filter { it.key != message.key } }
-        outbox.save()
+        while (place in outbox.save()) delay(PAUSE)
         return true
     }
 
@@ -411,7 +465,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         when {
             found == null -> delay(PAUSE)
             found -> took(place, message)
-            message.hidden -> giveBack(place, message, HIDDEN_IN_DRAFT)
+            listed && message.hidden -> giveBack(place, message, HIDDEN_IN_DRAFT)
             else -> {
                 val state = if (listed) UnsentState.UNSURE else UnsentState.WAITING
                 update(place, message.copy(state = state, before = null))

@@ -69,7 +69,8 @@ internal class HeldState(private val owner: ComposerState) {
     fun rows(queue: List<QueueEntry>): List<UnsentMessage> {
         val here =
             (outbox.arriving(place) + outbox[place]).filter { message ->
-                (message.state.waits || message.delivery == Delivery.QUEUE) &&
+                message.returnToNew == null &&
+                    (message.state.waits || message.delivery == Delivery.QUEUE) &&
                     queue.none(message::isIn)
             }
         if (removals.isEmpty()) return here

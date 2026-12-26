@@ -32,6 +32,7 @@ export interface UnsentMessage {
   project?: string;
   /** Whether it was written for a session that was archived then. */
   archived?: true;
+  returnToNew?: true;
   /** Whether a key in it was masked, so that it is no longer what the person wrote. */
   hidden?: true;
   replaces?: SavedDraft["replaces"];
@@ -98,6 +99,7 @@ function messageOf(value: unknown): UnsentMessage[] {
       state: row.state as UnsentMessage["state"],
       attempt: attemptOf(row.attempt),
       ...(typeof row.project === "string" && { project: row.project }),
+      ...(row.state === "unsure" && row.returnToNew === true && { returnToNew: true }),
       ...(row.archived === true && { archived: true }),
       ...(row.hidden === true && { hidden: true }),
       ...(replaces && { replaces }),

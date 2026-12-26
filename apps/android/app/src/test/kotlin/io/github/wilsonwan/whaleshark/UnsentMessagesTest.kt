@@ -48,6 +48,7 @@ class UnsentMessagesTest {
         link: MachineLink = machine,
         files: DraftFiles? = null,
         loaded: Outbox? = null,
+        selected: String = "s",
     ) {
         app?.cancel()
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
@@ -60,9 +61,14 @@ class UnsentMessagesTest {
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
                 drafts =
-                    Drafts(files, outbox = loaded ?: load()).also { if (files != null) it.load() },
+                    Drafts(
+                            files,
+                            outbox = loaded ?: load(),
+                            storage = StandardTestDispatcher(testScheduler),
+                        )
+                        .also { if (files != null) it.load() },
             )
-        owner.selected.value = "s"
+        owner.selected.value = selected
         rest()
     }
 
@@ -140,6 +146,130 @@ class UnsentMessagesTest {
         val folder = phone.root.resolve("outbox")
         assertTrue(folder.delete())
         assertTrue(phone.root.resolve("saved").renameTo(folder))
+    }
+
+    @Test
+    fun aRestartAfterSavingTheDraftButBeforeRemovingTheMessageDoesNotRepeatIt() = runTest {
+        open()
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        away()
+        write("keep me")
+        blockWrites()
+        machine.failNext("sessions.send", "internal", "refused")
+        back()
+        assertEquals("keep me", files.read().single().text)
+        app?.cancel()
+        allowWrites()
+        assertEquals("keep me", load()[place].single().text)
+        follow(files = files)
+        assertTrue(load()[place].isEmpty())
+        assertEquals("keep me", controls.draft.text)
+        assertEquals(listOf("keep me"), texts())
+    }
+
+    @Test
+    fun fullStorageCannotCauseTwoAttemptsAcrossRestart() = runTest {
+        open()
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        away()
+        write("keep me")
+        val blocked = phone.newFile("drafts")
+        blockWrites()
+        machine.failNext("sessions.send", "internal", "refused")
+        back()
+        assertTrue(sends.isEmpty())
+        app?.cancel()
+        allowWrites()
+        assertTrue(blocked.delete())
+        follow(files = files)
+        assertEquals(listOf("keep me"), texts())
+        assertEquals("keep me", controls.draft.text)
+        assertTrue(load()[place].isEmpty())
+    }
+
+    @Test
+    fun recoveryRetriesOnlyTheDraftWhenSpaceReturns() = runTest {
+        open()
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        away()
+        write("keep me")
+        val reply = machine.hold("sessions.send")
+        machine.failNext("sessions.send", "internal", "refused")
+        back()
+        val blocked = phone.newFile("drafts")
+        blockWrites()
+        reply.complete(Unit)
+        rest()
+        assertEquals("keep me", controls.draft.text)
+        assertTrue(controls.held.rows(emptyList()).isEmpty())
+        allowWrites()
+        assertEquals("keep me", load()[place].single().text)
+        assertTrue(blocked.delete())
+        testScheduler.advanceTimeBy(2001)
+        rest()
+        assertTrue(load()[place].isEmpty())
+        assertEquals("keep me", files.read().single().text)
+        assertEquals(listOf("keep me"), texts())
+    }
+
+    @Test
+    fun aMessageForAnArchiveOmittedFromTheResetStaysThere() = runTest {
+        open()
+        away()
+        write("keep me")
+        app?.cancel()
+        machine.connect()
+        machine.archive("s")
+        machine.directory.subscribe(null)
+        val lookup = machine.hold("sessions.get")
+        follow(selected = "o")
+        assertEquals("keep me", held.single().text)
+        val requested = machine.params("sessions.get").last().getValue("sessions").jsonArray
+        assertEquals("s", requested.single().jsonPrimitive.content)
+        lookup.complete(Unit)
+        rest()
+        assertEquals("keep me", owner.drafts[place].text)
+        assertTrue(held.isEmpty())
+        assertTrue(sends.isEmpty())
+    }
+
+    @Test
+    fun aDeletedSessionLeavesItsOfflineMessageInNewSession() = runTest {
+        open()
+        away()
+        write("keep my words")
+        app?.cancel()
+        machine.connect()
+        machine.removeSession("s")
+        follow()
+        assertEquals("keep my words", owner.drafts[DraftKey("test", null)].text)
+        assertTrue(held.isEmpty())
+        assertTrue(sends.isEmpty())
+    }
+
+    @Test
+    fun aRefusalSurvivesFullDraftStorageAndRestartWithoutSendingAgain() = runTest {
+        open()
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        away()
+        write("keep me")
+        val blocked = phone.root.resolve("drafts")
+        blocked.writeText("full")
+        machine.failNext("sessions.send", "internal", "refused")
+        back()
+        assertEquals("keep me", load()[place].single().text)
+        app?.cancel()
+        away()
+        assertTrue(blocked.delete())
+        follow(files = files)
+        assertTrue(held.isEmpty())
+        assertEquals("keep me", files.read().single().text)
+        back()
+        assertEquals(listOf("keep me"), texts())
     }
 
     @Test
