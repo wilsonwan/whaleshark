@@ -72,8 +72,7 @@ internal fun SideConversation(
             .conflate()
             .collect { next ->
                 val newest = page.snapshot.items.lastOrNull()?.seq ?: 0L
-                if (wanted == null && (atEnd() || next.asked > newest))
-                    list.requestScrollToItem(0)
+                if (wanted == null && (atEnd() || next.asked > newest)) list.requestScrollToItem(0)
                 page = next
             }
     }

@@ -166,13 +166,14 @@ test("going back to the first message can be undone, until a new message is sent
   expect(shown("Why does it close? Say why.")).toBe(true);
 });
 
-test("asks only when files change that the agent did not change", async () => {
+test("asks before losing changes whose author is uncertain", async () => {
   const lost = { paths: ["notes.md"], more: 2, token: "t" };
   const app = await start();
   const real = app.source.goBack;
   const goBack = vi.spyOn(app.source, "goBack").mockResolvedValueOnce(ok(lost));
   await choose(app, 1, "Go back to here");
   const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Whaleshark cannot tell who made these changes")).toBeTruthy();
   expect(within(dialog).getByText("notes.md")).toBeTruthy();
   expect(within(dialog).getByText("and 2 more")).toBeTruthy();
   expect(shown("Fixed.")).toBe(true);

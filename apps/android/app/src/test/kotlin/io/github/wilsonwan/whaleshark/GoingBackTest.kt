@@ -355,11 +355,11 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
-    fun filesTheAgentDidNotChangeAreNamedFirst() = runTest {
+    fun filesWithUncertainAuthorshipAreNamedFirst() = runTest {
         val fake = show { lostFiles = lost }
         hold("message 3")
         choose("message-go-back")
-        text("Some changes are not from the agent").assertIsDisplayed()
+        text("Whaleshark cannot tell who made these changes").assertIsDisplayed()
         text("notes/plan.md").assertIsDisplayed()
         text("and 2 more").assertIsDisplayed()
         tag("went-back").assertDoesNotExist()

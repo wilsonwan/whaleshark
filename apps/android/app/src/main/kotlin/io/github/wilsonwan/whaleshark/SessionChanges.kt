@@ -53,7 +53,9 @@ internal val GitEntry.sides
 
 internal fun List<GitEntry>.readablePaths() = filter {
     it.sides.isNotEmpty()
-}.map { it.path }.toSet()
+}
+    .map { it.path }
+    .toSet()
 
 internal val GitEntry.isNew
     get() =
