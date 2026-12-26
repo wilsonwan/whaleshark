@@ -127,6 +127,25 @@ private constructor(
         }
     }
 
+    fun followEdit(before: String, text: String, replaced: TextRange?) {
+        val range = pasteRange ?: return
+        if (range.max > before.length) {
+            pasteRange = null
+            return
+        }
+        val first = replaced?.min ?: before.commonPrefixWith(text).length
+        if (first >= range.max) return
+        val shift = text.length - before.length
+        val start = range.min + shift
+        val after =
+            if (replaced != null) range.min >= replaced.max
+            else
+                start >= first &&
+                    text.regionMatches(start, before, range.min, before.length - range.min)
+        pasteRange =
+            if (after) TextRange(start, range.max + shift) else TextRange(minOf(first, range.min))
+    }
+
     fun upload(
         machine: MachineSessions,
         connection: Connected,

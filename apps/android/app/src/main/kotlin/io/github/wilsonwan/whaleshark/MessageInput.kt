@@ -126,7 +126,7 @@ internal class MessageInput(
                     chip.upload(
                         machine,
                         shown.connection,
-                        { putIn(chip, chip.pasteRange) },
+                        { chip.pasteRange?.let { putIn(chip, it) } },
                         uploadAgent,
                     )
                 }
@@ -278,26 +278,15 @@ internal class MessageInput(
         }
     }
 
-    fun edit(text: String, puttingBack: Boolean = false) {
+    fun applyDictation(next: Draft, replaced: TextRange) {
+        machine.drafts.replace(key, next, replaced)
+    }
+
+    fun edit(text: String, puttingBack: Boolean = false, replaced: TextRange? = null) {
         if (!editable()) return
         invalidatePicker()
-        val before = draft.text
-        machine.drafts[key] = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack)
-        if (draft.text == before) return
-        for (chip in draft.chips) {
-            val range = chip.pasteRange ?: continue
-            val first = before.commonPrefixWith(text).length
-            if (first >= range.max) continue
-            val shift = text.length - before.length
-            val start = range.min + shift
-            chip.pasteRange =
-                if (
-                    start >= first &&
-                        text.regionMatches(start, before, range.min, before.length - range.min)
-                )
-                    TextRange(start, range.max + shift)
-                else TextRange(minOf(first, range.min))
-        }
+        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack)
+        machine.drafts.replace(key, next, replaced?.takeIf { next.text == text })
     }
 
     var pastedKey by mutableStateOf<PastedKey?>(null)
@@ -335,6 +324,7 @@ internal class MessageInput(
         if (!editable() || machine.drafts.sending(key) || chip !in draft.chips) return
         val current = value
         val at = range ?: current.selection
+        if (at.max > current.text.length) return
         val next = current.text.replaceRange(at.min, at.max, text)
         change(TextFieldValue(next, TextRange(at.min + text.length)), puttingBack = true)
         if (draft.text == next) remove(draft, chip)
@@ -401,7 +391,9 @@ internal class MessageInput(
         if (!editable()) return
         val previous = value
         if (next.text != previous.text) {
-            edit(next.text, puttingBack)
+            val replaced =
+                previous.selection.takeIf { !it.collapsed && next.replacesSelectionOf(previous) }
+            edit(next.text, puttingBack, replaced)
             if (draft.text != next.text) return dismiss()
         }
         selection = next.selection

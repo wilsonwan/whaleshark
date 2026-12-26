@@ -312,6 +312,44 @@ describe("Send while the microphone is on", () => {
   });
 });
 
+async function startPendingPaste(original: string, start: number, spoken: string) {
+  const { source, tick, user } = await setup([spoken]);
+  const reply = deferred<Awaited<ReturnType<typeof source.upload>>>();
+  vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+  change(original);
+  field().setSelectionRange(start, original.length);
+  const paste = "x".repeat(5001);
+  fireEvent.paste(field(), { clipboardData: { files: [], getData: () => paste } });
+  await waitFor(() => expect(source.upload).toHaveBeenCalledOnce());
+  return { user, paste, reply, tick };
+}
+
+test("a refused paste keeps dictated words that match the old selection", async () => {
+  const { tick, reply, paste } = await startPendingPaste("Review this", 7, "Check this");
+  field().select();
+  await click("Dictate");
+  await click("Stop dictation");
+  await tick();
+  expect(field().value).toBe("Check this");
+  await act(async () => reply.resolve(failed("Full")));
+  expect(field().value).toBe(paste + "Check this");
+});
+
+test("a refused paste keeps dictated words after deleting the original", async () => {
+  const { tick, user, reply, paste } = await startPendingPaste("Review", 0, "Review this");
+  field().setSelectionRange(6, 6);
+  await click("Dictate");
+  await click("Stop dictation");
+  await tick();
+  expect(field().value).toBe("Review Review this");
+  await user.click(field());
+  field().setSelectionRange(0, 7);
+  await user.keyboard("{Backspace}");
+  expect(field().value).toBe("Review this");
+  await act(async () => reply.resolve(failed("Full")));
+  expect(field().value).toBe(paste + "Review this");
+});
+
 test("the button toggles and each pause replaces the saved selection then advances the caret", async () => {
   const { tick, release, start } = await setup(["First", ",", "second"]);
   writeSavedSetting("dictation.microphone", "usb");

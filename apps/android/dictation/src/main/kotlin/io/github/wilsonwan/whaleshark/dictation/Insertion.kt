@@ -7,9 +7,8 @@ class Insertion(original: String, start: Int, end: Int) {
     private fun String.insidePair(index: Int) =
         index in 1 until length && Character.isSurrogatePair(this[index - 1], this[index])
 
-    private val left = minOf(start, end).let { if (original.insidePair(it)) it + 1 else it }
-    private val right =
-        maxOf(start, end).let { if (original.insidePair(it)) maxOf(left, it - 1) else it }
+    val left = minOf(start, end).let { if (original.insidePair(it)) it + 1 else it }
+    val right = maxOf(start, end).let { if (original.insidePair(it)) maxOf(left, it - 1) else it }
     private val prefix = original.substring(0, left)
     private val suffix =
         original.substring(right).let {

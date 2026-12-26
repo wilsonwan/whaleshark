@@ -231,10 +231,12 @@ export class SideChats {
     const { store } = this.#options;
     this.#usable(live.record.session);
     if (live.record.deletedAt !== null) {
+      const now = this.#options.clock.now();
+      if (live.record.deletedAt < now - restoreMs) throw gone();
       const current = store.ofSession(live.record.session);
       if (current?.asked)
         throw new MethodError(errorCode.conflict, "The newer side chat already has a question.");
-      if (current) this.#remove(this.#get(current.id));
+      if (current) this.#remove(this.#get(current.id), now);
       this.#save(live, { deletedAt: null });
       this.#ready(live);
     }
@@ -690,8 +692,7 @@ export class SideChats {
     return closing.finally(() => this.#closing.delete(closing));
   }
 
-  #remove(live: Live): void {
-    const now = this.#options.clock.now();
+  #remove(live: Live, now = this.#options.clock.now()): void {
     void this.#letGo(live);
     this.#settle(live, { kind: "stopped" });
     this.#save(live, { deletedAt: now });

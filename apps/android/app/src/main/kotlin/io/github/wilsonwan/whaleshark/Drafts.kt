@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.protocol.*
 import java.io.IOException
 import java.util.Locale
@@ -598,7 +599,9 @@ internal class Drafts(
 
     private fun oldestAvailable() = entries.keys.firstOrNull { !protected(it) }
 
-    operator fun set(key: DraftKey, draft: Draft) {
+    operator fun set(key: DraftKey, draft: Draft) = replace(key, draft, null)
+
+    fun replace(key: DraftKey, draft: Draft, replaced: TextRange?) {
         if (reserved(key)) return
         val next = entries - key
         val updated =
@@ -613,8 +616,13 @@ internal class Drafts(
             }
         if (draft.empty && hidden(key)) warnings.remove(key)
         if (draft.uncertainRemoval && key !in warnings) warnings[key] = UNCERTAIN_REMOVAL
-        if (draft.text != this[key].text) notes.remove(key)
-        this[key].chips.filterNot { it in draft.chips }.forEach(UploadChip::discard)
+        val previous = this[key]
+        if (draft.text != previous.text) notes.remove(key)
+        for (chip in previous.chips) {
+            if (chip !in draft.chips) chip.discard()
+            else if (replaced != null || draft.text != previous.text)
+                chip.followEdit(previous.text, draft.text, replaced)
+        }
         if (key.session == null) newEdits[key.machine] = editVersion(key) + 1
         entries = updated
     }

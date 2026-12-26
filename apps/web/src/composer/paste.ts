@@ -20,17 +20,35 @@ export interface PastedText {
   retryOnly?: boolean;
 }
 
-function followEdit(paste: PastedText, value: string) {
+interface SelectionEdit {
+  before: string;
+  start: number;
+  end: number;
+}
+
+function followEdit(paste: PastedText, value: string, edit: SelectionEdit | undefined) {
   const before = paste.into;
   if (before === value) return;
-  paste.into = value;
+  if (
+    edit?.before === before &&
+    edit.end + value.length - before.length >= edit.start &&
+    value.startsWith(before.slice(0, edit.start)) &&
+    value.endsWith(before.slice(edit.end))
+  )
+    return followReplacement(paste, value, edit.start, edit.end);
   let first = 0;
   while (first < before.length && before[first] === value[first]) first++;
-  if (first >= paste.end) return;
   const delta = value.length - before.length;
   let last = before.length;
   while (last > first && last + delta > first && before[last - 1] === value[last + delta - 1])
     last--;
+  followReplacement(paste, value, first, last);
+}
+
+export function followReplacement(paste: PastedText, value: string, first: number, last: number) {
+  const delta = value.length - paste.into.length;
+  paste.into = value;
+  if (first >= paste.end) return;
   if (last <= paste.start) {
     paste.start += delta;
     paste.end += delta;
@@ -51,7 +69,19 @@ export function usePaste(
   const connected = ready(useConnection());
   const inline = useRef(false);
   const caret = useRef<number | undefined>(undefined);
+  const selection = useRef<SelectionEdit | undefined>(undefined);
   const chips = draft.read().chips;
+  useLayoutEffect(() => {
+    const element = field.current;
+    if (!element || !chips.some((chip) => chip.paste)) return;
+    function remember(this: HTMLTextAreaElement) {
+      const { selectionStart: start, selectionEnd: end } = this;
+      selection.current = start === end ? undefined : { before: this.value, start, end };
+    }
+    element.addEventListener("beforeinput", remember);
+    return () => element.removeEventListener("beforeinput", remember);
+  }, [field, chips]);
+
   function putIn(chip: Chip, original = false) {
     const paste = chip.paste;
     const element = field.current;
@@ -80,9 +110,11 @@ export function usePaste(
       caret.current = undefined;
       field.current?.setSelectionRange(at, at);
     }
+    const edit = selection.current;
+    selection.current = undefined;
     for (const chip of chips) {
       if (chip.paste && (chip.state === "uploading" || chip.state === "failed"))
-        followEdit(chip.paste, value);
+        followEdit(chip.paste, value, edit);
     }
     const failed = chips.find(
       (chip) => chip.paste && !chip.paste.retryOnly && chip.state === "failed",
