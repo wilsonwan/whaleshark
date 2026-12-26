@@ -16,7 +16,12 @@ import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
-import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
+import {
+  agentPickerAvailable,
+  openAgentPicker,
+  pickerAvailable,
+  type PickerChoice,
+} from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
 export { openAfterSend } from "../requests/navigation";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
@@ -97,6 +102,16 @@ export interface Command {
 }
 
 const always = () => true;
+
+function pickerCommand(picker: PickerChoice, title: string, shortcut: string): Command {
+  return {
+    id: "composer." + picker,
+    title,
+    shortcut,
+    available: () => pickerAvailable(picker),
+    run: () => openAgentPicker(picker),
+  };
+}
 
 const definitions: readonly Command[] = [
   {
@@ -414,6 +429,9 @@ const definitions: readonly Command[] = [
     },
     run: stopAgent,
   },
+  pickerCommand("model", "Agent and model…", "Ctrl+Alt+1"),
+  pickerCommand("effort", "Effort and speed…", "Ctrl+Alt+2"),
+  pickerCommand("permissions", "Permission mode…", "Ctrl+Alt+3"),
   {
     id: "session.switchAgent",
     title: "Switch agent…",

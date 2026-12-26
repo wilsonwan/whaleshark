@@ -31,7 +31,7 @@ import {
   chooseAgent,
   chooseMode,
   closePicker,
-  effortSlider,
+  effortButton,
   shownMode,
   openModes,
   openPicker,
@@ -666,9 +666,8 @@ describe("choosing the machine", () => {
       await user.click(await screen.findByRole("option", { name: option }));
     }
     async function chooseEffort(name: string) {
-      await openPicker(user);
-      effortSlider()!.focus();
-      await user.keyboard("{End}");
+      effortButton()!.focus();
+      await user.keyboard("{Enter}{End}");
       expect(effort()).toBe(name);
       await closePicker(user);
     }

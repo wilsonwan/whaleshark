@@ -77,7 +77,6 @@ export function AgentLine({
           model={value?.model ?? null}
           level={value?.thinkingLevel ?? null}
           mode={null}
-          fast={false}
           arrow
           disabled={false}
           onPick={({ agent, model, level }) => {

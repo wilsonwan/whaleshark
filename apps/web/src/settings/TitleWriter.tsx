@@ -130,7 +130,6 @@ export function TitleWriterSetting() {
               models={models.list}
               model={writer?.model ?? null}
               level={writer?.thinkingLevel ?? null}
-              fast={false}
               mode={null}
               arrow
               filled

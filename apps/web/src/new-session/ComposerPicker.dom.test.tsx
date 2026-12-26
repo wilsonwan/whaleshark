@@ -12,7 +12,7 @@ import {
   unansweredText,
 } from "./favorites";
 import { renderApp } from "../test/app";
-import { chooseModel, openPicker, picker } from "../test/composer-picker";
+import { effortButton, openModes, chooseModel, openPicker, picker } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
@@ -68,11 +68,13 @@ test("agents stand in order, a search finds models, and Fast mode shows only for
     button("pi"),
   ]);
   await chooseModel(user, "Small");
-  await openPicker(user);
+  await user.click(effortButton()!);
   expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
   await chooseModel(user, "Large Default");
   await openPicker(user);
+  await user.click(effortButton()!);
   expect(button("Fast mode")).toBeTruthy();
+  await openPicker(user);
   await user.type(screen.getByRole("searchbox"), "large");
   expect(screen.queryByRole("button", { name: "Small" })).toBeNull();
 });
@@ -84,13 +86,14 @@ test("a session starts with a favorite model and the chosen effort, speed and pe
   await waitFor(() => expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull());
   await user.click(button("Favorite models"));
   await chooseModel(user, "Large");
-  await openPicker(user);
-  const effort = await screen.findByRole("slider", { name: "Effort" });
+  const effort = effortButton()!;
+  await user.click(effort);
   effort.focus();
   await user.keyboard("{ArrowRight}");
-  expect(effort.getAttribute("aria-valuetext")).toBe("High");
+  expect(effort.textContent).toBe("High");
   await user.click(button("Fast mode"));
-  await user.click(await screen.findByRole("button", { name: /Ask for everything/ }));
+  await openModes(user);
+  await user.click(await screen.findByRole("button", { name: /^Ask for everything/ }));
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
   await user.click(button("Send"));
@@ -130,6 +133,7 @@ test("Ultracode is a Claude Code session choice", async () => {
   const start = vi.spyOn(source, "startSession");
   const { user } = renderApp({ source });
   await user.click(await screen.findByRole("button", { name: /Agent and model, Claude Code/ }));
+  await user.click(await screen.findByRole("button", { name: "Effort, Fast mode" }));
   const toggle = await screen.findByRole("button", { name: "Ultracode" });
   await user.click(toggle);
   await user.click(await screen.findByRole("button", { name: "Fast mode" }));
@@ -182,16 +186,17 @@ const modelRows = () =>
       (row) => row.textContent.trim() + (row.getAttribute("aria-pressed") === "true" ? " *" : ""),
     );
 
-test("the new-session picker keeps its bottom bar for a model without thinking levels", async () => {
+test("a model without levels or speed keeps Ultracode separate from model search", async () => {
   const { user } = claudeApp([{ ...opus, levels: [] }]);
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
   );
   const dialog = screen.getByRole("dialog", { name: "Agent and model" });
-  expect(within(dialog).queryByRole("slider")).toBeNull();
-  const bar = dialog.lastElementChild;
-  expect(bar?.classList.contains("border-t")).toBe(true);
-  expect(bar?.classList.contains("empty:hidden")).toBe(false);
+  expect(within(dialog).queryByText("Ultracode")).toBeNull();
+  expect(within(dialog).queryByText("Permissions")).toBeNull();
+  expect(effortButton()).toBeNull();
+  expect(screen.getByRole("button", { name: "Ultracode" })).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Effort" })).toBeNull();
 });
 
 test("an agent that reports no default has one row for it, selected", async () => {
@@ -208,7 +213,8 @@ async function openAtEffort(user: ReturnType<typeof claudeApp>["user"]) {
   await user.click(
     await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ }),
   );
-  return screen.findByRole("slider", { name: "Effort" });
+  await user.click(effortButton()!);
+  return screen.findByRole("dialog", { name: "Effort" });
 }
 
 async function sent({ user, start }: ReturnType<typeof claudeApp>) {
@@ -218,11 +224,12 @@ async function sent({ user, start }: ReturnType<typeof claudeApp>) {
   return start.mock.lastCall![0];
 }
 
-test("the slider rests on the default level, marked, and nothing is sent", async () => {
+test("the effort list marks the default level and nothing is sent", async () => {
   const app = claudeApp([{ ...opus, defaultLevel: "high" }, sonnet]);
   const effort = await openAtEffort(app.user);
-  expect(effort.getAttribute("aria-valuetext")).toBe("High, default");
-  expect(pickerButton().textContent).toBe("OpusHigh");
+  expect(within(effort).getByRole("button", { name: "High Default" }).ariaPressed).toBe("true");
+  expect(pickerButton().textContent).toBe("Opus");
+  expect(effortButton()?.textContent).toBe("High");
   expect(await sent(app)).toMatchObject({ model: null, thinkingLevel: null });
 });
 
@@ -310,7 +317,7 @@ test("one provider, or none named, has no headings and names no provider", async
   await openModels(user);
   expect(screen.queryByRole("group", { name: /models?$/ })).toBeNull();
   expect(rowNames()).toEqual(["Step 5 Default", "Step 6"]);
-  expect(pickerButton().title).toBe("");
+  expect(pickerButton().title).toBe("Step 5");
 });
 
 test("hiding the agent's default model also leaves out the row that would start it", async () => {
@@ -516,4 +523,48 @@ describe("favorite models kept by the server", () => {
     act(() => fake.changed(1, "e1", 2, 3, [list(3, [])]));
     expect(star("Small").getAttribute("aria-pressed")).toBe("false");
   });
+});
+
+test.each([false, true])(
+  "the three shortcuts open only their own choices, existing session %s",
+  async (existing) => {
+    const { user } = claudeApp(
+      [opus, sonnet],
+      existing ? { model: "opus", thinkingLevel: "low" } : undefined,
+    );
+    if (existing) act(() => showView({ kind: "session", id: "a" }));
+    await screen.findByRole("button", { name: /Agent and model, Claude Code Opus/ });
+    for (const [key, name] of [
+      ["1", "Agent and model"],
+      ["2", "Effort"],
+      ["3", "Permissions"],
+    ] as const) {
+      screen.getByRole("textbox", { name: "Message" }).focus();
+      await user.keyboard(`{Control>}{Alt>}${key}{/Alt}{/Control}`);
+      const dialog = within(await screen.findByRole("dialog", { name }));
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
+      expect(!!dialog.queryByRole("searchbox")).toBe(key === "1");
+      expect(!!dialog.queryByRole("button", { name: "High" })).toBe(key === "2");
+      expect(!!dialog.queryByText(/asks before edits/)).toBe(key === "3");
+      await user.keyboard("{Escape}");
+    }
+  },
+);
+
+test("a new session carries supported effort and speed across models and drops unsupported choices", async () => {
+  const { user } = claudeApp([
+    { ...opus, fast: true },
+    { ...sonnet, fast: true },
+    { ...sonnet, id: "lite", name: "Lite", levels: [levels[0]!] },
+  ]);
+  await user.click(await screen.findByRole("button", { name: "Effort, Not set" }));
+  await user.click(screen.getByRole("button", { name: "High" }));
+  await user.click(screen.getByRole("button", { name: "Fast mode" }));
+  await chooseModel(user, "Sonnet");
+  expect(screen.getByRole("button", { name: "Effort, High, Fast mode" })).toBeTruthy();
+  await chooseModel(user, "Lite");
+  await user.click(screen.getByRole("button", { name: "Effort, Not set" }));
+  expect(screen.getByRole("button", { name: "Low" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "High" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
 });
