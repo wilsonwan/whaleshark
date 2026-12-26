@@ -460,7 +460,13 @@ test("file reads reject a push after opening the pull request or during the read
     await expect(read["forge.fileDiff"](diff)).rejects.toMatchObject(changed);
     current.mockResolvedValue(pullRequest);
     const page = await read["forge.changedFiles"](params);
+    const patches = vi.spyOn(forge, "readFileDiff");
     await read["forge.fileDiff"](diff);
+    const since = "d".repeat(40);
+    await read["forge.fileDiff"]({ ...diff, since });
+    expect(patches).toHaveBeenCalledTimes(2);
+    expect(patches.mock.calls[1]?.[4]).toEqual({ since, head: headCommit });
+    patches.mockRestore();
     const other = {
       ...diff,
       comparison: { headCommit, base, repository: { ...repository, name: "other" } },

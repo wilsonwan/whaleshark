@@ -344,8 +344,31 @@ export class GitHub extends GitHubPullWrites implements Forge {
     number: number,
     path: string,
     request: ForgeRequest,
-  ) {
+    range?: { since: string; head: string },
+  ): ReturnType<Forge["readFileDiff"]> {
     const repo = pathOf(repository);
+    if (range) {
+      const endpoint = `${repo}/compare/${range.since}...${range.head}`;
+      const compared = await this.runner
+        .api(request, "readFileDiff", endpoint, (json) => {
+          const { status, files } = record(json);
+          if (status === "behind" || status === "diverged") return "history" as const;
+          if (status !== "ahead" || !Array.isArray(files)) return "unavailable" as const;
+          const rows = files.filter((row: unknown) => record(row).filename === path);
+          const diff = findDiff(rows, 1, path);
+          return diff && diff !== "more" && diff.shown === true ? diff : ("unavailable" as const);
+        })
+        .catch((error: unknown) => {
+          if (error instanceof MethodError && error.code === errorCode.notFound)
+            return "history" as const;
+          throw error;
+        });
+      if (typeof compared !== "string") return compared;
+      return {
+        ...(await this.readFileDiff(repository, number, path, request)),
+        fallback: compared,
+      };
+    }
     for (let page = 1; ; page++) {
       const result = await this.runner.api(
         request,

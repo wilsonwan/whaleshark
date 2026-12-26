@@ -736,6 +736,116 @@ describe("item detail", () => {
       `p1 #100 · Merged · topic into ${base}, opened by bo`,
     );
   });
+  test.each([false, true])(
+    "a rename follows the tick with and without edits (already renamed: %s)",
+    async (renamed) => {
+      const { forge } = setup();
+      const data = value(await forge.pullRequest({ number: 100 }));
+      const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+      const page = value(await forge.changedFiles({ number: 100 }));
+      const files = vi.spyOn(forge, "changedFiles");
+      const file = page.items[0]!;
+      function before(path: string, blob: string) {
+        return {
+          ...file,
+          path,
+          blob: blob.repeat(40),
+          ...(renamed && { change: "renamed" as const, oldPath: "original/" + path }),
+        };
+      }
+      const first = before("first", "d");
+      const second = before("second", "e");
+      files.mockResolvedValue(ok({ ...page, items: [first, second] }));
+      const tick = (name: string) =>
+        within(region()).getByRole("checkbox", { name: "Reviewed " + name });
+      await open();
+      await tab("Files");
+      await click(tick("first"));
+      await click(tick("second"));
+      files.mockResolvedValue(
+        ok({
+          ...page,
+          items: [
+            { ...first, change: "renamed", oldPath: first.oldPath ?? first.path, path: "one" },
+            {
+              ...second,
+              change: "renamed",
+              oldPath: second.oldPath ?? second.path,
+              path: "two",
+              blob: "f".repeat(40),
+            },
+          ],
+        }),
+      );
+      read.mockResolvedValue(
+        ok({ ...data, pullRequest: { ...data.pullRequest, headCommit: "b".repeat(40) } }),
+      );
+      await click(button("Refresh"));
+      expect(tick("one").getAttribute("aria-checked")).toBe("true");
+      expect(tick("two").getAttribute("aria-checked")).toBe("false");
+      expect(content()).toContain("1 of 2 reviewed");
+      const diff = vi.spyOn(forge, "fileDiff");
+      await click(button("Only what is new"));
+      expect(diff).toHaveBeenCalledWith(
+        expect.objectContaining({ path: "two", since: data.pullRequest.headCommit }),
+      );
+      await click(tick("one"));
+      expect(tick("one").getAttribute("aria-checked")).toBe("false");
+    },
+  );
+
+  test("ticks follow the content and compare from the last tick across commits", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const read = vi.spyOn(forge, "pullRequest").mockResolvedValue(ok(data));
+    const page = value(await forge.changedFiles({ number: 100 }));
+    const files = vi.spyOn(forge, "changedFiles");
+    const stamp = (id: string) =>
+      files.mockResolvedValue(
+        ok({ ...page, items: page.items.map((f) => ({ ...f, blob: id.repeat(40) })) }),
+      );
+    stamp("d");
+    const tick = () => within(region()).getByRole("checkbox", { name: "Reviewed README.md" });
+    await open();
+    await tab("Files");
+    await click(tick());
+    async function move(id: string) {
+      read.mockResolvedValue(
+        ok({ ...data, pullRequest: { ...data.pullRequest, headCommit: id.repeat(40) } }),
+      );
+      await click(button("Refresh"));
+    }
+    await move("b");
+    expect(tick().getAttribute("aria-checked")).toBe("true");
+    expect(content()).not.toContain("Changed since you looked");
+    stamp("e");
+    await move("c");
+    expect(tick().getAttribute("aria-checked")).toBe("false");
+    expect(content()).toContain("Changed since you looked");
+    const whole = value(await forge.fileDiff({ number: 100, path: "README.md" }));
+    const recent = structuredClone(whole);
+    recent.diff.hunks![0]!.lines[0]!.text = "Earlier greeting";
+    const diff = vi.spyOn(forge, "fileDiff").mockResolvedValueOnce(ok(recent));
+    await click(button("Only what is new"));
+    expect(content()).toContain("Earlier greeting");
+    expect(content()).not.toContain("Hello");
+    expect(diff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ since: data.pullRequest.headCommit, path: "README.md" }),
+    );
+    await click(button("Whole change"));
+    expect(content()).toContain("Hello");
+    expect(content()).not.toContain("Earlier greeting");
+    expect(diff.mock.calls.at(-1)?.[0].since).toBeUndefined();
+    diff.mockResolvedValueOnce(ok({ ...whole, fallback: "history" }));
+    await click(button("Only what is new"));
+    expect(content()).toContain(
+      "Earlier commit no longer in this pull request. Showing the whole change.",
+    );
+    await click(tick());
+    expect(content()).not.toContain("Changed since you looked");
+    await click(tick());
+    expect(tick().getAttribute("aria-checked")).toBe("false");
+  });
   test("a reviewed file is ticked and folded, also after another item, until a new commit", async () => {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));

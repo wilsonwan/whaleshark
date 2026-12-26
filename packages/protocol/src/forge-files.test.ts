@@ -106,3 +106,17 @@ test("only forge diffs allow unavailable and hidden counts are null only for bin
   lines.push(lines[0]);
   expect(valid()).toBe(false);
 });
+
+test("a previous look needs full commit IDs and a checked current comparison", () => {
+  const since = "d".repeat(40);
+  const comparison = {
+    repository: { forge: "github", owner: "acme", name: "widget" },
+    base: "main",
+    headCommit: "a".repeat(40),
+  };
+  const diff = methods["forge.fileDiff"].params;
+  const input = { target, number, path, since };
+  expect(diff.safeParse(input).success).toBe(false);
+  expect(diff.parse({ ...input, comparison }).since).toBe(since);
+  expect(diff.safeParse({ ...input, comparison, since: "main" }).success).toBe(false);
+});

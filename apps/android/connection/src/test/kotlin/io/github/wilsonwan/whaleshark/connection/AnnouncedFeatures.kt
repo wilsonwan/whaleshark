@@ -49,6 +49,7 @@ internal val announcedFeatures =
         "new-folder",
         "review-requests",
         "pull-chains",
+        "forge-since-look",
         "github-repositories",
         "github-run-approval",
         "shared-projects",

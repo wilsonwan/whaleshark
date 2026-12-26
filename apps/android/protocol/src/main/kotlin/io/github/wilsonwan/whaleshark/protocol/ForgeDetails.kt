@@ -191,6 +191,7 @@ data class ChangedFile(
     val additions: Long,
     val deletions: Long,
     val binary: Boolean,
+    val blob: String? = null,
 )
 
 data class ChangedFiles(
@@ -214,6 +215,7 @@ internal fun readChangedFilesResult(f: Fields): ChangedFiles {
                 c.count("additions"),
                 c.count("deletions"),
                 c.boolean("binary"),
+                c.optional("blob") { _, _ -> c.match("blob", fileId) },
             )
         }
     val skipped = f.count("unreadable")
@@ -226,18 +228,23 @@ data class ForgeDiff(
     val hidden: String?,
     val added: Long?,
     val removed: Long?,
+    val fallback: String? = null,
 )
 
 internal fun readFileDiffResult(f: Fields) =
     readDiffResult(
-        f,
-        ::forgePath,
-        { hidden, counted -> counted == (hidden != "binary") },
-        "binary",
-        "too-large",
-        "not-utf8",
-        "unavailable",
-    )
+            f,
+            ::forgePath,
+            { hidden, counted -> counted == (hidden != "binary") },
+            "binary",
+            "too-large",
+            "not-utf8",
+            "unavailable",
+        )
+        .copy(
+            fallback =
+                f.optional("fallback") { _, _ -> f.one("fallback", "history", "unavailable") }
+        )
 
 internal fun readDiffResult(
     f: Fields,

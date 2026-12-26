@@ -171,6 +171,27 @@ test.each(Object.keys(requests) as (Read | Write)[])(
   },
 );
 
+test("only a connection with file comparisons offers a previous look", async () => {
+  const blob = "d".repeat(40);
+  const fake = fakeServer(connectedState(1));
+  const sample = await createMockForgeSource(project).changedFiles(requests.changedFiles);
+  if (!sample.ok) throw Error(sample.failure.message);
+  for (const supported of [true, false]) {
+    const source = createForgeServerSource(
+      fake.server,
+      project,
+      (feature) => supported && feature === "forge-since-look",
+    );
+    const reading = source.changedFiles(requests.changedFiles);
+    fake.replyTo(
+      "forge.changedFiles",
+      result({ ...sample.value, items: sample.value.items.map((file) => ({ ...file, blob })) }),
+    );
+    const response = await reading;
+    expect(response.ok && response.value.items[0]?.blob).toBe(supported ? blob : undefined);
+  }
+});
+
 test("an older connection cannot offer review requests even on a writable pull", async () => {
   const fake = fakeServer(connectedState(1));
   const source = createForgeServerSource(fake.server, project, () => false);

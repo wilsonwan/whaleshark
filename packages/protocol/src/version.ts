@@ -58,6 +58,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 
+export const forgeSinceLookFeature = "forge-since-look";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
@@ -103,6 +104,7 @@ export const supportedFeatures: readonly string[] = [
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
+  forgeSinceLookFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
@@ -196,6 +198,7 @@ export const androidAppName = "whaleshark-android";
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
+ * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
@@ -314,6 +317,7 @@ export const serverFeatures: readonly string[] = [
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
+  forgeSinceLookFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,

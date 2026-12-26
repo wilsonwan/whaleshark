@@ -66,8 +66,9 @@ your review. Rest the pointer on a row to see its labels, people and sessions.
 The page of a pull request says at the top if it can be merged, and why not. **Fix with an agent**
 starts a session about the failed checks. **Activity** has the comments, reviews and commits in the
 order they happened, with the place to write a comment at the end. In **Files** you open a file, press
-a line number to comment on it, and tick the files you have reviewed. The ticks stay in the app until
-you close it, or until a new commit.
+a line number to comment on it, and tick the files you have reviewed. The ticks stay until you close the app or
+the file changes. For a file marked **Changed since you looked**, choose **Only what is new** to see
+what changed since you ticked it, or the whole change if the earlier commit is gone.
 
 When you choose **Start a review**, your comments wait until you send them together. A bar at the
 bottom says how many wait. Press **Finish review** to send them.

@@ -8,6 +8,7 @@ import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
 import { Markdown } from "../markdown";
+import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
@@ -94,7 +95,7 @@ export function Files({
   useLayoutEffect(() => {
     markLoading(load.stale);
   }, [load.stale]);
-  const ticked = page?.items.filter((f) => tools?.reviewed.has(f.path)).length ?? 0;
+  const ticked = page?.items.filter((f) => tools?.review(f).reviewed).length ?? 0;
   return (
     <div className="flex flex-col gap-2">
       {load.status}
@@ -152,7 +153,9 @@ function File({
 }) {
   const tools = useContext(PullTools);
   const { path } = f;
-  const reviewed = tools?.reviewed.has(path) ?? false;
+  const { reviewed, since } = tools?.review(f) ?? { reviewed: false };
+  const [from, setFrom] = useState<string>();
+  const onlyNew = since && from === since;
   const name = plainText(path);
   return (
     <li className="min-w-0">
@@ -163,7 +166,10 @@ function File({
           type="button"
           aria-label={name}
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            setFrom(undefined);
+            setOpen(!open);
+          }}
           className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-row px-2 text-left text-small hover:bg-hover"
         >
           <ChevronRight
@@ -191,17 +197,34 @@ function File({
         {tools && (
           <Checkbox
             aria-label={"Reviewed " + name}
-            title="Reviewed. A new commit takes the tick away"
+            title="Reviewed"
             checked={reviewed}
             onCheckedChange={(next) => {
-              tools.setReviewed(path, next);
+              setFrom(undefined);
+              tools.setReviewed(f, next);
               if (next) setOpen(false);
             }}
           />
         )}
       </div>
+      {since && !onlyNew && (
+        <ChangedSince>
+          <Button
+            size="small"
+            onClick={() => {
+              setFrom(since);
+              setOpen(true);
+            }}
+          >
+            Only what is new
+          </Button>
+        </ChangedSince>
+      )}
       {open && (
         <FileDiff
+          key={onlyNew ? since : "whole"}
+          since={onlyNew ? since : undefined}
+          showWhole={() => setFrom(undefined)}
           path={path}
           number={number}
           comparison={comparison}
@@ -215,7 +238,18 @@ function File({
   );
 }
 
+function ChangedSince({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 pb-2 pl-8 text-small">
+      <span className="text-working">Changed since you looked</span>
+      {children}
+    </div>
+  );
+}
+
 function FileDiff({
+  showWhole,
+  since,
   path,
   number,
   comparison,
@@ -224,6 +258,8 @@ function FileDiff({
   threads,
   renderThread,
 }: {
+  showWhole: () => void;
+  since?: string;
   path: string;
   number: number;
   comparison: Comparison;
@@ -237,7 +273,13 @@ function FileDiff({
   const [file, setFile] = useState<Reply<"fileDiff">>();
   const readDiff = useEffectEvent(() =>
     diff.read(async (forge) => {
-      const response = await forge.fileDiff({ number, comparison, path, refresh: true });
+      const response = await forge.fileDiff({
+        number,
+        comparison,
+        path,
+        ...(since && { since }),
+        refresh: true,
+      });
       return response.ok && response.value.diff.path !== path
         ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
         : response;
@@ -251,50 +293,73 @@ function FileDiff({
     readMissing();
     return () => stopReading();
   }, [revision]);
+  const incremental = since !== undefined && !file?.fallback;
   const markViewed = useEffectEvent(() => tools?.viewed());
   useLayoutEffect(() => {
-    if (file?.shown === true) markViewed();
-  }, [file]);
+    if (!incremental && file?.shown === true) markViewed();
+  }, [file, incremental]);
   const clearTools = useEffectEvent(() => tools?.clear(path));
   useLayoutEffect(() => () => clearTools(), []);
   const waiting = tools?.waiting.filter((comment) => comment.path === path) ?? [];
   return (
-    <section
-      aria-label={"Changes in " + plainText(path)}
-      className="@container mb-2 rounded-card border border-line"
-    >
-      {file && lineCountsText(file.added, file.removed) && (
-        <p className="sr-only">{lineCountsText(file.added, file.removed)}</p>
+    <>
+      {since && (
+        <ChangedSince>
+          {incremental && (
+            <Button size="small" onClick={showWhole}>
+              Whole change
+            </Button>
+          )}
+        </ChangedSince>
       )}
-      {diff.status}
-      {file &&
-        (file.shown === true ? (
-          <DiffView
-            onSelectLine={diff.stale || stale ? undefined : tools?.select}
-            path={file.diff.path}
-            hunks={file.diff.hunks ?? []}
-            full
-            annotations={(oldLine, newLine) => [
-              ...threads
-                .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
-                .map((t) => <InView key={t.id}>{renderThread(t)}</InView>),
-              ...waiting
-                .filter((c) => c.line === (c.side === "old" ? oldLine : newLine))
-                .map((c, i) => (
-                  <InView key={"waiting:" + i}>
-                    <WaitingComment body={c.body} />
-                  </InView>
-                )),
-            ]}
-          />
-        ) : (
+      <section
+        aria-label={"Changes in " + plainText(path)}
+        className="@container mb-2 rounded-card border border-line"
+      >
+        {file && lineCountsText(file.added, file.removed) && (
+          <p className="sr-only">{lineCountsText(file.added, file.removed)}</p>
+        )}
+        {diff.status}
+        {file?.fallback && (
           <p className="px-3 py-2 text-small text-muted">
-            {file.shown === "unavailable"
-              ? "GitHub does not show this file's changes."
-              : hiddenDiffText[file.shown]}
+            {file.fallback === "history"
+              ? "Earlier commit no longer in this pull request. Showing the whole change."
+              : "Cannot compare these commits. Showing the whole change."}
           </p>
-        ))}
-    </section>
+        )}
+        {file &&
+          (file.shown === true ? (
+            <DiffView
+              onSelectLine={incremental || diff.stale || stale ? undefined : tools?.select}
+              path={file.diff.path}
+              hunks={file.diff.hunks ?? []}
+              full
+              annotations={
+                incremental
+                  ? undefined
+                  : (oldLine, newLine) => [
+                      ...threads
+                        .filter((t) => t.line === (t.side === "old" ? oldLine : newLine))
+                        .map((t) => <InView key={t.id}>{renderThread(t)}</InView>),
+                      ...waiting
+                        .filter((c) => c.line === (c.side === "old" ? oldLine : newLine))
+                        .map((c, i) => (
+                          <InView key={"waiting:" + i}>
+                            <WaitingComment body={c.body} />
+                          </InView>
+                        )),
+                    ]
+              }
+            />
+          ) : (
+            <p className="px-3 py-2 text-small text-muted">
+              {file.shown === "unavailable"
+                ? "GitHub does not show this file's changes."
+                : hiddenDiffText[file.shown]}
+            </p>
+          ))}
+      </section>
+    </>
   );
 }
 

@@ -29,6 +29,7 @@ function changedFile(row: unknown): ForgeChangedFile | undefined {
           : status;
   const parsed = forgeChangedFileSchema.safeParse({
     path: data.filename,
+    blob: forgeChangedFileSchema.shape.blob.safeParse(data.sha).data,
     ...(change === "renamed" ? { oldPath: data.previous_filename } : {}),
     change,
     additions: data.additions,

@@ -22,6 +22,7 @@ class ForgeScreenTest : ShellFixture() {
     private suspend fun TestScope.browser(
         reviewRequests: Boolean = false,
         revert: Boolean = false,
+        sinceLook: Boolean = false,
     ): FakeMachine {
         val fake =
             FakeMachine(
@@ -37,6 +38,7 @@ class ForgeScreenTest : ShellFixture() {
             )
         if (reviewRequests) fake.features += "review-requests"
         if (revert) fake.features += GITHUB_REVERT
+        if (sinceLook) fake.features += "forge-since-look"
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -966,6 +968,92 @@ class ForgeScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive("pullRequest"), fake.params("forge.startText").single()["kind"])
         assertTrue(fake.params("sessions.start").isEmpty())
         assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w500dp-h1100dp")
+    fun aTickFollowsTheBlobAndComparesFromTheTickedHead() = runTest {
+        val fake = browser(sinceLook = true)
+        val page = fake.forge.example("changedFiles")
+        fun files(folder: String, blob: String) = page.changed {
+            fun item(name: String, id: String) = buildJsonObject {
+                val renamed = folder != "src"
+                put("path", "$folder/$name")
+                if (renamed) put("oldPath", "src/$name")
+                put("change", if (renamed) "renamed" else "modified")
+                put("blob", id.repeat(40))
+                put("additions", 1)
+                put("deletions", 0)
+                put("binary", false)
+            }
+            put("items", JsonArray(listOf(item("a", blob), item("b", "f"))))
+        }
+        val pull = fake.forge.example("pullRequest")
+        val detail = pull.getValue("pullRequest").jsonObject
+        fun head(id: String) = pull.changed {
+            put("pullRequest", detail.changed { put("headCommit", id.repeat(40)) })
+        }
+        fake.forge.enqueue("pullRequest", head("a"), head("b"), head("c"))
+        val latest = files("lib", "e")
+        fake.forge.enqueue("changedFiles", files("src", "d"), files("mid", "d"), latest, latest)
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        detailTag("pull-Files")
+        flush()
+        detailTag("file-0-viewed")
+        detailTag("file-1-viewed")
+        op("forge-refresh")
+        flush()
+        tag("file-0-viewed").assertIsOn()
+        op("forge-refresh")
+        flush()
+        tag("file-1-viewed").assertIsOn()
+        tag("file-0-viewed").assertIsOff()
+        tag("file-0").assertTextContains("Changed since you looked")
+        val diff = fake.forge.example("fileDiff")
+        val recent = Json.parseToJsonElement(diff.toString().replace("hello", "recent")).jsonObject
+        fake.forge.enqueue(
+            "fileDiff",
+            diff,
+            recent,
+            recent,
+            diff,
+            diff.changed { put("fallback", "history") },
+        )
+        fun line(text: String) = compose.onNodeWithText(text, substring = true)
+        detailTag("file-0")
+        flush()
+        line("hello").assertExists()
+        tap("back")
+        flush()
+        tag("file-0-viewed").assertIsOff()
+        tag("file-0").assertTextContains("Changed since you looked")
+        detailTag("file-0-new")
+        flush()
+        fun assertRecent() {
+            assertEquals(
+                JsonPrimitive("a".repeat(40)),
+                fake.params("forge.fileDiff").last()["since"],
+            )
+            line("recent").assertExists()
+            line("hello").assertDoesNotExist()
+        }
+        assertRecent()
+        op("forge-refresh")
+        flush()
+        assertEquals(3, fake.params("forge.fileDiff").size)
+        assertRecent()
+        tap("whole-change")
+        flush()
+        line("hello").assertExists()
+        line("recent").assertDoesNotExist()
+        tap("back")
+        flush()
+        detailTag("file-0-new")
+        flush()
+        line("Showing the whole change.").assertExists()
+        line("hello").assertExists()
     }
 
     @Test
