@@ -2030,8 +2030,11 @@ async function checkRecord(
       overflow: "fail",
     });
   const head = await git("symbolic-ref", "-q", "HEAD");
+  // Git follows a branch that stands for another branch, also in what it says of HEAD.
+  const alias = await git("symbolic-ref", "-q", `refs/heads/${branch}`);
+  const target = alias.code === 0 ? alias.stdout.toString("utf8") : `refs/heads/${branch}\n`;
   const expectedHead =
-    (head.code === 0 && head.stdout.toString("utf8") === `refs/heads/${branch}\n`) ||
+    (head.code === 0 && head.stdout.toString("utf8") === target) ||
     (head.code === 1 &&
       originalCommit !== undefined &&
       commitIn(await git("rev-parse", "--verify", "HEAD")) === originalCommit);
