@@ -119,6 +119,7 @@ interface Props {
     changeMode: (mode: PermissionMode) => void;
   };
   /** Takes a pick where the picker is not that of a session. */
+  draftModels?: ReadonlyMap<string, AgentChoice>;
   onPick?: (choice: AgentChoice) => void;
   onPickMode?: (mode: PermissionMode) => void;
   onUseSessionAgent?: () => void;
@@ -188,6 +189,7 @@ export function ComposerPicker({
   model,
   level,
   mode,
+  draftModels,
   onPick,
   onPickMode,
   onUseSessionAgent,
@@ -360,13 +362,18 @@ export function ComposerPicker({
       return;
     }
     if (switched || automatic || next !== model) {
+      const previous = draftModels?.get(id);
       const target = switched ? undefined : findModel(models, next);
-      onPick?.({
-        agent: id,
-        model: next,
-        level: keptLevel(target, level),
-        fast: fast && !!target?.fast,
-      });
+      onPick?.(
+        previous?.model === next
+          ? previous
+          : {
+              agent: id,
+              model: next,
+              level: keptLevel(target, level),
+              fast: fast && !!target?.fast,
+            },
+      );
     }
   }
   function update(next: string | null, speed: boolean) {
@@ -615,11 +622,16 @@ export function ComposerPicker({
                     aria-current={!writer && item.id === agent?.id ? "true" : undefined}
                     onClick={() => {
                       show("agent");
-                      if (item.id !== agent?.id)
-                        choose(
-                          item.id,
-                          writer ? null : (choices?.agentPreferences[item.id]?.startWith ?? null),
-                        );
+                      if (item.id === agent?.id) return;
+                      const previous = draftModels?.get(item.id);
+                      choose(
+                        item.id,
+                        previous
+                          ? previous.model
+                          : writer
+                            ? null
+                            : (choices?.agentPreferences[item.id]?.startWith ?? null),
+                      );
                     }}
                   >
                     <span className="relative grid">

@@ -114,6 +114,7 @@ export interface AtHome {
 
 /** The computers that the agents of this one may use. */
 export interface ToolComputers {
+  nameOf?(computer: string): string | undefined;
   /** Undefined for a call about this computer. */
   take(
     tool: string,
@@ -128,6 +129,8 @@ export interface ToolComputers {
 
 export type Conversation = ConversationMethods &
   ReturnType<Sessions["conversation"]> & { computers?: ToolComputers | undefined };
+
+export const projectIdHint = "No project has that id. Use project_list to find the project id.";
 
 function toolMessage(name: string, error: MethodError): string {
   if (name.startsWith("schedule_")) {
@@ -179,7 +182,7 @@ function toolMessage(name: string, error: MethodError): string {
         return "The agent has 30 seconds to list models and 10 seconds to switch model";
       return "The agent did not respond in time";
     case errorCode.notFound:
-      if (name === "session_list") return "No project has that id";
+      if (name === "session_list") return projectIdHint;
       if (name === "session_start" || name === "subagent_start" || name === "mission_start_session")
         return "The project or worktree base was not found";
       if (name === "session_unqueue") return "The session or queued message was not found";
@@ -582,7 +585,7 @@ export async function startSession(
       : cutString(server.scrub(caller, input.title), maxTitleLength);
   if (place) checkDepth(server, caller);
   else if (!child) countStart(server, caller);
-  if (!settings) throw new ActionError(errorCode.notFound, "No project has that id");
+  if (!settings) throw new ActionError(errorCode.notFound, projectIdHint);
   server.adapter(agent);
   server.checkMode(caller, caller);
   const mode = startMode(server, agent, ceiling, input.mode);
@@ -922,7 +925,7 @@ export const sessionTools = [
     }),
     run(server, caller, { project, states, startedByMe, offset = 0 }) {
       if (project !== undefined && !server.projects.get(project))
-        throw new ActionError(errorCode.notFound, "No project has that id");
+        throw new ActionError(errorCode.notFound, projectIdHint);
       const rows = server
         .active()
         .filter(
@@ -1151,8 +1154,7 @@ export const sessionTools = [
     needsTurn: false,
     input: z.strictObject({ project: id.optional(), cursor: textInput(200).optional() }),
     run(server, caller, { project = server.session(caller).data.project, cursor }) {
-      if (!server.projects.get(project))
-        throw new ActionError(errorCode.notFound, "No project has that id");
+      if (!server.projects.get(project)) throw new ActionError(errorCode.notFound, projectIdHint);
       const before = cursor === undefined ? undefined : decode(cursor);
       if (typeof before === "number" || (before && !z.uuid().safeParse(before.id).success))
         throw new ActionError("invalid_input", "The worktree cursor is invalid");

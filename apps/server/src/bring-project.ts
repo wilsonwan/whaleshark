@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   addressKey,
   errorCode,
+  missingProjectFolderText,
   readAddress,
   writeAddress,
   type ParsedParams,
@@ -95,10 +96,7 @@ export class ProjectBringer {
       const project = await this.#add(folder.path);
       if (project) return project;
     }
-    throw new MethodError(
-      errorCode.notFound,
-      `There is no folder ${name} in the usual places on this computer.`,
-    );
+    throw new MethodError(errorCode.notFound, missingProjectFolderText(name));
   }
 
   /** The folders with a clone of the repository, those named after it first. */

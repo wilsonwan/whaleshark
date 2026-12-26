@@ -11,6 +11,9 @@ export const sharedProjectsFeature = "shared-projects";
 /** What stands before the folder's name in the `sharedKey` of a project without an address. */
 const folderPrefix = "folder:";
 
+export const missingProjectFolderText = (name: string) =>
+  `${name} has no address to copy it from. Push it to a Git host first or bring its folder over to this computer.`;
+
 export const folderKey = (folder: string) => folderPrefix + folder;
 
 /** The folder's name in the key of a project without an address, or null for any other key. */

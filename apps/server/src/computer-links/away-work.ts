@@ -19,6 +19,7 @@ import { maxResultBytes, type ToolOutcome } from "../tools/catalogue.ts";
 import {
   checkValues,
   countStart,
+  projectIdHint,
   type AtHome,
   type Conversation,
   type StartInput,
@@ -399,8 +400,12 @@ export class AwayWork implements ToolComputers {
 
   // Which computer.
 
-  #nameOf = (computer: string) =>
-    this.#options.linked().find((one) => one.computer === computer)?.name ?? "The other computer";
+  nameOf(computer: string) {
+    const found = this.#matches(computer);
+    return found.length === 1 ? found[0]?.name : undefined;
+  }
+
+  #nameOf = (computer: string) => this.nameOf(computer) ?? "The other computer";
 
   #withId(computer: string): LinkedComputer {
     const found = this.#options.linked().find((one) => one.computer === computer);
@@ -408,12 +413,17 @@ export class AwayWork implements ToolComputers {
     throw new ActionError(errorCode.notAllowed, "The link to that computer was ended");
   }
 
+  #matches(wanted: string) {
+    return this.#options
+      .linked()
+      .filter(
+        ({ computer, name }) =>
+          computer === wanted || name.toLowerCase() === wanted.trim().toLowerCase(),
+      );
+  }
+
   #named(wanted: string): LinkedComputer {
-    const linked = this.#options.linked();
-    const found = linked.filter(
-      ({ computer, name }) =>
-        computer === wanted || name.toLowerCase() === wanted.trim().toLowerCase(),
-    );
+    const found = this.#matches(wanted);
     if (found.length === 1) return found[0]!;
     throw new ActionError(
       errorCode.notFound,
@@ -622,7 +632,7 @@ export class AwayWork implements ToolComputers {
     const id = input.project ?? own;
     checkValues(server, caller, [input.project]);
     const project = await read(id);
-    if (!project) throw new ActionError(errorCode.notFound, "No project has that id");
+    if (!project) throw new ActionError(errorCode.notFound, projectIdHint);
     const target = id === own ? { session: caller } : { project: id };
     return awayStart(server, caller, input, {
       project,

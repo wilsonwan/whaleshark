@@ -152,7 +152,7 @@ import {
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
 import { filesLine, requestFiles } from "./files-together.ts";
-import { askWords, type RequestContext } from "./request-words.ts";
+import { askWords, startApproval, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
@@ -321,6 +321,7 @@ export interface SideChatSource {
 export interface SessionsProjects {
   get(id: string):
     | {
+        name?: string;
         path: string;
         trust: ProjectTrust;
         choices?: { startMode?: PermissionMode; commands?: FolderCommand[] };
@@ -341,6 +342,7 @@ export interface SessionsOptions {
   limitSettings?: () => LimitSettings;
   /** The name of this computer that people see. */
   computerName?: () => string | undefined;
+  linkedName?: (id: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
   titleApi?: TitleService;
@@ -5369,16 +5371,24 @@ export class Sessions implements ToolSessions {
 
   #asked(live: Live, details: RequestDetails, context?: RequestContext): RequestDetails {
     if (details.kind !== "approval") return details;
-    const asks = live.secrets.scrub(askWords(details, context));
+    const start = context?.more
+      ? undefined
+      : startApproval(details.subject, {
+          project: live.record.project,
+          projectName: (id) => this.#options.projects.get(id)?.name,
+          computerName: (id) => this.#options.linkedName?.(id),
+        });
+    const asks = live.secrets.scrub(start?.asks ?? askWords(details, context));
     const { kind, title, ...rest } = details;
     const files = filesOnly(details, this.#folder(live), context);
     const hidden = files.reads !== undefined && live.secrets.scrub(files.reads) !== files.reads;
     return {
       kind,
       title,
-      asks,
       ...(context?.more && { more: context.more }),
       ...rest,
+      ...(start && { subject: start.subject }),
+      asks,
       ...(!hidden && files),
     };
   }

@@ -124,7 +124,7 @@ import { genAi } from "./record/genai.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { recordHandlers } from "./record/handlers.ts";
 import { RecordReceiver } from "./record/receiver.ts";
-import { quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
+import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
@@ -566,7 +566,7 @@ function serverHandlers(
   }
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
-      throw new MethodError(errorCode.agentUnavailable, turnedOffText);
+      throw new ActionError(errorCode.agentUnavailable, turnedOffText);
   }
   const attachments = new Attachments({
     db: parts.db,
@@ -624,6 +624,7 @@ function serverHandlers(
     limits,
     limitSettings: () => settings.values,
     computerName: () => parts.machine.shown.name,
+    linkedName: (id) => linkedWork.computers.nameOf?.(id),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
@@ -1029,7 +1030,7 @@ function serverHandlers(
     refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
-    if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+    if (check.state !== "ready") throw new ActionError(errorCode.agentUnavailable, check.message);
     if (params.model !== undefined) {
       await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null, params.fast);
       activeSender(params);

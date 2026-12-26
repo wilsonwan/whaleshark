@@ -1,6 +1,7 @@
 import { maxSessionMoveBytes } from "@whaleshark/protocol";
 import { useEffect, useState, useSyncExternalStore, useEffectEvent } from "react";
-import { sizeText } from "../composer";
+import { isOff, openAgentSettings, states } from "../agents";
+import { draftFor, sizeText } from "../composer";
 import { formatSize } from "../dictation";
 import { useLinked } from "../hub";
 import { useMachinesStore } from "../machines";
@@ -87,7 +88,7 @@ function Agents({
   useEffect(() => {
     let current = true;
     void source.listAgents().then((result) => {
-      if (current) listed(result.ok ? result.value.filter((agent) => agent.state === "ready") : []);
+      if (current) listed(result.ok ? result.value : []);
     });
     return () => {
       current = false;
@@ -129,6 +130,13 @@ export function MoveDialog({
   const [include, setInclude] = useState(initial?.code ?? true);
   const [lists, setLists] = useState(new Map<SessionSource, readonly Agent[]>());
   const { id, model, thinkingLevel, mode } = session;
+  const draft = draftFor(id, session.machine);
+  const unsent = [
+    session.queue.count > 0 && "Waiting messages move on hold.",
+    draft.occupied && "Draft text follows on this device. Attachments stay here.",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const origin = state.machines.find((m) => m.id === session.machine)?.serverId;
   const project = state.projects.find((p) => p.id === session.project);
   const local = splitId(id)?.id;
@@ -154,11 +162,26 @@ export function MoveDialog({
       origin && project
         ? destination(origin, machine, project, state.projects, links?.states, sample)
         : { reason: "Not connected" };
-    const agents = target && lists.get(target);
+    const preferences = target?.getState()?.settings?.agentPreferences;
+    const all = target && lists.get(target)?.filter((a) => !isOff(preferences, a.id));
+    const agents = all?.filter((a) => a.state === "ready");
+    const blocked =
+      !match.reason && !agents?.length
+        ? (all?.find((a) => a.state === "signed-out") ??
+          all?.find((a) => a.id === session.agent) ??
+          all?.[0])
+        : undefined;
+    const problem =
+      blocked &&
+      (blocked.state === "unknown"
+        ? blocked.message || blocked.name + " · Unknown"
+        : blocked.name +
+          (blocked.state === "outdated" ? " " : " is ") +
+          states[blocked.state].toLowerCase());
     const reason =
       match.reason ??
-      (!agents ? "Checking agents…" : !agents.length ? "No agent ready" : undefined);
-    return { machine, target, agents, ...match, reason };
+      (!agents ? "Checking agents…" : !agents.length ? (problem ?? "No agent ready") : undefined);
+    return { machine, target, blocked, agents, ...match, reason };
   });
   const selected = choice
     ? options.find((o) => o.machine.serverId === choice && !o.reason)
@@ -241,7 +264,7 @@ export function MoveDialog({
               disabled: !!reason,
             }))}
           />
-          {options.map(({ target, machine, folders, action }) => {
+          {options.map(({ target, machine, folders, action, blocked }) => {
             if (folders && target && !lists.has(target))
               return (
                 <Agents
@@ -250,7 +273,7 @@ export function MoveDialog({
                   report={(agents) => setLists((before) => new Map(before).set(target, agents))}
                 />
               );
-            if (!action) return null;
+            if (!action && !blocked) return null;
             return (
               <button
                 key={machine.id}
@@ -258,11 +281,13 @@ export function MoveDialog({
                 className="self-start text-accent hover:underline"
                 onClick={() => {
                   close();
-                  if (action === "link") openSettings("hub");
+                  if (blocked) openAgentSettings(blocked.id, machine.id);
+                  else if (action === "link") openSettings("hub");
                   else openAddProject("elsewhere", machine.id);
                 }}
               >
-                {action === "link" ? "Link them" : "Add the folder there"} · {machine.name}
+                {blocked ? "Open Agents" : action === "link" ? "Link them" : "Add the folder there"}{" "}
+                · {machine.name}
               </button>
             );
           })}
@@ -294,6 +319,7 @@ export function MoveDialog({
               onCheckedChange={setInclude}
             />
           )}
+          {unsent && <p className="text-muted">{unsent}</p>}
           <Summary inspection={inspection} code={code} bytes={bytes} />
           {over && (
             <p role="alert" className="text-error">
