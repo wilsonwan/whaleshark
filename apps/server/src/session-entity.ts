@@ -49,6 +49,7 @@ export function session(
       ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
       ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
       pullRequest: record.pullRequest,
+      ...(record.search && { search: record.search }),
       ...(record.links && { links: record.links }),
       worktree:
         record.worktree === null

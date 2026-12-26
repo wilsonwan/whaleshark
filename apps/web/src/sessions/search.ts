@@ -1,3 +1,4 @@
+import { matchSession, sessionSearchFeature, type SessionHit } from "@whaleshark/protocol";
 import { projectName, type SourceState } from "./data";
 import { compareArchived, placeOf } from "./archived";
 import { byLastActivity, type Session } from "./model";
@@ -6,11 +7,12 @@ import { families, type Families } from "./subagents";
 
 export const paletteSessionLimit = 10;
 
-/** True when every word typed appears in the session's title or its project's name, ignoring case. */
+function queryWords(query: string) {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
 export function sessionMatches(session: Session, project: string, query: string): boolean {
-  const haystack = `${session.title} ${project}`.toLowerCase();
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return words.length > 0 && words.every((word) => haystack.includes(word));
+  return !!matchSession(session, project, queryWords(query));
 }
 
 const ownerBadges = { automation: "Automation", mission: "Project" } as const;
@@ -24,13 +26,14 @@ export function ownerBadge(session: Session, tree: Families): OwnerBadge | undef
 
 export interface SessionMatch {
   session: Session;
+  reason?: string;
   project: string;
   /** An archived session of an automation says that it is one of an automation. */
   badge: OwnerBadge | "Snoozed" | "Archived" | null;
 }
 
 /**
-  The sessions that match, snoozed and archived ones included, newest activity first, at most 10.
+  The sessions that match, snoozed and archived ones included, exact hits then newest activity first, at most 10.
 */
 export function matchingSessions(
   state: SourceState | undefined,
@@ -40,11 +43,29 @@ export function matchingSessions(
   if (!state) return [];
   const tree = families(state.sessions);
   const names = new Map(state.projects.map((project) => [project.id, project.name]));
-  const matched = state.sessions.filter(
-    (session) =>
-      (!state.filter || session.machine === state.filter) &&
-      sessionMatches(session, names.get(session.project) ?? "Unknown folder", query),
+  const words = queryWords(query);
+  const older = new Set(
+    state.machines
+      .filter(
+        ({ connection }) =>
+          connection.source === "server" &&
+          connection.state.state === "connected" &&
+          !connection.state.features.includes(sessionSearchFeature),
+      )
+      .map((machine) => machine.id),
   );
+  const hits = new Map<Session, SessionHit>();
+  for (const session of state.sessions) {
+    if (state.filter && session.machine !== state.filter) continue;
+    const project = names.get(session.project) ?? "Unknown folder";
+    const hit = older.has(session.machine)
+      ? matchSession({ title: session.title, worktree: null }, project, words)
+      : matchSession(session, project, words);
+    if (hit) hits.set(session, hit);
+  }
+  const exactFirst = (a: Session, b: Session) =>
+    Number(hits.get(b)?.exact) - Number(hits.get(a)?.exact);
+  const matched = [...hits.keys()];
   const rows =
     state.filter === undefined
       ? matched
@@ -52,13 +73,15 @@ export function matchingSessions(
           ...matched.filter((row) => row.archivedAt === null),
           ...matched
             .filter((row) => row.archivedAt !== null)
-            .sort((a, b) => compareArchived(placeOf(a), placeOf(b)))
+            .sort((a, b) => exactFirst(a, b) || compareArchived(placeOf(a), placeOf(b)))
             .slice(0, paletteSessionLimit),
         ];
   return byLastActivity(rows)
+    .sort(exactFirst)
     .slice(0, paletteSessionLimit)
     .map((session) => ({
       session,
+      reason: hits.get(session)?.reason,
       project: projectName(state, session.project),
       badge:
         ownerBadge(session, tree) ??

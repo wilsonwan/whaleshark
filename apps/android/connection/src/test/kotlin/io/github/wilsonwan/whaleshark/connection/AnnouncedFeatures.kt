@@ -30,6 +30,7 @@ internal val announcedFeatures =
         "guest-loans",
         "change-notices",
         "conversation-search",
+        "session-search",
         "dictation-recommend",
         "say-instead",
         "side-chats",

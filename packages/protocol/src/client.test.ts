@@ -124,6 +124,7 @@ describe("client connection", () => {
           "guest-loans",
           "change-notices",
           "conversation-search",
+          "session-search",
           "dictation-recommend",
           "say-instead",
           "shared-projects",

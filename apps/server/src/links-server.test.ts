@@ -60,10 +60,21 @@ test("three pull requests, two of them stacked, and the starting issue are all l
   expect(await again.client.call("links.list", { session })).toEqual(before);
   expect(await entityData(again, "session", session)).toMatchObject({
     links: { pulls: 3, issues: 1, state: "attention" },
+    search: {
+      links: expect.arrayContaining([
+        { number: 7, title: "Login expires" },
+        ...before.pulls.map(({ number, title }) => ({ number, title })),
+      ]),
+    },
     pullRequest: { number: 1 },
   });
   expect((await again.client.call("pullRequests.get", { session })).pullRequest).toMatchObject({
     number: 1,
     linkedBy: "branch",
   });
+  await again.client.call("sessions.archive", { session, archived: true });
+  for (const query of ["#7", "expires", "3", upper.title]) {
+    const page = await again.client.call("sessions.archived", { query });
+    expect(page.sessions.map((row) => row.id)).toContain(session);
+  }
 });

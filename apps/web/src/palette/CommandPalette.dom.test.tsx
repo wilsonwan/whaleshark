@@ -889,3 +889,36 @@ describe("the names of automations", () => {
     expect(titles()).toEqual([schedule.name]);
   });
 });
+
+test("a linked number and a full branch come before titles, with the reason below each hit", async () => {
+  const { user } = start([
+    session("title", { title: "Check 142 and fix/cache", lastActivity: T0 }),
+    session("linked", {
+      title: "Review changes",
+      archivedAt: T0,
+      search: {
+        links: [
+          { number: 10, title: "Notes" },
+          { number: 142, title: "Refresh tokens" },
+        ],
+      },
+    }),
+    session("branch", {
+      title: "Retry requests",
+      worktree: { branch: "fix/cache", state: "ready" },
+    }),
+  ]);
+  const dialog = await openPalette(user);
+  const input = within(dialog).getByRole("combobox");
+  async function find(text: string, expected: string[], reason: string) {
+    await user.clear(input);
+    await user.type(input, text);
+    await waitFor(() => expect(options(dialog, "Sessions")).toEqual(expected));
+    expect(within(dialog).getByText(reason)).toBeTruthy();
+  }
+  await find("142", ["Review changes", "Check 142 and fix/cache"], "#142 Refresh tokens");
+  await find("#142", ["Review changes"], "#142 Refresh tokens");
+  await find("tokens", ["Review changes"], "#142 Refresh tokens");
+  await find("CACHE", ["Check 142 and fix/cache", "Retry requests"], "fix/cache");
+  await find("fix/cache", ["Retry requests", "Check 142 and fix/cache"], "fix/cache");
+});

@@ -101,6 +101,14 @@ export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 
 /** An open word: a client treats one it does not know as it treats null. */
 export const linkWordSchema = z.string().regex(/^[a-z-]{1,32}$/);
+export const sessionSearchSchema = z.object({
+  branch: boundedText(maxPathLength).optional(),
+  links: z
+    .array(z.object({ number: safeCount().positive(), title: boundedText(300).or(z.literal("")) }))
+    .max(100),
+});
+export type SessionSearch = z.output<typeof sessionSearchSchema>;
+
 export const linksSummarySchema = z.object({
   pulls: safeCount(),
   issues: safeCount(),
@@ -653,6 +661,7 @@ export const entityKinds = {
         wentBack: z.object({ files: z.boolean() }).optional(),
         /** Absent while nothing is linked, and from older servers. */
         links: linksSummarySchema.optional(),
+        search: sessionSearchSchema.optional(),
         /**
          * How many links of guests to it work, and how many pages show it to them now. Absent while
          * there is no link, and from older servers.

@@ -200,3 +200,18 @@ test("the migration keeps links, watches and what sessions were started from", (
   expect(db.prepare("SELECT * FROM pull_request_watches").all()).toEqual([]);
   db.close();
 });
+
+test("the directory can search all links, including a changed title", () => {
+  const { links } = setup();
+  links.savePull("s", pull(1), "named");
+  links.savePull("s", pull(2), "named");
+  links.saveIssue("s", issue(142), "named");
+  links.savePull("s", pull(1, { title: "Refresh tokens" }), "update");
+  expect(links.summaries("s").search?.links).toEqual(
+    expect.arrayContaining([
+      { number: 1, title: "Refresh tokens" },
+      { number: 2, title: "Title 2" },
+      { number: 142, title: "Issue 142" },
+    ]),
+  );
+});

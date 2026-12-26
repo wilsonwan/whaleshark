@@ -11,6 +11,7 @@ import {
   gitHubRepositoriesFeature,
   newFolderFeature,
   sharedProjectsFeature,
+  sessionSearchFeature,
   goOnFeature,
   keepRunsFeature,
   manualWakeFeature,
@@ -92,6 +93,7 @@ function sampleConnection(id: string, name: string): MachineState {
       folderPinsFeature,
       gitHubRepositoriesFeature,
       sharedProjectsFeature,
+      sessionSearchFeature,
     ],
     protocol: 1,
   };

@@ -65,7 +65,7 @@ import {
   compareArchived,
   drawerSessions,
   keepIdentity,
-  maxSearchResults,
+  archiveHits,
   placeOf,
   type ArchivedPlace,
 } from "./archived";
@@ -1204,9 +1204,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const search = (refused: Failure | undefined): Outcome<readonly Session[]> | null => {
       if (token !== searchToken) return null;
       if (refused) return { ok: false, failure: refused };
-      const found = allArchived()
-        .filter((session) => sessionMatches(session, projectName(state, session.project), text))
-        .slice(0, maxSearchResults);
+      const found = archiveHits(
+        allArchived().filter((session) =>
+          sessionMatches(session, projectName(state, session.project), text),
+        ),
+        text,
+      );
       giveOut(found);
       return ok(found.map((session) => find(session.id) ?? session));
     };

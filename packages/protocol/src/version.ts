@@ -20,7 +20,7 @@ import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature } from "./going-back.ts";
-import { conversationSearchFeature } from "./session-search.ts";
+import { conversationSearchFeature, sessionSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
 import { proofsFeature } from "./proofs.ts";
@@ -128,6 +128,7 @@ export const supportedFeatures: readonly string[] = [
   guestLoansFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  sessionSearchFeature,
   speechRecommendationFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
@@ -353,6 +354,7 @@ export const serverFeatures: readonly string[] = [
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  sessionSearchFeature,
   speechRecommendationFeature,
   sayInsteadFeature,
   sharedProjectsFeature,

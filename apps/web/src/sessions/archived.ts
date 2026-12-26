@@ -1,3 +1,4 @@
+import { matchSession } from "@whaleshark/protocol";
 import type { ArchivedList } from "./data";
 import type { Session } from "./model";
 
@@ -12,6 +13,18 @@ export const maxHeldArchived = 1000;
 export const maxEmptyPages = 5;
 
 export const maxSearchResults = 10;
+
+export function archiveHits(rows: readonly Session[], query: string, older?: ReadonlySet<string>) {
+  if (rows.length <= maxSearchResults) return rows.slice();
+  const words = query.trim().toLowerCase().split(/\s+/);
+  const exact: Session[] = [];
+  const others: Session[] = [];
+  for (const row of rows) {
+    if (!older?.has(row.machine) && matchSession(row, "", words)?.exact) exact.push(row);
+    else others.push(row);
+  }
+  return [...exact, ...others].slice(0, maxSearchResults);
+}
 
 export function placeOf(session: Session): ArchivedPlace {
   return { at: session.archivedAt ?? 0, id: session.id };

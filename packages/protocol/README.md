@@ -991,8 +991,8 @@ Each session has one read mark, on the server, which every client sees: `unread`
 
 - It takes `before`, optional: where the previous page ended, as `at`, a time, and `id`, a session's id. And `query`, optional: 1 to 200 characters, counted as code points, not only white space.
 - It replies with `epoch`, the directory's epoch; `sessions`, at most 50 archived sessions as entities; and `next`, where the page ended, when more may follow, or `null`. A client passes `next` as `before` for the next page.
-- The order is by `archivedAt`, newest first, then by `id`, descending.
-- With a `query`, a session matches when every word of it, split on white space, appears in its title or its project's name, in any order, ignoring case as JavaScript's `toLowerCase` gives it. Only the first 10 words count. Characters in the query have no special meaning.
+- The order is by `archivedAt`, newest first, then by `id`, descending. With `session-search`, an exact branch or linked number comes first among the rows read. Pass back the entire `next` as `before`, including `resume` when present, so the following pages include any matches that made room for exact hits.
+- With a `query`, a session matches when every word of it, split on white space, appears in its title or its project's name, in any order, ignoring case as JavaScript's `toLowerCase` gives it. Only the first 10 words count. With `session-search` on both sides, the words also match a branch or one linked title, and a number with or without `#` matches a linked number. The optional `search` field of a session carries the last known checkout branch and the numbers and titles of linked pull requests and issues. Without a checkout branch the worktree branch counts.
 - One call reads at most 20,000 stored archived sessions. When it reaches that without filling its page, it replies with what it found, which may be nothing, and `next` set to where it stopped.
 
 ### Searching conversations
