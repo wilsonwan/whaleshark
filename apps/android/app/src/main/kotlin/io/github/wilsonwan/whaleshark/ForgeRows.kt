@@ -55,6 +55,7 @@ internal fun ForgePull.mergeCaveats(asked: Boolean = false) =
         "Waits for your yes".takeIf { checks.waitsForApproval },
         "Checks failed".takeIf { checks.summary == "failed" && !checks.waitsForApproval },
         "Checks are running".takeIf { checks.summary == "pending" },
+        "A review is needed".takeIf { review == "required" },
         "Changes asked for".takeIf { review == "changes-requested" },
         "Your review is asked for".takeIf { asked },
     )

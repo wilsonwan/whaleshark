@@ -13,6 +13,44 @@ private val methods by lazy {
 }
 
 class ScriptedForge {
+    fun mergeablePull(
+        head: String = "a".repeat(40),
+        change: JsonObjectBuilder.() -> Unit = {},
+    ): JsonObject {
+        val result = example("pullRequest")
+        val pull =
+            result.getValue("pullRequest").jsonObject.patch {
+                put("state", "open")
+                put("headCommit", head)
+                put("mergeable", "clean")
+                put("review", "approved")
+                putJsonObject("commentPage") {
+                    putJsonArray("items") {}
+                    put("next", "0")
+                }
+                putJsonArray("requestedReviewers") {}
+                putJsonObject("checks") {
+                    put("summary", "passed")
+                    putJsonObject("counts") {
+                        put("passed", 1)
+                        put("pending", 0)
+                        put("failed", 0)
+                        put("skipped", 0)
+                    }
+                    putJsonArray("items") {
+                        addJsonObject {
+                            put("name", "build")
+                            put("state", "passed")
+                            put("url", JsonNull)
+                        }
+                    }
+                    put("truncated", false)
+                }
+                change()
+            }
+        return result.patch { put("pullRequest", pull) }
+    }
+
     private val scripts = mutableMapOf<String, ArrayDeque<JsonObject>>()
 
     fun enqueue(method: String, vararg answers: JsonObject) {

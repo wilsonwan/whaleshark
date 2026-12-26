@@ -56,6 +56,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
+import io.github.wilsonwan.whaleshark.protocol.ForgePull
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -428,15 +429,17 @@ private fun ForgeRows(
                         overview.lastOpened = null
                     }
                 val time = rememberTimeWords()
+                val asked = entry.group == ForgeOverview.ASKED
                 val description =
-                    remember(row, source, time) {
-                        "${source.projectName}\n${row.description(time)}".forgePlain()
+                    remember(row, source, time, asked) {
+                        val status = if (row is ForgePull) row.forgeState(asked).words else ""
+                        "${source.projectName}\n$status ${row.description(time)}".forgePlain()
                     }
                 ForgeItem(
                     row,
                     source.projectName,
                     now,
-                    entry.group == ForgeOverview.ASKED,
+                    asked,
                     Modifier.fillMaxWidth()
                         .padding(horizontal = 8.dp)
                         .clip(RoundedCornerShape(rowCorner))

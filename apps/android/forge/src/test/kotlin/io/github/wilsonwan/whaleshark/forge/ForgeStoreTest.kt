@@ -2770,7 +2770,9 @@ class ForgeStoreTest {
                 if (action == ForgeOperation.REVERT) {
                     fake.features += GITHUB_REVERT
                     merged()
-                } else
+                } else if (action == ForgeOperation.MERGE)
+                    script.enqueue("pullRequest", script.mergeablePull())
+                else
                     pull {
                         if (pullMethod == "requestReviews") {
                             putJsonObject("viewer") {
@@ -2818,6 +2820,7 @@ class ForgeStoreTest {
                         }
                     }
                     view.form?.let { store.submit(it) }
+                    if (action == ForgeOperation.MERGE) flush()
                     view.question?.let(store::confirm)
                     flush()
                 }
@@ -3228,15 +3231,110 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun optionalReviewsAndChecksDoNotPreventMergeConfirmation() = runTest {
+        with(Fixture(this)) {
+            script.enqueue("pullRequest", script.mergeablePull { put("review", JsonNull) })
+            open(ForgeTab.PULLS, "42")
+            val pull = view.selection.pull!!
+            val row = pull.summary.copy(review = "approved")
+            val check = pull.checks.single()
+            val draft = form(ForgeOperation.MERGE) { copy(method = "merge") }
+            fun allowed(value: PullDetail) {
+                val shown = view.copy(selection = view.selection.copy(pull = value))
+                assertNull(draft.problem(shown))
+            }
+            allowed(pull)
+            allowed(pull.copy(checks = emptyList(), truncated = true))
+            allowed(pull.copy(summary = row, requestedReviewers = listOf(ForgePerson("alex"))))
+            allowed(pull.copy(summary = row, requestedTeams = listOf(ForgeTeam("team"))))
+            val none = ForgeChecks("none", ForgeCounts(0, 0, 0, 0))
+            allowed(pull.copy(summary = row.copy(checks = none), checks = emptyList()))
+            val skipped = ForgeChecks("passed", ForgeCounts(0, 0, 0, 1))
+            allowed(
+                pull.copy(
+                    summary = row.copy(checks = skipped),
+                    checks = listOf(check.copy(state = "skipped")),
+                )
+            )
+            val many = ForgeChecks("passed", ForgeCounts(101, 0, 0, 0))
+            allowed(
+                pull.copy(
+                    summary = row.copy(checks = many),
+                    checks = List(100) { check },
+                    truncated = true,
+                )
+            )
+            val failed = ForgeChecks("failed", ForgeCounts(0, 1, 0, 0))
+            val optional =
+                pull.copy(
+                    summary = row.copy(mergeable = "unstable", checks = failed),
+                    checks = listOf(check.copy(state = "failed", result = "failed")),
+                )
+            allowed(optional)
+            assertNotNull(
+                optional.copy(summary = optional.summary.copy(mergeable = "blocked")).mergeProblem()
+            )
+            store.submit(draft)
+            flush()
+            assertNotNull(view.question)
+        }
+    }
+
+    @Test
+    fun mergeRechecksAnOldPullBeforeAskingForConfirmation() = runTest {
+        for (outcome in listOf("conflicting", "clean", "failure")) with(Fixture(this)) {
+            script.enqueue("pullRequest", script.mergeablePull())
+            open(ForgeTab.PULLS, "42")
+            assertNull(calls("pullRequest").single()["refresh"])
+            time.testScheduler.advanceTimeBy(600_000)
+            val draft = form(ForgeOperation.MERGE) { copy(method = "merge") }
+            when (outcome) {
+                "failure" -> fake.failNext("forge.pullRequest", "forge_failed", "Cannot check")
+                "clean" ->
+                    script.enqueue("pullRequest", script.mergeablePull { put("base", "develop") })
+                else ->
+                    script.enqueue(
+                        "pullRequest",
+                        script.mergeablePull { put("mergeable", outcome) },
+                    )
+            }
+            store.submit(draft)
+            assertTrue(Part.DETAIL in view.busy)
+            flush()
+            assertEquals(JsonPrimitive(true), calls("pullRequest").last()["refresh"])
+            assertTrue(calls("merge").isEmpty())
+            when (outcome) {
+                "conflicting" -> {
+                    assertNull(view.question)
+                    assertEquals("Resolve conflicts with main", draft.problem(view))
+                }
+                "failure" -> {
+                    assertNull(view.question)
+                    assertNotNull(view.errors[Part.DETAIL])
+                    store.retry(Part.DETAIL)
+                    flush()
+                    assertNotNull(view.question)
+                    assertTrue(calls("merge").isEmpty())
+                }
+                "clean" -> {
+                    val question = view.question!!
+                    time.testScheduler.advanceTimeBy(600_000)
+                    assertSame(question, view.question)
+                    store.confirm(question)
+                    flush()
+                    assertEquals(JsonPrimitive("develop"), calls("merge").single()["expectedBase"])
+                }
+            }
+        }
+    }
+
+    @Test
     fun mergeConflictReloadsTheNewBaseWithoutMergingIt() = runTest {
         with(Fixture(this)) {
-            pull {
-                put("state", "open")
-                put("mergeable", "unknown")
-                put("base", "develop")
-            }
+            script.enqueue("pullRequest", script.mergeablePull { put("base", "develop") })
             open(ForgeTab.PULLS, "42")
             store.submit(form(ForgeOperation.MERGE) { copy(method = "merge") })
+            flush()
             val question = view.question!!
             pull {
                 put("state", "open")
@@ -3256,22 +3354,21 @@ class ForgeStoreTest {
     @Test
     fun mergeMethodsConfirmationAndHeadGuards() = runTest {
         for (method in listOf("merge", "squash", "rebase")) with(Fixture(this)) {
-            pull {
-                put("state", "open")
-                put("mergeable", "unknown")
-            }
+            script.enqueue("pullRequest", script.mergeablePull())
             open(ForgeTab.PULLS, "42")
             val draft =
                 form(ForgeOperation.MERGE) {
                     copy(method = method, title = " Title ", body = "Message")
                 }
             store.submit(draft)
+            flush()
             val q = view.question!!
             store.dismissQuestion()
             store.confirm(q)
             flush()
             assertTrue(calls("merge").isEmpty())
             store.submit(draft)
+            flush()
             val confirm = view.question!!
             val base = view.selection.pull!!.summary.base
             store.confirm(confirm)
@@ -3418,10 +3515,13 @@ class ForgeStoreTest {
                 "login",
                 "repository",
             )) with(Fixture(this)) {
-            pull {
-                put("state", "open")
-                put("mergeable", "behind")
-            }
+            if (action == ForgeOperation.MERGE)
+                script.enqueue("pullRequest", script.mergeablePull())
+            else
+                pull {
+                    put("state", "open")
+                    put("mergeable", "behind")
+                }
             open(ForgeTab.PULLS, "42")
             store.foreground { true }
             if (action == ForgeOperation.LINE) {
@@ -3430,6 +3530,7 @@ class ForgeStoreTest {
             }
             if (action.draft) store.submit(form(action) { copy(method = "merge", body = "Test") })
             else store.begin(action, view)
+            if (action == ForgeOperation.MERGE) flush()
             view.question?.let(store::confirm)
             assertTrue(store.work.pending.value.isNotEmpty())
             when (change) {
@@ -3477,10 +3578,12 @@ class ForgeStoreTest {
     @Test
     fun refusedMergeNeverFallsBackAndUncertainMergeStaysBlocked() = runTest {
         with(Fixture(this)) {
+            script.enqueue("pullRequest", script.mergeablePull())
             open(ForgeTab.PULLS, "42")
             fake.failNext("forge.merge", "merge_refused", "[reason](https://example.invalid)\u202e")
             val draft = form(ForgeOperation.MERGE) { copy(method = "merge") }
             store.submit(draft)
+            flush()
             store.confirm(view.question!!)
             flush()
             assertTrue(view.notice!!.contains("merge_refused"))
@@ -3493,6 +3596,7 @@ class ForgeStoreTest {
                 "The pull request may have merged. Load it again.",
             )
             store.submit(draft)
+            flush()
             store.confirm(view.question!!)
             flush()
             assertTrue(view.stale)
@@ -3696,11 +3800,13 @@ class ForgeStoreTest {
     @Test
     fun mergeChoiceExpiresAndMethodMemoryIsOnlyForOfferedMethods() = runTest {
         with(Fixture(this)) {
+            script.enqueue("pullRequest", script.mergeablePull())
             open(ForgeTab.PULLS, "42")
             val first = form(ForgeOperation.MERGE) { copy(method = "squash", body = "Message") }
             store.submit(first)
+            flush()
             val question = view.question!!
-            pull { put("headCommit", "b".repeat(40)) }
+            script.enqueue("pullRequest", script.mergeablePull("b".repeat(40)))
             store.refresh()
             flush()
             store.confirm(question)
@@ -3712,19 +3818,24 @@ class ForgeStoreTest {
             assertNotNull(next.problem(view))
             store.update(next, next.copy(method = "squash"))
             store.submit(view.form!!)
+            flush()
             store.confirm(view.question!!)
             flush()
             assertEquals(JsonPrimitive("Message"), calls("merge").single()["message"])
             store.back()
             flush()
+            script.enqueue("pullRequest", script.mergeablePull { put("number", 43) })
             store.open("43")
             flush()
             assertEquals("squash", form(ForgeOperation.MERGE).method)
             store.cancelForm(true)
-            pull {
-                put("number", 43)
-                put("mergeMethods", JsonArray(listOf(JsonPrimitive("merge"))))
-            }
+            script.enqueue(
+                "pullRequest",
+                script.mergeablePull {
+                    put("number", 43)
+                    put("mergeMethods", JsonArray(listOf(JsonPrimitive("merge"))))
+                },
+            )
             store.refresh()
             flush()
             assertEquals("", form(ForgeOperation.MERGE).method)
@@ -4066,6 +4177,7 @@ class ForgeStoreTest {
     @Test
     fun pullFormBoundariesAndOmittedFields() = runTest {
         with(Fixture(this)) {
+            script.enqueue("pullRequest", script.mergeablePull())
             open(ForgeTab.PULLS, "42")
             val pull = view.selection.pull!!
             val shown =
@@ -4185,7 +4297,8 @@ class ForgeStoreTest {
                                     )
                             )
                     )
-                assertNull(form.problem(behind))
+                if (form === merge) assertNotNull(form.problem(behind))
+                else assertNull(form.problem(behind))
                 assertNotNull(form.copy(commit = null).problem(behind))
                 assertNotNull(form.copy(commit = "b".repeat(40)).problem(behind))
             }
@@ -4208,6 +4321,7 @@ class ForgeStoreTest {
     @Test
     fun pullConfirmationAndDispatchRequireTheExactView() = runTest {
         with(Fixture(this)) {
+            script.enqueue("pullRequest", script.mergeablePull())
             open(ForgeTab.PULLS, "42")
             val merge = form(ForgeOperation.MERGE) { copy(method = "merge") }
             val place = merge.place
@@ -4220,6 +4334,7 @@ class ForgeStoreTest {
             assertNull(view.question)
             store.work.finish(place)
             store.submit(merge)
+            flush()
             val q = view.question!!
             store.submit(merge)
             assertSame(q, view.question)
@@ -4251,6 +4366,7 @@ class ForgeStoreTest {
             assertTrue(calls("merge").isEmpty())
             store.work.finish(place)
             store.submit(merge)
+            flush()
             val second = view.question!!
             store.work.discard(merge)
             store.confirm(second)
@@ -4412,10 +4528,13 @@ class ForgeStoreTest {
                 ForgeOperation.MERGE,
                 ForgeOperation.ENABLE,
             )) with(Fixture(this)) {
-            pull {
-                put("state", "open")
-                put("mergeable", "behind")
-            }
+            if (action == ForgeOperation.MERGE)
+                script.enqueue("pullRequest", script.mergeablePull())
+            else
+                pull {
+                    put("state", "open")
+                    put("mergeable", "behind")
+                }
             open(ForgeTab.PULLS, "42")
             patchLines()
             store.choose(view, "new", 10)

@@ -112,6 +112,8 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
     @Composable
     fun Status() {
         if (busy) Announcement("Sending…")
+        if (view.form?.action == ForgeOperation.MERGE && Part.DETAIL in view.busy)
+            Announcement("Checking merge status…")
         val failure =
             if (view.form != null) view.errors[if (view.item == null) Part.LIST else Part.DETAIL]
             else null
@@ -138,7 +140,11 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 "Load again",
                 "write-refresh",
                 enabled = !busy && Part.ACCOUNT !in view.busy,
-                onClick = store::refresh,
+                onClick = {
+                    if (view.form?.action == ForgeOperation.MERGE && failure != null)
+                        store.retry(Part.DETAIL)
+                    else store.refresh()
+                },
             )
     }
     if (view.form == null)
@@ -186,6 +192,8 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 }
             val submit =
                 when (form.action) {
+                    ForgeOperation.MERGE ->
+                        if (view.selection.retryMerge) "Try again" else form.action.label
                     ForgeOperation.EDIT -> "Save"
                     ForgeOperation.REVERT -> "Create pull request"
                     ForgeOperation.CREATE -> "Create issue"
@@ -198,6 +206,11 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(16.dp)) {
                     Header(form.action.label)
                     Status()
+                    if (form.action == ForgeOperation.MERGE) {
+                        if (problem != null) Announcement(problem)
+                        else if (view.selection.retryMerge)
+                            Announcement("The forge is still checking whether this can merge")
+                    }
                     Column(
                         Modifier.weight(1f)
                             .verticalScroll(rememberScrollState())
@@ -219,7 +232,8 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                                 store.pend(form)
                             }
                         }
-                        if (problem != null) Announcement(problem)
+                        if (form.action != ForgeOperation.MERGE && problem != null)
+                            Announcement(problem)
                         Action(
                             "Discard draft",
                             "write-discard",
@@ -843,6 +857,7 @@ internal fun Anchor.label() =
 internal class ForgeControl(
     val action: ForgeOperation,
     val child: Int? = null,
+    val problem: String? = null,
     val label: String = if (child == null) action.label else "Remove #$child",
 ) {
     val tag: String
@@ -861,8 +876,8 @@ internal fun Browser.controls(): List<ForgeControl> = buildList {
             val below = pull.waitingFor()
             val label =
                 if (below == null) action.label
-                else "Merge into ${forgeLine(pull.summary.base).text} · Waits for #$below"
-            add(ForgeControl(action, label = label))
+                else "Merge into ${forgeLine(pull.summary.base).text} · Base PR #$below"
+            add(ForgeControl(action, problem = pull.mergeProblem(), label = label))
         } else add(ForgeControl(action))
     }
 }
@@ -889,7 +904,7 @@ internal fun Browser.mainControls(controls: List<ForgeControl>): List<ForgeContr
             val main =
                 when {
                     asked -> find(ForgeOperation.REVIEW)
-                    summary?.state == "open" && summary.mergeable == "clean" ->
+                    summary?.state == "open" && pull.mergeProblem() == null ->
                         find(ForgeOperation.MERGE)
                     summary?.state == "draft" && summary.author?.login == login ->
                         find(ForgeOperation.READY)
@@ -976,7 +991,7 @@ private fun ForgeControlButton(
             control.barLabel,
             control.tag,
             Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            enabled = enabled,
+            enabled = enabled && control.problem == null,
             look = look,
         ) {
             store.begin(control.action, view, control.child)
@@ -1014,6 +1029,16 @@ internal fun ForgeBar(
         }
         return
     }
+    main
+        .firstNotNullOfOrNull { it.problem }
+        ?.let {
+            Text(
+                revealHidden(it.forgePlain()),
+                Modifier.padding(horizontal = 16.dp),
+                inlineContent = marks,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 6.dp),
         Arrangement.spacedBy(10.dp),

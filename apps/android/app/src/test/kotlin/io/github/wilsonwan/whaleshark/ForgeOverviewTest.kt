@@ -184,6 +184,7 @@ class ForgeOverviewTest {
     fun aPullRequestIsGreenOnlyWhenReadyThenPurpleOrRed() {
         fun color(pull: ForgePull, asked: Boolean = false) = pull.pullState(asked).color
         val ready = pull(1, mergeable = "clean")
+        assertEquals(null, color(ready.copy(review = "required")))
         assertEquals(ColorTokens.githubOpen, color(ready))
         assertEquals(ColorTokens.githubOpen, color(pull(1, mergeable = "unstable")))
         assertEquals(null, color(ready, asked = true))
@@ -232,7 +233,7 @@ class ForgeOverviewTest {
         val chain = listOf(ForgeRelated(1, "Grid", "open"), ForgeRelated(2, "Layout", "open"))
         val current = detail(pull(2, mergeable = "clean")).copy(chain = chain)
         assertEquals("Can be merged", mergeLine(current).title)
-        assertEquals("Merge #1 first", mergeLine(current).detail)
+        assertEquals("Base PR #1 is unmerged", mergeLine(current).detail)
     }
 
     @Test
@@ -263,7 +264,23 @@ class ForgeOverviewTest {
             "Needs an approval and passing checks",
             mergeLine(detail(pull(1, checks = "failed", review = "required"))).detail,
         )
-        assertEquals("Ready to merge", mergeLine(detail(pull(1, mergeable = "clean"))).title)
+        val ready = detail(pull(1, mergeable = "clean"), listOf("passed"))
+        assertEquals("No review required", reviewLine(detail(pull(1)), null).title)
+        assertEquals(
+            "Unrecognized check status",
+            checksLine(detail(pull(1), listOf("unknown"))).title,
+        )
+        assertEquals("Checks skipped", checksLine(detail(pull(1), listOf("skipped"))).title)
+        val many =
+            ready.copy(
+                summary =
+                    ready.summary.copy(checks = ForgeChecks("passed", ForgeCounts(101, 0, 0, 0))),
+                checks = List(100) { ready.checks.single() },
+                truncated = true,
+            )
+        assertEquals("101 passed, 0 failed", checksLine(many).title)
+        assertEquals("Ready to merge", mergeLine(many).title)
+
         val running = mergeLine(detail(pull(1, checks = "pending", mergeable = "clean")))
         assertEquals("Can be merged", running.title)
         assertEquals("Checks are running", running.detail)
@@ -304,7 +321,7 @@ class ForgeOverviewTest {
             listOf(
                 ActivityEntry.Pushed("tomo", 2, 12),
                 ActivityEntry.Said(note("c1", 15)),
-                ActivityEntry.Reviewed("ines", "changes-requested", 20),
+                ActivityEntry.Reviewed(0, pull.reviews.single()),
                 ActivityEntry.Discussed(thread),
                 ActivityEntry.Pushed("ines", 1, 30),
                 ActivityEntry.Asked(listOf("ines"), you = true),
