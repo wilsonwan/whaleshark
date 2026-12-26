@@ -33,7 +33,7 @@ import type { FilesSystem } from "./files-system.ts";
 import { removeFolderTree } from "./folder-removal.ts";
 import { isInside } from "./folders.ts";
 import { gitMessage, type GitCommand, type GitOutput, type RunGit } from "./git-run.ts";
-import { decodePath, maxStatusOutputBytes, readOperation } from "./git-status.ts";
+import { decodePath, maxStatusOutputBytes, operationFiles, readOperation } from "./git-status.ts";
 import {
   checkExit,
   decodeLine,
@@ -1109,7 +1109,14 @@ export class Worktrees {
   ): Promise<void> {
     const { folder, branch, commit } = plan;
     if (confirm && (await exists(folder))) throw folderLeft();
-    if (!confirm && (await isLinked(plan))) {
+    const canRemove = async () => {
+      const record = await findRecord(plan);
+      if (record === null || !(await linksTo(folder, record))) return false;
+      if ((await checkRecord(budget, located.root, record, branch, commit)) !== null)
+        throw folderLeft();
+      return true;
+    };
+    if (!confirm && (await canRemove())) {
       const removed = await budget.git({
         cwd: located.root,
         args: ["worktree", "remove", "--force", "--force", "--end-of-options", folder],
@@ -1117,13 +1124,18 @@ export class Worktrees {
         overflow: "drop",
       });
       if (removed.code !== 0) {
-        if (await isLinked(plan)) await removeFolderTree(folder).catch(() => {});
+        if (await canRemove()) await removeFolderTree(folder).catch(() => {});
         if (await exists(folder)) throw folderLeft();
       }
     }
     const record = await findRecord(plan);
     if (record !== null) {
-      await confirm?.(record);
+      if (confirm) await confirm(record);
+      else if (
+        (await removalRecord(plan)) !== null ||
+        (await checkRecord(budget, located.root, record, branch)) !== null
+      )
+        throw folderLeft();
       await removeFolderTree(record).catch(() => {});
     }
     if (!confirm) await rmdir(folder).catch(() => {});
@@ -1229,7 +1241,7 @@ export class Worktrees {
     budget: Budget,
     worktree: WorktreeRecord,
   ): Promise<{ gitDir: string; record: string } | null> {
-    const record = await linkedRecord(worktree);
+    const record = await removalRecord(worktree);
     if (record === null) return null;
     const repository = await this.#options.targets.repository(budget.run, worktree.folder);
     if (repository === null || repository.root !== worktree.folder) return null;
@@ -1276,6 +1288,9 @@ export class Worktrees {
       head = await commitAt(budget, worktree.folder, "HEAD");
     }
     const record = inspected?.record ?? (await findRecord(worktree));
+    if (!present && record !== null) {
+      operation = await checkRecord(budget, located.root, record, worktree.branch);
+    }
     const locked = record === null ? null : await readLock(record);
     const submodules = record !== null && (await isFolder(join(record, "modules")));
     const tip = await branchTip(budget, located, worktree.branch);
@@ -1573,7 +1588,7 @@ export class Worktrees {
   ): Promise<WorktreeCheck | null> {
     const { present } = check;
     const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
-    const asChecked = async () => ((await linkedRecord(worktree)) !== null) === present;
+    const asChecked = async () => ((await removalRecord(worktree)) !== null) === present;
     const remove = (force: boolean) =>
       budget.git(
         {
@@ -1602,6 +1617,8 @@ export class Worktrees {
       const record = await findRecord(worktree);
       if (cleanup && (there || (await exists(worktree.folder)) || !cleanup.ready())) return check;
       if (record === null) return null;
+      if ((await checkRecord(budget, located.root, record, worktree.branch)) !== null)
+        return recheck();
       // Git refuses to remove a worktree whose folder is there without its `.git` file, and has no
       // command that clears its record of one alone.
       if (there) {
@@ -1967,9 +1984,11 @@ export async function findRecord(worktree: WorktreeRecord): Promise<string | nul
 }
 
 export async function isLinked(worktree: WorktreeRecord): Promise<boolean> {
-  const { folder } = worktree;
   const record = await findRecord(worktree);
-  if (record === null) return false;
+  return record !== null && linksTo(worktree.folder, record);
+}
+
+async function linksTo(folder: string, record: string): Promise<boolean> {
   const link = await readSmallFile(join(folder, ".git"), maxRecordFileBytes).catch(() => null);
   const named = /^gitdir: (.+)\n?$/.exec(link?.toString("utf8") ?? "")?.[1];
   if (named === undefined) return false;
@@ -1982,6 +2001,49 @@ function branchExists(branch: string): MethodError {
 
 function folderLeft(): MethodError {
   return new MethodError(errorCode.gitFailed, "The worktree's folder could not be removed.");
+}
+
+async function removalRecord(worktree: WorktreeRecord): Promise<string | null> {
+  try {
+    return await linkedRecord(worktree, undefined, "removal");
+  } catch (error) {
+    if (!isSystemError(error)) throw error;
+    throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+  }
+}
+
+async function checkRecord(
+  budget: Budget,
+  root: string,
+  record: string,
+  branch: string,
+  originalCommit?: string,
+): Promise<GitOperation | null> {
+  for (const [file, operation] of operationFiles) {
+    if (await exists(join(record, file))) return operation;
+  }
+  const git = (...args: string[]) =>
+    budget.git({
+      cwd: root,
+      args: [`--git-dir=${record}`, ...args],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+  const head = await git("symbolic-ref", "-q", "HEAD");
+  const expectedHead =
+    (head.code === 0 && head.stdout.toString("utf8") === `refs/heads/${branch}\n`) ||
+    (head.code === 1 &&
+      originalCommit !== undefined &&
+      commitIn(await git("rev-parse", "--verify", "HEAD")) === originalCommit);
+  if (
+    !expectedHead ||
+    !(await exists(join(record, "index"))) ||
+    (await exists(join(record, "index.lock"))) ||
+    (await git("diff-index", "--cached", "--quiet", "HEAD", "--")).code !== 0
+  ) {
+    throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+  }
+  return null;
 }
 
 async function removeRecord(record: string): Promise<void> {

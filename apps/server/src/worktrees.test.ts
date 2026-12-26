@@ -943,6 +943,41 @@ exit $code`,
     expect(branches()).toEqual(["main"]);
   });
 
+  test.each(["unreadable link", "missing link", "detached HEAD", "rebase"])(
+    "protects the Git record (%s)",
+    async (damage) => {
+      const scene = open();
+      const made = await create(scene, { hint: "protected" });
+      const link = join(made.folder, ".git");
+      const gitDir = git(env, made.folder, "rev-parse", "--absolute-git-dir").trim();
+      if (damage === "detached HEAD") {
+        git(env, made.folder, "checkout", "--detach");
+        write(made.folder, "a.txt", "detached\n");
+        commitAll(env, made.folder, "detached");
+      } else if (damage === "rebase") {
+        mkdirSync(join(gitDir, "rebase-merge"));
+      } else {
+        write(made.folder, "a.txt", "staged\n");
+        git(env, made.folder, "add", "a.txt");
+        write(made.folder, "a.txt", "working\n");
+      }
+      const index = readFileSync(join(gitDir, "index"));
+      if (damage === "unreadable link") chmodSync(link, 0);
+      else rmSync(link);
+      const remove = async () => {
+        const { fingerprint } = await checked(scene, made);
+        return scene.worktrees.remove(scene.project, record(made), {
+          fingerprint,
+          deleteUnpushed: true,
+        });
+      };
+      await expect(remove()).rejects.toMatchObject({
+        code: damage === "rebase" ? errorCode.operationInProgress : errorCode.gitFailed,
+      });
+      expect(readFileSync(join(gitDir, "index"))).toEqual(index);
+    },
+  );
+
   test("a worktree whose .git file is damaged: present is false, only Git's record of it goes, and its files stay", async () => {
     const scene = open();
     const beside = await create(scene, { hint: "beside" });
@@ -1242,6 +1277,22 @@ describe("rolling back a planned worktree", () => {
     await scene.worktrees.rollBack(scene.project, planOf(made));
     expect(branches()).toEqual(["main"]);
     expect(scene.logs.at(-1)).toMatch(/^Worktree roll-back for the project .* ended with ok after/);
+  });
+
+  test("rolling back preserves staged work when the link is unreadable", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "staged" });
+    write(made.folder, "a.txt", "staged\n");
+    git(env, made.folder, "add", "a.txt");
+    write(made.folder, "a.txt", "working\n");
+    const link = join(made.folder, ".git");
+    for (const mode of [0, 0o644]) {
+      chmodSync(link, mode);
+      await expect(scene.worktrees.rollBack(scene.project, planOf(made))).rejects.toMatchObject({
+        code: errorCode.gitFailed,
+      });
+    }
+    expect(git(env, made.folder, "show", ":a.txt")).toBe("staged\n");
   });
 
   test("rolling back a symbolic branch preserves main", async () => {
