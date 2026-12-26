@@ -278,6 +278,10 @@ class ConversationTest {
             )
         show { key(index.intValue) { Shown(examples[index.intValue]) } }
         for ((i, item) in examples.withIndex()) {
+            if (item.content is ItemContent.SessionMove) {
+                assertTrue(conversationRows(listOf(item)).isEmpty())
+                continue
+            }
             compose.runOnIdle { index.intValue = i }
             val id = item.seq.toInt()
             if (item.content is ItemContent.Agent) {

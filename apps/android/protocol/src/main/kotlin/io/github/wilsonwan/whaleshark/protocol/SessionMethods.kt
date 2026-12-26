@@ -525,6 +525,7 @@ object SessionMethods {
             )
             .plus(SideChats.methods)
             .plus(GoingBack.methods)
+            .plus(SessionMoves.methods)
             .plus(Missions.methods)
             .associateBy { it.name }
 }

@@ -94,6 +94,7 @@ export function readerRows(
     tight = false;
   }
   for (const item of items) {
+    if (item.kind === "session-move") continue;
     let label: string | undefined;
     if (startsTurn(item) || item.kind === "agent-switch") {
       finish();

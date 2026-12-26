@@ -1,3 +1,4 @@
+import { sessionMoveMethods } from "./session-move-methods.ts";
 import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
@@ -286,10 +287,10 @@ export interface MethodSpec {
 }
 
 /**
- * A server answers exactly these methods, and a client checks each result against its entry.
+ * A client checks each result against its entry.
  * Objects drop the fields they do not know.
  */
-export const methods = {
+const serverMethods = {
   "browser.announce": browserAnnounce,
   "browser.filmEnded": browserFilmEnded,
   ...mcpMethods,
@@ -656,17 +657,22 @@ export const methods = {
   ...missionMethods,
 } as const satisfies Record<string, MethodSpec>;
 
-export type MethodName = keyof typeof methods;
+export const methods = { ...serverMethods, ...sessionMoveMethods } as const satisfies Record<
+  string,
+  MethodSpec
+>;
+export type RequestMethodName = keyof typeof methods;
+export type MethodName = keyof typeof serverMethods;
 
-export type Params<M extends MethodName> = z.input<(typeof methods)[M]["params"]>;
+export type Params<M extends RequestMethodName> = z.input<(typeof methods)[M]["params"]>;
 
 /** A method's params, as parsed by its schema: what a server's handler is given. */
-export type ParsedParams<M extends MethodName> = z.output<(typeof methods)[M]["params"]>;
+export type ParsedParams<M extends RequestMethodName> = z.output<(typeof methods)[M]["params"]>;
 
-export type Result<M extends MethodName> = z.output<(typeof methods)[M]["result"]>;
+export type Result<M extends RequestMethodName> = z.output<(typeof methods)[M]["result"]>;
 
 export function isMethodName(name: string): name is MethodName {
-  return Object.hasOwn(methods, name);
+  return Object.hasOwn(serverMethods, name);
 }
 
 export interface EventSpec {

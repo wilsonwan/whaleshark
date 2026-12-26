@@ -73,6 +73,7 @@ class SessionExamplesTest {
         when (val c = item.content) {
             ItemContent.Unknown -> Unit
             is ItemContent.Compaction -> compareFields(raw, c)
+            is ItemContent.SessionMove -> compareFields(raw, c)
             is ItemContent.AgentSwitch -> compareFields(raw, c)
             is ItemContent.Subagent -> compareFields(raw, c)
             is ItemContent.Page -> compareFields(raw, c)
@@ -357,6 +358,8 @@ class SessionExamplesTest {
                                         )
                                     }
                                 }
+                                (value is SessionMove || value is ItemContent.SessionMove) &&
+                                    it.name == "computer" -> fields
                                 value is EntityData.Session && it.name == "worktree" ->
                                     fields["worktree"]?.jsonObject?.get("state")
                                 else -> fields[it.name]
@@ -875,6 +878,27 @@ class SessionExamplesTest {
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
             "sideChats.restore" -> SideChats.restore(p.str("chat"))
+            "sessions.inspectMove" -> SessionMoves.inspect(session())
+            "sessions.startMove" ->
+                SessionMoves.start(session(), p.str("computer"), p.str("ticket"), p.flag("code"))
+            "sessions.stopMove" -> SessionMoves.stop(session())
+            "sessions.reclaimMove" -> SessionMoves.reclaim(session())
+            "sessions.expectMove" -> {
+                val wanted = p.obj("wanted")
+                SessionMoves.expect(
+                    p.str("computer"),
+                    session(),
+                    p.str("project"),
+                    MoveChoice(
+                        wanted.str("agent"),
+                        wanted["model"]?.jsonPrimitive?.contentOrNull,
+                        wanted["thinkingLevel"]?.jsonPrimitive?.contentOrNull,
+                        PermissionMode.entries.single { it.wire == wanted.str("mode") },
+                    ),
+                    p.flag("code"),
+                    p.num("bytes"),
+                )
+            }
             "sessions.points" -> GoingBack.points(session())
             "sessions.goBack" -> GoingBack.goBack(session(), p.str("item"), lostFilesAnswer(p))
             "sessions.undoGoBack" -> GoingBack.undo(session(), lostFilesAnswer(p))
@@ -1238,6 +1262,11 @@ class SessionExamplesTest {
                 "sideChats.stop",
                 "sideChats.delete",
                 "sideChats.restore",
+                "sessions.inspectMove",
+                "sessions.expectMove",
+                "sessions.startMove",
+                "sessions.stopMove",
+                "sessions.reclaimMove",
                 "sessions.points",
                 "sessions.goBack",
                 "sessions.undoGoBack",
@@ -1360,6 +1389,8 @@ class SessionExamplesTest {
                     is LogPage,
                     is LogMatches,
                     is ForgeStartText,
+                    is MoveInspection,
+                    is MoveOffer,
                     is GoneBack,
                     is GitStatus -> compareFields(raw, result)
                     is SideChat -> compareFields(raw["chat"], result)

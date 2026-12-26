@@ -59,6 +59,7 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
     case "compaction":
     case "page":
     case "proof":
+    case "session-move":
     case "thinking":
     case "unknown":
       return;

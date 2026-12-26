@@ -1,3 +1,5 @@
+import { entityIdSchema, maxEntityIdLength } from "./names.ts";
+import { sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
@@ -14,8 +16,7 @@ export { maxMachineNameLength, serverIdSchema };
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
-/** The longest entity `id`, in characters. */
-export const maxEntityIdLength = 200;
+export { entityIdSchema, maxEntityIdLength };
 /** The longest directory epoch, in characters. */
 export const maxEpochLength = 100;
 export const maxDisplayNameLength = 64;
@@ -79,9 +80,6 @@ export const runOutcomeSchema = z.enum([
   "failed",
   "interrupted",
 ]);
-
-/** An entity's `id`: 1 to 200 characters, opaque to clients. */
-export const entityIdSchema = boundedText(maxEntityIdLength);
 
 const watchWord = z.string().regex(/^[a-z-]{1,16}$/);
 export const watchSummarySchema = z.object({
@@ -569,6 +567,7 @@ export const entityKinds = {
     data: z
       .object({
         project: entityIdSchema,
+        move: sessionMoveSchema.optional(),
         startedBy: entityIdSchema.nullable().optional(),
         /** The automation whose run started it. It stays after the automation was deleted. */
         schedule: scheduleIdSchema.optional(),
