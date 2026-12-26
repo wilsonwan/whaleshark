@@ -62,6 +62,7 @@ export class Keeper {
   readonly #followers = new Set<Follower>();
   readonly #stop = new AbortController();
   #isHub = false;
+  #generation = 0;
   #problem: string | undefined;
   #admitting: Promise<unknown> = Promise.resolve();
 
@@ -80,6 +81,7 @@ export class Keeper {
 
   /** Takes the role on, or gives it up with every line, computer and notice. */
   use(isHub: boolean): void {
+    if (this.#isHub !== isHub) this.#generation++;
     this.#isHub = isHub;
     this.#problem = undefined;
     if (isHub) {
@@ -182,7 +184,11 @@ export class Keeper {
 
   /** One after the other, so that two apps that add the same computer leave one line. */
   admit(params: ParsedParams<"hub.admit">): Promise<Admitted> {
-    const admitted = this.#admitting.then(() => this.#admit(params));
+    const generation = this.#generation;
+    const admitted = this.#admitting.then(() => {
+      this.#checkGeneration(generation);
+      return this.#admit(params);
+    });
     this.#admitting = admitted.catch(() => {});
     return admitted;
   }
@@ -262,7 +268,6 @@ export class Keeper {
   }
 
   async #admit(params: ParsedParams<"hub.admit">): Promise<Admitted> {
-    this.checkHub();
     const { computer, name, again } = params;
     if (this.#isRemoved(computer)) {
       if (!again) return { state: "removed" };
@@ -301,6 +306,7 @@ export class Keeper {
     if (others.some((member) => member.key === key))
       return { message: `Another computer of this hub uses the key of ${name}.` };
 
+    const generation = this.#generation;
     const { signal } = this.#stop;
     const hubName = computerName(hostname(), displayName());
     const found = await findOwnSsh(account, hubName, signal);
@@ -308,7 +314,7 @@ export class Keeper {
     const { user, addresses, accepts } = found;
     if (!addresses.length) return noAddress(account, hubName);
 
-    this.#checkStill(computer);
+    this.#checkStill(computer, generation);
     const known = members.find((member) => member.computer === computer);
     const before = this.#lineOf(computer);
     if (known?.key === key && before !== undefined && this.#hasLine(before)) {
@@ -333,7 +339,9 @@ export class Keeper {
     try {
       const refused = await accepts(line);
       if (refused) return refused;
-      this.#checkStill(computer);
+      this.#checkStill(computer, generation);
+      if (!this.#hasLine(id))
+        throw new MethodError(errorCode.superseded, "The hub line was removed. Try again.");
       const now = clock.now();
       db.prepare(
         "INSERT OR REPLACE INTO hub_members (computer, line, name, key, added_at, last_at) VALUES (?, ?, ?, ?, ?, NULL)",
@@ -346,9 +354,15 @@ export class Keeper {
     return { user, addresses };
   }
 
-  /** The person can turn the hub off, or remove the computer, while it is being added. */
-  #checkStill(computer: string): void {
+  #checkGeneration(generation: number): void {
     this.checkHub();
+    if (generation !== this.#generation)
+      throw new MethodError(errorCode.superseded, "The hub changed. Try again.");
+  }
+
+  /** The person can turn the hub off, or remove the computer, while it is being added. */
+  #checkStill(computer: string, generation: number): void {
+    this.#checkGeneration(generation);
     if (this.#isRemoved(computer))
       throw new MethodError(errorCode.superseded, "The computer was removed from the hub.");
   }

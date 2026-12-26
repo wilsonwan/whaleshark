@@ -1,12 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Directory } from "../directory.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
-import type { Way, WayToHub } from "./courier.ts";
-import { Member } from "./member.ts";
+import { atEachAddress, type Delivery, type Way, type WayToHub } from "./courier.ts";
+import { Member, retryMs } from "./member.ts";
 
 const [hubId, thirdId] = ["1", "3"].map(
   (digit) => `${digit.repeat(8)}-0000-4000-8000-000000000000`,
@@ -31,12 +31,14 @@ beforeEach(() => {
 afterEach(() => rmSync(dataDir, { recursive: true, force: true }));
 
 /** A computer that joined its hub, and what it tried there since. */
-async function joined() {
+async function joined(withdraw?: (to: WayToHub, signal: AbortSignal) => Promise<Delivery>) {
   const clock = new TestClock();
   const db = memoryDatabase();
   const ways: WayToHub[] = [];
   const sent: unknown[] = [];
-  const start = () => {
+  const withdrawals: WayToHub[] = [];
+  const answers: Delivery[] = [];
+  const start = (hub: string | null = hubId) => {
     const member = new Member({
       db,
       dataDir,
@@ -46,14 +48,21 @@ async function joined() {
       takeOwn: () => {},
       automationName: () => undefined,
       changed: () => {},
-      deliver: async (to, notices) => {
+      deliver: async (to, notices, signal, devices) => {
+        if (devices) {
+          expect(devices.on).toBe(false);
+          withdrawals.push(to);
+          const answer = withdraw ? await withdraw(to, signal) : (answers.shift() ?? "taken");
+          if (answer === "taken") to.devices?.({ hub: hubId, seq: 0, devices: [], removed: [] });
+          return answer;
+        }
         ways.push(to);
         sent.push(notices);
         return "taken";
       },
       network: () => "home",
     });
-    member.use(hubId, false);
+    member.use(hub, false);
     member.start();
     return member;
   };
@@ -70,7 +79,7 @@ async function joined() {
     member.stop();
     return { member: start() };
   };
-  return { member, db, ways, sent, pass, restart };
+  return { member, db, ways, sent, pass, restart, start, withdrawals, answers };
 }
 
 test("a computer keeps up with where its hub is, also after a restart", async () => {
@@ -144,4 +153,58 @@ test("what a hub told is over when the computer joins again or gets another hub"
   expect(lamp.member.way!.addresses).toEqual([typed]);
   lamp.member.use(thirdId, false);
   expect(lamp.member.way).toBeUndefined();
+});
+
+test.each(["taken", "gone", "refused"] as const)(
+  "leaving retries until the old hub answers %s, even after a restart",
+  async (answer) => {
+    const lamp = await joined();
+    lamp.answers.push("unreachable", "unreachable", answer);
+    lamp.member.withdrawDevices();
+    lamp.member.use(null, false);
+    await lamp.pass(0);
+    const folder = lamp.withdrawals[0]!.folder;
+    await lamp.pass(retryMs[0]);
+    expect(lamp.withdrawals).toHaveLength(2);
+    expect(existsSync(join(folder, "key"))).toBe(true);
+    lamp.member.stop();
+    const again = lamp.start(null);
+    await lamp.pass(1000);
+    expect(lamp.withdrawals).toHaveLength(3);
+    expect(lamp.withdrawals[2]).toMatchObject({ folder, addresses: [typed], user: way.user });
+    expect(existsSync(folder)).toBe(false);
+    again.stop();
+    lamp.start(null);
+    await lamp.pass(60_000);
+    expect(lamp.withdrawals).toHaveLength(3);
+  },
+);
+
+test("a withdrawal reaches the hub after four slow addresses", async () => {
+  const clock = new TestClock();
+  const tried: string[] = [];
+  const lamp = await joined(async (to, signal) => {
+    const result = await atEachAddress(
+      to,
+      async ({ address }, seconds) => {
+        tried.push(address);
+        if (address === typed.address) return { state: "taken" as const };
+        clock.advance(seconds * 1000);
+        return { state: "unreachable" as const };
+      },
+      signal,
+    );
+    return result.state;
+  });
+  lamp.member.way!.told!([local, moved, tailnet, at("10.98.7.3")]);
+  using _timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    clock.setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  lamp.member.withdrawDevices();
+  lamp.member.use(null, false);
+  await lamp.pass(0);
+  expect(tried).toHaveLength(5);
+  expect(existsSync(lamp.withdrawals[0]!.folder)).toBe(false);
 });

@@ -1,5 +1,14 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -12,6 +21,7 @@ import {
   type ParsedParams,
 } from "@whaleshark/protocol";
 import { keptWays, leadsElsewhere, sameWay, wayKey } from "../../../../packages/ways/src/ways.ts";
+import { readJsonFile, writeJsonFile } from "../dictation/json-file.ts";
 import type { Directory } from "../directory.ts";
 import { isSystemError, osReason } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
@@ -39,6 +49,10 @@ const gatherMs = 1000;
 const second = 1000;
 const minute = 60 * second;
 export const retryMs = [5, 15, 60, 5 * 60, 15 * 60, 30 * 60].map((seconds) => seconds * second);
+
+function pauseMs(failures: number): number {
+  return retryMs[Math.min(failures, retryMs.length) - 1]!;
+}
 
 /** The most addresses to keep of what the hub tells. Those of joining stay beside them. */
 const maxTold = 4;
@@ -76,7 +90,7 @@ export class Member {
   readonly #outbox: Outbox;
   readonly #folder: string;
   readonly #leavingFolder: string;
-  #leaving: AbortController | undefined;
+  readonly #leaving = new Set<AbortController>();
   #hub: string | null = null;
   #isHub = false;
   #key: string | undefined;
@@ -93,8 +107,7 @@ export class Member {
   constructor(options: MemberOptions) {
     this.#options = options;
     this.#folder = join(options.dataDir, "hub");
-    this.#leavingFolder = join(options.dataDir, "hub-leaving");
-    rmSync(this.#leavingFolder, { recursive: true, force: true });
+    this.#leavingFolder = join(options.dataDir, "hub-withdrawals");
     this.#outbox = new Outbox(options.db);
     options.directory.observeSessions({
       log: options.log,
@@ -130,6 +143,9 @@ export class Member {
   /** Call it once the directory holds every session and automation. */
   start(): void {
     this.#started = true;
+    if (existsSync(this.#leavingFolder))
+      for (const name of readdirSync(this.#leavingFolder))
+        this.#withdraw(join(this.#leavingFolder, name));
     for (const subject of this.#outbox.standing.keys()) this.#check(subject);
     this.#soon();
   }
@@ -137,37 +153,55 @@ export class Member {
   withdrawDevices() {
     const way = this.way;
     if (!way || !this.#hasKeyFile()) return;
-    this.#endWithdrawal();
-    const folder = this.#leavingFolder;
+    const folder = join(this.#leavingFolder, randomUUID());
+    mkdirSync(this.#leavingFolder, { recursive: true, mode: 0o700 });
+    writeJsonFile(join(this.#folder, "way.json"), { user: way.user, addresses: way.addresses });
     renameSync(this.#folder, folder);
-    const leaving = new AbortController();
-    this.#leaving = leaving;
-    const signal = AbortSignal.any([leaving.signal, AbortSignal.timeout(10000)]);
-    const send = this.#options.deliver ?? deliverOverSsh;
-    void send({ ...way, folder }, [], signal, {
-      on: false,
-      applied: 0,
-      elsewhere: [],
-      description: null,
-    })
-      .catch((error: unknown) => {
-        if (!leaving.signal.aborted)
-          this.#options.log(`Could not withdraw this computer from the hub: ${osReason(error)}`);
-      })
-      .finally(() => {
-        if (this.#leaving === leaving) this.#endWithdrawal();
-      });
+    this.#withdraw(folder);
   }
 
-  #endWithdrawal() {
-    if (!this.#leaving) return;
-    this.#leaving.abort();
-    this.#leaving = undefined;
-    rmSync(this.#leavingFolder, { recursive: true, force: true });
+  #withdraw(folder: string) {
+    const { clock, deliver = deliverOverSsh, log } = this.#options;
+    const leaving = new AbortController();
+    this.#leaving.add(leaving);
+    let failures = 0;
+    let timer: unknown;
+    leaving.signal.addEventListener("abort", () => clock.clearTimeout(timer));
+    const attempt = async () => {
+      try {
+        const way = readJsonFile(join(folder, "way.json")) as Pick<Way, "user" | "addresses">;
+        let confirmed = false;
+        const state = await deliver(
+          {
+            ...way,
+            folder,
+            devices: () => {
+              confirmed = true;
+            },
+          },
+          [],
+          leaving.signal,
+          { on: false, applied: 0, elsewhere: [], description: null },
+        );
+        if (leaving.signal.aborted) return;
+        if (confirmed || state === "gone" || state === "refused") {
+          rmSync(folder, { recursive: true, force: true });
+          this.#leaving.delete(leaving);
+          return;
+        }
+      } catch (error) {
+        if (leaving.signal.aborted) return;
+        log(`Could not withdraw this computer from the hub: ${osReason(error)}`);
+      }
+      failures++;
+      timer = clock.setTimeout(() => void attempt(), pauseMs(failures));
+    };
+    void attempt();
   }
 
   stop(): void {
-    this.#endWithdrawal();
+    for (const leaving of this.#leaving) leaving.abort();
+    this.#leaving.clear();
     this.#started = false;
     this.#cancel();
   }
@@ -269,9 +303,18 @@ export class Member {
       throw new MethodError(errorCode.notAllowed, "Another hub is chosen on this computer.");
   }
 
+  answered(session: string, request: string): void {
+    const subject = subjectOf({ session });
+    if (this.#outbox.standing.get(subject)?.request?.id === request) this.#end(subject);
+  }
+
   #check(subject: string): void {
     const notice = this.#started && this.#outbox.standing.get(subject);
     if (!notice || stands(notice, this.#options.directory, this.#options.clock.now())) return;
+    this.#end(subject);
+  }
+
+  #end(subject: string): void {
     this.#outbox.end(subject, this.#options.clock.now());
     this.#soon();
   }
@@ -281,7 +324,7 @@ export class Member {
     if (!this.#started || this.#running || !this.#hasWork()) return;
     const since = this.#last ? this.#options.clock.now() - this.#last.at : Infinity;
     if (this.#failures > 0 && since < minute) {
-      if (this.#timer === undefined) this.#rest(this.#pause());
+      if (this.#timer === undefined) this.#rest(pauseMs(this.#failures));
       return;
     }
     this.#wait(gatherMs);
@@ -292,17 +335,16 @@ export class Member {
     return this.#way !== undefined && (this.#untested || this.#outbox.waits);
   }
 
-  #pause(): number {
-    return retryMs[Math.min(this.#failures, retryMs.length) - 1]!;
-  }
-
   #wait(ms: number): void {
     this.#options.clock.clearTimeout(this.#timer);
     this.#timer = this.#options.clock.setTimeout(() => {
       this.#timer = undefined;
-      this.#send().catch((error: unknown) =>
-        this.#options.log(`Could not hand notices to the hub: ${osReason(error)}`),
-      );
+      this.#send().catch((error: unknown) => {
+        this.#options.log(`Could not hand notices to the hub: ${osReason(error)}`);
+        if (!this.#started || this.#timer !== undefined) return;
+        this.#failures++;
+        this.#rest(pauseMs(this.#failures));
+      });
     }, ms);
   }
 
@@ -370,7 +412,7 @@ export class Member {
     } else {
       this.#failures++;
       this.#untested = delivery !== "gone" && delivery !== "refused";
-      if (this.#hasWork()) this.#rest(this.#pause());
+      if (this.#hasWork()) this.#rest(pauseMs(this.#failures));
     }
     this.#options.changed();
   }

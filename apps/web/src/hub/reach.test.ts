@@ -150,3 +150,20 @@ test("says for each computer whether the hub leads to it, and offers no switch w
   shelf!.disconnect();
   expect(texts()[2]).toEqual(["Cedar", "The hub is not connected", true]);
 });
+
+test("a computer left out can lead to the others when it becomes the hub", async () => {
+  const { hub, asked } = await chosen("Shelf", "Desk", "Lamp");
+  hub.letReach(true);
+  await flush();
+  hub.leaveOut(idOf(2), true);
+  await flush();
+  await hub.choose(idOf(2));
+  await flush();
+  const next = { hub: idOf(2), on: true };
+  expect(asked()[1]!.at(-1)).toEqual(next);
+  hub.letReach(false);
+  await flush();
+  hub.letReach(true);
+  await flush();
+  expect(asked()[1]!.at(-1)).toEqual(next);
+});

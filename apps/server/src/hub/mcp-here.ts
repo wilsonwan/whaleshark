@@ -84,11 +84,15 @@ export class McpHere implements HubServersForAgents {
         name: String(name),
         status: String(status),
       }));
-    this.joined();
+    this.#reset();
   }
 
   /** Call it when there is another way to the hub. */
   joined(): void {
+    if (this.#line.state !== "open") this.#reset();
+  }
+
+  #reset(): void {
     this.#moving?.abort();
     this.#gaveUpWaiting = false;
     this.#line.reset();

@@ -131,10 +131,13 @@ function computer(
       }
       hub.made(notice);
     },
+    undefined,
+    (session, request) => hub.answered(session, request),
   );
   const keysPath = join(home, ".ssh/authorized_keys");
   return {
     hub,
+    notifications,
     db,
     clock,
     directory,
@@ -713,7 +716,11 @@ test("a removed computer hands over nothing, loses its notices, and comes back o
   expect(kiln.state()).toMatchObject({ members: [{ computer: lampId }], removed: [] });
 });
 
-test("a computer removed while it is being added stays out", async () => {
+test.each([
+  ["removed", /removed/],
+  ["hub restarted", /hub changed/],
+  ["line deleted", /line/],
+] as const)("a computer stays out if admission is interrupted: %s", async (change, reason) => {
   let asked = () => {};
   const asking = new Promise<void>((resolve) => (asked = resolve));
   let answer = (_taken: "accepted") => {};
@@ -731,9 +738,13 @@ test("a computer removed while it is being added stays out", async () => {
   const admitted = app.call("hub.admit", { computer: lampId, name: "Lamp", key: publicKey(1) });
   await asking;
   expect(kiln.keys()).toContain("whaleshark-hub");
-  app.call("hub.remove", { computer: lampId, name: "Lamp" });
+  if (change === "removed") app.call("hub.remove", { computer: lampId, name: "Lamp" });
+  else if (change === "hub restarted") {
+    kiln.choose(null);
+    kiln.choose(hubId);
+  } else writeFileSync(kiln.keysPath, "");
   answer("accepted");
-  await expect(admitted).rejects.toThrow(/removed/);
+  await expect(admitted).rejects.toThrow(reason);
   expect(kiln.keys()).toBe("");
   expect(kiln.state().members).toEqual([]);
 });
@@ -952,4 +963,59 @@ test("device exchanges back off for ten failures and reset after success or a lo
   await change(false);
   await expectReset();
   devices.stop();
+});
+
+test("a queued notice leaves after writing becomes possible again, even while idle", async () => {
+  const lamp = await joined();
+  lamp.session({});
+  lamp.session(failed());
+  lamp.db.exec("PRAGMA query_only = ON");
+  await pass(lamp);
+  expect(lamp.sent).toEqual([]);
+  expect(lamp.log.at(-1)).toContain("Could not hand notices");
+  lamp.db.exec("PRAGMA query_only = OFF");
+  await pass(lamp, retryMs[0]!);
+  expect(lamp.sent).toMatchObject([[{ session: "s1", cause: "failed" }]]);
+});
+
+test("answering a coordinator ends only that question for phones catching up", async () => {
+  const { kiln } = await hubWith();
+  kiln.session({ mission: { id: "m1" } });
+  kiln.notifications.about("s1", { cause: "needs-you", request: { id: "q2", kind: "question" } });
+  await pass(kiln);
+  const catchUp = () => client(kiln.hub).call("hub.follow", {});
+  kiln.notifications.answered("s1", "q1");
+  await pass(kiln);
+  expect(catchUp()).toMatchObject({ notices: [{ notice: { request: { id: "q2" } } }] });
+  kiln.notifications.answered("s1", "q2");
+  await pass(kiln);
+  expect(catchUp()).toMatchObject({ notices: [{ notice: { session: "s1", ended: true } }] });
+});
+
+test("turning the hub off cancels admissions still waiting for SSH discovery", async () => {
+  let searches = 0;
+  const kiln = computer(hubId, {
+    ssh: {
+      ...takesAll,
+      find: async (...args) => {
+        if (++searches === 1) {
+          kiln.choose(null);
+          kiln.choose(hubId);
+        }
+        return takesAll.find!(...args);
+      },
+    },
+  });
+  kiln.choose(hubId);
+  const app = client(kiln.hub);
+  const admission = (computer: string) =>
+    app.call("hub.admit", { computer, name: "Lamp", key: publicKey(1) });
+  const first = admission(lampId);
+  const queued = admission(thirdId);
+  await Promise.all(
+    [first, queued].map(async (result) => {
+      await expect(result).rejects.toThrow(/hub changed/);
+    }),
+  );
+  expect(kiln.state().members).toEqual([]);
 });
