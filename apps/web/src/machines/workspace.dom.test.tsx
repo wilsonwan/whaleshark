@@ -958,3 +958,27 @@ test("a kept message goes only to its own computer when sent", async () => {
   expect(a.waiting()).not.toContain("sessions.send");
   await act(async () => b.replyTo("sessions.send", result({})));
 });
+
+test("the desktop shortcut starts dictation on the connected computer of the session", async () => {
+  writeSavedSetting("dictation.computer", build);
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(row(build + "/s05")!);
+  const begin = vi.spyOn(workspace.tools.get(build)!.dictation, "begin");
+  const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
+  await user.click(button("Settings"));
+  await user.click(
+    within(await screen.findByRole("navigation", { name: "Settings pages" })).getByRole("button", {
+      name: "Keyboard shortcuts",
+    }),
+  );
+  await user.click(button("Change shortcut for Dictate"));
+  await user.keyboard("{Control>}j{/Control}");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.keyboard("{Control>}j{/Control}");
+  await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+  expect(here).not.toHaveBeenCalled();
+  await user.click(button("Stop dictation"));
+});

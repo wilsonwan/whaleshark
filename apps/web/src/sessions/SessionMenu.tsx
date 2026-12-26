@@ -1,6 +1,7 @@
 import { startAnewFeature } from "@whaleshark/protocol";
 import { RefreshCw, Ellipsis, MessagesSquare, PanelRight } from "lucide-react";
 import { useState, useRef, type ReactNode } from "react";
+import { useSavedSetting } from "../saved-settings";
 import { commandById, runCommand } from "../commands/registry";
 import { sessionDraft } from "../composer";
 import { currentView, useHistory } from "../history/history";
@@ -26,6 +27,7 @@ import { RowMenuItems } from "./RowMenu";
   items of its page.
 */
 export function SessionMenu({ children }: { children?: ReactNode }) {
+  useSavedSetting("keyboard.shortcuts");
   const root = useSource();
   const [anew, setAnew] = useState<{ id: string; agent: string }>();
   const state = useSourceState();

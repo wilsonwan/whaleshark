@@ -254,6 +254,7 @@ object SettingNames {
             "bottom.height",
             "forge.width",
             "automations.width",
+            "keyboard.shortcuts",
             "dictation.shortcut",
             "dictation.microphone",
             "readAloud.deviceVoice",

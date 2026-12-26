@@ -105,6 +105,28 @@ function orderOf(names: readonly string[], count = maxNames, length = maxNameLen
   };
 }
 
+function shortcuts() {
+  type Choices = Readonly<Record<string, string | null>>;
+  return {
+    kind: "shortcuts" as const,
+    initial: {} as Choices,
+    read: (value: unknown): Choices | undefined => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+      const entries = Object.entries(value);
+      if (
+        entries.length > maxNames ||
+        !entries.every(
+          ([name, keys]) =>
+            name.length <= maxNameLength &&
+            (keys === null || (typeof keys === "string" && keys.length <= maxNameLength)),
+        )
+      )
+        return undefined;
+      return value as Choices;
+    },
+  };
+}
+
 function computers() {
   return {
     kind: "computers" as const,
@@ -223,6 +245,7 @@ export const savedSettings = {
   "dictation.cloud": everywherePerComputer(yesNo(false)),
   "dictation.provider": everywherePerComputer(oneOf([...cloudProviders, null], null)),
   "dictation.sendRecordings": everywhere(yesNo(false)),
+  "keyboard.shortcuts": onDevice(shortcuts()),
   "dictation.shortcut": onDevice(oneOf(["auto", "toggle", "hold"], "auto")),
   /** The id the browser engine gives a microphone, or empty for the system's default. */
   "dictation.microphone": onDevice(text("")),

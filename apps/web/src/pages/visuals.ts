@@ -1,3 +1,4 @@
+import { watchSavedSettings } from "../saved-settings";
 import { commandBindings, nativeCommand } from "../commands/native";
 import { plainText } from "../git/paths";
 import { getLayout, subscribeLayout, updateLayout, withTools } from "../layout/layout";
@@ -443,7 +444,11 @@ export class Visuals {
         this.#publish();
       },
     });
-    const registered = commandBindings();
+    let registered = commandBindings();
+    const stopKeys = watchSavedSettings(["keyboard.shortcuts"], () => {
+      registered = commandBindings();
+      this.desktop?.shortcuts(registered);
+    });
     this.desktop?.shortcuts(registered);
     const unlisten = this.desktop?.onChange((event) => {
       const visual = [...this.#visuals.values()].find((v) => v.key?.load === event.load);
@@ -506,6 +511,7 @@ export class Visuals {
       unwatch();
       unlayout();
       unselect();
+      stopKeys();
       unlisten?.();
       this.full = null;
       for (const visual of this.#visuals.values()) {

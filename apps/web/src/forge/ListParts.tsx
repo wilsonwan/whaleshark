@@ -1,3 +1,4 @@
+import { useCommandShortcut } from "../commands";
 import { Search, RefreshCw } from "lucide-react";
 import { createContext, useContext, type ReactNode, type Ref } from "react";
 import { IconButton } from "../ui/IconButton";
@@ -116,6 +117,7 @@ export function ListFrame({
   create?: ReactNode;
   children: ReactNode;
 }) {
+  const shortcut = useCommandShortcut("forge.refresh");
   const picker = useContext(ForgePicker);
   return (
     <>
@@ -132,7 +134,7 @@ export function ListFrame({
           {filters}
           <IconButton
             label="Refresh"
-            shortcut="F5"
+            shortcut={shortcut}
             icon={<RefreshCw />}
             disabled={refresh.disabled}
             onClick={refresh.run}

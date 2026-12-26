@@ -138,6 +138,7 @@ export const forEveryDeviceExamples: readonly {
   { name: "later.version", value: { any: ["thing"] }, everywhere: true },
   { name: "messageTextSize", value: 16, everywhere: false },
   { name: "reader.mode", value: "Full", everywhere: false },
+  { name: "keyboard.shortcuts", value: { "session.new": "Ctrl+J" }, everywhere: false },
   { name: "reader.expandReasoning", value: true, everywhere: false },
   { name: "notify.finished", value: "off", everywhere: false },
   { name: "dictation.modelComputer", value: server, everywhere: true },

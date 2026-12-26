@@ -540,6 +540,23 @@ test("an app shortcut pressed in a page works as in the app", async () => {
   expect(document.activeElement).toBe(button("Full screen"));
 });
 
+test("open pages register a changed shortcut and drop the old one", async () => {
+  const { loaded, show, desktop, report } = await setup();
+  await loaded(1);
+  await show();
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      "palette.open": "Ctrl+J",
+      "terminal.next": "Ctrl+U",
+    }),
+  );
+  const keys = desktop.shortcuts.mock.calls.at(-1)![0] as { key: string; ctrl: boolean }[];
+  expect(keys.some((k) => k.ctrl && k.key === "u")).toBe(false);
+  expect(keys.some((k) => k.ctrl && k.key === "k")).toBe(false);
+  report({ state: "shortcut", shortcut: keys.findIndex((k) => k.ctrl && k.key === "j") });
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
+});
+
 test("a change of the app's look reaches pages at once, without a new load", async () => {
   const { loaded, show, desktop } = await setup();
   await loaded(1);

@@ -518,8 +518,13 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-Press Ctrl+K to find a session, a folder or a command. In conversations, `"connection lost" timeout`
-finds messages with those two words together in that order and `timeout` anywhere in the message.
+On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+In conversations, `"connection lost" timeout` finds messages with those two words together in that
+order and `timeout` anywhere in the message.
+
+To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
+shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
+**Reset** or **Reset all** brings back the usual keys.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
 without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not

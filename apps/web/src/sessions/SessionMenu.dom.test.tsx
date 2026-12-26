@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history";
@@ -125,6 +126,16 @@ test("the session menu hides suggestions without a writer", async () => {
   await user.click(menuButton());
   await screen.findByRole("menu");
   expect(items()).not.toContain("Suggest a new name");
+});
+
+test("the session menu follows a changed shortcut and leaves out a removed one", async () => {
+  const { user } = await start();
+  await user.click(menuButton());
+  await screen.findByRole("menu");
+  act(() => writeSavedSetting("keyboard.shortcuts", { "session.sideChat": "Alt+J" }));
+  expect(items()).toContain("Side chatAlt+J");
+  act(() => writeSavedSetting("keyboard.shortcuts", { "session.sideChat": null }));
+  expect(items()).toContain("Side chat");
 });
 
 test("Rename turns the title in the header into a field, and focus returns to the menu", async () => {
