@@ -6,6 +6,7 @@ import {
   type RefObject,
 } from "react";
 import { newKey, ready, useConnection, useSource, type AgentCapabilities } from "../sessions";
+import { tooLong } from "./length";
 import { addFiles } from "./attachments";
 import type { Chip, Draft } from "./drafts";
 
@@ -16,6 +17,7 @@ export interface PastedText {
   start: number;
   end: number;
   into: string;
+  retryOnly?: boolean;
 }
 
 function followEdit(paste: PastedText, value: string) {
@@ -50,17 +52,22 @@ export function usePaste(
   const inline = useRef(false);
   const caret = useRef<number | undefined>(undefined);
   const chips = draft.read().chips;
-  function putIn(chip: Chip) {
+  function putIn(chip: Chip, original = false) {
     const paste = chip.paste;
     const element = field.current;
     if (!paste || disabled || !element || !draft.read().chips.includes(chip)) return;
-    const original = chip.state === "failed";
     const start = original ? paste.start : element.selectionStart;
     const end = original ? paste.end : element.selectionEnd;
     const text = paste.text.replace(/\r\n?/gu, "\n");
+    const next = value.slice(0, start) + text + value.slice(end);
+    if (tooLong(next, draft.read().excerpts)) {
+      if (original) paste.retryOnly = true;
+      draft.update({ failure: "The pasted text is too long to fit in this message." });
+      return;
+    }
     caret.current = start + text.length;
     draft.remove(chip);
-    change(value.slice(0, start) + text + value.slice(end));
+    change(next);
     element.focus();
   }
 
@@ -74,8 +81,10 @@ export function usePaste(
       if (chip.paste && (chip.state === "uploading" || chip.state === "failed"))
         followEdit(chip.paste, value);
     }
-    const failed = chips.find((chip) => chip.paste && chip.state === "failed");
-    if (failed) putIn(failed);
+    const failed = chips.find(
+      (chip) => chip.paste && !chip.paste.retryOnly && chip.state === "failed",
+    );
+    if (failed) putIn(failed, true);
   });
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -113,7 +122,6 @@ export function usePaste(
       })
     ) {
       event.preventDefault();
-      draft.update({ failure: null });
     }
     return true;
   }
@@ -124,5 +132,12 @@ export function usePaste(
     },
     paste,
     putIn,
+    retry: (chip: Chip) => {
+      if (!connected || disabled || !chip.paste || !draft.read().chips.includes(chip)) return;
+      chip.paste.retryOnly = true;
+      const file = new File([chip.paste.text], "Pasted text.txt", { type: "text/plain" });
+      const error = addFiles(source, draft, [file], capabilities, chip.paste);
+      if (error) draft.update({ failure: error });
+    },
   };
 }

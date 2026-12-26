@@ -295,7 +295,7 @@ export function MessageField({
           retry={
             offline || !ready(connection)
               ? undefined
-              : (chip) => retryRecording(source, draft, chip)
+              : (chip) => (chip.paste ? paste.retry(chip) : retryRecording(source, draft, chip))
           }
           putIn={paste.putIn}
           disabled={readOnly}

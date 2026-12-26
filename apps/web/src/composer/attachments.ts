@@ -20,6 +20,8 @@ export function sizeText(bytes: number) {
 
 export function blockedBy(all: readonly Chip[], chosen?: AgentCapabilities) {
   const chips = usableChips(all);
+  if (all.some((chip) => chip.state === "gone" && chip.paste))
+    return "Try uploading the pasted text again or remove it.";
   if (chips.some((chip) => chip.state === "uploading")) return "Waiting for uploads";
   if (chips.some((chip) => chip.state === "failed")) return "Remove the attachments that failed";
   if (chosen && !chosen.audio && chips.some(({ file }) => file.kind === "audio"))
@@ -94,7 +96,8 @@ export function addFiles(
       size: file.size,
       kind: file.type.startsWith("image/") ? "image" : "file",
     };
-    const reason = refusal(draft.read().chips, info, capabilities);
+    const others = draft.read().chips.filter((chip) => !paste || chip.paste !== paste);
+    const reason = refusal(others, info, capabilities);
     if (reason) {
       if (errors.length < maxMessageAttachments)
         errors.push(`${cut(file.name, maxAttachmentNameLength)}: ${reason}`);
@@ -108,7 +111,7 @@ export function addFiles(
       controller: new AbortController(),
       paste,
     } as const;
-    draft.update({ chips: [...draft.read().chips, chip] });
+    draft.update({ chips: [...others, chip], failure: null });
     void upload(source, draft, file, chip).finally(finished);
   }
   return errors.join(" ");

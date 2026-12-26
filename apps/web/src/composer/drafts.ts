@@ -10,6 +10,7 @@ import {
 } from "@whaleshark/protocol";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import {
+  newKey,
   useConnection,
   type Copied,
   type ConnectionStatus,
@@ -19,6 +20,7 @@ import {
   type Failure,
 } from "../sessions";
 import {
+  onlyPasteCopiesChanged,
   readDraft,
   savedPlaces,
   watchDrafts,
@@ -29,6 +31,7 @@ import {
   type SavedMessage,
   type StartedFrom,
 } from "./draft-store";
+import { tooLong } from "./length";
 import { joinExcerpts, type Excerpt } from "./excerpts";
 import { unsentPlaces, writeUnsent } from "./unsent-store";
 
@@ -70,23 +73,25 @@ export const hiddenKeyText = "A key in this message was not kept. Add it again b
 
 const keptFullText = "You can keep up to 20 messages in this session.";
 
-const gone = (file: Attachment): Chip => ({ state: "gone", file, message: goneAttachmentText });
+const gone = (file: Attachment, paste?: PastedText): Chip => ({
+  state: "gone",
+  file,
+  paste,
+  message: paste
+    ? "The server no longer has this attachment. Try uploading it again."
+    : goneAttachmentText,
+});
 
 export function uploaded(
-  files: readonly Attachment[] = [],
+  files: readonly (DraftFile & { pasted?: string })[] = [],
   failure?: Failure,
-  original: readonly Chip[] = [],
 ): Chip[] {
-  return files.map((file) => {
-    const paste = original.find(
-      (chip) => chip.state === "ready" && chip.file.id === file.id,
-    )?.paste;
-    const chip: Chip =
-      failure?.message === expiredAttachmentText &&
+  return files.map(({ pasted, ...file }) => {
+    const paste = pasted ? restoredPaste(pasted) : undefined;
+    return failure?.message === expiredAttachmentText &&
       (!failure.attachment || failure.attachment === file.id)
-        ? gone(file)
-        : { state: "ready", file, since: Date.now() };
-    return paste ? { ...chip, paste } : chip;
+      ? gone(file, paste)
+      : { state: "ready", file, since: Date.now(), paste };
   });
 }
 
@@ -105,7 +110,11 @@ export const backAgain = (chips: readonly Chip[], again: readonly string[] = [])
   );
 
 export function readyFiles(chips: readonly Chip[]) {
-  return chips.flatMap((chip) => (chip.state === "ready" ? [chip.file] : []));
+  return chips.flatMap((chip) =>
+    chip.state === "ready"
+      ? [chip.paste ? { ...chip.file, pasted: chip.paste.text } : chip.file]
+      : [],
+  );
 }
 
 /** The chips a message can go with: all but those the server no longer has. */
@@ -151,13 +160,36 @@ type SavedPart = Pick<
   "text" | "excerpts" | "issue" | "from" | "base" | "chips" | "replaces"
 >;
 
+function restoredPaste(text: string, id = newKey()): PastedText {
+  return {
+    id,
+    text,
+    lines: 1 + (text.match(/\r\n?|\n/gu)?.length ?? 0),
+    start: 0,
+    end: 0,
+    into: "",
+    retryOnly: true,
+  };
+}
+
+function pendingPaste(text: string, id?: string): Chip {
+  return {
+    state: "failed",
+    file: { name: "Pasted text.txt", size: new TextEncoder().encode(text).length, kind: "file" },
+    message: "The upload was interrupted. Try again.",
+    paste: restoredPaste(text, id),
+  };
+}
+
 function reopened(saved: SavedDraft | null): SavedPart {
   const { text = "", excerpts = [], issue, from, base, replaces, files = [] } = saved ?? {};
   const oldest = Date.now() - pendingAttachmentKeepMs;
-  const chips = files.map(({ file, since, again }): Chip => {
+  const chips = files.map(({ file, since, again, pasted }): Chip => {
     if (again) return { state: "ready", file, again };
-    return since > oldest ? { state: "ready", file, since } : gone(file);
+    const paste = pasted ? restoredPaste(pasted) : undefined;
+    return since > oldest ? { state: "ready", file, since, paste } : gone(file, paste);
   });
+  for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
   return { text, excerpts, issue, from, base, replaces, chips };
 }
 
@@ -171,14 +203,25 @@ function toSave(state: DraftState, project: string | undefined) {
 
 function messageToSave(state: DraftState) {
   const { text, excerpts, issue, from, base, replaces } = state;
-  const files = state.chips.flatMap((chip) =>
-    chip.state === "ready"
-      ? [{ file: chip.file, since: chip.since ?? 0, ...(chip.again && { again: chip.again }) }]
-      : chip.state === "gone"
-        ? [{ file: chip.file, since: 0 }]
-        : [],
+  const files = state.chips.flatMap((chip) => {
+    const pasted = chip.paste?.text;
+    if (chip.state === "ready")
+      return [
+        {
+          file: chip.file,
+          pasted,
+          since: chip.since ?? 0,
+          ...(chip.again && { again: chip.again }),
+        },
+      ];
+    return chip.state === "gone" ? [{ file: chip.file, pasted, since: 0 }] : [];
+  });
+  const pending = state.chips.flatMap((chip) =>
+    chip.paste && (chip.state === "uploading" || chip.state === "failed")
+      ? [{ id: chip.paste.id, pasted: chip.paste.text }]
+      : [],
   );
-  if (!text && !excerpts.length && !files.length && !replaces) return null;
+  if (!text && !excerpts.length && !files.length && !pending.length && !replaces) return null;
   return {
     text,
     excerpts,
@@ -187,6 +230,7 @@ function messageToSave(state: DraftState) {
     base,
     replaces,
     ...(state.failure === hiddenKeyText && { hidden: true as const }),
+    ...(pending.length && { pending }),
     ...(files.length && { files }),
   };
 }
@@ -198,7 +242,7 @@ function bothTexts(mine: string, theirs: string) {
 }
 
 function chipKey(chip: Chip) {
-  if (!("id" in chip.file)) return chip;
+  if (!("id" in chip.file)) return chip.paste?.id ?? chip;
   return JSON.stringify([chip.file.id, chip.state === "ready" ? chip.file.restoredBy : undefined]);
 }
 
@@ -224,6 +268,7 @@ export class Draft {
   /** What this window last read or wrote in the store. */
   #stored: string | null = null;
   #saved = "null";
+  #omitted = false;
   #project: string | undefined;
   #dropped = false;
 
@@ -265,13 +310,18 @@ export class Draft {
     this.#save();
   }
 
+  #changed({ raw, saved }: ReturnType<typeof readDraft>) {
+    return raw !== this.#stored && (!saved || !onlyPasteCopiesChanged(this.#stored, saved));
+  }
+
   #save() {
     if (!this.#place || JSON.stringify(toSave(this.#state, this.#project)) === this.#saved) return;
-    const { raw, saved } = readDraft(this.#place);
-    if (raw !== this.#stored) this.#join(saved);
+    const current = readDraft(this.#place);
+    if (this.#changed(current)) this.#join(current.saved);
     const next = toSave(this.#state, this.#project);
     const written = writeDraft(this.#place, next);
-    if (written !== undefined) this.#stored = written;
+    if (written.raw !== undefined) this.#stored = written.raw;
+    this.#omitted = written.omitted;
     this.#saved = JSON.stringify(next);
   }
 
@@ -302,11 +352,16 @@ export class Draft {
     if (!this.#place) return;
     const { raw, saved } = readDraft(this.#place);
     const mine = this.#state;
-    if (raw === this.#stored || hideKeys(mine.text) !== mine.text) return;
+    if (!this.#changed({ raw, saved }) || hideKeys(mine.text) !== mine.text) return;
     this.#stored = raw;
+    this.#omitted = false;
     this.#project = saved?.project ?? this.#project;
     const theirs = reopened(saved);
-    const kept = mine.chips.filter(({ state }) => state === "uploading" || state === "failed");
+    const kept = mine.chips.filter(
+      (chip) =>
+        (chip.state === "uploading" || chip.state === "failed") &&
+        !theirs.chips.some((other) => chipKey(other) === chipKey(chip)),
+    );
     const own = new Map(mine.chips.map((chip) => [chipKey(chip), chip]));
     this.#state = {
       ...mine,
@@ -355,6 +410,11 @@ export class Draft {
       ...change,
     };
     this.#save();
+    if (this.#omitted)
+      this.#state = {
+        ...this.#state,
+        note: "There is not enough space to keep all pasted text after you close the app.",
+      };
     for (const listener of this.#listeners) listener();
   }
 
@@ -398,7 +458,7 @@ export class Draft {
     const place = this.#place;
     if (!place) return false;
     const current = readDraft(place);
-    if (current.raw !== this.#stored) {
+    if (this.#changed(current)) {
       if (hideKeys(this.#state.text) !== this.#state.text) {
         this.#join(current.saved);
         this.#stored = current.raw;
@@ -407,12 +467,13 @@ export class Draft {
       return false;
     }
     const next = toSave({ ...this.#state, ...change, kept }, this.#project);
-    const raw = writeDraft(place, next);
+    const { raw, omitted } = writeDraft(place, next);
     if (raw === undefined) {
       this.update({ failure: "Could not save kept messages on this device." });
       return false;
     }
     this.#stored = raw;
+    this.#omitted = omitted;
     this.#saved = JSON.stringify(next);
     this.update({ ...change, kept });
     return true;
@@ -466,18 +527,47 @@ export const unsavedText = "The message was not changed. Your version is in the 
 
 export type KeptWhy = Pick<DraftState, "failure"> | Required<Pick<DraftState, "note">>;
 
-export function editDraft(text: string, attachments: readonly Attachment[] = []) {
+export function editDraft(
+  text: string,
+  attachments: readonly Attachment[] = [],
+  excerpts: readonly Excerpt[] = [],
+) {
   const draft = new Draft();
-  draft.update({ text, chips: uploaded(attachments) });
+  draft.update({ text, excerpts, chips: uploaded(attachments) });
   return draft;
 }
 
-export function keepEdit(draft: Draft, edit: Draft, original: string, why: KeptWhy) {
+export function keepEdit(
+  draft: Draft,
+  edit: Draft,
+  original: string,
+  why: KeptWhy,
+  originalFiles: readonly Attachment[] = [],
+) {
   const { text, chips } = edit.read();
-  const words = [text === original ? "" : text, ...chips.map((chip) => chip.paste?.text)]
-    .filter(Boolean)
-    .join("\n");
-  if (words) keepWords(draft, words, why);
+  const current = draft.read();
+  const words = text === original ? "" : text;
+  const added = (chip: Chip) =>
+    chip.paste &&
+    !(chip.state === "ready" && originalFiles.some((file) => file.id === chip.file.id));
+  const pastes = chips.filter(added);
+  const all = joined(current.text, words, ...pastes.map((chip) => chip.paste?.text));
+  if (!words && !pastes.length) return;
+  if (tooLong(all, current.excerpts)) {
+    const combined = joined(current.text, words);
+    const separate = words && tooLong(combined, current.excerpts);
+    edit.dropUploads();
+    draft.update({
+      text: separate ? current.text : combined,
+      chips: [
+        ...current.chips,
+        ...(separate ? [pendingPaste(words)] : []),
+        ...edit.read().chips.filter(added),
+      ],
+      failure: null,
+      ...why,
+    });
+  } else draft.update({ text: all, failure: null, ...why });
 }
 
 /** Puts words after what stands in the box, and says why they are there. */

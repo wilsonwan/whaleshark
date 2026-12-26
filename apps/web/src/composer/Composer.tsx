@@ -42,7 +42,6 @@ import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import {
-  type Chip,
   backAgain,
   draftFor,
   sentBefore,
@@ -231,11 +230,9 @@ export function Composer({
       again,
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     spans?: readonly Span[],
-    pastes?: readonly Chip[],
   ) => {
-    onSent();
     const at = Date.now();
-    unsent.add(
+    const saved = unsent.add(
       {
         key: newKey(),
         at,
@@ -280,12 +277,24 @@ export function Composer({
               end: span.end + shift,
             })),
           ].slice(-spanLimit),
-          chips: [...backAgain(uploaded(files, outcome.failure, pastes), again), ...current.chips],
+          chips: [...backAgain(uploaded(files, outcome.failure), again), ...current.chips],
           ...(replaces && !current.replaces && { replaces }),
           failure: outcome.failure.message,
         });
       },
     );
+    if (!saved) {
+      draft.update({
+        ...(!spans && { text, chips: uploaded(files), taking: null }),
+        failure: "The message could not be saved for sending. Free some space and try again.",
+      });
+      return;
+    }
+    if (spans) {
+      draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
+      field.current?.focus();
+    }
+    onSent();
     void unsent.send(source);
   };
 
@@ -300,8 +309,6 @@ export function Composer({
       draft.update({ failure });
       return;
     }
-    draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
-    field.current?.focus();
     const trim = text.indexOf(current);
     deliver(
       { text: current, delivery, excerpts, files, replaces, again: sentBefore(chips) },
@@ -312,7 +319,6 @@ export function Composer({
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
-      chips.filter((chip) => chip.paste),
     );
   };
 

@@ -173,9 +173,16 @@ class Unsent {
 
   /** `settled` hears once whether the server took it. */
   add(message: UnsentMessage, settled?: Settled) {
+    this.follow();
+    const messages = [...this.#messages, message];
+    const result = writeUnsent(this.place, messages);
+    if (!result.saved && message.state === "waiting") return false;
     if (settled) this.#settled.set(message.key, settled);
     if (this.#messages.length) this.#waited.add(message.key);
-    this.#change((all) => [...all, message]);
+    this.#messages = messages;
+    this.#raw = result.raw;
+    this.#notify();
+    return true;
   }
 
   putBack(removal: Removed) {

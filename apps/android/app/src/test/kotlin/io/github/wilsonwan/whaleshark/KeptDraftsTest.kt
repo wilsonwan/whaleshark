@@ -280,6 +280,35 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun unfinishedPasteReturnsReadyToRetry() {
+        val drafts = load()
+        val key = "ghp_" + "a1B2".repeat(9)
+        val text = "x".repeat(5001)
+        drafts[inSession] = Draft("Explain", chips = listOf(UploadChip(pastedFile("$text $key"))))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        assertFalse(key in kept().single())
+        val back = load()[inSession]
+        assertEquals("Explain", back.text)
+        assertFalse(back.sendable)
+        assertEquals("$text ghp_••••••••a1B2", back.chips.single().pasted)
+        assertTrue(back.chips.single().state is ChipState.Failed)
+    }
+
+    @Test
+    fun pastedKeysAreMaskedInTheDraftAndTheTextSetAside() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val files = DraftFiles { phone.root }
+        val paste = SavedFile(file("paste"), 0, pasted = key)
+        val aside = SavedText("", listOf(paste))
+        files.write(SavedDraft(inSession, "", files = listOf(paste), aside = aside))
+        assertFalse(key in kept().single())
+        val saved = files.read().single()
+        assertTrue(saved.hidden)
+        assertEquals("ghp_••••••••a1B2", saved.files.single().pasted)
+        assertEquals(saved.files, saved.aside?.files)
+    }
+
+    @Test
     fun aKeyIsNeverWrittenAndThePersonIsTold() {
         val key = "ghp_" + "a1B2".repeat(9)
         val drafts = load()
