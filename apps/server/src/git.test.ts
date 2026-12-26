@@ -38,6 +38,7 @@ import {
   type GitEnvironment,
 } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
+import { TestClock } from "./test-sessions.ts";
 import { systemSessionClock } from "./timeline.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
@@ -59,6 +60,7 @@ afterEach(() => {
 });
 
 interface HarnessOptions {
+  clock?: TestClock;
   environment?: GitEnvironment;
   wrap?: (run: RunGit) => RunGit;
 }
@@ -83,12 +85,15 @@ function open(path = repo, options: HarnessOptions = {}) {
   const logs: string[] = [];
   const { environment } = options;
   const run =
-    environment === undefined
+    environment === undefined && options.clock === undefined
       ? sharedRun
-      : gitRunner({ environment: () => Promise.resolve(environment), clock: systemSessionClock });
+      : gitRunner({
+          environment: () => Promise.resolve(environment ?? env),
+          clock: options.clock ?? systemSessionClock,
+        });
   const reader = new GitReader({
     runGit: options.wrap?.(run) ?? run,
-    clock: systemSessionClock,
+    clock: options.clock ?? systemSessionClock,
     targets: new GitTargets({
       db,
       projects: {
@@ -1286,6 +1291,71 @@ describe("a failing diff", () => {
 });
 
 describe("the folder and the repository", () => {
+  test("a commit outside the server replaces the status behind the next page", async () => {
+    for (let i = 0; i < 1002; i++) write(repo, String(i), "original");
+    commitAll(env, repo);
+    for (let i = 0; i < 1002; i++) write(repo, String(i), "changed");
+    const { reader, project, status } = open();
+    const first = await status();
+    expect(first.next).toBeDefined();
+    commitAll(env, repo);
+    const last = await reader.status({ target: { project }, after: first.next });
+    expect(last.repository?.head).not.toBe(first.repository?.head);
+    expect(last.repository?.entries).toEqual([]);
+  });
+
+  test("another repository can read status between pages", async () => {
+    const other = join(root, "other");
+    initRepository(env, other);
+    let listings = 0;
+    const { reader, project, projectFor, status } = open(repo, {
+      wrap: (run) => (command) => {
+        if (command.args[0] === "status" && command.cwd === repo) listings++;
+        return run(command);
+      },
+    });
+    for (const folder of [repo, other])
+      for (let i = 0; i < 1001; i++) write(folder, String(i), "file");
+    const first = await status();
+    await status({ project: projectFor(other) });
+    const last = await reader.status({ target: { project }, after: first.next });
+    expect(last.repository?.entries).toHaveLength(1);
+    expect(listings).toBe(1);
+  });
+
+  test("successive status pages reuse one listing until a refresh or expiry", async () => {
+    const clock = new TestClock();
+    let listings = 0;
+    const stdout = Buffer.from(
+      Array.from(
+        { length: 100_000 },
+        (_, i) => `1 .M N... 100644 100644 100644 a b file${String(i).padStart(5, "0")}\0`,
+      ).join(""),
+    );
+    const { reader, project, status } = open(repo, {
+      clock,
+      wrap: (run) => (command) => {
+        if (command.args[0] !== "status") return run(command);
+        listings++;
+        return Promise.resolve({ code: 0, stdout, stderr: "", cut: false });
+      },
+    });
+    const target = { project };
+    let page = await status();
+    for (let i = 1; i < 100; i++) {
+      page = await reader.status({ target, after: page.next });
+      expect(page.repository?.entries[0]?.path).toBe(`file${String(i * 1000).padStart(5, "0")}`);
+      expect(listings).toBe(1);
+    }
+    expect(page.next).toBeUndefined();
+    await status();
+    const first = await status();
+    expect(listings).toBe(3);
+    clock.advance(60_000);
+    await reader.status({ target, after: first.next });
+    expect(listings).toBe(4);
+  });
+
   test("status pages list all new files before the first commit", async () => {
     for (let i = 0; i < 1001; i++) write(repo, "new" + String(i).padStart(4, "0"), "new");
     const { reader, project, status } = open();

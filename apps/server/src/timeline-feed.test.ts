@@ -16,7 +16,7 @@ import type { AdapterEvent } from "./adapter.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { Directory } from "./directory.ts";
 import { idleCloseMs, maxQueued, maxSessions, Sessions } from "./sessions.ts";
-import type { StoredItem } from "./session-store.ts";
+import { commandsRanQuery, type StoredItem } from "./session-store.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 import {
   MemoryProcesses,
@@ -161,6 +161,14 @@ describe("the edits of a timeline", () => {
     expect(earlier).toMatchObject({ older: false, commandsRan: false });
     expect([...earlier.items, ...newest.items]).toEqual(
       fetchAll(session).filter((item) => item.kind === "tool"),
+    );
+  });
+
+  test("earlier command checks search only commands by session and sequence", () => {
+    const { db } = setup();
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${commandsRanQuery}`).all("session", 20000);
+    expect(plan.map((row) => row.detail).join(" ")).toContain(
+      "timeline_commands (session_id=? AND seq<?)",
     );
   });
 

@@ -446,6 +446,12 @@ export function archivedSessionCount(db: DatabaseSync): number {
   );
 }
 
+const ranCommand =
+  "json_extract(body, '$.tool.kind') = 'command' AND json_extract(body, '$.status') <> 'declined'";
+export const commandsRanQuery = `SELECT EXISTS (
+  SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ? AND ${ranCommand}
+) AS ran`;
+
 export class SessionStore {
   readonly db: DatabaseSync;
   readonly links: LinkStore;
@@ -482,6 +488,8 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.links = new LinkStore(db);
+    db.exec(`CREATE INDEX IF NOT EXISTS timeline_commands ON timeline_items (session_id, seq)
+      WHERE ${ranCommand}`);
     db.exec(`CREATE TABLE IF NOT EXISTS session_model_choices (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       fast INTEGER NOT NULL,
@@ -538,9 +546,7 @@ export class SessionStore {
     this.#edits = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'edit' ORDER BY seq DESC",
     );
-    this.#commandsRan = db.prepare(
-      "SELECT EXISTS (SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'command' AND json_extract(body, '$.status') <> 'declined') AS ran",
-    );
+    this.#commandsRan = db.prepare(commandsRanQuery);
     this.#changed = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
     );

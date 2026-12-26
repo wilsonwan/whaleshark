@@ -39,6 +39,7 @@ import {
   type DiffRequest,
   type GitDiff,
   type GitStatus,
+  type GitStatusEntry,
 } from "../git/source";
 import { shownHunks } from "../requests/model";
 import { useSavedSetting } from "../saved-settings";
@@ -788,6 +789,11 @@ function GitChanges({
   );
 }
 
+function statusKey(entry: GitStatusEntry) {
+  const group = entry.kind === "changed" && entry.staged ? "staged" : entry.kind;
+  return `${group}:${entry.path}`;
+}
+
 function Uncommitted({
   session,
   look,
@@ -830,8 +836,8 @@ function Uncommitted({
       refresh();
       return;
     }
-    const entries = new Map(listed.entries.map((entry) => [entry.path, entry]));
-    for (const entry of next.entries) entries.set(entry.path, entry);
+    const entries = new Map(listed.entries.map((entry) => [statusKey(entry), entry]));
+    for (const entry of next.entries) entries.set(statusKey(entry), entry);
     setLoaded({
       first,
       repository: { ...next, entries: [...entries.values()] },

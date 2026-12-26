@@ -32,6 +32,7 @@ import io.github.wilsonwan.whaleshark.protocol.PullPlan
 import io.github.wilsonwan.whaleshark.protocol.PullProposal
 import io.github.wilsonwan.whaleshark.protocol.PullReading
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.StatusCursor
 import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.gitCommit
 import io.github.wilsonwan.whaleshark.protocol.gitCreateBranch
@@ -269,14 +270,20 @@ internal class GitWork(
     val leftOut
         get() = choosable.filter { it.leftOut && !chosen(it) }
 
+    val needsAllPages
+        get() = left.isNotEmpty() || included.isNotEmpty()
+
+    private val pendingExclusions
+        get() = left.isNotEmpty() && repository?.let { !it.complete || it.truncated } == true
+
     /** Whether every file goes in, apart from those that are [leftOut]. */
     val allChosen
-        get() = choosable.all { it.leftOut || chosen(it) }
+        get() = !pendingExclusions && choosable.all { it.leftOut || chosen(it) }
 
     private var explicitChoice by mutableStateOf(before.known != null)
 
     private val serverChooses
-        get() = !explicitChoice && choosable.all { chosen(it) != it.leftOut }
+        get() = !explicitChoice && !pendingExclusions && choosable.all { chosen(it) != it.leftOut }
 
     val usesIndex
         get() = serverChooses && (repository?.counts?.staged ?: 0L) > 0L
@@ -725,9 +732,10 @@ internal class GitWork(
         get() = machine.connection?.features?.contains(PULL_PUBLISH_EXPECTED) == true
 
     private suspend fun SessionActions.Writes.checkedStatus(
-        expected: GitRepository? = null
+        expected: GitRepository? = null,
+        after: StatusCursor? = null,
     ): SessionResult<GitStatus> =
-        when (val latest = send(gitStatus(target))) {
+        when (val latest = send(gitStatus(target, after))) {
             is SessionResult.Failure -> latest
             is SessionResult.Success -> {
                 val repo = latest.value.repository
@@ -872,8 +880,25 @@ internal class GitWork(
                 val repo =
                     status.repository ?: return SessionResult.Failure("Refresh and try again.")
                 val selected = selection.files.map { it.path }.toSet()
-                val staged = repo.entries.filter { it.staged != null }
-                if (!repo.complete || staged.size.toLong() != repo.counts.staged)
+                val staged = repo.entries.filterTo(mutableListOf()) { it.staged != null }
+                var after = status.next
+                while (repo.complete && staged.size < repo.counts.staged && after != null) {
+                    val page =
+                        when (val latest = checkedStatus(repo, after)) {
+                            is SessionResult.Failure -> return latest
+                            is SessionResult.Success -> latest.value
+                        }
+                    val more = page.repository ?: break
+                    if (!more.complete || more.counts.staged != repo.counts.staged) break
+                    val before = staged.size
+                    more.entries.filterTo(staged) { it.staged != null }
+                    if (before == staged.size || page.next == after) break
+                    after = page.next
+                }
+                if (
+                    !repo.complete ||
+                        staged.distinctBy { it.path }.size.toLong() != repo.counts.staged
+                )
                     return SessionResult.Failure("Cannot check all staged files.")
                 val excluded = staged.filter { it.path !in selected }
                 if (excluded.any { it.unstaged != null || it.submodule })

@@ -131,16 +131,16 @@ function open(folder = repo, options: SceneOptions = {}) {
       },
     },
   });
+  const reader = new GitReader({ runGit, clock, targets, log: () => {} });
   const writer = new GitWriter({
     dataDir: root,
     runGit,
     clock,
     targets,
-    slots: new GitWriteSlots(),
+    slots: new GitWriteSlots((dir) => reader.clearStatus(dir)),
     log: (line) => logs.push(line),
     branchNaming: () => ({ branchPrefix: "me/", branchNaming: "prefix" }),
   });
-  const reader = new GitReader({ runGit, clock, targets, log: () => {} });
   const projectFor = (path: string): Target => {
     const id = projectId(path);
     paths.set(id, path);
@@ -176,6 +176,7 @@ function open(folder = repo, options: SceneOptions = {}) {
   };
   return {
     writer,
+    reader,
     logs,
     target,
     projectFor,
@@ -288,6 +289,16 @@ function conflict(dir: string): void {
 }
 
 describe("git.stage", () => {
+  test("staging invalidates the next status page", async () => {
+    for (let i = 0; i <= 1000; i++) write(repo, String(i).padStart(4, "0"), "x");
+    const scene = open();
+    const first = await scene.status();
+    expect(first.next).toEqual({ group: 3, path: "0999" });
+    await scene.stage({ paths: ["1000"] });
+    const next = await scene.reader.status({ target: scene.target, after: first.next });
+    expect(next.repository?.entries).toEqual([]);
+  });
+
   test("stages three files with a space, a newline and a leading dash in their names", async () => {
     const names = ["with space.txt", "new\nline.txt", "-dash.txt"];
     for (const name of names) write(repo, name, "x\n");
