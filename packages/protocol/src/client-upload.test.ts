@@ -285,3 +285,29 @@ test("a failed data write closes the carrier with the cause and settles the uplo
   await expect(client.upload({ name: "a", bytes: bytesOf(1) })).rejects.toBeInstanceOf(CallError);
   expect(close).toHaveBeenCalledWith(failure);
 });
+
+test("a sliced upload waits for space and reads just the next frame", async () => {
+  const fake = fakeServer();
+  fake.setUnsent(maxUploadUnsentBytes);
+  const read = vi.fn(async (_at: number, length: number) => new Uint8Array(length));
+  const upload = fake.client.upload({ name: "lake.mp4", size: maxDataBytes + 7, read });
+  expect(read).not.toHaveBeenCalled();
+  fake.setUnsent(0);
+  fake.carrierSendsEverything();
+  await flush();
+  expect(read.mock.calls).toEqual([
+    [0, maxDataBytes],
+    [maxDataBytes, 7],
+  ]);
+  expect(fake.frames().map((f) => f.data.length)).toEqual([maxDataBytes, 7]);
+  fake.send({ type: "reply", id: fake.requests()[0]!.id, result: { attachment } });
+  await upload;
+});
+
+test("a failed slice on an older server reports a read error without sending a new method", async () => {
+  const fake = fakeServer();
+  await expect(
+    fake.client.upload({ name: "clip.mp4", size: 1, read: async () => new Uint8Array() }),
+  ).rejects.toThrow("The file could not be read. Attach it again.");
+  expect(fake.requests().map((request) => request.method)).toEqual(["attachments.upload"]);
+});

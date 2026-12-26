@@ -29,6 +29,7 @@ const platforms = ["linux", "windows", "macos"] as const;
 export type DesktopPlatform = (typeof platforms)[number];
 
 export interface Desktop {
+  media?: (...args: unknown[]) => unknown;
   mcpSignIn?: Bridge;
   update?: DesktopUpdate;
   /** The system the app runs on. Missing in a browser. */
@@ -181,6 +182,7 @@ export function readDesktop(source: unknown): Desktop {
   const releaseNotes = part(readReleaseNotes, "releaseNotes");
   return {
     ...(mcpSignIn && { mcpSignIn }),
+    ...(callable(desktop?.media) && { media: desktop.media }),
     ...(platform && { platform }),
     ...(path && {
       droppedPath: async (file: File) => {

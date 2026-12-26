@@ -2,6 +2,7 @@ import type { PastedText } from "./paste";
 import { begin } from "../update/current";
 import {
   maxAttachmentNameLength,
+  maxDataBytes,
   maxFileBytes,
   maxImageBytes,
   maxMessageAttachmentBytes,
@@ -70,16 +71,17 @@ async function upload(
   } = chip;
   const machine = machineOf(source.getConnection());
   const fail = (message: string) => draft.finish(chip, { state: "failed", file: info, message });
-  let bytes: Uint8Array;
+  let bytes: Uint8Array | File;
   try {
-    bytes = new Uint8Array(await file.arrayBuffer());
+    bytes = file.size > maxDataBytes ? file : new Uint8Array(await file.arrayBuffer());
   } catch {
     fail("The file could not be read. Attach it again.");
     return;
   }
   if (signal.aborted) return;
   if (machineOf(source.getConnection()) !== machine) return fail(appFailures.connection_lost);
-  if (bytes.byteLength !== info.size) return fail("The file changed while it was being read.");
+  if ("byteLength" in bytes && bytes.byteLength !== info.size)
+    return fail("The file changed while it was being read.");
   const outcome = await source.upload(info.name, bytes, signal);
   if (!outcome.ok) return fail(outcome.failure.message);
   draft.finish(chip, {

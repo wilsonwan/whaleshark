@@ -1,3 +1,4 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
 import { unescaped } from "./picture-path";
 
 /** A file that a text names, with the line it points at. */
@@ -26,8 +27,13 @@ function fileIn(word: string, allowBare: boolean): FileName | undefined {
   if (word.length > longestName || /^[a-z][a-z0-9+.-]+:\/\/|^www\.|^mailto:/i.test(word)) return;
   const line = lineAfterColon.exec(word) ?? lineAfterHash.exec(word);
   const name = line ? word.slice(0, line.index) : word;
-  const bare = allowBare && codeName.test(name);
-  if (!extension.test(name) && !folderThenName.test(name) && !bare) return;
+  if (
+    !extension.test(name) &&
+    !(name.lastIndexOf(".") > 0 && mediaTypeFor(name)) &&
+    !folderThenName.test(name) &&
+    !(allowBare && codeName.test(name))
+  )
+    return;
   return line ? { name, line: Number(line[1]) } : { name };
 }
 

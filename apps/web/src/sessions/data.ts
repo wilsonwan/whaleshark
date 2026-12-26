@@ -1,4 +1,5 @@
 import { defaultMachine } from "./default-machine";
+import type { Playback } from "../media";
 import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
@@ -597,7 +598,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
-    ...args: [...T, name: string, bytes: Uint8Array, signal: AbortSignal]
+    ...args: [...T, name: string, bytes: Uint8Array | File, signal: AbortSignal]
   ) => Promise<Outcome<Attachment>>;
   /** Uploads a WAV recording as an attachment of the kind `audio`. */
   uploadRecording: (
@@ -605,6 +606,9 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Attachment>>;
   /** The bytes of a stored recording. */
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
+  openMedia: (
+    ...args: [...T, source: Params<"media.read">["source"], name: string, version?: string]
+  ) => Promise<Outcome<Playback>>;
   /** A picture of a message, as a `data:` URL. */
   favicon: (session: string, host: string) => Promise<Outcome<string | null>>;
   readPicture: (session: string, picture: MessagePicture) => Promise<Outcome<string>>;

@@ -24,10 +24,9 @@ import { Revealed } from "../ui/Revealed";
 import { Film, sentenceAt } from "./film";
 import { frameOf } from "./frame";
 import { MarkedPicture } from "./MarkedPicture";
-import { momentText } from "./notes";
 import type { StageProps } from "./PictureStage";
 import type { Note } from "./reviews";
-import { type Moment, TimeLine } from "./TimeLine";
+import { type Moment, momentText, TimeLine } from "../ui/TimeLine";
 import { useVideo } from "./use-video";
 
 type Video = Extract<ProofShows, { kind: "video" }>;

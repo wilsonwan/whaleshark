@@ -24,6 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.MEDIA
+import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** False when Android does not take the text, such as one that is too long for it. */
@@ -383,12 +386,25 @@ private fun MarkdownBlocks(
         }
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
+                val folder = LocalSessionFolder.current
+                val connection =
+                    LocalAnswerFiles.current?.machine?.link?.state?.collectAsState()?.value
+                        as? Connected
+                val wide = mutableSetOf<Int>()
+                if (MEDIA in connection?.features.orEmpty()) {
+                    for (row in block.rows) row.forEachIndexed { column, cell ->
+                        if (folder.names(cell.fileWords(named)).any(::isMediaName)) wide.add(column)
+                    }
+                }
                 block.rows.forEachIndexed { index, cells ->
                     Row {
-                        for (cell in cells) Box(
-                            Modifier.width(144.dp).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
-                        ) {
-                            RichText(cell, index == 0, reveal, named, open)
+                        cells.forEachIndexed { column, cell ->
+                            val width = if (column in wide) 280.dp else 144.dp
+                            Column(
+                                Modifier.width(width).padding(top = 4.dp, end = 8.dp, bottom = 4.dp)
+                            ) {
+                                RichText(cell, index == 0, reveal, named, open)
+                            }
                         }
                     }
                     HorizontalDivider()
@@ -505,5 +521,10 @@ private fun RichText(
                 piece(formatted.subSequence(start, end))
                 start = end
             }
+        }
+    if (files != null)
+        for (path in places.values.map { it.path }.distinct()) {
+            if (isMediaName(path))
+                MediaFile(files.machine, MediaSource.File(files.session, path), path)
         }
 }

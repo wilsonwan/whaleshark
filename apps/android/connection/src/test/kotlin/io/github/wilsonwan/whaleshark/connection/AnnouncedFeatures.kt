@@ -42,6 +42,7 @@ internal val announcedFeatures =
         "replace-side-chat",
         "file-names",
         "file-views",
+        "media",
         "go-on",
         "sessions-go-on",
         "going-back",

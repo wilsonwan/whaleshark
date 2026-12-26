@@ -806,6 +806,23 @@ describe("uploading through the preload", () => {
   const bytes = new Uint8Array([1]);
   const invalid = { outcome: "failure", reason: "invalid" };
 
+  test("reads only the requested part of a large remote attachment", async () => {
+    const { machines, raw, choose } = desktop();
+    const server = machines.server(forge);
+    choose(forge, 1);
+    const file = new File(["abc"], "film.mp4");
+    const slice = vi.spyOn(file, "slice");
+    raw.upload.mockImplementationOnce(async (_, read) => {
+      if (typeof read !== "function") throw new Error();
+      expect(
+        new Uint8Array(await (read as (at: number, size: number) => Promise<ArrayBuffer>)(1, 2)),
+      ).toEqual(Uint8Array.of(98, 99));
+      return answer;
+    });
+    await server.upload({ name: file.name, size: 3 }, file, new AbortController().signal);
+    expect(slice).toHaveBeenCalledWith(1, 3);
+  });
+
   test("forwards only the bytes in the view and validates the result", async () => {
     const { machines, raw, choose } = desktop();
     const server = machines.server(forge);

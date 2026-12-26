@@ -1,3 +1,4 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
 import { Square, SquareCheck } from "lucide-react";
 import {
   type ComponentType,
@@ -58,10 +59,12 @@ export interface PictureProps {
 /** Words that name a file. Whether it exists is for the component to find out. */
 export interface FileLinkProps {
   file: FileName;
+  preview?: boolean;
   children: ReactNode;
 }
 
 interface Options {
+  previews?: Map<string, FileName>;
   FileLink: ComponentType<FileLinkProps> | undefined;
   Picture: ComponentType<PictureProps> | undefined;
   breaks: boolean;
@@ -76,6 +79,8 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
   const text = (value: string, key?: number, code = false) => {
     if (!FileLink || linked) return words(value, key);
     const pieces = namedPieces(value, code);
+    for (const { file } of pieces)
+      if (file && mediaTypeFor(file.name)) options.previews?.set(file.name, file);
     if (!pieces.some(({ file }) => file)) return words(value, key);
     return (
       <Fragment key={key}>
@@ -128,6 +133,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
           </Link>
         );
       case "file": {
+        if (mediaTypeFor(node.file.name)) options.previews?.set(node.file.name, node.file);
         const children = inlines(node.children, options, true);
         return FileLink ? (
           <FileLink key={index} file={node.file}>
@@ -187,25 +193,44 @@ const alignClass: Record<Exclude<Align, null>, string> = {
 const headingClass = (level: number) =>
   level <= 2 ? "text-title font-semibold" : "text-prose font-semibold";
 
+function withPreviews(
+  nodes: readonly Inline[],
+  options: Options,
+  wrap: (content: ReactNode) => ReactNode = (content) => content,
+) {
+  const previews = new Map<string, FileName>();
+  const content = inlines(nodes, { ...options, previews });
+  const { FileLink } = options;
+  return (
+    <>
+      {wrap(content)}
+      {FileLink &&
+        Array.from(previews.values(), (file) => (
+          <FileLink key={file.name} file={file} preview>
+            {null}
+          </FileLink>
+        ))}
+    </>
+  );
+}
+
 function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
   return nodes.map((node, index) => {
     switch (node.type) {
       case "paragraph":
-        return node.tight ? (
-          <span key={index} data-leaf className="block">
-            {inlines(node.children, options)}
-          </span>
-        ) : (
-          <p key={index} data-leaf>
-            {inlines(node.children, options)}
-          </p>
-        );
       case "heading": {
-        const Tag = `h${node.level}` as const;
+        const Tag =
+          node.type === "heading" ? (`h${node.level}` as const) : node.tight ? "span" : "p";
+        const style =
+          node.type === "heading" ? headingClass(node.level) : node.tight ? "block" : undefined;
         return (
-          <Tag key={index} data-leaf className={headingClass(node.level)}>
-            {inlines(node.children, options)}
-          </Tag>
+          <Fragment key={index}>
+            {withPreviews(node.children, options, (content) => (
+              <Tag data-leaf className={style}>
+                {content}
+              </Tag>
+            ))}
+          </Fragment>
         );
       }
       case "list": {
@@ -263,7 +288,7 @@ function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
                       node.align[column] && alignClass[node.align[column]],
                     )}
                   >
-                    {inlines(cell, options)}
+                    {withPreviews(cell, options)}
                   </th>
                 ))}
               </tr>
@@ -279,7 +304,7 @@ function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
                         node.align[column] && alignClass[node.align[column]],
                       )}
                     >
-                      {inlines(row[column] ?? [], options)}
+                      {withPreviews(row[column] ?? [], options)}
                     </td>
                   ))}
                 </tr>

@@ -24,6 +24,9 @@ internal interface Film {
     /** Of the picture that shows now, or null until there is one. */
     val size: IntSize?
 
+    val prepared: Boolean
+    val duration: Long
+
     /** Whether the phone cannot play the file. */
     val broken: Boolean
 

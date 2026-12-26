@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.McpMethods
+import io.github.wilsonwan.whaleshark.protocol.MediaSource
 import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -78,6 +79,7 @@ import io.github.wilsonwan.whaleshark.protocol.projectIcon as projectIconCall
 import io.github.wilsonwan.whaleshark.protocol.projectRemoval as removalCall
 import io.github.wilsonwan.whaleshark.protocol.readFile
 import io.github.wilsonwan.whaleshark.protocol.readImage
+import io.github.wilsonwan.whaleshark.protocol.readMedia
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
@@ -468,6 +470,17 @@ class SessionActions(
     suspend fun iconChoices(connection: Connected, project: String) =
         withContext(dispatcher) {
             client.call(iconChoicesCall(project), writeOn = connection)
+        }
+
+    suspend fun media(
+        connection: Connected,
+        source: MediaSource,
+        offset: Long,
+        length: Int,
+        version: String?,
+    ) =
+        withContext(dispatcher) {
+            client.call(readMedia(source, offset, length, version), waitForSlotOn = connection)
         }
 
     suspend fun image(

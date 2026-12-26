@@ -835,7 +835,7 @@ describe("in the conversation", () => {
     expect(new Draft({ machine, session: "a" }).read().chips[0]?.paste?.text).toBe(text);
     await act(async () => reply.resolve(ok({ ...file, id: "new" })));
     await screen.findByRole("group", { name: /Pasted text.*ready/ });
-    expect(new TextDecoder().decode(upload.mock.calls[0]![1])).toBe(text);
+    expect(new TextDecoder().decode(upload.mock.calls[0]![1] as Uint8Array)).toBe(text);
     await user.click(field());
     await user.keyboard("{Enter}");
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Explain", "start", ["new"]);

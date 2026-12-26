@@ -382,8 +382,13 @@ private class MarkdownReader(
         if (image || !url.isWebAddress()) {
             val from = length
             caption()
+            if (length == from && isMediaName(url) && filePlace(url) != null) {
+                append(url)
+                addStringAnnotation(FILE, url, from, length)
+                return
+            }
             val start = length
-            if (!image && start > from && filePlace(url) != null)
+            if ((!image || isMediaName(url)) && start > from && filePlace(url) != null)
                 addStringAnnotation(FILE, url, from, start)
             if (inline(title.children.drop(1).dropLast(1)).text == url) return
             append(" ")

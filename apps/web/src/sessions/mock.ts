@@ -2027,6 +2027,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,
     readRecording: uploads.readRecording,
+    openMedia: async () => failed("This file is not available."),
     readPicture: uploads.readPicture,
     readVideo: uploads.readVideo,
     send,

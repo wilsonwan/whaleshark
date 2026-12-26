@@ -55,6 +55,7 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
@@ -194,6 +195,7 @@ internal class ProtocolSession(
             REPLACE_SIDE_CHAT,
             FILE_NAMES,
             FILE_VIEWS,
+            MEDIA,
             GO_ON,
             SESSIONS_GO_ON,
             GOING_BACK,

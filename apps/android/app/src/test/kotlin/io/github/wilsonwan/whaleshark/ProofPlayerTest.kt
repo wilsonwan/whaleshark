@@ -3,6 +3,9 @@ package io.github.wilsonwan.whaleshark
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntSize
 import io.github.wilsonwan.whaleshark.protocol.ProofSentence
@@ -33,6 +36,8 @@ internal class ScriptedFilm(
     val moves
         get() = began != null
 
+    override var prepared by mutableStateOf(true)
+    override var duration by mutableStateOf(length)
     override val size = IntSize(100, 200)
     override var broken = false
 

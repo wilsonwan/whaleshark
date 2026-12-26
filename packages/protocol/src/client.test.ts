@@ -152,6 +152,8 @@ describe("client connection", () => {
           "proofs",
           "file-names",
           "file-views",
+          "media",
+          "cancel-upload",
           "message-keys",
           "changed-variables",
           "changed-settings",

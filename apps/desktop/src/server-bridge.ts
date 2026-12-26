@@ -69,9 +69,31 @@ export function installServerBridge(
       ? connection.request(method, params, options, machine, number, selection)
       : undefined,
   );
-  ipc.handle(serverChannels.upload, (event, params, bytes, id, machine, number, selection) =>
-    own(event) ? connection.upload(params, bytes, id, machine, number, selection) : undefined,
-  );
+  let nextPart = 0;
+  const parts = new Map<number, (data: unknown) => void>();
+  ipc.on(serverChannels.uploadPart, (event, request, data) => {
+    if (own(event) && typeof request === "number") parts.get(request)?.(data);
+  });
+  ipc.handle(serverChannels.upload, (event, params, bytes, id, machine, number, selection) => {
+    if (!own(event)) return;
+    if (typeof bytes !== "number")
+      return connection.upload(params, bytes, id, machine, number, selection);
+    let request = 0;
+    const read = (offset: number, length: number) =>
+      new Promise<Uint8Array>((resolve, reject) => {
+        request = ++nextPart;
+        parts.set(request, (data) => {
+          parts.delete(request);
+          if (data instanceof ArrayBuffer && data.byteLength === length)
+            resolve(new Uint8Array(data));
+          else reject(new Error("The file could not be read."));
+        });
+        event.sender.send(serverChannels.uploadPart, bytes, request, offset, length);
+      });
+    return connection
+      .upload(params, read, id, machine, number, selection)
+      .finally(() => parts.delete(request));
+  });
   ipc.on(serverChannels.dropUpload, (event, id, machine, number) => {
     if (own(event)) connection.dropUpload(id, machine, number);
   });

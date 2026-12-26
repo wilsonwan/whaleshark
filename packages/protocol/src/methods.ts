@@ -1,3 +1,4 @@
+import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
 import { browserAnnounce, browserCancel } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
@@ -491,6 +492,7 @@ export const methods = {
   ...pullRequestMethods,
   ...linkMethods,
   ...imageMethods,
+  ...mediaMethods,
   ...portMethods,
   ...recordMethods,
   ...recordReceiverMethods,
@@ -636,6 +638,10 @@ export const methods = {
   "attachments.upload": {
     params: attachmentsUploadParamsSchema,
     result: attachmentsUploadResultSchema,
+  },
+  "attachments.cancelUpload": {
+    params: attachmentsUploadParamsSchema.pick({ transfer: true }),
+    result: z.object({}),
   },
   /**
    * Gives the bytes of a stored recording, for playing it. Fails with `not_found` for an id that

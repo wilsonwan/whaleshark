@@ -777,6 +777,16 @@ class SessionExamplesTest {
                 }
             }
             "ports.list" -> listPorts(session())
+            "media.read" -> {
+                val source = p.obj("source")
+                readMedia(
+                    if ("attachment" in source) MediaSource.Upload(source.str("attachment"))
+                    else MediaSource.File(source.str("session"), source.str("path")),
+                    p.getValue("offset").jsonPrimitive.long,
+                    p.getValue("length").jsonPrimitive.long.toInt(),
+                    p["version"]?.jsonPrimitive?.content,
+                )
+            }
             "images.read" -> {
                 val source = p.obj("source")
                 val of = source.str("session")
@@ -1174,6 +1184,7 @@ class SessionExamplesTest {
                 "files.locate",
                 "sessions.worktree",
                 "images.read",
+                "media.read",
                 "ports.list",
                 "agents.models",
                 "projects.setTrust",
@@ -1491,6 +1502,14 @@ class SessionExamplesTest {
                         assertEquals(
                             icon["data"]?.jsonPrimitive?.content,
                             result.data?.let(Base64.getEncoder()::encodeToString),
+                        )
+                    }
+                    is MediaPage -> {
+                        assertEquals(raw.str("version"), result.version)
+                        assertEquals(raw.num("size"), result.size)
+                        assertEquals(
+                            raw.str("data"),
+                            Base64.getEncoder().encodeToString(result.data),
                         )
                     }
                     is ImagePage -> {

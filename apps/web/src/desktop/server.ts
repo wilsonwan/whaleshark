@@ -106,7 +106,7 @@ export interface DesktopServer {
   ): Promise<RequestOutcome<M>>;
   upload(
     params: Omit<Params<"attachments.upload">, "transfer">,
-    bytes: Uint8Array,
+    bytes: Uint8Array | File,
     signal: AbortSignal,
   ): Promise<RequestOutcome<"attachments.upload">>;
   retry(): void;
@@ -644,8 +644,8 @@ export function readServers(
         );
       },
       upload(params, bytes, signal) {
-        if (bytes.byteLength > maxFileBytes || bytes.byteLength !== params.size)
-          return Promise.resolve(invalidOutcome);
+        const size = "size" in bytes ? bytes.size : bytes.byteLength;
+        if (size > maxFileBytes || size !== params.size) return Promise.resolve(invalidOutcome);
         return send("attachments.upload", async (link, connection) => {
           const id = ++link.nextUpload;
           const drop = () => raw.dropUpload!(id, link.id, connection);
@@ -653,9 +653,12 @@ export function readServers(
           signal.addEventListener("abort", drop, { once: true });
           try {
             const buffer =
-              bytes.byteLength === bytes.buffer.byteLength
-                ? bytes.buffer
-                : Uint8Array.from(bytes).buffer;
+              "size" in bytes
+                ? (offset: number, length: number) =>
+                    bytes.slice(offset, offset + length).arrayBuffer()
+                : bytes.byteLength === bytes.buffer.byteLength
+                  ? bytes.buffer
+                  : Uint8Array.from(bytes).buffer;
             const reply = await raw.upload!(params, buffer, id, link.id, connection, undefined);
             return signal.aborted ? { ...lost, machine: link.id, connection } : reply;
           } finally {

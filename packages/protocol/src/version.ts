@@ -1,4 +1,5 @@
 import { computerUseFeature } from "./computer-use.ts";
+import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
 import { forgeSignInFeature, forgeToolFeature } from "./forge-sign-in.ts";
 import { gitHubRepositoriesFeature } from "./github-repositories.ts";
@@ -60,6 +61,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
+export const cancelUploadFeature = "cancel-upload";
 
 export const forgeSinceLookFeature = "forge-since-look";
 export const archiveAfterMergeFeature = "archive-after-merge";
@@ -166,6 +168,8 @@ export const supportedFeatures: readonly string[] = [
   proofsFeature,
   fileNamesFeature,
   fileViewsFeature,
+  mediaFeature,
+  cancelUploadFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -295,6 +299,8 @@ export const androidAppName = "whaleshark-android";
  * item is a notice with its title and advice.
  * `file-views`: files can be shown as Markdown, tables or drawings with SVG support in `images.read`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
+ * `cancel-upload`: `attachments.cancelUpload` discards an unfinished transfer on this connection.
+ * `media`: it gives parts of files and attachments with `media.read`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
@@ -408,6 +414,8 @@ export const serverFeatures: readonly string[] = [
   proofsFeature,
   fileNamesFeature,
   fileViewsFeature,
+  mediaFeature,
+  cancelUploadFeature,
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
