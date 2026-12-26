@@ -171,6 +171,11 @@ In **Settings → Sessions → Messages while the agent works**, choose **Wait f
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
 hold Send on the phone.
 
+Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
+sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
+connected computers, or the first unread answer if no request waits. You stay here if nothing
+waits, the send fails or the message waits for a connection.
+
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
 Messages that wait are rows above the message box.

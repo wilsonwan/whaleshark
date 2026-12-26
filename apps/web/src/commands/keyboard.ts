@@ -19,6 +19,11 @@ export function handleShortcut(event: KeyboardEvent) {
   const command = commandForKey(event, terminal);
   if (!command) return;
   if (
+    command.id === "session.sendNext" &&
+    (event.isComposing || event.keyCode === 229 || !command.available())
+  )
+    return;
+  if (
     command.id.startsWith("forge.") &&
     (!(event.target instanceof HTMLElement) ||
       !event.target.closest("[data-forge]") ||

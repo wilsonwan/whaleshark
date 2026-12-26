@@ -1321,6 +1321,23 @@ internal fun ShellScreen(shell: Shell) {
                                         LocalGround provides
                                             if (wide) Ground.CARD else Ground.SHEET,
                                         LocalPageMotion provides motion,
+                                        LocalAfterSend provides
+                                            if (opened == null || currentMachine == null) null
+                                            else {
+                                                {
+                                                    if (
+                                                        bare() &&
+                                                            pending == null &&
+                                                            selected == currentMachine.entry.id &&
+                                                            session == opened
+                                                    )
+                                                        shell.openAfterSend(
+                                                            currentMachine,
+                                                            opened,
+                                                            ::openSession,
+                                                        )
+                                                }
+                                            },
                                         LocalFloatingPlace provides floating,
                                     ) {
                                         NavDisplay(

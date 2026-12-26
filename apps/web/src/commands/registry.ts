@@ -11,12 +11,14 @@ import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
+import { focusedSendNext } from "./send-next";
 import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
 import { canDictate, pressDictation, toggleDictation } from "../dictation/shortcut";
 import { agentPickerAvailable, openAgentPicker } from "../agent-line/picker";
 import { canCompact } from "../agent-line/compact";
+export { openAfterSend } from "../requests/navigation";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
 import { families, runningBelow } from "../sessions";
 import { stopAgent } from "../composer/StopDialog";
@@ -363,6 +365,13 @@ const definitions: readonly Command[] = [
     run: () => showToolsTab("subagents"),
   },
   {
+    id: "session.sendNext",
+    title: "Send and go to next",
+    shortcut: "Ctrl+Shift+Enter",
+    available: () => !!focusedSendNext(),
+    run: () => focusedSendNext()?.(),
+  },
+  {
     id: "session.sideChat",
     title: "Side chat",
     words: ["session", "ask", "question", "beside", "quick"],
@@ -672,9 +681,12 @@ const definitions: readonly Command[] = [
   },
 ];
 
-function chosenShortcut(chosen: string | null | undefined, normal: string) {
+function chosenShortcut(id: string, chosen: string | null | undefined, normal: string) {
   if (chosen === null) return undefined;
-  return chosen && !refusal(chosen) ? chosen : normal;
+  if (chosen && !refusal(chosen)) return chosen;
+  if (id === "session.sendNext" && readSavedSetting("composer.returnKey") === "newline")
+    return undefined;
+  return normal;
 }
 
 export const commands: readonly Command[] = definitions.map((command) => {
@@ -684,7 +696,11 @@ export const commands: readonly Command[] = definitions.map((command) => {
     ...command,
     normalShortcut,
     get shortcut() {
-      return chosenShortcut(readSavedSetting("keyboard.shortcuts")[command.id], normalShortcut);
+      return chosenShortcut(
+        command.id,
+        readSavedSetting("keyboard.shortcuts")[command.id],
+        normalShortcut,
+      );
     },
   };
 });
@@ -708,7 +724,7 @@ export function commandForKey(event: KeyEventLike, terminal?: boolean): Command 
   const matching = (keys: KeyEventLike) =>
     commands.find((command) => {
       if (!command.normalShortcut) return false;
-      const shortcut = chosenShortcut(choices[command.id], command.normalShortcut);
+      const shortcut = chosenShortcut(command.id, choices[command.id], command.normalShortcut);
       return (
         shortcut !== undefined &&
         (terminal === undefined || acceptsFocus(command.id, terminal)) &&

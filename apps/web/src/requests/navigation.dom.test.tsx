@@ -142,3 +142,30 @@ test.each([true, false])(
     );
   },
 );
+
+test("send and go to next opens a request on another connected computer even with the same session id", async () => {
+  const { user, here } = await connectedPair();
+  act(() => here.put({ sessions: [session("same")] }));
+  await openSession("local/same");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Continue");
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await waitFor(() =>
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: forgeId + "/same" }),
+  );
+  expect(here.send).toHaveBeenCalledTimes(1);
+});
+
+test("send and go to next skips requests on a disconnected computer", async () => {
+  const { user, source, here, there } = await connectedPair();
+  act(() => {
+    there.disconnect();
+    here.put({ sessions: [session("same"), session("ready", { state: "done", unread: true })] });
+  });
+  await machinesConnected(source.root, 1);
+  await openSession("local/same");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Go");
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await waitFor(() =>
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "local/ready" }),
+  );
+});

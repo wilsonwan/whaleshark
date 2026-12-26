@@ -261,6 +261,7 @@ internal class ComposerState(
         agent: String,
         action: SendAction,
         away: Boolean = false,
+        accepted: (() -> Unit)? = null,
     ): Boolean {
         val entry = editing
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
@@ -304,7 +305,14 @@ internal class ComposerState(
         } else {
             val replaces = replacing
             failure = null
-            machine.unsent.add(id, content, action.delivery, row, replaces = replaces) {
+            machine.unsent.add(
+                id,
+                content,
+                action.delivery,
+                row,
+                replaces = replaces,
+                accepted = accepted,
+            ) {
                 if (draft === sent) draft = Draft()
                 machine.drafts.endEdit(key)
                 input.moveCaret(draft.text.length)
@@ -318,7 +326,11 @@ internal class ComposerState(
      * may have started or ended since the press, so [chosen] counts only where it still applies.
      * The [after] is as in [Sent]. False when it could not send.
      */
-    fun sendWritten(chosen: SendAction, after: () -> Long): Boolean {
+    fun sendWritten(
+        chosen: SendAction,
+        accepted: (() -> Unit)? = null,
+        after: () -> Long,
+    ): Boolean {
         val session = session() ?: return false
         val connection = machine.connection
         val agent = connection?.let { machine.agents.agent(it, session.agent) }
@@ -327,7 +339,8 @@ internal class ComposerState(
         val action = if (chosen == SendAction.INSTEAD && now == SendAction.STEER) chosen else now
         val written = draft
         val place = if (shown) after() else null
-        val sends = send(connection, written, session.agent, action, away = true)
+        val sends =
+            send(connection, written, session.agent, action, away = true, accepted = accepted)
         if (sends && place != null) showSent(written, action, place)
         return sends
     }

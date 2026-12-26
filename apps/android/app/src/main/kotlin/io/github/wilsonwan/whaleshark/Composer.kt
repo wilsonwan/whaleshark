@@ -141,14 +141,15 @@ internal fun Composer(
     }
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
-    fun send(chosen: SendAction) {
+    val openNext = LocalAfterSend.current
+    fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
         if (controls.dictating)
             return controls.machine.dictation.finishAndSend(controls) {
-                controls.sendWritten(chosen, after)
+                controls.sendWritten(chosen, accepted, after)
             }
         val written = controls.draft
         controls.showSent(written, chosen, after())
-        controls.send(connection, written, session.agent, chosen)
+        controls.send(connection, written, session.agent, chosen, accepted = accepted)
     }
     fun sendEnd(action: SendAction) =
         EndAction(
@@ -190,6 +191,16 @@ internal fun Composer(
                             }
                         )
                     }
+                    if (!editing && openNext != null)
+                        add(
+                            Alternative(
+                                "Send and go to next",
+                                "Requests first, then unread answers",
+                                LineIcons.needsYou,
+                            ) {
+                                send(action, openNext)
+                            }
+                        )
                     if (session.running && !stopping)
                         add(
                             Alternative(

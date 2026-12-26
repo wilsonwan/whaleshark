@@ -57,6 +57,9 @@ export { linkIssue, rememberIssue, useIssueLink } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
 export type { ArchivePart } from "./merged-archive";
 export {
+  arrange,
+  sectionOf,
+  sessionOrder,
   byLastActivity,
   type ContextFigure,
   folderOwner,
@@ -93,7 +96,15 @@ export { ownerOf, ownSessions } from "./owner";
 export { openRuns, runOf, runState, type RunState } from "./runs";
 export { matchingSessions, ownerBadge, type SessionMatch } from "./search";
 export { timelineItem } from "./server-items";
-export { families, type Families, listFamilies, runningBelow, sessionTitle } from "./subagents";
+export { arrangeList } from "./arrangement";
+export {
+  treeLines,
+  families,
+  type Families,
+  listFamilies,
+  runningBelow,
+  sessionTitle,
+} from "./subagents";
 export { aheadText, agoText, dateTimeText, dayText, sinceText, untilText } from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";

@@ -17,6 +17,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         get() = machine.drafts.outbox
 
     private val sending = mutableSetOf<DraftKey>()
+    private val afterSend = mutableMapOf<String, () -> Unit>()
 
     private fun place(session: String) = DraftKey(machine.machineId, session)
 
@@ -38,7 +39,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     }
 
     private fun sendAll() {
-        if (reachable() == null) return
+        if (reachable() == null) return afterSend.clear()
         for (key in outbox.places(machine.machineId)) send(key)
     }
 
@@ -59,10 +60,12 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         state: UnsentState = UnsentState.WAITING,
         replaces: String? = null,
         sentWithKey: Boolean = false,
+        accepted: (() -> Unit)? = null,
         queued: () -> Unit = {},
     ) {
         val place = place(session)
-        val offline = reachable() == null
+        val connection = reachable()
+        val offline = connection == null
         val lastRemovedAt = machine.heldFor(session)?.lastRemovedAt ?: 0L
         val last = maxOf(lastRemovedAt, outbox[place].lastOrNull()?.at ?: 0)
         val at = maxOf(System.currentTimeMillis(), last + 1)
@@ -82,6 +85,8 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         if (!offline || state != UnsentState.WAITING) {
             if (offline || lastRemovedAt > 0 || outbox[place].isNotEmpty()) waited += key
             queued()
+            if (connection != null && accepted != null)
+                afterSend[key] = { if (machine.connection === connection) accepted() }
             change(place) { it + message }
             return
         }
@@ -121,7 +126,10 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                 sentWithKey = false,
             )
         fun replaceOld(all: List<UnsentMessage>) = all.map { if (it == old) next else it }
-        store(place, ::replaceOld, queued)
+        store(place, ::replaceOld) {
+            afterSend.remove(message)
+            queued()
+        }
         return true
     }
 
@@ -133,8 +141,10 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             }
         }
 
-    fun remove(session: String, message: String) =
+    fun remove(session: String, message: String) {
+        afterSend.remove(message)
         change(place(session)) { all -> all.filter { it.key != message } }
+    }
 
     fun putBack(session: String, message: UnsentMessage) =
         change(place(session)) { all -> (all + message).sortedBy { it.at } }
@@ -230,6 +240,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val late = waited && message.replaces == null
         val delivery = if (late) message.delivery.now(row) else message.delivery
         if (late && row.running && row.queue == null) return false
+        val accepted = afterSend.remove(message.key)
         val before = matchesBeforeSend(checkNotNull(place.session), connection, row, message.text)
         val keyed = MESSAGE_KEYS in connection.features
         val tried = message.copy(state = UnsentState.TRIED, before = before, sentWithKey = keyed)
@@ -266,6 +277,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
             result is Success -> {
                 machine.used(connection, row.agent, row.choice)
                 took(place, sent)
+                accepted?.invoke()
             }
             result is Failure && result.replyLost -> if (same) delay(PAUSE)
             result is Failure && (result.code != null || same) ->
@@ -315,6 +327,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         box: DraftKey = place,
         draft: Draft = message.content.draft(),
     ): Boolean {
+        afterSend.remove(message.key)
         machine.drafts.giveBack(
             box,
             draft,

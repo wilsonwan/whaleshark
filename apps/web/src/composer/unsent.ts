@@ -108,7 +108,7 @@ class Unsent {
   #shown: readonly Shown[];
   #raw: string | null;
   #listeners = new Set<() => void>();
-  #settled = new Map<string, Settled>();
+  #settled = new Map<string, { settled: Settled; accepted?: () => void }>();
   #sending = false;
   #beforeSend?: (session: Session) => UnsentMessage["attempt"];
   #editing = new Set<string>();
@@ -171,13 +171,13 @@ class Unsent {
     return this.#change((all) => all.map((row) => (row.key === key ? { ...row, ...change } : row)));
   }
 
-  /** `settled` hears once whether the server took it. */
-  add(message: UnsentMessage, settled?: Settled) {
+  /** `settled` hears the final outcome. Only a successful first attempt calls `accepted`. */
+  add(message: UnsentMessage, settled?: Settled, accepted?: () => void) {
     this.follow();
     const messages = [...this.#messages, message];
     const result = writeUnsent(this.place, messages);
     if (!result.saved && message.state === "waiting") return false;
-    if (settled) this.#settled.set(message.key, settled);
+    if (settled) this.#settled.set(message.key, { settled, accepted });
     if (this.#messages.length) this.#waited.add(message.key);
     this.#messages = messages;
     this.#raw = result.raw;
@@ -239,7 +239,7 @@ class Unsent {
 
   #settle(message: UnsentMessage, outcome: Outcome<void>) {
     this.#waited.delete(message.key);
-    const settled = this.#settled.get(message.key);
+    const settled = this.#settled.get(message.key)?.settled;
     this.#settled.delete(message.key);
     if (outcome.ok && message.delivery !== "steer") {
       const sent = { ...message, state: "sent" as const };
@@ -278,6 +278,7 @@ class Unsent {
     const state = ready(source.getConnection()) ? source.getState() : null;
     if (!state) {
       for (const { key } of this.#messages) this.#waited.add(key);
+      for (const pending of this.#settled.values()) pending.accepted = undefined;
       return false;
     }
     const message = this.#messages.find(
@@ -308,6 +309,9 @@ class Unsent {
 
   async #hand(message: UnsentMessage, session: Session, source: SessionSource) {
     const { key } = message;
+    const pending = this.#settled.get(key);
+    const accepted = pending?.accepted;
+    if (pending) pending.accepted = undefined;
     const attempt = takesKeys(source) ? "keyed" : this.#beforeSend?.(session);
     const saved = this.#update(key, { state: "tried", attempt });
     if (!saved && attempt !== "keyed") {
@@ -325,6 +329,7 @@ class Unsent {
       const away = !outcome.ok && outcome.failure.message === appFailures.not_connected;
       if (away) this.#update(key, { state: message.state, attempt: message.attempt });
       else this.#settle({ ...tried, delivery }, outcome);
+      if (outcome.ok) accepted?.();
       return !away;
     }
     if (outcome.failure.message !== appFailures.connection_lost) await pause(retryMs);
