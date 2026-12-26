@@ -3,6 +3,7 @@ import { opendir, realpath, rmdir, unlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol";
+import { PatientDatabase, storageFull } from "./full-disk.ts";
 import { sqliteResultCode } from "./database.ts";
 import {
   MoveFiles,
@@ -102,6 +103,10 @@ const displacementSchema = z.object({
   prepared: z.string().nullable(),
 });
 const leftoversSchema = z.array(z.number());
+
+function requireDurableWrite(db: DatabaseSync) {
+  if (db instanceof PatientDatabase && db.isFull()) throw storageFull();
+}
 
 function safeError(error: unknown) {
   if (!(error instanceof MethodError)) return unsafe();
@@ -683,6 +688,7 @@ export class SessionMoves {
                 ...scratch,
               };
               inTransaction(db, () => {
+                requireDurableWrite(db);
                 this.#store.insertWorktree({
                   ...plan,
                   project: owner.project,
@@ -731,6 +737,7 @@ export class SessionMoves {
               if (!branchStamp) throw unsafe();
               record.saved.branchStamp = branchStamp;
               this.#persist(record);
+              if (db.isTransaction) throw storageFull();
               await checkScratch(record.saved);
             },
           });
@@ -821,6 +828,7 @@ export class SessionMoves {
   #phase(record: RecordOfMove, phase: Phase) {
     const { db } = this.#options;
     inTransaction(db, () => {
+      if (phase === "applied" || phase === "done") requireDurableWrite(db);
       if (phase === "done") this.#store.attachWorktree(record.session, record.id);
       if (phase === "failed") this.#store.deleteWorktree(record.id);
       db.prepare("UPDATE worktree_moves SET phase=? WHERE id=?").run(phase, record.id);
@@ -871,6 +879,7 @@ export class SessionMoves {
   }
 
   async #cleanup(record: RecordOfMove) {
+    if (this.#options.db.isTransaction) return;
     const { ref, tip, source } = record.saved;
     const budget = this.#cleanupBudget();
     const git = new MoveGit(budget.run, source.root);
