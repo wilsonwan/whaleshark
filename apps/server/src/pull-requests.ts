@@ -911,6 +911,7 @@ export class PullRequests {
           const check = step();
           const current = await forges.locate({ session }, check);
           const destination = await forges.forTarget({ ...current, branch: head }, check);
+          const expected = id ?? before.head;
           if (
             current.repository.gitDir !== location.repository.gitDir ||
             destination.remote !== remote ||
@@ -918,11 +919,11 @@ export class PullRequests {
             destination.repository.host !== repository.host ||
             destination.repository.owner !== repository.owner ||
             destination.repository.name !== repository.name ||
-            (id
-              ? (await refCommit(current, `refs/heads/${head}`)) !== id
-              : (await forges.branch(current)) !== head)
+            (await forges.branch(current)) !== head ||
+            (await refCommit(current, `refs/heads/${head}`, "exact")) !== expected
           )
             throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
+          return expected;
         };
         const result = await writer.publish(location, {
           verify,

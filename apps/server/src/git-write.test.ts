@@ -818,6 +818,132 @@ describe("git.push", () => {
     expect(git(env, remote, "rev-parse", "refs/heads/main").trim()).not.toBe(head(work));
   });
 
+  test.each(["branch.main.pushRemote", "remote.pushDefault", "branch.main.remote"])(
+    "does not push to origin when %s names a missing remote",
+    async (key) => {
+      const { remote, work } = remoteWithClone();
+      write(work, "mine.txt", "x\n");
+      commitAll(env, work, "mine");
+      git(env, work, "config", key, "fork");
+      const before = git(env, remote, "for-each-ref");
+      await expect(open(work).push()).rejects.toMatchObject({ code: errorCode.noRemote });
+      expect(git(env, remote, "for-each-ref")).toBe(before);
+    },
+  );
+
+  test("a branch that follows a local one is pushed to origin", async () => {
+    const { remote, work } = remoteWithClone();
+    git(env, work, "checkout", "-q", "--track", "-b", "topic", "main");
+    write(work, "topic.txt", "topic\n");
+    commitAll(env, work, "topic");
+    expect(await open(work).push()).toMatchObject({ remote: "origin", branch: "topic" });
+    expect(git(env, remote, "for-each-ref")).toContain("refs/heads/topic");
+  });
+
+  test("commit and push stops when a post-commit hook switches to main", async () => {
+    const { remote, work } = remoteWithClone();
+    const before = git(env, remote, "for-each-ref");
+    write(work, "local.txt", "local\n");
+    commitAll(env, work, "unpublished");
+    git(env, work, "checkout", "-q", "-b", "topic", "origin/main");
+    program(join(work, ".git", "hooks", "post-commit"), "git checkout -q main");
+    const scene = open(work);
+    write(work, "topic.txt", "topic\n");
+    await scene.stage({ all: true });
+    const result = await scene.commit("topic");
+    expect(result.status?.repository?.branch).toBe("main");
+    const expected = { root: work, branch: "topic", head: result.commit };
+    const pushed = await scene.call("git.push", { expected }).catch((error: unknown) => error);
+    expect(git(env, remote, "for-each-ref")).toBe(before);
+    expect(result.commit).toBe(git(env, work, "rev-parse", "refs/heads/topic").trim());
+    expect(pushed).toMatchObject({
+      code: errorCode.gitFailed,
+      message: "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+    });
+  });
+
+  test("a post-commit change of push URL stops commit and push", async () => {
+    const { remote, work } = remoteWithClone();
+    const other = join(root, "other.git");
+    git(env, root, "clone", "-q", "--bare", remote, other);
+    const before = git(env, other, "for-each-ref");
+    program(join(work, ".git/hooks/post-commit"), `git remote set-url --push origin '${other}'`);
+    const scene = open(work);
+    write(work, "local.txt", "local\n");
+    await scene.stage({ all: true });
+    const result = await scene.commit("local");
+    const expected = { root: work, branch: "main", head: result.commit };
+    await expect(scene.call("git.push", { expected })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+      message: "Committed, but the push destination changed. Nothing was pushed.",
+    });
+    expect(git(env, other, "for-each-ref")).toBe(before);
+    expect(git(env, remote, "for-each-ref")).toBe(before);
+  });
+
+  test("a hook making another commit on the same branch stops the push", async () => {
+    const { remote, work } = remoteWithClone();
+    git(env, work, "switch", "-c", "topic");
+    const before = git(env, remote, "for-each-ref");
+    hook(
+      work,
+      "post-commit",
+      'if test "$(git log -1 --format=%s)" != generated; then git commit --allow-empty -m generated; fi',
+    );
+    const scene = open(work);
+    write(work, "topic.txt", "topic\n");
+    await scene.stage({ all: true });
+    const result = await scene.commit("topic");
+    const expected = { root: work, branch: "topic", head: result.commit };
+    await expect(scene.call("git.push", { expected })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    expect(result.commit).toBe(git(env, work, "rev-parse", "HEAD^").trim());
+    expect(git(env, remote, "for-each-ref")).toBe(before);
+  });
+
+  test("a single-branch clone can push and track a new branch", async () => {
+    const { remote } = remoteWithClone();
+    const work = join(root, "single");
+    git(env, root, "clone", "-q", "--single-branch", remote, work);
+    git(env, work, "switch", "-c", "topic");
+    const scene = open(work);
+    write(work, "topic.txt", "topic\n");
+    await scene.stage({ all: true });
+    const result = await scene.commit("topic");
+    const expected = { root: work, branch: "topic", head: result.commit };
+    const pushed = await scene.call("git.push", { expected });
+    expect(git(env, remote, "rev-parse", "refs/heads/topic").trim()).toBe(result.commit);
+    expect(git(env, work, "config", "branch.topic.remote").trim()).toBe("origin");
+    expect(git(env, work, "config", "branch.topic.merge").trim()).toBe("refs/heads/topic");
+    expect(pushed.status?.repository?.upstream).toMatchObject({
+      name: "origin/topic",
+      gone: false,
+    });
+    expect((await scene.pull()).updated).toBe(false);
+  });
+
+  test("only the expected repository and commit can start tracking a new branch", async () => {
+    const { remote, work } = remoteWithClone();
+    git(env, work, "checkout", "-q", "-b", "topic");
+    const before = git(env, remote, "for-each-ref");
+    const previous = head(work);
+    write(work, "topic.txt", "topic\n");
+    const scene = open(work);
+    await scene.stage({ all: true });
+    await scene.commit("topic");
+    const expected = { root: work, branch: "topic", head: head(work) };
+    for (const change of [{ root: repo }, { head: previous }, { branch: "main" }]) {
+      expect(
+        await failure(scene.call("git.push", { expected: { ...expected, ...change } })),
+      ).toMatchObject({ code: errorCode.gitFailed });
+      expect(git(env, remote, "for-each-ref")).toBe(before);
+    }
+    const pushed = await scene.call("git.push", { expected });
+    expect(pushed.status?.repository?.upstream?.name).toBe("origin/topic");
+    expect(git(env, remote, "rev-parse", "refs/heads/topic").trim()).toBe(expected.head);
+  });
+
   test("a remote with commits the branch lacks rejects the push, which is never forced", async () => {
     const { remote, work } = remoteWithClone();
     commitInOtherClone(remote);

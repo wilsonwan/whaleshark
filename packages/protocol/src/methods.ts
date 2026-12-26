@@ -121,6 +121,7 @@ import {
   gitBaseFilesResultSchema,
   gitPathsParamsSchema,
   gitPullResultSchema,
+  gitPushParamsSchema,
   gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
@@ -482,7 +483,7 @@ export const methods = {
   /** Fast-forwards the current branch to its upstream. */
   "git.pull": { params: gitTargetParamsSchema, result: gitPullResultSchema },
   /** Pushes the current branch to the branch of the same name on its remote. */
-  "git.push": { params: gitTargetParamsSchema, result: gitPushResultSchema },
+  "git.push": { params: gitPushParamsSchema, result: gitPushResultSchema },
   /** Writes the text of a commit from the changes, with the model that writes titles. */
   "git.writeMessage": { params: gitWriteMessageParamsSchema, result: gitWriteMessageResultSchema },
   "git.branches": { params: gitTargetParamsSchema, result: gitBranchesResultSchema },

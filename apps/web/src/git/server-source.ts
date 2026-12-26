@@ -4,6 +4,7 @@ import {
   type Params,
   type Result,
   putOnGitHubFeature,
+  gitPushExpectedFeature,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
@@ -71,6 +72,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let several = false;
   let stops = false;
   let autoStage = false;
+  let checksPush = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
@@ -79,6 +81,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     stops = state.state === "connected" && state.features.includes("git-stop");
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
+    checksPush = state.state === "connected" && state.features.includes(gitPushExpectedFeature);
     several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
     machine = state.machine ?? "";
@@ -183,8 +186,18 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.fetch", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     pull: (session, run): Promise<Outcome<PullResult>> =>
       call("git.pull", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
-    push: (session, run): Promise<Outcome<PushResult>> =>
-      call("git.push", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
+    push: (session, run, expected): Promise<Outcome<PushResult>> =>
+      expected && !checksPush
+        ? Promise.resolve(
+            failed(
+              "Committed, but this server cannot check the branch and commit. Check them and push separately.",
+            ),
+          )
+        : call(
+            "git.push",
+            { target: { session }, ...(run && { run }), ...(expected && { expected }) },
+            gitWriteTimeoutsMs.remote,
+          ),
     supportsGitHubCreation: () => creation,
     owners: (session) => call("git.repositoryOwners", { target: { session } }),
     putOnGitHub: (session, fields) =>

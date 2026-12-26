@@ -17,7 +17,7 @@ import {
   type PullRequestState,
 } from "./publish";
 import { errorCode } from "@whaleshark/protocol";
-import { appFailures, newKey, type Failure, type Outcome } from "../sessions";
+import { appFailures, newKey, type Failure, type Outcome, failed } from "../sessions";
 import { getCommitDraft, setCommitDraft } from "./drafts";
 import {
   commitAvailability,
@@ -599,6 +599,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       refusedFor = availability.reason;
       return;
     }
+    const branch = current?.branch;
     const all = current?.counts.staged === 0;
     let pushing = false;
     const outcome = await write(
@@ -619,9 +620,15 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         const result = await source.commit(session, message, autoStage);
         if (!push || !result.ok || source.machine() !== machine) return result;
         const { status } = result.value;
-        const repo = status === null ? current : status.repository;
-        if (
+        const repo = status?.repository;
+        const changed =
+          !branch ||
           !repo ||
+          repo.root !== current.root ||
+          repo.branch !== branch ||
+          repo.head !== result.value.commit;
+        if (
+          !changed &&
           !pushAvailability(repo, { connected: source.connection() !== null, running: false })
             .enabled
         )
@@ -636,7 +643,15 @@ export function createGitStore(source: GitSource, session: string): GitStore {
           committed(message);
           memory.pending?.onPush?.(message, status);
         } else showPushing(message, status);
-        const pushed = await source.push(session, transfer?.run);
+        if (changed)
+          return failed<never>(
+            "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+          );
+        const pushed = await source.push(session, transfer?.run, {
+          root: current.root,
+          branch,
+          head: result.value.commit,
+        });
         return pushed.ok
           ? { ...result, value: { ...result.value, status: pushed.value.status } }
           : pushed;

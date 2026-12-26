@@ -19,6 +19,7 @@ internal val announcedFeatures =
         "git-init",
         "git-status-pages",
         "put-on-github",
+        "git-push-expected",
         "image-read",
         "session-ports",
         "portForwardStreams",

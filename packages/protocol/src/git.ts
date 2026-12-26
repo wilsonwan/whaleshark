@@ -409,6 +409,16 @@ export const gitPullResultSchema = z.object({
   status: statusAfterWrite,
 });
 
+export const gitPushParamsSchema = gitTargetParamsSchema.extend({
+  expected: z
+    .object({
+      root: realPathSchema,
+      branch: boundedText(maxPathLength),
+      head: gitCommitIdSchema,
+    })
+    .optional(),
+});
+
 export const gitPushResultSchema = z.object({
   remote: boundedText(maxGitNameLength),
   branch: boundedText(maxGitNameLength),

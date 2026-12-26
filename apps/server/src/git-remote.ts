@@ -19,7 +19,7 @@ export async function configValue(
     overflow: "fail",
   });
   if (output.code !== 0) return undefined;
-  return outputLines(output.stdout, 1)[0];
+  return outputLines(output.stdout, 1)[0] ?? "";
 }
 
 export async function chooseRemote(
@@ -38,7 +38,15 @@ export async function chooseRemote(
   for (const key of keys) {
     if (key === undefined) continue;
     const value = await configValue(scene, key);
-    if (value !== undefined && names.includes(value)) return value;
+    // Git writes "." for a branch that follows a local one, which names no place to push to.
+    if (value === undefined || value === ".") continue;
+    if (names.includes(value)) return value;
+    if (purpose === "push") {
+      throw new MethodError(
+        errorCode.noRemote,
+        "The configured push remote is unavailable. Check the remote in a terminal.",
+      );
+    }
   }
   if (names.includes("origin")) return "origin";
   const [only] = names;

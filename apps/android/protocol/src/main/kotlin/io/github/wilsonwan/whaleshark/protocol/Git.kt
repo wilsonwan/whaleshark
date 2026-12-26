@@ -9,6 +9,7 @@ import kotlinx.serialization.json.putJsonObject
 
 const val GIT_STATUS_PAGES = "git-status-pages"
 const val GIT_INIT = "git-init"
+const val GIT_PUSH_EXPECTED = "git-push-expected"
 const val GIT_COMMITS = "git-commits"
 const val GIT_AUTO_STAGE = "git-auto-stage"
 const val PUT_ON_GITHUB = "put-on-github"
@@ -387,7 +388,20 @@ fun gitFetch(target: FileTarget, run: String? = null) = remote(GitWrites.fetch, 
 
 fun gitPull(target: FileTarget, run: String? = null) = remote(GitWrites.pull, target, run)
 
-fun gitPush(target: FileTarget, run: String? = null) = remote(GitWrites.push, target, run)
+fun gitPush(target: FileTarget, run: String? = null, expected: GitRepository? = null) =
+    SessionCall(
+        GitWrites.push,
+        buildJsonObject {
+            fileTarget(target)
+            if (run != null) put("run", run)
+            if (expected != null)
+                putJsonObject("expected") {
+                    put("root", expected.root)
+                    put("branch", requireNotNull(expected.branch))
+                    put("head", requireNotNull(expected.head))
+                }
+        },
+    )
 
 /** Moves to a new branch with every change. The server makes its name from the [hint]. */
 fun gitStartBranch(target: FileTarget, hint: String) =
