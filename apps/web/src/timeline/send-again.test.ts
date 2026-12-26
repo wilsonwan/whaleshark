@@ -3,7 +3,7 @@ import { failed, type SessionSource } from "../sessions";
 import type { TimelineItem } from "./model";
 import { goOnText, sendAgain } from "./send-again";
 
-const session = { id: "s", archivedAt: null, project: "p1" };
+const session = { id: "s", archivedAt: null, project: "p1", state: "error" } as const;
 const picture = { id: "p", kind: "image", name: "a.png", size: 4 } as const;
 const base = { seq: 1, rev: 1, time: 1 };
 const message = { ...base, id: "u", kind: "user", text: "Look", attachments: [picture] };
@@ -21,10 +21,39 @@ test("the last message goes again with its text and attachments", async () => {
   expect(await again?.send()).toBe("Not ready");
 });
 
+test.each(["before", "after"])(
+  "an approval opened %s a sign-in failure blocks retry until cancelled",
+  async (when) => {
+    const send = vi.fn<SessionSource["send"]>(async () => ({ ok: true, value: undefined }));
+    const source = { send, goOn: vi.fn() };
+    const request = {
+      ...base,
+      id: "r",
+      kind: "request",
+      request: "r",
+      details: { kind: "approval" },
+      outcome: "open",
+    };
+    const timeline = (approval: typeof request) =>
+      when === "before" ? items(message, approval, signedOut) : items(message, signedOut, approval);
+    expect(sendAgain(source, session, timeline(request), false)).toBeNull();
+    const cancelled = { ...request, outcome: "cancelled" };
+    const again = sendAgain(source, session, timeline(cancelled), false);
+    expect(again?.end).toBe("e");
+    await again?.send();
+    expect(send.mock.calls).toEqual([["s", "Look", "start", ["p"], true]]);
+  },
+);
+
 test.each([
   ["a stopped turn", session, items(message, { ...end, outcome: "stopped", error: undefined })],
   ["a message after it", session, items(message, signedOut, message)],
-  ["an archived session", { id: "s", archivedAt: 5, project: "p1" }, items(message, signedOut)],
+  ["an archived session", { ...session, archivedAt: 5 }, items(message, signedOut)],
+  [
+    "a request outside the loaded history",
+    { ...session, state: "needs-you" as const },
+    items(message, signedOut),
+  ],
   ["no message in what is shown", session, items(signedOut)],
   [
     "a turn that the agent began itself",

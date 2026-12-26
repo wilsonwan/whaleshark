@@ -33,13 +33,16 @@ const work = new Set<TimelineItem["kind"]>(["agent", "thinking", "tool", "subage
  */
 export function sendAgain(
   source: Pick<SessionSource, "send" | "goOn">,
-  session: Pick<Session, "id" | "project" | "archivedAt" | "limitWait" | "parent">,
+  session: Pick<Session, "id" | "project" | "archivedAt" | "limitWait" | "parent" | "state">,
   items: readonly TimelineItem[],
   canGoOn: boolean,
 ): SendAgain | null {
-  const end = items.findLast((item) => item.kind !== "notice" || startsTurn(item));
-  if (session.archivedAt !== null || end?.kind !== "turn-end" || end.outcome !== "failed")
-    return null;
+  if (session.archivedAt !== null || session.state === "needs-you") return null;
+  const end = items.findLast(
+    (item) => item.kind !== "request" && (item.kind !== "notice" || startsTurn(item)),
+  );
+  if (end?.kind !== "turn-end" || end.outcome !== "failed") return null;
+  if (items.some((item) => item.kind === "request" && item.outcome === "open")) return null;
   const start = items.findLastIndex(startsTurn);
   const first = items[start];
   const message = first?.kind === "user" ? first : undefined;

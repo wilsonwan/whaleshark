@@ -72,7 +72,13 @@ test("a usage limit says when it ends and offers to go on then", async () => {
 });
 
 test("a subagent can retry but cannot go on when the limit ends", () => {
-  const child = { id: "child", parent: "top", project: "p", archivedAt: null };
+  const child = {
+    id: "child",
+    parent: "top",
+    project: "p",
+    archivedAt: null,
+    state: "error" as const,
+  };
   const limit = { resetsAt: now + hour };
   const again = sendAgain(
     { send: vi.fn(), goOn: vi.fn() },

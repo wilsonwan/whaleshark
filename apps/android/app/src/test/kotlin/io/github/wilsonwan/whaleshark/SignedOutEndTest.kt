@@ -185,10 +185,39 @@ class SignedOutEndTest : ConversationFixture() {
             )
         val found = TimelineSnapshot(items = items).mendableEnd()
         assertEquals("i3" to "second", found?.id to found?.message?.text)
+        val cleanup = item(4, ItemContent.Notice("The background command ended."))
+        val after = TimelineSnapshot(items = items + cleanup).mendableEnd()
+        assertEquals("i3" to "second", after?.id to after?.message?.text)
+        assertEquals(failure, after?.end)
+        val approval =
+            RequestDetails.Approval(
+                "Run a command",
+                null,
+                ApprovalSubject.Command("pnpm test"),
+                listOf(
+                    ApprovalChoice("once", "Allow once", true),
+                    ApprovalChoice("no", "Deny", false),
+                ),
+            )
+        val request = ItemContent.Request("r", approval, RequestOutcome.OPEN, null, null, null)
+        for (before in listOf(true, false)) {
+            fun timeline(approval: ItemContent.Request) =
+                TimelineSnapshot(
+                    items =
+                        items.take(2) +
+                            if (before) listOf(item(3, approval), item(4, failure))
+                            else listOf(item(3, failure), item(4, approval))
+                )
+            assertNull(timeline(request).mendableEnd())
+            val recovered = timeline(request.copy(outcome = RequestOutcome.CANCELLED)).mendableEnd()
+            assertEquals(if (before) "i4" else "i3", recovered?.id)
+            assertEquals("second", recovered?.message?.text)
+        }
         assertNull(TimelineSnapshot(items = items, detached = true).mendableEnd())
         assertNull(TimelineSnapshot(items = items.dropLast(1)).mendableEnd())
         assertNull(TimelineSnapshot(items = items.drop(2)).mendableEnd())
         val began = item(4, ItemContent.Notice("Ended", startsTurn = true))
+        assertNull(TimelineSnapshot(items = items + began).mendableEnd())
         assertNull(TimelineSnapshot(items = items + began + item(5, failure)).mendableEnd())
         assertNull(
             TimelineSnapshot(items = items.dropLast(1) + item(3, failure.copy(signedOut = null)))

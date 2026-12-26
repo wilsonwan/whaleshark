@@ -370,14 +370,9 @@ internal fun Conversation(
             }
         }
     }
-    val mendable =
-        remember(state, session.archivedAt) {
-            if (session.archivedAt == null) state.mendableEnd() else null
-        }
-    val failedEnd =
-        remember(state, session.archivedAt) {
-            if (session.archivedAt == null) state.failedEnd() else null
-        }
+    val canRetry = session.archivedAt == null && session.state != SessionState.NEEDS_YOU
+    val mendable = remember(state, canRetry) { if (canRetry) state.mendableEnd() else null }
+    val failedEnd = remember(state, canRetry) { if (canRetry) state.failedEnd() else null }
     fun keep(key: String, grown: Float) {
         val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
         if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
