@@ -218,8 +218,8 @@ export function Composer({
     element.setSelectionRange(element.value.length, element.value.length);
   }, [text]);
 
-  const type = (next: string, files = draft.read().chips) => {
-    draft.update({ text: next, chips: files, failure: null });
+  const type = (next: string, files = draft.read().chips, start?: number) => {
+    draft.update({ text: next, chips: files, failure: null }, start);
   };
 
   const deliver = (
@@ -305,7 +305,14 @@ export function Composer({
       return;
     }
     if (originalSpans) {
-      draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
+      draft.update({
+        text: "",
+        excerpts: [],
+        chips: [],
+        failure: null,
+        replaces: undefined,
+        restored: undefined,
+      });
       field.current?.focus();
     }
     onSent();

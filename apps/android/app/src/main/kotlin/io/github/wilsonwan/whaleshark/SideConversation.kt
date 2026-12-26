@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -19,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -40,7 +42,7 @@ private class SideRows(val snapshot: TimelineSnapshot, before: Set<String> = emp
     val rows = conversationRows(snapshot.items, before)
     val keys = rows.mapTo(HashSet()) { it.key }
     val working = working(snapshot.items)
-    val asked = snapshot.items.count { it.content is ItemContent.User }
+    val asked = snapshot.items.lastOrNull { it.content is ItemContent.User }?.seq ?: 0L
 }
 
 /** The questions and answers of a side chat. It stays at its end while the person is there. */
@@ -69,7 +71,8 @@ internal fun SideConversation(
             .flowOn(Dispatchers.Default)
             .conflate()
             .collect { next ->
-                if (wanted == null && (atEnd() || next.asked > page.asked))
+                val newest = page.snapshot.items.lastOrNull()?.seq ?: 0L
+                if (wanted == null && (atEnd() || next.asked > newest))
                     list.requestScrollToItem(0)
                 page = next
             }
@@ -154,6 +157,13 @@ internal fun SideConversation(
                 }
             }
         }
+        if (state.detached)
+            Box(Modifier.align(Alignment.End).padding(horizontal = 12.dp)) {
+                JumpButton(0, enabled = source != null) {
+                    list.requestScrollToItem(0)
+                    scope.launch { store.returnToLatest() }
+                }
+            }
     }
     val steps = opened?.let { key -> page.rows.find { it.key == key } }
     if (steps?.part == RowPart.STEPS) MessageText { StepsSheet(steps) { opened = null } }

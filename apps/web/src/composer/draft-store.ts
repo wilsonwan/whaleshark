@@ -38,7 +38,7 @@ export interface SavedMessage {
   from?: StartedFrom;
   base?: WorktreeBase;
   project?: string;
-  replaces?: { item: string; text: string; restoration?: string };
+  replaces?: { item: string; text: string; restoration?: string; changed?: true };
   /** Whether a key in it was masked. */
   hidden?: true;
   pending?: { id: string; pasted: string }[];
@@ -157,9 +157,14 @@ export function restoreNotes(excerpts: readonly Excerpt[], files: DraftFile[]) {
 }
 
 export function replacedOf(value: unknown): SavedDraft["replaces"] {
-  const { item, text, restoration } = record(value) ?? {};
+  const { item, text, restoration, changed } = record(value) ?? {};
   if (typeof item !== "string" || typeof text !== "string") return;
-  return { item, text, restoration: string(restoration) };
+  return {
+    item,
+    text,
+    restoration: string(restoration),
+    ...(changed === true && { changed: true }),
+  };
 }
 
 function parse(raw: string) {

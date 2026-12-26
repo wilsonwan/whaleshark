@@ -125,7 +125,7 @@ test("an edit that did not go out waits in the box and still takes the message's
 });
 
 test.each([false, true])(
-  "undoing Go back keeps an earlier attachment when the restored copy was removed (%s)",
+  "Go back reuses an edited attachment and Undo respects its removal (%s)",
   async (remove) => {
     const app = await start();
     await choose(app, 1, "Edit and send again");
@@ -134,12 +134,13 @@ test.each([false, true])(
     expect(files()).toHaveLength(2);
     await choose(app, 1, "Go back to here");
     const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(files()).toHaveLength(1);
     if (remove)
       await app.user.click(screen.getAllByRole("button", { name: "Remove plan.txt" })[0]!);
     await app.user.click(undo);
     await waitFor(() => expect(shown("Fixed.")).toBe(true));
     expect((await box()).value).toBe("Fix that!");
-    expect(files()).toHaveLength(2);
+    expect(files()).toHaveLength(remove ? 1 : 2);
   },
 );
 
@@ -260,3 +261,88 @@ test.each(["here", "on the phone"])(
     expect(shown("Fixed.")).toBe(true);
   },
 );
+
+test.each(["send", "clear"])("undo keeps a retyped first line after %s", async (action) => {
+  const app = await start(undefined, "Continue");
+  await choose(app, 1, "Go back to here");
+  const field = await box();
+  if (action === "send") await app.user.type(field, "{Enter}");
+  else await app.user.clear(field);
+  await waitFor(() => expect(field.value).toBe(""));
+  await app.user.type(field, "Continue{Shift>}{Enter}{/Shift}Only run tests");
+  await choose(app, 0, "Go back to here");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(field.value).toBe("Continue\nOnly run tests"));
+});
+
+test("going back past an edit keeps its words and file for a new message", async () => {
+  const app = await start();
+  const send = vi.spyOn(app.source, "send");
+  await choose(app, 1, "Edit and send again");
+  await app.user.type(await box(), " please");
+  await choose(app, 0, "Go back to here");
+  await app.user.type(await box(), "{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    "a",
+    "Why does it close?\nFix that please",
+    "start",
+    [sheet.id],
+    true,
+    undefined,
+  );
+});
+
+test("undo removes a restored file without a caption and keeps the new words", async () => {
+  const app = await start(undefined, "");
+  const field = await box();
+  await app.user.type(field, "New words{Enter}");
+  await choose(app, 2, "Go back to here");
+  await app.user.type(field, "{Enter}");
+  await waitFor(() => expect(field.value).toBe(""));
+  await app.user.type(field, "New words");
+  await choose(app, 1, "Go back to here");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("New words");
+  expect(files()).toHaveLength(1);
+});
+
+test("undo keeps pasted words that replace the whole restoration", async () => {
+  const app = await start(undefined, "Continue");
+  await choose(app, 1, "Go back to here");
+  const field = await box();
+  field.select();
+  await app.user.paste("Continue\nOnly run tests");
+  expect(field.value).toBe("Continue\nOnly run tests");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect(field.value).toBe("Continue\nOnly run tests");
+});
+
+test.each(["type", "paste"])("Stop editing keeps a replaced first line (%s)", async (how) => {
+  const app = await start(undefined, "Continue");
+  await choose(app, 1, "Edit and send again");
+  const field = await box();
+  if (how === "type") {
+    await app.user.clear(field);
+    await app.user.type(field, "Continue{Shift>}{Enter}{/Shift}Only run tests");
+  } else {
+    field.select();
+    await app.user.paste("Continue\nOnly run tests");
+  }
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect(field.value).toBe("Continue\nOnly run tests");
+  expect(files()).toHaveLength(2);
+});
+
+test("cancelling another edit leaves Undo in charge of the restored words and file", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await choose(app, 0, "Edit and send again");
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect((await box()).value).toBe("Fix that");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+  expect(files()).toHaveLength(1);
+});

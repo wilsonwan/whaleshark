@@ -245,6 +245,7 @@ export class SideChats {
         throw new MethodError(errorCode.conflict, "The newer side chat already has a question.");
       if (current) this.#remove(this.#get(current.id), now);
       this.#save(live, { deletedAt: null });
+      this.#changed(live);
       this.#ready(live);
     }
     return { chat: this.#shown(live) };

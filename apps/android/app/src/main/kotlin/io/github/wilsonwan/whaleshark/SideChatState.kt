@@ -90,7 +90,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
             machine.composer?.let(machine.dictation::leave)
             place?.let { machine.drafts.belongsTo(key, Origin(it.project)) }
             follow()
-            if (connection == null) chat?.let { launch { read(it.id) } }
+            if (connection == null || chat?.deleted == true) chat?.let { launch { read(it.id) } }
         }
         if (connection != null && chat?.deleted != true) ready(connection)
     }
@@ -210,6 +210,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
             try {
                 val target = chat?.takeUnless { it.deleted } ?: open(connection)
                 val sent = target?.let {
+                    timeline?.returnToLatest()
                     machine.actions.sideChats.send(
                         connection,
                         it.id,
@@ -246,7 +247,15 @@ internal class SideChatState(override val machine: MachineSessions, val session:
 
     fun stop() = write(machine.actions.sideChats::stop)
 
-    fun delete() = write(machine.actions.sideChats::delete)
+    fun delete() = write { connection, id ->
+        val before = chat
+        val result = machine.actions.sideChats.delete(connection, id)
+        if (result is SessionResult.Success && chat?.id == id) {
+            if (chat === before) chat = before?.copy(deleted = true, working = false)
+            timeline?.returnToLatest()
+        }
+        result
+    }
 
     /** Starts a new chat in the place of this one. */
     fun renew() {

@@ -231,7 +231,11 @@ export function Timeline({
           ),
     [items, requestId],
   );
-  const { revealed, quoteAction } = useQuoteAction(session.id, view);
+  const { quoteAction } = useQuoteAction(session.id, view);
+  const place = useShownPlace(session.id);
+  const [lastRevealed, setLastRevealed] = useState<string>();
+  const match = place && items.find((item) => item.seq === place.seq && item.kind === "agent");
+  const revealed = place?.answer ?? match?.id ?? lastRevealed;
   const rows = useMemo(
     () =>
       withRequest(
@@ -591,7 +595,6 @@ export function Timeline({
     goToRequest();
     if (scroller.current) requestCardIn(scroller.current)?.focus({ preventScroll: true });
   };
-  const place = useShownPlace(session.id);
   const opened = useRef(false);
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -610,7 +613,10 @@ export function Timeline({
         ? seq
         : undefined
       : seqShown(content.current, seq);
-    if (shownAt !== undefined) goTo(shownAt);
+    if (shownAt !== undefined) {
+      setLastRevealed(revealed);
+      goTo(shownAt);
+    }
   });
 
   const seekingFrom = useRef<number | null>(null);

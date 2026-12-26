@@ -14,6 +14,7 @@ import { createMachinesStore } from "../machines/store";
 import { listAgents, useListAgentsWhenShown } from "../new-session/agents";
 import type { RequestRecord } from "../requests/model";
 import {
+  openSessionAt,
   SourceProvider,
   type TimelineListener,
   useSource,
@@ -2031,6 +2032,23 @@ describe("the timeline in the app", () => {
       fireEvent.scroll(region);
       expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
     });
+  });
+
+  test("a search result reveals the matching intermediate answer in Minimal", async () => {
+    const { source } = setUp({
+      items: [
+        userDraft("question"),
+        agentDraft("a1", "First answer"),
+        agentDraft("a2", "Last answer"),
+      ],
+    });
+    const region = await open();
+    act(() => writeSavedSetting("reader.mode", "Minimal"));
+    expect(screen.queryByText("First answer")).toBeNull();
+    act(() => openSessionAt(source, session("a"), 2));
+    expect(region.querySelector("[data-target]")?.textContent).toContain("First answer");
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(within(region).getByText("First answer")).toBeTruthy();
   });
 
   test("a quote reveals an answer hidden in Minimal", async () => {

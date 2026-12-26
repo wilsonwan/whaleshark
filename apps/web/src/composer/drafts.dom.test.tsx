@@ -543,6 +543,15 @@ describe("after the app starts again", () => {
     expect(a().read().replaces).toBeUndefined();
   });
 
+  test("stopping an edit after restarting keeps a retyped first line", () => {
+    editSent(a(), "first", { text: "Continue" });
+    a().update({ text: "" });
+    a().update({ text: "Continue\nOnly run tests" });
+    reload();
+    stopEditingSent(a());
+    expect(a().read().text).toBe("Continue\nOnly run tests");
+  });
+
   test("stopping a second edit keeps an earlier attachment after a restart", () => {
     editSent(a(), "first", { text: "First", attachments: [file] });
     a().update({ text: "Changed" });
@@ -554,12 +563,12 @@ describe("after the app starts again", () => {
     expect(a().read()).toMatchObject({ text: "Changed", chips: [{ file }] });
   });
 
-  test("a manually removed copy leaves the earlier file alone after a restart", () => {
+  test("removing a different file keeps the reused attachment after a restart", () => {
     const message = { text: "First", attachments: [file] };
     editSent(a(), "first", message);
     a().update({ text: "Changed" });
     stopEditingSent(a());
-    editSent(a(), "first", message);
+    editSent(a(), "second", { ...message, attachments: [file, { ...file, id: "two" }] });
     expect(a().read().chips).toHaveLength(2);
     a().remove(a().read().chips[0]!);
     reload();
@@ -840,23 +849,28 @@ describe("two windows", () => {
     expect(a().read().text).toBe("");
   });
 
-  test.each(["follow", "merge"])("restored copies stay separate when windows %s", (action) => {
-    const message = { text: "First", attachments: [file] };
-    editSent(a(), "first", message);
-    a().update({ text: "Changed" });
-    stopEditingSent(a());
-    const earlier = a().read().chips[0]!;
-    const notify = fromAnotherWindow("a", (other) => editSent(other, "first", message));
-    if (action === "follow") notify();
-    else a().update({ text: "Change" });
-    const copies = a().read().chips;
-    expect(copies).toHaveLength(2);
-    const restored = copies.find((chip) => chip !== earlier);
-    expect(restored).toBeDefined();
-    a().remove(restored!);
-    stopEditingSent(a());
-    expect(a().read().chips).toEqual([earlier]);
-  });
+  test.each(["follow", "merge"])(
+    "a reused file stays separate from a new one when windows %s",
+    (action) => {
+      const message = { text: "First", attachments: [file] };
+      editSent(a(), "first", message);
+      a().update({ text: "Changed" });
+      stopEditingSent(a());
+      const earlier = a().read().chips[0]!;
+      const notify = fromAnotherWindow("a", (other) =>
+        editSent(other, "second", { ...message, attachments: [file, { ...file, id: "two" }] }),
+      );
+      if (action === "follow") notify();
+      else a().update({ text: "Change" });
+      const copies = a().read().chips;
+      expect(copies).toHaveLength(2);
+      const restored = copies.find((chip) => chip !== earlier);
+      expect(restored).toMatchObject({ file: { id: "two" } });
+      a().remove(restored!);
+      stopEditingSent(a());
+      expect(a().read().chips).toEqual([earlier]);
+    },
+  );
 
   test("neither loses the other's text when both write at once", () => {
     a().update({ text: "Hello" });

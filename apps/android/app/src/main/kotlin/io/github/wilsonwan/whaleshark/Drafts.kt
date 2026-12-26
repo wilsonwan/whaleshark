@@ -62,11 +62,17 @@ internal class Draft(
             excerpts.isNotEmpty() &&
                 message.let { it.codePointCount(0, it.length) } > ProtocolLimits.MAX_MESSAGE_LENGTH
 
-    fun edit(value: String, limit: Int, puttingBack: Boolean = false): Draft {
+    fun edit(
+        value: String,
+        limit: Int,
+        puttingBack: Boolean = false,
+        replaced: TextRange? = null,
+    ): Draft {
         val count = value.codePointCount(0, value.length)
         val kept = returned?.takeIf {
             when {
                 it.text.isEmpty() || value == text -> true
+                replaced != null && replaced.max > text.length - it.text.length -> false
                 text.startsWith(value) -> false
                 else -> value.endsWith("\n\n${it.text}")
             }

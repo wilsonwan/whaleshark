@@ -16,7 +16,6 @@ export function useTarget() {
 
 export function useQuoteAction(session: string, view: FeedView) {
   const connection = useConnection();
-  const [revealed, setRevealed] = useState<string>();
   const { hasOlder, from, versions } = view.timeline;
   const canQuote = hasFeature(connection, quotePlacesFeature);
   const quoteAction = useCallback(
@@ -26,13 +25,12 @@ export function useQuoteAction(session: string, view: FeedView) {
       if (!(hasOlder && link.seq < from) && !(answer?.kind === "agent" && answer.seq === link.seq))
         return null;
       return () => {
-        setRevealed(link.item);
         showAnswer(session, link.seq, link.item);
       };
     },
     [canQuote, versions, hasOlder, from, session],
   );
-  return { revealed, quoteAction };
+  return { quoteAction };
 }
 
 export function useArrival(
