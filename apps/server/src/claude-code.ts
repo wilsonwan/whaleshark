@@ -465,7 +465,7 @@ class ClaudeCodeSession implements AdapterSession {
       limitMessage: (message) => {
         if (this.#turnRunning) this.#limits.message(message);
       },
-      usageSoFar: open.usageSoFar,
+      usageSoFar: open.reference || open.copyOf ? open.usageSoFar : undefined,
       report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
       init: (version, reported, details) => this.#init(version, reported, details),

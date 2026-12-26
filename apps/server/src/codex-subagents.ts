@@ -318,9 +318,13 @@ export class CodexSubagents {
       candidate?.ambiguous ||
       (candidate?.parent && candidate.parent !== this.#main) ||
       (waiting && waiting.spawn.sender !== this.#main) ||
-      (child && (child.parent !== this.#main || child.parentTurn !== this.#turn))
+      (child && child.parent !== this.#main)
     )
       return;
+    if (child && child.parentTurn !== this.#turn) {
+      if (kind === "started") this.#sink.requests?.child(id);
+      return;
+    }
     if (kind === "completed") {
       if (child) this.#announceEnd(child);
       else {
@@ -341,6 +345,7 @@ export class CodexSubagents {
         : (child?.content.description ?? "");
     if (child) {
       child.activity = true;
+      if (child.run.turn && !child.run.end) this.#authorise(id, child.run.turn);
       if (
         (!child.report && child.run.final) ||
         child.content.name !== name ||
@@ -474,7 +479,7 @@ export class CodexSubagents {
         baseline: child ? child.run.total : 0,
       };
       if (child) {
-        if (!child.run.turn) {
+        if (!child.run.turn && child.parentTurn === this.#turn) {
           child.run.turn = run.turn;
           if (!child.run.end) this.#authorise(threadId, run.turn);
           return;
