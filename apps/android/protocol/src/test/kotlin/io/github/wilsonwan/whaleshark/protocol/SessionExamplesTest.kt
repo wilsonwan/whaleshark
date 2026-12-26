@@ -841,6 +841,9 @@ class SessionExamplesTest {
             "git.fetch" -> gitFetch(target(), p["run"]?.jsonPrimitive?.content)
             "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
             "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
+            "git.branches" -> gitBranches(target())
+            "git.switchBranch" ->
+                gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
                 if (p["staged"]?.jsonPrimitive?.boolean == true) null
@@ -1183,6 +1186,8 @@ class SessionExamplesTest {
                 "git.fetch",
                 "git.pull",
                 "git.push",
+                "git.branches",
+                "git.switchBranch",
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
@@ -1491,6 +1496,10 @@ class SessionExamplesTest {
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
                     is List<*> -> {
+                        if (method == GitWrites.branches) {
+                            compareFields(raw["branches"], result)
+                            continue
+                        }
                         if (name == "clones.subscribe") {
                             assertEquals(
                                 raw.getValue("clones").jsonArray.map { it.jsonObject.str("id") },

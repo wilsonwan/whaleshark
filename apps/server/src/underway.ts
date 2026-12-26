@@ -5,6 +5,7 @@ const changing = [
   "git.commit",
   "git.pull",
   "git.push",
+  "git.switchBranch",
   "git.startBranch",
   "pullRequests.publish",
   "sessions.moveToWorktree",

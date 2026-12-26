@@ -368,6 +368,17 @@ export const gitWriteMessageResultSchema = z.object({
   generated: z.boolean(),
 });
 
+const branchChoice = z.object({
+  name: boundedText(maxPathLength),
+  remote: boundedText(maxPathLength).nullable(),
+});
+
+export const gitBranchesResultSchema = z.object({
+  branches: z.array(branchChoice.extend({ inUse: z.boolean() })),
+});
+
+export const gitSwitchBranchParamsSchema = branchChoice.extend({ target: gitTargetSchema });
+
 export const gitStartBranchParamsSchema = z.object({
   target: gitTargetSchema,
   /** What the branch is for. The server makes the name from it. */

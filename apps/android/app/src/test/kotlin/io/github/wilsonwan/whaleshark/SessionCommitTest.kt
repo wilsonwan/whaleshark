@@ -428,6 +428,87 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun olderServersKeepThePlainBranchName() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(branch = "existing-topic")
+        openChanges()
+        compose.onNodeWithText("existing-topic").assertIsDisplayed().assertHasNoClickAction()
+        assertFalse(exists("switch-branch"))
+        assertTrue(fake.params("git.branches").isEmpty())
+        fake.answers("git.branches") { buildJsonObject { putJsonArray("branches") {} } }
+        fake.features = fake.features + "git-switch"
+        fake.restart()
+        settle()
+        tag("switch-branch").assertTextEquals("existing-topic").assertHasClickAction()
+        press("switch-branch")
+        assertEquals(1, fake.params("git.branches").size)
+    }
+
+    @Test
+    fun switchingFiltersBranchesAndKeepsTheFilesInTheWayVisible() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-switch")
+        fake.files.status = fake.files.status()
+        fake.answers("git.branches") {
+            buildJsonObject {
+                putJsonArray("branches") {
+                    addJsonObject {
+                        put("name", "busy")
+                        put("remote", JsonNull)
+                        put("inUse", true)
+                    }
+                    repeat(30) { index ->
+                        addJsonObject {
+                            put("name", "topic-$index")
+                            put("remote", JsonNull)
+                            put("inUse", false)
+                        }
+                    }
+                    addJsonObject {
+                        put("name", "mobile")
+                        put("remote", "origin")
+                        put("inUse", false)
+                    }
+                }
+            }
+        }
+        fake.files.after["git.switchBranch"] = fake.files.status(branch = "mobile")
+        openList(fake)
+        openChanges()
+        fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })
+        settle()
+        tag("switch-branch").assertIsNotEnabled()
+        fake.change(FakeMachine.session("s1").sessionData { put("state", "idle") })
+        settle()
+        press("switch-branch")
+        tag("branch-busy").assertIsNotEnabled()
+        tag("branch-list").performScrollToNode(hasTestTag("branch-topic-29"))
+        fake.failNext("git.switchBranch", "git_failed", "Git would overwrite these files:\nfile.kt")
+        press("branch-topic-29")
+        compose.onNodeWithText("file.kt").assertIsDisplayed()
+        tag("branch-search").performTextInput("MOB")
+        settle()
+        assertFalse(exists("branch-busy"))
+        val paths = (1..200).joinToString("\n") { "src/feature/file-$it.kt" }
+        fake.failNext("git.switchBranch", "git_failed", "Git would overwrite these files:\n$paths")
+        press("branch-origin/mobile")
+        tag("branch-list").performScrollToNode(hasText("src/feature/file-200.kt"))
+        compose.onNodeWithText("src/feature/file-200.kt").assertIsDisplayed()
+        tag("branch-list").performScrollToNode(hasTestTag("branch-origin/mobile"))
+        press("branch-origin/mobile")
+        tag("switch-branch").assertTextEquals("mobile")
+        assertFalse(exists("branch-search"))
+        val sent = fake.params("git.switchBranch").last()
+        assertEquals("origin", sent.getValue("remote").jsonPrimitive.content)
+        assertEquals("mobile", sent.getValue("name").jsonPrimitive.content)
+        assertEquals(
+            "s1",
+            sent.getValue("target").jsonObject.getValue("session").jsonPrimitive.content,
+        )
+    }
+
+    @Test
     fun onTheMainBranchTheButtonSaysSoAndOffersABranch() = runTest {
         val fake = openList()
         val files = fake.files

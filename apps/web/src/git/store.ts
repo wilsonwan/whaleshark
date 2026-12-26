@@ -40,6 +40,7 @@ import {
 } from "./model";
 import type {
   DiffRequest,
+  BranchChoice,
   GitRepository,
   GitSource,
   GitStatus,
@@ -56,6 +57,7 @@ export type WriteAction =
   | "pull"
   | "push"
   | "publish"
+  | "switchBranch"
   | "branch";
 
 export type StatusState =
@@ -149,6 +151,8 @@ export interface GitStore {
   commitAndPush: () => Promise<void>;
   /** Commits, pushes and opens the pull request, with a written title and description. */
   publishNow: () => Promise<void>;
+  branches: () => ReturnType<GitSource["branches"]>;
+  switchBranch: (branch: BranchChoice) => Promise<Outcome<WriteResult> | null>;
   startBranch: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
@@ -709,11 +713,13 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         outcome.failure.message,
         outcome.failure.code !== errorCode.gitInterrupted,
       );
-      set(
-        finished === "commit"
-          ? { running: null, commitFailure: failure }
-          : { running: null, notice: failure },
-      );
+      if (finished === "switchBranch") set({ running: null });
+      else
+        set(
+          finished === "commit"
+            ? { running: null, commitFailure: failure }
+            : { running: null, notice: failure },
+        );
       requestRead();
       return outcome;
     }
@@ -909,6 +915,21 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     commit: () => commit(false),
     commitAndPush: () => commit(true),
     publishNow,
+    branches: () => source.branches(session),
+    switchBranch: async (branch) => {
+      const outcome = await write(
+        "switchBranch",
+        source.canSwitch() && writable() && !branch.inUse,
+        () => source.switchBranch(session, branch),
+        () => null,
+      );
+      if (outcome?.ok && !disposed) {
+        reads.invalidate();
+        reads.request("directory");
+        if (outcome.value.status) followStatus();
+      }
+      return outcome;
+    },
     startBranch: async () => {
       const hint = snapshot.message.trim() || "changes";
       const outcome = await write(

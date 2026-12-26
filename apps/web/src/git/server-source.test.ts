@@ -78,6 +78,17 @@ describe("the actions", () => {
     expect(gitWriteTimeoutsMs.remote).toBeGreaterThan(120_000);
   });
 
+  test("only offers switching on connections that announce it", async () => {
+    const { fake, source } = await connected();
+    expect(source.canSwitch()).toBe(false);
+    fake.setState(connectedState(2, "1", ["git-switch"]));
+    expect(source.canSwitch()).toBe(true);
+    void source.switchBranch("s1", { name: "topic", remote: "origin", inUse: false });
+    expect(fake.requests[0]?.params).toEqual({ target, name: "topic", remote: "origin" });
+    fake.setState(connectedState(3));
+    expect(source.canSwitch()).toBe(false);
+  });
+
   test("status asks git.status for the session and gives the status", async () => {
     const { fake, source } = await connected();
     const pending = source.status("s1");

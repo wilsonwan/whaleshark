@@ -260,7 +260,7 @@ private fun ColumnScope.ChangesList(
         }
         repository.entries.isEmpty() && repository.unlisted == 0L -> {
             Column(Modifier.padding(horizontal = reviewSide).padding(top = cornerRoom())) {
-                BranchLine(repository, Modifier.padding(vertical = 8.dp))
+                BranchLine(machine, changes, repository, Modifier.padding(vertical = 8.dp))
                 AgentWorking(machine, changes.session)
             }
             Quiet(LineIcons.circleCheck, "No changes")
@@ -283,7 +283,7 @@ private fun ColumnScope.ChangesList(
                                 Modifier.weight(1f)
                                     .padding(start = if (choosing) 0.dp else reviewSide)
                             ) {
-                                BranchLine(repository, Modifier)
+                                BranchLine(machine, changes, repository, Modifier)
                                 AgentWorking(machine, changes.session)
                             }
                         }
@@ -302,9 +302,14 @@ private fun ColumnScope.ChangesList(
 }
 
 @Composable
-private fun BranchLine(repository: GitRepository, modifier: Modifier) =
+private fun BranchLine(
+    machine: MachineSessions,
+    changes: SessionChanges,
+    repository: GitRepository,
+    modifier: Modifier,
+) =
     Column(modifier) {
-        Caption(fileLabel(repository.branch ?: "Detached head").text)
+        BranchName(machine, changes, repository.branch)
         repository.upstreamLine()?.let {
             Caption(
                 fileLabel(it).text,

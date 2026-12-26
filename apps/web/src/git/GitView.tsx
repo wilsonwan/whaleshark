@@ -1,11 +1,19 @@
-import { Clock } from "lucide-react";
-import { ArrowDown, ArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, Clock, Download, GitBranch, RefreshCw } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { agentRunning } from "../sessions/current";
 import type { Session } from "../sessions";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { ScrollArea } from "../ui/ScrollArea";
+import { BranchSearch } from "./BranchSearch";
+import { plainText } from "./paths";
 import { ActionButton } from "./ActionButton";
 import { CommitBox } from "./CommitBox";
 import { FileLists } from "./FileLists";
@@ -25,19 +33,120 @@ import {
   type Notice,
 } from "./model";
 import { PathText } from "./PathText";
-import { useGitConnection, useGitSource, type GitRepository, type GitStatus } from "./source";
+import {
+  useGitConnection,
+  useGitSource,
+  type BranchChoice,
+  type GitRepository,
+  type GitStatus,
+} from "./source";
 import type { GitSnapshot, GitStore } from "./store";
 import { UpdateAfter } from "../connection";
 
-function Header({ repository }: { repository: GitRepository }) {
+function SwitchBranch({
+  store,
+  repository,
+  disabled,
+}: {
+  store: GitStore;
+  repository: GitRepository;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [choices, setChoices] = useState<BranchChoice[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void store.branches().then((result) => {
+      if (!active) return;
+      if (result.ok) setChoices(result.value.branches);
+      else setFailure(result.failure.message);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, store]);
+  const items = (choices ?? []).map(({ name, remote, inUse }, index) => {
+    const label = remote ? remote + "/" + name : name;
+    return {
+      label,
+      value: String(index),
+      accessibleName: plainText(label),
+      group: remote ? "Remote branches" : "Local branches",
+      disabled: disabled || inUse || (!remote && name === repository.branch),
+      note: inUse ? "In another worktree" : undefined,
+    };
+  });
+  async function choose(key: string) {
+    const choice = choices?.[Number(key)];
+    if (!choice || disabled) return;
+    setFailure(null);
+    const result = await store.switchBranch(choice);
+    if (result?.ok) setOpen(false);
+    else if (result) setFailure(result.failure.message);
+  }
+  return (
+    <BranchSearch
+      items={items}
+      current={repository.branch}
+      selected=""
+      disabled={!open && disabled}
+      switching={{
+        label: branchLine(repository).name,
+        open,
+        loading: !choices && !failure,
+        toggle: (next) => {
+          setFailure(null);
+          setChoices(null);
+          setOpen(next);
+        },
+      }}
+      choose={(key) => void choose(key)}
+      notice={
+        failure && (
+          <p
+            role="alert"
+            className="max-h-36 overflow-auto px-3 py-2 whitespace-pre-wrap break-words text-error"
+          >
+            {failure.split("\n").map(plainText).join("\n")}
+          </p>
+        )
+      }
+    />
+  );
+}
+
+function Header({
+  repository,
+  store,
+  disabled,
+}: {
+  repository: GitRepository;
+  store: GitStore;
+  disabled: boolean;
+}) {
+  const source = useGitSource();
+  const connection = useGitConnection();
   const branch = branchLine(repository);
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-1 px-3 pt-2">
       <div className="flex min-w-0 items-center gap-1.5">
-        <GitBranch aria-hidden className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
-        <span className="min-w-0 truncate font-semibold">
-          <PathText text={branch.name} />
-        </span>
+        {source.canSwitch() ? (
+          <SwitchBranch
+            key={connection}
+            repository={repository}
+            store={store}
+            disabled={disabled || repository.operation !== null}
+          />
+        ) : (
+          <>
+            <GitBranch aria-hidden className="size-3.5 shrink-0 text-muted" strokeWidth={1.75} />
+            <span className="min-w-0 truncate font-semibold">
+              <PathText text={branch.name} />
+            </span>
+          </>
+        )}
         {branch.note === null ? null : <Badge>{branch.note}</Badge>}
       </div>
       <p className="text-small text-muted">
@@ -171,7 +280,11 @@ function Loaded({
     <>
       <ShareOfPane className="max-h-[70%] shrink-0">
         <ScrollArea className="min-h-0 flex-auto">
-          <Header repository={repository} />
+          <Header
+            store={store}
+            repository={repository}
+            disabled={agent || moment.running || !moment.connected}
+          />
           <Actions store={store} snapshot={snapshot} repository={repository} moment={moment} />
           <Notices status={status} running={agent} />
           <NoticeLine snapshot={snapshot} />
@@ -276,7 +389,13 @@ export function GitView({ session, branch }: { session: Session; branch?: string
   useEffect(focusPendingRequest);
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
-      <Body store={store} snapshot={snapshot} connected={connected} agent={agent} />
+      <Body
+        key={session.id}
+        store={store}
+        snapshot={snapshot}
+        connected={connected}
+        agent={agent}
+      />
     </div>
   );
 }

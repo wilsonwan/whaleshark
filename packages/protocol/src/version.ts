@@ -55,6 +55,7 @@ export const forgeConfirmationFeature = "forge-confirmation";
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitCommitsFeature = "git-commits";
+export const gitSwitchFeature = "git-switch";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
@@ -93,6 +94,7 @@ export const supportedFeatures: readonly string[] = [
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
+  gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "review-requests",
@@ -178,6 +180,7 @@ export const androidAppName = "whaleshark-android";
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
@@ -278,6 +281,7 @@ export const serverFeatures: readonly string[] = [
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
+  gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "review-requests",

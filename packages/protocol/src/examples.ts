@@ -8282,6 +8282,24 @@ export const methodExamples: Record<
   "git.pull": gitPull,
   "git.push": gitPush,
   "git.writeMessage": gitWriteMessage,
+  "git.branches": {
+    params: [{ target: gitSessionTarget }],
+    result: [
+      {
+        branches: [
+          { name: "main", remote: null, inUse: true },
+          { name: "fix", remote: "origin", inUse: false },
+        ],
+      },
+    ],
+  },
+  "git.switchBranch": {
+    params: [
+      { target: gitSessionTarget, name: "fix", remote: "origin" },
+      { target: gitSessionTarget, name: "main", remote: null },
+    ],
+    result: [{ status: statusAfterWrite }, { status: null }],
+  },
   "git.startBranch": gitStartBranch,
   "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,

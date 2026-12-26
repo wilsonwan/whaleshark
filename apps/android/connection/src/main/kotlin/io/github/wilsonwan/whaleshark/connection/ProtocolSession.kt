@@ -28,6 +28,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
@@ -139,6 +140,7 @@ internal class ProtocolSession(
             Phones.NAMES,
             Computers.FEATURE,
             "project-icons",
+            GIT_SWITCH,
             SESSION_LINKS,
             GIT_COMMITS,
             "git-stop",

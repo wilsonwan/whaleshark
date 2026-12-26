@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, newsOf } from "./missions/link.ts";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { osReason } from "./exit.ts";
 import { isInside } from "./folders.ts";
 import {
@@ -3436,6 +3436,7 @@ export class Sessions implements ToolSessions {
     work: () => Promise<T>,
   ) {
     const independent = new Set<string>();
+    if (this.#movingSources.has(root)) throw changeInProgress();
     this.#movingSources.set(root, independent);
     try {
       const paths = new Set<string>();
@@ -3443,7 +3444,8 @@ export class Sessions implements ToolSessions {
         const path = this.#folder(live);
         if (path && isInside(path, root) && path !== root) paths.add(path);
       }
-      for (const path of paths) if (!(await matches(path))) independent.add(path);
+      for (const path of paths)
+        if (existsSync(path) && !(await matches(path))) independent.add(path);
       let count = 0;
       for (const live of this.#sessions.values()) {
         if (!live.turn && !live.hold && !this.#schedules?.hasDelivery(live.record.id)) continue;
