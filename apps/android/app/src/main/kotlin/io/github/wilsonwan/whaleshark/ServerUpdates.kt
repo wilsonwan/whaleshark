@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.sessionsGoOn
 import io.github.wilsonwan.whaleshark.protocol.BackgroundKind
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -26,7 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private const val MOST_NAMES = 3
-internal const val QUIET_WORDS = "Waits for a quiet moment"
 
 /** The update of the server of one computer, the same wherever the app shows it. */
 internal interface ServerUpdates {
@@ -84,24 +82,33 @@ private val Machine.updates
 @Composable internal fun Machine.updateStage() = key(this) { updates.stage.collectAsState().value }
 
 @Composable
-internal fun Machine.updateWords() =
-    when (updateStage()) {
+internal fun Machine.updateWords(stage: UpdateStage = updateStage()) =
+    when (stage) {
         UpdateStage.None -> null
         is UpdateStage.Older -> "The server is older"
-        is UpdateStage.Waiting ->
-            if (state().sessionsGoOn) QUIET_WORDS else waitingWords(directory().working().values)
-        is UpdateStage.Updating -> "Updating the server…"
+        is UpdateStage.Waiting -> {
+            val working = directory().working().values
+            if (stage.automatic && !stage.busy && working.isEmpty()) "Waits for a quiet moment"
+            else waitingWords(working)
+        }
+        is UpdateStage.Updating ->
+            when (stage.phase) {
+                UpdateStage.Phase.PREPARING -> "Getting ready…"
+                UpdateStage.Phase.INSTALLING -> "Installing…"
+                UpdateStage.Phase.RESTARTING -> "Starting again…"
+            }
         is UpdateStage.Failed -> "The update did not work"
     }
 
 internal fun waitingWords(working: Collection<EntityData.Session>): String {
     val needYou = working.filter { it.state == SessionState.NEEDS_YOU }
+    val agents = working.count { it.state == SessionState.WORKING }
     return when {
-        needYou.size == 1 ->
-            "Updates when its work is done. “${needYou.single().title.oneLine()}” needs you"
-        needYou.size > 1 -> "Updates when its work is done. ${needYou.size} sessions need you"
-        working.isEmpty() || working.any { it.state == SessionState.WORKING } ->
-            "Updates when its work is done"
+        needYou.size == 1 -> "“${needYou.single().title.oneLine()}” needs you"
+        needYou.size > 1 -> "${needYou.size} sessions need you"
+        agents == 1 -> "Waits for 1 agent to finish"
+        agents > 1 -> "Waits for $agents agents to finish"
+        working.isEmpty() -> "Waits for work to finish"
         working.size == 1 -> "Waits for ${working.single().inBackground()}"
         else -> "Waits for background work in ${working.size} sessions"
     }
@@ -191,7 +198,6 @@ private fun WaitingUpdate(machine: Machine) {
 /** The sessions there that an update stops. */
 private fun Machine.working(): Map<String, EntityData.Session> {
     val link = sessions?.link ?: return emptyMap()
-    if (link.state.value.sessionsGoOn) return emptyMap()
     return link.directory.snapshot.value.working()
 }
 
@@ -318,7 +324,11 @@ internal fun UpdateAll(machines: List<Machine>) {
                 it is UpdateStage.Older && !it.asks || it is UpdateStage.Failed && !it.asks
             }
     }
-    if (older.size < 2) return
+    if (machines.size < 2) return
+    if (older.size < 2) {
+        Spacer(Modifier.height(touchTarget + 20.dp))
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
         Arrangement.spacedBy(12.dp),

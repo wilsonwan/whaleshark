@@ -63,13 +63,14 @@ test("no socket is a server that is stopped", async () => {
   expect(await watch.look()).toEqual({ kind: "stopped" });
 });
 
-test("the sessions of a server that lets them go on do not count, but the rest does", async () => {
+test("resumable sessions also hold an update until their turns end", async () => {
   const answers = await serve(
     { entities: [session("s_1", "working"), session("s_2", "needs-you")] },
     1,
     [sessionsGoOnFeature],
   );
-  expect(await watch.look()).toMatchObject({ kind: "idle" });
+  expect((await watch.look()).kind).toBe("busy");
+  answers.entities = [session("s_1", "done"), session("s_2", "done")];
   answers.activity = { busy: false, midStep: true };
   expect(await watch.look()).toMatchObject({ kind: "idle", midStep: true });
   answers.activity = { busy: true, midStep: true };
@@ -113,6 +114,8 @@ test("a new list replaces what was busy before", async () => {
 test("other work counts, and a server that cannot tell it counts by its sessions", async () => {
   const answers = await serve({ activity: { busy: true } });
   expect((await watch.look()).kind).toBe("busy");
+  answers.activity = { code: "internal", message: "Failed" };
+  expect((await watch.look()).kind).toBe("silent");
   answers.activity = { code: errorCode.unknownMethod, message: "No" };
   expect((await watch.look()).kind).toBe("idle");
 });

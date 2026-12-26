@@ -291,7 +291,7 @@ async function app(
       features?: string[];
       version?: string;
       byItself?: boolean;
-      tells?: { busy: boolean } | "nothing";
+      tells?: { busy: boolean; midStep?: boolean } | "nothing";
       protocol?: number;
     } = {}) {
       setting = byItself;
@@ -344,7 +344,7 @@ test("one press leaves the update to the computer, and the new server ends it", 
   expect(computer.handed).toEqual([byPerson]);
   expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
   computer.tell("install");
-  await one.pass(65_000);
+  await one.pass(3_000);
   expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
   await one.drop();
   await one.reconnects();
@@ -354,7 +354,7 @@ test("one press leaves the update to the computer, and the new server ends it", 
   expect(one.stage()).toBeUndefined();
 });
 
-test("a page is told last what is true when the server goes away to update", async () => {
+test("a lost link alone does not advance a waiting update to restarting", async () => {
   const computer = new Computer("1.0.0");
   const one = await opened(computer);
   await one.answers();
@@ -363,7 +363,7 @@ test("a page is told last what is true when the server goes away to update", asy
   const told = vi.fn();
   one.registry.machines.onChange(told);
   await one.drop();
-  expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
+  expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: false });
   expect(told.mock.lastCall?.[0]).toEqual(one.registry.list());
 });
 
@@ -458,15 +458,15 @@ test("while something runs there it waits, and can be hurried or cancelled", asy
   expect(one.stage()).toEqual({ state: "updating", keepOpen: false });
 });
 
-test("an agent at work does not count where the server lets it go on, a terminal does", async () => {
+test("resumable agents and terminal work both count", async () => {
   const computer = new Computer("1.0.0");
   const one = await opened(computer);
   await one.answers({ features: [sessionsGoOnFeature] });
   one.does("working");
   void one.press();
   await one.pass();
-  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
-  expect(await stops(one)).toEqual({ ok: true, busy: false });
+  expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
   const other = await opened(new Computer("1.0.0"));
   await other.answers({ features: [sessionsGoOnFeature], tells: { busy: true } });
   expect(await stops(other)).toEqual({ ok: true, busy: true });
@@ -487,6 +487,24 @@ test("work that begins while it waits is told on the row", async () => {
   one.does("working");
   await one.pass();
   expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: false });
+});
+
+test("a download stays in preparation until the wait and restart follow", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa person download 2.0.0";
+  const one = await opened(computer);
+  await one.answers();
+  one.does("working");
+  await one.pass();
+  expect(one.stage()).toMatchObject({ phase: "preparing" });
+  computer.tell("wait");
+  await one.pass(3000);
+  expect(one.stage()?.state).toBe("waiting");
+  for (const state of ["check", "undo"]) {
+    computer.tell(state);
+    await one.pass(3000);
+    expect(one.stage()).toMatchObject({ phase: "restarting" });
+  }
 });
 
 test("an update that was left there shows in an app that opens later", async () => {
@@ -521,7 +539,7 @@ test("with the setting on, it is left there without a press, and only once", asy
   await one.answers({ byItself: true });
   await one.pass(130_000);
   expect(computer.handed).toEqual([alone]);
-  expect(one.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  expect(one.stage()).toEqual({ state: "waiting", automatic: true, busy: false, keepOpen: false });
 });
 
 test.each([
@@ -556,7 +574,12 @@ test("an older app leaves a newer server and a newer update alone", async () => 
   void older.press();
   await older.pass();
   expect(computer.handed).toEqual([alone]);
-  expect(older.stage()).toEqual({ state: "waiting", busy: false, keepOpen: false });
+  expect(older.stage()).toEqual({
+    state: "waiting",
+    automatic: true,
+    busy: false,
+    keepOpen: false,
+  });
 });
 
 test("a newer app replaces the update that an older one left by itself", async () => {
@@ -584,6 +607,34 @@ test("two apps that press at once make one update", async () => {
   expect(two.stage()?.state).toBe("waiting");
 });
 
+test("an automatic wait tracks terminal work even without an agent", async () => {
+  const one = await opened(new Computer("1.0.0"));
+  const activity = { busy: true };
+  await one.answers({ byItself: true, tells: activity });
+  expect(one.stage()).toMatchObject({ automatic: true, busy: true });
+  activity.busy = false;
+  await one.pass(3000);
+  expect(one.stage()).toMatchObject({ automatic: true, busy: false });
+});
+
+test.each([true, false])(
+  "Update now while keeping the app open with resumable sessions %s",
+  async (resumable) => {
+    const computer = new Computer("1.0.0");
+    computer.canTake = false;
+    const one = await opened(computer);
+    await one.answers({ features: resumable ? [sessionsGoOnFeature] : [] });
+    one.does("working");
+    void one.press();
+    await one.pass();
+    expect(computer.current).toBe("1.0.0");
+    const hurry = one.updates.invoke("hurryUpdate", one.id);
+    await one.pass();
+    expect((await hurry).ok).toBe(resumable);
+    expect(computer.current).toBe(resumable ? "2.0.0" : "1.0.0");
+  },
+);
+
 test("a computer that cannot do it alone is updated from here, and says to stay", async () => {
   const computer = new Computer("1.0.0");
   computer.canTake = false;
@@ -594,9 +645,21 @@ test("a computer that cannot do it alone is updated from here, and says to stay"
   await one.pass();
   expect(computer.staged).toBe(1);
   expect(one.stage()).toEqual({ state: "waiting", busy: true, keepOpen: true });
+  const phases: string[] = [];
+  one.registry.machines.onChange(() => {
+    const stage = one.stage();
+    const phase =
+      stage?.state === "updating" ? (stage.phase ?? "installing") : (stage?.state ?? "done");
+    if (phases.at(-1) !== phase) phases.push(phase);
+  });
   one.does("idle");
-  await one.pass(61_000);
+  await one.pass();
   expect(computer.current).toBe("2.0.0");
+  expect(phases.slice(phases.indexOf("installing"))).toEqual(["installing", "restarting"]);
+  await one.drop();
+  await one.reconnects();
+  await one.answers();
+  expect(one.stage()).toBeUndefined();
 });
 
 test.each(["idle", "now"])(
@@ -612,15 +675,11 @@ test.each(["idle", "now"])(
     one.registry.disconnect(one.id);
     one.registry.connect(one.id);
     await one.answers({ tells: { busy: when === "now" } });
-    expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
     if (when === "now") {
+      expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
       const hurry = one.updates.invoke("hurryUpdate", one.id);
       await one.pass();
       expect(await hurry).toMatchObject({ ok: true });
-    } else {
-      await one.pass(59_000);
-      expect(computer.current).toBe("1.0.0");
-      await one.pass(2_000);
     }
     expect(computer.current).toBe("2.0.0");
     expect(computer.staged).toBe(1);
@@ -628,7 +687,7 @@ test.each(["idle", "now"])(
 );
 
 test.each(["before", "during"])(
-  "an update kept open waits for a download started %s staging and a quiet minute",
+  "an update kept open waits for a download started %s staging",
   async (when) => {
     const computer = new Computer("1.0.0");
     computer.canTake = false;
@@ -646,12 +705,25 @@ test.each(["before", "during"])(
     expect(computer.current).toBe("1.0.0");
     expect(one.stage()).toMatchObject({ state: "waiting", keepOpen: true });
     finished = true;
-    await one.pass(55_000);
-    expect(computer.current).toBe("1.0.0");
-    await one.pass(15_000);
+    await one.pass(2_000);
     expect(computer.current).toBe("2.0.0");
   },
 );
+
+test("a step still in progress holds the install until its first idle reply", async () => {
+  const computer = new Computer("1.0.0");
+  computer.canTake = false;
+  const one = await opened(computer);
+  const activity = { busy: false, midStep: true };
+  await one.answers({ tells: activity });
+  void one.press();
+  await one.pass(70000);
+  expect(one.stage()?.state).toBe("waiting");
+  expect(await stops(one)).toEqual({ ok: true, busy: true });
+  activity.midStep = false;
+  await one.pass(2000);
+  expect(computer.current).toBe("2.0.0");
+});
 
 test("a kept-open update can still be hurried during a download", async () => {
   const computer = new Computer("1.0.0");

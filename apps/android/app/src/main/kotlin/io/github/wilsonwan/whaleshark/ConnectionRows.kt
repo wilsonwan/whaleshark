@@ -72,7 +72,7 @@ private fun ConnectionRow(
     val update = machine?.updateStage() ?: UpdateStage.None
     val words =
         if (machine?.installs() == true) "Installing Whaleshark"
-        else machine?.updateWords() ?: source.state.brief()
+        else machine?.updateWords(update) ?: source.state.brief()
     val quiet = words == CONNECTED
     Row(
         Modifier.fillMaxWidth()

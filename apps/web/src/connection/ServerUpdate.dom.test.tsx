@@ -111,8 +111,10 @@ test("one press on the row updates, without a question", async () => {
   await user.click(row.getByRole("button", { name: "Update the server on Forge" }));
   expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId);
   expect(screen.queryByRole("dialog", { name: "Update now?" })).toBeNull();
+  await set({ forge: { ...updating, phase: "preparing" } });
+  expect(row.getByText("Getting ready…")).toBeTruthy();
   await set({ forge: updating });
-  expect(row.getByText("Updating the server…")).toBeTruthy();
+  expect(row.getByText("Installing…")).toBeTruthy();
   expect(row.queryByText("Keep the app open.")).toBeNull();
   expect(row.queryByRole("button", { name: /Update/ })).toBeNull();
   await set({});
@@ -120,13 +122,21 @@ test("one press on the row updates, without a question", async () => {
   expect(row.queryByRole("button", { name: "Dismiss" })).toBeNull();
 });
 
-test("while the server starts again, the row says only that it updates", async () => {
+test("automatic updates count quiet time only after other work ends", async () => {
+  const { set } = start({ forge: { ...waiting, automatic: true } });
+  const row = await rowOf("Forge");
+  expect(row.getByText("Waits for work to finish")).toBeTruthy();
+  await set({ forge: { ...waiting, automatic: true, busy: false } });
+  expect(row.getByText("Waits for a quiet moment")).toBeTruthy();
+});
+
+test("while the server starts again the row shows that step", async () => {
   const { set } = start({ forge: older });
   await rowOf("Forge");
   const row = unfoldComputer("Forge");
   await row.findByRole("button", { name: "Check again" });
-  await set({ forge: updating }, "1.0.0", { state: "connecting" });
-  expect(row.getByText("Updating the server…")).toBeTruthy();
+  await set({ forge: { ...updating, phase: "restarting" } }, "1.0.0", { state: "connecting" });
+  expect(row.getByText("Starting again…")).toBeTruthy();
   expect(row.queryByText(/Installed server/)).toBeNull();
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
 });
@@ -151,7 +161,7 @@ test("a server that nobody can ask is updated after one question", async () => {
 test("a waiting update can be cancelled, or hurried after a word about what stops", async () => {
   const { api, user } = start({ forge: waiting });
   const row = await rowOf("Forge");
-  expect(row.getByText("Updates when its work is done")).toBeTruthy();
+  expect(row.getByText("Waits for work to finish")).toBeTruthy();
   await user.click(row.getByRole("button", { name: "Cancel" }));
   expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
   await user.click(row.getByRole("button", { name: "Update now" }));
@@ -194,7 +204,9 @@ test("Update all begins every older server, and is there for two or more", async
   expect(page.getByText("2 older servers")).toBeTruthy();
   await user.click(page.getByRole("button", { name: "Update all" }));
   expect(api.update.mock.calls).toEqual([[forgeId], [anvilId]]);
+  const list = page.getByText("2 older servers").parentElement!.parentElement!;
   await set({ forge: older, anvil: updating });
+  expect(list.querySelector(".h-11\\.5")).toBeTruthy();
   expect(page.queryByRole("button", { name: "Update all" })).toBeNull();
   await set({ forge: older, anvil: { state: "older", asks: true } });
   expect(page.queryByRole("button", { name: "Update all" })).toBeNull();
@@ -221,7 +233,7 @@ test("a page that needs a newer server updates it and goes on by itself", async 
   await user.click(notice.getByRole("button", { name: "Update the server on this computer" }));
   expect(api.update).toHaveBeenCalledExactlyOnceWith("local");
   await set({ here: updating });
-  expect(notice.getByText("Updating the server…")).toBeTruthy();
+  expect(notice.getByText("Installing…")).toBeTruthy();
   await set({}, "2.0.0");
   act(() => fake.setState(connectedState(4, "2.0.0")));
   await asksForTheDirectory();
@@ -272,13 +284,9 @@ test("the switch is also in the settings that can be the same everywhere", async
 });
 
 test("the words name what waits and what stops", () => {
-  expect(waitingWords([])).toBe("Updates when its work is done");
-  expect(waitingWords([row("Paint the fence", "needs-you")])).toBe(
-    "Updates when its work is done. “Paint the fence” needs you",
-  );
-  expect(waitingWords([row("a", "needs-you"), row("b", "needs-you")])).toBe(
-    "Updates when its work is done. 2 sessions need you",
-  );
+  expect(waitingWords([])).toBe("Waits for work to finish");
+  expect(waitingWords([row("Paint the fence", "needs-you")])).toBe("“Paint the fence” needs you");
+  expect(waitingWords([row("a", "needs-you"), row("b", "needs-you")])).toBe("2 sessions need you");
   expect(whatStops("Forge", [row("a")])).toBe("This stops the work in “a” on Forge.");
   expect(
     whatStops(
@@ -301,7 +309,8 @@ test("a waiting update names what runs in the background, and what Update now en
     "Waits for 2 background tasks in “d”",
   );
   expect(waitingWords([subagent, commands])).toBe("Waits for background work in 2 sessions");
-  expect(waitingWords([subagent, row("e")])).toBe("Updates when its work is done");
+  expect(waitingWords([subagent, row("e")])).toBe("Waits for 1 agent to finish");
+  expect(waitingWords([row("a"), row("b")])).toBe("Waits for 2 agents to finish");
   expect(whatStops("Forge", [subagent, row("e")])).toBe(
     "This stops the work in “a” and “e” on Forge.",
   );
@@ -345,14 +354,14 @@ test("a session that waits for the person is named while the update waits", asyn
     }),
   );
   const row = await rowOf("This computer");
-  expect(row.getByText("Updates when its work is done. “Paint the fence” needs you")).toBeTruthy();
+  expect(row.getByText("“Paint the fence” needs you")).toBeTruthy();
 });
 
-test("a server that lets its sessions go on waits for no agent, and names none", async () => {
+test("resumable turns are counted and named", async () => {
   const forge = connectedState(2, "1.0.0", [sessionsGoOnFeature]);
   const { api, user, fake, set, asksForTheDirectory } = start({});
   const here = connectedState(1, "1.0.0", [sessionsGoOnFeature]);
-  await set({ here: waiting, forge: waiting }, "1.0.0", forge, here);
+  await set({ here: { ...waiting, keepOpen: true }, forge: waiting }, "1.0.0", forge, here);
   await asksForTheDirectory();
   await act(async () =>
     fake.subscribed(1, {
@@ -366,13 +375,11 @@ test("a server that lets its sessions go on waits for no agent, and names none",
     }),
   );
   const shown = await rowOf("This computer");
-  expect(shown.getByText("Waits for a quiet moment")).toBeTruthy();
+  expect(shown.getByText("Waits for 1 agent to finish")).toBeTruthy();
   await user.click(shown.getByRole("button", { name: "Update now" }));
   const question = within(await screen.findByRole("dialog", { name: "Update now?" }));
   expect(
-    question.getByText(
-      "This stops what runs on this computer now, such as a command in a terminal.",
-    ),
+    question.getByText("This stops the work in “Paint the fence” on this computer."),
   ).toBeTruthy();
   expect(api.hurryUpdate).not.toHaveBeenCalled();
 });

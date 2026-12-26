@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -87,6 +89,16 @@ class WaitingUpdateTest : SetupFixture() {
             }
     }
 
+    private suspend fun liveWithServerWork() {
+        val original = peer.answer
+        peer.answer = {
+            if (it.method == "server.activity" && setup.progress.value.canCancel)
+                Reply.Success(it.id, buildJsonObject { put("busy", true) })
+            else original(it)
+        }
+        live()
+    }
+
     private suspend fun live() {
         connections.appVisible()
         link = peer.links.receive()
@@ -112,7 +124,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun updateNowWakesTheSameStageOnASeparateBackgroundConnection() = loopback {
-        live()
+        liveWithServerWork()
         val opened = server.sessionsOpened.get()
         assertEquals(Outcome.Waiting, setup.update(false))
         assertEquals(opened + 1, server.sessionsOpened.get())
@@ -151,7 +163,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun busyAndDisconnectedLinksCannotWakeOrSpendTheStage() = loopback {
-        live()
+        liveWithServerWork()
         change(2, "working")
         assertEquals(
             "An agent is working on Workbench. Update when it finishes.",
@@ -175,44 +187,42 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     @Test
-    fun sessionsThatGoOnHoldNoUpdateButStillARollback() = loopback {
+    fun aResumableTurnHoldsAnUpdateAndARollbackUntilItEnds() = loopback {
         peer.greeting = protocol(features = listOf(SESSIONS_GO_ON)).greeting
         live()
         change(2, "working")
-        assertEquals(Idle.IDLE, setup.ready().idle)
+        setup.setupState.first { it is SetupState.Ready && it.idle == Idle.BUSY }
+        assertEquals(Idle.BUSY, setup.ready().idle)
         assertEquals(Idle.BUSY, setup.ready().idleToRollBack)
         assertTrue(setup.rollbackPreview() is Outcome.Reviewed)
         assertEquals(
             "An agent is working on Workbench. Update when it finishes.",
             setup.rollback(setup.ready()).refusal().message,
         )
-        val checks = IdleChecks(machine, forUpdate = true)
-        val stamp = checkNotNull(checks.read(setup.ready().target, false))
+        assertEquals(Outcome.Waiting, setup.update(false))
         change(3, "needs-you")
-        assertTrue(checks.current(stamp))
+        assertFalse("install" in scripts.calls)
         val original = peer.answer
         peer.answer = {
             if (it.method == "server.activity") original(it)
-            else Reply.Success(it.id, directory(3, "needs-you"))
+            else Reply.Success(it.id, directory(4, "idle"))
         }
-        assertEquals(Outcome.Installed("1.2.3"), setup.update(true))
+        change(4, "idle")
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
     }
 
     @Test
-    fun serverWorkRestartsTheQuietMinute() = loopback {
+    fun theFirstIdleServerReplyEndsTheWait() = loopback {
         live()
-        val checks = IdleChecks(machine, forUpdate = true)
+        val checks = IdleChecks(machine)
         val target = setup.ready().target
         runTest {
-            var busy = false
+            var busy = true
             val waiting = async { checks.await(target, MutableStateFlow(null)) { !busy } }
-            delay(54.seconds)
-            busy = true
-            delay(5.seconds)
-            busy = false
-            delay(60999.milliseconds)
+            delay(61.seconds)
             assertFalse(waiting.isCompleted)
-            delay(1.milliseconds)
+            busy = false
+            delay(1.seconds)
             testScheduler.runCurrent()
             assertTrue(waiting.isCompleted)
             assertTrue(checks.current(checkNotNull(waiting.await())))
@@ -220,36 +230,26 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     @Test
-    fun aBriefAbsenceAndBriefWorkEachCostTheWholeMinute() = loopback {
+    fun aBriefAbsenceAndBriefWorkEachInvalidateAnIdleReading() = loopback {
         live()
         val target = setup.ready().target
-        val checks = IdleChecks(machine, forUpdate = true)
-        runTest {
-            val waiting = async { checks.await(target, MutableStateFlow(null)) { true } }
-            delay(59999.milliseconds)
-            connections.appHidden()
-            connections.appVisible()
-            delay(59999.milliseconds)
-            assertFalse(waiting.isCompleted)
-            runBlocking {
-                withTimeout(WAIT_SECONDS.seconds) {
-                    change(2, "working")
-                    change(3, "idle")
-                }
-            }
-            delay(59999.milliseconds)
-            assertFalse(waiting.isCompleted)
-            delay(1.milliseconds)
-            testScheduler.runCurrent()
-            assertTrue(waiting.isCompleted)
-            assertTrue(checks.current(checkNotNull(waiting.await())))
-        }
+        val checks = IdleChecks(machine)
+        val first = checkNotNull(checks.read(target, true))
+        connections.appHidden()
+        assertNull(checks.read(target, true))
+        connections.appVisible()
+        assertFalse(checks.current(first))
+        val next = checkNotNull(checks.read(target, true))
+        change(2, "working")
+        change(3, "idle")
+        assertFalse(checks.current(next))
+        assertNotNull(checks.read(target, true))
     }
 
     @Test
     fun theTenSecondBudgetIncludesAnEarlierSubscription() = loopback {
         live()
-        val checks = IdleChecks(machine, forUpdate = true)
+        val checks = IdleChecks(machine)
         val stamp = checkNotNull(checks.read(setup.ready().target, false))
         val requested = CompletableDeferred<Unit>()
         peer.answer = {
@@ -274,7 +274,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun cancelWinsDuringLoginTheWakeProbeAndTheFinalDirectoryCall() = loopback {
-        live()
+        liveWithServerWork()
         for (where in listOf("login", "probe", "directory")) {
             val staged = setup.update(false)
             assertEquals("stage for $where", Outcome.Waiting, staged)
@@ -321,7 +321,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun activityAfterTheFreshReplyRestartsTheWaitAndClosesTheBlock() = loopback {
-        live()
+        liveWithServerWork()
         setup.update(false)
         val ready = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
@@ -343,7 +343,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun cancellationEndsAtTheFirstInstallByte() = loopback {
-        live()
+        liveWithServerWork()
         setup.update(false)
         val launched = CompletableDeferred<RemoteCommand>()
         scripts.before = { name, remote ->
@@ -366,7 +366,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun backgroundSignInKeepsTheStageForOnePersonAttemptEvenIfItHasVanished() = loopback {
-        live()
+        liveWithServerWork()
         setup.update(false)
         login = { it.password() }
         setup.update(true)
@@ -384,7 +384,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun changingCpuVersionOrPermissionRefusesTheWaitingInstall() = loopback {
-        live()
+        liveWithServerWork()
         for (after in listOf(facts().replace("x86_64", "arm64"), FACTS, facts("1.1.0"), facts())) {
             scripts.probe = facts()
             setup.probe()
@@ -395,6 +395,47 @@ class WaitingUpdateTest : SetupFixture() {
             setup.finished(Action.UPDATE).refusal()
             assertFalse("install" in scripts.calls)
         }
+    }
+
+    @Test
+    fun aTurnThatEndsDuringStagingDoesNotWasteTheDownload() = loopback {
+        live()
+        val original = peer.answer
+        scripts.before = { command, _ ->
+            if (command == "stage") {
+                runBlocking {
+                    withTimeout(WAIT_SECONDS.seconds) {
+                        change(2, "working")
+                        change(3, "idle")
+                    }
+                }
+                peer.answer = {
+                    if (it.method == "server.activity") original(it)
+                    else Reply.Success(it.id, directory(3, "idle"))
+                }
+            }
+        }
+        assertTrue(setup.update(true) is Outcome.Installed)
+        assertEquals(1, scripts.calls.count { it == "stage" })
+    }
+
+    @Test
+    fun aTurnThatStartsDuringStagingKeepsTheDownloadAndWaits() = loopback {
+        live()
+        scripts.before = { command, _ ->
+            if (command == "stage")
+                runBlocking { withTimeout(WAIT_SECONDS.seconds) { change(2, "working") } }
+        }
+        assertEquals(Outcome.Waiting, setup.update(true))
+        assertFalse("install" in scripts.calls)
+        val original = peer.answer
+        peer.answer = {
+            if (it.method == "server.activity") original(it)
+            else Reply.Success(it.id, directory(3, "idle"))
+        }
+        change(3, "idle")
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        assertEquals(1, scripts.calls.count { it == "stage" })
     }
 
     @Test
@@ -477,36 +518,25 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     @Test
-    fun aReconnectAndAJumpEachRequireAnotherMinute() = loopback {
+    fun aReconnectAndAJumpEachInvalidateAnIdleReading() = loopback {
         live()
-        val checks = IdleChecks(machine, forUpdate = true)
+        val checks = IdleChecks(machine)
         val target = setup.ready().target
-        runTest {
-            val waiting = async { checks.await(target, MutableStateFlow(null)) { true } }
-            delay(59999.milliseconds)
-            runBlocking {
-                withTimeout(WAIT_SECONDS.seconds) {
-                    machine.retryAfterChange(machine.currentAttach!!)
-                    machine.state.first {
-                        it is MachineState.Connected && it.connectionNumber == 1L
-                    }
-                }
-            }
-            delay(59999.milliseconds)
-            assertFalse(waiting.isCompleted)
-            peer.answer = { Reply.Success(it.id, directory(4)) }
-            runBlocking { withTimeout(WAIT_SECONDS.seconds) { machine.directory.subscribe(null) } }
-            delay(59999.milliseconds)
-            assertFalse(waiting.isCompleted)
-            delay(1.milliseconds)
-            testScheduler.runCurrent()
-            assertTrue(waiting.isCompleted)
-        }
+        val first = checkNotNull(checks.read(target, true))
+        machine.retryAfterChange(machine.currentAttach!!)
+        machine.state.first { it is MachineState.Connected && it.connectionNumber == 1L }
+        assertFalse(checks.current(first))
+        machine.directory.subscribe(null)
+        val next = checkNotNull(checks.read(target, true))
+        peer.answer = { Reply.Success(it.id, directory(4)) }
+        machine.directory.subscribe(null)
+        assertFalse(checks.current(next))
+        assertNotNull(checks.read(target, true))
     }
 
     @Test
     fun aFailedFullCheckNeedsANewBaselineBeforeAnotherWait() = loopback {
-        live()
+        liveWithServerWork()
         assertEquals(Outcome.Waiting, setup.update(false))
         val original = peer.answer
         val recovered = CompletableDeferred<Unit>()
@@ -553,7 +583,7 @@ class WaitingUpdateTest : SetupFixture() {
     }
 
     private fun duringVerification(interrupt: suspend () -> Unit) = loopback {
-        live()
+        liveWithServerWork()
         verifyWaiting({ setup.update(true) }, interrupt)
     }
 
@@ -631,7 +661,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun aWakeFromACancelledWaitCannotSpendAReplacementStage() = loopback {
-        live()
+        liveWithServerWork()
         assertEquals(Outcome.Waiting, setup.update(false))
         val previous = setup.ready()
         assertEquals(Outcome.Cancelled, setup.cancelUpdate())
@@ -648,7 +678,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun aSecondWakeIsRefusedDuringSignIn() = loopback {
-        live()
+        liveWithServerWork()
         setup.update(false)
         val signingIn = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
@@ -669,7 +699,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun aQueuedAutomaticProbeKeepsTheSignInResult() = loopback {
-        live()
+        liveWithServerWork()
         setup.update(false)
         val probe = async(start = CoroutineStart.UNDISPATCHED) { setup.probe() }
         login = {
@@ -693,7 +723,7 @@ class WaitingUpdateTest : SetupFixture() {
 
     @Test
     fun aFailedProbeAfterSignInWasNeededDiscardsTheStage() = loopback {
-        live()
+        liveWithServerWork()
         setup.update(false)
         login = { it.password() }
         setup.update(true)
