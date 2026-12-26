@@ -1,4 +1,5 @@
-import { X, Plus, Bot, Keyboard, Clock } from "lucide-react";
+import { Menu, MenuItem } from "../ui/Menu";
+import { X, ChevronDown, Plus, Bot, Keyboard, Clock } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -8,13 +9,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { Terminal } from "@whaleshark/protocol";
+import { folderCommandsFeature, type Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
+import { currentView, useHistory } from "../history";
 import {
   connectionId,
+  hasFeature,
   splitId,
   useSource,
   useConnection,
@@ -26,7 +29,14 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Tabs } from "../ui/Tabs";
-import { newTerminal, requestFocus, toggleTerminals, useTerminals, viewKey } from "./context";
+import {
+  startTerminal,
+  newTerminal,
+  requestFocus,
+  toggleTerminals,
+  useTerminals,
+  viewKey,
+} from "./context";
 import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
 import { exitText, terminalList } from "./list";
 
@@ -130,6 +140,7 @@ function SessionTerminals({
       ),
     };
   });
+  const commands = useFolderCommands();
   const controls = (
     <div className="flex shrink-0 items-center gap-0.5">
       <div ref={setMenu} />
@@ -139,6 +150,7 @@ function SessionTerminals({
         disabled={!live || archived || starting || listing}
         onClick={newTerminal}
       />
+      <TerminalCommands commands={commands} disabled={!live || listing || starting} />
       {hide}
     </div>
   );
@@ -153,7 +165,7 @@ function SessionTerminals({
           bar={{
             drags: false,
             takesFocus: true,
-            className: "h-8 bg-fill px-2",
+            className: "@container h-8 bg-fill px-2",
             end: controls,
           }}
           onValueChange={(value) => {
@@ -194,7 +206,10 @@ function SessionTerminals({
             <p>
               {plainText(startFailure.message)}{" "}
               {!error ? (
-                <Button disabled={listing || archived} onClick={newTerminal}>
+                <Button
+                  disabled={listing || archived}
+                  onClick={() => startTerminal(startFailure.command)}
+                >
                   Try again
                 </Button>
               ) : null}
@@ -272,4 +287,42 @@ export function TerminalPane({ session, ask }: { session: Session | null; ask: A
     );
   const id = viewKey(machine, session.id);
   return <SessionTerminals key={id} id={id} machine={machine} session={session} ask={ask} />;
+}
+
+export function useFolderCommands() {
+  const source = useSource();
+  const state = useSourceState();
+  const view = currentView(useHistory());
+  const session = view.kind === "session" && state?.sessions.find((s) => s.id === view.id);
+  if (!session || session.archivedAt !== null || goneWorktree(session, state?.sessions)) return [];
+  const machine = source.forMachine?.(session.machine) ?? source;
+  if (!hasFeature(machine.getConnection(), folderCommandsFeature)) return [];
+  const commands = state?.projects.find((p) => p.id === session.project)?.commands ?? [];
+  return commands.map((command) => ({
+    id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
+    command,
+  }));
+}
+
+export function TerminalCommands({
+  commands,
+  disabled = false,
+}: {
+  commands: ReturnType<typeof useFolderCommands>;
+  disabled?: boolean;
+}) {
+  if (!commands.length) return null;
+  return (
+    <Menu
+      align="end"
+      wide
+      trigger={<IconButton label="Terminal commands" icon={<ChevronDown />} disabled={disabled} />}
+    >
+      {commands.map(({ id, command }) => (
+        <MenuItem key={id} detail={command.line} onClick={() => startTerminal(command)}>
+          {command.name}
+        </MenuItem>
+      ))}
+    </Menu>
+  );
 }

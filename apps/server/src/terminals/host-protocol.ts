@@ -13,6 +13,7 @@ import {
   preamble,
   terminalIdSchema,
   terminalSchema,
+  folderCommandSchema,
   jobNameSchema,
   terminalTargetSchema,
   type Terminal,
@@ -42,6 +43,7 @@ export type HostRequest =
       target: Terminal["target"];
       name: string;
       job?: string;
+      command?: Terminal["command"];
       folder: string;
       shell: string;
       env: Record<string, string>;
@@ -86,7 +88,14 @@ export type ServerMessage =
 export type HostError = { code: string; message: string };
 
 export type HostMessage =
-  | { type: "hello"; hostProtocol: number; pid: number; jobs?: boolean; terminals: HostTerminal[] }
+  | {
+      type: "hello";
+      hostProtocol: number;
+      pid: number;
+      jobs?: boolean;
+      commands?: boolean;
+      terminals: HostTerminal[];
+    }
   | { type: "reply"; id: number; result: unknown }
   | { type: "reply"; id: number; error: HostError }
   /** A terminal changed on its own: a new title, or the shell exited. */
@@ -202,9 +211,13 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
   switch (value.op) {
     case "create": {
       const target = terminalTargetSchema.safeParse(value.target);
+      const command = folderCommandSchema.optional().safeParse(value.command);
       const { name, folder, shell, env, startedBy } = value;
       if (
         !target.success ||
+        !command.success ||
+        (command.data &&
+          (!target.data.session || startedBy !== "user" || value.job !== undefined)) ||
         (value.job !== undefined &&
           (!target.data.session || !jobNameSchema.safeParse(value.job).success)) ||
         typeof name !== "string" ||
@@ -219,6 +232,7 @@ function parseRequest(value: Record<string, unknown>): HostRequest | undefined {
       return {
         op: "create",
         target: target.data,
+        ...(command.data && { command: command.data }),
         ...(typeof value.job === "string" && { job: value.job }),
         name,
         folder,
@@ -306,6 +320,7 @@ export function parseHostMessage(value: Record<string, unknown>): HostMessage | 
         type: "hello",
         hostProtocol: version as number,
         pid,
+        ...(value.commands === true && { commands: true }),
         ...(value.jobs === true && { jobs: true }),
         terminals: parsed as HostTerminal[],
       };

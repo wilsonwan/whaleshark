@@ -264,11 +264,12 @@ fun listTerminals(target: FileTarget) =
         },
     )
 
-fun createTerminal(target: FileTarget, size: TerminalSize) =
+fun createTerminal(target: FileTarget, size: TerminalSize, command: FolderCommand? = null) =
     SessionCall(
         TerminalMethods.create,
         buildJsonObject {
             fileTarget(target)
+            if (command != null) put("command", command.json())
             size(size)
         },
     )

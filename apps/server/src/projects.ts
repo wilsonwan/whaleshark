@@ -4,6 +4,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   agentVariablesSchema,
+  folderCommandsSchema,
+  type FolderCommand,
   type AgentVariable,
   copyIgnoredSchema,
   defaultCopyIgnored,
@@ -70,6 +72,7 @@ export interface SharedAs {
 
 /** What a person chose for one project. Each is absent while it follows this server. */
 export interface ProjectChoices {
+  commands?: FolderCommand[];
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
@@ -104,7 +107,8 @@ export class Projects {
   load(): void {
     const rows = this.#options.db
       .prepare(
-        `SELECT id, name, path, trust, env, start_agent, start_mode, icon
+        `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
+          (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
       )
       .all();
@@ -330,6 +334,15 @@ export class Projects {
     const choices = withoutNull({ ...current.choices, ...sent });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
+      if (sent.commands !== undefined) {
+        const key = "folder-commands:" + id;
+        if (choices.commands)
+          db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
+            key,
+            JSON.stringify(choices.commands),
+          );
+        else db.prepare("DELETE FROM settings WHERE name = ?").run(key);
+      }
       db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
         choices.startAgent ? JSON.stringify(choices.startAgent) : null,
         choices.startMode ?? null,
@@ -411,6 +424,7 @@ function projectData({ name, path, trust, env, shared, choices }: StoredProject)
 }
 
 function withoutNull({
+  commands,
   startAgent,
   startMode,
   icon,
@@ -418,6 +432,7 @@ function withoutNull({
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
   return {
+    ...(commands?.length && { commands }),
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
@@ -427,6 +442,7 @@ function withoutNull({
 /** What a row holds of `ProjectChoices`, without a value that this server cannot read. */
 function storedChoices(row: Record<string, unknown>): ProjectChoices {
   return withoutNull({
+    commands: folderCommandsSchema.safeParse(parseJson(row.commands)).data,
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,

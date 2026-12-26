@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.MAX_RENAME_INPUT
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.projectName
@@ -160,6 +161,15 @@ internal fun ProjectPage(
                 item("start") {
                     Column { ProjectStart(sheet, reachable, keeping, several) }
                 }
+            for (one in reachable) {
+                if (FOLDER_COMMANDS in one.connection.features)
+                    item("commands-${one.machine.entry.id}") {
+                        FolderCommands(one, several) {
+                            sheet.error = null
+                            one.projects.setCommands(one.project.id, it, ::failed)
+                        }
+                    }
+            }
             if (several) item("computers") { Column { Computers(project, sheet, machines) } }
         }
     }

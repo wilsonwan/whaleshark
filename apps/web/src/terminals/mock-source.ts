@@ -225,7 +225,7 @@ export function createMockTerminalSource(sessions: SessionSource, initial: Termi
         listeners.add(forward);
         return () => listeners.delete(forward);
       },
-      async create(size) {
+      async create(size, command) {
         const error = failure("create");
         if (error) return error;
         if (!terminalSizeSchema.safeParse(size).success)
@@ -233,6 +233,9 @@ export function createMockTerminalSource(sessions: SessionSource, initial: Termi
         const path = await folder();
         if (!path.ok) return path;
         const records = list();
+        const running =
+          command && records.find((t) => t.state === "running" && t.command?.line === command.line);
+        if (running) return ok({ terminal: running });
         if (shells.size >= maxTerminals || records.length >= maxTerminalsPerTarget)
           return failed("Too many terminals. Close one first.", "too_many_terminals");
         let n = 1;
@@ -242,7 +245,8 @@ export function createMockTerminalSource(sessions: SessionSource, initial: Termi
         while (shells.has(id));
         const terminal: Terminal = {
           id,
-          name: "Terminal " + n,
+          name: command?.name ?? "Terminal " + n,
+          command,
           target: { session },
           folder: path.value,
           ...size,

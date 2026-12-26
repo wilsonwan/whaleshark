@@ -2166,13 +2166,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
-    setProjectChoices(id, { startAgent, startMode, icon }) {
+    setProjectChoices(id, { startAgent, startMode, icon, commands }) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
         return Promise.resolve(
           failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
         );
       const next = { ...project };
+      if (commands) next.commands = commands;
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;
       if (startMode) next.startMode = startMode;

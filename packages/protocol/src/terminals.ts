@@ -1,3 +1,4 @@
+import { folderCommandSchema } from "./folder-commands.ts";
 import { z } from "zod";
 import { maxTransfer } from "./frame.ts";
 import { gitTargetSchema } from "./git.ts";
@@ -89,9 +90,10 @@ export const terminalSchema = z
     /** Made by the terminal host. */
     id: terminalIdSchema,
     job: jobNameSchema.optional(),
+    command: folderCommandSchema.optional(),
     /** The target it was created for, as the client sent it. */
     target: terminalTargetSchema,
-    /** `Terminal <n>`, with `n` the smallest number from 1 not used by the target's others. */
+    /** The saved command name or `Terminal <n>`, with `n` the smallest number from 1 not used by the target's others. */
     name: boundedText(32),
     /** The title the shell's programs set, with control characters removed, or null. */
     title: boundedText(maxTerminalTitleLength).nullable(),
@@ -116,6 +118,7 @@ export const terminalSchema = z
     /** Milliseconds since the epoch. */
     createdAt: safeCount(),
   })
+  .refine((t) => !t.command || (!!t.target.session && !t.job), { path: ["command"] })
   .refine((t) => !t.job || t.target.session !== undefined, { path: ["job"] })
   .refine((terminal) => (terminal.state === "exited") === (terminal.exit !== undefined), {
     path: ["exit"],
@@ -139,10 +142,12 @@ export const terminalsListResultSchema = z.object({
 export const terminalsCreateParamsSchema = z
   .object({
     job: jobNameSchema.optional(),
+    command: folderCommandSchema.optional(),
     target: terminalTargetSchema,
     cols: terminalColsSchema,
     rows: terminalRowsSchema,
   })
+  .refine((t) => !t.command || (!!t.target.session && !t.job), { path: ["command"] })
   .refine((t) => !t.job || t.target.session !== undefined, { path: ["job"] });
 export const terminalsCreateResultSchema = z.object({ terminal: terminalSchema });
 

@@ -18,11 +18,14 @@ import {
 } from "../projects";
 import { RemoveJoinedDialog, RemoveProjectDialog } from "../projects/RemoveProjectDialog";
 import { Clones } from "../projects/Clones";
+import { folderCommandsFeature } from "@whaleshark/protocol";
+import { ProjectCommands } from "./ProjectCommands";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  hasFeature,
   joinProjects,
   type JoinedProject,
   type Project,
@@ -353,6 +356,8 @@ function ProjectRow({
   const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
   const [worktrees, showWorktrees] = useState(false);
+  const [commands, showCommands] = useState(false);
+  const supportsCommands = hasFeature(source.getConnection(), folderCommandsFeature);
   const [variables, showVariables] = useState(false);
   const [removing, setRemoving] = useState(false);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
@@ -438,6 +443,11 @@ function ProjectRow({
             <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
               Worktrees
             </MenuCheckboxItem>
+            {supportsCommands && (
+              <MenuCheckboxItem closeOnClick checked={commands} onCheckedChange={showCommands}>
+                Commands
+              </MenuCheckboxItem>
+            )}
             <MenuCheckboxItem closeOnClick checked={variables} onCheckedChange={showVariables}>
               Variables
             </MenuCheckboxItem>
@@ -458,6 +468,7 @@ function ProjectRow({
       </div>
       {removing && <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />}
       {worktrees && <ProjectWorktrees project={project.id} />}
+      {commands && supportsCommands && <ProjectCommands project={project} offline={offline} />}
       {variables && <ProjectVariables project={project} offline={offline} />}
       {repository.panel}
       {trustFailure ? (

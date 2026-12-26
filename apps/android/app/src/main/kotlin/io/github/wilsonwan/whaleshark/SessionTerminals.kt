@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalChange
@@ -76,6 +77,11 @@ internal class SessionTerminals(
     private var following: Job? = null
     private var listing: Job? = null
     private var startWhenEmpty = true
+    private var failedCommand: FolderCommand? = null
+
+    fun retry() {
+        if (listed) start(failedCommand) else list()
+    }
 
     /** What events said while a reply was on its way, with null for a terminal that is gone. */
     private val meanwhile = mutableMapOf<String, TerminalRecord?>()
@@ -176,6 +182,7 @@ internal class SessionTerminals(
     fun list() {
         val connection = source ?: return
         listing?.cancel()
+        failedCommand = null
         meanwhile.clear()
         failure = null
         listing =
@@ -202,7 +209,7 @@ internal class SessionTerminals(
             }
     }
 
-    fun start() {
+    fun start(command: FolderCommand? = null) {
         val connection = source ?: return
         if (starting) return
         starting = true
@@ -210,11 +217,15 @@ internal class SessionTerminals(
         notice = null
         meanwhile.clear()
         machine.scope.launch {
-            val reply = calls.create(connection, session, shown?.record?.size ?: usualSize)
+            val size = shown?.record?.size ?: usualSize
+            val reply = calls.create(connection, session, size, command)
             if (source !== connection) return@launch
             starting = false
             when (reply) {
-                is Failure -> failure = reply.message
+                is Failure -> {
+                    failedCommand = command
+                    failure = reply.message
+                }
                 is Success -> {
                     val made = reply.value
                     val latest = if (made.id in meanwhile) meanwhile[made.id] else made

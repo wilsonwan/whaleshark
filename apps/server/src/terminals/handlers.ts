@@ -24,8 +24,8 @@ export function createTerminalHandlers(terminals: Terminals): TerminalHandlers {
         );
       return { terminals: terminals.list(params.target) };
     },
-    "terminals.create": async ({ target, cols, rows, job }) => ({
-      terminal: await terminals.create(target, { cols, rows }, "user", undefined, job),
+    "terminals.create": async ({ target, cols, rows, job, command }) => ({
+      terminal: await terminals.create(target, { cols, rows }, "user", undefined, job, command),
     }),
     "terminals.attach": (params, call) => terminals.attach(params.terminal, params.transfer, call),
     "terminals.detach": (params, call) => {

@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
+  type FolderCommand,
   itemContentSchema,
   maxAgentTextLength,
   maxEarlierAgents,
@@ -295,9 +296,13 @@ export interface SideChatSource {
 }
 
 export interface SessionsProjects {
-  get(
-    id: string,
-  ): { path: string; trust: ProjectTrust; choices?: { startMode?: PermissionMode } } | undefined;
+  get(id: string):
+    | {
+        path: string;
+        trust: ProjectTrust;
+        choices?: { startMode?: PermissionMode; commands?: FolderCommand[] };
+      }
+    | undefined;
   writeTrust(id: string, trust: ProjectTrust): void;
   trustStored(id: string, trust: ProjectTrust): boolean;
 }
@@ -2025,10 +2030,16 @@ export class Sessions implements ToolSessions {
     };
   }
 
-  checkTerminalCreation(session: string, job: boolean) {
+  checkTerminalCreation(session: string, job: boolean, command?: FolderCommand) {
     if (this.#removals.get(folderOwner(this.#options.db, session))?.terminals === "close")
       throw new MethodError(errorCode.sessionBusy, "This session's worktree is being removed");
-    if (job && this.isArchived(session))
+    if (command) {
+      const record = this.#find(session)?.record ?? this.#store.session(session);
+      const saved = record && this.#options.projects.get(record.project)?.choices?.commands;
+      if (!saved?.some((c) => c.name === command.name && c.line === command.line))
+        throw new MethodError(errorCode.notFound, "This command has changed or was removed.");
+    }
+    if ((job || command) && this.isArchived(session))
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
   }
 

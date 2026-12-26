@@ -37,6 +37,17 @@ internal fun compareTerminal(raw: JsonObject, read: TerminalRecord) {
 }
 
 class TerminalsTest {
+    @Test
+    fun savedCommandGoesToItsSessionExactlyAsChosen() {
+        val command = FolderCommand("Build", "make all")
+        val saved = setFolderCommands("p", listOf(command)).params
+        assertEquals("[{\"name\":\"Build\",\"line\":\"make all\"}]", saved["commands"].toString())
+        val target = FileTarget.Session("s")
+        val size = TerminalSize(80, 24)
+        assertNull(createTerminal(target, size).params["command"])
+        assertEquals(command.json(), createTerminal(target, size, command).params["command"])
+    }
+
     private val events = ExportedExamples.table("events")
 
     private fun output(transfer: Long, text: String) =

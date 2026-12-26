@@ -1,4 +1,5 @@
 import { useDeliveryChoice } from "../settings";
+import { useFolderCommands, startTerminal, canCreate, terminalFocus } from "../terminals";
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
 import { directorySummary, machineDescription, useDesktop } from "../connection";
@@ -317,7 +318,15 @@ export function CommandPalette() {
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
   const known = commands.filter((command) => palette && command.available());
-  const every = [...known, ...steps, ...filters];
+  const saved: Command[] = useFolderCommands().map(({ id, command }) => ({
+    id,
+    title: command.name,
+    words: ["Terminal", command.line],
+    available: canCreate,
+    run: () => startTerminal(command),
+    focusAfter: terminalFocus,
+  }));
+  const every = [...saved, ...known, ...steps, ...filters];
   const several = useSeveralMachines();
   const view = currentView(useHistory()).kind;
   const expandedGroups =
@@ -371,7 +380,10 @@ export function CommandPalette() {
     groups.push({
       value: "Commands",
       items: [
-        ...commandsFor(view, every).map((command) => ({ kind: "command" as const, command })),
+        ...[...saved, ...commandsFor(view, every)].map((command) => ({
+          kind: "command" as const,
+          command,
+        })),
         { kind: "all-commands" },
       ],
     });

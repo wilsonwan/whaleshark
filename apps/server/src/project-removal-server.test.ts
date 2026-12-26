@@ -78,6 +78,10 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
   const client = await connect();
   const terminals = await terminalClient();
   const project = await addProject(terminals, folder);
+  await client.client.call("projects.setChoices", {
+    project,
+    commands: [{ name: "Test", line: "make test" }],
+  });
   await client.client.call("projects.setSecret", {
     project,
     name: "WS_TEST_KEY",
@@ -141,6 +145,9 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
   for (const table of ["timeline_items", "queue_entries"])
     expect(count(`SELECT count(*) AS n FROM ${table}`)).toBe(0);
   expect(count("SELECT count(*) AS n FROM usage WHERE project_id = ?", project)).toBeGreaterThan(0);
+  expect(
+    count("SELECT count(*) AS n FROM settings WHERE name = ?", "folder-commands:" + project),
+  ).toBe(0);
   expect(count("SELECT count(*) AS n FROM projects WHERE removed_at IS NOT NULL")).toBe(1);
 
   const removed = changesSince(client, from)

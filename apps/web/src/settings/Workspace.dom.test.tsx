@@ -136,6 +136,26 @@ describe("Projects page", () => {
       expect(within(dialog).queryByRole("group", { name: "Worktrees" })).toBeNull();
     });
 
+    test("Commands adds, edits and removes a line in this folder only", async () => {
+      const { user, source, dialog, open } = await openAlpha();
+      const save = vi.spyOn(source, "setProjectChoices");
+      await open();
+      await user.click(await screen.findByRole("menuitemcheckbox", { name: "Commands" }));
+      const panel = within(await within(dialog).findByRole("region", { name: "Commands" }));
+      expect(save).not.toHaveBeenCalled();
+      const press = async (name: string) => user.click(await panel.findByRole("button", { name }));
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", { commands: [{ name: "Build", line: "make" }] });
+      await press("Edit Build");
+      await user.type(panel.getByLabelText("Command"), " all");
+      await press("Save");
+      expect(await panel.findByText("make all")).toBeTruthy();
+      await press("Remove Build");
+      expect(save).toHaveBeenLastCalledWith("a", { commands: [] });
+    });
     test("Variables changes the project's variables through the source", async () => {
       const { user, source, dialog, open } = await openAlpha();
       const save = vi.spyOn(source, "setProjectVariables");

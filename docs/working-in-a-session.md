@@ -302,6 +302,12 @@ the browser again before your next message. The film also ends when you stop sha
 Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
 session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
 
+## Run a command again
+
+In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
+Choose one in the terminal menu or the desktop command palette to run it in the session’s
+folder, or to see its terminal if it is still running.
+
 ## Ask about lines of a terminal
 
 On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message

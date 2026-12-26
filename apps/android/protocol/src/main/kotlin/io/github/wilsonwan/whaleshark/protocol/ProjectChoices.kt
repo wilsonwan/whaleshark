@@ -40,6 +40,21 @@ fun iconChoices(project: String) =
         },
     )
 
+const val FOLDER_COMMANDS = "folder-commands"
+const val MAX_FOLDER_COMMANDS = 20
+
+data class FolderCommand(val name: String, val line: String) {
+    internal fun json() = buildJsonObject {
+        put("name", name)
+        put("line", line)
+    }
+}
+
+fun setFolderCommands(project: String, commands: List<FolderCommand>) =
+    choose(project) {
+        putJsonArray("commands") { commands.forEach { add(it.json()) } }
+    }
+
 private fun choose(project: String, choice: JsonObjectBuilder.() -> Unit) =
     SessionCall(
         SessionMethods.setProjectChoices,
