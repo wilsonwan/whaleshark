@@ -34,8 +34,12 @@ export function mockGoingBack({
   let copies = 0;
   const notHere = () =>
     failed<never>("The session cannot go back to this message.", errorCode.notAllowed);
+  const boundary = (session: string) =>
+    items(session).findLastIndex((item) => item.kind === "agent-switch");
   const place = (session: string, item: string) =>
-    items(session).findIndex(({ id, kind }) => id === item && kind === "user");
+    items(session).findIndex(
+      ({ id, kind }, index) => id === item && kind === "user" && index > boundary(session),
+    );
   const settle = (id: string) => {
     left.delete(id);
     const { wentBack, ...session } = find(id) ?? {};
@@ -63,11 +67,13 @@ export function mockGoingBack({
       Promise.resolve(
         ok(
           find(session)?.archivedAt === null
-            ? items(session).flatMap((item) =>
-                item.kind === "user" && !item.from && !item.automatic
-                  ? [{ item: item.id, edit: true, goBack: "files", copy: true }]
-                  : [],
-              )
+            ? items(session)
+                .slice(boundary(session) + 1)
+                .flatMap((item) =>
+                  item.kind === "user" && !item.from && !item.automatic
+                    ? [{ item: item.id, edit: true, goBack: "files", copy: true }]
+                    : [],
+                )
             : [],
         ),
       ),

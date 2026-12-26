@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AgentCheck, AgentAdapter, UsageEvent } from "./adapter.ts";
 import { AttachmentStore } from "./attachments/store.ts";
+import { CutOffStore } from "./cut-off.ts";
 import { SessionStore } from "./session-store.ts";
 import { maxHeldArchived, idleCloseMs, type Sessions } from "./sessions.ts";
 import { everyMode, testAdapter } from "./test-sessions.ts";
@@ -1170,3 +1171,116 @@ test("a move and an agent switch claim the same session in both directions", asy
   await switching;
   h.sessions.claimMove(id)();
 });
+
+test.each([false, true])(
+  "starting anew keeps the queue and settings, with summary %s",
+  async (giveSummary) => {
+    const h = scene();
+    const session = h.start();
+    const anew = () => h.sessions.switchAgent({ session, agent: "test", giveSummary }, available);
+    await h.send(session, "old work");
+    const first = h.last();
+    h.report({ type: "reference", reference: "old" });
+    h.report(usage);
+    h.report({ type: "context", used: 15, limit: 100 });
+    await expect(anew()).rejects.toMatchObject({ code: "session_busy" });
+    h.sessions.send({ session, text: "queued", delivery: "queue" });
+    h.report({ type: "turn-ended", outcome: "failed", error: "stopped" });
+    const queue = h.sessions.queue({ session });
+    expect(queue.entries[0]?.text).toBe("queued");
+    await expect(
+      h.sessions.switchAgent({ session, agent: "other", giveSummary }, available),
+    ).rejects.toMatchObject({ code: "invalid_params" });
+    await anew();
+    expect(first.closes).toBe(1);
+    expect(h.opened).toHaveLength(1);
+    const marker = h.items(session).at(-1);
+    expect(marker).toMatchObject({
+      kind: "agent-switch",
+      from: { id: "test" },
+      to: { id: "test" },
+      handover: giveSummary
+        ? expect.stringContaining("old work")
+        : "Started the agent anew without a summary.",
+    });
+    expect(h.items(session)[0]).toMatchObject({ kind: "user", text: "old work" });
+    expect(h.record(session)).toMatchObject({
+      model: "large",
+      thinkingLevel: "high",
+      mode: "full-access",
+      context: null,
+      reference: undefined,
+    });
+    await h.sessions.close();
+    const next = scene(h.db);
+    expect(next.sessions.queue({ session })).toEqual(queue);
+    next.sessions.sendQueued({ session, entry: queue.entries[0]!.id });
+    await tick();
+    expect(next.last().options).toMatchObject({
+      folder: "/srv/api",
+      model: "large",
+      thinkingLevel: "high",
+      mode: "full-access",
+      reference: undefined,
+    });
+    expect(next.last().options.usageSoFar).toBeUndefined();
+    expect(next.last().turns).toEqual([(giveSummary ? next.prefix(session) : "") + "queued"]);
+    next.report({ ...usage, input: 3 });
+    next.report(done);
+    await next.send(session);
+    expect(next.last().turns.at(-1)).toBe("next");
+    const report = await usageReport(next.sessions.usage, {
+      by: "session",
+      since: h.clock.now() - 1,
+      until: next.clock.now() + 1,
+      offset: 0,
+    });
+    expect(report.totals).toMatchObject({ input: 15, reportedCostMicros: 20 });
+  },
+);
+
+test("starting anew refuses a change of permission mode before closing the agent", async () => {
+  const h = scene();
+  const session = h.start();
+  await h.send(session);
+  h.report(done);
+  h.sessions.conversation().modes.narrow("test", "full-access", "unavailable");
+  await expect(
+    h.sessions.switchAgent({ session, agent: "test", giveSummary: false }, available),
+  ).rejects.toMatchObject({ code: "mode_unavailable" });
+  expect(h.last().closes).toBe(0);
+  expect(h.record(session).mode).toBe("full-access");
+});
+
+test("starting anew discards both a pending summary and a notice of interrupted work", async () => {
+  const h = scene();
+  const session = await h.started();
+  h.report(done);
+  await h.sessions.switchAgent({ session, agent: "test", giveSummary: true }, available);
+  await h.sessions.close();
+  const interrupted = new CutOffStore(h.db);
+  interrupted.setTurn(session, "told");
+  const next = scene(h.db);
+  await next.sessions.switchAgent({ session, agent: "test", giveSummary: false }, available);
+  await next.send(session, "fresh");
+  expect(next.last().turns).toEqual(["fresh"]);
+});
+
+test.each([false, true])(
+  "there is nothing to compact before the first message after starting anew (summary %s)",
+  async (giveSummary) => {
+    const h = scene();
+    const session = await h.started();
+    h.report(done);
+    await h.sessions.switchAgent({ session, agent: "test", giveSummary }, available);
+    expect(() => h.sessions.compact({ session })).toThrow(
+      "There is nothing to compact with this agent yet.",
+    );
+    expect(h.opened).toHaveLength(1);
+    await h.send(session);
+    h.report(done);
+    h.sessions.compact({ session });
+    await tick();
+    expect(h.opened).toHaveLength(2);
+  },
+);

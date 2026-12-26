@@ -1,3 +1,4 @@
+import { noHandover } from "@whaleshark/protocol";
 import { useState } from "react";
 import { nameLimit } from "../agent-line/choices";
 import { Button } from "../ui/Button";
@@ -32,7 +33,10 @@ function CopyHandover({ text }: { text: string }) {
 
 export function AgentSwitchLine({ item }: { item: AgentSwitch }) {
   const { from, to, leftOut, handover } = item;
-  const same = cut(from.name, nameLimit) === cut(to.name, nameLimit);
+  const anew = from.id === to.id;
+  if (anew && handover === noHandover)
+    return <div className="text-center text-small text-muted">Started the agent anew</div>;
+  const same = !anew && cut(from.name, nameLimit) === cut(to.name, nameLimit);
   const label = (agent: typeof from) =>
     cut(agent.name, nameLimit) + (same ? " (" + agent.id + ")" : "");
   const next = label(to);
@@ -47,8 +51,14 @@ export function AgentSwitchLine({ item }: { item: AgentSwitch }) {
             aria-label={"Show handover for " + next}
             className="wrap-anywhere hover:underline"
           >
-            Switched from <Revealed controls text={label(from)} /> to{" "}
-            <Revealed controls text={next} />
+            {anew ? (
+              "Started the agent anew with a summary"
+            ) : (
+              <>
+                Switched from <Revealed controls text={label(from)} /> to{" "}
+                <Revealed controls text={next} />
+              </>
+            )}
             {leftOut > 0 && `, ${leftOut} earlier entries left out of the handover`}
           </button>
         }

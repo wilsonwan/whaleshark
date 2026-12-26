@@ -114,7 +114,11 @@ export const moveToWorktreeResultSchema = z.object({
   submodules: listedPathsSchema,
 });
 
+export const startAnewFeature = "start-anew";
+
 export const sessionsSwitchAgentParamsSchema = z.object({
+  /** Present only to start the current agent anew. True includes the usual handover. */
+  giveSummary: z.boolean().optional(),
   session: entityIdSchema,
   agent: agentIdSchema,
 });

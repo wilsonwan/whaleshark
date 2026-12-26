@@ -23,6 +23,7 @@ import {
   filesFindParamsSchema,
   maxFindPaths,
   maxHandoverLength,
+  noHandover,
   maxMessageAttachments,
   letterIcon,
   maxPagesPerSession,
@@ -1405,11 +1406,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return state.settings?.agentPreferences?.[agent]?.off === true;
   }
 
-  function switchAgent(session: string, agent: string): Promise<Outcome<void>> {
+  function switchAgent(
+    session: string,
+    agent: string,
+    giveSummary?: boolean,
+  ): Promise<Outcome<void>> {
     const entry = findAny(session);
     if (!entry) return noSuchSession(session);
-    if (entry.agent === agent) return done;
-    const block = switchBlock(entry);
+    const startAnew = giveSummary !== undefined;
+    if (startAnew && entry.agent !== agent)
+      return refusal("The session now runs another agent.", errorCode.invalidParams);
+    if (!startAnew && entry.agent === agent) return done;
+    const block = switchBlock(entry, startAnew);
     if (block) return refusal(block.message, block.code);
     if (turnedOff(agent)) return refusal(turnedOffText, errorCode.agentUnavailable);
     const chosen = agents.find((candidate) => candidate.id === agent);
@@ -1429,14 +1437,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       if (remaining < 0) break;
       lines.push(line);
     }
+    back.settle(session);
     write(session, {
       id: freshPrefix(session) + "switch",
       time: Date.now(),
       kind: "agent-switch",
       from: { id: entry.agent, name: entry.agentName },
       to: { id: agent, name: chosen.name },
-      handover: lines.reverse().join("\n") || "No messages in this sample record.",
-      leftOut: messages.length - lines.length,
+      handover:
+        giveSummary === false
+          ? noHandover
+          : lines.reverse().join("\n") || "No messages in this sample record.",
+      leftOut: giveSummary === false ? 0 : messages.length - lines.length,
     });
     publish({
       sessions: [
@@ -1444,11 +1456,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           ...entry,
           agent,
           agentName: chosen.name,
-          mode: mode ?? entry.mode,
-          model: null,
-          thinkingLevel: null,
-          ultracode: undefined,
-          fast: undefined,
+          wentBack: undefined,
+          mode: startAnew ? entry.mode : (mode ?? entry.mode),
+          model: startAnew ? entry.model : null,
+          thinkingLevel: startAnew ? entry.thinkingLevel : null,
+          ultracode: startAnew ? entry.ultracode : undefined,
+          fast: startAnew ? entry.fast : undefined,
           context: null,
           limitWait: null,
         },

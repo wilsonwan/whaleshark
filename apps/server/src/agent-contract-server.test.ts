@@ -298,6 +298,26 @@ describe("every agent", () => {
     return startSession(client, agent.agent, project, mode);
   }
 
+  test.each(cases)("$name starts anew in the same session", async (agent) => {
+    const session = await open(agent);
+    expect(await turn(client, session, agent.reply.send)).toBe("done");
+    const before = await items(session);
+    await client.client.call("sessions.switchAgent", {
+      session,
+      agent: agent.agent,
+      giveSummary: false,
+    });
+    const marked = await items(session);
+    expect(marked.slice(0, before.length)).toEqual(before);
+    expect(marked.at(-1)).toMatchObject({
+      kind: "agent-switch",
+      from: { id: agent.agent },
+      to: { id: agent.agent },
+    });
+    expect(await turn(client, session, agent.resume.history)).toBe("done");
+    expect(lastOf(await items(session), "agent")?.text).not.toMatch(agent.resume.resumed);
+  });
+
   describe.each(oneOfEachAdapter)("$name", (agent) => {
     test("a turn streams the agent's reply and ends done", async () => {
       const session = await open(agent);

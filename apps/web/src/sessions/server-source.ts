@@ -44,6 +44,7 @@ import {
   forgeSignInFeature,
   forgeComparisonFeature,
   goingBackFeature,
+  startAnewFeature,
   maxBranchHintCharacters,
   maxDataBytes,
   maxArchivedPageSessions,
@@ -1818,8 +1819,15 @@ export function createServerSource(
     searchInside,
     retain,
     showReference,
-    switchAgent: (session, agent) =>
-      call("sessions.switchAgent", { session, agent }, () => undefined, modelCallTimeoutMs),
+    switchAgent: (session, agent, giveSummary) =>
+      giveSummary !== undefined && !announces(startAnewFeature)
+        ? Promise.resolve(failed("This server cannot start the agent anew."))
+        : call(
+            "sessions.switchAgent",
+            { session, agent, ...(giveSummary !== undefined && { giveSummary }) },
+            () => undefined,
+            modelCallTimeoutMs,
+          ),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),

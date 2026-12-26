@@ -9,7 +9,7 @@ import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { canHaveSideChat } from "../side-chat";
-import { askInSideChat, machineOf, useAsk, type Excerpt } from "../composer";
+import { askInSideChat, machineOf, sessionDraft, useAsk, type Excerpt } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { useSavedSetting } from "../saved-settings";
@@ -649,10 +649,22 @@ export function Timeline({
   );
 
   const machine = machineOf(connection);
+  const switched = all.findLast((item) => item.kind === "agent-switch");
+  useLayoutEffect(() => {
+    if (!switched || !feed) return;
+    const draft = sessionDraft(source, session.id);
+    const target = draft.read().replaces;
+    if (target && (feed.latest(target.item)?.seq ?? 0) < switched.seq)
+      draft.update({ replaces: undefined, failure: null });
+  }, [source, session.id, feed, switched]);
   const lastWritten = items.findLast(
-    (item) => item.kind === "user" && !item.from && !item.automatic,
+    (item) =>
+      (!switched || item.seq > switched.seq) &&
+      item.kind === "user" &&
+      !item.from &&
+      !item.automatic,
   )?.id;
-  const actions = useMessageActions(session, lastWritten);
+  const actions = useMessageActions(session, lastWritten, switched?.id);
   const since = session.workingSince ?? items.findLast((item) => item.kind === "user")?.time;
   const isInstallingTools = items.some(
     (item) =>

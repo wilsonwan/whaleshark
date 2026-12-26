@@ -82,6 +82,7 @@ describe("compatibility", () => {
       "going-back",
       "keep-runs",
       "missions",
+      "start-anew",
     ]);
   });
 

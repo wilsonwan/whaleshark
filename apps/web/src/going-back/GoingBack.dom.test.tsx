@@ -218,3 +218,45 @@ test("says before going back that the files change too", async () => {
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText("Also undoes the changes to files")).toBeTruthy();
 });
+
+test("starting the same agent anew removes the earlier message actions immediately", async () => {
+  const { source } = await start();
+  expect(await screen.findAllByRole("button", { name: "More" })).toHaveLength(2);
+  await act(async () => {
+    await source.switchAgent("a", "sample-ready", false);
+  });
+  await screen.findByText("Started the agent anew");
+  expect(shown("Fixed.")).toBe(true);
+  expect(screen.queryAllByRole("button", { name: "More" })).toHaveLength(0);
+  expect(await source.sessionPoints("a")).toEqual(ok([]));
+  const refresh = vi.spyOn(source, "sessionPoints").mockResolvedValue(failed("Not now"));
+  await act(async () => {
+    await source.send("a", "Next", "start");
+  });
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(screen.queryAllByRole("button", { name: "More" })).toHaveLength(0);
+});
+
+test.each(["here", "on the phone"])(
+  "starting anew %s keeps the edited draft and its file for a new message",
+  async (where) => {
+    const app = await start();
+    const send = vi.spyOn(app.source, "send");
+    await choose(app, 1, "Edit and send again");
+    await app.user.type(await box(), " please");
+    if (where === "on the phone") {
+      await act(async () => {
+        await app.source.switchAgent("a", "sample-ready", false);
+      });
+    } else {
+      await app.user.click(screen.getByRole("button", { name: "Session menu" }));
+      await app.user.click(await screen.findByRole("menuitem", { name: "Start the agent anew" }));
+      await app.user.click(await screen.findByRole("button", { name: "Start anew" }));
+    }
+    await screen.findByText("Started the agent anew");
+    expect(screen.queryByText(/^Takes the place/)).toBeNull();
+    await app.user.type(await box(), "{Enter}");
+    expect(send).toHaveBeenCalledWith("a", "Fix that please", "start", [sheet.id], true, undefined);
+    expect(shown("Fixed.")).toBe(true);
+  },
+);

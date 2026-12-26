@@ -24,6 +24,11 @@ test("switch params use session and agent limits and leave public message and st
   const { params, result } = methods["sessions.switchAgent"];
   const valid = { session: "🐋".repeat(200), agent: to.id };
   expect(params.parse(valid)).toEqual(valid);
+  for (const giveSummary of [false, true]) {
+    const anew = { ...valid, giveSummary };
+    expect(params.parse(anew)).toEqual(anew);
+  }
+  expect(params.safeParse({ ...valid, giveSummary: "false" }).success).toBe(false);
   expect(result.parse({})).toEqual({});
   for (const field of ["session", "agent"] as const)
     for (const value of ["", undefined, valid[field] + "a"])

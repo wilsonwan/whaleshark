@@ -1002,6 +1002,13 @@ test("a scoped switch uses the selected session's machine for its parent, agent 
     kind: "agent-switch",
     to: { id: "sample-careful" },
   });
+  const remoteSwitch = vi.spyOn(remote, "switchAgent");
+  expect(await scope.switchAgent(key, "sample-careful", false)).toEqual(ok(undefined));
+  expect(remoteSwitch).toHaveBeenCalledWith(raw, "sample-careful", false);
+  expect((await scope.fetchTimeline(key)).items.at(-1)).toMatchObject({
+    kind: "agent-switch",
+    handover: "Started the agent anew without a summary.",
+  });
   expect(await source.forMachine("local").switchAgent(key, "sample-ready")).toEqual(
     failed(missingMachine),
   );

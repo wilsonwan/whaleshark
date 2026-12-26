@@ -48,3 +48,14 @@ test("each call reaches the server, and tells the files that would be lost", asy
   fake.reply(result({ lost }));
   expect(await back).toEqual(ok(lost));
 });
+
+test("starting anew needs the server feature and sends the summary choice", async () => {
+  const old = connected([]);
+  expect((await old.source.switchAgent("s1", "fake", false)).ok).toBe(false);
+  expect(old.asked()).toEqual([]);
+  const { source, asked } = connected(["start-anew"]);
+  void source.switchAgent("s1", "fake", true);
+  expect(asked()).toEqual([
+    ["sessions.switchAgent", { session: "s1", agent: "fake", giveSummary: true }],
+  ]);
+});

@@ -1039,24 +1039,50 @@ export class SessionStore {
 
   switchAgent(
     session: string,
-    agent: string,
-    earlier: readonly EarlierAgent[],
-    mode: PermissionMode,
-    seq: number,
+    {
+      agent,
+      earlierAgents,
+      model,
+      thinkingLevel,
+      pendingHandover,
+      mode,
+      seq,
+    }: Pick<
+      SessionRecord,
+      "agent" | "earlierAgents" | "model" | "thinkingLevel" | "pendingHandover" | "mode" | "seq"
+    >,
   ) {
     this.#retainUsageReference.run(session);
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
-      agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,
+      agent_reference = NULL, model = ?, thinking_level = ?, context_used = NULL,
       context_limit = NULL, plan = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0, copy_of = NULL
       WHERE id = ?`)
-      .run(agent, JSON.stringify(earlier), mode, seq, seq, session);
+      .run(
+        agent,
+        JSON.stringify(earlierAgents),
+        mode,
+        pendingHandover ?? null,
+        seq,
+        model,
+        thinkingLevel,
+        session,
+      );
   }
 
   consumeHandover(session: string, seq: number) {
     this.db
       .prepare("UPDATE sessions SET pending_handover = NULL WHERE id = ? AND pending_handover = ?")
       .run(session, seq);
+  }
+
+  awaitingFirstMessage(session: string) {
+    const last = this.db
+      .prepare(`SELECT json_extract(body, '$.kind') AS kind FROM timeline_items
+        WHERE session_id = ? AND json_extract(body, '$.kind') IN ('user', 'agent-switch')
+        ORDER BY seq DESC LIMIT 1`)
+      .get(session);
+    return last?.kind === "agent-switch";
   }
 
   handover(session: string, seq: number, agent: string) {

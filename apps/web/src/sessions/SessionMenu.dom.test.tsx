@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history";
+import { connectedState } from "../test/server";
 import { renderApp, toggleSidebar } from "../test/app";
 import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
@@ -57,6 +58,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Snooze",
     "Archive",
     "Your messages",
+    "Start the agent anew",
     "Side chatCtrl+Shift+S",
     "Move to worktree…",
     "Details",
@@ -103,4 +105,48 @@ test("Pin acts at once, Archive offers Undo in the sidebar, and a failure is sai
 
   await choose(user, "Archive");
   expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+test.each([false, true])(
+  "start anew offers a summary, off at first, and marks the conversation (%s)",
+  async (summary) => {
+    const { user, source } = await start();
+    const change = vi.spyOn(source, "switchAgent");
+    await choose(user, "Start the agent anew");
+    const box = await screen.findByRole("checkbox", { name: "Give it a summary" });
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    if (summary) await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Start anew" }));
+    expect(change).toHaveBeenCalledWith("a", "sample-ready", summary);
+    expect(
+      await screen.findByText(
+        summary ? "Started the agent anew with a summary" : "Started the agent anew",
+      ),
+    ).toBeTruthy();
+  },
+);
+
+test("a running session cannot start anew", async () => {
+  const { user, source } = await start();
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  await user.click(menuButton());
+  await screen.findByRole("menu");
+  expect(items()).not.toContain("Start the agent anew");
+});
+
+test("the menu leaves out starting anew on an older server", async () => {
+  const { user, source } = await start();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1, undefined, []),
+    machine: "studio",
+    live: true,
+    tooOld: false,
+  });
+  await act(async () => {
+    source.put({ sessions: [session("a")] });
+  });
+  await user.click(menuButton());
+  await screen.findByRole("menu");
+  expect(items()).not.toContain("Start the agent anew");
 });

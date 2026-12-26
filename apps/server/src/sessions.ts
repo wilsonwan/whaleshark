@@ -19,6 +19,7 @@ import {
   itemContentSchema,
   maxAgentTextLength,
   maxEarlierAgents,
+  noHandover,
   maxSecretLabelLength,
   maxArchivedPageSessions,
   maxArchivedReads,
@@ -1392,7 +1393,10 @@ export class Sessions implements ToolSessions {
     this.#refuseSource(live);
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
-    if (live.record.pendingHandover !== undefined)
+    if (
+      live.record.pendingHandover !== undefined ||
+      this.#store.awaitingFirstMessage(params.session)
+    )
       throw new MethodError(
         errorCode.invalidParams,
         "There is nothing to compact with this agent yet.",
@@ -2761,7 +2765,10 @@ export class Sessions implements ToolSessions {
     const changed = {
       reference: undefined,
       copyOf: head.copyOf,
-      pendingHandover: head.handover,
+      pendingHandover:
+        head.handover && this.#store.handover(id, head.handover, record.agent) === noHandover
+          ? undefined
+          : head.handover,
       context: null,
       plan: undefined,
       limit: undefined,
@@ -3472,7 +3479,7 @@ export class Sessions implements ToolSessions {
     this.#refusePendingChange(id);
     const live = this.#moveOwner(id);
     if (live.turn || live.hold) throw changeInProgress();
-    this.#checkSwitch(id, true);
+    this.#checkSwitch(id, "move");
     let resolve!: () => void;
     const done = new Promise<void>((release) => {
       resolve = release;
@@ -3561,7 +3568,7 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #checkSwitch(id: string, moving = false) {
+  #checkSwitch(id: string, change: "switch" | "move" | "anew" = "switch") {
     const live = this.#get(id);
     if (live.turn?.requests.size)
       throw new MethodError(errorCode.sessionBusy, "Answer the open request before switching.");
@@ -3600,7 +3607,7 @@ export class Sessions implements ToolSessions {
         throw error;
       }
     }
-    if (moving) return live;
+    if (change === "move") return live;
     for (const key of tree) {
       const member = this.#find(key);
       if (
@@ -3615,7 +3622,7 @@ export class Sessions implements ToolSessions {
     for (const start of this.#starting) {
       if (tree.has(start.parent) || start.child === id) throw busySubagents();
     }
-    if (live.queue.length || this.#store.queueLength(id))
+    if (change !== "anew" && (live.queue.length || this.#store.queueLength(id)))
       throw new MethodError(
         errorCode.sessionBusy,
         "Send or remove the queued messages before switching.",
@@ -3631,6 +3638,11 @@ export class Sessions implements ToolSessions {
       .map((offer) => offer.mode)
       .filter((mode) => !higher(mode, ceiling));
     const mode = chooseMode(offered, ceiling);
+    if (adapter.id === live.record.agent && mode !== live.record.mode)
+      throw new MethodError(
+        errorCode.modeUnavailable,
+        "The current permission mode is unavailable.",
+      );
     if (!mode)
       throw new MethodError(
         errorCode.modeUnavailable,
@@ -3641,7 +3653,7 @@ export class Sessions implements ToolSessions {
   }
 
   async switchAgent(
-    { session, agent }: ParsedParams<"sessions.switchAgent">,
+    { session, agent, giveSummary }: ParsedParams<"sessions.switchAgent">,
     checks: Pick<AgentChecks, "get">,
   ): Promise<Result<"sessions.switchAgent">> {
     const until = this.#clock.now() + 30_000;
@@ -3653,9 +3665,12 @@ export class Sessions implements ToolSessions {
         "Four agent switches are in progress. Try again shortly.",
       );
     const adapter = this.adapter(agent);
-    if (old === agent)
+    const startAnew = giveSummary !== undefined;
+    if (startAnew && old !== agent)
+      throw new MethodError(errorCode.invalidParams, "The session now runs another agent.");
+    if (!startAnew && old === agent)
       throw new MethodError(errorCode.invalidParams, "The session already runs this agent.");
-    const previous = this.#checkSwitch(session).adapter;
+    const previous = this.#checkSwitch(session, startAnew ? "anew" : "switch").adapter;
     let release!: () => void;
     const done = new Promise<void>((resolve) => {
       release = resolve;
@@ -3677,7 +3692,7 @@ export class Sessions implements ToolSessions {
     };
     const current = (expected: AdapterSession | undefined) => {
       active();
-      const live = this.#checkSwitch(session);
+      const live = this.#checkSwitch(session, startAnew ? "anew" : "switch");
       if (live.adapter !== expected) throw changeInProgress();
       this.#refuseWorktree(live);
       return live;
@@ -3702,7 +3717,10 @@ export class Sessions implements ToolSessions {
         active();
         if (live.secrets.contains(from.name) || live.secrets.contains(to.name))
           throw switchFailed();
-        record = buildHandover(this.#store, session, live.secrets);
+        record =
+          giveSummary === false
+            ? { handover: noHandover, leftOut: 0, kept: 0 }
+            : buildHandover(this.#store, session, live.secrets);
       } catch (error) {
         active();
         if (isStorageError(error)) throw error;
@@ -3730,6 +3748,8 @@ export class Sessions implements ToolSessions {
       if (latest.timeline.seq !== seq) throw changeInProgress();
       const mode = this.#switchAgentMode(latest, adapter);
       const changes = this.#modeChanges(latest, mode);
+      const model = startAnew ? latest.record.model : null;
+      const thinkingLevel = startAnew ? latest.record.thinkingLevel : null;
       const { handover, leftOut, kept } = record;
       const earlierAgents = [from, ...(latest.record.earlierAgents ?? [])]
         .filter(
@@ -3744,7 +3764,15 @@ export class Sessions implements ToolSessions {
           { kind: "agent-switch", from, to, handover, leftOut },
           this.#clock.now(),
         );
-        this.#store.switchAgent(session, agent, earlierAgents, mode, item.seq);
+        this.#store.switchAgent(session, {
+          agent,
+          earlierAgents,
+          model,
+          thinkingLevel,
+          mode,
+          seq: item.seq,
+          pendingHandover: giveSummary === false ? undefined : item.seq,
+        });
         this.#points.forgetLeft(session);
         for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
       });
@@ -3755,20 +3783,22 @@ export class Sessions implements ToolSessions {
         earlierAgents,
         mode,
         seq: latest.timeline.seq,
-        pendingHandover: latest.timeline.seq,
+        pendingHandover: giveSummary === false ? undefined : latest.timeline.seq,
         reference: undefined,
         copyOf: undefined,
         wentBack: undefined,
-        model: null,
-        thinkingLevel: null,
-        ultracode: undefined,
-        fast: undefined,
+        model,
+        thinkingLevel,
+        ultracode: startAnew ? latest.record.ultracode : undefined,
+        fast: startAnew ? latest.record.fast : undefined,
         context: null,
         plan: undefined,
         limit: undefined,
         continueAt: null,
         continueCount: 0,
       };
+      if (startAnew && this.#cutOff.has(session))
+        this.#cutOff.turnBegins(session, { goesOn: false, told: true, compact: false });
       if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
       latest.unwrittenContext = undefined;
       latest.suggestion = undefined;

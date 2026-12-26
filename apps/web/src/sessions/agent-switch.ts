@@ -3,7 +3,7 @@ import { isPermissionMode, permissionModes, startingMode } from "../permissions"
 import type { Agent } from "./data";
 import type { Session } from "./model";
 
-export function switchBlock(session: Session) {
+export function switchBlock(session: Session, startAnew = false) {
   if (session.state === "needs-you")
     return { code: errorCode.sessionBusy, message: "Answer the open request before switching" };
   if (session.hold)
@@ -16,7 +16,7 @@ export function switchBlock(session: Session) {
       code: errorCode.sessionBusy,
       message: "Wait for the agent to finish, or stop it, before switching",
     };
-  if (session.queue.count > 0)
+  if (!startAnew && session.queue.count > 0)
     return {
       code: errorCode.sessionBusy,
       message: "Send or remove the queued messages before switching",

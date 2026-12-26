@@ -407,13 +407,25 @@ internal fun Conversation(
                 ?.let { { text: String -> it.ask(Excerpt(ExcerptKind.QUOTE, agent, text)) } }
         }
     val goingBack = machine.goingBack(store.session)
+    val switched =
+        remember(state.items) { state.items.lastOrNull { it.content is ItemContent.AgentSwitch } }
+    LaunchedEffect(controls, switched, state.detached) {
+        if (switched == null || state.detached || controls == null) return@LaunchedEffect
+        val target = controls.replacing ?: return@LaunchedEffect
+        val message = state.items.lastOrNull { it.id == target }
+        if (message == null || message.seq < switched.seq) controls.stopEditing(keep = true)
+    }
     val actions =
         rememberMessageActions(
             goingBack,
             controls,
             session,
             source.takeIf { connected },
-            remember(rows) { rows.ownMessages().lastOrNull()?.let { rows[it].item.id } },
+            remember(rows, switched) {
+                val last = rows.ownMessages().lastOrNull()?.let { rows[it].item }
+                last?.takeIf { switched == null || it.seq > switched.seq }?.id
+            },
+            switched?.id,
         )
     goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
     val density = LocalDensity.current
