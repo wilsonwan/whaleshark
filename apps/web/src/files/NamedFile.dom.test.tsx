@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { failed } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
@@ -11,7 +11,7 @@ import type { FilesSource } from "./source";
 
 const folder = {
   "src/pay/retry.ts": { text: "one\ntwo\nthree\n" },
-  "docs/guide.md": { text: "Guide\n" },
+  "docs/guide.md": { text: "Guide\n$x^2$\n" },
   Makefile: { text: "all:\n" },
 };
 const answer =
@@ -64,4 +64,13 @@ test("a server that cannot find files leaves plain words", async () => {
   const body = await read(answer, { locate: async () => failed("Too old", "unknown_method") });
   expect(links(body)).toEqual([]);
   expect(body.textContent).toContain("I changed src/pay/retry.ts:3 and retry.ts:2, not");
+});
+
+test("a link to a line in Markdown keeps its place and offers the formula preview", async () => {
+  const body = await read("See docs/guide.md:2");
+  await click(within(body).getByRole("button", { name: "docs/guide.md:2" }));
+  const view = viewer("docs/guide.md");
+  expect(view.querySelector('[aria-current="location"]')?.textContent).toBe("$x^2$");
+  await click(within(view).getByRole("button", { name: "Preview" }));
+  await waitFor(() => expect(view.querySelector(".katex")).toBeTruthy());
 });

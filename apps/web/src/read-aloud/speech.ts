@@ -17,6 +17,7 @@ function inlineText(nodes: readonly Inline[]): string {
   return nodes
     .map((node) => {
       switch (node.type) {
+        case "formula":
         case "text":
           return node.value;
         case "break":

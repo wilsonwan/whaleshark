@@ -743,11 +743,13 @@ describe("the reader", () => {
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     try {
-      render(<TimelineEntry item={agentItem(1, "**Hello**")} now={T0} closing />);
+      const text = "**Hello** $x^2$";
+      const { container } = render(<TimelineEntry item={agentItem(1, text)} now={T0} closing />);
+      await waitFor(() => expect(container.querySelector(".katex")).toBeTruthy());
       expect(screen.queryByText("Claude Code")).toBeNull();
       fireEvent.click(screen.getByRole("button"));
       await screen.findByRole("button", { name: "Copied" });
-      expect(writeText).toHaveBeenCalledWith("**Hello**");
+      expect(writeText).toHaveBeenCalledWith(text);
     } finally {
       if (original) Object.defineProperty(navigator, "clipboard", original);
       else Reflect.deleteProperty(navigator, "clipboard");

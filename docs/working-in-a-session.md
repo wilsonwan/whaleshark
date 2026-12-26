@@ -53,6 +53,8 @@ should be and what must stay as it is.
   also writes the path of one of them.
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end.
+- On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
+  and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
 
 When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
