@@ -381,7 +381,7 @@ export function MessageField({
             {unheard}
           </p>
         )}
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-1 @max-[21rem]:gap-0 @max-[21rem]:[--icon-button-size:1.5rem]">
           {canAttach && (
             <input
               hidden
@@ -470,7 +470,9 @@ export function MessageField({
               {unheard}
             </span>
           )}
-          <div className="ml-auto flex min-w-0 items-center gap-1">{action}</div>
+          <div className="ml-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1 @max-[21rem]:gap-0">
+            {action}
+          </div>
         </div>
       </div>
       <div aria-live="polite" className="sr-only">

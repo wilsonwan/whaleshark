@@ -3,10 +3,15 @@ import { openedSession } from "../sessions/current";
 import type { SessionSource } from "../sessions";
 import { closePalette, getOverlays } from "../shell/overlays";
 
+export type PickerChoice = "model" | "effort" | "permissions";
+
 interface Picker {
   source: SessionSource;
-  session: string;
-  open: () => HTMLElement | null;
+  session: string | undefined;
+  canSwitch: boolean;
+  effort: boolean;
+  permissions: boolean;
+  open: (choice: PickerChoice) => HTMLElement | null;
 }
 
 let enabled: Picker | null = null;
@@ -30,22 +35,28 @@ export function registerAgentPicker(picker: Picker) {
 }
 
 function currentPicker() {
+  if (enabled && !enabled.session) return enabled;
   const opened = openedSession();
   return opened && enabled?.source === opened.source && enabled.session === opened.session.id
     ? enabled
     : null;
 }
 
-export const agentPickerAvailable = () => currentPicker() !== null;
-
-export function useAgentPickerAvailable() {
-  return useSyncExternalStore(subscribe, agentPickerAvailable, agentPickerAvailable);
+export function pickerAvailable(choice: PickerChoice) {
+  const picker = currentPicker();
+  return !!picker && (choice === "model" || picker[choice]);
 }
 
-export function openAgentPicker() {
+export const agentPickerAvailable = () => !!currentPicker()?.canSwitch;
+
+export function useAgentPickerAvailable() {
+  return useSyncExternalStore(subscribe, currentPicker, currentPicker);
+}
+
+export function openAgentPicker(choice: PickerChoice = "model") {
   const picker = currentPicker();
-  if (!picker) return;
+  if (!picker || !pickerAvailable(choice)) return;
   if (getOverlays().palette) {
-    closePalette({ focus: () => (currentPicker() === picker ? picker.open() : null) });
-  } else picker.open()?.focus();
+    closePalette({ focus: () => (currentPicker() === picker ? picker.open(choice) : null) });
+  } else picker.open(choice)?.focus();
 }

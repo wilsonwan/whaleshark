@@ -201,7 +201,7 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
   expect(isRefused(option)).toBe(true);
   expect(option.getAttribute("aria-description")).toBe(tooHigh);
   act(() => option.focus());
-  expect(await screen.findByText(tooHigh)).toBeTruthy();
+  expect(within(option).getByText(tooHigh)).toBeTruthy();
   await user.click(option);
   expect(change).not.toHaveBeenCalled();
   await user.click(modes.find((b) => b.ariaLabel!.startsWith("Ask for everything"))!);
