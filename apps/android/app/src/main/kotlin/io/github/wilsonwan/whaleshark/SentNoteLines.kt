@@ -34,11 +34,13 @@ internal fun SentNoteLines(sent: SentNotes) {
             ) {
                 Pin(index + 1, Modifier.padding(top = 1.dp), size = 22.dp)
                 Column {
-                    Text(
-                        remember(note.text) { revealHidden(note.text) },
-                        inlineContent = marks,
-                        style = conversationText,
-                    )
+                    Selectable(source = { "note ${index + 1} on “${sent.title}”" }) {
+                        Text(
+                            remember(note.text) { revealHidden(note.text) },
+                            inlineContent = marks,
+                            style = conversationText,
+                        )
+                    }
                     PlaceLine(note.place)
                 }
             }

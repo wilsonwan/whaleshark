@@ -346,6 +346,21 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun aProofNoteReachesOnlyTheSideChat() = runTest {
+        val message = notesMessage("Map", listOf(ProofNote(0.5, 0.5, "Bigger digits")), false)
+        val fake = show(1, { row(it).changed { put("text", message) } })
+        holdFirstWord("Bigger digits", useUnmergedTree = true)
+        tag("ask-aside").performClick()
+        repeat(3) { settle() }
+        askAside("Why?")
+        assertEquals(
+            "From note 1 on “Map”:\n\n> Bigger\n\nWhy?",
+            fake.params("sideChats.send").single().getValue("text").jsonPrimitive.content,
+        )
+        assertEquals(0, fake.count("sessions.send"))
+    }
+
+    @Test
     fun heldWordsGoToTheSideChat() = runTest {
         val fake =
             show(

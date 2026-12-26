@@ -13,7 +13,10 @@ export function SentNotes({ sent: { title, notes } }: { sent: Sent }) {
           <li key={index} className="flex gap-2">
             <span className="shrink-0 text-muted">{index + 1}</span>
             <span className="min-w-0">
-              <span className="whitespace-pre-wrap wrap-anywhere">
+              <span
+                data-quote-body={`note ${index + 1} on “${title}”`}
+                className="whitespace-pre-wrap wrap-anywhere"
+              >
                 <Revealed text={text} controls />
               </span>
               {place && (

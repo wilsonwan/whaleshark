@@ -21,6 +21,15 @@ import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
 import { UpdateAfter } from "../connection";
 
+/** Whether words of the file can go into a message: a Markdown file that is here in full. */
+const isQuotable = (file: OpenFile) =>
+  /\.(?:md|markdown|mdown|mkd)$/i.test(file.path) &&
+  file.next === null &&
+  !file.loading &&
+  !file.failure &&
+  !file.changed &&
+  !file.truncated;
+
 function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(400);
@@ -28,6 +37,7 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   const first = Math.max(0, Math.floor(file.scroll / lineHeight) - 10);
   const end = Math.min(file.lines, Math.ceil((file.scroll + height) / lineHeight) + 10);
   const lines = Array.from({ length: end - first }, (_, i) => file.visibleLine(first + i + 1));
+  const quotable = isQuotable(file);
   const lang = file.large ? null : languageForPath(file.path);
   const text = lang ? lines.join("\n") : "";
   const tokens = lang ? highlightedNow(lang, text) : null;
@@ -68,6 +78,8 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
       }}
     >
       <code
+        data-quote-body={quotable ? "" : undefined}
+        data-quote-file={quotable ? file.path : undefined}
         className="block w-max min-w-full font-code text-code whitespace-pre select-text"
         style={{
           height: file.lines * lineHeight,
@@ -211,7 +223,7 @@ export function Viewer({
           otherwise={<RawFallback store={store} />}
         />
       ) : shown ? (
-        <Shown file={file} store={store} format={shown} />
+        <Shown file={file} store={store} format={shown} quotable={isQuotable(file)} />
       ) : (
         <>
           {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}

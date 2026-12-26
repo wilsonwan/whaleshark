@@ -409,6 +409,7 @@ internal fun Conversation(
     val running = works || session.state == SessionState.NEEDS_YOU
     val closing = remember(rows, running) { rows.closingAnswers(running) }
     val ask = controls?.takeIf { session.archivedAt == null }
+    val quotes = machine.quoteActions(store.session)
     val goingBack = machine.goingBack(store.session)
     val switched =
         remember(state.items) { state.items.lastOrNull { it.content is ItemContent.AgentSwitch } }
@@ -469,6 +470,7 @@ internal fun Conversation(
                             }
                         CompositionLocalProvider(
                             LocalSessionPictures provides pictures,
+                            LocalQuotes provides quotes,
                             LocalMessageActions provides actions,
                         ) {
                             QuoteActions(

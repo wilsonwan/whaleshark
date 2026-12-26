@@ -77,7 +77,11 @@ export function ToDo({ plan }: { plan: Plan }) {
       >
         To do
       </LineButton>
-      <ul id={list} className="flex flex-col gap-1.5 pt-1 pb-1.5 empty:hidden">
+      <ul
+        data-quote-body="the plan"
+        id={list}
+        className="flex select-text flex-col gap-1.5 pt-1 pb-1.5 empty:hidden"
+      >
         {open
           ? steps.map((step, index) => <Step key={index} step={step} />)
           : current && <Step step={current} />}

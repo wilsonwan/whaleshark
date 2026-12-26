@@ -16,7 +16,14 @@ export type PageStatus =
       state: "offline" | "removed" | "unsafe" | "stopped" | "blocked" | "unresponsive" | "evicted";
     }
   | { state: "error"; code: string; message: string };
+export interface PageWords {
+  text: string;
+  x: number;
+  top: number;
+  bottom: number;
+}
 export type PageEvent = { load: number } & (
+  | { state: "selection"; words: PageWords | null }
   | PageStatus
   | { state: "attach"; url: string }
   /** How tall the page's content is, in CSS pixels. */
@@ -78,6 +85,23 @@ export function readPages(raw: unknown): DesktopPages | undefined {
           case "attach":
             if (typeof event.url === "string") listener({ load, state: "attach", url: event.url });
             break;
+          case "selection": {
+            const w = event.words;
+            if (!w) listener({ load, state: "selection", words: null });
+            else if (
+              typeof w.text === "string" &&
+              w.text.length <= 16384 &&
+              w.text.trim() &&
+              [w.x, w.top, w.bottom].every((n) => validHeight(n) && n <= 1) &&
+              w.top <= w.bottom
+            )
+              listener({
+                load,
+                state: "selection",
+                words: { text: w.text, x: w.x, top: w.top, bottom: w.bottom },
+              });
+            break;
+          }
           case "height":
             if (validHeight(event.height))
               listener({ load, state: "height", height: event.height });

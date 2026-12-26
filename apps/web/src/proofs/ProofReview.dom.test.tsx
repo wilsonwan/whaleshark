@@ -1,4 +1,5 @@
 import { writeSavedSetting } from "../saved-settings";
+import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
@@ -318,4 +319,51 @@ test("a message of notes shows in short", async () => {
   expect(message.textContent).toContain("1 note on Pairing a phone");
   expect(message.textContent).toContain("Bigger digitsat 0:11");
   expect(message.textContent).not.toContain("25%");
+});
+
+test("a marked note can go into the draft without sending the review", async () => {
+  const at = await start();
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits{Enter}");
+  markWords(review().getByText("Bigger digits"));
+  await at.user.click(review().getByRole("button", { name: "Ask about this" }));
+  expect(
+    await screen.findByRole("group", { name: "Words from note 1 on “Pairing a phone”" }),
+  ).toBeTruthy();
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await at.open();
+  expect(rows()[0]).toContain("Bigger digits");
+});
+
+test("a sent proof note goes back to the connected session with its source", async () => {
+  const at = await start({
+    ...item,
+    kind: "user",
+    text: "Notes on “Map”\n\n1. (25% from the left and 50% from the top)\nPairing a phone",
+  });
+  await acceptPictures(at);
+  markWords(screen.getByText("Pairing a phone"));
+  expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
+  await at.user.click(screen.getByRole("button", { name: "Ask about this" }));
+  await at.user.type(screen.getByLabelText("Message"), "When?{Enter}");
+  await waitFor(() =>
+    expect(at.requests("sessions.send")[0]?.params).toMatchObject({
+      session: "s1",
+      text: "From note 1 on “Map”:\n\n> Pairing a phone\n\nWhen?",
+    }),
+  );
+});
+
+test("a selection across sent notes still quotes the message", async () => {
+  const at = await start({
+    ...item,
+    kind: "user",
+    text: "Notes on “Pairing a phone”\n\n1. (25% from the left and 50% from the top)\nBigger digits\n\n2. (50% from the left and 50% from the top)\nMore space",
+  });
+  markWords(screen.getByText("Bigger digits"), screen.getByText("More space"));
+  await at.user.click(screen.getByRole("button", { name: "Ask about this" }));
+  const quote = screen.getByRole("group", { name: "Words from You" });
+  expect(quote.textContent).toContain("Bigger digits");
+  expect(quote.textContent).toContain("More space");
 });

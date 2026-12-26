@@ -4,12 +4,10 @@ import { PageHeader } from "../shell";
 import { CitationIcons, cachedIcons } from "../markdown";
 import { PicturesSession } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
-import { useCapabilities } from "../new-session";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
-import { canHaveSideChat } from "../side-chat";
-import { askInSideChat, machineOf, sessionDraft, useAsk, type Excerpt } from "../composer";
+import { machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { useSavedSetting } from "../saved-settings";
@@ -59,7 +57,6 @@ import {
   rowsBetween,
   rowsOf,
 } from "./rows-on-page";
-import { SelectionBar } from "./SelectionBar";
 import { foldEarlier, groupNews } from "./news";
 import { groupWork, itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
@@ -187,12 +184,7 @@ export function Timeline({
     [session.id, source],
   );
   const connection = useConnection();
-  const ask = useAsk(session);
-  const capabilities = useCapabilities(source, session.agent);
-  const askAside =
-    ask && canHaveSideChat(session, capabilities)
-      ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
-      : undefined;
+  const { ask, askAside } = useWordActions(session);
   const canGoOn =
     connection.source === "sample" ||
     (connection.state.state === "connected" && connection.state.features.includes(goOnFeature));

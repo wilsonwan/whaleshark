@@ -5,6 +5,7 @@ import type { Excerpt, ExcerptKind } from "./excerpts";
 
 const icons: Record<ExcerptKind, typeof Quote> = {
   quote: Quote,
+  cited: Quote,
   comments: MessageSquare,
   terminal: SquareTerminal,
 };
@@ -31,6 +32,11 @@ export function ExcerptChips({
           >
             <Icon aria-hidden className="size-3.5 shrink-0 text-muted" />
             <span className="max-w-96 min-w-0 truncate">
+              {excerpt.kind === "cited" && (
+                <span className="text-muted">
+                  <Revealed text={excerpt.source} /> ·{" "}
+                </span>
+              )}
               <Revealed text={excerpt.text} />
             </span>
             <IconButton

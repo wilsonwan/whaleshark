@@ -1,3 +1,4 @@
+import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { agentWith, allCapabilities } from "../test/agents";
@@ -256,4 +257,16 @@ test("in a page with no room the button opens the same over the page, the menu h
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("the current step quotes the plan in the message the agent gets", async () => {
+  const { source, user } = start({ plan: [{ text: "Map the route", state: "doing" }] });
+  const send = vi.spyOn(source, "send");
+  await openSession("s1");
+  markWords(await within(card()!).findByText("Map the route"));
+  expect(screen.getByRole("button", { name: "Ask in side chat" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(screen.getByRole("group", { name: "Words from the plan" })).toBeTruthy();
+  await user.type(screen.getByLabelText("Message"), "When?{Enter}");
+  expect(send).toHaveBeenCalledWith("s1", "From the plan:\n\n> Map the route\n\nWhen?", "start");
 });

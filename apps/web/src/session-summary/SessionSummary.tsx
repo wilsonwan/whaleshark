@@ -1,3 +1,4 @@
+import { SelectionArea } from "../composer";
 import {
   CalendarClock,
   Check,
@@ -309,7 +310,11 @@ export function SessionSummary({
     className: "relative order-2",
     "aria-description": warns ? low.join(", ") : undefined,
   };
-  const content = <Content session={session} facts={facts} />;
+  const content = (
+    <SelectionArea session={session} close={() => setOver(false)}>
+      <Content session={session} facts={facts} />
+    </SelectionArea>
+  );
   return (
     <>
       <PageHeader>

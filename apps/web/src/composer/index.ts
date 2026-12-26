@@ -46,3 +46,5 @@ export { offerPrompt } from "./saved-prompts";
 export { useModifiedReturn, useSendKey } from "./return-key";
 export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
+export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";
+export { sourceOf } from "./selection";

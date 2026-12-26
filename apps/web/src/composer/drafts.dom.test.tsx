@@ -280,6 +280,7 @@ describe("after the app starts again", () => {
       text: "Look at @src/a.ts",
       excerpts: [
         { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
+        { kind: "cited", source: "notes.md:4", text: "Earlier" },
       ],
       chips: [{ state: "ready", file, since: Date.now() }],
     });
@@ -293,6 +294,7 @@ describe("after the app starts again", () => {
       text: "Look at @src/a.ts",
       excerpts: [
         { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
+        { kind: "cited", source: "notes.md:4", text: "Earlier" },
       ],
       chips: [{ state: "ready", file }],
       failure: null,

@@ -1,5 +1,6 @@
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { markWords } from "../test/selection";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { useSideChat } from "./use-side-chat";
@@ -472,4 +473,14 @@ test("a retry that costs more shows the warning alongside the conversation", asy
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(side.getByText("Why?")).toBeTruthy();
   expect(side.queryByText(/costs more/)).toBeTruthy();
+});
+
+test("a plan keeps the usual Ask action when this agent has no side chat", async () => {
+  const { source } = await start({ capable: false });
+  await act(async () =>
+    source.put({ sessions: [session("a", { plan: [{ state: "doing", text: "Find the port" }] })] }),
+  );
+  markWords(await screen.findByText("Find the port"));
+  expect(screen.getByRole("button", { name: "Ask about this" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
 });

@@ -14,6 +14,7 @@ const ways = [
 
 /** A page of the session, which the person tries, and marks on a picture of how it stands. */
 export function PrototypeStage({
+  close,
   page,
   title,
   chosen,
@@ -23,6 +24,7 @@ export function PrototypeStage({
   onChoose,
   box,
 }: Omit<StageProps, "onMark"> & {
+  close: () => void;
   page: string;
   chosen: Note | undefined;
   onMark: (mark: Mark) => Note | undefined;
@@ -71,7 +73,13 @@ export function PrototypeStage({
           The page could not be marked. Try again.
         </p>
       )}
-      <VisualBody visuals={visuals} visual={visual} place="full" className="w-[min(100%,780px)]">
+      <VisualBody
+        close={close}
+        visuals={visuals}
+        visual={visual}
+        place="full"
+        className="w-[min(100%,780px)]"
+      >
         {(room) => (
           <div className="relative min-h-0 w-full max-w-300 flex-1">
             <div inert={!!shown} className="absolute inset-0">
