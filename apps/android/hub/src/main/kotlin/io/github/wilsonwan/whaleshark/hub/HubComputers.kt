@@ -176,7 +176,10 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             val state = checkNotNull(one.state)
             val on = if (computer == hub) state.reach?.on else state.reachHere?.on
             if (!one.hasReach || state.hub != hub || on != false) continue
-            if (computer in reach.leftOut || !choice.isSame(one.own.connection)) continue
+            if (
+                (computer != hub && computer in reach.leftOut) || !choice.isSame(one.own.connection)
+            )
+                continue
             val connected = checkNotNull(one.connected)
             if (askedToReach.put(computer, connected) === connected) continue
             scope.launch { one.tell(Hub.reach(hub, on = true)) }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { missionLimits, type ParsedParams, type Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
+import { readServerId } from "../machine.ts";
 import { migrations } from "../migrations.ts";
 import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
@@ -14,6 +15,8 @@ import { MissionStore } from "./store.ts";
 
 type MissionMethod = Extract<keyof typeof methodNames, string>;
 const methodNames = {
+  "savedSettings.put": 1,
+  "hub.follow": 1,
   "projects.remove": 1,
   "missions.create": 1,
   "settings.update": 1,
@@ -1309,4 +1312,27 @@ test("a stale goal stops the whole edit but a change to another field does not",
     ifUnchanged: { title: definition.title },
   });
   expect(mission).toMatchObject({ title: "Desktop", goal: "Phone" });
+});
+
+test("accepting a coordinator question without text clears it for phones catching up", async () => {
+  const h = setup();
+  const stamp = { at: h.clock.now(), count: 1, by: "00000000000a-1" };
+  await h.ask("savedSettings.put", {
+    settings: [{ name: "hub.computer", value: readServerId(h.db), stamp }],
+  });
+  const { id, chief } = await begin(h);
+  const { ask } = await h.result<{ ask: string }>(
+    "mission_ask",
+    { text: "Ready?", kind: "look", blocks: true },
+    chief,
+  );
+  await h.end(chief);
+  await h.wake(1000);
+  const latest = async () =>
+    (await h.ask("hub.follow", {})).notices.find(({ notice }) => notice.session === chief)?.notice;
+  const question = await latest();
+  expect(question).toMatchObject({ cause: "needs-you", request: { id: ask } });
+  await h.ask("missions.answer", { id, ask });
+  await h.wake(1000);
+  expect(await latest()).toMatchObject({ id: question!.id, ended: true });
 });

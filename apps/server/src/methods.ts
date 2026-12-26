@@ -497,6 +497,7 @@ function serverHandlers(
     parts.log,
     (notice) => hub.made(notice),
     (session) => sessions.restsAfterOwnTurn(session),
+    (session, request) => hub.answered(session, request),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);

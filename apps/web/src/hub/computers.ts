@@ -198,7 +198,7 @@ export function createHubComputers({
         const { hub: theirs, reach: asHub, reachHere } = one.state;
         const part = id === used ? asHub : reachHere;
         if (!one.hasReach || theirs !== used || !part || part.on) continue;
-        if (reach.leftOut.includes(id) || !settings.isSame(one.machine)) continue;
+        if ((id !== used && reach.leftOut.includes(id)) || !settings.isSame(one.machine)) continue;
         if (askedToReach.get(id) === one.connection) continue;
         askedToReach.set(id, one.connection);
         void ask(one, "hub.reach", { hub: used, on: true });

@@ -33,6 +33,7 @@ private class Computer(scope: CoroutineScope, val id: String, val name: String) 
     var admission =
         """{"state":"admitted","user":"sam","addresses":[{"address":"10.0.0.9","port":22}]}"""
     var known = true
+    var forwarding = true
     var leadsTo: List<String>? = null
     var reachHere: Boolean? = null
 
@@ -57,7 +58,9 @@ private class Computer(scope: CoroutineScope, val id: String, val name: String) 
             link?.let { add(""""link":{"key":"$KEY","state":"$it"}""") }
             if (hub == id) add(""""members":[${members.joinToString(transform = ::row)}]""")
             leadsTo?.let { ids ->
-                add(""""reach":{"on":true,"computers":[${ids.joinToString { "\"$it\"" }}]}""")
+                add(
+                    """"reach":{"on":$forwarding,"computers":[${ids.joinToString { "\"$it\"" }}]}"""
+                )
             }
             reachHere?.let { add(""""reachHere":{"on":$it,"state":"off"}""") }
             add(""""removed":[${removed.joinToString(transform = ::gone)}]""")
@@ -436,5 +439,37 @@ class HubComputersTest {
         assertTrue(choice.state.value.reach.on)
         assertNull(home.computers.picture.value.way)
         for (one in home.all) assertEquals(0, one.calls("hub.reach").size)
+    }
+
+    @Test
+    fun aComputerLeftOutCanLeadToOthersWhenItBecomesTheHub() = runTest {
+        val (choice, shared) = choice(scope = backgroundScope)
+        val home = Home(this, choice)
+        for (one in home.all) {
+            one.fake.keepsSettings()
+            one.fake.connect()
+            shared.follow("at-${one.id}", one.fake)
+        }
+        home.update()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        home.computers.letReach(true)
+        home.computers.leaveOut(LAMP, out = true)
+        testScheduler.runCurrent()
+        home.computers.choose(LAMP)
+        home.lamp.forwarding = false
+        home.lamp.leadsTo = emptyList()
+        home.hears(LAMP)
+        testScheduler.advanceTimeBy(1000.milliseconds)
+        testScheduler.runCurrent()
+        val on = json("""{"hub":"$LAMP","on":true}""")
+        assertEquals(on, home.lamp.calls("hub.reach").lastOrNull())
+        home.computers.letReach(false)
+        testScheduler.runCurrent()
+        home.computers.letReach(true)
+        testScheduler.advanceTimeBy(1000.milliseconds)
+        testScheduler.runCurrent()
+        assertEquals(on, home.lamp.calls("hub.reach").last())
     }
 }

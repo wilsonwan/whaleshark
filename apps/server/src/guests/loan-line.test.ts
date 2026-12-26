@@ -225,3 +225,10 @@ test.each([
   clock.advance(1);
   expect(started).toHaveLength(tries + 1);
 });
+
+test("joining again keeps an open line to guests", async () => {
+  await open();
+  line.startOver();
+  expect(line.state).toBe("open");
+  expect(ended).toBe(0);
+});

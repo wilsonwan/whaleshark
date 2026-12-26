@@ -98,7 +98,6 @@ export class ReachHere {
   /** Begins again, for example because there is another way to the hub. */
   startOver(): void {
     if (!this.#isOn) return;
-    this.#cut();
     this.use(true);
   }
 

@@ -388,6 +388,10 @@ export class Hub {
     this.#member.made(notice);
   }
 
+  answered(session: string, request: string): void {
+    this.#member.answered(session, request);
+  }
+
   #chosen(): string | null {
     return serverIdSchema.safeParse(this.#options.saved.value(setting)).data ?? null;
   }

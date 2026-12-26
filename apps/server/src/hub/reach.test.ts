@@ -448,3 +448,14 @@ test("a computer hears that the hub does not lead to it, and that one side needs
   await world.until(() => newer.isClosed());
   expect(newer.frames()).toEqual(['{"type":"closed","reason":"version"}']);
 });
+
+test("joining the same hub keeps a device connected", async () => {
+  const { lamp, device } = await oneComputer();
+  const stream = device.open(lampId);
+  expect(await stream.result).toBe("ok");
+  await world.until(() => stream.text === "lamp\n");
+  lamp.call("hub.join", { hub: hubId, ...way });
+  expect(lamp.shown().reachHere!.state).toBe("open");
+  stream.send("still here");
+  await world.until(() => stream.text === "lamp\nstill here");
+});
