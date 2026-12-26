@@ -50,18 +50,54 @@ export class UsageHistory {
   #fail: (error: unknown) => void;
   #timer?: unknown;
   #rows = 0;
+  #trustedTime: number;
   #next?: NodeJS.Immediate;
 
   constructor(db: DatabaseSync, clock: SessionClock, fail: (error: unknown) => void) {
     this.db = db;
     this.#clock = clock;
     this.#fail = fail;
+    this.#trustedTime = Number(
+      db.prepare("SELECT value FROM settings WHERE name = 'usage-cleanup-time'").get()?.value ??
+        db.prepare("SELECT max(at) AS latest FROM usage").get()?.latest ??
+        clock.now(),
+    );
+  }
+
+  #saveTime(): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES ('usage-cleanup-time',?)")
+      .run(String(this.#trustedTime));
   }
 
   start(): void {
     this.stop();
     this.#rows = Number(this.db.prepare("SELECT count(*) AS n FROM usage").get()?.n);
-    this.#trim(this.#clock.now() - 400 * day);
+    const now = this.#clock.now();
+    const pending = this.db
+      .prepare("SELECT value FROM settings WHERE name = 'usage-cleanup-pending'")
+      .get()?.value;
+    const [observed = now, previous = this.#trustedTime] =
+      typeof pending === "string" ? pending.split(",").map(Number) : [];
+    const elapsed = now - observed;
+    const repeated = Math.abs(elapsed - (observed - previous)) <= day;
+    const trusted =
+      now <= this.#trustedTime + 2 * day || (elapsed >= day && (elapsed <= 2 * day || repeated));
+    if (trusted) {
+      this.#trustedTime = now;
+      if (pending !== undefined)
+        this.db.prepare("DELETE FROM settings WHERE name = 'usage-cleanup-pending'").run();
+    }
+    if (this.#rows) {
+      this.#saveTime();
+      if (!trusted && (pending === undefined || elapsed < 0 || elapsed > 2 * day))
+        this.db
+          .prepare(
+            "INSERT OR REPLACE INTO settings (name,value) VALUES ('usage-cleanup-pending',?)",
+          )
+          .run(elapsed > 2 * day ? `${now},${observed}` : String(now));
+    }
+    this.#trim(trusted ? now - 400 * day : undefined);
     this.#timer = this.#clock.setTimeout(() => {
       try {
         this.start();
@@ -148,6 +184,7 @@ export class UsageHistory {
       return inserted;
     };
     const countAdded = event.totals ? inTransaction(this.db, write) : write();
+    if (countAdded && !this.#rows) this.#saveTime();
     this.#rows += countAdded;
     if (turn.at !== null && events.length) this.revision++;
     if (countAdded) this.#trim();
