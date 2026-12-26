@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
@@ -70,3 +70,23 @@ test("the oldest go when there are too many, or no room", () => {
   expect(small.screenshots.take("two", second)).toEqual(picture("cd"));
   expect(small.screenshots.keep("one", picture("abcd"))).toBeUndefined();
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "an unreadable folder does not stop startup or hourly cleanup",
+  () => {
+    const h = setup();
+    const id = h.keep("a");
+    const other = h.keep("b", "two");
+    const folder = join(h.folder, "one");
+    chmodSync(folder, 0o000);
+    try {
+      h.screenshots.start();
+      onTestFinished(() => h.screenshots.stop());
+      h.clock.advance(24 * hour);
+      expect(h.screenshots.take("two", other)).toBeUndefined();
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(h.screenshots.take("one", id)).toEqual(picture("a"));
+  },
+);

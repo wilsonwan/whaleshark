@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
@@ -15,7 +15,7 @@ import type { Files } from "../files-methods.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { SessionStore } from "../session-store.ts";
-import { prepareIfPresent, pruneHourly, removeStored } from "../stored-files.ts";
+import { prepareIfPresent, pruneHourly, removeStored, StoredFileScan } from "../stored-files.ts";
 import { Timeline, type SessionClock } from "../timeline.ts";
 import type { ToolOutcome } from "../tools/catalogue.ts";
 import { appOf, NotAnApp } from "./apk.ts";
@@ -94,9 +94,15 @@ export class Builds {
     this.#stopPrune?.();
   }
 
-  /** Throws a `MethodError` when its file is not there any more. */
+  /** Throws a `MethodError` when the build is gone or cannot be checked. */
   find(id: string): StoredBuild {
-    const kept = this.#kept().find((each) => each.id === id);
+    const scan = new StoredFileScan(this.#options, "builds");
+    const kept = this.#kept(scan).find((each) => each.id === id);
+    if (!kept && !scan.complete)
+      throw new MethodError(
+        errorCode.internal,
+        "Cannot check this build right now. Try again later.",
+      );
     const item = kept && this.#itemOf(kept)?.content;
     if (!kept || item?.state !== "ready")
       throw new MethodError(errorCode.notFound, "This build is not kept any more.");
@@ -176,16 +182,26 @@ export class Builds {
   }
 
   /** The builds whose files are there, the oldest first. */
-  #kept(): Kept[] {
+  #kept(scan: StoredFileScan, offering?: string): Kept[] {
     if (!prepareIfPresent(this.#folder, this.#options.uid, "builds folder")) return [];
     const kept: Kept[] = [];
-    for (const session of readdirSync(this.#folder).filter((name) => safeName.test(name)))
-      for (const name of readdirSync(this.#folderOf(session))) {
+    const collect = (session: string) => {
+      for (const name of scan.entries(this.#folderOf(session))) {
         const id = basename(name, ending);
         if (this.#arriving.has(id)) continue;
-        const { size, mtimeMs } = statSync(join(this.#folderOf(session), name));
+        const file = scan.inspect(() => statSync(join(this.#folderOf(session), name)));
+        if (!file) continue;
+        const { size, mtimeMs } = file;
         kept.push({ id, session, size, keptAt: mtimeMs });
       }
+    };
+    if (offering !== undefined) {
+      collect(offering);
+      if (!scan.complete)
+        throw new MethodError(errorCode.internal, "Cannot check the builds of this session.");
+    }
+    for (const session of scan.entries(this.#folder))
+      if (session !== offering && safeName.test(session)) collect(session);
     return kept.sort((a, b) => a.keptAt - b.keptAt);
   }
 
@@ -230,12 +246,13 @@ export class Builds {
     const record = store.session(session);
     if (!record || record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
-    const kept = this.#kept();
+    const scan = new StoredFileScan(this.#options, "builds");
+    const kept = this.#kept(scan, session);
     const replaced = kept.filter(
       (each) => each.session === session && this.#itemOf(each)?.content.app === build.app,
     );
     const others = kept.filter((each) => !replaced.includes(each));
-    const ended = new Map<Kept, Ended>(this.#surplus(others, build.size));
+    const ended = new Map<Kept, Ended>(scan.complete ? this.#surplus(others, build.size) : []);
     for (const each of replaced) ended.set(each, "replaced");
     this.#end(ended, session, () =>
       timeline(session).addNow(
@@ -279,9 +296,10 @@ export class Builds {
   }
 
   #prune(): void {
-    const kept = this.#kept();
+    const scan = new StoredFileScan(this.#options, "builds");
+    const kept = this.#kept(scan);
     const offered = kept.filter((build) => this.#itemOf(build)?.content.state === "ready");
     for (const build of kept) if (!offered.includes(build)) this.#remove(build);
-    this.#end(new Map(this.#surplus(offered, 0)));
+    if (scan.complete) this.#end(new Map(this.#surplus(offered, 0)));
   }
 }

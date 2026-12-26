@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -181,3 +189,54 @@ test("a client reads the file part by part, each before its reply, until the bui
     bytes: [],
   });
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "an unreadable folder does not stop startup or hourly cleanup",
+  async () => {
+    const h = await open();
+    const id = await h.offered();
+    const other = await h.offered(pantry, await h.started());
+    const folder = join(h.folder, h.session);
+    chmodSync(folder, 0o000);
+    try {
+      h.builds.start();
+      onTestFinished(() => h.builds.stop());
+      h.clock.advance(hour);
+      expect(h.failed).toEqual([]);
+      await expect(h.builds.read(id, 0, 1)).rejects.toMatchObject({
+        code: "internal",
+        message: "Cannot check this build right now. Try again later.",
+      });
+      expect(h.builds.find(other).size).toBe(testApk().length);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(h.builds.find(id).size).toBe(testApk().length);
+  },
+);
+
+test.skipIf(process.getuid?.() === 0)(
+  "an offer fails only in the session whose builds it cannot inspect",
+  async () => {
+    const h = await open();
+    const first = await h.offered();
+    const other = await h.started();
+    const folder = join(h.folder, h.session);
+    chmodSync(folder, 0o300);
+    try {
+      expect(await h.offer()).toEqual({
+        error: "internal: Cannot check the builds of this session.",
+      });
+      await h.offered(pantry, other);
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(readdirSync(folder)).toEqual([`${first}.apk`]);
+    expect(h.cards()).toMatchObject([{ build: first, state: "ready" }]);
+    const second = await h.offered();
+    expect(h.cards()).toMatchObject([
+      { build: first, state: "replaced" },
+      { build: second, state: "ready" },
+    ]);
+  },
+);

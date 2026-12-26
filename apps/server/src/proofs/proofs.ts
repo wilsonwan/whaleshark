@@ -25,7 +25,7 @@ import type { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { Recordings, TakenRecording } from "../recordings/recordings.ts";
 import type { SessionStore } from "../session-store.ts";
-import { prepareIfPresent, pruneHourly, removeStored } from "../stored-files.ts";
+import { prepareIfPresent, pruneHourly, removeStored, StoredFileScan } from "../stored-files.ts";
 import { Timeline, type SessionClock } from "../timeline.ts";
 import type { ToolOutcome } from "../tools/catalogue.ts";
 
@@ -238,13 +238,16 @@ export class Proofs {
   }
 
   /** The proofs that have files, the oldest first. */
-  #kept(): Kept[] {
+  #kept(scan: StoredFileScan): Kept[] {
     if (!prepareIfPresent(this.#folder, this.#options.uid, "proofs folder")) return [];
     const kept: Kept[] = [];
-    for (const session of readdirSync(this.#folder).filter((name) => safeName.test(name)))
-      for (const id of readdirSync(this.#sessionFolder(session))) {
+    for (const session of scan.entries(this.#folder).filter((name) => safeName.test(name)))
+      for (const id of scan.entries(this.#sessionFolder(session))) {
         const folder = join(this.#sessionFolder(session), id);
-        const files = readdirSync(folder).map((name) => statSync(join(folder, name)));
+        const files = scan.inspect(() =>
+          readdirSync(folder).map((name) => statSync(join(folder, name))),
+        );
+        if (!files) continue;
         const size = files.reduce((sum, file) => sum + file.size, 0);
         kept.push({ id, session, size, keptAt: Math.max(0, ...files.map((file) => file.mtimeMs)) });
       }
@@ -268,7 +271,9 @@ export class Proofs {
     const record = store.session(proof.session);
     if (!record || record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
-    this.#end(this.#surplus(proof), proof.session, () =>
+    const scan = new StoredFileScan(this.#options, "proofs");
+    const kept = this.#kept(scan);
+    this.#end(scan.complete ? this.#surplus(kept, proof) : [], proof.session, () =>
       timeline(proof.session).addNow(
         proof.id,
         { kind: "proof", proof: proof.id, ...shown, state: "ready" },
@@ -278,9 +283,8 @@ export class Proofs {
   }
 
   /** What goes to make room: first what archived sessions hold, the oldest first, and never `added`. */
-  #surplus(added?: Named): Kept[] {
+  #surplus(kept: Kept[], added?: Named): Kept[] {
     const { store } = this.#options;
-    const kept = this.#kept();
     const isArchived = ({ session }: Kept) => store.session(session)?.archivedAt !== null;
     const inOrder = [...kept.filter(isArchived), ...kept.filter((each) => !isArchived(each))];
     let over = inOrder.reduce((sum, { size }) => sum + size, 0) - this.#limit;
@@ -312,8 +316,12 @@ export class Proofs {
   }
 
   #prune(): void {
-    for (const proof of this.#kept())
-      if (this.#itemOf(proof)?.content.state !== "ready") this.#remove(proof);
-    this.#end(this.#surplus());
+    const scan = new StoredFileScan(this.#options, "proofs");
+    const ready: Kept[] = [];
+    for (const proof of this.#kept(scan)) {
+      if (this.#itemOf(proof)?.content.state === "ready") ready.push(proof);
+      else this.#remove(proof);
+    }
+    if (scan.complete) this.#end(this.#surplus(ready));
   }
 }

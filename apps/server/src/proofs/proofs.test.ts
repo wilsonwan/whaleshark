@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -6,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -218,3 +220,32 @@ test("files without a proof go each hour, and those of a project with it", async
   h.proofs.removeSessions(deleteProjectRecords(h.db, projectId, h.clock.now()).sessions);
   expect(h.kept()).toEqual([]);
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "an unreadable folder does not stop startup or hourly cleanup",
+  async () => {
+    const h = await open(picture().length * 2);
+    const id = await h.shown({ picture: "a.png" });
+    const other = await h.shown({ picture: "a.png" });
+    writeFileSync(join(h.folder, h.session, other, "picture"), picture(300));
+    const folder = join(h.folder, h.session, id);
+    utimesSync(join(folder, "picture"), 1, 1);
+    chmodSync(folder, 0o000);
+    try {
+      h.proofs.start();
+      onTestFinished(() => h.proofs.stop());
+      const left = join(h.folder, h.session, "left");
+      mkdirSync(left);
+      h.clock.advance(hour);
+      expect(h.failed).toEqual([]);
+      expect(existsSync(left)).toBe(false);
+      expect(h.logs).toContainEqual(expect.stringMatching(/proofs.*EACCES/));
+      expect(h.proofs.picture(h.session, other, "picture")).toEqual(picture(300));
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(h.proofs.picture(h.session, id, "picture")).toEqual(picture());
+    h.clock.advance(hour);
+    expect(h.cards().map(({ state }) => state)).toEqual(["gone", "gone"]);
+  },
+);
