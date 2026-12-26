@@ -215,6 +215,30 @@ internal class Drafts(
         hidden: Boolean = hidden(key),
     ): String? {
         if (!offersLater(key)) return "Message unavailable"
+        if (!writeNow(key, replacement, hidden, next))
+            return "Could not save kept messages on this device."
+        if (next.isEmpty()) later.remove(key) else later[key] = next
+        return null
+    }
+
+    suspend fun saveExcerpt(key: DraftKey, excerpt: Excerpt): String? {
+        if (protected(key)) return "Message unavailable"
+        if (key !in entries && !canReserve(key) && oldestAvailable() == null)
+            return "All draft slots are busy. Try again."
+        val draft = this[key]
+        val replacement = draft.withExcerpts(draft.excerpts + excerpt)
+        if (!writeNow(key, replacement, warnings[key] == HIDDEN_IN_DRAFT, kept(key)))
+            return "Could not save the message on this device."
+        this[key] = replacement
+        return null
+    }
+
+    private suspend fun writeNow(
+        key: DraftKey,
+        replacement: Draft,
+        hidden: Boolean,
+        next: List<KeptMessage>,
+    ): Boolean {
         if (files != null) {
             reserved += key
             try {
@@ -224,13 +248,12 @@ internal class Drafts(
                     written += key to saved
                 }
             } catch (_: IOException) {
-                return "Could not save kept messages on this device."
+                return false
             } finally {
                 reserved -= key
             }
         }
-        if (next.isEmpty()) later.remove(key) else later[key] = next
-        return null
+        return true
     }
 
     private val restored = mutableSetOf<DraftKey>()

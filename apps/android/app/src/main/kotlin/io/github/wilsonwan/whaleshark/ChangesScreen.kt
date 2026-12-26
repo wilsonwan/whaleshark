@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 
 private fun GitRepository.title(): String {
     val files = entries.size + unlisted
@@ -93,6 +95,8 @@ internal fun ChangesPage(
         changes.returning = null
     }
     val comments = changes.comments
+    val page = rememberCoroutineScope()
+    val done = { if (page.isActive) close(null) }
     ForgetsRemoved(comments)
     Page(
         selected?.id?.take(8)
@@ -100,7 +104,7 @@ internal fun ChangesPage(
         back,
         Modifier.testTag("changes-page"),
         menu =
-            reviewMenu(changes, list) { close(null) } +
+            reviewMenu(changes, list, done) +
                 comparisonMenu(changes) +
                 if (history) emptyList() else gitMenu(changes),
         actions = listOfNotNull(links),
@@ -122,7 +126,7 @@ internal fun ChangesPage(
             else
                 ({ room ->
                     Column {
-                        CommentPanel(comments) { close(null) }
+                        CommentPanel(comments, done)
                         if (!history && comments.waiting.isEmpty())
                             GitPanel(machine, changes, room, openLinks, close)
                     }
@@ -224,11 +228,10 @@ private fun reviewMenu(
         MenuEntry(
                 "Add to message",
                 LineIcons.messageSquare,
-                enabled = !changes.comments.sending,
+                enabled = !changes.comments.busy,
                 tag = "comments-add",
             ) {
-                changes.comments.addToMessage()
-                close()
+                changes.comments.addToMessage(close)
             }
             .takeIf { changes.comments.waiting.isNotEmpty() },
         MenuEntry(

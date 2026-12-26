@@ -317,19 +317,34 @@ export class Draft {
     this.#save();
   }
 
+  saveExcerpt(excerpt: Excerpt) {
+    const before = this.#state;
+    const excerpts = joinExcerpts(before.excerpts, [excerpt]);
+    this.#state = { ...before, excerpts, failure: null, note: undefined };
+    if (!this.#save(true)) {
+      this.#state = before;
+      return false;
+    }
+    for (const listener of this.#listeners) listener();
+    return true;
+  }
+
   #changed({ raw, saved }: ReturnType<typeof readDraft>) {
     return raw !== this.#stored && (!saved || !onlyPasteCopiesChanged(this.#stored, saved));
   }
 
-  #save() {
-    if (!this.#place || JSON.stringify(toSave(this.#state, this.#project)) === this.#saved) return;
+  #save(force = false) {
+    if (!this.#place) return false;
+    if (!force && JSON.stringify(toSave(this.#state, this.#project)) === this.#saved) return true;
     const current = readDraft(this.#place);
     if (this.#changed(current)) this.#join(current.saved);
     const next = toSave(this.#state, this.#project);
     const written = writeDraft(this.#place, next);
-    if (written.raw !== undefined) this.#stored = written.raw;
     this.#omitted = written.omitted;
+    if (written.raw === undefined) return false;
+    this.#stored = written.raw;
     this.#saved = JSON.stringify(next);
+    return true;
   }
 
   #join(saved: SavedDraft | null) {
