@@ -34,6 +34,8 @@ internal class ProofVideos(private val folder: suspend () -> File) {
 
     private val videos = LinkedHashMap<List<String>, Kept>()
 
+    fun copies() = videos.values.associate { it.file to it.turn }
+
     /** Reads the video of [size] bytes, and goes on where an earlier call ended. */
     suspend fun read(
         machine: MachineSessions,

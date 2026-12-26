@@ -1,5 +1,15 @@
+import { Button } from "@base-ui/react/button";
+import { useSource } from "../sessions";
+import { useMachineName } from "../machines";
+import { serviceNames, useVoiceChoice } from "../read-aloud";
+import { providerNames } from "../dictation";
+import { useSavedSetting } from "../saved-settings";
+import { showSettingsPage } from "../shell";
+import { useSpeechPlaces } from "./SpeechPlace";
+import { settingNameMark } from "./reveal";
 import {
   Activity,
+  ChevronRight,
   AppWindow,
   AudioWaveform,
   Bell,
@@ -37,7 +47,7 @@ import { GeneralPage } from "./GeneralPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { ProjectsPage } from "./ProjectsPage";
-import { ReadAloudPage } from "./ReadAloudPage";
+import { ReadAloudPage, useReadingPlaces } from "./ReadAloudPage";
 import { SessionsPage } from "./SessionsPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { WindowsPage } from "./WindowsPage";
@@ -69,6 +79,38 @@ interface Category {
   title: string;
   pages: readonly PageEntry[];
 }
+
+export const speechPages = [
+  {
+    id: "dictation",
+    icon: Mic,
+    title: "Dictation",
+    terms: "microphone speech input shortcut mode engine transcription models",
+    render: () => <DictationPage />,
+  },
+  {
+    id: "word-list",
+    icon: BookA,
+    title: "Word list",
+    terms: "vocabulary terms",
+    machines: "own",
+    render: () => <WordListPage />,
+  },
+  {
+    id: "read-aloud",
+    icon: Volume2,
+    title: "Read aloud",
+    terms: "speech voice speak listen text to speech tts kokoro speed code blocks sample",
+    render: () => <ReadAloudPage />,
+  },
+  {
+    id: "conversation",
+    icon: AudioWaveform,
+    title: "Voice conversation",
+    terms: "voice conversation talk pause answers read full first part",
+    render: () => <ConversationPage />,
+  },
+] as const satisfies readonly PageEntry[];
 
 /**
  * The categories in order. A category with no pages is not shown, and one with no title shows
@@ -106,34 +148,12 @@ const categories: readonly Category[] = [
     title: "Voice",
     pages: [
       {
-        id: "dictation",
+        id: "speech",
         icon: Mic,
-        title: "Dictation",
-        terms: "microphone speech input shortcut mode engine transcription models",
-        render: () => <DictationPage />,
+        title: "Dictation and voice",
+        render: () => <SpeechPage />,
       },
-      {
-        id: "word-list",
-        icon: BookA,
-        title: "Word list",
-        terms: "vocabulary terms",
-        machines: "own",
-        render: () => <WordListPage />,
-      },
-      {
-        id: "read-aloud",
-        icon: Volume2,
-        title: "Read aloud",
-        terms: "speech voice speak listen text to speech tts kokoro speed code blocks sample",
-        render: () => <ReadAloudPage />,
-      },
-      {
-        id: "conversation",
-        icon: AudioWaveform,
-        title: "Voice conversation",
-        terms: "voice conversation talk pause answers read full first part",
-        render: () => <ConversationPage />,
-      },
+      ...speechPages,
     ],
   },
   {
@@ -269,3 +289,42 @@ export const categoriesOn = (system: DesktopPlatform | undefined): Category[] =>
 
 export const pagesOn = (system: DesktopPlatform | undefined) =>
   categoriesOn(system).flatMap((category) => category.pages);
+
+function SpeechPage() {
+  const { choice, model, cloud, differs } = useSpeechPlaces();
+  const voice = useVoiceChoice();
+  const reading = useReadingPlaces(voice);
+  const name = useMachineName(useSource().machineId ?? "local");
+  const [pause] = useSavedSetting("conversation.pause");
+  const [read] = useSavedSetting("conversation.read");
+  const descriptions = {
+    dictation: differs
+      ? "Varies by computer"
+      : choice.cloud
+        ? `${choice.provider ? providerNames[choice.provider] : "Cloud service"} through ${cloud.inSentence}`
+        : `Model on ${model.inSentence}`,
+    "word-list": `Personal words on ${name ?? "this connection"}`,
+    "read-aloud":
+      voice.kind === "device"
+        ? "This device's voice"
+        : voice.kind === "cloud"
+          ? `${voice.service ? serviceNames[voice.service] : "Cloud service"} through ${reading.sentence}`
+          : `Model on ${reading.sentence}`,
+    conversation: `${pause / 1000} s pause · ${read === "first" ? "First part only" : "Full answers"}`,
+  };
+  return speechPages.map(({ id, title, icon: Icon }) => (
+    <div key={id} {...{ [settingNameMark]: title }}>
+      <Button
+        onClick={() => showSettingsPage(id, "speech")}
+        className="flex w-full items-center gap-3 rounded-row px-3 py-3 text-left hover:bg-hover"
+      >
+        <Icon aria-hidden className="size-4 shrink-0 text-muted" />
+        <span className="min-w-0 flex-1 text-ui">
+          {title}
+          <span className="block truncate text-small text-muted">{descriptions[id]}</span>
+        </span>
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-muted" />
+      </Button>
+    </div>
+  ));
+}

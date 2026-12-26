@@ -46,6 +46,82 @@ describe("settings window", () => {
     );
   });
 
+  test.each(["Dictation", "Word list", "Read aloud", "Voice conversation"])(
+    "%s returns to speech from the group and directly to search from the list",
+    async (title) => {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+      const { user } = renderApp();
+      act(() => openSettings("speech"));
+      const speech = await screen.findByRole("group", { name: "Dictation and voice" });
+      const row = within(speech).getByText(title, { exact: true }).closest("button")!;
+      expect(row.textContent!.length).toBeGreaterThan(title.length);
+      await user.click(row);
+      await screen.findByRole("group", { name: title });
+      await user.click(screen.getByRole("button", { name: "Back to Dictation and voice" }));
+      await user.click(screen.getByRole("button", { name: "All settings" }));
+      const search = screen.getByRole("searchbox", { name: "Search settings" });
+      await user.click(search);
+      await user.paste(title);
+      await user.click(pageButton(title));
+      await screen.findByRole("group", { name: title });
+      await user.click(screen.getByRole("button", { name: "All settings" }));
+      expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveProperty(
+        "value",
+        title,
+      );
+    },
+  );
+
+  test.each([
+    [1920, 1080],
+    [2560, 1440],
+    [3840, 2160],
+  ])("speech stays in the main area at %i by %i", async (width, height) => {
+    const { user } = renderApp({ width, height });
+    act(() => openSettings("speech"));
+    const page = await screen.findByRole("group", { name: "Dictation and voice" });
+    expect(page.closest('[role="dialog"]')).toBeNull();
+    expect(pageButton("Dictation and voice").getAttribute("aria-current")).toBe("page");
+    await user.click(within(page).getByText("Dictation"));
+    await screen.findByRole("group", { name: "Dictation" });
+    await user.click(within(page).getByRole("button", { name: "Close" }));
+    act(() => openSettings());
+    await user.click(await screen.findByRole("button", { name: "Back to Dictation and voice" }));
+    await screen.findByRole("group", { name: "Dictation and voice" });
+  });
+
+  test("speech summaries follow the selected service, device and answers", async () => {
+    writeSavedSetting("dictation.with", "cloud");
+    writeSavedSetting("dictation.service", "groq");
+    writeSavedSetting("readAloud.with", "device");
+    writeSavedSetting("conversation.read", "first");
+    renderApp();
+    act(() => openSettings("speech"));
+    const group = within(await screen.findByRole("group", { name: "Dictation and voice" }));
+    expect(group.getByText(/^Groq through /)).toBeTruthy();
+    expect(group.getByText(/Personal words on/)).toBeTruthy();
+    expect(group.getByText("This device's voice")).toBeTruthy();
+    expect(group.getByText(/s pause · First part only/)).toBeTruthy();
+    act(() => {
+      writeSavedSetting("dictation.with", "model");
+      writeSavedSetting("readAloud.service", "xai");
+      writeSavedSetting("readAloud.with", "cloud");
+    });
+    expect(group.getByText(/^Model on/)).toBeTruthy();
+    expect(group.getByText(/^xAI through /)).toBeTruthy();
+  });
+
+  test("About opens Diagnostics and returns to About", async () => {
+    const { user } = renderApp();
+    act(() => openSettings("about"));
+    await user.click(await screen.findByRole("button", { name: "Open diagnostics" }));
+    await screen.findByRole("group", { name: "Diagnostics" });
+    await user.click(screen.getByRole("button", { name: "Back to About" }));
+    await screen.findByRole("group", { name: "About" });
+    await user.click(pageButton("Diagnostics"));
+    expect(screen.queryByRole("button", { name: "Back to About" })).toBeNull();
+  });
+
   test("Sessions saves what Send does while the agent works", async () => {
     const { user } = renderApp();
     act(() => openSettings("sessions"));
@@ -98,10 +174,7 @@ describe("settings window", () => {
       "General",
       "Notifications",
       "Keyboard shortcuts",
-      "Dictation",
-      "Word list",
-      "Read aloud",
-      "Voice conversation",
+      "Dictation and voice",
       "Folders",
       "Worktrees",
       "Connections",

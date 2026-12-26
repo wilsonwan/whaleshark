@@ -189,7 +189,9 @@ open class WhalesharkApp : Application() {
     internal val toBring = ProjectsToBring(scope, this)
     private val seen = KeptSeen(scope, this)
     private val proofSound = ProofSound(scope, this)
-    private lateinit var proofVideos: ProofVideos
+    internal lateinit var proofVideos: ProofVideos
+        private set
+
     internal val added = AddedConnections(scope, this)
     internal val answers
         get() = drafts.answers
@@ -407,7 +409,7 @@ internal class Shell(
 
     private val file by lazy { SavedMachines(folder, known) }
     private val identities = SeenIdentities(folder)
-    private val lists = KeptLists(folder)
+    val lists = KeptLists(folder)
     private val firstLists = mutableMapOf<String, DirectorySnapshot>()
     private val writing = Mutex()
     @Volatile private var seen = emptyMap<String, Identity>()

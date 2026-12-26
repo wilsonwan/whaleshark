@@ -860,6 +860,18 @@ class StartComposerTest : ShellFixture() {
     }
 
     @Test
+    fun backFromChoosingASpeechModelReturnsToTheOpenComposer() = runTest {
+        offerModel()
+        tap("choose-speech-model")
+        flush()
+        tag("dictation-settings").assertIsDisplayed()
+        systemBack()
+        flush()
+        tag("start-composer").assertIsDisplayed()
+        tag("download").assertDoesNotExist()
+    }
+
+    @Test
     fun theOfferOfASpeechModelCanBeClosed() = runTest {
         offerModel()
         dismissSheet("Talk instead of typing")

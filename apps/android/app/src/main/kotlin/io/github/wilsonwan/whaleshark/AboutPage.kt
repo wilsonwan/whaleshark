@@ -55,6 +55,8 @@ internal fun AboutPage(
                     "about-${machine.entry.id}",
                 )
             }
+            Group("This phone")
+            NavRow("Storage", "about-storage") { open("storage") }
             Group("Help")
             StartAgainRow()
             NavRow(
@@ -64,6 +66,7 @@ internal fun AboutPage(
             ) {
                 context.openPage(GuidePage.START.url)
             }
+            NavRow("Diagnostics", "about-diagnostics") { open("diagnostics") }
             NavRow("Report a problem", "about-report") { open(REPORT) }
             NavRow(
                 "Copy details for a bug report",

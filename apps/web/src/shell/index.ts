@@ -1,6 +1,7 @@
 export { PageHeader, useHeaderLayout } from "./PageHeader";
 export {
   type AddProjectFrom,
+  backToSettings,
   closeAddProject,
   closeComputerReady,
   closeFirstTalk,
@@ -13,6 +14,7 @@ export {
   openFirstTalk,
   openProjectSettings,
   openSettings,
+  showSettingsPage,
   overlayOpen,
   type SettingsPage,
   subscribeOverlays,

@@ -461,7 +461,11 @@ internal fun ShellScreen(shell: Shell) {
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
         LocalHub provides app?.hub,
         LocalServers provides machines.orEmpty(),
-        LocalOpenSettings provides { show(it) },
+        LocalOpenSettings provides
+            {
+                pending = null
+                pages = listOf(it)
+            },
         LocalProjectDoors provides
             ProjectDoors(
                 ::openProject,
@@ -1244,6 +1248,7 @@ internal fun ShellScreen(shell: Shell) {
                                         },
                                         app?.others,
                                         shell,
+                                        { pages = pages + "key" },
                                     ) {
                                         show("settings", "connections", "$ADD_LISTED${it.id}")
                                     }
@@ -1259,7 +1264,7 @@ internal fun ShellScreen(shell: Shell) {
                                 {
                                     DiagnosticsPage(
                                         all,
-                                        back.takeIf { !wide || !inSettings },
+                                        back.takeIf { !wide || !inSettings || pages.size > 2 },
                                         ::compose,
                                         ::openSession,
                                     )
@@ -1929,6 +1934,8 @@ private fun SettingsPage(
         REPORT -> ReportPage(machines, leave)
         LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
+        "storage" -> StoragePage(shell, machines, back)
+        "speech" -> SpeechPage(machine, machines, back, open)
         "dictation" -> DictationPage(machine, machines, back)
         "word-list" -> WordListPage(machine, machines, back)
         "conversation" -> VoiceConversationPage(back)
