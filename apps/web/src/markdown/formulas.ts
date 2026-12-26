@@ -27,7 +27,6 @@ export function inlineFormula(state: StateInline, silent: boolean) {
       if (dollar && shellPath.test(body) && /[A-Za-z_{]/.test(src[i + 1] ?? "")) break;
       state.pos = i + close.length;
       if (!silent) {
-        state.env.hasFormula = true;
         state.push("formula", "", 0).content = src.slice(pos, state.pos);
       }
       return true;
@@ -89,7 +88,6 @@ export function displayFormula(state: StateBlock, start: number, end: number, si
     const value = state.getLines(start, line + 1, state.blkIndent, false).trim();
     if (!value.slice(2, -2).trim()) return false;
     if (!silent) {
-      state.env.hasFormula = true;
       state.push("display_formula", "", 0).content = value;
       state.line = line + 1;
     }

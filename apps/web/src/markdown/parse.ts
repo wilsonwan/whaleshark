@@ -307,18 +307,8 @@ function table(cursor: Cursor): Block {
   return { type: "table", align, head, rows };
 }
 
-export function parseMarkdownFile(text: string): Block[] | null {
-  if (!/[$]|\\[([]/.test(text)) return null;
-  const env = { formulas: true, hasFormula: false };
-  const tokens = parser.parse(text, env);
-  return env.hasFormula ? documentBlocks(tokens, text) : null;
-}
-
 export function parseMarkdown(text: string, formulas = true, streaming = false): Block[] {
-  return documentBlocks(parser.parse(text, { formulas, streaming }), text);
-}
-
-function documentBlocks(tokens: Token[], text: string): Block[] {
+  const tokens = parser.parse(text, { formulas, streaming });
   // The parser reads any line ending as a new line, and so do the fence checks.
   return blocks({ tokens, index: 0, lines: text.split(/\r\n?|\n/) }, null);
 }

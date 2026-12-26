@@ -213,18 +213,20 @@ export class FilesStore {
     this.#publish();
     this.more();
   }
-  toggleSource() {
+  showRaw(raw: boolean) {
     if (!this.file) return;
-    this.file.showSource = !this.file.showSource;
+    this.file.raw = raw;
     this.#publish();
   }
   reload() {
     if (!this.file) return;
+    const raw = this.file.raw;
     this.file = new OpenFile(
       this.file.path,
       undefined,
       Math.floor(this.file.scroll / lineHeight) + 1,
     );
+    this.file.raw = raw;
     this.#publish();
     this.more();
   }

@@ -3,6 +3,7 @@ import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
+  fileViewsFeature,
   grownItemsFeature,
   maxFilePageBytes,
   maxTimelineSubscriptions,
@@ -1618,7 +1619,12 @@ function serverHandlers(
     "files.list": (params) => files.list(params),
     "files.read": (params) => files.read(params),
     "images.favicon": ({ host }) => favicons.read(host),
-    "images.read": (params) => images.read(params),
+    "images.read": (params, call) =>
+      images.read(
+        params.source.kind === "file" && params.svg && !call.features?.includes(fileViewsFeature)
+          ? { ...params, svg: false }
+          : params,
+      ),
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);

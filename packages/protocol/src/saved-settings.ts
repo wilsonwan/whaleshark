@@ -202,6 +202,10 @@ export const savedSettings = {
   "bottom.height": onDevice(pixels(120, 240)),
   /** Whether long lines of changes go on in the next line. */
   "changes.wrap": onDevice(yesNo(true)),
+  "files.markdown": onDevice(yesNo(false)),
+  "files.csv": onDevice(yesNo(false)),
+  "files.tsv": onDevice(yesNo(false)),
+  "files.svg": onDevice(yesNo(false)),
   "forge.width": onDevice(pixels(280, 400)),
   "automations.width": onDevice(pixels(280, 400)),
 

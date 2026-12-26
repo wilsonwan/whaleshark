@@ -326,25 +326,6 @@ describe("viewing and searching", () => {
       fireEvent.scroll(code().parentElement!, { target: { scrollTop: top } });
     });
 
-  test("Markdown with formulas opens in preview and keeps the numbered source available", async () => {
-    await start({
-      "notes.md": { text: "Area $x^2$\n\n$$y$$" },
-      "plain.md": { text: "Only `$x$`" },
-      "raw.txt": { text: "$x$" },
-    });
-    await click(item(/^notes/));
-    const view = viewer("notes.md");
-    await waitFor(() => expect(view.querySelectorAll(".katex")).toHaveLength(2));
-    await click(within(view).getByRole("button", { name: "Source" }));
-    expect(line(1)?.textContent).toBe("Area $x^2$");
-    await click(within(view).getByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(view.querySelector(".katex-display")).toBeTruthy());
-    await click(item(/^plain/));
-    expect(line(1)?.textContent).toBe("Only `$x$`");
-    await click(item(/^raw/));
-    expect(line(1)?.textContent).toBe("$x$");
-  });
-
   test("numbers and highlights code, preserves tabs, hides BOM and CRLF and copies the original path", async () => {
     const path = "bad\n\u202e.ts";
     const { user, files } = await start({
@@ -388,20 +369,6 @@ describe("viewing and searching", () => {
     expect(files.read.mock.calls[2]).toEqual(["s1", "a", 0, "one"]);
     expect(line(2)?.textContent).toBe("abc");
     expect(line(3)?.textContent).toBe("end");
-  });
-
-  test("scrolling to the final Markdown page keeps the source until Preview is chosen", async () => {
-    const { files } = await start({ "many.md": { text: "row\n".repeat(100) + "$x$" } });
-    files.read
-      .mockResolvedValueOnce(ok(page("row\n".repeat(100), { next: 400, size: 403 })))
-      .mockResolvedValueOnce(ok(page("$x$", { start: 400, size: 403 })));
-    await click(item(/^many/));
-    await scroll(90 * 20);
-    expect(files.read).toHaveBeenCalledTimes(2);
-    expect(line(101)?.textContent).toBe("$x$");
-    const view = viewer("many.md");
-    await click(within(view).getByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(view.querySelector(".katex")).toBeTruthy());
   });
 
   test("windows 150,000 lines and asks for another page only near the end", async () => {
@@ -481,19 +448,6 @@ describe("viewing and searching", () => {
     });
   afterEach(() => {
     restoreRealTimers();
-  });
-
-  test("opening the same Markdown result again returns to the highlighted line", async () => {
-    await start({ "notes.md": { text: "Area $x^2$" } });
-    type("Area");
-    await enter();
-    const result = within(results()).getByRole("button");
-    await click(result);
-    const view = viewer("notes.md");
-    await click(within(view).getByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(view.querySelector(".katex")).toBeTruthy());
-    await click(result);
-    expect(view.querySelector('[aria-current="location"] mark')?.textContent).toBe("Area");
   });
 
   test("search waits 300 ms after the last edit and Enter runs once with the latest options", async () => {

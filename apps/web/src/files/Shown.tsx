@@ -1,0 +1,103 @@
+import { fileViewsFeature, maxReadSvgBytes } from "@whaleshark/protocol";
+import { memo, useEffect, useMemo } from "react";
+import { useSavedSetting } from "../saved-settings";
+import { Markdown } from "../markdown";
+import { hasFeature, useConnection } from "../sessions";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import type { OpenFile } from "./document";
+import type { FilesStore } from "./store";
+import { readTable } from "./table";
+
+function formatOf(file: OpenFile) {
+  if (file.kind !== "text" || !file.size) return;
+  const extension = /\.([^./]+)$/.exec(file.path)?.[1]?.toLowerCase();
+  if (extension === "md" || extension === "markdown")
+    return file.fitsInMemory ? "markdown" : undefined;
+  if (extension === "svg") return file.size <= maxReadSvgBytes ? "svg" : undefined;
+  if (extension === "csv" || extension === "tsv") return extension;
+}
+
+export function useFileView(file: OpenFile, store: FilesStore) {
+  const format = hasFeature(useConnection(), fileViewsFeature) ? formatOf(file) : undefined;
+  const [saved, save] = useSavedSetting(`files.${format ?? "markdown"}`);
+  const raw = file.raw ?? saved;
+  const control = format ? (
+    <SegmentedControl
+      aria-label="File view"
+      options={[
+        { label: "Shown", value: "Shown" },
+        { label: "Raw", value: "Raw" },
+      ]}
+      value={raw ? "Raw" : "Shown"}
+      onValueChange={(choice) => {
+        store.showRaw(choice === "Raw");
+        save(choice === "Raw");
+      }}
+    />
+  ) : null;
+  return { control, shown: raw ? undefined : format } as const;
+}
+
+const Table = memo(function Table({ rows }: { rows: string[][] }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto overscroll-contain select-text">
+      <table className="w-full text-left whitespace-pre">
+        <thead className="sticky top-0 z-10 bg-sheet">
+          <tr>
+            {rows[0]?.map((cell, i) => (
+              <th key={i} className="px-2 py-1 font-semibold">
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(1).map((row, i) => (
+            <tr key={i}>
+              {row.map((cell, j) => (
+                <td key={j} className="px-2 py-1 align-top">
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+});
+
+export function Shown({
+  file,
+  store,
+  format,
+}: {
+  file: OpenFile;
+  store: FilesStore;
+  format: "markdown" | "csv" | "tsv";
+}) {
+  const text = file.text;
+  const table = useMemo(
+    () => (format === "markdown" ? null : readTable(text, format === "csv" ? "," : "\t")),
+    [text, format],
+  );
+  const complete = file.next === null || table?.moreRows;
+  useEffect(() => {
+    if (!complete) store.more();
+  }, [complete, store, file, file.loading, file.next]);
+  if (!complete) return null;
+  if (!table)
+    return (
+      <div className="min-h-0 flex-1 overflow-auto p-2 select-text">
+        <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
+      </div>
+    );
+  return (
+    <>
+      <Table rows={table.rows} />
+      {table.more || file.truncated ? (
+        <p className="p-2 text-muted">More rows or columns are not shown.</p>
+      ) : null}
+    </>
+  );
+}

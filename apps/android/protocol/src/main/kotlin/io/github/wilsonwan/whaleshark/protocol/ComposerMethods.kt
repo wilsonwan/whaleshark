@@ -24,6 +24,8 @@ data class SessionCommands(val commands: List<AgentCommand>, val known: Boolean)
 /** Servers with this say which files the names in a text mean. */
 const val FILE_NAMES = "file-names"
 
+const val FILE_VIEWS = "file-views"
+
 data class FoundFiles(val paths: List<String>, val complete: Boolean)
 
 sealed interface FileTarget {

@@ -1904,7 +1904,11 @@ export function createServerSource(
       for (;;) {
         const page = await call(
           "images.read",
-          { source, ...(kind === "reply" && { svg: true }), ...(after && { after }) },
+          {
+            source,
+            ...((kind === "reply" || (kind === "file" && /\.svg$/i.test(id))) && { svg: true }),
+            ...(after && { after }),
+          },
           (result) => result,
         );
         if (!page.ok) return page;

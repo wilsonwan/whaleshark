@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
+import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
@@ -166,6 +167,7 @@ internal class ProtocolSession(
             SAY_INSTEAD,
             SIDE_CHATS,
             FILE_NAMES,
+            FILE_VIEWS,
             GO_ON,
             SESSIONS_GO_ON,
             GOING_BACK,

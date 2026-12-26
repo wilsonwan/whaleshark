@@ -9,6 +9,7 @@ import androidx.activity.ComponentDialog
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.IntSize
 import androidx.core.graphics.createBitmap
+import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
@@ -322,6 +323,54 @@ class PicturesTest : ShellFixture() {
         pictures()[0].performClick()
         whole("image.PNG")
         assertEquals(1, fake.asked().size)
+    }
+
+    @Test
+    fun filesDrawsSvgThroughThePictureReaderAndCanShowItsLines() = runTest {
+        svgs = { _, _ -> DecodedPicture(createBitmap(40, 20), IntSize(400, 200)) }
+        val fake =
+            openPlace("session-files") {
+                features += FILE_VIEWS
+                files.list = { files.listing("", listOf("map.svg")) }
+                files.read = { files.page("<svg/>") }
+                images["map.svg"] = "<svg/>".encodeToByteArray()
+            }
+        awaitTag("entry-0")
+        tap("entry-0")
+        shown(1)
+        assertEquals(JsonPrimitive(true), fake.asked().single()["svg"])
+        tap("file-raw")
+        compose.onNodeWithText("<svg/>").assertExists()
+    }
+
+    @Test
+    fun aDrawingThatFailsOpensRawOnlyForThatFile() = runTest {
+        val bad = "<svg>bad</svg>"
+        var tried = false
+        svgs = { bytes, _ ->
+            if (bytes.decodeToString() == bad) {
+                tried = true
+                null
+            } else DecodedPicture(createBitmap(40, 20), IntSize(400, 200))
+        }
+        openPlace("session-files") {
+            features += FILE_VIEWS
+            files.list = { files.listing("", listOf("bad.svg", "map.svg")) }
+            files.read = {
+                files.page(if (it["path"] == JsonPrimitive("bad.svg")) bad else "<svg/>")
+            }
+            images["bad.svg"] = bad.encodeToByteArray()
+            images["map.svg"] = "<svg/>".encodeToByteArray()
+        }
+        awaitTag("entry-0")
+        tap("entry-0")
+        words(bad)
+        assertTrue(tried)
+        tag("file-raw").assertIsSelected()
+        tap("back")
+        tap("entry-1")
+        shown(1)
+        tag("file-shown").assertIsSelected()
     }
 
     @Test

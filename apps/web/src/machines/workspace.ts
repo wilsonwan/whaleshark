@@ -1,4 +1,5 @@
 import {
+  fileViewsFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   gitSwitchFeature,
@@ -73,6 +74,7 @@ function sampleConnection(id: string, name: string): MachineState {
     connection: 1,
     server: { name, version: "" },
     features: [
+      fileViewsFeature,
       goOnFeature,
       keepRunsFeature,
       manualWakeFeature,

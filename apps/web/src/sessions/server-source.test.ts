@@ -1704,6 +1704,13 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(file.fake.requests[0]!.params).toEqual({
       source: { kind: "file", session: "s1", path: "public/map.png", version: "v1" },
     });
+    const drawing = await call((source) =>
+      source.readPicture("s1", { kind: "file", item: "v2", id: "map.SVG" }),
+    );
+    expect(drawing.fake.requests[0]!.params).toEqual({
+      source: { kind: "file", session: "s1", path: "map.SVG", version: "v2" },
+      svg: true,
+    });
     const cut = await call((source) =>
       source.readPicture("s1", { kind: "sent", item: "i1", id: "p1" }),
     );

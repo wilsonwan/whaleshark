@@ -196,25 +196,34 @@ internal fun FilesScreen(
 @Composable
 private fun FileLines(files: SessionFiles, book: FileBook) {
     val state = rememberLazyListState()
-    DisposableEffect(files, state) {
-        files.line = { state.firstVisibleItemIndex + 1L }
+    val store = files.pictures
+    val connection = store.connection
+    val view =
+        book.view()?.takeIf {
+            FILE_VIEWS in connection?.features.orEmpty() &&
+                (it != FileView.Svg || store.offers(connection))
+        }
+    val shown = view?.takeUnless { fileViewChoice(book, it) }
+    DisposableEffect(files, state, shown) {
+        files.line = { if (shown == null) state.firstVisibleItemIndex + 1L else null }
         onDispose { files.line = { null } }
     }
     if (book.changed) {
         Text("This file changed on disk.")
-        Action("Reload", "file-reload") {
-            files.open(book.path, state.firstVisibleItemIndex + 1L, false)
-        }
+        Action("Reload", "file-reload") { files.reload() }
     }
-    if (book.kind != ContentKind.TEXT) {
+    if (shown != null && shown != FileView.Svg) return ShownText(files, book, shown)
+    if (book.kind != ContentKind.TEXT || shown == FileView.Svg) {
         val notice =
             @Composable {
                 Text(fileSize(book.size))
                 Text(fileNotice(book.kind, book.path))
             }
-        val store = files.pictures
         val version = book.version
-        if (version == null || !isPictureName(book.path) || !store.offers(store.connection))
+        if (
+            version == null ||
+                (shown == null && (!isPictureName(book.path) || !store.offers(connection)))
+        )
             return notice()
         val picture =
             remember(book, version) {
@@ -228,7 +237,7 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
             Arrangement.spacedBy(8.dp),
         ) {
             FilePicture(store, listOf(picture), picture, "Picture, ${picture.name}") { words ->
-                Text(words)
+                if (shown == FileView.Svg) LaunchedEffect(book) { book.raw = true } else Text(words)
             }
             Text(
                 fileSize(book.size),
