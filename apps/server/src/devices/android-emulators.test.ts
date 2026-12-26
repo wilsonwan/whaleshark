@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Device } from "@whaleshark/protocol";
-import { describe, expect, onTestFinished, test } from "vite-plus/test";
+import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { until } from "../terminals/test-terminals.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { Android } from "./android.ts";
@@ -19,6 +19,36 @@ import { kvmProblem, type EmulatorComputer } from "./android-emulators.ts";
 import type { FoundEmulators } from "./platform.ts";
 import { FakeAdb } from "./test-adb.ts";
 import { ForgottenNotes } from "./test-platform.ts";
+
+const disk = vi.hoisted(() => ({ failure: "" }));
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    async rename(...args: Parameters<typeof fs.rename>) {
+      if (
+        disk.failure === "rename" &&
+        (String(args[1]).endsWith("whaleshark.json") || String(args[1]).endsWith(".avd"))
+      ) {
+        disk.failure = "";
+        throw Object.assign(new Error("No space left"), { code: "ENOSPC" });
+      }
+      await fs.rename(...args);
+    },
+    async writeFile(...args: Parameters<typeof fs.writeFile>) {
+      if (
+        disk.failure === "write" &&
+        typeof args[0] === "string" &&
+        args[0].endsWith("whaleshark.json")
+      ) {
+        await fs.writeFile(args[0], "");
+        throw Object.assign(new Error("No space left"), { code: "ENOSPC" });
+      }
+      await fs.writeFile(...args);
+    },
+  };
+});
 
 const abi = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
 
@@ -51,21 +81,23 @@ async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
   }
   const notes = new ForgottenNotes();
   const logs: string[] = [];
-  const android = new Android({
-    environment: async () => ({ ANDROID_ADB_SERVER_PORT: String(port), PATH: process.env.PATH }),
-    home,
-    clock: systemSessionClock,
-    log: (line) => logs.push(line),
-    notes,
-    ownAvds: join(home, "own"),
-    ownTools: join(home, "tools"),
-    computer: {
-      problem: async () => undefined,
-      isSlow: false,
-      freeDisk: async () => Infinity,
-      ...options,
-    },
-  });
+  const makeAndroid = () =>
+    new Android({
+      environment: async () => ({ ANDROID_ADB_SERVER_PORT: String(port), PATH: process.env.PATH }),
+      home,
+      clock: systemSessionClock,
+      log: (line) => logs.push(line),
+      notes,
+      ownAvds: join(home, "own"),
+      ownTools: join(home, "tools"),
+      computer: {
+        problem: async () => undefined,
+        isSlow: false,
+        freeDisk: async () => Infinity,
+        ...options,
+      },
+    });
+  const android = makeAndroid();
   let devices: readonly Device[] = [];
   let found: FoundEmulators | undefined;
   const told: Device[] = [];
@@ -95,6 +127,7 @@ async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
     });
   return {
     android,
+    makeAndroid,
     adb,
     notes,
     logs,
@@ -230,6 +263,44 @@ describe("an emulator of the server's own", () => {
     await expect(emulators.change(id, settings)).rejects.toThrow("runs");
     await expect(emulators.delete(id)).rejects.toThrow("runs");
   });
+
+  test.each([
+    ["write", "17"],
+    ["rename", "17"],
+    ["rename", "16"],
+  ])(
+    "a full disk during settings %s for Android %s leaves the original emulator usable after restart",
+    async (failure, version) => {
+      const { android, makeAndroid, home } = await setup("exit 1");
+      const id = await android.emulators.create(settings);
+      const name = id.slice(4);
+      const files = join(home, "own", `${name}.avd`);
+      const config = () => readFileSync(join(files, "config.ini"), "utf8");
+      const before = config();
+      writeFileSync(join(files, "userdata-qemu.img"), "apps");
+      disk.failure = failure;
+      try {
+        await expect(
+          android.emulators.change(id, { ...settings, version, memory: 6 }),
+        ).rejects.toMatchObject({ code: "ENOSPC" });
+      } finally {
+        disk.failure = "";
+      }
+      const { emulators } = makeAndroid();
+      await emulators.look();
+      expect(emulators.avds.find((avd) => avd.name === name)?.settings).toEqual(settings);
+      expect(config()).toBe(before);
+      expect(readFileSync(join(files, "userdata-qemu.img"), "utf8")).toBe("apps");
+      expect(readdirSync(files).sort()).toEqual([
+        "config.ini",
+        "userdata-qemu.img",
+        "whaleshark.json",
+      ]);
+      await emulators.change(id, { ...settings, memory: 6 });
+      await emulators.delete(id);
+      expect(readdirSync(join(home, "own"))).toEqual([]);
+    },
+  );
 
   test("changes, is emptied for another Android, and is deleted", async () => {
     const { android, own, home } = await setup("exec sleep 30");

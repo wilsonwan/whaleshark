@@ -693,7 +693,35 @@ describe("with the real Git", () => {
   });
 });
 
-test("only clones restrict transports, record the process and stream bounded UTF-8 alongside the diagnostic tail", async () => {
+test("Git writes keep a process record until exit and reads need none", async () => {
+  const records: number[] = [];
+  run = gitRunner({
+    environment: () => Promise.resolve(environment),
+    clock,
+    processes: { add: (pid) => records.push(pid), remove: (pid) => records.push(-pid) },
+  });
+  fakeGit('echo "$$"');
+  for (const args of [
+    ["status"],
+    ["remote", "get-url", "origin"],
+    ["worktree", "list"],
+    ["config", "--get", "user.name"],
+  ])
+    await call(args);
+  expect(records).toEqual([]);
+  for (const args of [
+    ["-c", "remote.origin.mirror=false", "push"],
+    ["--no-literal-pathspecs", "add"],
+    ["remote", "add", "origin"],
+    ["worktree", "add"],
+    ["config", "--remove-section", "branch.old"],
+  ]) {
+    const pid = Number((await call(args)).stdout.toString());
+    expect(records.splice(0)).toEqual([pid, -pid]);
+  }
+});
+
+test("clones restrict transports, record the process and stream bounded UTF-8 alongside the diagnostic tail", async () => {
   environment.GIT_ALLOW_PROTOCOL = "file";
   fakeGit(`
 printf '%s' "$GIT_ALLOW_PROTOCOL"
