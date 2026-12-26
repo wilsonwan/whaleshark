@@ -15,6 +15,7 @@ import {
   maxQuestions,
   maxSessionQueue,
   maxSnoozeMs,
+  untilWoken,
   maxAgentTextLength,
   maxEntityIdLength,
   maxModelIdLength,
@@ -748,6 +749,7 @@ const updateInput = z.strictObject({
     .int()
     .min(0)
     .max(maxSnoozeMs / 60_000)
+    .or(z.literal("manual").meta({ maxLength: 6 }))
     .optional(),
   archived: z.boolean().optional(),
 });
@@ -777,7 +779,12 @@ async function updateSession(
       activeSender(from);
       server.snooze({
         session,
-        until: snoozeMinutes === 0 ? null : server.clock.now() + 60_000 * snoozeMinutes,
+        until:
+          snoozeMinutes === "manual"
+            ? untilWoken
+            : snoozeMinutes === 0
+              ? null
+              : server.clock.now() + 60_000 * snoozeMinutes,
         ...from,
       });
       applied.push("snoozeMinutes");
@@ -1000,7 +1007,7 @@ export const sessionTools = [
     name: "session_update",
     title: "Organise a session",
     description:
-      "Set a title, pin, snooze (zero minutes wakes), or archive, in that order. Returns the changes applied before any failure.",
+      "Set a title, pin, snooze (snoozeMinutes: 'manual' for no timer, zero to wake), or archive, in that order. Returns the changes applied before any failure.",
     askFirst: true,
     input: updateInput,
     run: updateSession,

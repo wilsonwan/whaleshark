@@ -146,6 +146,7 @@ export const ListedRow = memo(function ListedRow({
         </button>
       )}
       <SessionActions
+        session={session}
         enabled={actions}
         active={current}
         busy={busy}

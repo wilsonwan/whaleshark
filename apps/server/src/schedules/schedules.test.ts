@@ -9,6 +9,7 @@ import {
   encodeMessage,
   preamble,
   weekdays,
+  untilWoken,
   type ParsedParams,
   type PermissionMode,
 } from "@whaleshark/protocol";
@@ -663,36 +664,39 @@ test("archiving disables the creator's schedules atomically, a person can re-ena
   });
 });
 
-test("a held session wakes without clearing the read mark", async () => {
-  const { clock, sessions, start, create, run, directory, items, agent, db } = setup();
-  const session = start();
-  sessions.markUnread({ session });
-  sessions.snooze({ session, until: clock.now() + hour });
-  sessions.setHold(session, { reason: "Waiting", until: clock.now() + hour });
-  const id = await create(self(session));
-  expect(await run(id)).toMatchObject({ outcome: "sent", session });
-  expect(directory.get("session", session)?.data).toMatchObject({
-    snoozedUntil: null,
-    unread: true,
-    state: "working",
-    queue: { count: 0 },
-  });
-  expect(items(session)).toMatchObject([
-    { kind: "user", text: task.prompt, automatic: "schedule", automaticId: id },
-  ]);
-  expect(items(session)[0]).not.toHaveProperty("from");
-  agent.report({
-    type: "usage",
-    input: 4,
-    output: 2,
-    cacheRead: 0,
-    cacheWrite: 0,
-    reasoning: null,
-    cost: 3,
-    model: "m",
-  });
-  expect(db.prepare("SELECT turn_seq FROM usage").get()?.turn_seq).toBe(items(session)[0]!.seq);
-});
+test.each([false, true])(
+  "a held session wakes without clearing the read mark (manual %s)",
+  async (manual) => {
+    const { clock, sessions, start, create, run, directory, items, agent, db } = setup();
+    const session = start();
+    sessions.markUnread({ session });
+    sessions.snooze({ session, until: manual ? untilWoken : clock.now() + hour });
+    sessions.setHold(session, { reason: "Waiting", until: clock.now() + hour });
+    const id = await create(self(session));
+    expect(await run(id)).toMatchObject({ outcome: "sent", session });
+    expect(directory.get("session", session)?.data).toMatchObject({
+      snoozedUntil: null,
+      unread: true,
+      state: "working",
+      queue: { count: 0 },
+    });
+    expect(items(session)).toMatchObject([
+      { kind: "user", text: task.prompt, automatic: "schedule", automaticId: id },
+    ]);
+    expect(items(session)[0]).not.toHaveProperty("from");
+    agent.report({
+      type: "usage",
+      input: 4,
+      output: 2,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+      cost: 3,
+      model: "m",
+    });
+    expect(db.prepare("SELECT turn_seq FROM usage").get()?.turn_seq).toBe(items(session)[0]!.seq);
+  },
+);
 
 test("a queued origin survives deletion and recovery until drained or explicitly removed", async () => {
   const { sessions, start, create, run, schedules, clock, db } = setup();

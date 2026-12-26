@@ -145,6 +145,9 @@ class WidgetDataTest {
                 "recent" to session(SessionState.DONE, at = now - 5).copy(project = "p"),
                 "archived" to
                     session(SessionState.WORKING, at = 1).copy(project = "p", archivedAt = 2),
+                "manual" to
+                    session(SessionState.WORKING, at = 1)
+                        .copy(project = "p", snoozedUntil = UNTIL_WOKEN),
                 "snoozed" to
                     session(SessionState.WORKING, at = 1)
                         .copy(project = "p", snoozedUntil = now + 1),

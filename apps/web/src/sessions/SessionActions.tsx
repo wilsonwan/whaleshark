@@ -1,12 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { Archive, Clock, Pin, PinOff } from "lucide-react";
 import { Menu, MenuItem } from "../ui/Menu";
+import { useSource } from "./data";
+import type { Session } from "./model";
 import { snoozeChoices } from "./RowMenu";
 
 const action =
   "grid h-6 w-6 place-items-center rounded-row hover:bg-fill-strong hover:text-primary disabled:opacity-45";
 
 export function SessionActions({
+  session,
   children,
   enabled,
   active,
@@ -18,6 +21,7 @@ export function SessionActions({
   snooze,
   archive,
 }: {
+  session: Session;
   children: ReactNode;
   enabled: boolean;
   active: boolean;
@@ -30,6 +34,7 @@ export function SessionActions({
   snooze: (until: number) => void;
   archive: () => void;
 }) {
+  const source = useSource();
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
@@ -83,7 +88,7 @@ export function SessionActions({
                   </button>
                 }
               >
-                {snoozeChoices.map((choice) => (
+                {snoozeChoices(source, [session]).map((choice) => (
                   <MenuItem
                     key={choice.label}
                     disabled={busy}

@@ -40,6 +40,7 @@ import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
@@ -164,6 +165,7 @@ internal class ProtocolSession(
             SESSIONS_GO_ON,
             GOING_BACK,
             KEEP_RUNS,
+            MANUAL_WAKE,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

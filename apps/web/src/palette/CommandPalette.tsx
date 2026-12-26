@@ -345,7 +345,7 @@ export function CommandPalette() {
                   },
                 ]
               : step === "snooze"
-                ? [{ value: "Snooze", choices: snoozeChoiceList() }]
+                ? [{ value: "Snooze", choices: snoozeChoiceList(openedSession()?.source) }]
                 : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));

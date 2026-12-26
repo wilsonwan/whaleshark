@@ -5,6 +5,7 @@ import {
   type LinksSummary,
   type PullRequestSummary,
   maxArchivedPageSessions,
+  untilWoken,
   maxItemBytes,
   timelineItemSchema,
   maxCatchUpBytes,
@@ -662,20 +663,26 @@ export class SessionStore {
   /** The ids of the sessions whose snooze ends at or before `now`. */
   snoozesDue(now: number): string[] {
     return this.db
-      .prepare("SELECT id FROM sessions WHERE snoozed_until <= ? ORDER BY snoozed_until")
-      .all(now)
+      .prepare(
+        "SELECT id FROM sessions WHERE snoozed_until <= ? AND snoozed_until != ? ORDER BY snoozed_until",
+      )
+      .all(now, untilWoken)
       .map((row) => String(row.id));
   }
 
   wakeSnoozes(now: number): void {
-    this.db.prepare("UPDATE sessions SET snoozed_until = NULL WHERE snoozed_until <= ?").run(now);
+    this.db
+      .prepare(
+        "UPDATE sessions SET snoozed_until = NULL WHERE snoozed_until <= ? AND snoozed_until != ?",
+      )
+      .run(now, untilWoken);
   }
 
-  /** The earliest time a snooze ends, if any session is snoozed. */
+  /** The earliest time a snooze ends, if any snooze has a timer. */
   nextSnooze(): number | undefined {
     const value = this.db
-      .prepare("SELECT min(snoozed_until) AS at FROM sessions WHERE snoozed_until IS NOT NULL")
-      .get()?.at;
+      .prepare("SELECT min(snoozed_until) AS at FROM sessions WHERE snoozed_until != ?")
+      .get(untilWoken)?.at;
     return value === null || value === undefined ? undefined : Number(value);
   }
 

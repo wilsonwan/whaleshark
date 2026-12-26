@@ -958,7 +958,8 @@ Each session has one read mark, on the server, which every client sees: `unread`
 
 ### Snoozes
 
-- `sessions.snooze` with `until`, a time after now and at most 366 days after now, sets `snoozedUntil`; another time fails with `invalid_params`. With `until` `null` it wakes the session, clearing `snoozedUntil`.
+- With `manual-wake`, `until` and `snoozedUntil` use `8640000000000000` for a snooze without a timer. Older clients read it as a future time and can still wake the session.
+- Otherwise, `sessions.snooze` with `until`, a time after now and at most 366 days after now, sets `snoozedUntil`; another time fails with `invalid_params`. With `until` `null` it wakes the session, clearing `snoozedUntil`.
 - `sessions.goOn`, with the feature `go-on`, continues one session that a usage limit stopped, a minute after the reset, whatever `continueAfterLimit` says. `on` `false` takes it back. `limitWait` then holds the action `continue`, or the earlier one. With `on` `true` it fails with `conflict` when the time of the reset is not known, when the session no longer stands at that limit, when it is archived and when the reset was more than 12 hours ago.
 - Snoozing an archived session fails with `session_archived`. A session may be snoozed in any state, and while pinned.
 - A snoozed session wakes when the server's clock reaches `snoozedUntil`, when one of its turns ends, when a person’s `sessions.send` succeeds, and when it is woken. Needing the user and starting a turn do not wake it.

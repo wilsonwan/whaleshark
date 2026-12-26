@@ -503,4 +503,6 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 Press Ctrl+K to find a session, a folder or a command. In conversations, `"connection lost" timeout`
 finds messages with those two words together in that order and `timeout` anywhere in the message.
 
-The menu of a session has **Pin**, **Snooze** and **Archive**. An archived session is not deleted.
+The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
+without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not
+deleted.

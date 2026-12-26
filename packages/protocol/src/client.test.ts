@@ -141,6 +141,7 @@ describe("client connection", () => {
           "project-choices",
           "going-back",
           "keep-runs",
+          "manual-wake",
           "missions",
           "start-anew",
         ],

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
@@ -48,6 +49,27 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
+    fun snoozeUntilWoken() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+                .apply { features = features + MANUAL_WAKE }
+        openList(fake)
+        more("s1")
+        choose("Snooze")
+        choose("Until I wake it")
+        assertEquals(
+            JsonPrimitive(8_640_000_000_000_000L),
+            fake.params("sessions.snooze").single()["until"],
+        )
+        tap("snoozed")
+        tag("session-s1").assert(hasContentDescription("Until you wake it", substring = true))
+        compose.onNodeWithText("Until you wake it", useUnmergedTree = true).assertIsDisplayed()
+        more("s1")
+        choose("Wake now")
+        assertEquals(JsonNull, fake.params("sessions.snooze").last()["until"])
+    }
+
+    @Test
     fun bothEntrancesPinReadSnoozeWakeAndNeedsYou() = runTest {
         val fake = openList()
         tag("session-s1").performTouchInput { longClick() }
@@ -72,6 +94,7 @@ class SessionMenuTest : ShellFixture() {
                 "Until tomorrow at 9:00 AM",
                 "Until Monday at 9:00 AM",
             )) text(option).assertExists()
+        text("Until I wake it").assertDoesNotExist()
         choose("For 3 hours")
         tap("snoozed")
         more("s1")

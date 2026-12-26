@@ -257,6 +257,12 @@ test("updates in order, wakes, reports partial failures safely, and respects res
     pinnedAt: h.clock.now(),
     snoozedUntil: h.clock.now() + 527040 * 60_000,
   });
+  expect(await update({ snoozeMinutes: "manual" })).toEqual({ applied: ["snoozeMinutes"] });
+  expect(await h.result("session_list", {})).toMatchObject({
+    sessions: expect.arrayContaining([
+      expect.objectContaining({ id: session, snoozedUntil: "manual" }),
+    ]),
+  });
   await update({ snoozeMinutes: 0 });
   expect(h.data(session).snoozedUntil).toBeNull();
   expect(await update({ pinned: true, archived: true })).toEqual({

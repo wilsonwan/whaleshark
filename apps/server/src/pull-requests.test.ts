@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { ParsedParams } from "@whaleshark/protocol";
+import { untilWoken, type ParsedParams } from "@whaleshark/protocol";
 import { onTestFinished, expect, test, vi } from "vite-plus/test";
 import { answer, connection, note } from "./forge-read-test-support.ts";
 import { job, path } from "./forge-runs-test-support.ts";
@@ -820,43 +820,51 @@ test("restart releases a watch whose queued message was already removed", async 
   restart(h);
   expect(watchIn(db, session)!.last!.entry).toBeUndefined();
 });
-test("a queued wake survives a restart, waits for success and drains once in the new mode", async () => {
-  const h = await linked();
-  await working(h);
-  const { handlers, session, db, gh, responses, clock, watch, call, close } = h;
-  await handlers["sessions.markUnread"]({ session }, call);
-  await handlers["sessions.snooze"]({ session, until: clock.now() + 90000 }, call);
-  const store = new SessionStore(db);
-  expect(store.session(session)?.snoozedUntil).not.toBeNull();
-  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
-  await watch();
-  expect(store.session(session)).toMatchObject({ unread: { by: "user" }, snoozedUntil: null });
-  const entry = watchIn(db, session)!.last!.entry!;
-  expect(store.queue(session)).toMatchObject([{ id: entry, watch: "42" }]);
-  expect(store.queue(session)[0]).not.toHaveProperty("origin");
-  await close();
-  const { handlers: after, agent } = restart(h);
-  expect((await after["sessions.queue"]({ session }, call)).entries).toMatchObject([{ id: entry }]);
-  expect(agent.opened).toHaveLength(0);
-  expect(watchIn(db, session)?.last?.entry).toBe(entry);
-  await after["sessions.setMode"]({ session, mode: "accept-edits" }, call);
-  await after["sessions.send"]({ session, text: "resume" }, call);
-  await vi.waitFor(() =>
-    expect(agent.opened[0]?.turns).toEqual([
-      expect.stringMatching(/^\[From Whaleshark.*\n\nresume$/s),
-    ]),
-  );
-  agent.report({ type: "turn-ended", outcome: "done" });
-  await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(2));
-  expect(agent.opened[0]!.options.mode).toBe("accept-edits");
-  expect(store.queue(session)).toHaveLength(0);
-  expect(watchIn(db, session)?.last?.turn).toBeDefined();
-  const users = (await after["timeline.fetch"]({ session }, call)).items.filter(
-    (i) => i.kind === "user" && i.automatic === "watch",
-  );
-  expect(users).toHaveLength(1);
-  expect(users[0]).not.toHaveProperty("from");
-});
+test.each([false, true])(
+  "a queued wake survives a restart, waits for success and drains once in the new mode (manual %s)",
+  async (manual) => {
+    const h = await linked();
+    await working(h);
+    const { handlers, session, db, gh, responses, clock, watch, call, close } = h;
+    await handlers["sessions.markUnread"]({ session }, call);
+    await handlers["sessions.snooze"](
+      { session, until: manual ? untilWoken : clock.now() + 90000 },
+      call,
+    );
+    const store = new SessionStore(db);
+    expect(store.session(session)?.snoozedUntil).not.toBeNull();
+    gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+    await watch();
+    expect(store.session(session)).toMatchObject({ unread: { by: "user" }, snoozedUntil: null });
+    const entry = watchIn(db, session)!.last!.entry!;
+    expect(store.queue(session)).toMatchObject([{ id: entry, watch: "42" }]);
+    expect(store.queue(session)[0]).not.toHaveProperty("origin");
+    await close();
+    const { handlers: after, agent } = restart(h);
+    expect((await after["sessions.queue"]({ session }, call)).entries).toMatchObject([
+      { id: entry },
+    ]);
+    expect(agent.opened).toHaveLength(0);
+    expect(watchIn(db, session)?.last?.entry).toBe(entry);
+    await after["sessions.setMode"]({ session, mode: "accept-edits" }, call);
+    await after["sessions.send"]({ session, text: "resume" }, call);
+    await vi.waitFor(() =>
+      expect(agent.opened[0]?.turns).toEqual([
+        expect.stringMatching(/^\[From Whaleshark.*\n\nresume$/s),
+      ]),
+    );
+    agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(2));
+    expect(agent.opened[0]!.options.mode).toBe("accept-edits");
+    expect(store.queue(session)).toHaveLength(0);
+    expect(watchIn(db, session)?.last?.turn).toBeDefined();
+    const users = (await after["timeline.fetch"]({ session }, call)).items.filter(
+      (i) => i.kind === "user" && i.automatic === "watch",
+    );
+    expect(users).toHaveLength(1);
+    expect(users[0]).not.toHaveProperty("from");
+  },
+);
 test("a child wake respects a lowered parent ceiling and preserves the incoming hop count", async () => {
   const {
     handlers,

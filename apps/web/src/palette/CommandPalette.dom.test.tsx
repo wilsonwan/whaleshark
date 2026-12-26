@@ -497,6 +497,7 @@ describe("session commands", () => {
     await user.paste("snooze this");
     await user.keyboard("{Enter}");
     await screen.findByRole("option", { name: /For 1 hour/ });
+    expect(screen.getAllByRole("option").at(-1)?.textContent).toContain("Until I wake it");
     const before = Date.now();
     await user.paste("1 hour");
     await user.keyboard("{Enter}");

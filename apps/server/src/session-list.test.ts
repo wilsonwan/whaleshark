@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   maxArchivedReads,
   maxSnoozeMs,
+  untilWoken,
   type DirectoryChanged,
   type Entity,
   type SessionEntity,
@@ -365,6 +366,9 @@ describe("pins", () => {
       code: "session_archived",
       message: "The session is archived, so it cannot be pinned",
     });
+    expect(refusalOf(() => sessions.snooze({ session: id, until: untilWoken }))).toMatchObject({
+      code: "session_archived",
+    });
     expect(refusalOf(() => sessions.snooze({ session: id, until: clock.now() + minute }))).toEqual({
       code: "session_archived",
       message: "The session is archived, so it cannot be snoozed",
@@ -424,6 +428,18 @@ describe("snoozing", () => {
     expect(data(id).snoozedUntil).toBe(now + 1);
   });
 
+  test("manual wake replaces the timer and stays asleep past the timed limit", () => {
+    const { sessions, start, clock, data } = setup();
+    const session = start();
+    const before = clock.pending;
+    sessions.snooze({ session, until: clock.now() + minute });
+    expect(clock.pending).toBe(before + 1);
+    sessions.snooze({ session, until: untilWoken });
+    expect(clock.pending).toBe(before);
+    clock.advance(maxSnoozeMs + day);
+    expect(data(session).snoozedUntil).toBe(untilWoken);
+  });
+
   test("a session wakes at its time, in one change, and stays pinned", () => {
     const { sessions, start, clock, data, changed, changes, logs } = setup();
     const id = start();
@@ -442,41 +458,47 @@ describe("snoozing", () => {
     expect(logs).toContain(`Woke session ${id}: its snooze ended`);
   });
 
-  test("a turn's end wakes the session and marks it unread in one change", async () => {
-    const { sessions, start, report, clock, changed, changes } = setup();
-    const id = start();
-    sessions.send({ session: id, text: "go" });
-    await tick();
-    sessions.snooze({ session: id, until: clock.now() + day });
-    const from = changes.length;
-    report({ type: "turn-ended", outcome: "failed", error: "It broke" });
-    expect(changed(from)).toEqual([
-      expect.objectContaining({
-        data: expect.objectContaining({ state: "error", unread: true, snoozedUntil: null }),
-      }),
-    ]);
-  });
+  test.each([false, true])(
+    "a turn's end wakes the session and marks it unread in one change (manual %s)",
+    async (manual) => {
+      const { sessions, start, report, clock, changed, changes } = setup();
+      const id = start();
+      sessions.send({ session: id, text: "go" });
+      await tick();
+      sessions.snooze({ session: id, until: manual ? untilWoken : clock.now() + day });
+      const from = changes.length;
+      report({ type: "turn-ended", outcome: "failed", error: "It broke" });
+      expect(changed(from)).toEqual([
+        expect.objectContaining({
+          data: expect.objectContaining({ state: "error", unread: true, snoozedUntil: null }),
+        }),
+      ]);
+    },
+  );
 
-  test("needing the user and starting a turn do not wake it; writing to it and waking it do", async () => {
-    const { sessions, startAndRunTurn, start, report, clock, data } = setup();
-    const id = await startAndRunTurn();
-    sessions.snooze({ session: id, until: clock.now() + day });
-    sessions.compact({ session: id });
-    expect(data(id).state).toBe("working");
-    expect(data(id).snoozedUntil).not.toBeNull();
-    const asked = start();
-    sessions.send({ session: asked, text: "go" });
-    await tick();
-    sessions.snooze({ session: asked, until: clock.now() + day });
-    report(approval);
-    expect(data(asked).state).toBe("needs-you");
-    expect(data(asked).snoozedUntil).not.toBeNull();
-    sessions.send({ session: asked, text: "more", delivery: "queue" });
-    expect(data(asked).snoozedUntil).toBeNull();
-    sessions.snooze({ session: asked, until: clock.now() + day });
-    sessions.snooze({ session: asked, until: null });
-    expect(data(asked).snoozedUntil).toBeNull();
-  });
+  test.each([false, true])(
+    "needing the user and starting a turn do not wake it; writing to it and waking it do (manual %s)",
+    async (manual) => {
+      const { sessions, startAndRunTurn, start, report, clock, data } = setup();
+      const id = await startAndRunTurn();
+      sessions.snooze({ session: id, until: manual ? untilWoken : clock.now() + day });
+      sessions.compact({ session: id });
+      expect(data(id).state).toBe("working");
+      expect(data(id).snoozedUntil).not.toBeNull();
+      const asked = start();
+      sessions.send({ session: asked, text: "go" });
+      await tick();
+      sessions.snooze({ session: asked, until: manual ? untilWoken : clock.now() + day });
+      report(approval);
+      expect(data(asked).state).toBe("needs-you");
+      expect(data(asked).snoozedUntil).not.toBeNull();
+      sessions.send({ session: asked, text: "more", delivery: "queue" });
+      expect(data(asked).snoozedUntil).toBeNull();
+      sessions.snooze({ session: asked, until: manual ? untilWoken : clock.now() + day });
+      sessions.snooze({ session: asked, until: null });
+      expect(data(asked).snoozedUntil).toBeNull();
+    },
+  );
 
   test("a check at least once a minute wakes a session whose timer the sleep of the machine delayed", () => {
     const { sessions, start, clock, data } = setup();
@@ -491,6 +513,8 @@ describe("snoozing", () => {
 
   test("at load, every passed snooze is woken in one transaction with no change after the load, and a future one is kept", () => {
     const first = setup();
+    const manual = first.start();
+    first.sessions.snooze({ session: manual, until: untilWoken });
     const passed = first.start();
     const future = first.start();
     first.sessions.snooze({ session: passed, until: first.clock.now() + minute });
@@ -507,37 +531,44 @@ describe("snoozing", () => {
     expect(sessionChanges).toHaveLength(1);
     clock.advance(day);
     expect(next.data(future).snoozedUntil).toBeNull();
+    expect(next.data(manual).snoozedUntil).toBe(untilWoken);
+    next.sessions.snooze({ session: manual, until: clock.now() + minute });
+    clock.advance(minute);
+    expect(next.data(manual).snoozedUntil).toBeNull();
   });
 });
 
 describe("archiving", () => {
-  test("archiving sets the time, clears the snooze and hides the pin, then the machine's count follows", async () => {
-    const { sessions, start, clock, data, changed, changes, logs } = setup();
-    const id = start();
-    sessions.pin({ session: id, pinned: true });
-    sessions.snooze({ session: id, until: clock.now() + day });
-    const from = changes.length;
-    await sessions.archive({ session: id, archived: true });
-    expect(changed(from)).toEqual([
-      expect.objectContaining({
-        kind: "session",
-        data: expect.objectContaining({
-          archivedAt: clock.now(),
-          pinnedAt: null,
-          snoozedUntil: null,
+  test.each([false, true])(
+    "archiving sets the time, clears the snooze and hides the pin, then the machine's count follows (manual %s)",
+    async (manual) => {
+      const { sessions, start, clock, data, changed, changes, logs } = setup();
+      const id = start();
+      sessions.pin({ session: id, pinned: true });
+      sessions.snooze({ session: id, until: manual ? untilWoken : clock.now() + day });
+      const from = changes.length;
+      await sessions.archive({ session: id, archived: true });
+      expect(changed(from)).toEqual([
+        expect.objectContaining({
+          kind: "session",
+          data: expect.objectContaining({
+            archivedAt: clock.now(),
+            pinnedAt: null,
+            snoozedUntil: null,
+          }),
         }),
-      }),
-      expect.objectContaining({
-        kind: "machine",
-        data: { name: "forge", hostName: "forge", icon: "", archivedSessions: 1 },
-      }),
-    ]);
-    expect(data(id).archivedAt).toBe(clock.now());
-    expect(logs).toContain(`Archived session ${id}`);
-    const again = changes.length;
-    await sessions.archive({ session: id, archived: true });
-    expect(changes.length).toBe(again);
-  });
+        expect.objectContaining({
+          kind: "machine",
+          data: { name: "forge", hostName: "forge", icon: "", archivedSessions: 1 },
+        }),
+      ]);
+      expect(data(id).archivedAt).toBe(clock.now());
+      expect(logs).toContain(`Archived session ${id}`);
+      const again = changes.length;
+      await sessions.archive({ session: id, archived: true });
+      expect(changes.length).toBe(again);
+    },
+  );
 
   test("an unarchived session is pinned as before, also after an unpin while it was archived", async () => {
     const { sessions, start, clock, data } = setup();
@@ -1409,11 +1440,14 @@ describe("a turn stopped by a plan limit", () => {
     expect(data(session).snoozedUntil).toBe(resetsAt);
     clock.advance(1);
     expect(data(session)).toMatchObject({ snoozedUntil: null, limitWait: { action: "continue" } });
+    sessions.snooze({ session, until: untilWoken });
     clock.advance(minute - 1);
+    expect(data(session).snoozedUntil).toBe(untilWoken);
     expect(continued(scene, session)).toEqual([]);
     clock.advance(1);
     await tick();
     expect(data(session)).toMatchObject({
+      snoozedUntil: null,
       unread: true,
       limitWait: null,
       queue: { count: 1 },

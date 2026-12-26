@@ -1,4 +1,4 @@
-import { keepRunsFeature } from "@whaleshark/protocol";
+import { keepRunsFeature, manualWakeFeature, untilWoken } from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
@@ -35,12 +35,23 @@ import { mondayAtNine, tomorrowAtNine } from "./time";
 const hour = 3_600_000;
 
 /** The times the Snooze submenu offers, worked out when an item is chosen. */
-export const snoozeChoices: ReadonlyArray<{ label: string; until: (now: number) => number }> = [
+const timedChoices: ReadonlyArray<{ label: string; until: (now: number) => number }> = [
   { label: "For 1 hour", until: (now) => now + hour },
   { label: "For 3 hours", until: (now) => now + 3 * hour },
   { label: "Until tomorrow at 09:00", until: tomorrowAtNine },
   { label: "Until Monday at 09:00", until: mondayAtNine },
 ];
+
+const allChoices = [...timedChoices, { label: "Until I wake it", until: () => untilWoken }];
+
+export function snoozeChoices(source: SessionSource | undefined, sessions?: readonly Session[]) {
+  if (!source) return timedChoices;
+  const supported = (owner: SessionSource) => hasFeature(owner.getConnection(), manualWakeFeature);
+  const manual = sessions
+    ? sessions.every(({ machine }) => supported(source.forMachine?.(machine) ?? source))
+    : supported(source);
+  return manual ? allChoices : timedChoices;
+}
 
 export type RunAction = (action: RowAction, call: () => Promise<Outcome<void>>) => void;
 
@@ -155,7 +166,7 @@ export function RowMenuItems({
       )}
       {section === "sessions" && own ? (
         <MenuSubmenu label="Snooze" icon={<Clock />} disabled={busy}>
-          {snoozeChoices.map((choice) => (
+          {snoozeChoices(source).map((choice) => (
             <MenuItem
               key={choice.label}
               disabled={busy}

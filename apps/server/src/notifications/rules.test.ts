@@ -1,4 +1,4 @@
-import type { SessionEntity, SessionState } from "@whaleshark/protocol";
+import { untilWoken, type SessionEntity, type SessionState } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { notificationFor } from "./rules.ts";
 
@@ -75,6 +75,7 @@ test.each([
   ["now archived", working, session("done", { archivedAt: 0 }), none],
   ["already read", working, session("error", { unread: false }), none],
   ["wakes now", session("working", { snoozedUntil: now }), done, finished],
+  ["manual wake", session("working", { snoozedUntil: untilWoken }), done, none],
   ["wakes after now", session("working", { snoozedUntil: now + 1 }), done, none],
   ["a hold ends", session("working", { hold }), done, finished],
 ] as const)("%s", (_, before, after, expected) => {

@@ -1,3 +1,4 @@
+import { untilWoken } from "@whaleshark/protocol";
 import { CloudOff } from "lucide-react";
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
@@ -36,6 +37,7 @@ export function rowName(session: Session, project: string): string {
 
 export function rowTime(session: Session, section: Section, now: number): string {
   if (section === "snoozed" && session.snoozedUntil !== null) {
+    if (session.snoozedUntil === untilWoken) return "Until you wake it";
     return untilText(session.snoozedUntil, now);
   }
   if (section === "archived" && session.archivedAt !== null) {

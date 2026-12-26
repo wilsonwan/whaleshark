@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { sessionsSendParamsSchema } from "@whaleshark/protocol";
+import { untilWoken, sessionsSendParamsSchema } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { Call } from "../methods.ts";
 import { Sessions, sender } from "../sessions.ts";
@@ -430,47 +430,52 @@ test("worktree removal closes the job and rejects a competing creation without w
   ]);
 });
 
-test("a job wakes a held session, preserving read marks, permission mode and its own usage", async () => {
-  const s = await scene();
-  const session = s.start();
-  await s.sessions.setMode({ session, mode: "ask" });
-  s.sessions.markUnread({ session });
-  const untilTime = s.clock.now() + 60000;
-  s.sessions.snooze({ session, until: untilTime });
-  s.sessions.setHold(session, { reason: "waiting", until: untilTime });
-  const { id } = await s.create(session);
-  await s.terminals.input(id, "exit 0\r", "agent");
-  await s.told(id);
-  await tick();
-  expect(s.sessions.read({ sessions: [session] }).sessions[0]?.data).toMatchObject({
-    mode: "ask",
-    state: "working",
-    snoozedUntil: null,
-    unread: true,
-    hold: { reason: "waiting" },
-    queue: { count: 0 },
-  });
-  s.agent.report({
-    type: "usage",
-    input: 2,
-    output: 1,
-    cacheRead: 0,
-    cacheWrite: 0,
-    reasoning: null,
-    cost: 1,
-    model: "m",
-  });
-  expect(s.db.prepare("SELECT turn_seq FROM usage").get()?.turn_seq).toBe(s.items(session)[0]!.seq);
-  expect(
-    sessionsSendParamsSchema.parse({
-      session,
-      text: "forge",
-      automatic: "job-ended",
-      automaticId: id,
-      from: { session },
-    }),
-  ).toEqual({ session, text: "forge" });
-});
+test.each([false, true])(
+  "a job wakes a held session, preserving read marks, permission mode and its own usage (manual %s)",
+  async (manual) => {
+    const s = await scene();
+    const session = s.start();
+    await s.sessions.setMode({ session, mode: "ask" });
+    s.sessions.markUnread({ session });
+    const untilTime = s.clock.now() + 60000;
+    s.sessions.snooze({ session, until: manual ? untilWoken : untilTime });
+    s.sessions.setHold(session, { reason: "waiting", until: untilTime });
+    const { id } = await s.create(session);
+    await s.terminals.input(id, "exit 0\r", "agent");
+    await s.told(id);
+    await tick();
+    expect(s.sessions.read({ sessions: [session] }).sessions[0]?.data).toMatchObject({
+      mode: "ask",
+      state: "working",
+      snoozedUntil: null,
+      unread: true,
+      hold: { reason: "waiting" },
+      queue: { count: 0 },
+    });
+    s.agent.report({
+      type: "usage",
+      input: 2,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+      cost: 1,
+      model: "m",
+    });
+    expect(s.db.prepare("SELECT turn_seq FROM usage").get()?.turn_seq).toBe(
+      s.items(session)[0]!.seq,
+    );
+    expect(
+      sessionsSendParamsSchema.parse({
+        session,
+        text: "forge",
+        automatic: "job-ended",
+        automaticId: id,
+        from: { session },
+      }),
+    ).toEqual({ session, text: "forge" });
+  },
+);
 
 test("accepted reports cancel a limit continuation and a real reset still adds its own notice", async () => {
   const s = await scene();
