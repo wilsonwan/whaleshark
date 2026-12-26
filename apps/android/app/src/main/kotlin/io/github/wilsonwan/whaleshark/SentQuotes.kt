@@ -100,11 +100,10 @@ internal fun rememberMarkedAnswer(store: TimelineStore) =
         }
 
 @Composable
-internal fun ConversationRow.answerMark(marked: String?) =
-    if (isAnswer && marked != null && holds(marked))
-        Modifier.testTag("marked-answer")
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-    else Modifier
+internal fun Modifier.answerMark(row: ConversationRow, marked: String?): Modifier =
+    if (row.isAnswer && marked != null && row.holds(marked))
+        testTag("marked-answer").background(MaterialTheme.colorScheme.surfaceContainerHighest)
+    else this
 
 private fun ConversationRow.answerPart(text: String, part: String?): String? {
     if (!isAnswer) return null

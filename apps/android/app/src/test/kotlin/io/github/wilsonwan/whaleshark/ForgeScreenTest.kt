@@ -2573,11 +2573,18 @@ class ForgeScreenTest : ShellFixture() {
         fake.failNext("forge.resolveThread", "forge_forbidden", "Denied")
         detailTag(resolve)
         flush()
-        tag(reply).assertIsNotEnabled()
+        compose.waitUntil(10000) {
+            compose
+                .onAllNodes(hasTestTag(reply) and isNotEnabled())
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
         tag(resolve).assertIsNotEnabled()
         gate.complete(Unit)
         flush()
-        tag(reply).assertIsEnabled()
+        compose.waitUntil(10000) {
+            compose.onAllNodes(hasTestTag(reply) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         detailTag(reply)
         fill("body", "Original")
         fake.failNext("forge.reply", "forge_failed", "The change may have happened.")
