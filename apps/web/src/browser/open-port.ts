@@ -4,22 +4,16 @@ import { useMachines, useMachinesStore } from "../machines";
 import { splitId, useConnection, type Session } from "../sessions";
 import { showToolsTab } from "../shell";
 
-/** Opens a port of the session's computer in the app's own browser. Undefined where it has none. */
-export function useOpenPort(session: Session): ((port: number) => void) | undefined {
-  const browser = useSessionBrowser(session);
-  if (!browser) return;
-  return (port) => {
-    showToolsTab("browser");
-    void browser.pane.load(browser.target, browser.connection, String(port));
-  };
-}
-
 export function useOpenAddress(session: Session) {
   const browser = useSessionBrowser(session);
   if (!browser || session.archivedAt !== null) return;
   const { target, connection, pane, forwarded } = browser;
-  return async (address: URL, signal: AbortSignal) => {
+  return async (destination: URL | number, signal: AbortSignal) => {
     showToolsTab("browser");
+    if (typeof destination === "number" && (!forwarded || browser.sample))
+      return pane.load(target, connection, String(destination));
+    const address =
+      typeof destination === "number" ? new URL(`http://localhost:${destination}`) : destination;
     const text = forwarded
       ? await forwardAddress(browser.source, target, connection, address, signal)
       : address.href;
@@ -53,6 +47,7 @@ function useSessionBrowser(session: Session) {
     pane,
     target: { machine: parsed.machine, session: parsed.id, route },
     connection: status.state.connection,
+    sample: source === sample,
     forwarded: session.machine !== "local" || windows,
   };
 }

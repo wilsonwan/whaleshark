@@ -27,6 +27,7 @@ export interface HostEvents {
   hello(hello: HostHello, connection: HostConnection): void;
   output(number: number, data: Uint8Array): void;
   changed(terminal: HostTerminal): void;
+  lateCommand(terminal: HostTerminal): void;
   /** A connection ended, whoever ended it. Called once for each. */
   closed(connection: HostConnection): void;
 }
@@ -65,6 +66,7 @@ export class HostConnection {
   #pending = new Map<number, Pending>();
   #nextId = 1;
   #lateCreate?: number;
+  #lateCommands = new Map<number, { session: string | undefined; line: string }>();
   #closed = false;
   #helloSeen = false;
   #muted = false;
@@ -176,6 +178,18 @@ export class HostConnection {
     if (trackedCreate && this.#lateCreate !== undefined) {
       return Promise.reject(unavailable("The terminal host has not answered the previous create."));
     }
+    const command = request.op === "create" &&
+      request.command && {
+        session: request.target.session,
+        line: request.command.line,
+      };
+    if (
+      command &&
+      [...this.#lateCommands.values()].some(
+        ({ session, line }) => command.session === session && command.line === line,
+      )
+    )
+      return Promise.reject(unavailable("Still waiting for this command to start."));
     const remaining = deadline - this.#clock.now();
     const expired = () => new MethodError(errorCode.timedOut, "The terminal read deadline passed.");
     if (remaining <= 0) return Promise.reject(expired());
@@ -185,6 +199,7 @@ export class HostConnection {
         () => {
           if (!this.#pending.delete(id)) return;
           if (trackedCreate) this.#lateCreate = id;
+          if (command) this.#lateCommands.set(id, command);
           if (request.op === "create" && request.job) this.#send({ type: "cancelJob", id });
           if (remaining <= hostRequestLimitMs) return reject(expired());
           this.#log(
@@ -262,8 +277,9 @@ export class HostConnection {
         this.#events.changed(message.terminal);
         continue;
       }
-      if (message.id === this.#lateCreate) {
-        this.#lateCreate = undefined;
+      const command = this.#lateCommands.delete(message.id);
+      if (command || message.id === this.#lateCreate) {
+        if (!command) this.#lateCreate = undefined;
         if (
           "result" in message &&
           message.result &&
@@ -271,7 +287,8 @@ export class HostConnection {
           "terminal" in message.result
         ) {
           const terminal = parseHostTerminal(message.result.terminal);
-          if (terminal?.startedBy === "agent" || terminal?.job) {
+          if (command && terminal?.command) this.#events.lateCommand(terminal);
+          else if (terminal?.startedBy === "agent" || terminal?.job) {
             this.#send({ type: "request", id: this.#nextId++, op: "close", terminal: terminal.id });
           }
         }

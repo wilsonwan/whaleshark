@@ -219,10 +219,7 @@ internal fun ProjectPage(
             for (one in reachable) {
                 if (FOLDER_COMMANDS in one.connection.features)
                     item("commands-${one.machine.entry.id}") {
-                        FolderCommands(one, several) {
-                            sheet.error = null
-                            one.projects.setCommands(one.project.id, it, ::failed)
-                        }
+                        FolderCommands(one, several)
                     }
             }
             if (several) item("computers") { Column { Computers(project, sheet, machines) } }

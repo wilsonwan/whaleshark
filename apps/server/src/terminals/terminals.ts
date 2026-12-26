@@ -594,6 +594,7 @@ export class Terminals {
       hello: (hello, connection) => this.#connected(hello, connection, how),
       output: (number, data) => this.#output(number, data),
       changed: (record) => this.#changed(record),
+      lateCommand: (record) => this.#broadcast(this.#add(record)),
       closed: (connection) => this.#hostClosed(connection),
     };
   }

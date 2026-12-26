@@ -143,7 +143,21 @@ internal class SessionTerminals(
             else -> this + record
         }
 
+    private fun appeared(
+        command: FolderCommand?,
+        before: List<TerminalRecord>,
+        next: List<TerminalRecord>,
+    ) =
+        command != null &&
+            next.any { record ->
+                record.commandLine == command.line && before.none { it.sameAs(record) }
+            }
+
     private fun replace(next: List<TerminalRecord>) {
+        if (appeared(failedCommand, records, next)) {
+            failedCommand = null
+            failure = null
+        }
         val before = records
         for (old in before) {
             if (next.none { it.sameAs(old) && it.isRunning }) inputs.remove(old.id)?.stop()
@@ -227,7 +241,9 @@ internal class SessionTerminals(
     fun start(command: FolderCommand? = null) {
         val connection = source ?: return
         if (starting) return
+        val before = records
         starting = true
+        failedCommand = null
         failure = null
         notice = null
         meanwhile.clear()
@@ -238,6 +254,7 @@ internal class SessionTerminals(
             starting = false
             when (reply) {
                 is Failure -> {
+                    if (appeared(command, before, records)) return@launch
                     failedCommand = command
                     failure = reply.message
                 }

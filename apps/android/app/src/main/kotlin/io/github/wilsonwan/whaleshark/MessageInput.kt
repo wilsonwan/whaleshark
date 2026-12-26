@@ -97,16 +97,16 @@ internal class MessageInput(
     fun current(shown: AttachmentTarget) =
         machine.connection === shown.connection && shown == attachmentTarget()
 
-    fun attach(shown: AttachmentTarget, files: List<PickedFile>, errors: List<String>) {
+    fun attach(shown: AttachmentTarget, files: List<PickedFile>, errors: List<String>): Boolean {
         if (!current(shown)) {
             files.forEach { it.release() }
-            return
+            return false
         }
         invalidatePicker()
         if (machine.closing()) {
             files.forEach { it.release() }
             attachmentErrors = listOf(CLOSING)
-            return
+            return false
         }
         val accepted = draft.chips.toMutableList()
         val messages = errors.toMutableList()
@@ -140,6 +140,7 @@ internal class MessageInput(
             }
         }
         attachmentErrors = messages
+        return added.any { it in draft.chips }
     }
 
     fun retry(shown: AttachmentTarget, chip: UploadChip) {

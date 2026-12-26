@@ -359,10 +359,21 @@ export class Projects {
   }
 
   /** Changes what was chosen for the project. Null lets it follow this server again. */
-  setChoices({ project: id, ...sent }: ParsedParams<"projects.setChoices">): StoredProject {
+  setChoices({
+    project: id,
+    expectedCommands,
+    ...sent
+  }: ParsedParams<"projects.setChoices">): StoredProject {
     const current = this.#byId.get(id);
     if (!current) {
       throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
+    }
+    if (
+      sent.commands &&
+      expectedCommands &&
+      !isDeepStrictEqual(current.choices?.commands ?? [], expectedCommands)
+    ) {
+      throw new MethodError(errorCode.conflict, "Commands changed. Check the list and try again.");
     }
     const choices = withoutNull({ ...current.choices, ...sent });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
