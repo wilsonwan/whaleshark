@@ -1313,3 +1313,42 @@ test("an answered project question closes while another session still needs appr
   expect(shown.close).toHaveBeenCalledExactlyOnceWith(key);
   expect(shown.setBadge).toHaveBeenLastCalledWith(1);
 });
+
+test.each([true, false])(
+  "a failed lookup retries while the notice stays open (%s)",
+  async (dismiss) => {
+    const { fake, part, close } = await asking();
+    const held = deferred<void>();
+    part.show.mockReturnValueOnce(held.promise);
+    fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]);
+    send(fake, waiting);
+    fake.replyTo("timeline.fetch", result({ items: [], older: false }));
+    await settle();
+    expect(part.show.mock.calls[0]![0].answer).toBeUndefined();
+    if (dismiss) held.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    if (dismiss) expect(fake.waiting()).not.toContain("timeline.fetch");
+    else {
+      expect(fake.waiting()).toContain("timeline.fetch");
+      commandRead(fake);
+      await settle();
+      expect(part.show.mock.calls[1]![0].answer?.buttons).toEqual(["Allow once", "Deny"]);
+      expect(part.show.mock.calls[1]![0].silent).toBe(true);
+    }
+    close();
+  },
+);
+
+test("a coordinator stops retrying when its own request ends unread", async () => {
+  const { fake, source, close } = await asking();
+  const reads = vi.spyOn(source, "requestDetails");
+  const mission = { id: "A".repeat(22) };
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, { ...needs, mission })]);
+  send(fake, waiting);
+  fake.replyTo("timeline.fetch", result({ items: [], older: false }));
+  await settle();
+  fake.changed(1, "e", 2, 3, [sessionEntity(id, 3, { ...done, mission })]);
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(reads).toHaveBeenCalledOnce();
+  close();
+});

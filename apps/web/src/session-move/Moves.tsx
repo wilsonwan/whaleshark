@@ -213,6 +213,7 @@ export function MoveStatus({
   const moves = useContext(Moves);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  if (move?.step === "done" && session.archivedAt !== null) return null;
   const attempt = move?.step === "done" ? undefined : moves?.attempts.get(id);
   const failure =
     attempt ??

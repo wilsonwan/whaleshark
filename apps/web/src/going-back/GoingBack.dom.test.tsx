@@ -1,3 +1,5 @@
+import { resetDrafts, sessionDraft } from "../composer";
+import { undoGoBack } from "./store";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok } from "../sessions";
@@ -346,4 +348,45 @@ test("cancelling another edit leaves Undo in charge of the restored words and fi
   await waitFor(() => expect(shown("Fixed.")).toBe(true));
   expect((await box()).value).toBe("");
   expect(files()).toHaveLength(1);
+});
+
+test("undo after reopening removes the returned words and files", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await screen.findByText("Went back");
+  app.unmount();
+  resetDrafts();
+  const source = { ...app.source };
+  const draft = sessionDraft(source, "a");
+  expect(draft.read().text).toBe("Fix that");
+  expect(draft.read().chips).toHaveLength(1);
+  await undoGoBack(source, "a");
+  expect(draft.read().text).toBe("");
+  expect(draft.read().chips).toHaveLength(0);
+});
+
+test("undoing a different device's Go back keeps the earlier draft", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await screen.findByText("Went back");
+  app.unmount();
+  resetDrafts();
+  const source = { ...app.source };
+  await source.undoGoBack("a");
+  await source.goBack("a", "one");
+  await undoGoBack(source, "a");
+  expect(sessionDraft(source, "a").read().text).toBe("Fix that");
+});
+
+test("cancelling an earlier edit still lets Undo take back the returned message", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await screen.findByText("Went back");
+  await choose(app, 0, "Edit and send again");
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect((await box()).value).toBe("Fix that");
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+  expect(sessionDraft(app.source, "a").read().chips).toHaveLength(0);
 });

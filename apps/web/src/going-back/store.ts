@@ -80,8 +80,9 @@ export const goBack = (
   session: string,
   message: Message,
   items: readonly string[],
-) =>
-  run(
+) => {
+  const alreadyBack = source.getState()?.sessions.find((row) => row.id === session)?.wentBack;
+  return run(
     source,
     session,
     "back",
@@ -89,30 +90,40 @@ export const goBack = (
     () => {
       const draft = sessionDraft(source, session);
       const { restored, replaces } = draft.read();
-      if (replaces && items.slice(items.indexOf(message.id)).includes(replaces.item))
+      const index = items.indexOf(message.id);
+      if (replaces && items.slice(index).includes(replaces.item))
         draft.update({ replaces: undefined });
-      if (restored) takeOut(draft, restored);
-      putBack(draft, message);
+      if (alreadyBack && restored && restored.previous === items.at(-1)) takeOut(draft, restored);
+      putBack(draft, message, message.id, { previous: index > 0 ? items[index - 1] : undefined });
       focusComposer(session, "end");
     },
   );
+};
 
-export const undoGoBack = (source: SessionSource, session: string) =>
-  run(
+export const undoGoBack = (source: SessionSource, session: string) => {
+  const draft = sessionDraft(source, session);
+  const put = draft.read().restored;
+  let matches = false;
+  return run(
     source,
     session,
     "undo",
-    (files) => source.undoGoBack(session, files),
+    async (files) => {
+      if (put) {
+        const points = await source.sessionPoints(session);
+        matches = points.ok && points.value.at(-1)?.item === put.previous;
+      }
+      return source.undoGoBack(session, files);
+    },
     () => {
-      const draft = sessionDraft(source, session);
-      const { restored } = draft.read();
-      if (restored) {
-        takeOut(draft, restored);
+      if (put && draft.read().restored === put) {
+        if (matches) takeOut(draft, put);
         draft.update({ restored: undefined });
       }
       focusComposer(session);
     },
   );
+};
 
 /** Makes a session that goes on from the answer to a message, and opens it. */
 export async function copyFrom(source: SessionSource, session: string, item: string) {

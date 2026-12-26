@@ -144,6 +144,89 @@ class UnsentMessagesTest {
             .items
             .mapNotNull { item -> (item.content as? ItemContent.User)?.let { item.id to it.text } }
 
+    @Test
+    fun undoOfAnotherDevicesGoBackLeavesTheSavedMessageAlone() = runTest {
+        open(GOING_BACK)
+        machine.goesBack(
+            buildJsonObject {
+                put("edit", true)
+                put("goBack", "files")
+                put("copy", true)
+            }
+        )
+        user("one", 1)
+        user("two", 2)
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        owner.goingBack("s").goBack("two", ItemContent.User("two"), setOf("one", "two"))
+        rest()
+        assertEquals("two", controls.draft.text)
+        assertTrue(owner.drafts.saveCurrent(place))
+        val remote = owner.actions.goingBack
+        val connection = checkNotNull(owner.connection)
+        remote.undo(connection, "s", null)
+        remote.goBack(connection, "s", "one", null)
+        follow(files = files)
+        owner.goingBack("s").undo()
+        rest()
+        assertEquals("two", controls.draft.text)
+    }
+
+    @Test
+    fun aSideQuestionStaysInTheBoxIfItCannotBeSaved() = runTest {
+        open(SIDE_CHATS)
+        follow(files = DraftFiles { phone.root })
+        phone.newFile("drafts")
+        val side = SideChatState(owner, "s")
+        side.draft = Draft("Why?")
+        assertTrue(side.send())
+        rest()
+        assertEquals("Why?", side.draft.text)
+        assertNotNull(side.failure)
+        assertTrue(machine.params("sideChats.open").isEmpty())
+    }
+
+    @Test
+    fun sideChatKeepsTheQuestionUntilTheReply() = runTest {
+        open(SIDE_CHATS)
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        val side = SideChatState(owner, "s")
+        val key = DraftKey("test", SIDE_CHAT_PREFIX + "s")
+        val reply = machine.hold("sideChats.send")
+        side.draft = Draft("Why?")
+        assertTrue(owner.drafts.saveCurrent(key))
+        assertTrue(side.send())
+        rest()
+        assertEquals(1, machine.params("sideChats.send").size)
+        assertEquals(1, owner.drafts.unsentMessageCount("test"))
+        side.draft = Draft("Next")
+        assertTrue(owner.drafts.saveCurrent(key))
+        assertEquals("Why?\nNext", files.read().single().text)
+        reply.complete(Unit)
+        rest()
+        assertEquals("Next", files.read().single().text)
+    }
+
+    @Test
+    fun archivedMessageWaitsForSpaceBeforeLeavingTheOutbox() = runTest {
+        open()
+        val files = DraftFiles { phone.root }
+        follow(files = files)
+        away()
+        write("keep me")
+        val blocked = phone.newFile("drafts")
+        machine.archive("s")
+        back()
+        assertEquals("keep me", load()[place].single().text)
+        app?.cancel()
+        assertTrue(blocked.delete())
+        follow(files = files)
+        assertEquals("keep me", files.read().single().text)
+        assertTrue(load()[place].isEmpty())
+        assertTrue(sends.isEmpty())
+    }
+
     @Test fun tryingAgainKeepsTheQuoteLink() = retryQuote(trust = false)
 
     @Test fun trustingAndSendingAgainKeepsTheQuoteLink() = retryQuote(trust = true)

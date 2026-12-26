@@ -1,3 +1,4 @@
+import { Draft, draftFor, savedPlaces } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { markWords } from "../test/selection";
@@ -551,4 +552,41 @@ test("a side chat restored on another device reappears while the panel stays ope
     await source.restoreSideChat(chat.value.id);
   });
   expect(await within(side).findByText(sideReply)).toBeTruthy();
+});
+
+test("a pending question survives a reload with the next words until accepted", async () => {
+  const { user, source } = await start();
+  const pending = deferred<void>();
+  const ask = vi.spyOn(source, "askSideChat").mockImplementation(async () => {
+    await pending.promise;
+    return ok(undefined);
+  });
+  await shortcut();
+  await user.type(await box(), "Why?");
+  const place = savedPlaces().find((row) => row.session === "side-chat:a")!;
+  expect(new Draft(place).read().text).toBe("Why?");
+  await user.keyboard("{Enter}");
+  expect(draftFor(place.session, place.machine).hasUnsent).toBe(true);
+  await user.keyboard("Next");
+  expect(ask).toHaveBeenCalledOnce();
+  expect(new Draft(place).read().text).toBe("Why?\nNext");
+  await act(async () => pending.resolve());
+  expect(new Draft(place).read().text).toBe("Next");
+});
+
+test("a question stays in the box if storage will not take it", async () => {
+  const { user, source } = await start();
+  const ask = vi.spyOn(source, "askSideChat");
+  await shortcut();
+  const field = await box();
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    await user.type(field, "Why?{Enter}");
+    expect(ask).not.toHaveBeenCalled();
+    expect(field.value).toBe("Why?");
+  } finally {
+    writes.mockRestore();
+  }
 });

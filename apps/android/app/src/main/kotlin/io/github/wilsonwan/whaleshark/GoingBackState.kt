@@ -170,11 +170,16 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
 
     /** Takes the message and all after it out of the conversation, and its words to the box. */
     fun goBack(item: String, message: ItemContent.User, messageIds: Set<String>) {
+        val row = machine.link.directory.snapshot.value.session(session)?.data
+        val alreadyBack = (row as? EntityData.Session)?.wentBack != null
+        val previous = messageIds.takeWhile { it != item }.lastOrNull()
         val removed = messageIds.dropWhile { it != item }
         fun take() {
-            machine.drafts.takeBack(key)
+            val earlier = machine.drafts.returnedMessage(key)
+            if (alreadyBack && earlier != null && earlier.previous == messageIds.lastOrNull())
+                machine.drafts.takeBack(key)
             if (machine.drafts.replaces(key) in removed) machine.drafts.finishReplacement(key)
-            machine.drafts.giveBack(key, message.asDraft(), undoable = true)
+            machine.drafts.giveBack(key, message.asDraft(), undoable = true, previous = previous)
             moveCaret()
         }
         change(
@@ -187,12 +192,21 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
     }
 
     fun undo() {
+        val returned = machine.drafts.returnedMessage(key)
+        var matches = false
         change(
             undoes = true,
             null,
-            { on, answer -> machine.actions.goingBack.undo(on, session, answer) },
+            { on, answer ->
+                if (returned != null) {
+                    val points = load(on)
+                    matches = points != null && points.keys.lastOrNull() == returned.previous
+                }
+                machine.actions.goingBack.undo(on, session, answer)
+            },
         ) {
-            machine.drafts.takeBack(key)
+            if (matches && machine.drafts.returnedMessage(key) === returned)
+                machine.drafts.takeBack(key)
         }
     }
 
