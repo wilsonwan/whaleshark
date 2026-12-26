@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -12,7 +13,7 @@ import { languageForPath } from "../diff";
 import { hiddenDiffText } from "../git/model";
 import { plainText } from "../git/paths";
 import { PathText } from "../git/PathText";
-import { highlight, highlightedNow } from "../markdown";
+import { highlight, highlightedNow, Markdown, parseMarkdownFile } from "../markdown";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
@@ -63,6 +64,7 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
         const box = event.currentTarget;
         file.scroll = box.scrollTop;
         file.left = box.scrollLeft;
+        if (file.scroll || file.left) file.showSource = true;
         redraw((n) => n + 1);
       }}
     >
@@ -130,6 +132,9 @@ export function Viewer({
   session: string;
   Picture: ComponentType<FilePictureProps>;
 }) {
+  const markdown = file.markdown;
+  const preview = useMemo(() => (markdown ? parseMarkdownFile(markdown) : null), [markdown]);
+  const { showSource } = file;
   const [copyFailed, setCopyFailed] = useState(false);
   const hidden = file.kind === "text" ? null : <p className="px-2">{hiddenDiffText[file.kind]}</p>;
   const copy = async () => {
@@ -155,6 +160,11 @@ export function Viewer({
         {file.crlf ? "CRLF" : null}
         {file.version !== undefined ? (
           <span className="text-muted">{fileSize(file.size)}</span>
+        ) : null}
+        {preview ? (
+          <Button variant="quiet" size="small" onClick={() => store.toggleSource()}>
+            {showSource ? "Preview" : "Source"}
+          </Button>
         ) : null}
         <IconButton
           className="row-action"
@@ -194,8 +204,19 @@ export function Viewer({
         )
       ) : file.version !== undefined ? (
         <>
-          {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
-          <Lines file={file} store={store} />
+          {file.large && (!preview || showSource) ? (
+            <p className="px-2 text-muted">Too large to highlight</p>
+          ) : null}
+          {preview && !showSource ? (
+            <div
+              key={file.path}
+              className="min-h-0 flex-1 overflow-auto overscroll-contain p-2 select-text"
+            >
+              <Markdown text={preview} />
+            </div>
+          ) : (
+            <Lines file={file} store={store} />
+          )}
           {file.truncated ? (
             <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
           ) : null}

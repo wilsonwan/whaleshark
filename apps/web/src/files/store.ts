@@ -213,6 +213,11 @@ export class FilesStore {
     this.#publish();
     this.more();
   }
+  toggleSource() {
+    if (!this.file) return;
+    this.file.showSource = !this.file.showSource;
+    this.#publish();
+  }
   reload() {
     if (!this.file) return;
     this.file = new OpenFile(

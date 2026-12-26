@@ -23,6 +23,7 @@ export class OpenFile {
   get loading() {
     return this.pending > 0;
   }
+  showSource: boolean;
   scroll = 0;
   left = 0;
   hit?: SearchLine;
@@ -37,7 +38,18 @@ export class OpenFile {
   constructor(path: string, hit?: SearchLine, destination = hit?.line) {
     this.path = path;
     this.hit = hit;
+    this.showSource = hit !== undefined;
     this.destination = destination;
+  }
+  get markdown() {
+    if (
+      this.kind !== "text" ||
+      this.next !== null ||
+      this.truncated ||
+      !/\.(md|markdown|mdown|mkd)$/i.test(this.path)
+    )
+      return null;
+    return this.#text.replace(/^\uFEFF/, "");
   }
   get marked() {
     return this.hit?.line ?? this.pointed;
@@ -122,6 +134,7 @@ export class OpenFile {
     const line = typeof to === "number" ? to : to.line;
     this.hit = typeof to === "number" ? undefined : to;
     this.pointed = line;
+    this.showSource = true;
     this.destination = line;
     this.beyond = false;
     this.left = 0;
