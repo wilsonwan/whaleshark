@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { SessionSource } from "./data";
+import { isWithoutFolder, type SessionSource } from "./data";
 import { linkedItems, type LinkedItem } from "./linked-items";
 import type { Session } from "./model";
 
@@ -21,7 +21,7 @@ async function lookUp(
 ): Promise<SessionFacts> {
   const { id, project, agent, model, worktree, links } = session;
   const [bases, models, linked] = await Promise.all([
-    worktree ? undefined : source.listBases(project),
+    worktree || isWithoutFolder(source.getState(), project) ? undefined : source.listBases(project),
     model === null ? undefined : modelsOf(source, agent, model),
     links && links.pulls + links.issues > 0
       ? source.links("links.list", { session: id })

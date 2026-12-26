@@ -346,6 +346,14 @@ export class Folders {
     });
   }
 
+  destination(name: string, parentPath?: string): Promise<string> {
+    return this.#limited("Checking the folder", async (abandon) => {
+      const place = parentPath ?? (await this.#makeProjectsFolder(abandon));
+      const { parent } = await this.#checkParent(place, name, [], abandon, true);
+      return entryPath(parent, name);
+    });
+  }
+
   async #makeProjectsFolder(abandon: Abandon): Promise<string> {
     const place = this.#projectsFolder();
     const folder = expandHome(place, this.#home);
@@ -357,7 +365,13 @@ export class Folders {
     return place;
   }
 
-  async #checkParent(path: string, name: string, others: string[], abandon: Abandon) {
+  async #checkParent(
+    path: string,
+    name: string,
+    others: string[],
+    abandon: Abandon,
+    allowEmpty = false,
+  ) {
     const parent = await this.#checkProjectFolder(path, abandon);
     const destination = entryPath(parent, name);
     if (
@@ -379,14 +393,16 @@ export class Folders {
       await call(abandon, () => access(parent, constants.W_OK));
       const stats = await call(abandon, () => lstat(parent, { bigint: true }));
       if (!stats.isDirectory()) throw notAFolder(parent);
-      const exists = await call(abandon, () => this.#reader.type(destination, false)).then(
-        () => true,
+      const type = await call(abandon, () => this.#reader.type(destination, false)).catch(
         (error: unknown) => {
-          if (errorCodeOf(error) === "ENOENT") return false;
+          if (errorCodeOf(error) === "ENOENT") return undefined;
           throw error;
         },
       );
-      if (exists) throw folderExists(name);
+      if (type !== undefined) {
+        if (!allowEmpty || type !== "folder") throw folderExists(name);
+        for await (const _entry of this.#reader.entries(destination)) throw folderExists(name);
+      }
       return { parent, stats };
     } catch (error) {
       if (errorCodeOf(error) === "EACCES" || errorCodeOf(error) === "EPERM")

@@ -455,6 +455,22 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun addHere(path: String, failed: (String) -> Unit) =
         change(path, failed) { machine.actions.changeProject(it, addProject(path)) { true } }
 
+    fun promote(
+        session: String,
+        name: String,
+        parent: String,
+        failed: (String) -> Unit,
+        done: () -> Unit,
+    ) =
+        change(session, failed, done) { connection ->
+            machine.actions.changeProject(
+                connection,
+                createProject(name, parent.ifBlank { null }, session),
+            ) {
+                NO_FOLDER in connection.features
+            }
+        }
+
     /** Makes a folder called [name] and adds it. */
     fun create(connection: Connected, name: String) {
         val finder = adder?.finder ?: return

@@ -172,6 +172,18 @@ test.each(["grok", "copilot"])(
   },
 );
 
+test("a new project cannot use the only folder when it belongs to a private session", async () => {
+  const source = createMockSource({
+    projects: [{ ...project("p1"), withoutFolder: true }],
+    sessions: [session("mine")],
+  });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
+  expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
+});
+
 test("a new project needs a title, a goal and a folder, and starts at once", async () => {
   const source = createMockSource({
     projects: [project("p1", "whale"), project("p2", "website")],
@@ -207,6 +219,16 @@ test("a new project needs a title, a goal and a folder, and starts at once", asy
     endless: false,
   });
   expect(mission.rules).toContain("Ask before a release");
+});
+
+test("changing a project offers only ordinary folders", async () => {
+  const { user, source } = await open();
+  act(() => source.put({ projects: [{ ...project("private"), withoutFolder: true }] }));
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  await user.click(await screen.findByRole("combobox", { name: "Add a folder" }));
+  expect(await screen.findByRole("option", { name: /website/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /private/ })).toBeNull();
 });
 
 test("the coordinator's own session shows as its project", async () => {

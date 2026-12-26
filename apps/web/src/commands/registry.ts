@@ -355,7 +355,7 @@ const definitions: readonly Command[] = [
     id: "session.changes",
     title: "Show changes",
     words: ["session", "diff", "edits", "files"],
-    available: () => openedSession() !== null,
+    available: gitCommandAvailable,
     run: () => showToolsTab("changes"),
   },
   {

@@ -71,7 +71,12 @@ export const projectCreationMethods = {
     when it is missing. Fails with `already_exists` when the name is taken.
   */
   "projects.create": {
-    params: z.object({ name: folderNameSchema, parent: clientPathSchema.optional() }),
+    params: z.object({
+      name: folderNameSchema,
+      parent: clientPathSchema.optional(),
+      /** With no-folder, move this session into the folder instead of starting a repository. */
+      session: entityIdSchema.optional(),
+    }),
     result: projectsAddResultSchema,
   },
 };

@@ -1,6 +1,7 @@
 import { orders, sectionOf, type Session } from "./model";
 import type { Families, TreeLine } from "./subagents";
 
+export const withoutFolderGroup = "without-folder";
 export type Grouping = "none" | "state" | "project" | "machine";
 
 const day = 24 * 3_600_000;
@@ -142,6 +143,8 @@ export function arrangeList(
     rows(needsYouGroup, waiting.sort(requestOrder));
   }
   const inOrder = [...groups];
+  if (grouping === "project")
+    inOrder.sort(([a], [b]) => Number(a === withoutFolderGroup) - Number(b === withoutFolderGroup));
   if (grouping === "state")
     inOrder.sort(([a], [b]) => stateGroups.indexOf(a) - stateGroups.indexOf(b));
   if (grouping === "project" && folderRanks?.size)

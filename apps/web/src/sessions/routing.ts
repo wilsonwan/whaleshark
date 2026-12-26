@@ -427,7 +427,10 @@ export function routed(
       }),
     createProject: (machine, input) =>
       call(machine, async (s, target) => {
-        const result = await s.createProject(input);
+        const session = input.session && splitId(input.session);
+        if (input.session && (!session || session.machine !== machine))
+          return failed(missingMachine);
+        const result = await s.createProject(session ? { ...input, session: session.id } : input);
         return result.ok ? ok(target.translate.project(result.value)) : result;
       }),
     bringProject: (machine, what) =>

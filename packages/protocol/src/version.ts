@@ -65,6 +65,7 @@ export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
 export const keptFiltersFeature = "kept-filters";
 export const phoneDoorFeature = "phoneDoor";
+export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
@@ -115,6 +116,7 @@ export const supportedFeatures: readonly string[] = [
   savedSettingsFeature,
   keptFiltersFeature,
   newFolderFeature,
+  noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
   gitFoldersFeature,
@@ -342,6 +344,7 @@ export const serverFeatures: readonly string[] = [
   savedSettingsFeature,
   keptFiltersFeature,
   newFolderFeature,
+  noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
   gitFoldersFeature,

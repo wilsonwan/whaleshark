@@ -1,8 +1,16 @@
 import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import { commandById } from "../commands";
 import { agentWith, allCapabilities } from "../test/agents";
-import { createMockSource, currentView, getHistory, newSessionView, renderApp } from "../test/app";
+import {
+  createMockGitSource,
+  createMockSource,
+  currentView,
+  getHistory,
+  newSessionView,
+  renderApp,
+} from "../test/app";
 import { openSession } from "../test/git";
 import { hour, project, session, T0 } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
@@ -43,7 +51,8 @@ function start(
     timelines: { s1: items },
   });
   vi.spyOn(source, "usageLimits").mockResolvedValue(ok({ agents: [] }));
-  return { ...renderApp({ source }), source };
+  const git = createMockGitSource({ repositories: { s1: null } });
+  return { ...renderApp({ source, git }), source };
 }
 
 const card = () => screen.queryByRole("complementary", { name: "Session summary" });
@@ -94,6 +103,20 @@ test("the plan is first and shows the step it is on, opens to every step, and mo
     });
   });
   expect(card()!.textContent).toMatch(/^This server.*To do 2 of 2/);
+});
+
+test("a session without a folder has no branch, changes or Git commands", async () => {
+  const { source } = start({}, [userItem(1), edit(2, ["added"])]);
+  await openSession("s1");
+  const summary = within(card()!);
+  const commands = ["session.changes", "git.show"].map(commandById);
+  expect(await summary.findByRole("button", { name: "Folder" })).toBeTruthy();
+  expect(summary.getByRole("button", { name: /^Changes/ })).toBeTruthy();
+  for (const command of commands) expect(command.available()).toBe(true);
+  act(() => source.put({ projects: [{ ...project("p1"), withoutFolder: true }] }));
+  expect.soft(summary.queryByRole("button", { name: "Folder" })).toBeNull();
+  expect.soft(summary.queryByRole("button", { name: /^Changes/ })).toBeNull();
+  for (const command of commands) expect.soft(command.available()).toBe(false);
 });
 
 test("the changes of the session are counted and open Changes", async () => {

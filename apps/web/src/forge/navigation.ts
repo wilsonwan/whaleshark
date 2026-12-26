@@ -26,7 +26,11 @@ export type ForgeView = {
 export type Fields = Record<string, string>;
 export const rowId = (row: Row) => ("id" in row ? row.id : String(row.number));
 export function eligible(state?: SourceState) {
-  return state?.projects.filter((p) => !state.filter || p.machine === state.filter) ?? [];
+  return (
+    state?.projects.filter(
+      (p) => !p.withoutFolder && (!state.filter || p.machine === state.filter),
+    ) ?? []
+  );
 }
 export function allView(tab: Tab, all: "default" | "chosen" = "chosen"): ForgeView {
   return { kind: "forge", project: "", machine: "", tab, all };

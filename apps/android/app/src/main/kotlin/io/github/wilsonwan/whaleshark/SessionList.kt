@@ -37,6 +37,7 @@ internal fun DirectorySnapshot.projectList(project: String?): ProjectList {
             entities.values
                 .mapNotNull { entity ->
                     val data = entity.data as? EntityData.Project ?: return@mapNotNull null
+                    if (data.withoutFolder) return@mapNotNull null
                     ProjectChoice(entity.id, data.name.oneLine(), counts[entity.id] ?: 0)
                 }
                 .sortedWith(
@@ -54,6 +55,7 @@ internal data class HomeRow(
     val starter: String? = null,
     val reason: String? = null,
     val exact: Boolean = false,
+    val withoutFolder: Boolean = false,
 ) {
     val key
         get() = "$connection/${row.id}"
@@ -101,9 +103,10 @@ internal data class HomeList(
     val recent: List<HomeRow>,
     val earlier: List<HomeRow>,
     val snoozed: List<HomeRow>,
+    val withoutFolder: List<HomeRow> = emptyList(),
 ) {
     val all
-        get() = waiting + recent + earlier + snoozed
+        get() = waiting + recent + withoutFolder + earlier + snoozed
 }
 
 private const val EARLIER_AFTER = 24 * 60 * 60 * 1000L
@@ -153,13 +156,15 @@ internal fun homeList(
         sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenNewest).partition {
             it.isEarlier() && below[it.key].orEmpty().all { row -> row.isEarlier() }
         }
+    val (privateRows, ordinary) = recent.partition { words.isEmpty() && it.withoutFolder }
     return HomeList(
         sections[Section.NEEDS_YOU].orEmpty().sortedWith(firstPinnedThenNewest).withThoseBelow(),
-        recent.withThoseBelow(),
+        ordinary.withThoseBelow(),
         earlier.withThoseBelow(),
         sections[Section.SNOOZED]
             .orEmpty()
             .sortedWith(compareBy<HomeRow> { it.row.session.snoozedUntil }.then(byPlace))
             .withThoseBelow(),
+        privateRows.withThoseBelow(),
     )
 }

@@ -1555,7 +1555,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }: StartRequest): Promise<StartOutcome> {
     const notStarted = (message: string, code: string): Promise<StartOutcome> =>
       Promise.resolve({ outcome: "not-started", failure: { message, code } });
-    if (!state.projects.some((candidate) => candidate.id === project)) {
+    if (project !== "no-folder" && !state.projects.some((candidate) => candidate.id === project)) {
       return notStarted(`No folder has the id ${JSON.stringify(project)}`, errorCode.notFound);
     }
     if (turnedOff(agentId)) return notStarted(turnedOffText, errorCode.agentUnavailable);
@@ -1582,6 +1582,21 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     let id: string;
     do id = `started-${++started}`;
     while (find(id));
+    if (project === "no-folder") {
+      project = "private-" + id;
+      publish({
+        projects: [
+          {
+            machine: "local",
+            id: project,
+            name: "Without a folder",
+            path: "/data/without-folder/" + project,
+            trust: "ask",
+            withoutFolder: true,
+          },
+        ],
+      });
+    }
     const created = worktree ? trees.create(id, project, worktree, text) : null;
     if (created && !created.ok)
       return Promise.resolve({ outcome: "not-started", failure: created.failure });
@@ -2141,7 +2156,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [project] });
       return Promise.resolve(ok(project));
     },
-    createProject({ name, parent }) {
+    createProject({ name, parent, session }) {
       const checked = folders.checkParent(parent ?? state.settings?.projectsFolder ?? undefined);
       if (!checked.ok) return Promise.resolve(checked);
       if (!folders.make(checked.value, name, repo()))
@@ -2151,6 +2166,21 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
             errorCode.alreadyExists,
           ),
         );
+      if (session) {
+        const original = state.projects.find(
+          (row) => row.id === find(session)?.project && row.withoutFolder,
+        );
+        if (!original) return Promise.resolve(failed("This session already has a folder."));
+        const project: Project = {
+          machine: original.machine,
+          id: original.id,
+          name,
+          path: entryPath(checked.value, name),
+          trust: original.trust,
+        };
+        publish({ projects: [project] });
+        return Promise.resolve(ok(project));
+      }
       return this.addProject(entryPath(checked.value, name)).then((added) => {
         if (!added.ok) return added;
         const project: Project = { ...added.value, trust: "trusted" };

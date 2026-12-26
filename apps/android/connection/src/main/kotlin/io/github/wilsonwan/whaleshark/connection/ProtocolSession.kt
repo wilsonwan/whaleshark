@@ -56,6 +56,7 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
@@ -206,6 +207,7 @@ internal class ProtocolSession(
             "review-requests",
             "pull-chains",
             "forge-since-look",
+            NO_FOLDER,
             GITHUB_REPOSITORIES,
             "github-run-approval",
             SHARED_PROJECTS,

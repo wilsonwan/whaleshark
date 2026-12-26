@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -16,6 +18,41 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class SessionMenuTest : ShellFixture() {
+    @Test
+    fun makeFolderMovesTheSessionOnItsComputer() = runTest {
+        val folder = FakeMachine.project().sessionData { put("withoutFolder", true) }
+        val row = FakeMachine.session("s1").sessionData { put("pinnedAt", 1) }
+        val other = FakeMachine.session("s2", "other").sessionData { put("pinnedAt", 2) }
+        val fake =
+            FakeMachine(backgroundScope, listOf(folder, row, FakeMachine.project("other"), other))
+        fake.features = listOf(NO_FOLDER, SESSION_LINKS)
+        openList(fake)
+        testScheduler.runCurrent()
+        text("Without a folder").assertExists()
+        more("s2")
+        tag("menu-links").assertExists()
+        tag("make-folder").assertDoesNotExist()
+        dismissSheet()
+        more("s1")
+        tag("session-changes").assertDoesNotExist()
+        tag("menu-links").assertDoesNotExist()
+        tap("make-folder")
+        tag("folder-name").performTextInput("Notes")
+        tag("folder-parent").performTextInput("/work")
+        tap("save-folder")
+        testScheduler.runCurrent()
+        val params = fake.params("projects.create").single()
+        assertEquals(JsonPrimitive("Notes"), params["name"])
+        assertEquals(JsonPrimitive("/work"), params["parent"])
+        assertEquals(JsonPrimitive("s1"), params["session"])
+        compose.waitForIdle()
+        text("Without a folder").assertDoesNotExist()
+        tap("search")
+        tag("project-p").assertTextEquals("Notes").performClick()
+        tap("session-search-close")
+        tag("session-s1").assertExists()
+    }
+
     private fun text(value: String) = compose.onNodeWithText(value)
 
     private fun TestScope.choose(value: String) {

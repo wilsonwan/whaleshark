@@ -12,6 +12,9 @@ puts the old name back.
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
 should be and what must stay as it is.
 
+For a question on its own, choose **No folder** at the end of the list. To keep the work in
+a folder of your own, choose **Make it a folder** in the session menu and give it a name and a place.
+
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.

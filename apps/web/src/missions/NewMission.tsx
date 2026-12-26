@@ -81,7 +81,9 @@ function NewMissionDialog({
   const source = useSource();
   const state = useOrderedFolders();
   const projects =
-    state?.projects.filter((row) => !source.forMachine || row.machine === machine) ?? [];
+    state?.projects.filter(
+      (row) => !row.withoutFolder && (!source.forMachine || row.machine === machine),
+    ) ?? [];
   const from = useStartingAgent();
   const [basics, setBasics] = useState<Basics>({ title: "", icon: "", goal: "", folders: [] });
   const [work, setWork] = useState<Work>({

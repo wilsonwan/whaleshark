@@ -202,6 +202,21 @@ test("all session and project calls strip only the owning prefix", async () => {
     outcome: "not-started",
     failure: { message: missingMachine },
   });
+  start.mockResolvedValueOnce({ outcome: "started", session: raw });
+  expect(await source.startSession({ ...request, project: forgeId + "/no-folder" })).toEqual({
+    outcome: "started",
+    session: key,
+  });
+  expect(start).toHaveBeenLastCalledWith({ ...request, project: "no-folder" });
+  const promote = vi.spyOn(target, "createProject").mockResolvedValue(ok(project(raw)));
+  expect(await source.createProject(forgeId, { session: key, name: "Notes" })).toMatchObject({
+    value: { machine: forgeId, id: key },
+  });
+  expect(promote).toHaveBeenCalledExactlyOnceWith({ session: raw, name: "Notes" });
+  expect((await source.createProject(forgeId, { session: "local/" + raw, name: "Notes" })).ok).toBe(
+    false,
+  );
+  expect(promote).toHaveBeenCalledTimes(1);
   vi.spyOn(target, "addProject").mockResolvedValue(ok(project(raw)));
   expect(await source.addProject(forgeId, "/a")).toMatchObject({
     value: { machine: forgeId, id: key },

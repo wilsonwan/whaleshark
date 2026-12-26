@@ -57,6 +57,7 @@ sealed interface EntityData {
         val sharedKey: String? = null,
         val address: String? = null,
         val apart: Boolean = false,
+        val withoutFolder: Boolean = false,
         val startAgent: NewSessionAgent? = null,
         val startMode: String? = null,
         val icon: String? = null,
@@ -437,6 +438,7 @@ internal fun readProject(data: Fields) =
         sharedKey =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
+        withoutFolder = data.optional("withoutFolder", ::readBoolean) == true,
         apart = data.optional("apart", ::readBoolean) == true,
         commands =
             data.optional("commands") { _, _ ->

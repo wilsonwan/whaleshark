@@ -19,6 +19,29 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class StartComposerTest : ShellFixture() {
+    @Test
+    fun olderComputerOffersOnlyItsFolders() = runTest {
+        openList()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tap("new-project")
+        tag("new-project-p").assertExists()
+        tag("new-project-none").assertDoesNotExist()
+    }
+
+    @Test
+    fun noFolderIsOfferedOnlyByAComputerThatCanStartThere() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.features = listOf("no-folder")
+        openList(fake)
+        tap("new-session")
+        testScheduler.runCurrent()
+        tap("new-project")
+        tap("new-project-none")
+        tag("new-project").assertContentDescriptionEquals("Folder: No folder")
+        tag("new-place").assertDoesNotExist()
+    }
+
     private fun state(value: String) =
         SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
 

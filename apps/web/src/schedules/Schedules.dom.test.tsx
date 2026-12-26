@@ -492,8 +492,11 @@ test("a new automation explains why the folder needs a commit", async () => {
   await screen.findByText("You can use a worktree after the first commit.");
   expect(screen.getByLabelText("Run in a new worktree").hasAttribute("data-disabled")).toBe(true);
 });
-test("without a project nothing loads under the worktree choice, and with one it does", async () => {
-  const source = createMockSource({ projects: [], sessions: [] });
+test("the worktree choice skips private folders and loads bases for an ordinary folder", async () => {
+  const source = createMockSource({
+    projects: [{ ...project("private"), withoutFolder: true }],
+    sessions: [],
+  });
   vi.spyOn(source, "listBases").mockReturnValue(new Promise(() => {}));
   const { user } = renderApp({ source });
   open();

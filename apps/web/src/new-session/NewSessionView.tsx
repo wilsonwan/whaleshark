@@ -1,4 +1,5 @@
-import { FolderPlus } from "lucide-react";
+import { noFolderFeature } from "@whaleshark/protocol";
+import { FolderPlus, MessageSquare } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
@@ -63,6 +64,7 @@ import {
 import { MessageField } from "../composer/MessageField";
 import {
   entryOf,
+  hasFeature,
   projectOn,
   ready,
   noCapabilities,
@@ -169,7 +171,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     connection.state.state !== "no-machine";
   const order = useFolderOrder();
   const projects =
-    state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
+    state?.projects.filter(
+      (row) => !row.withoutFolder && (!source.forMachine || row.machine === target?.id),
+    ) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   projects.sort(order.compare);
@@ -183,9 +187,18 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     base: proposedBase,
   } = useDraft(newSessionKey);
   const wantedProject = rememberedProject ?? inputs.project ?? null;
-  const available = startingProject(projects, wantedProject);
+  const offersNoFolder = !automation && hasFeature(connection, noFolderFeature);
+  const none = source.forMachine ? target?.id + "/" + noFolderFeature : noFolderFeature;
+  const available =
+    offersNoFolder &&
+    (wantedProject === none ||
+      !projects.length ||
+      state?.projects.some((row) => row.id === wantedProject && row.withoutFolder))
+      ? none
+      : startingProject(projects, wantedProject);
   const project =
     source.forMachine && inputs.occupied && available !== wantedProject ? null : available;
+  const withoutFolder = project === none;
   const chosenProject = projects.find((row) => row.id === project);
   useLayoutEffect(() => {
     if (target && live && project && project !== rememberedProject) remember({ project });
@@ -253,7 +266,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     blockedBy(chips, chosenAgent && { ...chosenAgent.capabilities, audio: hears });
   const deafChip = hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const tree = useWorktreeChoice(
-    project,
+    withoutFolder ? null : project,
     starting,
     from && from.project === project ? (proposedBase ?? null) : undefined,
   );
@@ -291,7 +304,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const startable =
     live &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
-    tree.ready &&
+    (withoutFolder || tree.ready) &&
     !reason &&
     project !== null &&
     agent !== null &&
@@ -328,7 +341,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     setRetry(null);
     const revision = inputs.read();
     const written: StartRequest = again?.request ?? {
-      ...(tree.worktree && { worktree: tree.worktree }),
+      ...(!withoutFolder && tree.worktree && { worktree: tree.worktree }),
       project,
       agent,
       text: sentText,
@@ -433,7 +446,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             draft={inputs}
             agent={chosenAgent?.id}
             capabilities={chosenAgent?.capabilities ?? noCapabilities}
-            target={project ? { project } : null}
+            target={project && !withoutFolder ? { project } : null}
             focusKey={newSessionKey}
             value={draft}
             onChange={(next, files) => {
@@ -547,7 +560,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             )}
           </div>
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
-            {(live || project !== null) && projects.length > 0 && (
+            {(live || project !== null) && (projects.length > 0 || offersNoFolder) && (
               <div className="@container w-56 max-w-full min-w-0">
                 <Select
                   aria-label="Folder"
@@ -568,6 +581,9 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                       label: "Add a folder…",
                       icon: <FolderPlus />,
                     },
+                    ...(offersNoFolder
+                      ? [{ value: none, label: "No folder", icon: <MessageSquare /> }]
+                      : []),
                   ]}
                   disabled={starting || !live}
                   value={project}
@@ -591,7 +607,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             />
             {source.forMachine && !target ? (
               <p className="px-3 text-small text-muted">Choose a connection to start a session.</p>
-            ) : !live ? null : projects.length === 0 ? (
+            ) : !live || withoutFolder ? null : projects.length === 0 ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 text-small text-muted">
                 <span>
                   {target
