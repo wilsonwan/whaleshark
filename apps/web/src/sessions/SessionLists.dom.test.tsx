@@ -73,7 +73,7 @@ describe("rows", () => {
     expect(time.textContent).toBe("5m");
     expect(time.classList.contains("sr-only")).toBe(true);
     expect(sentence("Fix the build").textContent).toBe("Idle");
-    expect(fix.querySelector("[data-project-icon]")).toBeNull();
+    expect(fix.querySelector("[data-project-icon]")).toBeTruthy();
     expect(fix.getAttribute("aria-label")).toBe("Fix the build, api-gateway, Sample agent, Idle");
     expect(row("Both").getAttribute("aria-label")).toBe(
       "Both, whaleshark, Sample agent, Idle, unread, pinned",
@@ -724,7 +724,7 @@ describe("session cards", () => {
     },
   );
 
-  test("the groups follow the setting and the project stays in the row name without an extra icon", () => {
+  test("the groups follow the setting, and a row shows its folder's icon where no heading names the folder", () => {
     startCards();
     expect(headings()).toEqual(["Needs you", "Recent"]);
     expect(titles("Sessions")).toEqual(["Review", "Pinned work", "Restore"]);
@@ -732,14 +732,14 @@ describe("session cards", () => {
     expect(card("Pinned work").querySelector("[data-pinned]")).toBeNull();
     expect(card("Pinned work").getAttribute("aria-label")).toContain("pinned");
     expect(card("Pinned work").querySelector('[data-icon="merged"]')).toBeTruthy();
-    expect(icon("Pinned work")).toBeNull();
+    expect(icon("Pinned work")).toBeTruthy();
     act(() => writeSavedSetting("sidebar.grouping", "project"));
     expect(headings()).toEqual(["Needs you", "whaleshark"]);
     expect(icon("Pinned work")).toBeNull();
-    expect(icon("Review")).toBeNull();
+    expect(icon("Review")).toBeTruthy();
     act(() => writeSavedSetting("sidebar.grouping", "machine"));
     expect(headings()).toEqual(["Needs you", "studio"]);
-    expect(icon("Pinned work")).toBeNull();
+    expect(icon("Pinned work")).toBeTruthy();
   });
 
   test("private projects share the last heading after ordinary folders", () => {

@@ -5,6 +5,7 @@ import { AgentMark } from "../agent-line";
 import { directorySummary, machineDescription } from "../connection";
 import { plainText } from "../git/paths";
 import { useWatched, WatchedMark } from "../guests";
+import { ProjectIcon } from "../projects";
 import type { waitingBelow } from "./arrangement";
 import { cx, openInSidebar } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
@@ -142,6 +143,8 @@ interface RowLookProps {
   /** The name of its computer while that is not connected, so what it shows is the last known. */
   away: string | null;
   on?: string | undefined;
+  /** The name of its folder, where nothing else on the screen says which one it is. */
+  folder?: string | undefined;
   waiting?: Waiting | undefined;
 }
 
@@ -198,10 +201,18 @@ const sentenceTones: Record<Sentence["tone"], string> = {
   quiet: "text-muted",
 };
 
-function SentenceLine({ session, sidebar }: RowLookProps) {
+function SentenceLine({ session, sidebar, folder }: RowLookProps) {
   const { text, tone } = rowSentence(session);
   return (
     <span className="flex h-4.5 w-full items-center gap-1.75 text-small">
+      {folder !== undefined && (
+        <ProjectIcon
+          project={session.project}
+          name={folder}
+          size="size-3.5"
+          quiet={tone === "quiet"}
+        />
+      )}
       <span data-sentence className={cx("min-w-0 flex-1 truncate", sentenceTones[tone])}>
         <bdi>
           <Revealed text={text} />
@@ -245,6 +256,7 @@ export interface SessionRowProps {
   project: string;
   sidebar?: boolean;
   showComputer?: boolean;
+  showFolder?: boolean;
   onRequest?: (session: Session) => void;
   /** One line unless the session or a subagent has a request. */
   compact?: boolean;
@@ -324,6 +336,7 @@ export function SessionRow({
   project,
   sidebar = false,
   showComputer = false,
+  showFolder = false,
   compact = false,
   section,
   now,
@@ -352,7 +365,8 @@ export function SessionRow({
   const away = awayFrom(machine);
   const waiting = subagents?.waiting;
   const on = showComputer ? machine?.name : undefined;
-  const look = { session, sidebar, section, now, away, on, waiting };
+  const folder = showFolder ? project : undefined;
+  const look = { session, sidebar, section, now, away, on, folder, waiting };
   const stands = session.unread || !!session.request || !!waiting;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const command = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;

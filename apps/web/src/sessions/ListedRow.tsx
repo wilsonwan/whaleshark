@@ -69,6 +69,7 @@ export interface ListedRowProps {
   facts: SessionFacts | undefined;
   worktree: Session["worktree"];
   showComputer: boolean;
+  showFolder: boolean;
   now: number;
   current: boolean;
   selected: boolean;
@@ -97,6 +98,7 @@ export const ListedRow = memo(function ListedRow({
   facts,
   worktree,
   showComputer,
+  showFolder,
   now,
   current,
   selected,
@@ -114,6 +116,7 @@ export const ListedRow = memo(function ListedRow({
     machine,
     sidebar: true,
     showComputer,
+    showFolder,
     compact: depth > 0,
     session,
     project,

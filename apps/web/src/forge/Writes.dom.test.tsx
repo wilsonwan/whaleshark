@@ -146,7 +146,7 @@ describe("issue and run writes", () => {
       number: 1,
       expectedUpdatedAt: Date.UTC(2026, 9, 1) - 1000,
     });
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Changed");
+    expect(screen.getByRole("heading", { level: 2, name: "Changed" })).toBeTruthy();
   });
   test("an issue description becoming incomplete stops a save even at the same timestamp", async () => {
     const forge = await open();

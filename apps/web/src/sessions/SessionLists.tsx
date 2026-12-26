@@ -1008,6 +1008,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             (depth > 0 && !!session.startedOn) ||
             (sharedTitles.has(label) && entry.group !== session.machine)
           }
+          showFolder={
+            depth === 0 &&
+            !(grouping === "project" && entry.group === entries.ofProject.get(session.project))
+          }
           now={now}
           current={session.id === openId}
           selected={selection.has(session.id)}
