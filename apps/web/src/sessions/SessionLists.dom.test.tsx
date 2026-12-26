@@ -1084,6 +1084,23 @@ describe("row actions", () => {
       expect(rename).toHaveBeenLastCalledWith("a", full);
     });
 
+    test("the input method can accept and cancel candidates before saving a title", async () => {
+      const { user, source } = start([session("a", { title: "Old name" })]);
+      const rename = vi.spyOn(source, "rename");
+      row("Old name").focus();
+      await user.keyboard("{F2}東京");
+      const field = screen.getByRole("textbox", { name: "Session title" });
+      for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+        for (const key of ["Enter", "Escape"]) {
+          fireEvent.keyDown(field, { key, ...init });
+          expect(rename).not.toHaveBeenCalled();
+          expect(document.activeElement).toBe(field);
+        }
+      }
+      await user.keyboard("駅{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "東京駅");
+    });
+
     test("Escape, empty or unchanged text call no action and the row keeps focus, F2 starts it with the title selected, Enter saves the trimmed text, and moving focus away saves no more than the longest title a session can have", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");

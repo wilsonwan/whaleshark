@@ -27,6 +27,22 @@ test("in a small window the sidebar gives its place to the conversation", () => 
   expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
 });
 
+test("Escape dismisses a candidate without closing the sidebar during a rename", async () => {
+  const { user } = start();
+  await user.click(toggle());
+  const row = () => screen.getByRole("button", { name: /^Alpha,/ });
+  row().focus();
+  await user.keyboard("{F2}東京");
+  const field = screen.getByRole("textbox", { name: "Session title" });
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    expect(fireEvent.keyDown(field, { key: "Escape", ...init })).toBe(true);
+    expect(sidebar()).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+  }
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(row());
+});
+
 test("it opens over the conversation, and goes by Escape, a click beside it, or when something was opened", async () => {
   const { user } = start();
   await user.click(toggle());
