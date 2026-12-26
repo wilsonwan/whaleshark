@@ -126,6 +126,10 @@ export const terminalSchema = z
   });
 
 export type Terminal = z.output<typeof terminalSchema>;
+export function runningJob(terminal: Terminal): boolean {
+  return !!terminal.job && terminal.state === "running";
+}
+
 export type TerminalState = Terminal["state"];
 export type TerminalStartedBy = Terminal["startedBy"];
 

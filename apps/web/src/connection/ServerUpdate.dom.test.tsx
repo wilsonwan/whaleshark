@@ -20,7 +20,12 @@ import { fakeServer, sessionEntity, sourceOf } from "../test/server";
 import { waitingWords, whatStops } from "./ServerUpdate";
 
 const older: UpdateStage = { state: "older", asks: false };
-const waiting: UpdateStage = { state: "waiting", busy: true, keepOpen: false };
+const waiting: UpdateStage = {
+  state: "waiting",
+  busy: true,
+  keepOpen: false,
+  updateId: "aaaaaaaaaaaa",
+};
 const updating: UpdateStage = { state: "updating", keepOpen: false };
 const failed: UpdateStage = { state: "failed", problem: "There is no space.", asks: false };
 
@@ -158,18 +163,28 @@ test("a server that nobody can ask is updated after one question", async () => {
   expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId, "now");
 });
 
+test("a replacement closes the question about the earlier update", async () => {
+  const { user, set, api } = start({ forge: { ...waiting, updateId: "aaaaaaaaaaaa" } });
+  const row = await rowOf("Forge");
+  await user.click(row.getByRole("button", { name: "Update now" }));
+  await screen.findByRole("dialog", { name: "Update now?" });
+  await set({ forge: { ...waiting, updateId: "bbbbbbbbbbbb" } });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Update now?" })).toBeNull());
+  expect(api.hurryUpdate).not.toHaveBeenCalled();
+});
+
 test("a waiting update can be cancelled, or hurried after a word about what stops", async () => {
   const { api, user } = start({ forge: waiting });
   const row = await rowOf("Forge");
   expect(row.getByText("Waits for work to finish")).toBeTruthy();
   await user.click(row.getByRole("button", { name: "Cancel" }));
-  expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
+  expect(api.cancelUpdate).toHaveBeenCalledExactlyOnceWith(forgeId, "aaaaaaaaaaaa");
   await user.click(row.getByRole("button", { name: "Update now" }));
   const question = within(await screen.findByRole("dialog", { name: "Update now?" }));
   expect(question.getByText(/This stops what runs on Forge now/)).toBeTruthy();
   expect(api.hurryUpdate).not.toHaveBeenCalled();
   await user.click(question.getByRole("button", { name: "Update now" }));
-  expect(api.hurryUpdate).toHaveBeenCalledExactlyOnceWith(forgeId);
+  expect(api.hurryUpdate).toHaveBeenCalledExactlyOnceWith(forgeId, "aaaaaaaaaaaa");
 });
 
 test("Update now goes at once when nothing runs there, and says when it could not", async () => {

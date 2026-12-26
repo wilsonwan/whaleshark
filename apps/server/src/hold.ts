@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { ClientConnection, runningBackground } from "@whaleshark/protocol";
+import { ClientConnection, runningJob, sessionWorking } from "@whaleshark/protocol";
 import { serverApp } from "./app.ts";
 import { errorLine } from "./attach.ts";
 import { exitCode } from "./exit.ts";
@@ -40,10 +40,9 @@ export async function agentWorks(socketPath: string): Promise<boolean> {
   try {
     await client.ready;
     const { entities } = await client.call("directory.subscribe", {});
-    return entities.some(
-      ({ kind, data }) =>
-        kind === "session" && (data.state === "working" || runningBackground(data).length > 0),
-    );
+    if (entities.some(({ kind, data }) => kind === "session" && sessionWorking(data))) return true;
+    const { terminals } = await client.call("terminals.list", {});
+    return terminals.some(runningJob);
   } catch {
     return false;
   } finally {

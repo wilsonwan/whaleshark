@@ -108,6 +108,7 @@ type Action =
 type Request = {
   action: Action;
   kind: AttemptKind;
+  updateId?: string;
   when?: "now" | "idle";
   confirmed?: boolean;
   /** The person was told that a service there will be replaced. */
@@ -360,10 +361,18 @@ export class Setup {
     return this.#handed(id, { action: "handOver", kind, now });
   }
   hurryHanded(id: string) {
-    return this.#handed(id, { action: "hurryHanded", kind: "person" });
+    return this.#handed(id, {
+      action: "hurryHanded",
+      kind: "person",
+      updateId: this.seen(id)?.update?.id,
+    });
   }
   cancelHanded(id: string) {
-    return this.#handed(id, { action: "cancelHanded", kind: "person" });
+    return this.#handed(id, {
+      action: "cancelHanded",
+      kind: "person",
+      updateId: this.seen(id)?.update?.id,
+    });
   }
   #handed(id: string, request: Request) {
     const target = this.#options.registry.target(id);
@@ -618,7 +627,7 @@ export class Setup {
   async #changeHanded(job: Job): Promise<Reply> {
     const { target, request } = job;
     const id = this.#seen.get(target.signal)?.update?.id;
-    if (!id) return fail(changedThere);
+    if (!id || id !== request.updateId) return fail(changedThere);
     const script =
       request.action === "hurryHanded" ? hurryUpdateScript(id) : cancelUpdateScript(id);
     const { code, output } = await this.#script(job, script, "person", "handOver");

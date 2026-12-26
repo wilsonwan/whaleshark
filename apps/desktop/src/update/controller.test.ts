@@ -493,9 +493,9 @@ test.each([
   expect(existsSync(next)).toBe(["replaced", "link", "corrupt"].includes(stage));
   expect(readFileSync(join(root, "unrelated"), "utf8")).toBe("keep");
   expect(store.read().attempt).toBeUndefined();
-  expect(await recover(linuxImage(old, process.getuid!()), store, running, () => true)).toBe(
-    "normal",
-  );
+  expect(
+    await recover(linuxImage(old, process.getuid!()), store, running, () => true, refresh),
+  ).toBe("normal");
   expect(restart).toHaveBeenCalledOnce();
 });
 
@@ -513,7 +513,7 @@ test("only the two activity kinds and boolean transitions are accepted, includin
   expect(page.busy("dictation", false)).toBe(false);
 });
 
-test("only the verified image with a loaded page refreshes the managed launcher in a temporary home", async () => {
+function managedLauncher() {
   const share = join(root, "share");
   const entry = join(share, "applications/whaleshark.desktop");
   const icon = join(root, "icon");
@@ -524,6 +524,35 @@ test("only the verified image with a loaded page refreshes the managed launcher 
   refresh.mockImplementation(() =>
     desktopEntry("refresh", root, { APPIMAGE: next, XDG_DATA_HOME: share }, icon),
   );
+  return { entry, previous, icon };
+}
+
+test.each(["settings", "autostart", "menu"])(
+  "the menu still launches after a failed %s write or read",
+  async (failure) => {
+    const { entry, icon } = managedLauncher();
+    const { updates } = await start();
+    await updates.download(version, 1);
+    if (failure === "settings")
+      vi.spyOn(store, "save").mockImplementation(() => {
+        throw Object.assign(Error(), { code: "ENOSPC" });
+      });
+    if (failure === "autostart") {
+      mkdirSync(join(root, ".config/autostart"), { recursive: true });
+      writeFileSync(join(root, ".config/autostart/whaleshark.desktop"), Buffer.from([255]));
+    }
+    if (failure === "menu") unlinkSync(icon);
+    replaced = failure !== "menu";
+    await launch(next, version);
+    expect(readFileSync(entry, "utf8")).toContain(
+      replaced ? 'Exec="' + next + '" %U' : "Exec=" + old,
+    );
+    expect(existsSync(old)).toBe(!replaced);
+  },
+);
+
+test("only the verified image with a loaded page refreshes the managed launcher in a temporary home", async () => {
+  const { entry, previous } = managedLauncher();
   const { updates } = await start();
   await updates.download(version, 1);
   expect(readFileSync(entry, "utf8")).toBe(previous);

@@ -424,16 +424,19 @@ export function runningBackground(session: {
   return session.background?.filter(({ end }) => !end) ?? [];
 }
 
+export function sessionWorking(session: {
+  state: string;
+  background?: readonly SessionBackground[] | undefined;
+}): boolean {
+  return session.state === "working" || runningBackground(session).length > 0;
+}
+
 /** Whether a restart of the server cuts something of the session off: a turn or background work. */
 export function losesWorkOnRestart(session: {
   state: string;
   background?: readonly SessionBackground[] | undefined;
 }): boolean {
-  return (
-    session.state === "working" ||
-    session.state === "needs-you" ||
-    runningBackground(session).length > 0
-  );
+  return session.state === "needs-you" || sessionWorking(session);
 }
 
 /** The most agents a session's `earlierAgents` names. */

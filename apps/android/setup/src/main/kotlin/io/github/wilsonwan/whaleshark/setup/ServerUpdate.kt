@@ -43,6 +43,7 @@ sealed interface UpdateStage {
         val busy: Boolean,
         val keepOpen: Boolean,
         val automatic: Boolean = false,
+        val updateId: String? = null,
     ) : UpdateStage
 
     enum class Phase {
@@ -138,7 +139,12 @@ class ServerUpdate(
                     RunningUpdate.State.DOWNLOAD ->
                         UpdateStage.Updating(false, UpdateStage.Phase.PREPARING)
                     RunningUpdate.State.WAIT ->
-                        UpdateStage.Waiting(busy, false, automatic = !update.byPerson)
+                        UpdateStage.Waiting(
+                            busy,
+                            false,
+                            automatic = !update.byPerson,
+                            updateId = update.id,
+                        )
                     RunningUpdate.State.INSTALL -> UpdateStage.Updating(false)
                     RunningUpdate.State.CHECK,
                     RunningUpdate.State.UNDO ->
@@ -175,12 +181,21 @@ class ServerUpdate(
         return setup.update(now = offer.idle == Idle.IDLE && machine.serverIdle(), offer = offer)
     }
 
-    suspend fun updateNow(interrupt: Set<String> = emptySet()) {
-        report(if (staying()) setup.hurryWaiting(interrupt) else setup.hurryHanded(interrupt))
+    suspend fun updateNow(
+        interrupt: Set<String> = emptySet(),
+        updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId,
+    ) {
+        report(
+            if (updateId == null && staying()) setup.hurryWaiting(interrupt)
+            else setup.hurryHanded(interrupt, updateId)
+        )
     }
 
-    suspend fun cancel() {
-        report(if (staying()) setup.cancelUpdate() else setup.cancelHanded())
+    suspend fun cancel(updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId) {
+        report(
+            if (updateId == null && staying()) setup.cancelUpdate()
+            else setup.cancelHanded(updateId)
+        )
     }
 
     /** Whether something runs there that an update stops, or null when nobody can tell. */

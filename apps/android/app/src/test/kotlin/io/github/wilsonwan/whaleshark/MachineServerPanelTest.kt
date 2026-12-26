@@ -414,11 +414,16 @@ class MachineServerPanelTest : ShellFixture() {
         peer = PanelPeer { directory }
         peer.update = "abcdefabcdef person wait 2.0.0"
         start(attach = true)
-        awaitState { panel.updates.stage.value == UpdateStage.Waiting(true, false) }
+        awaitState {
+            panel.updates.stage.value == UpdateStage.Waiting(true, false, updateId = "abcdefabcdef")
+        }
         directory = working(2, "a", "b")
         compose.runOnUiThread { panel.updates.updateNow(setOf("a")) }
         assertTrue(finished(Operation.HURRY_HANDED) is Outcome.Failure)
-        assertEquals(UpdateStage.Waiting(true, false), panel.updates.stage.value)
+        assertEquals(
+            UpdateStage.Waiting(true, false, updateId = "abcdefabcdef"),
+            panel.updates.stage.value,
+        )
         compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
         awaitState { setup.progress.value.result == Outcome.HandedOver }
     }

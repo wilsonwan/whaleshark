@@ -178,6 +178,19 @@ class ServerUpdatesTest : ShellFixture() {
     }
 
     @Test
+    fun aReplacementClosesTheQuestionAboutTheEarlierUpdate() = runTest {
+        val updates = office(session("a", "Paint the shed", "working"))
+        updates.stage.value = UpdateStage.Waiting(true, false, updateId = "aaaaaaaaaaaa")
+        openSettings("connections")
+        tap("server-now-m")
+        tag("server-update-question").assertExists()
+        updates.stage.value = UpdateStage.Waiting(true, false, updateId = "bbbbbbbbbbbb")
+        flush()
+        tag("server-update-question").assertDoesNotExist()
+        assertTrue(updates.calls.isEmpty())
+    }
+
+    @Test
     @Config(shadows = [ShadowNativeHardwareRenderer::class])
     fun updateNowAsksOnlyWhileSomethingRunsAndNamesIt() = runTest {
         val updates =

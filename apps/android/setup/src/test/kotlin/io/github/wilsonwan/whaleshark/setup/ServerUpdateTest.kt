@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.setup
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -88,6 +89,49 @@ class ServerUpdateTest : SetupFixture() {
     private fun handed() = scripts.calls.filter { it.startsWith("handOver") }
 
     @Test
+    fun aPressOnTheEarlierUpdateCannotChangeAReplacementAfterTheCheck() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        val shown = stage<UpdateStage.Waiting>()
+        assertEquals(true, update.busy())
+        scripts.told("$OTHER person wait 1.2.3")
+        val check = setup.probe()
+        assertTrue(check is Outcome.Checked)
+        assertEquals(OTHER, (check as Outcome.Checked).facts.update?.id)
+        stage<UpdateStage.Waiting> { it.updateId == OTHER }
+        update.updateNow(setOf("s"), shown.updateId)
+        update.cancel(shown.updateId)
+        assertFalse("hurry" in scripts.calls || "cancel" in scripts.calls)
+    }
+
+    @Test fun updateNowCannotHurryAReplacement() = replacement(true)
+
+    @Test fun cancelCannotStopAReplacement() = replacement(false)
+
+    private fun replacement(hurry: Boolean) = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        stage<UpdateStage.Waiting>()
+        val pause = LaunchPause()
+        scripts.before = { command, _ -> if (command == "probe") pause.pause() }
+        val check = async { setup.look() }
+        pause.entered.await()
+        val press =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                if (hurry) update.updateNow(setOf("s")) else update.cancel()
+            }
+        scripts.told("$OTHER person wait 1.2.3")
+        pause.resume.complete(Unit)
+        check.await()
+        press.await()
+        assertFalse("hurry" in scripts.calls || "cancel" in scripts.calls)
+    }
+
+    @Test
     fun onePressIsEnoughAndTheNewServerEndsIt() = loopback {
         computer()
         open()
@@ -130,7 +174,11 @@ class ServerUpdateTest : SetupFixture() {
         open()
         looked()
         update.update()
-        assertEquals(UpdateStage.Waiting(true, keepOpen = false), stage<UpdateStage.Waiting>())
+        val waiting = stage<UpdateStage.Waiting>()
+        assertEquals(
+            UpdateStage.Waiting(true, false, updateId = checkNotNull(waiting.updateId)),
+            waiting,
+        )
         update.updateNow(interrupt = setOf("s"))
         assertEquals("hurry", scripts.calls.last { it != "probe" })
         stage<UpdateStage.Updating>()
@@ -142,7 +190,11 @@ class ServerUpdateTest : SetupFixture() {
         open()
         looked()
         update.update()
-        assertEquals(UpdateStage.Waiting(true, keepOpen = false), stage<UpdateStage.Waiting>())
+        val waiting = stage<UpdateStage.Waiting>()
+        assertEquals(
+            UpdateStage.Waiting(true, false, updateId = checkNotNull(waiting.updateId)),
+            waiting,
+        )
         assertEquals(true, update.busy())
     }
 

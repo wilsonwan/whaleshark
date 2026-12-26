@@ -90,6 +90,7 @@ export class LinuxHere {
     this.commands = openCarrier.setup;
     this.connection = new ServerConnection({
       openCarrier,
+      jobsChanged: () => this.#sleepOrNot(),
       portForwardStreams: true,
       socket: "WSL",
       machine: localMachine,
@@ -106,11 +107,11 @@ export class LinuxHere {
         this.#without = { state: "not-installed", reason: state.reason };
       else if (state.state !== "connecting") this.#without = undefined;
       if (state.state === "not-installed" && this.#chosen) this.#keep(this.#chosen, false);
-      if (state.state !== "connected") return;
+      if (state.state !== "connected") return this.#sleepOrNot();
       const system = this.#current();
       if (system) {
         this.#keep(system.id, true);
-        this.#holder.hold(system.name);
+        this.#holder.hold(system.name, state.server.version);
       }
       this.connection.directory.watch();
     });
@@ -156,8 +157,9 @@ export class LinuxHere {
   }
 
   #sleepOrNot() {
-    const { activity, keepAwake } = this.connection.directory;
-    const awake = (activity === "busy" && keepAwake !== false) || !!this.setup?.busy;
+    const { working, keepAwake } = this.connection.directory;
+    const awake =
+      ((working || this.connection.jobsRunning) && keepAwake !== false) || !!this.setup?.busy;
     if (awake) this.#letSleep ??= this.#options.stayAwake?.();
     else {
       this.#letSleep?.();

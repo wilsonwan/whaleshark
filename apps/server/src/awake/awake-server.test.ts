@@ -5,6 +5,7 @@ import {
   connect,
   entityData,
   root,
+  socketPath,
   start,
   startSession,
   stop,
@@ -13,6 +14,7 @@ import {
   waitForOpenRequests,
   waitForState,
 } from "../test-session-server.ts";
+import { agentWorks } from "../hold.ts";
 import type { ProtocolClient, ServerProcess } from "../test-support.ts";
 import { writeTestShell } from "../terminals/test-shell.ts";
 
@@ -74,12 +76,14 @@ test("a background job of a session blocks sleep until it ends", async () => {
   const size = { cols: 80, rows: 24 };
   const plain = await client.client.call("terminals.create", { target: { session }, ...size });
   expect(changes(server)).toEqual([]);
+  expect(await agentWorks(socketPath)).toBe(false);
   const { terminal } = await client.client.call("terminals.create", {
     target: { session },
     ...size,
     job: "Tests",
   });
   await vi.waitFor(() => expect(changes(server)).toEqual(["Sleep blocked"]));
+  expect(await agentWorks(socketPath)).toBe(true);
   await client.client.call("terminals.close", { terminal: terminal.id });
   await vi.waitFor(() => expect(changes(server)[1]).toBe("Sleep allowed"));
   await client.client.call("terminals.close", { terminal: plain.terminal.id });
