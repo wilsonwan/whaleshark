@@ -296,6 +296,17 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aQueuedEditKeepsItsPasteWhenReopenedAfterTheUploadWouldExpire() {
+        val text = "one\n".repeat(80)
+        val paste = SavedFile(file("paste"), 0, pasted = text)
+        DraftFiles { phone.root }
+            .write(SavedDraft(inSession, "", files = listOf(paste), edits = "one"))
+        val chip = load()[inSession].chips.single()
+        assertEquals(paste.attachment, chip.ready)
+        assertEquals(text, chip.pasted)
+    }
+
+    @Test
     fun whatStoodInTheBoxBeforeAnEditComesBackAlsoAfterTheAppWasClosed() {
         val drafts = load()
         val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2))
@@ -394,6 +405,19 @@ class KeptDraftsTest {
         assertTrue(saved.hidden)
         assertEquals("ghp_••••••••a1B2", saved.files.single().pasted)
         assertEquals(saved.files, saved.aside?.files)
+    }
+
+    @Test
+    fun aKeyInAPasteIsMaskedWhenTheDraftIsReopened() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val chip = UploadChip(SavedFile(file("paste"), System.currentTimeMillis(), pasted = key))
+        val drafts = load()
+        drafts[inSession] = Draft("", chips = listOf(chip))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        assertFalse(key in kept().single())
+        val again = load()
+        assertEquals("ghp_••••••••a1B2", again[inSession].chips.single().pasted)
+        assertTrue(again.warnings.getValue(inSession).contains("was not kept"))
     }
 
     @Test
