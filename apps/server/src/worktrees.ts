@@ -2005,7 +2005,7 @@ async function readLock(admin: string): Promise<{ reason: string } | null> {
   return bytes === null ? null : { reason: cleanText(bytes, maxLockReasonCharacters) };
 }
 
-function lockReason(id: string): string {
+export function lockReason(id: string): string {
   return `Whaleshark is making the worktree ${id}`;
 }
 
