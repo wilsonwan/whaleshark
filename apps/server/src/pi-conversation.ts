@@ -63,7 +63,7 @@ export class PiConversation {
   #active?: Active;
   #number = 0;
   #ready = false;
-  #asked = false;
+  #needsReference = false;
   #openedId?: string;
   #reported = false;
   #settled = false;
@@ -304,8 +304,8 @@ export class PiConversation {
     if (this.#active !== active) return;
     if (!record.success)
       return this.#end({ outcome: "failed", error: piError(record.error, this.#output.clean) });
-    if (!this.#asked) {
-      this.#asked = true;
+    if (!this.#needsReference) {
+      this.#needsReference = true;
       this.#rpc.send("get_state", (response) => {
         const id = fields(response.data) ? response.data.sessionId : undefined;
         if (response.success && validSessionId(id)) this.#reference(id);
@@ -368,7 +368,7 @@ export class PiConversation {
   }
 
   #saveReference() {
-    if (this.#asked && !this.#reported && this.#openedId) this.#reference(this.#openedId);
+    if (this.#needsReference && !this.#reported && this.#openedId) this.#reference(this.#openedId);
   }
 
   #stale() {
@@ -478,6 +478,8 @@ export class PiConversation {
 
   #end(result: ReportedTurnEnd, untaken?: true) {
     if (!this.#active) return;
+    if (this.#active.manual && result.outcome === "done" && this.#output.copyOf)
+      this.#needsReference = true;
     const unfinished = result.outcome === "done" ? undefined : this.#active.workModel;
     this.#active.steering.stop();
     this.#active = undefined;
@@ -485,7 +487,7 @@ export class PiConversation {
     this.#rpc.finishTurn();
     this.#saveReference();
     this.#usage.finish(this.#output.report, unfinished);
-    if (this.#asked && !this.#reported && result.outcome === "done") {
+    if (this.#needsReference && !this.#reported && result.outcome === "done") {
       this.#output.report({
         type: "turn-ended",
         outcome: "failed",
