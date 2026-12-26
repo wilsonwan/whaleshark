@@ -59,10 +59,20 @@ internal fun RowsWait(text: String) {
 internal fun WaitingMessages(
     controls: ComposerState,
     session: EntityData.Session,
-    connection: Connected,
+    connection: Connected?,
     agent: Agent?,
     room: Dp,
 ) {
+    val waiting = controls.waiting
+    if (connection == null) {
+        if (waiting.removals.isNotEmpty())
+            LazyColumn(Modifier.heightIn(max = waitingHeight(room))) {
+                items(waiting.removals, { it.entry.id }) { removal ->
+                    RemovedRow(Modifier, removal.entry.id) { waiting.undo(removal) }
+                }
+            }
+        return
+    }
     if (session.queue == null) return
     val queue = controls.machine.queue
     val read = queue.current(controls, connection)
@@ -76,7 +86,6 @@ internal fun WaitingMessages(
     }
     val list = rememberLazyListState()
     val drag = rememberRowDrag(list)
-    val waiting = controls.waiting
     val rows = waiting.rows(connection).inOrder(drag.order)
     if (rows.isEmpty()) return
     val ids = rows.map { it.id }
