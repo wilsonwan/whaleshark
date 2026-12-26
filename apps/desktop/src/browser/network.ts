@@ -17,7 +17,7 @@ export async function sink() {
 
 export async function pin(partition: Session, origin: string, port: number) {
   const url = new URL(origin);
-  const endpoint = "127.0.0.1:" + (url.port || (url.protocol === "https:" ? 443 : 80));
+  const endpoint = url.hostname + ":" + (url.port || (url.protocol === "https:" ? 443 : 80));
   const proxy = "127.0.0.1:" + port;
   if (partition.getPreloadScripts().length) throw Error("Browser unavailable");
   await partition.setProxy({

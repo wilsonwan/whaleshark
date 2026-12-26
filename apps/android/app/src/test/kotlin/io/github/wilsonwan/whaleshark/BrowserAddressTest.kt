@@ -61,4 +61,46 @@ class BrowserAddressTest {
                 "http://example.com\\@localhost:5173/",
             )) assertEquals(text, WebAddress.Unreadable, webAddress(text))
     }
+
+    @Test
+    fun terminalIpv6WildcardLoadsOnTheSessionComputer() {
+        val url = "http://[::]:5173/start"
+        assertEquals(TerminalAddress(url, true), terminalAddress(url, true))
+        assertEquals(here("localhost", 5173, "/start"), webAddress(url))
+    }
+
+    @Test
+    fun terminalLoopbackWithFinalDotLoadsOnTheSessionComputer() {
+        val url = "http://localhost.:5173/start"
+        assertEquals(TerminalAddress(url, true), terminalAddress(url, true))
+        assertEquals(here("localhost", 5173, "/start"), webAddress(url))
+    }
+
+    @Test
+    fun externalTerminalAddressesCanUseIpv6() {
+        val url = "https://[2606:4700:4700::1111]/"
+        assertEquals(TerminalAddress(url, false), terminalAddress(url, true))
+        assertEquals(null, terminalAddress("https://[not-ip]/", true))
+    }
+
+    @Test
+    fun terminalLinksKeepTheWholeAddressAndOnlyWebLinksOpen() {
+        val local =
+            listOf(
+                "http://localhost:5173/cart?a=1#top",
+                "http://127.0.0.1",
+                "http://0.0.0.0:8000",
+                "http://[::1]:4000",
+                "https://localhost",
+            )
+        val web = listOf("https://localhost.example.com", "http://example.com")
+        val ignored = listOf("file:///tmp/a", "javascript:alert(1)", "example.com", "http://")
+        for (text in local) assertEquals(TerminalAddress(text, true), terminalAddress(text, true))
+        for (text in web) assertEquals(TerminalAddress(text, false), terminalAddress(text, true))
+        for (text in local + web) assertEquals(
+            TerminalAddress(text, false),
+            terminalAddress(text, false),
+        )
+        for (text in ignored) assertEquals(null, terminalAddress(text, true))
+    }
 }

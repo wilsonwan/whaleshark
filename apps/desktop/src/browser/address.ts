@@ -7,15 +7,18 @@ export function bounded(text: unknown): text is string {
 
 export function address(text: string, typed = false) {
   if (!bounded(text) || /[\s\p{Cc}\\]/u.test(text)) return;
-  if (typed && /^(?:127\.0\.0\.1|localhost)(?:[:/?#]|$)/i.test(text)) text = "http://" + text;
-  const match = /^(https?):\/\/(127\.0\.0\.1|localhost)(?::([0-9]{1,5}))?(?=[/?#]|$)/i.exec(text);
-  if (!match || (!typed && match[2] !== "127.0.0.1")) return;
+  if (typed && /^(?:127\.0\.0\.1|\[::1\]|localhost)(?:[:/?#]|$)/i.test(text))
+    text = "http://" + text;
+  const match = /^(https?):\/\/(127\.0\.0\.1|\[::1\]|localhost)(?::([0-9]{1,5}))?(?=[/?#]|$)/i.exec(
+    text,
+  );
+  if (!match || (!typed && match[2]!.toLowerCase() === "localhost")) return;
   const port =
     match[3] === undefined ? (match[1]!.toLowerCase() === "https" ? 443 : 80) : Number(match[3]);
   if (!validPort(port)) return;
   const url = URL.parse(text);
   if (!url || url.hostname !== match[2]!.toLowerCase() || url.username || url.password) return;
-  url.hostname = "127.0.0.1";
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   if (bounded(url.href)) return url;
 }
 

@@ -1018,6 +1018,7 @@ export class ServerConnection {
       server: { name: hello.app.name, version: hello.app.version },
       protocol: hello.protocol,
       features: [...attempt.client.features],
+      ...(this.portForwardStreams && { forwardByServer: true }),
       ...(hello.now !== undefined && { clockAhead: hello.now - Date.now() }),
       ...(attempt.carrier?.isThroughHub && { throughHub: true }),
     });

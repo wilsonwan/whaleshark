@@ -49,6 +49,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -65,6 +66,7 @@ internal fun TerminalRoute(
     sessions: MachineSessions,
     id: String,
     active: Boolean,
+    showBrowser: () -> Unit,
     back: () -> Unit,
 ) {
     val chosen = rememberLeftOff { sessions.shownTerminals[id] } as String?
@@ -107,6 +109,12 @@ internal fun TerminalRoute(
                 back()
             }
         },
+        connection != null && PORT_STREAMS in connection.features,
+        { address ->
+            val browser = sessions.browser(id)
+            if (browser.needs == null) browser.go(address)
+            showBrowser()
+        },
         back,
     )
 }
@@ -122,12 +130,14 @@ internal fun TerminalScreen(
     place: String,
     commands: List<FolderCommand>,
     ask: ((Excerpt) -> Unit)?,
+    canForward: Boolean,
+    browse: (String) -> Unit,
     back: () -> Unit,
 ) {
     val shown = terminals.shown
     val context = LocalContext.current
     var keyboard by remember(shown) { mutableStateOf(false) }
-    var link by remember(shown) { mutableStateOf<String?>(null) }
+    var link by remember(shown, canForward) { mutableStateOf<TerminalAddress?>(null) }
     var choosing by remember(shown) { mutableStateOf(false) }
     val runs = shown?.typing == true
     if (choosing && shown != null) {
@@ -186,7 +196,7 @@ internal fun TerminalScreen(
                                 },
                                 keyboardShown = { if (!it) keyboard = false },
                                 paste = { shown.paste(context.copiedText()) },
-                                openLink = { link = it },
+                                openLink = { link = terminalAddress(it, canForward) },
                             ),
                             Modifier.fillMaxSize().testTag("terminal-screen"),
                         )
@@ -194,7 +204,10 @@ internal fun TerminalScreen(
                 }
         }
     }
-    link?.let { address -> LinkDialog(address) { link = null } }
+    link?.let { address ->
+        val open = if (address.inSession) ({ browse(address.url) }) else null
+        LinkDialog(address.url, open) { link = null }
+    }
     shown?.pasting?.let { text ->
         PasteDialog(text, { shown.paste(text, sure = true) }) { shown.pasting = null }
     }

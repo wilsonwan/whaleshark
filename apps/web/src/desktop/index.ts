@@ -20,6 +20,7 @@ export { type DesktopNotifications, type Given } from "./notifications";
 export {
   type DesktopServer,
   localMachine,
+  readState,
   type MachineState,
   type NotInstalledReason,
   type RequestOutcome,

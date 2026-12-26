@@ -14,6 +14,7 @@ import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Browser } from "./Browser";
+import { forwardAddress } from "./forward-address";
 import { reasons, type Snapshot } from "./desktop";
 
 beforeEach(useFastClock);
@@ -225,6 +226,13 @@ test("the desktop reader rejects malformed records, revisions, actions and mixed
     await browser.act(target, { action: "create", connection: 1, remote: 65536 }),
   ).toBeUndefined();
   expect(request).not.toHaveBeenCalled();
+  const both = {
+    ...snapshot,
+    windows: false,
+    rows: [row, { ...row, id: 2, local: 42369, ipv6: true }],
+  };
+  request.mockResolvedValueOnce(both);
+  expect(await browser.list(target)).toEqual(both);
   const max = { ...target, session: "/" + "🐋".repeat(199) };
   request.mockResolvedValueOnce({ ...snapshot, ...max, name: "🐋".repeat(64) });
   expect(await browser.list(max)).toBeTruthy();
@@ -1007,4 +1015,44 @@ test("marking a phone preview keeps its shape and ends when the page rotates", a
   emit(preview(844, 390));
   expect(screen.queryByRole("button", { name: "Mark a place" })).toBeNull();
   expect(button("Focus browser").disabled).toBe(false);
+});
+
+test("a terminal address waits for its session's forward and keeps the rest of the URL", async () => {
+  const off = vi.fn();
+  let change = () => {};
+  const browser = {
+    act: vi.fn(async (): Promise<number | undefined> => row.id),
+    list: vi.fn(async () => snapshot),
+    onChange(listener: (revision: number) => void) {
+      change = () => listener(2);
+      return off;
+    },
+  };
+  browser.list.mockResolvedValueOnce({
+    ...snapshot,
+    rows: [{ ...row, state: "starting", local: null, generation: null }],
+  });
+  const url = new URL("http://127.0.0.1/cart?a=1#top");
+  const controller = new AbortController();
+  const loading = forwardAddress(browser, target, 1, url, controller.signal);
+  await waitFor(() => expect(browser.list).toHaveBeenCalledWith(target));
+  expect(browser.act).toHaveBeenCalledWith(target, { action: "create", remote: 80, connection: 1 });
+  change();
+  expect(await loading).toBe("http://127.0.0.1:42368/cart?a=1#top");
+  expect(off).toHaveBeenCalledOnce();
+  browser.list.mockResolvedValueOnce({ ...snapshot, connection: 2 });
+  expect(await forwardAddress(browser, target, 1, url, controller.signal)).toBeUndefined();
+  browser.list.mockResolvedValueOnce({
+    ...snapshot,
+    rows: [{ ...row, state: "starting", local: null, generation: null }],
+  });
+  const pending = forwardAddress(browser, target, 1, url, controller.signal);
+  await waitFor(() => expect(browser.list).toHaveBeenCalledTimes(4));
+  controller.abort();
+  expect(await pending).toBeUndefined();
+  expect(off).toHaveBeenCalledTimes(3);
+  browser.act.mockResolvedValueOnce(undefined);
+  expect(
+    await forwardAddress(browser, target, 1, url, new AbortController().signal),
+  ).toBeUndefined();
 });

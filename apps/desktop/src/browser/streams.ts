@@ -17,6 +17,7 @@ export interface Stream {
   machine: string;
   session: string;
   remote: number;
+  ipv6?: boolean;
   signal: AbortSignal;
   current: () => boolean;
   report: (status: StreamStatus) => void;
@@ -112,7 +113,7 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
         "none",
         ...forcedOptions(control.path, false, true),
         "-W",
-        "127.0.0.1:" + remote,
+        (stream.ipv6 ? "[::1]:" : "127.0.0.1:") + remote,
         "--",
         sshHost(entry.entry.host),
       ];

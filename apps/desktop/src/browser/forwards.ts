@@ -15,7 +15,7 @@ export interface Target {
 type Action = Target &
   (
     | { action: "list" }
-    | { action: "create"; connection: number; remote: number }
+    | { action: "create"; connection: number; remote: number; ipv6?: true }
     | { action: "retry"; connection: number; id: number }
     | { action: "open"; id: number; generation: number }
     | { action: "close"; id: number }
@@ -30,6 +30,7 @@ type State =
 interface Forward extends Target {
   id: number;
   remote: number;
+  ipv6: boolean;
   local: number | null;
   status: State;
   retire: () => void;
@@ -69,7 +70,7 @@ function valid(input: unknown): input is Action {
     case "list":
       return count === 4;
     case "create":
-      return count === 6 && positive(connection) && validPort(remote);
+      return count === (data.ipv6 === true ? 7 : 6) && positive(connection) && validPort(remote);
     case "retry":
       return count === 6 && positive(connection) && positive(id);
     case "open":
@@ -181,13 +182,16 @@ export class Forwards {
     const bare = /^[0-9]{1,5}$/.test(text);
     const parsed = bare ? undefined : address(text, true);
     if (!bare && !parsed) return;
+    if (!local && parsed?.hostname === "[::1]") return;
     const port = parsed
       ? Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80))
       : Number(text);
     if (!validPort(port)) return;
     const record = local
       ? undefined
-      : [...this.#records].find((r) => same(r, scope) && (bare ? r.remote : r.local) === port);
+      : [...this.#records].find(
+          (r) => same(r, scope) && (bare ? !r.ipv6 && r.remote === port : r.local === port),
+        );
     const bind = record?.status.state === "open" ? record.status.bind : undefined;
     const actual = local ? port : record?.local;
     if (!actual) return;
@@ -243,7 +247,8 @@ export class Forwards {
         reason,
         connection: connection.liveConnection ?? null,
         limit: this.#limit(scope),
-        rows: rows.map(({ id, remote, local, status }) => ({
+        rows: rows.map(({ id, remote, local, status, ipv6 }) => ({
+          ...(ipv6 && { ipv6: true }),
           id,
           remote,
           local,
@@ -259,7 +264,8 @@ export class Forwards {
     }
     if (action === "create") {
       if (!connection.directory.watching) connection.directory.watch();
-      const existing = rows.find((r) => r.remote === input.remote);
+      const ipv6 = input.ipv6 === true && !this.#byServer(connection);
+      const existing = rows.find((r) => r.remote === input.remote && r.ipv6 === ipv6);
       if (existing) return existing.id;
       if (this.#limit(scope)) return;
       const retire = () => this.#remove(record);
@@ -267,6 +273,7 @@ export class Forwards {
         ...scope,
         id: this.#next++,
         remote: input.remote,
+        ipv6,
         local: null,
         status: { state: "waiting" },
         retire: () => signal.removeEventListener("abort", retire),
@@ -290,7 +297,11 @@ export class Forwards {
       status.bind.server.listening
     ) {
       try {
-        this.#options.open(scope, status.bind.connection, String(record.remote));
+        this.#options.open(
+          scope,
+          status.bind.connection,
+          record.ipv6 ? "http://127.0.0.1:" + record.local : String(record.remote),
+        );
       } catch {
         return;
       }
@@ -433,6 +444,7 @@ export class Forwards {
       socket,
       session: record.session,
       remote: record.remote,
+      ipv6: record.ipv6,
       signal,
       current,
       report,

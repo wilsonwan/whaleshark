@@ -263,7 +263,7 @@ internal fun Markdown(source: MarkdownSource, blocks: List<MarkdownBlock>) {
 }
 
 @Composable
-internal fun LinkDialog(url: String, dismiss: () -> Unit) {
+internal fun LinkDialog(url: String, open: (() -> Unit)? = null, dismiss: () -> Unit) {
     val context = LocalContext.current
     CoverConversation()
     AlertDialog(
@@ -278,7 +278,7 @@ internal fun LinkDialog(url: String, dismiss: () -> Unit) {
         confirmButton = {
             Action("Open", "open-link", look = Look.FILLED) {
                 dismiss()
-                context.openPage(url)
+                if (open != null) open() else context.openPage(url)
             }
         },
         dismissButton = { Action("Cancel", "cancel-link", onClick = dismiss) },

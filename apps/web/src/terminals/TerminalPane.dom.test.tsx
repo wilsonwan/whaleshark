@@ -662,8 +662,11 @@ test("live output can request device status, cursor position and attributes with
   fireEvent.mouseDown(element, point);
   fireEvent.mouseUp(element, point);
   expect(activate).toHaveBeenCalledOnce();
-  expect(confirm).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
+  fireEvent.mouseDown(element, { ...point, ctrlKey: true });
+  fireEvent.mouseUp(element, { ...point, ctrlKey: true });
+  expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
+  expect(confirm).not.toHaveBeenCalled();
   expect(f.params("terminals.input")).toEqual([{ terminal: "t1", data: "\x1b[0n" }]);
   await act(async () => f.replyTo("terminals.input", result({})));
   expect(f.params("terminals.input")).toEqual([
@@ -689,3 +692,86 @@ test("a terminal start failure checks the session folder before offering the pic
   await ready("Terminal 2");
   expect(screen.getByText("Worktrees not found: /lost")).toBeTruthy();
 });
+
+test.each([
+  { machine: "000000000001", session: "s01", port: 42001 },
+  { machine: "local", session: "s07", port: 5173 },
+  { machine: "000000000001", session: "s01", port: null, managed: false },
+  { machine: "000000000001", session: "s01", port: null, managed: true },
+])(
+  "the terminal shows the OSC address and loads it in the session on $machine",
+  async ({ machine, session, port, managed }) => {
+    const { Terminal } = await import("@xterm/xterm");
+    const opened = vi.spyOn(Terminal.prototype, "open");
+    const { createWorkspace, showView } = await import("../test/app");
+    const { readBrowser } = await import("../browser");
+    const workspace = createWorkspace({});
+    const target = { machine, route: 1, session };
+    const request = vi.fn(async ({ action }: { action: string }) => {
+      if (action === "create") return 7;
+      if (action !== "list") return action === "load";
+      return {
+        ...target,
+        revision: 1,
+        name: "Studio",
+        windows: false,
+        connection: 1,
+        reason: null,
+        limit: null,
+        rows: [{ id: 7, local: 42001, remote: 5173, state: "open", reason: null, generation: 1 }],
+      };
+    });
+    const browser = readBrowser({ request, onChange: () => {}, onView: () => {} });
+    const { user } = renderApp({
+      workspace,
+      desktop: { browser, platform: port === null && !managed ? "windows" : "linux" },
+    });
+    await waitFor(() => expect(workspace.source.getState()?.sessions.length).toBeGreaterThan(0));
+    if (managed) {
+      const { readState } = await import("../desktop");
+      const status = workspace.source.forMachine!(machine).getConnection();
+      if (status.source !== "server") throw Error("Missing connection");
+      Object.assign(status.state, readState({ ...status.state, forwardByServer: true }));
+    }
+    act(() => showView({ kind: "session", id: target.machine + "/" + target.session }));
+    await user.click(toggle());
+    await ready();
+    const terminal = opened.mock.contexts.at(-1) as InstanceType<typeof Terminal>;
+    const handler = terminal.options.linkHandler!;
+    const range = { start: { x: 1, y: 1 }, end: { x: 4, y: 1 } };
+    const url = "http://[::1]:5173/test?p=1#top";
+    const event = new MouseEvent("mouseup", { ctrlKey: true });
+    act(() => handler.hover!(event, url, range));
+    expect(screen.getByRole("tooltip").textContent).toContain(url);
+    if (port === null) {
+      expect(screen.getByRole("tooltip").textContent).not.toContain("click to open");
+      act(() => handler.activate(event, url, range));
+      expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "create" }));
+      expect(screen.queryByRole("tab", { name: "Browser", selected: true })).toBeNull();
+      return;
+    }
+    expect(screen.getByRole("tooltip").textContent).toContain("Ctrl+click to open");
+    act(() => handler.leave!(event, url, range));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => handler.activate(event, url, range));
+    await screen.findByRole("tab", { name: "Browser", selected: true });
+    if (machine === "local")
+      expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "create" }));
+    else
+      expect(request).toHaveBeenCalledWith({
+        ...target,
+        connection: 1,
+        action: "create",
+        remote: 5173,
+        ipv6: true,
+      });
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith({
+        ...target,
+        connection: 1,
+        action: "load",
+        text: machine === "local" ? url : `http://127.0.0.1:${port}/test?p=1#top`,
+      }),
+    );
+  },
+);

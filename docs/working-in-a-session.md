@@ -343,6 +343,13 @@ In the folder’s settings, choose **Commands** and save up to 20 names and comm
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
 
+## Open a link in the terminal
+
+On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to open it,
+or a file name to go to the line shown in **Files**. On the desktop and phone, pages on the session’s
+computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in
+your own browser.
+
 ## Ask about lines of a terminal
 
 On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message

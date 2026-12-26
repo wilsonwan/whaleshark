@@ -34,6 +34,7 @@ export interface Target {
 export interface Row {
   id: number;
   remote: number;
+  ipv6?: true;
   local: number | null;
   state: "starting" | "open" | "failed" | "waiting";
   reason: keyof typeof reasons | null;
@@ -49,7 +50,7 @@ export interface Snapshot extends Target {
   rows: Row[];
 }
 export type Action =
-  | { action: "create"; remote: number; connection: number }
+  | { action: "create"; remote: number; ipv6?: true; connection: number }
   | { action: "open"; id: number; generation: number }
   | { action: "retry"; id: number; connection: number }
   | { action: "close"; id: number };
@@ -80,7 +81,9 @@ function actionValid(action: Action) {
   const n = Object.keys(action).length;
   switch (action.action) {
     case "create":
-      return n === 3 && positive(action.connection) && port(action.remote);
+      return (
+        n === (action.ipv6 === true ? 4 : 3) && positive(action.connection) && port(action.remote)
+      );
     case "retry":
       return n === 3 && positive(action.id) && positive(action.connection);
     case "open":
@@ -94,7 +97,7 @@ function actionValid(action: Action) {
 function validRow(row: Row) {
   if (
     !row ||
-    Object.keys(row).length !== 6 ||
+    Object.keys(row).length !== (row.ipv6 === true ? 7 : 6) ||
     !positive(row.id) ||
     !port(row.remote) ||
     (row.local !== null && (!port(row.local) || row.local < 1024))
@@ -144,7 +147,7 @@ function snapshot(value: unknown, target: Target): value is Snapshot {
     rows.every(validRow) &&
     rows.every((row) => !reason || (row.state !== "open" && row.state !== "starting")) &&
     new Set(rows.map((row) => row.id)).size === rows.length &&
-    new Set(rows.map((row) => row.remote)).size === rows.length
+    new Set(rows.map((row) => (row.ipv6 ? "[::1]:" + row.remote : row.remote))).size === rows.length
   );
 }
 

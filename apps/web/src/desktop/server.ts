@@ -45,6 +45,7 @@ export type MachineState = (
       dropped?: true;
       /** The computer did not answer at its address, so the hub leads to it. */
       throughHub?: true;
+      forwardByServer?: true;
     }
   | { state: "not-running"; connectedBefore: boolean }
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
@@ -198,6 +199,7 @@ export function readState(value: unknown): MachineState | undefined {
         features: [...features],
         ...(isInteger(state.clockAhead) ? { clockAhead: state.clockAhead } : {}),
         ...(state.dropped === true ? { dropped: true as const } : {}),
+        ...(state.forwardByServer === true && { forwardByServer: true as const }),
         ...(state.throughHub === true ? { throughHub: true as const } : {}),
         socket,
         machine,
