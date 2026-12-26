@@ -60,6 +60,32 @@ class HelpResultTest {
     }
 
     @Test
+    fun aLocalServerCanAnswerWithoutInternetCapability() = runBlocking {
+        val asked = mutableListOf<Address>()
+        val local = PhoneNetwork(online = false, vpn = false)
+        val help =
+            ConnectionHelp(entry, { local }) { _, way, _ ->
+                asked += way.address
+                if (way.address == home) AddressCheck(home, null) else unreachable(tailnet)
+            }
+        help.run { null }
+        assertEquals(listOf(home, tailnet), asked)
+        val result = requireNotNull(help.result)
+        assertEquals(home, result.best?.address)
+        assertNull(result.failed)
+        assertEquals("Every step works.", stepAdvice(result, entry))
+        assertTrue(help.log.contains("phone: online"))
+        assertEquals(HelpStep.ONLINE, result(unreachable(home), local).failed)
+        val refused =
+            AddressCheck(
+                home,
+                CheckStep.Reach,
+                AttachResult.Unreachable(home, UnreachableKind.Refused),
+            )
+        assertEquals(HelpStep.REACH, result(refused, local).failed)
+    }
+
+    @Test
     fun eachFailureGetsItsOwnAdvice() {
         fun advice(check: AddressCheck) = stepAdvice(result(check), entry)
         assertTrue(

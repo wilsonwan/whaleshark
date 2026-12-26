@@ -64,7 +64,12 @@ const fs = require("node:fs");
 const args = process.argv.slice(2).join(" ");
 const file = (name) => process.env.HOME + "/" + name;
 const signedIn = fs.existsSync(file("signed-in"));
-if (args === "--version") console.log("gh version 2.45.0");
+if (args.startsWith("api ") && fs.existsSync(file("limited"))) {
+  fs.appendFileSync(file("requests"), "api\\n");
+  console.log("HTTP/2 429 Too Many Requests\\r\\nX-RateLimit-Remaining: 0\\r\\n\\r\\n{}");
+  process.exitCode = 1;
+}
+else if (args === "--version") console.log("gh version 2.45.0");
 else if (args === "config get git_protocol --host github.com")
   console.log(fs.existsSync(file("over-ssh")) ? "ssh" : "https");
 else if (args === "auth git-credential get" && signedIn)
@@ -136,6 +141,21 @@ test("a private repository is cloned with the sign-in of GitHub's tool, which no
   for (const text of [everyFile(home), everyFile(dataDir), running.stderr()])
     expect(text).not.toContain(token);
   expect(JSON.stringify(client.events)).not.toContain(token);
+});
+
+test("a GitHub API limit leaves local clone credentials available and explains a refusal", async () => {
+  const { client } = await server(environment());
+  flag("signed-in");
+  flag("limited");
+  const limit = await refusal(client.client.call("forge.account", { forge: "github" }));
+  expect(limit.code).toBe("forge_rate_limited");
+  expect.soft(await clone(client, { url: privateUrl })).toMatchObject({ state: "done" });
+  expect(await clone(client, { url: "https://github.com/acme/other.git" })).toMatchObject({
+    state: "failed",
+    code: "failed",
+    message: limit.message,
+  });
+  expect(readFileSync(join(home, "requests"), "utf8")).toBe("api\n");
 });
 
 test("a free name follows a taken one, also for a clone that still runs and a folder of one's own", async () => {

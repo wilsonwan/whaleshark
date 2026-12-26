@@ -70,10 +70,16 @@ internal data class HelpResult(
     /** What each way said, when there are several. */
     val answers: List<String> = emptyList(),
 ) {
+    val online: Boolean
+        get() =
+            network.online ||
+                (best != null && best.passed > CheckStep.Reach.ordinal) ||
+                (best?.failure as? AttachResult.Unreachable)?.kind == UnreachableKind.Refused
+
     val failed: HelpStep?
         get() =
             when {
-                !network.online -> HelpStep.ONLINE
+                !online -> HelpStep.ONLINE
                 best == null -> null
                 best.failed != null -> best.failed?.help()
                 state is MachineState.Incompatible -> HelpStep.VERSION
@@ -216,7 +222,7 @@ private fun AddressCheck.logLine(): String {
 internal fun helpLog(result: HelpResult, lines: List<String>): String = buildString {
     appendLine("Whaleshark for Android $shownAppVersion, Android ${Build.VERSION.RELEASE}")
     appendLine(
-        "phone: ${if (result.network.online) "online" else "offline"}, " +
+        "phone: ${if (result.online) "online" else "offline"}, " +
             "VPN ${if (result.network.vpn) "on" else "off"}"
     )
     for (line in lines) appendLine(line)
@@ -277,13 +283,10 @@ internal class ConnectionHelp(
         try {
             val phone = network()
             val (told, given) = ways().partition { it.isLearned }
-            val checks =
-                if (!phone.online) emptyList()
-                else
-                    coroutineScope {
-                        val beside = told.map { async { check(entry, it, record) } }
-                        given.map { check(entry, it, record) } + beside.awaitAll()
-                    }
+            val checks = coroutineScope {
+                val beside = told.map { async { check(entry, it, record) } }
+                given.map { check(entry, it, record) } + beside.awaitAll()
+            }
             val best =
                 checks.find { it.failed == null }
                     ?: checks.take(given.size).maxByOrNull { it.passed }
