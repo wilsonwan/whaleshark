@@ -1288,11 +1288,18 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
-  const editQueued: SessionSource["editQueued"] = (session, entry, text, ids) =>
+  const editQueued: SessionSource["editQueued"] = (session, entry, text, ids, revision) =>
     onWaiting(session, entry, (found, held, target) => {
+      if ((revision ?? 0) !== (target.revision ?? 0))
+        return refusal("This message changed while you were editing it.", errorCode.conflict);
       const attachments = (target.attachments ?? []).filter(({ id }) => ids.includes(id));
       const { attachments: _all, ...rest } = target;
-      const changed = { ...rest, text, ...(attachments.length && { attachments }) };
+      const changed = {
+        ...rest,
+        text,
+        revision: (revision ?? 0) + 1,
+        ...(attachments.length && { attachments }),
+      };
       return setQueue(
         found,
         held.map((candidate) => (candidate === target ? changed : candidate)),

@@ -1506,7 +1506,7 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(fake.requests[0]).toMatchObject({ method: "sessions.queue", params: { session: "s1" } });
     reply(fake, {
       entries: [
-        { id: "q1", kind: "follow-up", text: "One", at: 10 },
+        { id: "q1", kind: "follow-up", text: "One", at: 10, revision: 3 },
         { id: "q2", kind: "steer", text: "Two", at: 20 },
         { id: "q3", kind: "a-kind-from-later", text: "Three", at: 30 },
       ],
@@ -1514,11 +1514,21 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await result).toEqual({
       ok: true,
       value: [
-        { id: "q1", kind: "follow-up", text: "One", at: 10 },
+        { id: "q1", kind: "follow-up", text: "One", at: 10, revision: 3 },
         { id: "q2", kind: "steer", text: "Two", at: 20 },
         { id: "q3", kind: "unknown", text: "Three", at: 30 },
       ],
     });
+  });
+
+  test("editQueued sends the revision opened for editing", async () => {
+    const { fake, result } = await call((source) => source.editQueued("s1", "q1", "mine", [], 3));
+    expect(fake.requests[0]).toMatchObject({
+      method: "sessions.editQueued",
+      params: { session: "s1", entry: "q1", text: "mine", revision: 3 },
+    });
+    reply(fake);
+    expect(await result).toEqual({ ok: true, value: undefined });
   });
 
   test("unqueue calls sessions.unqueue with the entry", async () => {

@@ -63,6 +63,7 @@ internal val announcedFeatures =
         "hub-reach",
         "record",
         "queue-edits",
+        "queue-revisions",
         "terminal-read",
         "queue-actions",
         "devices",

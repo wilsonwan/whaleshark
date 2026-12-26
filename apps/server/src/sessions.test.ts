@@ -101,7 +101,12 @@ describe("starting and sending", () => {
       sessions.send({ session, text: "Why?", delivery: "queue" });
       const entry = sessions.queue({ session }).entries.at(-1)!.id;
       sessions.editQueued({ session, entry, text: "> A\n\nWhy?", quotes });
-      sessions.editQueued({ session, entry, text: changed ? "> B\n\nWhy?" : "> A\n\nWhen?" });
+      sessions.editQueued({
+        session,
+        entry,
+        revision: sessions.queue({ session }).entries.at(-1)!.revision,
+        text: changed ? "> B\n\nWhy?" : "> A\n\nWhen?",
+      });
     }
     for (const changed of [false, true]) {
       report({ type: "turn-ended", outcome: "done" });

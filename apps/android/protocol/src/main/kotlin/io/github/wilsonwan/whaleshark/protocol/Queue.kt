@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 
 /** Feature of servers that change a queued message in its place. */
 const val QUEUE_EDITS = "queue-edits"
+const val QUEUE_REVISIONS = "queue-revisions"
 
 /** Feature of servers that move a queued message, send it during a turn and put it back. */
 const val QUEUE_ACTIONS = "queue-actions"
@@ -41,6 +42,7 @@ data class QueueEntry(
     val attachments: List<Attachment>,
     /** The session that sent it, or null for the person. */
     val from: String? = null,
+    val revision: Long? = null,
 )
 
 /** What the server queued for a subagent: the report of its turn, or its [question]. */
@@ -105,6 +107,7 @@ internal fun readQueueEntry(f: Fields): QueueEntry {
         f.optional("from") { _, _ ->
             f.fields("from").text("session", Limits.MAX_ENTITY_ID_LENGTH)
         },
+        f.optional("revision", ::readCount),
     )
 }
 

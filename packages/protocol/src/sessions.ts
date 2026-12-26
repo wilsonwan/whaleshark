@@ -213,6 +213,7 @@ export const queueEntrySchema = z
   .object({
     /** Unique within the session. */
     id: queueEntryIdSchema,
+    revision: safeCount().optional(),
     kind: boundedText(maxQueueEntryKindLength),
     text: attachedMessageTextSchema,
     from: sessionAttributionSchema.optional(),
@@ -245,6 +246,7 @@ export const sessionsEditQueuedParamsSchema = z
   .object({
     session: entityIdSchema,
     entry: queueEntryIdSchema,
+    revision: safeCount().optional(),
     text: attachedMessageTextSchema,
     quotes: quoteLinksSchema.optional(),
     /** All the message carries from now on, in order: those it has already, and pending ones. */

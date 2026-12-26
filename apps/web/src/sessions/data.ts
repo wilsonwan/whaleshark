@@ -379,6 +379,7 @@ export type Delivery = "start" | "steer" | "queue";
   taken; a `follow-up` waits for a turn to end. `unknown` is a kind this app does not know.
 */
 export interface QueueEntry {
+  revision?: number;
   id: string;
   from?: { session: string };
   kind: "steer" | "follow-up" | "unknown";
@@ -641,6 +642,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     entry: string,
     text: string,
     attachments: string[],
+    revision?: number,
   ) => Promise<Outcome<void>>;
   /** Puts a waiting message right before another one, or at the end for null. */
   moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;

@@ -857,6 +857,8 @@ An entry has these fields:
 - `sessions.unqueue` takes `session` and `entry`, an entry's id, and gives an empty object. It removes a `follow-up` entry. It fails with `not_found` when the session has no entry with the id, as when the entry was just sent, and with `already_sent` for a `steer` entry, which is already with the agent.
 - `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment that is left out becomes `pending` again. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. To another server, a user edits an entry by removing it and sending it again.
 
+With `queue-revisions`, each entry starts at revision zero. A missing `revision` means zero on both the entry and the edit request. Send the `revision` from when editing began. Each successful edit increases it by one. A mismatch returns `conflict` and leaves the message and its files alone.
+
 #### Steering
 
 - An agent that offers steering says so in `capabilities.steer` of `agents.list`. A `steer` send to any other agent fails with `unsupported`.

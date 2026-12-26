@@ -77,6 +77,9 @@ export function deleteProjectRecords(
     "DELETE FROM settings WHERE name IN (SELECT 'instead:' || id FROM sessions WHERE project_id = ?)",
   );
   run(`DELETE FROM settings WHERE name IN (
+    SELECT 'queue-revision:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${ofProject})
+  )`);
+  run(`DELETE FROM settings WHERE name IN (
     SELECT 'queue-quotes:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${ofProject})
   )`);
   run(

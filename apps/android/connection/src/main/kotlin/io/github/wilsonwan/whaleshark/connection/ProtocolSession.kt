@@ -63,6 +63,7 @@ import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
@@ -202,6 +203,7 @@ internal class ProtocolSession(
             Hub.REACH,
             AppRecord.FEATURE,
             QUEUE_EDITS,
+            QUEUE_REVISIONS,
             TERMINAL_READ,
             QUEUE_ACTIONS,
             DEVICES,

@@ -649,6 +649,22 @@ describe("the queue", () => {
     },
   );
 
+  test("a stale edit keeps the draft and saves against the revision it opened", async () => {
+    const original = { ...three()[0]!, revision: 1 };
+    const { user, source } = startQueue([original]);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
+    const changed = { ...original, revision: 2, text: "read this", attachments: [file] };
+    await act(async () => source.setQueue("a", [changed]));
+    source.editQueued.mockResolvedValueOnce(failure("Message changed."));
+    await user.type(editor(), " more{Enter}");
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One more", [], 1);
+    expect(editor().value).toBe("One more");
+    expect(editor().readOnly).toBe(false);
+    expect(screen.getByText("Message changed.")).toBeTruthy();
+  });
+
   test("Escape during a save keeps the edit open if the save fails", async () => {
     const { user, source } = startQueue(three());
     const saved = deferred<Outcome<void>>();
@@ -670,7 +686,7 @@ describe("the queue", () => {
     await user.click(rowButton(rows()[0]!, "Edit")!);
     await user.click(rowButton(rows()[0]!, "Remove a.txt")!);
     await user.click(rowButton(rows()[0]!, "Save")!);
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", []);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", [], undefined);
     await openSession("b");
     await act(async () => saved.resolve(failure("Too late.")));
     await openSession("a");
@@ -703,7 +719,7 @@ describe("the queue", () => {
     );
     await screen.findByRole("group", { name: /Pasted text.*ready/ });
     fireEvent.keyDown(editor(), { key: "Enter" });
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"]);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"], undefined);
     expect(field().value).toBe("");
   });
 
@@ -719,7 +735,13 @@ describe("the queue", () => {
     fireEvent.keyDown(editor(), { key: "Enter", metaKey: true, keyCode: 229 });
     expect(source.editQueued).not.toHaveBeenCalled();
     await user.keyboard("{Meta>}{Enter}{/Meta}");
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One\nmore\nagain", []);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      "f1",
+      "One\nmore\nagain",
+      [],
+      undefined,
+    );
   });
 
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
@@ -732,7 +754,13 @@ describe("the queue", () => {
     expect(source.editQueued).not.toHaveBeenCalled();
     await user.click(rowButton(rows()[1]!, "Edit")!);
     await user.type(editor(), " and a half{Enter}");
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two and a half", []);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      "f2",
+      "Two and a half",
+      [],
+      undefined,
+    );
     await waitFor(() => expect(texts()).toEqual(["One", "Two and a half", "Three"]));
     expect(field().value).toBe("A draft");
     expect(document.activeElement).toBe(field());

@@ -267,6 +267,7 @@ internal class ComposerState(
         fun ready(row: EntityData.Session) =
             !dictating && !reserved && row.agent == agent && draft === sent && sent.sendable
         if (entry != null && !held.changes) {
+            val revision = machine.drafts.editRevision(key)
             fun eligible(row: EntityData.Session) =
                 editing == entry &&
                     ready(row) &&
@@ -280,6 +281,7 @@ internal class ComposerState(
                         sent.message,
                         sent.attachments,
                         sent.excerpts.quoteLinks(),
+                        revision,
                     )
                 }
         }
@@ -369,14 +371,14 @@ internal class ComposerState(
         }
     }
 
-    private fun edit(entry: QueueEntry) = edit(entry.id, entry.asDraft())
+    private fun edit(entry: QueueEntry) = edit(entry.id, entry.asDraft(), entry.revision)
 
     /**
      * Takes the message [entry] to the box, where [stopEditing] or a save ends it. It keeps its
      * place.
      */
-    fun edit(entry: String, draft: Draft) {
-        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft)) return
+    fun edit(entry: String, draft: Draft, revision: Long? = null) {
+        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft, revision = revision)) return
         before = draft
         failure = null
         input.moveCaret(draft.text.length)

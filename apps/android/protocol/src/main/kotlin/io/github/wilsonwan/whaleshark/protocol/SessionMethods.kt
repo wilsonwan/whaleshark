@@ -685,6 +685,7 @@ fun editQueuedMessage(
     text: String,
     attachments: List<String>,
     quotes: List<QuoteLink> = emptyList(),
+    revision: Long? = null,
 ) =
     SessionCall(
         SessionMethods.editQueued,
@@ -693,6 +694,7 @@ fun editQueuedMessage(
             require(validMessage(text, attachments.isNotEmpty()))
             put("session", entityId(session))
             put("entry", entry)
+            revision?.let { put("revision", it) }
             put("text", text)
             if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             if (attachments.isNotEmpty()) {

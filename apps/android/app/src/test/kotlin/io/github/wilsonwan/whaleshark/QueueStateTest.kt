@@ -577,6 +577,24 @@ class QueueStateTest {
     }
 
     @Test
+    fun staleEditKeepsTheDraftAndSendsTheOpenedRevision() = runTest {
+        openEditable(listOf(JsonObject(queued() + ("revision" to JsonPrimitive(1)))))
+        act(QueueAction.EDIT)
+        val changed = queued(text = "read this", files = true)
+        fake.setQueue("s", listOf(JsonObject(changed + ("revision" to JsonPrimitive(2)))))
+        testScheduler.runCurrent()
+        controls.input.edit("mine")
+        fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(1), edits.single()["revision"])
+        assertEquals("mine", controls.draft.text)
+        assertEquals("one", controls.editing)
+        assertEquals("read this", rows.single().text)
+        assertEquals(2, rows.single().attachments.size)
+    }
+
+    @Test
     fun aRefusedOrLostChangeIsKeptAndCanBeSavedAgain() = runTest {
         openEditable(listOf(queued()))
         act(QueueAction.EDIT)

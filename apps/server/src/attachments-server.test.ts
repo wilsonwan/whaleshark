@@ -281,7 +281,7 @@ describe("on one server", () => {
     expect(await queueOf(client, session)).toEqual([entry]);
     await edit([third.id, second.id]);
     expect(await queueOf(client, session)).toEqual([
-      { ...entry, text: "changed", attachments: [third, second] },
+      { ...entry, revision: 1, text: "changed", attachments: [third, second] },
     ]);
     expect(statesOf([first.id, second.id, third.id])).toEqual({
       [first.id]: "pending",
