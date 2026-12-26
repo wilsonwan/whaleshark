@@ -794,7 +794,6 @@ function serverHandlers(
   });
   const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
   const reads = { ...forgeReads(forges, parts.db), ...logs.handlers };
-  const gitSlots = new GitWriteSlots();
   const git = new GitReader({
     async comparison(session, run, repository, hidden) {
       const source = sessions.links.pullSource(session);
@@ -817,6 +816,8 @@ function serverHandlers(
     targets: gitTargets,
     log: parts.log,
   });
+  const gitSlots = new GitWriteSlots((dir) => git.clearStatus(dir));
+  parts.onStop(async () => git.clearStatus());
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
     forges,

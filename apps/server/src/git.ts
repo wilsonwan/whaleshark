@@ -22,12 +22,13 @@ import {
 } from "./git-diff.ts";
 import { baseRemote, currentBranch, remoteHead, remoteNames } from "./git-remote.ts";
 import type { GitOutput, RunGit } from "./git-run.ts";
-import { readStatus } from "./git-status.ts";
+import { readStatus, type KeepStatusPage, type StatusPage } from "./git-status.ts";
 import {
   checkExit,
   decodeLine,
   hiddenFolders,
   outputLines,
+  refCommit,
   maxSmallOutputBytes,
   type GitTargets,
   type Hidden,
@@ -131,6 +132,31 @@ export class GitReader {
     this.#options = options;
   }
 
+  #pages = new Map<
+    string,
+    {
+      folder: string;
+      root: string;
+      head: string | null;
+      after: NonNullable<Result<"git.status">["next"]>;
+      page: StatusPage;
+      timer: unknown;
+    }
+  >();
+  #reading = new Map<string, object>();
+
+  clearStatus(dir?: string) {
+    if (dir === undefined) {
+      this.#reading.clear();
+      for (const key of this.#pages.keys()) this.clearStatus(key);
+      return;
+    }
+    this.#reading.delete(dir);
+    const held = this.#pages.get(dir);
+    if (held) this.#options.clock.clearTimeout(held.timer);
+    this.#pages.delete(dir);
+  }
+
   status(params: ParsedParams<"git.status">): Promise<Result<"git.status">> {
     return this.#logged("git.status", params.target, async (run) => {
       const { targets } = this.#options;
@@ -139,7 +165,32 @@ export class GitReader {
       if (repository === "git-directory")
         return { folder, repository: null, gitDirectory: true as const };
       if (repository === null) return { folder, repository: null };
-      return readStatus(run, folder, repository, undefined, params.after);
+      const { gitDir, root } = repository;
+      const held = this.#pages.get(gitDir);
+      this.clearStatus(gitDir);
+      const request = {};
+      this.#reading.set(gitDir, request);
+      const keep: KeepStatusPage = (head, after, page) => {
+        if (this.#reading.get(gitDir) !== request) return;
+        if (this.#pages.size >= 2) this.clearStatus(this.#pages.keys().next().value!);
+        const timer = this.#options.clock.setTimeout(() => this.clearStatus(gitDir), 15_000);
+        this.#pages.set(gitDir, { folder, root, head, after, page, timer });
+      };
+      try {
+        if (
+          held &&
+          held.folder === folder &&
+          held.root === root &&
+          held.after.group === params.after?.group &&
+          held.after.path === params.after.path &&
+          held.head === (await refCommit({ run, repository }, "HEAD")) &&
+          this.#reading.get(gitDir) === request
+        )
+          return await held.page(keep);
+        return await readStatus(run, folder, repository, undefined, params.after, keep);
+      } finally {
+        if (this.#reading.get(gitDir) === request) this.#reading.delete(gitDir);
+      }
     });
   }
 

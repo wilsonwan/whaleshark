@@ -126,6 +126,8 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(line("Line 1, added: after")).assertIsDisplayed()
         tag("change-1").assertDoesNotExist()
         assertEquals(2, fake.params("git.diff").size)
+        write("Line 1, removed: before", "Keep this?")
+        tag("comment-1").assertTextContains("Keep this?")
     }
 
     @Test

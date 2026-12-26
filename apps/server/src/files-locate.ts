@@ -22,6 +22,7 @@ export function locate(
   paths: readonly string[],
   names: readonly string[],
   root: string,
+  complete = true,
 ): Array<string | null> {
   const wanted = names.map((name) => inside(name, root));
   const byLastPart = new Map<string, string[]>();
@@ -30,7 +31,9 @@ export function locate(
   const candidates = wanted.map((name) => {
     if (name === undefined) return [];
     const same = byLastPart.get(lastPart(name))!;
-    return same.includes(name) ? [name] : same.filter((path) => path.endsWith(`/${name}`));
+    if (same.includes(name)) return [name];
+    if (!complete) return [];
+    return same.filter((path) => path.endsWith(`/${name}`));
   });
   const said = new Set(candidates.flatMap((found) => (found.length === 1 ? found : [])));
   return candidates.map((found) => {

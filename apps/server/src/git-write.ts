@@ -31,6 +31,7 @@ import {
   hiddenFolders,
   maxSmallOutputBytes,
   outputLines,
+  refCommit,
   type GitTargets,
   type Repository,
   type Run,
@@ -126,15 +127,22 @@ const operationNames: Readonly<Record<NonNullable<GitRepository["operation"]>, s
  */
 export class GitWriteSlots {
   #held = new Set<string>();
+  #invalidate: (gitDir: string) => void;
+
+  constructor(invalidate: (gitDir: string) => void = () => {}) {
+    this.#invalidate = invalidate;
+  }
 
   /** Runs `work` holding the slot of `gitDir`, or fails at once with `git_busy` when it is held. */
   async hold<T>(gitDir: string, work: () => Promise<T>): Promise<T> {
     if (this.#held.has(gitDir)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
     this.#held.add(gitDir);
+    this.#invalidate(gitDir);
     try {
       return await work();
     } finally {
       this.#held.delete(gitDir);
+      this.#invalidate(gitDir);
     }
   }
 }
@@ -1205,30 +1213,7 @@ class FolderFinder {
   }
 }
 
-export async function refCommit(
-  scene: Pick<Scene, "run" | "repository">,
-  ref: string,
-  lookup: "revision" | "exact" = "revision",
-): Promise<string | null> {
-  const output = await scene.run({
-    cwd: scene.repository.root,
-    args:
-      lookup === "exact"
-        ? ["show-ref", "--verify", "--hash", ref]
-        : ["rev-parse", "--verify", "-q", ref],
-    maxStdout: maxSmallOutputBytes,
-    overflow: "fail",
-  });
-  if (output.code !== 0) return null;
-  const [id] = outputLines(output.stdout, 1);
-  if (id === undefined || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) {
-    throw new MethodError(
-      errorCode.gitFailed,
-      "Git gave the commit's id in a form the server cannot read.",
-    );
-  }
-  return id;
-}
+export { refCommit };
 
 const commitHooks = ["pre-commit", "prepare-commit-msg", "commit-msg"];
 

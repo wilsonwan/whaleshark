@@ -330,6 +330,24 @@ test("switching Git ranges reads files added elsewhere", async () => {
   await within(panel).findByRole("region", { name: "fresh, New" });
 });
 
+test("Show more keeps a staged deletion beside its replacement", async () => {
+  const { user, git } = start();
+  const read = git.status;
+  vi.spyOn(git, "status").mockImplementation(async (id, after) => {
+    const file = after ? { path: "foo", worktree: "new" } : { path: "foo", head: "old" };
+    replaceRepository(git, id, { files: [file] });
+    const result = await read(id);
+    if (!result.ok || after) return result;
+    return { ok: true, value: { ...result.value, next: { group: 1, path: "foo" } } };
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await within(panel).findByRole("region", { name: "foo, Staged" });
+  await user.click(await within(panel).findByText("Show more"));
+  await within(panel).findByRole("region", { name: "foo, New" });
+  expect(within(panel).getByRole("region", { name: "foo, Staged" })).toBeTruthy();
+});
+
 test("Show more appends the next Changes page", async () => {
   const { user, git } = start();
   const read = git.status;

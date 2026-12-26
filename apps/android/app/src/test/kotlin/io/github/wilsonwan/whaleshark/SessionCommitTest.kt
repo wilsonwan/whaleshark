@@ -672,6 +672,66 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun anExclusionBeyondTheFirstPageSurvivesRefreshAndCommit() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-auto-stage")
+        openList(fake)
+        val files = fake.files
+        files.status = files.status(files.changed("a"), files.changed("z"))
+        openChanges()
+        way("choose-files")
+        press("choose-1")
+        val partial = "truncated" to JsonPrimitive(true)
+        files.status = files.status(files.changed("a")).with(partial)
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        files.after["git.commit"] = files.status(files.changed("b")).with(partial)
+        tag("git-message").performTextInput("Commit a")
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.stage").single().paths())
+        tag("git-message").performTextInput("Commit b")
+        way("commit-only")
+        assertEquals(2, fake.params("git.commit").size)
+        assertEquals(listOf("b"), fake.params("git.stage").last().paths())
+    }
+
+    @Test
+    fun refreshKeepsTheChosenFilesOnLaterPages() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a", "modified", null)
+        val b = files.changed("b", "modified", null)
+        val z = files.changed("z")
+        val all = files.status(a, b, z)
+        files.status = all
+        openChanges()
+        way("choose-files")
+        press("choose-2")
+        val counts = "counts" to all.getValue("repository").jsonObject.getValue("counts")
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(b, z).with(counts)
+            else
+                buildJsonObject {
+                    val first = files.status(a).with("truncated" to JsonPrimitive(true), counts)
+                    for ((key, value) in first) put(key, value)
+                    putJsonObject("next") {
+                        put("group", 1)
+                        put("path", "a")
+                    }
+                }
+        }
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        tag("git-message").performTextInput("Keep both")
+        way("commit-only")
+        assertEquals(listOf("a", "b"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
     fun onlyTheChosenFilesAreStaged() = runTest {
         val fake = openList()
         val files = fake.files
