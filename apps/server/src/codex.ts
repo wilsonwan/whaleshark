@@ -408,6 +408,7 @@ class CodexSession implements AdapterSession {
       clean: open.clean,
       clock,
       report: (works) => this.#report({ type: "background", works }),
+      protectFiles: (running) => this.#report({ type: "background-files", running }),
       request: (method, params) => this.#request(method, params),
     });
     if (open.promptSuggestions)
@@ -790,7 +791,7 @@ class CodexSession implements AdapterSession {
 
   #notification(method: string, params: unknown): void {
     if (this.#over || this.#failure) return;
-    this.#background.notification(method, params);
+    this.#background.notification(method, params, this.#turn === undefined);
     if (method === "account/rateLimits/updated") return this.#limits.update(params);
     if (method === "mcpServer/startupStatus/updated") return this.#tools?.notification(params);
     if (method === "thread/settings/updated") return this.#settings(params);
@@ -1105,9 +1106,9 @@ class CodexSession implements AdapterSession {
       this.stoppingBackground = this.#endBackground().finally(() => {
         this.stoppingBackground = undefined;
       });
+    if (ended && !stopped) void this.#background.turnEnded();
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);
-    if (ended && !stopped) void this.#background.turnEnded();
     if (ended && !ended.compact && this.#thread && event.type === "turn-ended")
       this.#suggestions?.turnEnded(this.#thread, ended.id, event.outcome === "done");
   }

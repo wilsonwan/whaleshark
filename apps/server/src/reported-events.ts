@@ -21,6 +21,7 @@ export const itemEvents: ReadonlySet<AdapterEvent["type"]> = new Set([
 /** What an agent may still report about itself or an earlier turn after it was given a new one. */
 export function besideTheTurn(event: AdapterEvent): boolean {
   switch (event.type) {
+    case "background-files":
     case "commands":
     case "context":
     case "limits":

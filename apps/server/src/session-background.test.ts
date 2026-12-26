@@ -318,6 +318,15 @@ test("a stop while no turn runs closes the agent, and with it what runs in the b
   expect(h.notices(id)).toEqual([]);
 });
 
+test("a stop between turns closes the agent with an unconfirmed command", async () => {
+  const h = setup();
+  const id = await h.running();
+  h.report({ type: "background-files", running: true });
+  h.done();
+  await h.sessions.stop({ session: id });
+  expect(h.agent.last().closes).toBe(1);
+});
+
 test("one is stopped alone, and one that ended cannot be", async () => {
   const h = setup();
   const id = await h.running();

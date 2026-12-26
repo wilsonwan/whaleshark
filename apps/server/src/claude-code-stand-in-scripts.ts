@@ -67,8 +67,8 @@ export interface StandInPlayer {
   uuid(): string;
   /** Every message the conversation knows, the running one last. */
   told(): readonly string[];
-  /** Resolves once the folder has no file `.git/hold`, with which a test keeps the agent waiting. */
-  released(): Promise<void>;
+  /** Waits for the test to remove the named file from `.git`, by default `hold`. */
+  released(gate?: string): Promise<void>;
   /** Writes a file itself, as a tool of a real agent does. */
   saveFile(path: string, text: string): void;
   readonly version: string;
@@ -878,6 +878,7 @@ async function playWrite(player: StandInPlayer, tool: "Write" | "Bash"): Promise
   await message.end();
   player.saveFile(path, content);
   await toolResult(player, id, { text: "Done", structured: {} });
+  await player.released("finish");
   await closeWith(player, `Wrote ${name}`);
 }
 
@@ -1316,6 +1317,11 @@ export const standInScripts: Record<string, StandInScript> = {
     await singleUsage(2, 0.000002)(player);
   },
   background: backgroundCommand(300),
+  async "write-background"(player) {
+    await player.released();
+    await backgroundCommand(3_600_000)(player);
+    void player.released("background").then(() => player.saveFile("app.ts", "background\n"));
+  },
   "background-long": backgroundCommand(3_600_000),
   "background-in-turn": backgroundCommand(50, (player) => player.sleep(400)),
   "background-interrupt": backgroundCommand(3_600_000, (player) => player.sleep(60_000)),

@@ -203,6 +203,11 @@ if (args[0] === "--version") {
       send({id,error:null,result:{turnId:"turn-1"}});
       send({method:"item/started",params:{threadId:thread,turnId:"turn-1",item:{type:"userMessage",id:"user",clientId:message.params.clientUserMessageId,content:[]}}});
       send({method:"turn/completed",params:{threadId:thread,turn:{id:"turn-1",status:"completed"}}});
+    } else if (env.FAKE_COMMAND && method === "turn/interrupt") {
+      send({id,result:{}});
+      send({method:"turn/completed",params:{threadId:thread,turn:{id:"turn-1",status:"interrupted"}}});
+    } else if (env.FAKE_COMMAND && method === "thread/backgroundTerminals/clean") {
+      send({id,error:{code:-32601,message:"Method not found"}});
     } else if (method === "turn/start") {
       const turn = "turn-" + ++turns;
       const answer = { id, result: { turn: { id: turn, status: "inProgress", items: [], error: null } } };
@@ -211,7 +216,28 @@ if (args[0] === "--version") {
         params: { threadId: thread, turn: { id: turn, status: "completed", items: [], error: null } },
       };
       const reply = () => process.stdout.write([answer, end].map((each) => JSON.stringify(each) + "\\n").join(""));
-      if(env.FAKE_PROMPT){
+      const whenReleased = (run) => {
+        const released = setInterval(() => {
+          if (!fs.existsSync(env.FAKE_TURN_WAIT)) return;
+          clearInterval(released);
+          run();
+        }, 10);
+      };
+      if(env.FAKE_COMMAND){
+        const child = env.FAKE_COMMAND === "child";
+        const command = (phase) => send({method:"item/"+phase,params:{threadId:child?"child":thread,turnId:turn,item:{
+          type:"commandExecution",id:"cmd",command:"make",cwd:process.cwd(),processId:"p",source:"unifiedExecStartup",
+          status:phase==="started"?"inProgress":"completed",commandActions:[],aggregatedOutput:null,exitCode:null,durationMs:null
+        }}});
+        send(answer);
+        if(child) {
+          send(end);
+          whenReleased(() => {
+            command("started");
+            command("completed");
+          });
+        } else command("started");
+      } else if(env.FAKE_PROMPT){
         send(answer);
         send(prompt(turn));
         if(env.FAKE_PROMPT==="eof")process.stdout.end();
@@ -226,13 +252,7 @@ if (args[0] === "--version") {
         process.stdout.end(()=>process.exit(1));
       } else if(env.FAKE_SWITCH) send(answer);
       else if (!env.FAKE_TURN_WAIT) reply();
-      else {
-        const released = setInterval(() => {
-          if (!fs.existsSync(env.FAKE_TURN_WAIT)) return;
-          clearInterval(released);
-          reply();
-        }, 10);
-      }
+      else whenReleased(reply);
     }
   };
   let buffer = "";
@@ -406,6 +426,41 @@ describe("open", () => {
     sessions.push(session);
     return { session, events: given.events, logs: given.logs, drops: given.drops, raw: given.raw };
   }
+
+  test("a child command between turns protects files until it ends", async () => {
+    const release = join(root, "release");
+    const { session, events, raw } = await open(harness(), {
+      FAKE_COMMAND: "child",
+      FAKE_TURN_WAIT: release,
+    });
+    await session.startTurn("hi", []);
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+    writeFileSync(release, "");
+    await vi.waitFor(
+      () => expect(raw.some((line) => line.includes("item/completed"))).toBe(true),
+      wait,
+    );
+    expect(events.filter((event) => event.type === "background-files")).toEqual([
+      { type: "background-files", running: true },
+      { type: "background-files", running: false },
+    ]);
+  });
+
+  test("an interrupt protects files and closes Codex after unsupported cleanup", async () => {
+    const { session, events, raw } = await open(harness(), { FAKE_COMMAND: "interrupt" });
+    await session.startTurn("hi", []);
+    await vi.waitFor(
+      () => expect(raw.some((line) => line.includes("item/started"))).toBe(true),
+      wait,
+    );
+    session.interrupt();
+    await vi.waitFor(
+      () => expect(raw.some((line) => line.includes("Method not found"))).toBe(true),
+      wait,
+    );
+    expect(events).toContainEqual({ type: "background-files", running: true });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+  });
 
   describe("prompt suggestions", () => {
     const samples = (h: Harness) =>

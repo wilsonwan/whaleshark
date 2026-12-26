@@ -488,8 +488,8 @@ async function play(message: Incoming): Promise<void> {
     },
     next: (prefix) => `${prefix}_${++counter}`,
     uuid: () => `${processId}-0000-4000-8000-${String(++counter).padStart(12, "0")}`,
-    released: async () => {
-      while (existsSync(".git/hold")) await pause(20);
+    released: async (gate = "hold") => {
+      while (existsSync(`.git/${gate}`)) await pause(20);
     },
     saveFile: (path, text) => writeFileSync(path, text),
     told: () => transcript.flatMap(({ told }) => told ?? []),
