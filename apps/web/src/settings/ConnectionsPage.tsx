@@ -5,6 +5,8 @@ import {
   LinuxHere,
   LinuxLifetime,
   NewerServer,
+  foundInstallation,
+  useSetupRows,
   ServerSetup,
   SetupMessage,
   UpdateAll,
@@ -162,6 +164,7 @@ function MachineRow({
   const { entry, state } = row;
   const installing = !!useInstallStep(row.id);
   const installFailed = useInstallFailed(row.id);
+  const found = foundInstallation(state, useSetupRows()[row.id]?.info);
   const summary = installing ? installingSummary : row.summary;
   const way = wayTo(row);
   const phones = useConnectedPhones(row.id);
@@ -209,7 +212,11 @@ function MachineRow({
         </FoldButton>
         <span className="flex items-center gap-2 text-small text-muted">
           <StateDot tone={summary.tone} />
-          {summary.tone === "connected" ? "Connected" : summary.text}
+          {summary.tone === "connected"
+            ? "Connected"
+            : found && !installing && row.active
+              ? "Server installed"
+              : summary.text}
         </span>
         {connects ? (
           <Button

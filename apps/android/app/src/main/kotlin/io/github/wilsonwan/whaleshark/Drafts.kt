@@ -290,9 +290,23 @@ internal class Drafts(
         if (warning != null) warnings[to] = warning
     }
 
+    fun unsentMessageCount(machine: String): Int {
+        val messages =
+            messagePlaces(machine).sumOf { key ->
+                val writing = listOfNotNull(entries[key], asides[key]).count { !it.empty }
+                writing + kept(key).size + outbox[key].count { it.state != UnsentState.TAKEN }
+            }
+        return messages + answers.writtenCount(machine)
+    }
+
+    private fun messagePlaces(machine: String) =
+        (entries.keys + asides.keys + later.keys + outbox.places(machine)).filter {
+            it.machine == machine
+        }
+
     fun waitingSessions(machine: String) =
-        (entries.keys + asides.keys + later.keys + outbox.places(machine))
-            .filter { it.machine == machine && it.request == null }
+        messagePlaces(machine)
+            .filter { it.request == null }
             .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX) }
             .distinct()
 

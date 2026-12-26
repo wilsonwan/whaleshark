@@ -7,6 +7,7 @@ import { inSentence, useMachineName, useNoticeMachine } from "../machines/name";
 import { useConnection, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import {
+  foundInstallation,
   CheckAgain,
   needsLinux,
   offer,
@@ -125,7 +126,11 @@ export function ConnectionNotice({
         <ServerSetup state={state} />
       </Notice>
     );
-  const known = hasData ? undefined : noticeText(state, machine, status.tooOld, !!linux);
+  const known = hasData
+    ? undefined
+    : foundInstallation(state, rows[state.machine]?.info)
+      ? { title: `Whaleshark is installed on ${inSentence(machine.name)}.` }
+      : noticeText(state, machine, status.tooOld, !!linux);
   const without = state.state === "not-installed" && state.reason === "no-linux";
   const text = known && without && setup ? setupNotice(setup) : known;
   const inLinux = !!text && !!linux && machine.local && state.state !== "connected";

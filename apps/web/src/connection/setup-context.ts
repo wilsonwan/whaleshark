@@ -5,6 +5,7 @@ export interface Row {
   info?: SetupReport;
   needsProbe?: boolean;
   result?: SetupReply;
+  failedProbe?: "automatic" | "manual";
   progress?: Progress;
   /** The last install on another computer failed, and the person did not dismiss it. */
   installFailed?: boolean | "replace";

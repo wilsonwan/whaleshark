@@ -6,6 +6,7 @@ import {
   type Params,
 } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { linkedPlaces } from "./linked-words";
 import { flush } from "../test/server";
 import { hubFeatures, idOf, memoryStorage, testHub, wayTo, type Computer } from "../test/hub";
 
@@ -456,4 +457,32 @@ test("asks a server without the feature nothing", async () => {
   expect(linked.picture().old).toEqual(new Set([attic]));
   expect(methods(third)).toEqual([]);
   expect(third.of("computerLinks.subscribe")).toHaveLength(before);
+});
+
+test("reads the switches again when an older server reports only the hub change", async () => {
+  const all = testHub(["Kiln", "Lamp"]);
+  onTestFinished(all.quit);
+  await flush();
+  for (const one of all.computers) {
+    one.hears = (hub) => {
+      one.answers["computerLinks.subscribe"] = () => ({ ...one.links(), hub });
+      one.tell({ hub });
+    };
+  }
+  await all.hub.choose(kiln);
+  await flush();
+  for (const one of all.computers) {
+    expect(all.linked.picture().states.get(one.id)?.hub).toBe(kiln);
+    expect(one.of("computerLinks.subscribe")).toHaveLength(2);
+  }
+  const places = linkedPlaces(
+    kiln,
+    "Kiln",
+    [{ computer: lamp, name: "Lamp" }],
+    all.hub.picture(),
+    all.linked.picture(),
+  );
+  expect(places).toHaveLength(2);
+  for (const place of places)
+    expect(place.switches).toMatchObject({ uses: { canChange: true }, takes: { canChange: true } });
 });

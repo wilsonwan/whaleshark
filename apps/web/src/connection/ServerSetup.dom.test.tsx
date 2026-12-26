@@ -1002,3 +1002,72 @@ test("a failed attachment can be repaired after checking the entry file", async 
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(api.install).toHaveBeenNthCalledWith(2, forgeId, "replace");
 });
+
+test("a missing server and an installed version never appear together after a check", async () => {
+  const { user, api } = remoteSetup();
+  await screen.findByText("Whaleshark is not installed on Forge.");
+  vi.mocked(api.probe).mockResolvedValue({ ok: true, report: { current: "2.0.1" } });
+  await user.click(await screen.findByRole("button", { name: "Check again" }));
+  await screen.findByText(/carries no server release/);
+  expect(screen.getByText("Installed server 2.0.1")).toBeTruthy();
+  expect(screen.queryByText(/Whaleshark is not installed/)).toBeNull();
+  vi.mocked(api.probe).mockResolvedValue({
+    ok: true,
+    report: { ...available, current: carriedServer.version },
+  });
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  expect(screen.queryByText(/carries no server release/)).toBeNull();
+  expect(screen.queryByText(upToDate)).toBeNull();
+  expect(screen.getByText(/Installed server/)).toBeTruthy();
+  expect(screen.queryByText(/Whaleshark is not installed/)).toBeNull();
+});
+
+test("a failed check clears when the computer connects", async () => {
+  const { machines, fake } = remoteSetup(available, offline, {
+    probe: async (id) =>
+      id === forgeId
+        ? { ok: false, message: "The check was cut off." }
+        : { ok: true, report: { current: null } },
+  });
+  await screen.findByText("The check was cut off.");
+  const dialog = await settings();
+  unfoldComputer("Forge");
+  const connected = sshState(forgeId, connectedState(2));
+  act(() => {
+    machines.set([localSummary(), sshSummary(forgeId, "Forge", connected)]);
+    fake.setState(connected);
+  });
+  expect(dialog.queryAllByText("The check was cut off.")).toHaveLength(0);
+});
+
+test("a late automatic Windows check does not ask for a password beside Connected", async () => {
+  const check = deferred<SetupReply>();
+  const probe = vi.fn<DesktopSetup["probe"]>(async (id) =>
+    id === forgeId ? check.promise : { ok: true, report: { current: null } },
+  );
+  const { user } = remoteSetup(available, connectedState(2), { probe }, false);
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
+  await waitFor(() => expect(probe).toHaveBeenCalledWith(forgeId, "background"));
+  await act(async () => check.resolve({ ok: false, message: "SSH needs you to sign in." }));
+  expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
+  expect(row.queryByText("SSH needs you to sign in.")).toBeNull();
+  unfoldComputer("Forge");
+  await user.click(row.getByRole("button", { name: "Check again" }));
+  expect(await row.findByText("SSH needs you to sign in.")).toBeTruthy();
+});
+
+test("a newer installation replaces the missing description after Check again", async () => {
+  const { user, api } = remoteSetup();
+  await screen.findByText("Whaleshark is not installed on Forge.");
+  vi.mocked(api.probe).mockResolvedValue({
+    ok: true,
+    report: { ...available, current: "3.0.0", system: { ...system, tools: [...system.tools] } },
+  });
+  await user.click(await screen.findByRole("button", { name: "Check again" }));
+  await screen.findByText(/newer than this app/);
+  expect(screen.getByRole("button", { name: "Keep it running" })).toBeTruthy();
+  expect(screen.queryByText(/Whaleshark is not installed/)).toBeNull();
+  const row = within((await settings()).getByRole("group", { name: "Forge" }));
+  expect(await row.findByText("Server installed")).toBeTruthy();
+  expect(row.queryByText(/Whaleshark is not installed/)).toBeNull();
+});

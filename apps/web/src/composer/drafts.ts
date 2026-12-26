@@ -34,7 +34,7 @@ import {
 } from "./draft-store";
 import { tooLong } from "./length";
 import { joinExcerpts, type Excerpt } from "./excerpts";
-import { unsentPlaces, writeUnsent } from "./unsent-store";
+import { readUnsent, unsentPlaces, writeUnsent } from "./unsent-store";
 
 export const sideChatPrefix = "side-chat:";
 
@@ -861,6 +861,20 @@ export function closeMachineDrafts(machine: string, keepUnstored = false) {
     const reopened = draftFor(session, machine);
     reopened.update({ chips: bothChips(interrupted, reopened.read().chips) });
   }
+}
+
+export function unsentMessageCount(machine: string) {
+  const open = drafts.get(machine);
+  const sessions = new Set(open?.keys());
+  for (const place of savedOn(machine)) sessions.add(place.session);
+  let count = 0;
+  for (const session of sessions) {
+    const draft = open?.get(session) ?? new Draft({ machine, session });
+    count += Number(draft.occupied) + draft.read().kept.length;
+  }
+  for (const place of unsentPlaces())
+    if (place.machine === machine) count += readUnsent(place).messages.length;
+  return count;
 }
 
 export function deleteMachineDrafts(machine: string) {

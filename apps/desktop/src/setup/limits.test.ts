@@ -314,6 +314,7 @@ test.each([
       "The setup was cut off. Nothing was installed. The command timed out.",
     );
   expect(message).toContain(check ? "The check was cut off" : "may or may not be done");
+  if (action === "probe") return expect(message).toMatch(/The command timed out\.$/);
   expect(message).toMatch(/Press Check again\.$/);
 });
 test("bounded noise and a remote usage exit stay separate from attach and its login errors", async () => {
@@ -396,4 +397,27 @@ test("where the app is the administrator, it adds the tools that a package manag
     remoteReport("this computer", { ...facts, packages: "none" }, release),
   );
   expect(ownReport("this computer", read(), release).adds).toBeUndefined();
+});
+
+test("a remote check interrupted after login does not ask for another sign-in", async () => {
+  const { answer, child } = await command("probe");
+  child!.err("Permission denied (password).");
+  child!.out("WHALESHARK-SETUP\n");
+  child!.end(255);
+  expect(((await answer) as Error).message).toBe("The check was cut off before it finished.");
+});
+test("a refused check does not assume a Check again button", async () => {
+  const { answer, child } = await command("probe");
+  child!.err("Permission denied (password).");
+  child!.end(255);
+  expect(((await answer) as Error).message).toBe(
+    "The check was cut off before it finished. SSH needs you to sign in or check the host key.",
+  );
+});
+
+test("a Tailscale sign-in during a check does not assume a Connect button", async () => {
+  const { answer, child } = await command("probe");
+  child!.err("https://login.tailscale.com/example\n");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(((await answer) as Error).message).toBe("Tailscale asks you to sign in.");
 });

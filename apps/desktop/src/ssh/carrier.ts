@@ -344,15 +344,13 @@ export function sshTransport(deps: SshCarrierDeps): SshTransport {
       }
       return { classification, outcome };
     },
-    explainSetup(printed, code, person) {
+    explainSetup(printed, code, started) {
       if (code !== sshFailedExit) return;
+      if (started) return "";
       const { classification, outcome } = classify(printed, code);
       if (classification === "other") return "The connection closed.";
       if (outcome.state === "needs-person" && outcome.reason !== "host-key-changed")
-        return (
-          "SSH needs you to sign in or check the host key." +
-          (!person && windows ? " Press Check again." : "")
-        );
+        return "SSH needs you to sign in or check the host key.";
       return "message" in outcome ? outcome.message : "";
     },
   };

@@ -97,8 +97,13 @@ private fun CodeEntry(first: Boolean, start: Boolean, text: String, paste: (Stri
 private fun warning(address: Address) =
     "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
-private fun removalText(machine: Machine?) =
+private fun removalText(machine: Machine?, count: Int) =
     "Remove ${machine?.name} from this phone?" +
+        when (count) {
+            0 -> ""
+            1 -> " This deletes 1 unsent message on this phone."
+            else -> " This deletes $count unsent messages on this phone."
+        } +
         (if (machine?.serverId == null) "" else " You can connect it again later.") +
         "\n\nThe key of this phone stays on the computer. To take it away as well, open " +
         "Whaleshark on the computer, go to Settings, then Connections, and remove " +
@@ -407,7 +412,7 @@ internal fun MachineForm(
         null -> Unit
         "remove" ->
             Confirm(
-                removalText(machine),
+                removalText(machine, old?.let { shell.drafts.unsentMessageCount(it.id) } ?: 0),
                 "Remove connection",
                 close,
             ) {

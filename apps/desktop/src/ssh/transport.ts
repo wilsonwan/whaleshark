@@ -79,5 +79,5 @@ export interface Transport {
   /** The computer answered, at a learned address or by the way that was opened last. */
   answered?(way?: PlacedWay): void;
   /** Why a setup script did not run, or undefined when the exit code is the script's own. */
-  explainSetup(printed: Printed, code: number, person: boolean): string | undefined;
+  explainSetup(printed: Printed, code: number, started: boolean): string | undefined;
 }

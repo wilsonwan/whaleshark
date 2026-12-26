@@ -286,3 +286,16 @@ test("disconnect from the first progress notification ends sign-in before sendin
   ).rejects.toThrow("cancelled");
   expect(spawned[0]!.child.written).toEqual([]);
 });
+
+test("a connected background check cannot assume a Check again button", async () => {
+  const { run, spawned, link, prompts } = await fixture(true);
+  const result = expect(run({ kind: "background" })).rejects.toThrow(
+    /check was cut off.*host key\.$/,
+  );
+  await advance();
+  spawned[1]!.child.err("Permission denied (password).");
+  spawned[1]!.child.end(255);
+  link!.close();
+  prompts.close();
+  await result;
+});

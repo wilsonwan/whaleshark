@@ -231,7 +231,8 @@ export class ComputerLinks {
   /** Links belong to one hub, and end with it. */
   hubChanged(): void {
     const { hub } = this.#store.kept;
-    if (hub === null || hub === this.#options.hub.id) return;
+    if (hub === null) return this.#changed();
+    if (hub === this.#options.hub.id) return;
     this.#dropTo(() => true);
     this.#dropFrom(() => true);
     this.#store.clear();
