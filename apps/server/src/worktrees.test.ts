@@ -1244,6 +1244,15 @@ describe("rolling back a planned worktree", () => {
     expect(scene.logs.at(-1)).toMatch(/^Worktree roll-back for the project .* ended with ok after/);
   });
 
+  test("rolling back a symbolic branch preserves main", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "linked" });
+    git(env, made.folder, "switch", "--detach");
+    git(env, repo, "symbolic-ref", `refs/heads/${made.branch}`, "refs/heads/main");
+    await scene.worktrees.rollBack(scene.project, planOf(made));
+    expect(branches()).toEqual(["main", made.branch]);
+  });
+
   test("a branch another record holds is kept, and one this record holds goes", async () => {
     const scene = open();
     const made = await create(scene, { hint: "held" });

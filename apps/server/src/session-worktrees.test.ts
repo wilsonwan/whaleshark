@@ -35,7 +35,7 @@ import { piStandIn } from "./test-setups.ts";
 import { sessionTools } from "./tools/session-tools.ts";
 import { presenceLimitMs, systemPresenceFiles, type PresenceFiles } from "./worktree-presence.ts";
 import { waitForStep, watchedClock } from "./worktree-test-support.ts";
-import { submodulesMessage } from "./worktrees.ts";
+import { maxListingBytes, submodulesMessage } from "./worktrees.ts";
 import {
   branches,
   dataDir,
@@ -612,6 +612,20 @@ describe("worktrees at start-up", () => {
     expect(scene.logs.filter((line) => line.includes(root))).toEqual([]);
   });
 
+  test("startup keeps the last branch holding the original base after an amend", async () => {
+    const first = await open();
+    write(repo, "original");
+    commitAll(env, repo, "original");
+    const commit = head(repo);
+    makeCreating(first, { folder: join(root, "made"), branch: "topic", commit });
+    git(env, repo, "commit", "--amend", "-m", "replacement");
+    const scene = await open({ db: first.db });
+    await scene.recovered;
+    expect(branches()).toContain("topic");
+    expect(head(repo, "topic")).toBe(commit);
+    expect(rows(scene, "worktrees")).toEqual([]);
+  });
+
   test("a roll-back that cannot read the branch keeps its record, and the next start-up deletes the branch", async () => {
     const first = await open();
     const made = join(root, "made");
@@ -917,6 +931,56 @@ describe("checking and removing a session's worktree", () => {
       await scene.call("worktrees.remove", { session: id, fingerprint: result.check.fingerprint }),
     ).toEqual({ removed: true });
     expect(existsSync(folder)).toBe(false);
+  });
+
+  test("removing a worktree with a symbolic branch preserves main", async () => {
+    const scene = await open();
+    const session = await scene.start({ branch: "topic" });
+    git(env, (await scene.details(session)).folder, "switch", "--detach");
+    git(env, repo, "symbolic-ref", "refs/heads/topic", "refs/heads/main");
+    const check = await scene.call("worktrees.check", { session });
+    const result = await scene.call("worktrees.remove", {
+      session,
+      fingerprint: check.fingerprint,
+    });
+    expect(branches()).toContain("main");
+    expect(check.branch.delete).toBe(false);
+    expect(result).toEqual({ removed: true });
+    expect(branches()).toContain("topic");
+  });
+
+  test("removal keeps the last copy if another branch disappears during deletion", async () => {
+    const steps = steppedGit(["update-ref"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await scene.start({ branch: "topic" });
+    const { folder } = await scene.details(session);
+    write(folder, "only");
+    commitAll(env, folder, "only");
+    git(env, repo, "branch", "holder", "topic");
+    const tip = head(repo, "topic");
+    const check = await scene.call("worktrees.check", { session });
+    expect(check.branch.delete).toBe(true);
+    const removing = scene.call("worktrees.remove", { session, fingerprint: check.fingerprint });
+    await waitForStep(steps, "update-ref");
+    git(env, repo, "branch", "-D", "holder");
+    steps.open("update-ref");
+    expect(await removing).toEqual({ removed: true });
+    expect(branches()).toContain("topic");
+    expect(head(repo, "topic")).toBe(tip);
+  });
+
+  test("removal finishes with the branch kept when the list of holders is too large", async () => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" for-each-ref --contains="*) head -c ${maxListingBytes + 1} /dev/zero; exit 0;; esac`,
+    );
+    const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await scene.start({ branch: "topic" });
+    expect(await scene.checkThenRemove(session)).toEqual({ removed: true });
+    expect((await scene.details(session)).state).toBe("removed");
+    expect(branches()).toContain("topic");
   });
 
   test("a branch with commits found nowhere else is kept, unless the removal asks to delete it", async () => {

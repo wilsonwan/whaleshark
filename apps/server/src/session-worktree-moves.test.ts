@@ -324,6 +324,24 @@ describe("move guards and recovery", () => {
     }
   });
 
+  test("a failed move from detached HEAD releases the session and keeps the only branch", async () => {
+    git(env, repo, "checkout", "--detach");
+    write(repo, "only");
+    commitAll(env, repo);
+    const tip = head(repo);
+    const scene = await open();
+    write(repo, "new/a", "new");
+    const session = await inProject(scene, await scene.add(join(repo, "new")));
+    await expect(
+      scene.call("sessions.moveToWorktree", { session, branch: "topic" }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(head(repo, "topic")).toBe(tip);
+    expect(worktreeList()).toEqual([repo]);
+    expect(moveRow(scene)).toBeUndefined();
+    expect(privateRefs()).toBe("");
+    await scene.call("sessions.send", { session, text: "continue" });
+  });
+
   test("counts busy sessions in the same checkout, but allows another linked checkout", async () => {
     write(repo, "nested/x", "x");
     commitAll(env, repo);

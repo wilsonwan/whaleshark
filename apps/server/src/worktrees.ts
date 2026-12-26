@@ -1138,13 +1138,10 @@ export class Worktrees {
       if (confirm) throw folderLeft();
       return this.#logKept(plan, kept);
     }
+    const deletion = await branchDeletion(budget.run, located.root, branch, commit, false);
     await confirm?.();
-    await budget.git({
-      cwd: located.root,
-      args: ["update-ref", "-d", `refs/heads/${branch}`, commit],
-      maxStdout: maxSmallOutputBytes,
-      overflow: "drop",
-    });
+    if (!deletion) return this.#logKept(plan, "its deletion could not be verified");
+    await budget.git(deletion);
     if ((await branchTip(budget, located, branch)) === commit) {
       throw new MethodError(errorCode.gitFailed, "The worktree's branch could not be deleted.");
     }
@@ -1305,6 +1302,7 @@ export class Worktrees {
           tip !== null &&
           unpushed.count === 0 &&
           !unpushed.more &&
+          (await directBranch(budget.run, located.root, worktree.branch)) &&
           (await this.#branchUse(budget, located, worktree, record !== null)) === null,
       },
       head,
@@ -1651,23 +1649,11 @@ export class Worktrees {
     }
     const ref = "refs/heads/" + branch;
     const cwd = located.root;
-    let transaction: Buffer | undefined;
-    if (cleanup) {
-      if (!(await directBranch(budget.run, cwd, branch))) return false;
-      const verify = deleteUnpushed ? "" : await otherBranch(budget.run, cwd, ref, tip);
-      if (verify === undefined) return false;
-      transaction = Buffer.from(verify + "option no-deref\0delete " + ref + "\0" + tip + "\0");
-    }
+    const deletion = await branchDeletion(budget.run, cwd, branch, tip, deleteUnpushed);
+    if (!deletion) return false;
     let deleted: GitOutput;
     try {
-      deleted = await budget.git({
-        cwd,
-        ...(transaction
-          ? { args: ["update-ref", "--stdin", "-z"], input: transaction }
-          : { args: ["update-ref", "-d", ref, tip] }),
-        maxStdout: maxSmallOutputBytes,
-        overflow: "fail",
-      });
+      deleted = await budget.git(deletion);
     } catch (error) {
       if (!cleanup || !(error instanceof MethodError)) throw error;
       return this.#branchGone(cwd, ref);
@@ -1713,6 +1699,30 @@ export async function directBranch(run: Run, cwd: string, branch: string) {
     overflow: "fail",
   });
   return result.code === 1;
+}
+
+async function branchDeletion(
+  run: Run,
+  cwd: string,
+  branch: string,
+  tip: string,
+  deleteUnpushed: boolean,
+) {
+  const ref = "refs/heads/" + branch;
+  try {
+    if (!(await directBranch(run, cwd, branch))) return;
+    const verify = deleteUnpushed ? "" : await otherBranch(run, cwd, ref, tip);
+    if (verify === undefined) return;
+    return {
+      cwd,
+      args: ["update-ref", "--stdin", "-z"],
+      input: Buffer.from(verify + "option no-deref\0delete " + ref + "\0" + tip + "\0"),
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail" as const,
+    };
+  } catch (error) {
+    if (!(error instanceof MethodError)) throw error;
+  }
 }
 
 async function otherBranch(run: Run, cwd: string, ref: string, tip: string) {
