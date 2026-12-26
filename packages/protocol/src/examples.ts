@@ -2,7 +2,7 @@ import { accessNumberExamples } from "./access-examples.ts";
 import type { AgentVariable } from "./agent-variables.ts";
 import type { AgentPreferences } from "./directory.ts";
 import type { MessageType } from "./messages.ts";
-import type { EventName, MethodName } from "./methods.ts";
+import type { CallName, EventName, MethodName } from "./methods.ts";
 import { nextTimes } from "./schedule-time.ts";
 import type { Schedule } from "./schedules.ts";
 
@@ -1744,6 +1744,114 @@ const scheduleCheck = {
   approved: true,
 };
 const checkedSchedule = { ...schedule, check: scheduleCheck };
+const hookKey = { id: "W6Kc9Bc5A0MSYJj9_rPFQw" };
+const hookPlan = {
+  name: "Check issues",
+  enabled: true,
+  project: apiId,
+  prompt: "Check {{issue.title}}",
+  agent: "claudecode",
+  model: "sonnet",
+  thinkingLevel: "high",
+  mode: "ask",
+  sender: "github",
+  filter: {
+    events: ["issues"],
+    conditions: [
+      { path: "action", op: "is", text: "opened" },
+      { path: "issue.state", op: "is-not", text: "closed" },
+      { path: "issue.labels.0.name", op: "contains", text: "bug" },
+      { path: "issue.title", op: "exists", text: "" },
+    ],
+  },
+  perHour: 10,
+};
+const hook = {
+  ...hookPlan,
+  ...hookKey,
+  createdAt: 100,
+  updatedAt: 100,
+  wrongSignatures: 2,
+  address: `https://hooks.kite.ts.net:8443/hook/${hookKey.id}`,
+};
+const outsideHooks = {
+  to: "anyone",
+  is: "step",
+  confirm: "hooks.kite.ts.net",
+  notes: [],
+  signedIn: true,
+};
+const hookStatus = { on: true, outside: outsideHooks };
+const received = {
+  id: "dg5EFnr-836G3mGtYtOeSQ",
+  at: 110,
+  deliveryId: "issue-1",
+  event: "issues",
+  bytes: 120,
+  kept: true,
+};
+const started = { ...received, outcome: "started", session: otherSessionId };
+const webhookExamples = {
+  "webhooks.status": {
+    params: [{}],
+    result: [{ on: false, closed: "Only the hub receives webhooks." }, hookStatus],
+  },
+  "webhooks.set": {
+    params: [
+      { on: true, to: "anyone" },
+      { on: true, to: "anyone", name: outsideHooks.confirm },
+      { on: false, to: "here" },
+    ],
+    result: [hookStatus, { on: false }],
+  },
+  "webhooks.list": { params: [{}], result: [{ webhooks: [hook] }] },
+  "webhooks.create": { params: [hookPlan], result: [{ webhook: hook, secret: "first-example" }] },
+  "webhooks.update": {
+    params: [{ ...hookKey, ifUpdatedAt: 100, enabled: false }],
+    result: [{ webhook: { ...hook, enabled: false, updatedAt: 101 } }],
+  },
+  "webhooks.delete": { params: [hookKey], result: [{}] },
+  "webhooks.newSecret": {
+    params: [hookKey],
+    result: [{ webhook: hook, secret: "second-example" }],
+  },
+  "webhooks.deliveries": {
+    params: [hookKey],
+    result: [
+      {
+        deliveries: [
+          started,
+          {
+            ...received,
+            id: "fg5EFnr-836G3mGtYtOeSQ",
+            outcome: "failed",
+            reason: "Folder missing",
+          },
+          ...["filtered", "too-old", "seen", "over-limit", "too-large", "off"].map(
+            (outcome, i) => ({
+              ...received,
+              id: String(i) + received.id.slice(1),
+              kept: false,
+              event: null,
+              deliveryId: null,
+              outcome,
+            }),
+          ),
+        ],
+      },
+    ],
+  },
+  "webhooks.again": {
+    params: [{ ...hookKey, delivery: received.id }],
+    result: [{ delivery: { ...started, id: "ag5EFnr-836G3mGtYtOeSQ" } }],
+  },
+};
+const webhookDirectory = {
+  epoch,
+  previous: 90,
+  seq: 91,
+  entities: [{ kind: "webhooks", id: "machine", seq: 91, data: { revision: 1 } }],
+};
 const scheduleExamples = {
   "schedules.create": {
     params: [scheduleChange, { ...scheduleChange, script: scheduleCheck.script }],
@@ -5633,7 +5741,7 @@ const attachmentRefusals = [
   refusal(864, "invalid_params", "The transfer 1 is already open on this connection"),
 ];
 
-function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
+function requests(method: CallName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
     id: firstId + index,
@@ -7188,6 +7296,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
     ...requests("settings.update", 31100, [forwardSetting]),
+    ...Object.entries(webhookExamples).flatMap(([name, examples], index) =>
+      requests(name as CallName, 34000 + index * 10, examples.params),
+    ),
     ...Object.entries(scheduleExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 3200 + index * 10, examples.params),
     ),
@@ -7492,6 +7603,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
       "GitHub did not merge this pull request: Required checks are failing.",
     ),
     ...replies(31100, settingsUpdate.result),
+    ...Object.values(webhookExamples).flatMap((examples, index) =>
+      replies(34000 + index * 10, examples.result),
+    ),
     ...Object.values(scheduleExamples).flatMap((examples, index) =>
       replies(3200 + index * 10, examples.result),
     ),
@@ -7568,7 +7682,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...terminalsResync.map((data) => ({ type: "event", name: "terminals.resync", data })),
     ...childDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     { type: "event", name: "directory.changed", data: forwardChange },
-    ...[...scheduleDirectory, ...missionDirectory].map((data) => ({
+    ...[...scheduleDirectory, webhookDirectory, ...missionDirectory].map((data) => ({
       type: "event",
       name: "directory.changed",
       data,
@@ -8337,7 +8451,7 @@ const filesLocate = {
 };
 
 export const methodExamples: Record<
-  MethodName,
+  CallName,
   { params: readonly unknown[]; result: readonly unknown[] }
 > = {
   ping: { params: [{}], result: [{}] },
@@ -8604,6 +8718,7 @@ export const methodExamples: Record<
   "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
   ...pullWriteExamples,
+  ...webhookExamples,
   ...scheduleExamples,
   ...missionExamples,
 };
@@ -8617,6 +8732,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
     ...childDirectory,
     forwardChange,
     ...scheduleDirectory,
+    webhookDirectory,
     ...missionDirectory,
     accessChange,
   ],

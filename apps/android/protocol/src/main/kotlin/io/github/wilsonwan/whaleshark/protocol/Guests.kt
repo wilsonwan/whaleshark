@@ -129,7 +129,7 @@ object Guests {
     private const val MAX_ADDRESS_LENGTH = 500
     private val id = Regex("[A-Za-z0-9_-]{16}")
     private const val LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-    private val publicName = Regex("(?:$LABEL\\.){2,}$LABEL")
+    internal val publicName = Regex("(?:$LABEL\\.){2,}$LABEL")
     private val stepLink = Regex("https://(?:login\\.)?tailscale\\.com/[\\x21-\\x7e]*")
 
     /** [name] as servers take it for a guest, or null when nothing of it is left. */
@@ -178,7 +178,7 @@ object Guests {
     private fun Fields.optionalName(key: String) =
         if (key in json) matching(key, publicName, MAX_PUBLIC_NAME_LENGTH) else null
 
-    private fun readOutside(f: Fields) =
+    internal fun readOutside(f: Fields) =
         GuestsOutside(
             f.oneOf("to", GuestAudience.entries) { it.wire },
             f.oneOf("is", GuestWay.entries) { it.wire },
