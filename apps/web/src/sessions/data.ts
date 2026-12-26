@@ -391,6 +391,8 @@ export type Delivery = "start" | "steer" | "queue";
   taken; a `follow-up` waits for a turn to end. `unknown` is a kind this app does not know.
 */
 export interface QueueEntry {
+  held?: boolean;
+  reused?: readonly string[];
   revision?: number;
   id: string;
   from?: { session: string };
@@ -661,7 +663,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   copySession: (session: string, item: string) => Promise<Outcome<string>>;
   /** The session's queue, oldest first. */
   queue: (session: string) => Promise<Outcome<readonly QueueEntry[]>>;
-  unqueue: (session: string, entry: string) => Promise<Outcome<void>>;
+  unqueue: (session: string, entry: string, revision?: number) => Promise<Outcome<void>>;
   /** Changes a waiting message in its place. `attachments` are all it carries from now on. */
   editQueued: (
     session: string,
@@ -673,7 +675,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Puts a waiting message right before another one, or at the end for null. */
   moveQueued: (session: string, entry: string, before: string | null) => Promise<Outcome<void>>;
   /** Sends a waiting message ahead of the others, into the running turn if there is one. */
-  sendQueued: (session: string, entry: string) => Promise<Outcome<void>>;
+  sendQueued: (session: string, entry: string, revision?: number) => Promise<Outcome<void>>;
   /** Puts a message that `unqueue` removed a moment ago back in its place. */
   restoreQueued: (session: string, entry: string) => Promise<Outcome<void>>;
   /** The agent's models, in the agent's order. Without `refresh` they may be 10 minutes old. */

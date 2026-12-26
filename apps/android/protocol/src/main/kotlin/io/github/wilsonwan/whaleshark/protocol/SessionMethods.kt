@@ -653,17 +653,18 @@ fun validMessage(text: String, hasAttachments: Boolean = false) =
 fun readQueue(session: String) =
     SessionCall(SessionMethods.queue, buildJsonObject { put("session", entityId(session)) })
 
-private fun queuedEntry(session: String, entry: String) = buildJsonObject {
+private fun queuedEntry(session: String, entry: String, revision: Long? = null) = buildJsonObject {
     require(queueId.matches(entry))
+    revision?.let { put("revision", it) }
     put("session", entityId(session))
     put("entry", entry)
 }
 
-fun unqueueMessage(session: String, entry: String) =
-    SessionCall(SessionMethods.unqueue, queuedEntry(session, entry))
+fun unqueueMessage(session: String, entry: String, revision: Long? = null) =
+    SessionCall(SessionMethods.unqueue, queuedEntry(session, entry, revision))
 
-fun sendQueuedMessage(session: String, entry: String) =
-    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry))
+fun sendQueuedMessage(session: String, entry: String, revision: Long? = null) =
+    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry, revision))
 
 fun restoreQueuedMessage(session: String, entry: String) =
     SessionCall(SessionMethods.restoreQueued, queuedEntry(session, entry))

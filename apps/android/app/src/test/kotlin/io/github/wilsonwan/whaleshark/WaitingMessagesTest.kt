@@ -22,9 +22,9 @@ class WaitingMessagesTest : ConversationFixture() {
         val fake =
             open(0) {
                 drop()
-                features = listOf(QUEUE_EDITS, QUEUE_ACTIONS)
+                features = listOf(QUEUE_EDITS, QUEUE_ACTIONS, QUEUE_ACTION_REVISIONS, HELD_MESSAGES)
                 connect()
-                if (steer) capabilities("steer") else capabilities()
+                if (steer) capabilities("steer", "files", "images") else capabilities()
                 setQueue("s", entries.toList())
                 play("s", Turn.QUESTION)
             }
@@ -60,6 +60,45 @@ class WaitingMessagesTest : ConversationFixture() {
         settle()
         reply.complete(Unit)
         return fake
+    }
+
+    @Test
+    fun aHeldMessageDoesNotPromiseAutomaticDelivery() = runTest {
+        openRunning(JsonObject(three[0] + ("held" to JsonPrimitive(true))))
+        tag("remove-a").assertExists()
+        text("Waits until it is done").assertDoesNotExist()
+        tag("stop").performClick()
+        settle()
+        tag("remove-a").assertExists()
+        text("Waits until you continue").assertDoesNotExist()
+    }
+
+    @Test
+    fun expiredUndoKeepsFileReuseWhenSendingFromTheBox() = runTest {
+        val row =
+            JsonObject(queued(files = true) + ("reused" to JsonArray(listOf(JsonPrimitive("A")))))
+        val fake = openRunning(row)
+        tag("remove-one").performClick()
+        settle()
+        fake.failNext("sessions.restoreQueued", "not_found", "too late")
+        tag("undo-one").performClick()
+        settle()
+        tag("send").performClick()
+        settle()
+        assertEquals(JsonPrimitive(true), fake.params("sessions.send").single()["again"])
+    }
+
+    @Test
+    fun aHeldMessageShowsHowToSendItAndRemovalUsesItsRevision() = runTest {
+        val row =
+            JsonObject(
+                three[0] + mapOf("held" to JsonPrimitive(true), "revision" to JsonPrimitive(2))
+            )
+        val fake = openRunning(row)
+        await(hasText("Delivery uncertain. Use Send now to retry."))
+        tag("remove-a").performClick()
+        settle()
+        assertEquals(JsonPrimitive(2), fake.params("sessions.unqueue").single()["revision"])
     }
 
     @Test
@@ -216,7 +255,7 @@ class WaitingMessagesTest : ConversationFixture() {
         tag("now-b").performClick()
         settle()
         assertEquals(
-            listOf(sendQueuedMessage("s", "b").params),
+            listOf(sendQueuedMessage("s", "b", 0).params),
             fake.params("sessions.sendQueued"),
         )
         await(hasText("second") and hasText("Waiting for the agent"))

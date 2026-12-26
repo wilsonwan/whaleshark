@@ -34,6 +34,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   changedSettingsFeature,
+  queueActionRevisionsFeature,
   changedVariablesFeature,
   replaceSideChatFeature,
   replaceVariableFeature,
@@ -1463,6 +1464,14 @@ export function createServerSource(
     status.state.state === "connected" &&
     status.state.features.includes(feature);
 
+  function queueAction(session: string, entry: string, revision?: number) {
+    return {
+      session,
+      entry,
+      ...(announces(queueActionRevisionsFeature) && revision !== undefined && { revision }),
+    };
+  }
+
   function addedProject({ project }: Result<"projects.add">): Project {
     const { id, name, path, trust } = project;
     return {
@@ -2022,7 +2031,9 @@ export function createServerSource(
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
-        entries.map(({ id, kind, text, at, attachments, from, revision }) => ({
+        entries.map(({ id, kind, text, at, attachments, from, revision, held, reused }) => ({
+          ...(reused && { reused }),
+          ...(held && { held }),
           ...(revision !== undefined && { revision }),
           id,
           kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
@@ -2032,8 +2043,10 @@ export function createServerSource(
           ...(attachments && { attachments }),
         })),
       ),
-    unqueue: async (session, entry) =>
-      leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
+    unqueue: async (session, entry, revision) =>
+      leftQueue(
+        await call("sessions.unqueue", queueAction(session, entry, revision), () => undefined),
+      ),
     editQueued: async (session, entry, text, attachments, revision) => {
       const params = {
         session,
@@ -2047,13 +2060,12 @@ export function createServerSource(
     },
     moveQueued: async (session, entry, before) =>
       leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
-    sendQueued: async (session, entry) =>
+    sendQueued: async (session, entry, revision) =>
       leftQueue(
         await call(
           "sessions.sendQueued",
           {
-            session,
-            entry,
+            ...queueAction(session, entry, revision),
             ...(hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
           },
           () => undefined,

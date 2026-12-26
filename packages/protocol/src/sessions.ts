@@ -220,6 +220,8 @@ export const queueEntrySchema = z
   .object({
     /** Unique within the session. */
     id: queueEntryIdSchema,
+    held: z.boolean().optional(),
+    reused: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
     revision: safeCount().optional(),
     kind: boundedText(maxQueueEntryKindLength),
     text: attachedMessageTextSchema,
@@ -243,6 +245,7 @@ export const sessionsQueueResultSchema = z.object({
 });
 
 export const sessionsUnqueueParamsSchema = z.object({
+  revision: safeCount().optional(),
   session: entityIdSchema,
   entry: queueEntryIdSchema,
 });
@@ -278,6 +281,7 @@ export const sessionsMoveQueuedResultSchema = z.object({});
  */
 export const sessionsSendQueuedParamsSchema = z.object({
   quickReply: z.literal(true).optional(),
+  revision: safeCount().optional(),
   session: entityIdSchema,
   entry: queueEntryIdSchema,
 });

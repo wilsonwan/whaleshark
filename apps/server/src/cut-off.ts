@@ -199,6 +199,10 @@ export class CutOffStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS later_denials (
+      setting TEXT NOT NULL REFERENCES settings(name) ON DELETE CASCADE,
+      instruction TEXT NOT NULL
+    ) STRICT`);
   }
 
   saveRecovery(session: string, recovery: Recovery): void {
@@ -251,6 +255,12 @@ export class CutOffStore {
   }
 
   deferInstead(session: string, text: string): void {
+    if (this.#instead.has(session)) {
+      this.#db
+        .prepare("INSERT INTO later_denials (setting,instruction) VALUES (?,?)")
+        .run("instead:" + session, text);
+      return;
+    }
     this.#db
       .prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)")
       .run("instead:" + session, text);
@@ -259,6 +269,18 @@ export class CutOffStore {
 
   instead(session: string): string | undefined {
     return this.#instead.get(session);
+  }
+
+  consumeInstead(session: string): void {
+    const name = "instead:" + session;
+    const next = this.#db
+      .prepare(`DELETE FROM later_denials WHERE rowid =
+      (SELECT min(rowid) FROM later_denials WHERE setting = ?) RETURNING instruction`)
+      .get(name);
+    if (!next) return this.clearInstead(session);
+    const text = String(next.instruction);
+    this.#db.prepare("UPDATE settings SET value = ? WHERE name = ?").run(text, name);
+    this.#instead.set(session, text);
   }
 
   clearInstead(session: string): void {

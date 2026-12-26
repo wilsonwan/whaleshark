@@ -120,6 +120,7 @@ test("a message that waits keeps its key through a restart, its own turn and bei
   await send(later, session, "silent now");
   await waitForEmptyQueue(later, session);
   await send(later, session, "silent first", first, "queue");
+  await send(later, session, "silent removed", removed, "queue");
   expect(await users(later, session)).toEqual([
     expect.objectContaining({ text: "slow" }),
     expect.objectContaining({ text: "silent now" }),

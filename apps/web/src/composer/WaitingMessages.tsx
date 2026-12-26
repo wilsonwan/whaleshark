@@ -28,6 +28,7 @@ import { Revealed } from "../ui/Revealed";
 import { useLeaving } from "./leaving";
 import { tooLong } from "./length";
 import {
+  backAgain,
   changeLeftText,
   keepEdit,
   machineOf,
@@ -179,19 +180,21 @@ export function WaitingMessages({
   const sendNow = (entry: QueueEntry) => {
     if (!canAct) return taking.take(entry, "send");
     onSent();
-    void run(entry, () => source.sendQueued(session.id, entry.id)).then((outcome) => {
-      if (!outcome.ok) return;
-      expect((all) =>
-        running
-          ? all.map((other) => (other.id === entry.id ? { ...other, kind: "steer" } : other))
-          : all.filter(({ id }) => id !== entry.id),
-      );
-    });
+    void run(entry, () => source.sendQueued(session.id, entry.id, entry.revision ?? 0)).then(
+      (outcome) => {
+        if (!outcome.ok) return;
+        expect((all) =>
+          running
+            ? all.map((other) => (other.id === entry.id ? { ...other, kind: "steer" } : other))
+            : all.filter(({ id }) => id !== entry.id),
+        );
+      },
+    );
     onDone();
   };
 
   const remove = (entry: QueueEntry) => {
-    const removal = run(entry, () => source.unqueue(session.id, entry.id));
+    const removal = run(entry, () => source.unqueue(session.id, entry.id, entry.revision ?? 0));
     if (canAct) add(rows, entry, removal);
     else
       void removal.then(({ ok }) => {
@@ -208,7 +211,7 @@ export function WaitingMessages({
       const { text, chips } = draft.read();
       draft.update({
         text: [text, entry.text].filter(Boolean).join("\n"),
-        chips: [...chips, ...uploaded(entry.attachments)],
+        chips: [...chips, ...backAgain(uploaded(entry.attachments), entry.reused)],
         failure,
       });
     };

@@ -1064,12 +1064,15 @@ function serverHandlers(
   }
   function send(params: ParsedParams<"sessions.send">, call?: Call) {
     if (missions.toldInstead(params)) return {};
-    const deliver = () =>
-      sessions.send(
-        params.quickReply && call?.features?.includes(quickRepliesFeature)
-          ? { ...params, [quickMessage]: true }
-          : params,
-      ).pending ?? {};
+    const deliver = sessions.beforeStop(
+      params.session,
+      () =>
+        sessions.send(
+          params.quickReply && call?.features?.includes(quickRepliesFeature)
+            ? { ...params, [quickMessage]: true }
+            : params,
+        ).pending ?? {},
+    );
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
       params.session,
@@ -1639,11 +1642,14 @@ function serverHandlers(
     "sessions.sendQueued": (params, call) =>
       sessions.inWorktree(
         params.session,
-        () =>
-          sessions.sendQueued(
-            params,
-            params.quickReply && call?.features?.includes(quickRepliesFeature),
-          ).pending ?? {},
+        sessions.beforeStop(
+          params.session,
+          () =>
+            sessions.sendQueued(
+              params,
+              params.quickReply && call?.features?.includes(quickRepliesFeature),
+            ).pending ?? {},
+        ),
       ),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),

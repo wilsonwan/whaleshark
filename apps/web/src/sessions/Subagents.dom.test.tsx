@@ -601,11 +601,11 @@ describe("where a session comes from", () => {
     expect(action(1, "Edit")).toBeTruthy();
     expect(action(0, "Open session Session c")).toBeTruthy();
     await user.click(action(1, "Remove"));
-    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f");
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f", 0);
     act(() => source.setQueue("a", [{ ...held, id: "next" }]));
     await waitFor(() => expect(rows().map((row) => row.textContent)).toContain("Removed·Undo"));
     await user.click(screen.getByRole("button", { name: "Send now" }));
-    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "next");
+    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "next", 0);
   });
 
   const question = questionRequest();

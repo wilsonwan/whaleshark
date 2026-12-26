@@ -105,7 +105,7 @@ export interface SessionAttachments {
   removeFiles(ids: readonly string[]): void;
   /**
    * Checks a message's attachments before anything changes, in this order: each names a stored
-   * attachment, else `not_found`; each is pending, or sent with `again`, else `already_sent`; the
+   * attachment, else `not_found`; each is pending, or sent with `again` true or listing its id, else `already_sent`; the
    * limit on their total size holds, else `invalid_params`; the agent takes each kind, else
    * `unsupported`.
    */
@@ -113,10 +113,10 @@ export interface SessionAttachments {
     ids: readonly string[],
     agent: string,
     takes: AdapterCapabilities,
-    again?: boolean,
+    again?: boolean | readonly string[],
   ): StoredAttachment[];
   requireFiles(attachments: readonly StoredAttachment[]): void;
-  /** Links pending attachments to a queue entry. Run it in the caller's transaction. */
+  /** Links new or reused attachments to a queue entry. Run it in the caller's transaction. */
   queue(ids: readonly string[], sessionId: string, entryId: string, now: number): void;
   /** Marks attachments sent. Run it in the caller's transaction. */
   send(ids: readonly string[], now: number): void;
@@ -131,8 +131,8 @@ export interface SessionAttachments {
   ofEntry(sessionId: string, entryId: string): StoredAttachment[];
   /** The attachments of a session's queue entries, by entry. */
   ofSession(sessionId: string): Map<string, StoredAttachment[]>;
-  /** Makes a queue entry's attachments pending again. Run it in the caller's transaction. */
-  returnEntry(sessionId: string, entryId: string, now: number): void;
+  /** Returns previously sent ids and makes the other attachments pending. Run it in the caller's transaction. */
+  returnEntry(sessionId: string, entryId: string, now: number): string[];
   handed(attachments: readonly StoredAttachment[]): AdapterAttachment[];
   /** Keeps attachments from pruning and from making room, until `release` with the same owner. */
   hold(owner: object, ids: readonly string[]): void;
@@ -391,7 +391,7 @@ export class Attachments implements SessionAttachments {
     ids: readonly string[],
     agent: string,
     takes: AdapterCapabilities,
-    again = false,
+    again: boolean | readonly string[] = false,
   ): StoredAttachment[] {
     const seen = new Set<string>();
     const found = ids.map((id) => {
@@ -408,7 +408,11 @@ export class Attachments implements SessionAttachments {
       }
       return attachment;
     });
-    const sent = found.find(({ state }) => state !== "pending" && !(again && state === "sent"));
+    const sent = found.find(({ state, id }) => {
+      if (state === "pending") return false;
+      const reusable = typeof again === "boolean" ? again : again.includes(id);
+      return state !== "sent" || !reusable;
+    });
     if (sent !== undefined) {
       throw new MethodError(
         errorCode.alreadySent,
@@ -528,8 +532,8 @@ export class Attachments implements SessionAttachments {
     return entries;
   }
 
-  returnEntry(sessionId: string, entryId: string, now: number): void {
-    this.#store.returnEntry(sessionId, entryId, now);
+  returnEntry(sessionId: string, entryId: string, now: number): string[] {
+    return this.#store.returnEntry(sessionId, entryId, now);
   }
 
   handed(attachments: readonly StoredAttachment[]): AdapterAttachment[] {

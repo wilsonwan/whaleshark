@@ -67,6 +67,9 @@ export function WaitingRow({
       aria-describedby={word ? undefined : descriptionId}
       className={cx("group shrink-0 rounded-row", dragged && "bg-control")}
     >
+      {entry.held && entry.kind === "follow-up" && (
+        <div className="text-muted text-sm">Delivery uncertain. Use Send now to retry.</div>
+      )}
       {sender && !word && <OriginLine label="From" origin={sender} />}
       <div className={rowLook}>
         {move && (
