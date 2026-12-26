@@ -2080,6 +2080,7 @@ export function createServerSource(
     },
     projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
     removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
+    startGit: (target) => call("git.init", { target }, () => undefined),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
     moveToWorktree: async (session, branch) => {
       const server = state;

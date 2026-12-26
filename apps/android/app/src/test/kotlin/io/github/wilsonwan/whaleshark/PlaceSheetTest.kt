@@ -55,6 +55,25 @@ class PlaceSheetTest : ShellFixture() {
         params("sessions.start").last()["worktree"]?.jsonObject?.get("base")
 
     @Test
+    fun aWorktreeNeedsTheFirstCommit() = runTest {
+        openBox(
+            buildJsonObject {
+                for ((field, value) in bases(false)) put(field, value)
+                putJsonObject("current") {
+                    put("branch", "main")
+                    put("commit", JsonNull)
+                }
+                putJsonArray("local") {}
+                putJsonArray("remote") {}
+                putJsonObject("default") { put("kind", "current") }
+            }
+        )
+        tap("new-place")
+        tap("place-worktree")
+        compose.onNodeWithText(FIRST_COMMIT).assertExists()
+    }
+
+    @Test
     fun theChosenBranchNamesTheChipAndStartsTheWorktree() = runTest {
         val fake = openBox(bases(byDefault = false))
         tag("new-place").assertContentDescriptionEquals("Where to work: Folder")

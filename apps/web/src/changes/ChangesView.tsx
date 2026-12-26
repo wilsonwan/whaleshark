@@ -24,7 +24,8 @@ import {
   type RefObject,
 } from "react";
 import { lineCounts, type FileChange, type Hunk } from "../diff";
-import { errorCode, gitCommitsFeature } from "@whaleshark/protocol";
+import { errorCode, gitCommitsFeature, gitInitFeature } from "@whaleshark/protocol";
+import { StartGit, insideRepository } from "../git";
 import { gitStoreFor } from "../git/holder";
 import { diffContent, fileLists, hiddenDiffText, type FileRow } from "../git/model";
 import { PathText } from "../git/PathText";
@@ -702,28 +703,58 @@ function useFolderStatus(session: Session, branch: string | undefined) {
   return { store, status, last, freshStatus, isRead };
 }
 
-function Uncommitted({
-  session,
+function GitChanges({
   branch,
-  look,
-  list,
-  arranged,
-}: {
-  session: Session;
+  selected,
+  select,
+  showUncommitted,
+  ...props
+}: ComparisonProps & {
   branch?: string;
-  look: Look;
-  list: boolean;
-  arranged: Arranged;
+  selected?: BranchCommit;
+  select: (item?: BranchCommit) => void;
+  showUncommitted: () => void;
 }) {
-  const { store, status, last, freshStatus } = useFolderStatus(session, branch);
-  const repository = last?.repository;
-  const rows = useMemo(() => {
-    if (!repository) return [];
-    const lists = fileLists(repository);
-    return [...lists.conflicts, ...lists.staged, ...lists.changes];
-  }, [repository]);
-  const { setKeys } = arranged;
-  useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
+  const { session, look } = props;
+  const { store, status, last, freshStatus, isRead } = useFolderStatus(session, branch);
+  const offersInit = hasFeature(useConnection(), gitInitFeature);
+  const plain = last?.repository === null && !last.gitDirectory;
+  const { setKeys } = props.arranged;
+  useEffect(() => {
+    if (!last?.repository) setKeys([]);
+  }, [last, setKeys]);
+  const wasPlain = useRef(false);
+  useEffect(() => {
+    if (wasPlain.current && last?.repository) showUncommitted();
+    wasPlain.current = plain;
+  }, [plain, last, showUncommitted]);
+  if (last?.gitDirectory)
+    return <p className="px-3 py-2 text-muted">This folder holds Git data.</p>;
+  if (plain)
+    return (
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-muted">
+        <p>This folder is not a Git repository.</p>
+        {offersInit && <StartGit target={{ session: session.id }} reload={store.refresh} />}
+      </div>
+    );
+  const read = isRead ? freshStatus : undefined;
+  const note = last?.repository && last.folder !== last.repository.root && (
+    <p className="px-3 py-2 text-muted">{insideRepository}</p>
+  );
+  if (look.range === "base")
+    return (
+      <>
+        {note}
+        <ComparedFiles {...props} status={read} />
+      </>
+    );
+  if (look.range === "commits")
+    return (
+      <>
+        {note}
+        <Commits {...props} selected={selected} select={select} status={read} />
+      </>
+    );
   if (status.kind === "failed" && !last)
     return (
       <>
@@ -736,9 +767,78 @@ function Uncommitted({
         />
       </>
     );
-  if (!last) return <Status>Reading changes…</Status>;
-  if (repository === null || repository === undefined)
-    return <p className="px-3 py-2 text-muted">This folder is not a Git repository.</p>;
+  if (!last?.repository) return <Status>Reading changes…</Status>;
+  return (
+    <>
+      {note}
+      <Uncommitted
+        {...props}
+        first={last}
+        repository={last.repository}
+        freshStatus={freshStatus}
+        refresh={store.refresh}
+      />
+    </>
+  );
+}
+
+function Uncommitted({
+  session,
+  look,
+  list,
+  arranged,
+  repository,
+  first,
+  refresh,
+  freshStatus,
+}: ComparisonProps & {
+  repository: NonNullable<GitStatus["repository"]>;
+  first: GitStatus;
+  refresh: () => void;
+  freshStatus: GitStatus | null;
+}) {
+  const source = useGitSource();
+  const [loaded, setLoaded] = useState<{
+    first: GitStatus;
+    repository: typeof repository;
+    next: GitStatus["next"];
+    busy?: boolean;
+    failure?: string;
+  }>();
+  const page =
+    loaded?.first === first
+      ? loaded
+      : { first, repository, next: first.next, busy: false, failure: undefined };
+  const listed = page.repository;
+  async function more() {
+    if (!page.next || page.busy) return;
+    setLoaded({ ...page, busy: true, failure: undefined });
+    const result = await source.status(session.id, page.next);
+    if (!result.ok) {
+      setLoaded({ ...page, busy: false, failure: result.failure.message });
+      return;
+    }
+    const next = result.value.repository;
+    if (!next || next.root !== repository.root || next.head !== repository.head) {
+      setLoaded(undefined);
+      refresh();
+      return;
+    }
+    const entries = new Map(listed.entries.map((entry) => [entry.path, entry]));
+    for (const entry of next.entries) entries.set(entry.path, entry);
+    setLoaded({
+      first,
+      repository: { ...next, entries: [...entries.values()] },
+      next: result.value.next,
+    });
+  }
+  const { busy, failure } = page;
+  const rows = useMemo(() => {
+    const lists = fileLists(listed);
+    return [...lists.conflicts, ...lists.staged, ...lists.changes];
+  }, [listed]);
+  const { setKeys } = arranged;
+  useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
   if (rows.length === 0) return <p className="px-3 py-2 text-muted">No changes to commit</p>;
   const shown: Shown[] = rows.map((row) => ({
     key: row.key,
@@ -761,6 +861,20 @@ function Uncommitted({
             look={look}
           />
         ))}
+        {failure && (
+          <p role="alert" className="px-3 text-error">
+            {failure}
+          </p>
+        )}
+        {page.next ? (
+          <Button disabled={busy} onClick={() => void more()}>
+            Show more
+          </Button>
+        ) : (
+          (listed.truncated || !listed.complete || listed.unlisted > 0) && (
+            <p className="px-3 py-2 text-muted">More changes are not listed here.</p>
+          )
+        )}
       </Scroller>
     </div>
   );
@@ -776,11 +890,6 @@ interface ComparisonProps {
   look: Look;
   list: boolean;
   arranged: Arranged;
-}
-
-function AgainstBase({ branch, ...props }: ComparisonProps & { branch?: string }) {
-  const { freshStatus, isRead } = useFolderStatus(props.session, branch);
-  return <ComparedFiles {...props} status={isRead ? freshStatus : undefined} />;
 }
 
 function ComparedFiles({
@@ -907,19 +1016,18 @@ function updatedCommits(before: BranchCommits | undefined, next: BranchCommits, 
 
 function Commits({
   session,
-  branch,
+  status,
   look,
   list,
   arranged,
   selected,
   select,
 }: ComparisonProps & {
-  branch?: string;
+  status?: GitStatus | null;
   selected?: BranchCommit;
   select: (item?: BranchCommit) => void;
 }) {
   const source = useGitSource();
-  const { freshStatus, isRead } = useFolderStatus(session, branch);
   const [page, setPage] = useState<BranchCommits>();
   const [failure, setFailure] = useState<string>();
   const [request, ask] = useState<{ offset: number }>();
@@ -927,8 +1035,8 @@ function Commits({
     if (!selected) ask({ offset: 0 });
   });
   useEffect(() => {
-    if (isRead) refresh();
-  }, [freshStatus, isRead]);
+    if (status !== undefined) refresh();
+  }, [status]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let live = true;
@@ -1098,7 +1206,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   };
   return (
     <div ref={body} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-line px-3 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-line px-3 py-1.5">
         <div className="w-48 min-w-0">
           <Select
             aria-label="Changes to show"
@@ -1114,8 +1222,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           />
         </div>
         {showingFiles ? (
-          <>
-            <span className="min-w-0 flex-1" />
+          <div className="flex items-center gap-1">
             <IconButton
               label="File list"
               icon={<PanelLeft />}
@@ -1152,7 +1259,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
               icon={<ChevronsDownUp />}
               onClick={() => foldAll(false)}
             />
-          </>
+          </div>
         ) : null}
       </div>
       {find.field}
@@ -1166,8 +1273,10 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           arranged={arranged}
           showUncommitted={() => setRange("uncommitted")}
         />
-      ) : range === "commits" ? (
-        <Commits
+      ) : (
+        <GitChanges
+          key={range}
+          showUncommitted={() => setRange("uncommitted")}
           branch={branch}
           session={session}
           look={look}
@@ -1178,22 +1287,6 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
             select(commit);
             setFolds(new Map());
           }}
-        />
-      ) : range === "base" ? (
-        <AgainstBase
-          session={session}
-          branch={branch}
-          look={look}
-          list={list}
-          arranged={arranged}
-        />
-      ) : (
-        <Uncommitted
-          session={session}
-          branch={branch}
-          look={look}
-          list={list}
-          arranged={arranged}
         />
       )}
       {problem ? (

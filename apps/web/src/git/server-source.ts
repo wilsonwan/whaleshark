@@ -137,7 +137,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
         listeners.delete(listener);
       };
     },
-    status: (session): Promise<Outcome<GitStatus>> => call("git.status", { target: { session } }),
+    status: (session, after): Promise<Outcome<GitStatus>> =>
+      call("git.status", { target: { session }, ...(after && { after }) }),
     diff: (session, request: DiffRequest): Promise<Outcome<GitDiff>> =>
       call("git.diff", {
         target: { session },

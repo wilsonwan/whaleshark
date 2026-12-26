@@ -37,6 +37,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.flow.first
@@ -259,6 +260,7 @@ private fun ColumnScope.ChangesList(
             changes::load,
         )
     }
+    if (repository != null && repository.root != status.folder) GitNote(INSIDE_REPOSITORY)
     changes.failure?.let {
         Column(Modifier.padding(horizontal = reviewSide).padding(top = cornerRoom())) {
             MessageLine(it)
@@ -267,8 +269,14 @@ private fun ColumnScope.ChangesList(
     }
     when {
         status == null -> if (changes.loading) Quiet(LineIcons.clock, "Loading changes…")
+        status.gitDirectory == true -> {
+            Quiet(LineIcons.gitBranch, "This folder holds Git data.")
+            Refresh(changes)
+        }
         repository == null -> {
-            Quiet(LineIcons.gitBranch, "This session's folder is not in a Git repository.")
+            Quiet(LineIcons.gitBranch, "This session's folder is not in a Git repository.") {
+                StartGit(machine, FileTarget.Session(changes.session), changes::load)
+            }
             Refresh(changes)
         }
         repository.entries.isEmpty() && repository.unlisted == 0L -> {
@@ -302,7 +310,19 @@ private fun ColumnScope.ChangesList(
                         }
                     }
                     review(changes, repository.entries, choosing, list)
-                    if (repository.truncated || repository.unlisted > 0 || !repository.complete)
+                    if (status.next != null)
+                        item("more", "action") {
+                            Action(
+                                "Show more",
+                                "more-changes",
+                                Modifier.padding(horizontal = reviewSide),
+                                enabled = !changes.loading,
+                                onClick = changes::moreChanges,
+                            )
+                        }
+                    else if (
+                        repository.truncated || repository.unlisted > 0 || !repository.complete
+                    )
                         item("more", "words") {
                             Caption(
                                 "More changes are not listed here.",

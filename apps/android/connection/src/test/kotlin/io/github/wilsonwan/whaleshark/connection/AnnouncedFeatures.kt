@@ -16,6 +16,8 @@ internal val announcedFeatures =
         "git-commits",
         "git-auto-stage",
         "git-stop",
+        "git-init",
+        "git-status-pages",
         "image-read",
         "session-ports",
         "portForwardStreams",

@@ -87,6 +87,11 @@ export class GitTargets {
 
   /** The repository a folder is in, or null when the folder is not inside a working tree. */
   async repository(run: Run, folder: string): Promise<Repository | null> {
+    const found = await this.discover(run, folder);
+    return found === "git-directory" ? null : found;
+  }
+
+  async discover(run: Run, folder: string): Promise<Repository | "git-directory" | null> {
     const output = await run({
       cwd: folder,
       args: ["rev-parse", "--show-toplevel", "--absolute-git-dir"],
@@ -94,7 +99,8 @@ export class GitTargets {
       overflow: "fail",
     });
     if (output.code !== 0) {
-      if (/not a git repository|must be run in a work tree/.test(output.stderr)) return null;
+      if (output.stderr.includes("must be run in a work tree")) return "git-directory";
+      if (output.stderr.includes("not a git repository")) return null;
       throw new MethodError(
         errorCode.gitFailed,
         gitMessage(output.stderr, [], hiddenFolders(folder)),

@@ -339,7 +339,7 @@ export class Worktrees {
         readTimeLimitMs,
         "Reading the bases did not finish within 30 seconds.",
       );
-      const located = await this.#locate(budget, params.project);
+      const located = await this.#locate(budget, params.project, "bases");
       const defaults = this.#options.projects.worktreeSettings(params.project);
       const names = new NameCheck();
       const current = await this.#current(budget, located, names);
@@ -347,6 +347,7 @@ export class Worktrees {
       const remotes = await this.#remoteNames(budget, located);
       const remote = await this.#remoteBranches(budget, located, remotes, names);
       return {
+        ...(located.sessionPath ? { insideRepository: true as const } : {}),
         current,
         local: local.bases,
         remote: remote.bases,
@@ -627,11 +628,14 @@ export class Worktrees {
     }
   }
 
-  async #locate(budget: Budget, project: string): Promise<Located> {
+  async #locate(budget: Budget, project: string, forMethod?: "bases"): Promise<Located> {
     const { targets } = this.#options;
     const folder = await targets.folder({ project });
-    const repository = await targets.repository(budget.run, folder);
-    if (repository === null) throw new MethodError(errorCode.notARepository, notARepositoryMessage);
+    const repository = await targets.discover(budget.run, folder);
+    if (repository === "git-directory" && forMethod === "bases")
+      throw new MethodError(errorCode.gitFailed, "This folder holds Git data.");
+    if (repository === null || repository === "git-directory")
+      throw new MethodError(errorCode.notARepository, notARepositoryMessage);
     const folders = hiddenFolders(folder, repository.root);
     const output = await budget.git({
       cwd: folder,

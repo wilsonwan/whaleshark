@@ -41,6 +41,8 @@ describe("compatibility", () => {
       "git-folders",
       "git-commits",
       "git-auto-stage",
+      "git-init",
+      "git-status-pages",
       "review-requests",
       "pull-chains",
       "github-repositories",

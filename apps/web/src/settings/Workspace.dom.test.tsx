@@ -10,7 +10,7 @@ import { deferred } from "../test/agents";
 import { project, session } from "../test/sessions";
 import { folder } from "../sessions/mock-folders";
 import { sampleBases } from "../sessions/mock-worktrees";
-import { liveSource, onLocal, result } from "../test/server";
+import { connectedState, liveSource, onLocal, result } from "../test/server";
 
 beforeEach(useFastClock);
 
@@ -505,6 +505,58 @@ describe("Worktrees", () => {
     };
     const path = (index: number) => input("Ignored path " + index);
     const base = () => screen.getByRole("combobox", { name: "Default base" });
+
+    test("a plain folder on an older server has no Git action", async () => {
+      const source = createMockSource({
+        projects: [project("p1")],
+        sessions: [],
+        bases: { p1: null },
+      });
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        state: connectedState(1),
+        live: true,
+        tooOld: false,
+        machine: "Computer",
+      });
+      const { user } = renderApp({ source });
+      await open("projects");
+      await toggleWorktrees(user);
+      await within(screen.getByRole("dialog", { name: "Folders" })).findByText(
+        "This folder does not use Git. Sessions work in the folder itself.",
+      );
+      expect(screen.queryByText("Start Git here")).toBeNull();
+    });
+    test("a plain folder offers Git and then explains when worktrees are available", async () => {
+      const source = createMockSource({
+        projects: [project("p1")],
+        sessions: [],
+        bases: { p1: null },
+      });
+      const { user } = renderApp({ source });
+      await open("projects");
+      await toggleWorktrees(user);
+      await user.click(button("Start Git here"));
+      await screen.findByText("You can use a worktree after the first commit.");
+      expect(path(1).value).toBe(".env");
+      await user.click(button("Add"));
+      expect(path(3).value).toBe("");
+      expect(screen.queryByText("Start Git here")).toBeNull();
+    });
+
+    test("a folder in a repository keeps its worktree settings without offering Git", async () => {
+      const source = createMockSource({
+        projects: [project("p1")],
+        sessions: [],
+        bases: { p1: { ...sampleBases(), insideRepository: true } },
+      });
+      const { user } = renderApp({ source });
+      await open("projects");
+      await toggleWorktrees(user);
+      await screen.findByText("This folder is inside another Git repository.");
+      expect(screen.queryByText("Start Git here")).toBeNull();
+      expect(base()).toBeTruthy();
+    });
 
     test("a project loads its saved base on demand, offers automatic and reflects saved defaults in New session", async () => {
       const bases = sampleBases();

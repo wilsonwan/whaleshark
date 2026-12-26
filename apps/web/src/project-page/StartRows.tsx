@@ -1,7 +1,7 @@
-import { projectChoicesFeature } from "@whaleshark/protocol";
+import { gitInitFeature, projectChoicesFeature } from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { directorySummary } from "../connection";
-import { plainText } from "../git";
+import { StartGit, firstCommit, insideRepository, plainText } from "../git";
 import { ConnectionIcon } from "../machines";
 import {
   ComposerPicker,
@@ -29,6 +29,8 @@ import {
   type Project,
   type ProjectChoices,
   SourceProvider,
+  useConnection,
+  hasFeature,
   useSource,
   useSourceState,
 } from "../sessions";
@@ -36,7 +38,7 @@ import { SettingsGroup, SettingsRow } from "../settings";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { useSelectAction } from "../ui/useSelectAction";
-import { defaultsChanged, useBases } from "../worktrees";
+import { defaultsChanged, needsFirstCommit, useBases } from "../worktrees";
 
 /** The computers of a project that are connected and keep what is chosen for it. */
 export function useStartTargets(entry: JoinedProject) {
@@ -255,16 +257,34 @@ const places = [
   { value: "worktree", label: "A new worktree" },
 ] as const;
 
-/** Nothing for a project without Git, whose sessions always work in its folder. */
 function PlaceRow({ entry, project }: { entry: JoinedProject; project: Project }) {
   const changeAll = useChangeAll(entry);
-  const { bases } = useBases(project.id, "settings");
+  const { bases, failure: problem, reload } = useBases(project.id, "settings");
+  const connection = useConnection();
   const [failure, setFailure] = useState<string | null>(null);
   const { busy, wrapper, run } = useSelectAction();
-  if (!bases) return null;
+  if (!bases)
+    return problem?.code === "not_a_repository" && hasFeature(connection, gitInitFeature) ? (
+      <SettingsRow
+        name="Git"
+        description={connection.source === "server" ? connection.machine : undefined}
+        control={() => <StartGit target={{ project: project.id }} reload={reload} />}
+      />
+    ) : null;
+  const note = bases.insideRepository ? insideRepository : undefined;
+  if (needsFirstCommit(bases))
+    return (
+      <SettingsRow
+        name="Work in"
+        description={note}
+        note={firstCommit}
+        control={() => <span>The folder</span>}
+      />
+    );
   return (
     <SettingsRow
       name="Work in"
+      description={note}
       failure={failure}
       control={(id) => (
         <div ref={wrapper} className="@container w-52 shrink-0">

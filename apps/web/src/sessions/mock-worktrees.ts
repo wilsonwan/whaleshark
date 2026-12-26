@@ -200,6 +200,7 @@ export function mockWorktrees(
     SessionSource,
     | "cleanupPlan"
     | "cleanUp"
+    | "startGit"
     | "listBases"
     | "setWorktreeSettings"
     | "checkWorktree"
@@ -209,6 +210,18 @@ export function mockWorktrees(
   > = {
     cleanupPlan,
     cleanUp,
+    startGit: async (target) => {
+      const project = target.project ?? find(target.session)?.project;
+      if (!project) return failed("Folder not found", "not_found");
+      projects.set(project, {
+        ...sampleBases(),
+        current: { branch: "main", commit: null },
+        default: { kind: "current" },
+        local: [],
+        remote: [],
+      });
+      return ok(undefined);
+    },
     listBases: async (project) => bases(project),
     setWorktreeSettings: async (project, change) => {
       const list = bases(project);

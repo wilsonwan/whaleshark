@@ -1782,7 +1782,18 @@ A `path` or `oldPath` a client sends, and every path in a status or a diff, is:
 
 Anything else fails with `invalid_params`, with a message that does not hold the path. `gitPathSchema` in `src/git.ts` checks these rules. A path may hold any other character, such as a space, a newline or a leading `-`. Git refuses a path that leads through a symbolic link. For an untracked file the server also checks that Git lists exactly that path, and fails with `not_found` otherwise, so no file outside the repository is ever read.
 
+### `git.init`
+
+With `git-init`, send the same `target` as for `git.status`. The server runs `git init` as for a new
+folder and returns `{}`. It refuses a folder already in a repository. For a folder below the root,
+`worktrees.bases` includes `insideRepository: true`. In a bare repository or inside a Git directory,
+`git.status` includes `gitDirectory: true` and `worktrees.bases` fails with `git_failed`.
+
 ### `git.status`
+
+With `git-status-pages`, a cut list includes `next` beside `repository`. Send it back as `after` with
+the same target for the next page. It names the last file by `group` (0 to 3 in the order below)
+and `path`. Each page reads the current folder again and keeps the same entry and byte limits.
 
 It takes `target`. Its result has `folder`, the working folder's real path, and `repository`, the status below, or `null` when the folder is not in a repository.
 

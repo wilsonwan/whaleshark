@@ -1616,6 +1616,7 @@ function serverHandlers(
     "forge.signInStop": ({ run }, call) => gitHubSignIn.stop(run, call),
     ...reads,
     ...writes,
+    "git.init": (params) => gitWriter.init(params),
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.commits": (params) => git.commits(params),

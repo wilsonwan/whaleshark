@@ -224,6 +224,7 @@ object SessionMethods {
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val gitInit = SessionMethod("git.init") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
     val gitCommits = SessionMethod("git.commits", ::readBranchCommits)
@@ -483,6 +484,7 @@ object SessionMethods {
                 stopBackground,
                 setMode,
                 switchAgent,
+                gitInit,
                 gitStatus,
                 gitDiff,
                 gitBaseFiles,

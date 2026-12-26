@@ -26,7 +26,8 @@ import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/SearchSelect";
 import { Switch } from "../ui/Switch";
-import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
+import { firstCommit } from "../git";
+import { BasePicker, BasesStatus, needsFirstCommit, useBases } from "../worktrees/Bases";
 import { check, localZone, preserve, type Definition, type Field, type Time } from "./form";
 import { whole } from "./Links";
 import { hidden, ScriptText } from "./Script";
@@ -217,7 +218,8 @@ export function Editor({
     kind === "new" && projects.some((p) => p.id === project) ? (project ?? null) : null,
     "new-session",
   );
-  const worktree = place.worktree ?? bases?.defaults.worktreeByDefault ?? false;
+  const needsCommit = bases !== null && needsFirstCommit(bases);
+  const worktree = place.worktree ?? (!needsCommit && bases?.defaults.worktreeByDefault) ?? false;
   const base = place.base ?? bases?.default;
   const script = own.script ?? original?.check?.script ?? draft?.script ?? "";
   const useScript = own.useScript ?? (!!original?.check || !!draft?.script);
@@ -409,45 +411,49 @@ export function Editor({
               label="Run in a new worktree"
               error={errorOf("worktree")}
               below={
-                !bases
-                  ? chosenProject && <BasesStatus failure={failure} reload={retry} />
-                  : worktree &&
-                    base && (
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <BasePicker
-                          bases={bases}
-                          value={base}
-                          disabled={false}
-                          onChange={(value) => aim({ base: value ?? undefined })}
+                !bases ? (
+                  chosenProject && <BasesStatus failure={failure} reload={retry} />
+                ) : needsCommit ? (
+                  <span className="text-muted">{firstCommit}</span>
+                ) : (
+                  worktree &&
+                  base && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <BasePicker
+                        bases={bases}
+                        value={base}
+                        disabled={false}
+                        onChange={(value) => aim({ base: value ?? undefined })}
+                      />
+                      {base.kind === "remote" && (
+                        <Checkbox
+                          label="Fetch first"
+                          checked={base.fetch !== false}
+                          onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
                         />
-                        {base.kind === "remote" && (
-                          <Checkbox
-                            label="Fetch first"
-                            checked={base.fetch !== false}
-                            onCheckedChange={(fetch) => aim({ base: { ...base, fetch } })}
-                          />
-                        )}
-                        {hint || hinting ? (
-                          <Input
-                            aria-label="Branch hint"
-                            placeholder="Branch hint"
-                            autoFocus={hinting}
-                            value={hint}
-                            onChange={(e) => aim({ hint: e.target.value })}
-                          />
-                        ) : (
-                          <Button size="small" variant="quiet" onClick={() => startHint(true)}>
-                            Add a branch hint
-                          </Button>
-                        )}
-                      </div>
-                    )
+                      )}
+                      {hint || hinting ? (
+                        <Input
+                          aria-label="Branch hint"
+                          placeholder="Branch hint"
+                          autoFocus={hinting}
+                          value={hint}
+                          onChange={(e) => aim({ hint: e.target.value })}
+                        />
+                      ) : (
+                        <Button size="small" variant="quiet" onClick={() => startHint(true)}>
+                          Add a branch hint
+                        </Button>
+                      )}
+                    </div>
+                  )
+                )
               }
             >
               <Switch
                 aria-label="Run in a new worktree"
                 checked={worktree}
-                disabled={!bases && !worktree}
+                disabled={(!bases || needsCommit) && !worktree}
                 onCheckedChange={(worktree) => aim({ worktree })}
               />
             </Line>

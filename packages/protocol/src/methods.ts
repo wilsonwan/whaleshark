@@ -454,6 +454,7 @@ export const methods = {
     params: timelineUnsubscribeParamsSchema,
     result: timelineUnsubscribeResultSchema,
   },
+  "git.init": { params: gitTargetParamsSchema, result: z.object({}) },
   "git.status": { params: gitStatusParamsSchema, result: gitStatusResultSchema },
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
   "git.commits": { params: gitCommitsParamsSchema, result: gitCommitsResultSchema },

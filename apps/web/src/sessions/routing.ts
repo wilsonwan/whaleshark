@@ -91,6 +91,10 @@ export function routed(
     markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
     switchAgent: (id, ...args) => entity(id, (s, key) => s.switchAgent(key, ...args)),
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
+    startGit: (target) =>
+      target.session !== undefined
+        ? entity(target.session, (s, session) => s.startGit({ session }))
+        : entity(target.project, (s, project) => s.startGit({ project })),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),
     moveToWorktree: async (whole, branch) => {

@@ -560,7 +560,15 @@ describe("status of the files", () => {
     for (let index = 0; index < 100; index++) {
       writeFileSync(join(repo, `a${String(index).padStart(4, "0")}.txt`), "u\n");
     }
-    const repository = await open().repository();
+    const scene = open();
+    const repository = await scene.repository();
+    const page = await scene.reader.status({
+      target: { project: scene.project },
+      after: { group: 2, path: "t0997.txt" },
+    });
+    expect(page.repository?.entries).toHaveLength(202);
+    expect(page.repository?.entries[0]?.path).toBe("t0998.txt");
+    expect(page.repository?.entries.at(-1)?.path).toBe("a0099.txt");
     expect(repository.entries).toHaveLength(1000);
     expect(paths(repository.entries).slice(0, 4)).toEqual([
       "zc.txt",
@@ -1250,6 +1258,17 @@ describe("a failing diff", () => {
 });
 
 describe("the folder and the repository", () => {
+  test("status pages list all new files before the first commit", async () => {
+    for (let i = 0; i < 1001; i++) write(repo, "new" + String(i).padStart(4, "0"), "new");
+    const { reader, project, status } = open();
+    const first = await status();
+    expect(first.repository?.entries).toHaveLength(1000);
+    expect(first.next).toEqual({ group: 3, path: "new0999" });
+    const second = await reader.status({ target: { project }, after: first.next });
+    expect(second.repository?.entries.map((entry) => entry.path)).toEqual(["new1000"]);
+    expect(second.repository?.truncated).toBe(false);
+    expect(second.next).toBeUndefined();
+  });
   test("a folder that is not in a repository has no repository for a status and an error for a diff", async () => {
     const plain = join(root, "plain");
     write(plain, "a.txt", "x\n");
@@ -1265,7 +1284,11 @@ describe("the folder and the repository", () => {
     git(env, root, "clone", "-q", "--bare", repo, bare);
     for (const folder of [bare, join(repo, ".git"), join(repo, ".git", "refs")]) {
       const scene = open(folder);
-      expect(await scene.status(), folder).toEqual({ folder, repository: null });
+      expect(await scene.status(), folder).toEqual({
+        folder,
+        repository: null,
+        gitDirectory: true,
+      });
       expect((await failure(scene.diff("a.txt", "staged"))).code, folder).toBe(
         errorCode.notARepository,
       );

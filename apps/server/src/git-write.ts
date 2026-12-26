@@ -21,6 +21,7 @@ import { chooseRemote, configValue } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
 import { newFileSecrets } from "./likely-secrets.ts";
 import {
+  checkExit,
   hiddenFolders,
   maxSmallOutputBytes,
   outputLines,
@@ -28,6 +29,7 @@ import {
   type Repository,
   type Run,
 } from "./git-target.ts";
+import { initGit } from "./new-folder.ts";
 import { quote } from "./log.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import { maxNameSuffix, suffixed } from "./worktree-names.ts";
@@ -182,6 +184,21 @@ export class GitWriter {
 
   constructor(options: GitWriterOptions) {
     this.#options = options;
+  }
+
+  async init({ target }: ParsedParams<"git.init">): Promise<Result<"git.init">> {
+    const { targets, slots, runGit, clock } = this.#options;
+    const startedAt = clock.now();
+    const cwd = await targets.folder(target);
+    return slots.hold(join(cwd, ".git"), async () => {
+      const folders = hiddenFolders(cwd);
+      const run: Run = (command) =>
+        runGit({ ...command, startedAt, timeLimitMs: initGit.timeLimitMs });
+      if (await targets.discover(run, cwd))
+        throw new MethodError(errorCode.gitFailed, "This folder already uses Git.");
+      checkExit(await run({ cwd, ...initGit }), { folders });
+      return {};
+    });
   }
 
   stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {

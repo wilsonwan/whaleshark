@@ -424,11 +424,89 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun startGitReadsTheSessionAgain() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "git-init"
+        fake.files.status = null
+        fake.answers("git.init") {
+            fake.files.status = fake.files.status(fake.files.untracked("new.txt"))
+            fake.files.diffs["unstaged:new.txt"] = fake.files.diff("new.txt", listOf("x"))
+            buildJsonObject {}
+        }
+        openList(fake)
+        openFiles()
+        tap("start-git")
+        repeat(4) { settle() }
+        val params = fake.params("git.init").single()
+        assertEquals("s1", params["target"]!!.jsonObject["session"]!!.jsonPrimitive.content)
+        awaitFile(0, "new.txt, New, 1 added")
+        tag("start-git").assertDoesNotExist()
+    }
+
+    @Test
+    fun loadMoreChanges() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(files.untracked("b"))
+            else
+                buildJsonObject {
+                    for ((key, value) in files.status(files.untracked("a"))) put(key, value)
+                    putJsonObject("next") {
+                        put("group", 3)
+                        put("path", "a")
+                    }
+                }
+        }
+        for (name in listOf("a", "b")) files.diffs["unstaged:$name"] = files.diff(name, listOf("x"))
+        openFiles()
+        tag("changes").performScrollToNode(hasTestTag("more-changes"))
+        tap("more-changes")
+        repeat(4) { settle() }
+        awaitFile(1, "b, New, 1 added")
+        assertEquals(
+            "a",
+            fake.params("git.status").last()["after"]!!.jsonObject["path"]!!.jsonPrimitive.content,
+        )
+        tag("more-changes").assertDoesNotExist()
+    }
+
+    @Test
+    fun aGitDirectoryDoesNotOfferGit() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "git-init"
+        fake.files.status = buildJsonObject {
+            put("folder", "/work/app/.git")
+            put("repository", JsonNull)
+            put("gitDirectory", true)
+        }
+        openList(fake)
+        openFiles()
+        compose.onNodeWithText("This folder holds Git data.").assertExists()
+        tag("start-git").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFolderInsideARepositorySaysSo() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "git-init"
+        fake.files.status = fake.files.status(folder = "/work/app/sub")
+        openList(fake)
+        openFiles()
+        compose.onNodeWithText(INSIDE_REPOSITORY).assertExists()
+        tag("start-git").assertDoesNotExist()
+    }
+
+    @Test
     fun aFolderOutsideGitSaysSo() = runTest {
         val fake = openList()
         fake.files.status = null
         openFiles()
         compose.onNodeWithText("This session's folder is not in a Git repository.").assertExists()
+        tag("start-git").assertDoesNotExist()
     }
 }
 

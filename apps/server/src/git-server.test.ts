@@ -294,6 +294,40 @@ describe("switching branches", () => {
   });
 });
 
+test("start Git in the session folder without a commit, then list its files and allow worktrees after a commit", async () => {
+  const path = join(root, "start-here");
+  write(path, "note.txt", "hello");
+  write(path, "more/another.txt", "world");
+  const id = await projectAt(path);
+  const target = { session: await startSession(client, "fake", id) };
+  await client.client.call("git.init", { target });
+  const repo = (await status(target)).repository;
+  const created = await client.client.call("projects.create", {
+    parent: root,
+    name: "new-sibling",
+  });
+  expect(repo?.branch).toBe((await status({ project: created.project.id })).repository?.branch);
+  expect(repo?.head).toBeNull();
+  expect(repo?.entries.map(({ kind, path }) => [kind, path])).toEqual([
+    ["untracked", "more/another.txt"],
+    ["untracked", "note.txt"],
+  ]);
+  const bases = () => client.client.call("worktrees.bases", { project: id });
+  expect((await bases()).current.commit).toBeNull();
+  commitAll(env, path, "First");
+  expect((await bases()).current.commit).toBeTruthy();
+  const nested = await projectAt(join(path, "more"));
+  expect((await client.client.call("worktrees.bases", { project: nested })).insideRepository).toBe(
+    true,
+  );
+  for (const existing of [id, nested]) {
+    expect(
+      (await refusal(client.client.call("git.init", { target: { project: existing } }))).code,
+    ).toBe(errorCode.gitFailed);
+  }
+  expect(existsSync(join(path, "more", ".git"))).toBe(false);
+});
+
 describe("git.status and git.diff on the server", () => {
   test("read a project's folder and a session's, with the same result", async () => {
     const session = await startSession(client, "fake", project);
@@ -367,6 +401,7 @@ describe("git.status and git.diff on the server", () => {
     for (const target of [{ project: "no-such-project" }, { session: "no-such-session" }]) {
       for (const refused of [
         await refusal(status(target)),
+        await refusal(client.client.call("git.init", { target })),
         await refusal(diff(target, "a.txt", "staged")),
       ]) {
         expect(refused.code).toBe(errorCode.notFound);

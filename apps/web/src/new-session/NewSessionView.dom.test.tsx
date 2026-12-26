@@ -829,6 +829,20 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByRole("option", { name: "p2" }));
     await waitFor(() => expect(place().textContent).toBe("In the folder"));
   });
+  test("a new repository starts in the folder until the first commit", async () => {
+    const source = setup({
+      ...sampleBases(),
+      current: { branch: "main", commit: null },
+      local: [],
+      remote: [],
+      default: { kind: "current" },
+    });
+    const { user } = renderApp({ source });
+    await screen.findByText("You can use a worktree after the first commit.");
+    await user.type(message(), "hello");
+    expect(send().disabled).toBe(false);
+    expect(place().textContent).toBe("In the folder");
+  });
   test("a project without Git is said as it is, with nothing to try again", async () => {
     const source = setup();
     vi.spyOn(source, "listBases").mockResolvedValue(failed("No Git", "not_a_repository"));

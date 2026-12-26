@@ -5,7 +5,8 @@ import { useSource, useConnection, type Base, type Bases } from "../sessions";
 import { startFailure } from "../sessions/worktree-actions";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
-import { BasePicker, BasesStatus, useBases } from "../worktrees/Bases";
+import { firstCommit } from "../git";
+import { BasePicker, BasesStatus, needsFirstCommit, useBases } from "../worktrees/Bases";
 
 import { remember, useMemory, type WorktreeChoice } from "./memory";
 import { useSavedSetting } from "../saved-settings/store";
@@ -50,7 +51,8 @@ export function useWorktreeChoice(
     stored?.source === source && stored.project === project && stored.machine === machine
       ? stored
       : proposal;
-  const byDefault = bases?.defaults.worktreeByDefault;
+  const needsCommit = bases !== null && needsFirstCommit(bases);
+  const byDefault = needsCommit ? false : bases?.defaults.worktreeByDefault;
   useEffect(() => {
     if (byDefault && !choice) {
       remember({
@@ -67,7 +69,7 @@ export function useWorktreeChoice(
       remember({ choice: undefined });
     }
   }, [byDefault, choice, source, machine, project]);
-  const checked = choice?.checked ?? byDefault ?? false;
+  const checked = !needsCommit && (choice?.checked ?? byDefault ?? false);
   const selected =
     choice?.base && bases && offered(bases, choice.base) ? choice.base : bases?.default;
   const [fetchBeforeWorktree] = useSavedSetting("newSession.fetchFirst");
@@ -95,11 +97,13 @@ export function useWorktreeChoice(
           items={places}
           icon={checked ? <GitBranch /> : <Folder />}
           value={checked ? "worktree" : "folder"}
-          disabled={starting || !bases}
+          disabled={starting || !bases || needsCommit}
           onValueChange={(place) => update({ checked: place === "worktree" })}
         />
       </div>
-      {!bases ? (
+      {needsCommit ? (
+        <span className="text-small text-muted">{firstCommit}</span>
+      ) : !bases ? (
         <>
           <BasesStatus failure={failure} reload={reload} />
           {checked && failure && (

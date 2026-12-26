@@ -4,6 +4,7 @@ import { useFastClock } from "../test/fast-clock";
 import type { FileChange } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
+import { openSettings } from "../shell";
 import { showToolsTab } from "../shell/tools-tab";
 import { renderApp } from "../test/app";
 import { openSession, replaceRepository, repositoryOf } from "../test/git";
@@ -203,8 +204,121 @@ test("a finished turn refreshes the list but leaves an open commit alone", async
   expect(pages).not.toHaveBeenCalled();
   expect(within(panel).getByText("Welcome!")).toBeTruthy();
 });
+test.each(["Not committed", "Against base branch", "Commits"])(
+  "start Git from %s shows new files",
+  async (name) => {
+    const { user, source, git } = start();
+    const read = git.status;
+    const status = vi
+      .spyOn(git, "status")
+      .mockResolvedValue({ ok: true, value: { folder: "/notes", repository: null } });
+    const init = vi.spyOn(source, "startGit").mockImplementation(async () => {
+      replaceRepository(git, "s1", { head: null, files: [{ path: "notes.txt", worktree: "new" }] });
+      status.mockImplementation(read);
+      return { ok: true, value: undefined };
+    });
+    const panel = await showChanges();
+    await chooseRange(user, panel, name);
+    await user.click(await screen.findByText("Start Git here"));
+    await waitFor(() => expect(range(panel).textContent).toContain("Not committed"));
+    expect(init).toHaveBeenCalledWith({ session: "s1" });
+    await waitFor(() => expect(screen.queryByText("Start Git here")).toBeNull());
+    await within(panel).findByRole("region", { name: "notes.txt, New" });
+  },
+);
+
+test.each(["Not committed", "Against base branch", "Commits"])(
+  "starting Git in settings refreshes the open folder in %s",
+  async (name) => {
+    const { user, source, git } = start();
+    const read = git.status;
+    const status = vi
+      .spyOn(git, "status")
+      .mockResolvedValue({ ok: true, value: { folder: "/notes", repository: null } });
+    vi.spyOn(source, "listBases").mockResolvedValueOnce({
+      ok: false,
+      failure: { code: "not_a_repository", message: "No Git" },
+    });
+    const init = source.startGit;
+    vi.spyOn(source, "startGit").mockImplementation((target) => {
+      status.mockImplementation(read);
+      return init(target);
+    });
+    const panel = await showChanges();
+    await chooseRange(user, panel, name);
+    await within(panel).findByText("Start Git here");
+    act(() => openSettings("projects"));
+    const dialog = within(await screen.findByRole("dialog", { name: "Folders" }));
+    await user.click(dialog.getByRole("button", { name: "Actions for p1" }));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Worktrees" }));
+    await user.click(await dialog.findByText("Start Git here"));
+    await user.keyboard("{Escape}");
+    await within(panel).findByRole("region", { name: "notes.txt, New" });
+  },
+);
+
+test("switching Git ranges reads files added elsewhere", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Commits");
+  await within(panel).findByText("Add a welcome note");
+  replaceRepository(git, "s1", { files: [{ path: "fresh", worktree: "new" }] });
+  await chooseRange(user, panel, "Not committed");
+  await within(panel).findByRole("region", { name: "fresh, New" });
+});
+
+test("Show more appends the next Changes page", async () => {
+  const { user, git } = start();
+  const read = git.status;
+  vi.spyOn(git, "status").mockImplementation(async (id, after) => {
+    replaceRepository(git, id, { files: [{ path: after ? "b" : "a", worktree: "new" }] });
+    const result = await read(id);
+    if (!result.ok || after) return result;
+    return { ok: true, value: { ...result.value, next: { group: 3, path: "a" } } };
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await user.click(await within(panel).findByText("Show more"));
+  await within(panel).findByRole("region", { name: "b, New" });
+  expect(within(panel).getByRole("region", { name: "a, New" })).toBeTruthy();
+  expect(within(panel).queryByText("Show more")).toBeNull();
+});
+
+test("Changes never offers Git inside a Git directory", async () => {
+  const { user, git } = start();
+  vi.spyOn(git, "status").mockResolvedValue({
+    ok: true,
+    value: { folder: "/notes/.git", repository: null, gitDirectory: true },
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await screen.findByText("This folder holds Git data.");
+  expect(screen.queryByText("Start Git here")).toBeNull();
+});
+
+test.each(["Not committed", "Against base branch", "Commits"])(
+  "Changes shows the parent repository without offering Git in %s",
+  async (name) => {
+    const { user, git } = start();
+    const result = await git.status("s1");
+    if (!result.ok) throw new Error("Expected status");
+    vi.spyOn(git, "status").mockResolvedValue({
+      ok: true,
+      value: { ...result.value, folder: "/work/sub" },
+    });
+    const panel = await showChanges();
+    await chooseRange(user, panel, name);
+    await screen.findByText("This folder is inside another Git repository.");
+    expect(screen.queryByText("Start Git here")).toBeNull();
+  },
+);
+
 test("an older server has no Commits choice", async () => {
-  const { user, source } = start();
+  const { user, source, git } = start();
+  vi.spyOn(git, "status").mockResolvedValue({
+    ok: true,
+    value: { folder: "/notes", repository: null },
+  });
   vi.spyOn(source, "getConnection").mockReturnValue({
     source: "server",
     state: connectedState(1),
@@ -216,6 +330,9 @@ test("an older server has no Commits choice", async () => {
   await user.click(range(panel));
   await screen.findByRole("option", { name: "Against base branch" });
   expect(screen.queryByRole("option", { name: "Commits" })).toBeNull();
+  await user.click(screen.getByRole("option", { name: "Not committed" }));
+  await screen.findByText("This folder is not a Git repository.");
+  expect(screen.queryByText("Start Git here")).toBeNull();
 });
 
 test("Last turn shows only the last edit", async () => {

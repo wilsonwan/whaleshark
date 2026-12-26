@@ -29,10 +29,7 @@ export type Published = Result<"pullRequests.publish">;
 export type { LinkedPullRequest, GitRepository, GitStatusEntry };
 export type GitDiff = GitDiffResult;
 
-export interface GitStatus {
-  folder: string;
-  repository: GitRepository | null;
-}
+export type GitStatus = Result<"git.status">;
 
 export type DiffSide = "staged" | "unstaged" | "base" | "commit";
 export type BranchCommits = Result<"git.commits">;
@@ -97,7 +94,7 @@ export interface GitSource {
   /** A number that changes each time the app connects, or null while it is not connected. */
   connection: () => number | null;
   subscribeConnection: (listener: () => void) => () => void;
-  status: (session: string) => Promise<Outcome<GitStatus>>;
+  status: (session: string, after?: GitStatus["next"]) => Promise<Outcome<GitStatus>>;
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
   commits: (session: string, offset: number) => Promise<Outcome<BranchCommits>>;
   baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;

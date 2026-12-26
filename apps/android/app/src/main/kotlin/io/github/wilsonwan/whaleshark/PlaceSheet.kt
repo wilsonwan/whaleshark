@@ -88,6 +88,7 @@ private fun PlaceSheet(choice: PlaceChoice, close: () -> Unit) {
         val bases = choice.bases
         val failure = choice.failure
         when {
+            bases?.needsFirstCommit == true -> GitNote(FIRST_COMMIT)
             !choice.worktree -> FolderNote(bases)
             bases != null -> Branches(choice, bases, close)
             failure != null -> PlaceFailure(choice.machine, failure, choice::retry)

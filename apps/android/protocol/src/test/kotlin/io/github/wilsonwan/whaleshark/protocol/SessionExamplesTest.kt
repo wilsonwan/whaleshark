@@ -879,6 +879,7 @@ class SessionExamplesTest {
                     p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
                     p.getValue("staged").jsonPrimitive.boolean,
                 )
+            "git.init" -> gitInit(target())
             "git.status",
             "git.diff" -> {
                 val target = target()
@@ -1208,6 +1209,7 @@ class SessionExamplesTest {
                 "sessions.copy",
                 "sessions.setMode",
                 "sessions.switchAgent",
+                "git.init",
                 "git.status",
                 "git.diff",
                 "git.baseFiles",

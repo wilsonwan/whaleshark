@@ -472,6 +472,26 @@ test("a server without schedule checks offers update advice and no writes", asyn
   expect(requests()).toEqual([]);
   expect(screen.queryByText("New automation")).toBeNull();
 });
+test("a new automation explains why the folder needs a commit", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [],
+    bases: {
+      p1: {
+        ...sampleBases(),
+        current: { branch: "main", commit: null },
+        local: [],
+        remote: [],
+        default: { kind: "current" },
+      },
+    },
+  });
+  const { user } = renderApp({ source });
+  open();
+  await blank(user);
+  await screen.findByText("You can use a worktree after the first commit.");
+  expect(screen.getByLabelText("Run in a new worktree").hasAttribute("data-disabled")).toBe(true);
+});
 test("without a project nothing loads under the worktree choice, and with one it does", async () => {
   const source = createMockSource({ projects: [], sessions: [] });
   vi.spyOn(source, "listBases").mockReturnValue(new Promise(() => {}));
