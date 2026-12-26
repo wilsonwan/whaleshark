@@ -418,13 +418,16 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             target={project ? { project } : null}
             focusKey={newSessionKey}
             value={draft}
-            onChange={(next) => {
-              if (source.forMachine) inputs.update({ text: next });
-              else {
+            onChange={(next, files) => {
+              if (!source.forMachine) {
                 clearNewSessionAttachments(next ? inputs : undefined);
                 remember({ draft: next });
               }
-              inputs.update({ failure: null });
+              inputs.update({
+                ...(source.forMachine && { text: next }),
+                chips: files ?? inputs.read().chips,
+                failure: null,
+              });
             }}
             onSend={send}
             placeholder={

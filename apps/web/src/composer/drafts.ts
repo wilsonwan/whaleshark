@@ -21,6 +21,7 @@ import {
 } from "../sessions";
 import {
   onlyPasteCopiesChanged,
+  mostSavedCharacters,
   readDraft,
   savedPlaces,
   watchDrafts,
@@ -267,6 +268,7 @@ export class Draft {
   #place: Place | undefined;
   /** What this window last read or wrote in the store. */
   #stored: string | null = null;
+  #removed = new WeakMap<SavedMessage, { before: string; after: string | null }>();
   #saved = "null";
   #omitted = false;
   #project: string | undefined;
@@ -442,7 +444,11 @@ export class Draft {
   }
 
   removeKept(message: SavedMessage) {
-    return this.#changeKept(this.#state.kept.filter((row) => row !== message));
+    const before = this.#stored;
+    if (!this.#changeKept(this.#state.kept.filter((row) => row !== message))) return false;
+    if (before && before.length > mostSavedCharacters)
+      this.#removed.set(message, { before, after: this.#stored });
+    return true;
   }
 
   restoreKept(message: SavedMessage) {
@@ -451,10 +457,20 @@ export class Draft {
       this.update({ failure: keptFullText });
       return false;
     }
-    return this.#changeKept([...kept, message].sort((a, b) => b.at - a.at));
+    const restored = this.#changeKept(
+      [...kept, message].sort((a, b) => b.at - a.at),
+      {},
+      message,
+    );
+    if (restored) this.#removed.delete(message);
+    return restored;
   }
 
-  #changeKept(kept: readonly SavedMessage[], change: Partial<DraftState> = {}) {
+  #changeKept(
+    kept: readonly SavedMessage[],
+    change: Partial<DraftState> = {},
+    undo?: SavedMessage,
+  ) {
     const place = this.#place;
     if (!place) return false;
     const current = readDraft(place);
@@ -467,7 +483,7 @@ export class Draft {
       return false;
     }
     const next = toSave({ ...this.#state, ...change, kept }, this.#project);
-    const { raw, omitted } = writeDraft(place, next);
+    const { raw, omitted } = writeDraft(place, next, undo && this.#removed.get(undo));
     if (raw === undefined) {
       this.update({ failure: "Could not save kept messages on this device." });
       return false;

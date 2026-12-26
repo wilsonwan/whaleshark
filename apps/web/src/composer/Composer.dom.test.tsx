@@ -10,7 +10,7 @@ import {
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
 import { useFastClock } from "../test/fast-clock";
 import {
@@ -41,7 +41,7 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
-import { mostSavedCharacters } from "./draft-store";
+import { mostSavedCharacters, readDraft } from "./draft-store";
 import {
   changeLeftText,
   getDraft,
@@ -1326,6 +1326,27 @@ describe("attachments", () => {
     expect(field().value).toBe("a" + long + "c");
     expect(field().selectionStart).toBe(1 + long.length);
     expect(button("Pasted text")).toBeNull();
+  });
+
+  test("a failed save when putting a paste in the message preserves its stored file", async () => {
+    const { source } = startTwo();
+    vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await openSession();
+    const place = { machine: "local", session: "a" };
+    const text = "x".repeat(6000);
+    pasteText(field(), text);
+    await chip(/Pasted text, 1 line, file, ready/);
+    expect(readDraft(place).saved?.files?.[0]?.file).toEqual(stored);
+    const set = localStorage.setItem.bind(localStorage);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+      if (value.includes(text)) throw new DOMException("Full", "QuotaExceededError");
+      set(key, value);
+    });
+    onTestFinished(() => write.mockRestore());
+    fireEvent.click(control("Pasted text"));
+    fireEvent.click(control("Put in the message"));
+    expect(field().value.length).toBe(text.length);
+    expect(readDraft(place).saved?.files?.[0]?.file).toEqual(stored);
   });
 
   test("the message below a paste grows when the window narrows", async () => {

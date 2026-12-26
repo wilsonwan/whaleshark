@@ -204,8 +204,8 @@ export function EditedRow({
   const { text, chips: files, failure } = useSyncExternalStore(draft.subscribe, draft.read);
   useLayoutEffect(() => () => draft.dropUploads(), [draft]);
   const [saving, setSaving] = useState(false);
-  const change = (text: string) => {
-    draft.update({ text, failure: null });
+  const change = (text: string, chips = draft.read().chips) => {
+    draft.update({ text, chips, failure: null });
     onChange?.();
   };
   const paste = usePaste(field, draft, capabilities, text, change, saving);

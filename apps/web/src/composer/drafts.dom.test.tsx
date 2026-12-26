@@ -112,6 +112,22 @@ describe("paste recovery", () => {
     expect(draftFor("b", machine).read().text.length).toBe(2000);
   });
 
+  test("a failed save restores a paste copy even if its draft was also removed", () => {
+    a().update({
+      text: "Explain",
+      chips: [{ state: "ready", file, since: Date.now(), paste: paste("original") }],
+    });
+    const original = localStorage.getItem(storageKey());
+    const set = localStorage.setItem.bind(localStorage);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+      if (key === storageKey("b")) throw new DOMException("Full", "QuotaExceededError");
+      set(key, value);
+    });
+    onTestFinished(() => write.mockRestore());
+    draftFor("b", machine).update({ text: "another" });
+    expect(localStorage.getItem(storageKey())).toBe(original);
+  });
+
   test("a later draft makes room by dropping a paste copy first", () => {
     draftFor("b", machine).update({ text: "first" });
     a().update({
@@ -396,6 +412,112 @@ describe("what is let go", () => {
     reload();
     expect(a().read().text).toBe("Explain");
     expect(draftFor("b", machine).read().text).toBe("another");
+  });
+
+  test("a write that fits on retry only replaces the oldest ordinary draft", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1000 });
+    onTestFinished(restoreRealTimers);
+    draftFor("old", machine).update({ text: "old" });
+    vi.setSystemTime(2000);
+    draftFor("new", machine).update({ text: "new" });
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    onTestFinished(() => write.mockRestore());
+    a().update({ text: "fits" });
+    reload();
+    expect(a().read().text).toBe("fits");
+    expect(draftFor("old", machine).read().text).toBe("");
+    expect(draftFor("new", machine).read().text).toBe("new");
+  });
+
+  test("a draft that still cannot fit leaves the other drafts intact after restart", () => {
+    const others = ["one", "two", "three"];
+    for (const id of others) draftFor(id, machine).update({ text: id });
+    a().update({ text: "kept" });
+    a().exchange();
+    const set = localStorage.setItem.bind(localStorage);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+      if (value.length > 1000) throw new DOMException("Full", "QuotaExceededError");
+      set(key, value);
+    });
+    onTestFinished(() => write.mockRestore());
+    a().update({ text: "x".repeat(2000) });
+    reload();
+    expect(a().read()).toMatchObject({ text: "", kept: [{ text: "kept" }] });
+    expect(others.map((id) => draftFor(id, machine).read().text)).toEqual(others);
+  });
+
+  test("a single draft over the character budget cannot displace other drafts", () => {
+    draftFor("other", machine).update({ text: "other" });
+    a().update({ text: "x".repeat(mostSavedCharacters) });
+    reload();
+    expect(draftFor("other", machine).read().text).toBe("other");
+    expect(a().read().text).toBe("");
+  });
+
+  test("reopening an oversized kept message from an older version leaves other drafts alone", () => {
+    draftFor("other", machine).update({ text: "other" });
+    const text = "x".repeat(2_100_000);
+    const kept = [{ at: Date.now(), text, files: [], excerpts: [] }];
+    localStorage.setItem(storageKey(), JSON.stringify({ at: Date.now(), text: "", kept }));
+    a().exchange(a().read().kept[0]);
+    reload();
+    expect(a().read().text.length).toBe(text.length);
+    expect(a().read().kept).toEqual([]);
+    expect(draftFor("other", machine).read().text).toBe("other");
+  });
+
+  test.each([false, true])(
+    "an oversized kept message swaps with a draft (another kept message: %s)",
+    (another) => {
+      draftFor("other", machine).update({ text: "other" });
+      const at = Date.now();
+      const text = "x".repeat(2_100_000);
+      const kept = [{ at, text, excerpts: [] }];
+      if (another) kept.push({ at: at - 1, text: "older", excerpts: [] });
+      localStorage.setItem(
+        storageKey(),
+        JSON.stringify({ at, text: "unfinished", excerpts: [], kept }),
+      );
+      a().exchange(a().read().kept[0]);
+      reload();
+      expect(a().read().text.length).toBe(text.length);
+      expect(
+        a()
+          .read()
+          .kept.map((row) => row.text),
+      ).toEqual(another ? ["unfinished", "older"] : ["unfinished"]);
+      expect(draftFor("other", machine).read().text).toBe("other");
+    },
+  );
+
+  test("undo restores the original oversized kept message without displacing drafts", () => {
+    draftFor("other", machine).update({ text: "other" });
+    const at = Date.now();
+    const kept = [{ at, text: "x".repeat(2_100_000), excerpts: [] }];
+    const original = JSON.stringify({ at, text: "", kept });
+    localStorage.setItem(storageKey(), original);
+    const row = a().read().kept[0]!;
+    expect(a().removeKept(row)).toBe(true);
+    expect(localStorage.getItem(storageKey())).toBeNull();
+    expect(a().restoreKept(row)).toBe(true);
+    expect(localStorage.getItem(storageKey()) === original).toBe(true);
+    reload();
+    expect(a().read().kept[0]?.text.length).toBe(row.text.length);
+    expect(draftFor("other", machine).read().text).toBe("other");
+  });
+
+  test("undo cannot replace a newer draft with an oversized kept message", () => {
+    const at = Date.now();
+    const kept = [{ at, text: "x".repeat(2_100_000), excerpts: [] }];
+    localStorage.setItem(storageKey(), JSON.stringify({ at, text: "", kept }));
+    const row = a().read().kept[0]!;
+    expect(a().removeKept(row)).toBe(true);
+    a().update({ text: "newer" });
+    expect(a().restoreKept(row)).toBe(false);
+    reload();
+    expect(a().read().text).toBe("newer");
   });
 
   test("a letter reads no other draft, and a draft that grew a lot checks the limits again", () => {
