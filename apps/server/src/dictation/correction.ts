@@ -4,7 +4,7 @@ import { commonWords } from "./common-words.ts";
 import { preferredSpellings } from "./preferred-spellings.ts";
 import { editDistance, patternOf } from "./distance.ts";
 
-export type Spelling = Pick<WordListTerm, "term" | "heardAs">;
+export type Spelling = Pick<WordListTerm, "term" | "heardAs"> & { personal?: boolean };
 
 interface Candidate {
   term: string;
@@ -51,9 +51,8 @@ function enoughInCommon(candidate: Candidate, counts: Map<string, number>, lengt
 function indexTerms(entries: readonly Spelling[]) {
   const byCode = new Map<string, Candidate[]>();
   const exact = new Map<string, Candidate[]>();
-  const aliases = new Map<string, string>();
-  for (const { term, heardAs } of entries) {
-    for (const value of heardAs) aliases.set(value.toLowerCase(), term);
+
+  for (const { term } of entries) {
     const key = keyOf(term);
     const points = Array.from(key);
     if (points.length < 5 || !/\p{L}/u.test(key)) continue;
@@ -72,7 +71,18 @@ function indexTerms(entries: readonly Spelling[]) {
     same.push(candidate);
     exact.set(key, same);
   }
-  return { byCode, exact, aliases, preferred: preferredSpellings(entries) };
+  const priorities = [
+    entries.filter((entry) => !entry.personal),
+    entries.filter((entry) => entry.personal),
+  ]
+    .filter((group) => group.length)
+    .map((group) => {
+      const aliases = new Map<string, string>();
+      for (const { term, heardAs } of group)
+        for (const value of heardAs) aliases.set(value.toLowerCase(), term);
+      return { aliases, preferred: preferredSpellings(group) };
+    });
+  return { byCode, exact, priorities };
 }
 
 function soundMatches(window: Window, index: ReturnType<typeof indexTerms>) {
@@ -125,10 +135,6 @@ function correct(text: string, index: ReturnType<typeof indexTerms>) {
   const occupied = new Set<number>();
   const widths: Window[][] = [[], [], [], []];
   for (let first = 0; first < words.length; first++) {
-    const preferred = index.preferred(text, words, first);
-    if (preferred) {
-      for (let i = first; i < first + preferred.length; i++) occupied.add(i);
-    }
     for (let last = first; last < words.length && last < first + 4; last++) {
       if (last > first) {
         const previous = words[last - 1];
@@ -144,9 +150,15 @@ function correct(text: string, index: ReturnType<typeof indexTerms>) {
     for (let i = first; i <= last; i++) occupied.add(i);
   }
   const windows = widths.reverse().flat();
-  for (const window of windows) {
-    const alias = index.aliases.get(window.text);
-    if (alias && !overlaps(window, occupied)) take(window, alias);
+  for (const priority of index.priorities) {
+    for (let first = 0; first < words.length; first++) {
+      const preferred = priority.preferred(text, words, first);
+      if (preferred) for (let i = first; i < first + preferred.length; i++) occupied.add(i);
+    }
+    for (const window of windows) {
+      const alias = priority.aliases.get(window.text);
+      if (alias && !overlaps(window, occupied)) take(window, alias);
+    }
   }
   const cache = new Map<string, ReturnType<typeof soundMatches>>();
   const matches: Match[] = [];

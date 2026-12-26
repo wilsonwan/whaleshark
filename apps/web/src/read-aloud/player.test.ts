@@ -31,6 +31,7 @@ function fakeOutput() {
 function fakeSource(options: { fail?: string } = {}) {
   const asked: Params<"readAloud.next">[] = [];
   const stopped: string[] = [];
+  let reading = 0;
   const start = vi.fn(({ text }: Params<"readAloud.start">) => {
     const pieces = [];
     let at = 0;
@@ -38,7 +39,7 @@ function fakeSource(options: { fail?: string } = {}) {
       pieces.push({ start: at, end: at + line.length });
       at += line.length + 1;
     }
-    return Promise.resolve(ok({ reading: "r1", pieces }));
+    return Promise.resolve(ok({ reading: "r" + ++reading, pieces }));
   });
   const source: ReadAloudSource = {
     sample: false,
@@ -116,6 +117,23 @@ test("pieces play in order, a few made ahead, and the block heard is marked", as
   expect(asked).toHaveLength(units.length);
   expect(player.state()).toMatchObject({ status: "idle", target: null, failure: null });
   expect(output.close).toHaveBeenCalled();
+});
+
+test("every part of a split paragraph keeps its highlight until the conclusion starts", async () => {
+  const { source } = fakeSource();
+  const { player, output } = setup(source);
+  const paragraphs = [
+    { text: "A sentence. ".repeat(1800).trim(), leaf: 2 },
+    { text: "Done.", leaf: 4 },
+  ];
+  player.play({ target, units: paragraphs, from: "local", voice: null, speed: 1 });
+  for (const unit of [0, 0, 1]) {
+    await flush();
+    const piece = output.queued.shift()!;
+    piece.onStart();
+    expect(player.state()).toMatchObject({ unit, units: 2, leaf: paragraphs[unit]!.leaf });
+    piece.onEnd();
+  }
 });
 
 test("a speed selected during startup reaches the first piece request", async () => {

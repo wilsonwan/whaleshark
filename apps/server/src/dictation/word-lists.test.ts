@@ -199,7 +199,7 @@ test("writes check every spelling against the same list, including partial edits
   expect(a.call("dictation.updateTerm", { id, term: "next" }).error?.code).toBe("term_exists");
   expect(a.call("dictation.updateTerm", { id, heardAs: ["0"] }).error?.code).toBe("heard_as_taken");
   expect(a.call("dictation.updateTerm", { id, term: "New" }).result).toMatchObject({
-    id,
+    id: expect.not.stringMatching(id),
     term: "New",
     heardAs: ["XYZ"],
   });
@@ -378,4 +378,50 @@ test("terms passed on begin stand for a project of another server, with this ser
   recording.finish();
   await recording.untilEnded();
   expect(recording.pieces()).toEqual([JSON.stringify(["Elsewhere", "shared", "Personal"])]);
+});
+
+test("older computers can send two different personal names with the same id", () => {
+  const { db, clock } = setup();
+  const saved = new SavedSettings(db, () => clock.now());
+  const lists = new WordLists({ db, log: () => {} }, saved, clock);
+  const mars = lists.write({ project: null, term: "Mars", heardAs: [] });
+  const part = createHash("sha256").update("venus").digest("hex").slice(0, 32);
+  saved.change(followedLists.words, new Map([[part, { ...mars, term: "Venus", updated: 1 }]]));
+  const [newer, older] = lists.merged();
+  expect(older.id).not.toBe(newer.id);
+  expect(() => lists.remove(mars.id)).toThrow("The term does not exist");
+  lists.remove(older.id);
+  const reopened = new WordLists({ db, log: () => {} }, saved, clock);
+  expect(reopened.merged()).toEqual([newer]);
+  expect(() => reopened.remove(mars.id)).toThrow("The term does not exist");
+  reopened.remove(newer.id);
+  expect(reopened.merged()).toEqual([]);
+});
+
+test("project heard spellings take priority even over an exact personal spelling", () => {
+  const { db, clock } = setup();
+  project(db);
+  const lists = new WordLists(
+    { db, log: () => {} },
+    new SavedSettings(db, () => clock.now()),
+    clock,
+  );
+  lists.write({ project: null, term: "Mercury", heardAs: [] });
+  lists.write({ project: "p", term: "Mercuri", heardAs: ["Mercury"] });
+  const words = vocabulary(lists.merged("p"));
+  expect(words.correct("Mercury mercury")).toBe("Mercuri Mercuri");
+});
+
+test("a project phrase wins over a personal word only where the phrase matches", () => {
+  const { db, clock } = setup();
+  const lists = new WordLists(
+    { db, log: () => {} },
+    new SavedSettings(db, () => clock.now()),
+    clock,
+  );
+  lists.write({ project: null, term: "Mercury", heardAs: ["planet"] });
+  const words = vocabulary(lists.withPersonal([{ term: "MercuriX", heardAs: ["Mercury X"] }]));
+  expect(words.correct("Mercury X, mercury x, Mercury, planet")).toBe(
+    "MercuriX, MercuriX, Mercury, Mercury",
+  );
 });

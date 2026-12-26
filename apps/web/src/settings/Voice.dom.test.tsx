@@ -858,6 +858,40 @@ describe("Word list page", () => {
     return { source, dictation, user };
   }
 
+  test.each(["Delete", "Edit"])(
+    "a conflict closes %s and leaves other words editable",
+    async (action) => {
+      const source = mock();
+      const mars = { id: "shared", term: "Mars", updated: 1, heardAs: [] };
+      const earth = { ...mars, id: "unique", term: "Earth" };
+      const value = { project: null, limit: 500 } as const;
+      let reply = { ok: true as const, value: { ...value, terms: [mars, earth] } };
+      let changed!: () => void;
+      vi.spyOn(source, "wordList").mockReturnValue({
+        subscribe: (notify) => {
+          changed = notify;
+          return () => {};
+        },
+        snapshot: () => reply,
+        refresh: () => {},
+      });
+      const { user } = await page(source);
+      await user.click(button(action + " Mars"));
+      expect(button(action === "Delete" ? "Delete" : "Save")).toBeTruthy();
+      reply = { ok: true, value: { ...value, terms: [{ ...mars, term: "Venus" }, mars, earth] } };
+      act(() => changed());
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: action === "Delete" ? "Delete" : "Save" }),
+        ).toBeNull(),
+      );
+      expect(screen.queryByRole("button", { name: "Delete Mars" })).toBeNull();
+      expect(screen.getByText("Update the server to edit these words.")).toBeTruthy();
+      expect(button("Edit Earth")).toBeTruthy();
+      expect(button("Delete Earth")).toBeTruthy();
+    },
+  );
+
   test("choose a project, add, filter, edit and confirm deletion", async () => {
     const { user, dictation } = await page();
     expect(await screen.findByPlaceholderText("Search 12 words")).toBeTruthy();

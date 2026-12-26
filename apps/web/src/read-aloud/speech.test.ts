@@ -59,7 +59,8 @@ test("long stretches are cut at sentences, and groups keep to the limit", () => 
       .map((unit) => unit.text)
       .join(" "),
   ).toBe("One two. Three four. Five six. Seven.");
-  expect(groups.flat().at(-1)).toEqual({ text: "Seven.", leaf: 1 });
-  expect(readingGroups(units)).toEqual([units]);
-  expect(readingGroups(units, 100, 1)).toEqual([[units[0]], [units[1]]]);
+  const indexed = units.map((unit, index) => ({ ...unit, index }));
+  expect(groups.flat().at(-1)).toEqual(indexed[1]);
+  expect(readingGroups(units)).toEqual([indexed]);
+  expect(readingGroups(units, 100, 1)).toEqual([[indexed[0]], [indexed[1]]]);
 });

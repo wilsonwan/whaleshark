@@ -375,6 +375,29 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun endingWhileTheLastSamplesAreQueuedCancelsTheStop() = runTest {
+        val t = talk()
+        assertTrue(t.mic.samples(ShortArray(16 * 400)))
+        assertTrue(t.mic.samples(tone(400, 4000)))
+        assertTrue(t.mic.samples(ShortArray(16 * 700)))
+        t.conversation.end()
+        t.run()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+    }
+
+    @Test
+    fun endingDuringWorkSilencesLaterAnnouncements() = runTest {
+        val t = talk()
+        t.speak("run the tests")
+        assertEquals(TalkPhase.WORKING, t.conversation.phase)
+        t.conversation.end()
+        kotlinx.coroutines.delay(5_000)
+        t.fake.play("s", Turn.APPROVAL)
+        t.run()
+        assertEquals(emptyList<String>(), t.speaker.said)
+    }
+
+    @Test
     fun aRequestInTheMiddleOfTheTurnIsAnnounced() = runTest {
         val t = talk()
         t.speak("run the tests")

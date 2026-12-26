@@ -127,7 +127,6 @@ export function createPlayer(options: PlayerOptions) {
       heard++;
       wake?.();
     };
-    let base = 0;
     for (const group of readingGroups(request.units)) {
       const starts: number[] = [];
       let at = 0;
@@ -179,7 +178,7 @@ export function createPlayer(options: PlayerOptions) {
         made = reply.value.piece + 1;
         const start = from + pieces[reply.value.piece]!.start;
         const within = starts.findLastIndex((offset) => offset <= start);
-        const unit = base + Math.max(0, within);
+        const unit = group[Math.max(0, within)]!.index;
         queued++;
         audio.play(
           decodePcm(reply.value.audio),
@@ -191,7 +190,6 @@ export function createPlayer(options: PlayerOptions) {
         );
       }
       stopReading = undefined;
-      base += group.length;
     }
     while (heard < queued) {
       await new Promise<void>((resolve) => (wake = resolve));

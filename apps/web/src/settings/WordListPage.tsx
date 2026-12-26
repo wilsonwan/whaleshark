@@ -1,7 +1,14 @@
 import { useOrderedFolders } from "../folder-pins";
 import { errorCode, wordListLimit, type WordListTerm } from "@whaleshark/protocol";
 import { Pencil, Search, Trash2 } from "lucide-react";
-import { useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { dictationMessage } from "../dictation/display";
 import { useDictation, useDictationSource } from "../dictation/source";
 import { inSentence, useMachineName } from "../machines/name";
@@ -98,7 +105,7 @@ function Terms({
 }: {
   project: string | null;
   action: TermAction | null;
-  setAction: (action: TermAction) => void;
+  setAction: (action: TermAction | null) => void;
   /** The choice of the list. */
   list: ReactNode;
 }) {
@@ -110,6 +117,20 @@ function Terms({
 
   const terms = result?.ok ? result.value.terms : undefined;
   const count = terms?.length ?? 0;
+  const editable = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { id } of terms ?? []) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return terms?.filter(({ id }) => counts.get(id) === 1) ?? [];
+  }, [terms]);
+  useLayoutEffect(() => {
+    if (
+      terms &&
+      action &&
+      action.kind !== "add" &&
+      !editable.some(({ id, term }) => id === action.entry.id && term === action.entry.term)
+    )
+      setAction(null);
+  }, [action, editable, terms, setAction]);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 px-3.5 pb-1.5">
@@ -178,7 +199,16 @@ function Terms({
           <Button onClick={list.refresh}>Try again</Button>
         </div>
       ) : (
-        <Words terms={result.value.terms} filter={filter.toLowerCase()} show={setAction} />
+        <>
+          {editable.length < count && (
+            <p role="alert" className="px-3.5 py-1.5 text-error">
+              Update the server to edit these words.
+            </p>
+          )}
+          {(editable.length > 0 || !count) && (
+            <Words terms={editable} filter={filter.toLowerCase()} show={setAction} />
+          )}
+        </>
       )}
     </>
   );

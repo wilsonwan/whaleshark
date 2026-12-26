@@ -43,3 +43,4 @@ export {
   useDictationOf,
   useDictationSource,
 } from "./source";
+export { dictationParams } from "./record";
