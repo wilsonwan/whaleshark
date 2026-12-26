@@ -1,4 +1,5 @@
 import {
+  deleteSessionFeature,
   keepRunsFeature,
   manualWakeFeature,
   noFolderFeature,
@@ -22,6 +23,7 @@ import {
   SquareTerminal,
   Sun,
   WandSparkles,
+  Trash2,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { contextLevel, contextPercent } from "../agent-line";
@@ -91,6 +93,7 @@ export function RowMenuItems({
   snooze,
   onRename,
   onMakeFolder,
+  onDelete,
   enter,
   places,
   invoker,
@@ -105,6 +108,7 @@ export function RowMenuItems({
   snooze: (until: number) => void;
   onRename: () => void;
   onMakeFolder: (target: { source: SessionSource; session: string }) => void;
+  onDelete?: () => void;
   /** Opens the session, unless the menu belongs to its page. */
   enter: () => void;
   /** More places, after those of every session. */
@@ -229,6 +233,14 @@ export function RowMenuItems({
           Unarchive
         </MenuItem>
       ) : null}
+      {onDelete &&
+        section === "archived" &&
+        session.archivedAt !== null &&
+        hasFeature(source.getConnection(), deleteSessionFeature) && (
+          <MenuItem icon={<Trash2 />} disabled={busy} onClick={onDelete}>
+            Delete
+          </MenuItem>
+        )}
       <MenuSeparator />
       {children}
       <ShareItem session={session} invoker={invoker} />

@@ -56,6 +56,7 @@ import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
   movePrivateFolder,
+  removeEmptyPrivateFolder,
   startWithoutFolder,
   restorePrivateFolder,
   privateRoot,
@@ -658,7 +659,7 @@ function serverHandlers(
       readBuild: (id, path, signal, keep) => files.readBuild(id, path, signal, keep),
       readPicture: (id, path, signal) => files.readPicture(id, path, signal),
     },
-    archivedCount: (count) => parts.machine.setArchivedSessions(count),
+    archivedCount: (count, deleted) => parts.machine.setArchivedSessions(count, deleted),
     shared: (id) => guests?.shared(id),
     away: {
       caller: (id) => linkedWork.awaySessions.caller(id),
@@ -1547,6 +1548,22 @@ function serverHandlers(
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
+    "sessions.delete": async ({ session }) => {
+      await terminals.settled();
+      await folderFiles?.settled(session);
+      if (terminals.opening(session) || terminals.list({ session }).length)
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Close the session’s terminals before deleting it.",
+        );
+      const release = folderFiles?.releaseFiles(session);
+      const { project, ...deleted } = sessions.deleteArchived(session);
+      search.refresh();
+      removals.removeFiles(deleted);
+      await release?.();
+      if (removeEmptyPrivateFolder(parts.db, projects.get(project))) await removals.remove(project);
+      return {};
+    },
     "sessions.archive": async (params) => {
       missions.checkArchive(params);
       return sessions.archive(params);

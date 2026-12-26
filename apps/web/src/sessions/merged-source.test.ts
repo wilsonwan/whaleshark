@@ -125,6 +125,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     snooze: [999],
     wake: [],
     archive: [],
+    deleteSession: [],
     unarchive: [],
     markRead: [],
     markUnread: [],

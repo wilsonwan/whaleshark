@@ -58,6 +58,7 @@ internal enum class RowAction(val label: String, val icon: ImageVector) {
     WAKE("Wake now", LineIcons.bell),
     ARCHIVE("Archive", LineIcons.archive),
     UNARCHIVE("Unarchive", LineIcons.archive),
+    DELETE("Delete", LineIcons.trash),
 }
 
 /** [keeps] says whether the server can put the session of a run among the person's own. */
@@ -65,6 +66,7 @@ internal fun SessionRow.choices(
     section: Section,
     keeps: Boolean = false,
     suggest: Boolean = false,
+    deletes: Boolean = false,
 ) = buildList {
     if ((owner as? MissionOf)?.let { it.part == null && it.session == id } == true) {
         add(if (session.unread) RowAction.READ else RowAction.UNREAD)
@@ -72,7 +74,16 @@ internal fun SessionRow.choices(
     }
     if (keeps && run?.session == id) add(if (run.kept) RowAction.RELEASE else RowAction.KEEP)
     addAll(session.choices(section, own = owner == null, suggest = suggest))
+    if (deletes && section == Section.ARCHIVED && session.archivedAt != null) add(RowAction.DELETE)
 }
+
+internal fun SessionRow.choices(section: Section, target: RowTarget?) =
+    choices(
+        section,
+        keeps = target?.keeps == true,
+        suggest = target?.suggests == true,
+        deletes = target?.deletes == true,
+    )
 
 internal fun EntityData.Session.choices(
     section: Section,
@@ -96,8 +107,10 @@ internal class RowTarget(
     val epoch: String,
     val row: SessionRow,
     val section: Section,
+    fromArchive: Boolean = false,
 ) {
     val manualWake = MANUAL_WAKE in connection.features
+    val deletes = fromArchive && DELETE_SESSION in connection.features
     val keeps = KEEP_RUNS in connection.features
     var apiReady by mutableStateOf(false)
 
@@ -210,11 +223,8 @@ internal class RowActions(
             val row = directory.session(id)?.let(directory::sessionRow) ?: return false
             val session = row.session
             val time = now()
-            if (
-                session.section(time) != target.section ||
-                    action !in row.choices(target.section, target.keeps, target.suggests)
-            )
-                return false
+            if (session.section(time) != target.section) return false
+            if (action !in row.choices(target.section, target)) return false
             return when (action) {
                 RowAction.ARCHIVE -> !session.running
                 RowAction.RENAME ->
@@ -255,6 +265,7 @@ internal class RowActions(
                             RowAction.SNOOZE -> snooze(id, until)
                             RowAction.ARCHIVE,
                             RowAction.UNARCHIVE -> archive(id, action == RowAction.ARCHIVE)
+                            RowAction.DELETE -> send(deleteSession(id))
                             RowAction.WAKE -> snooze(id, null)
                         }
                     }

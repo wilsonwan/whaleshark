@@ -17,6 +17,7 @@ import {
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  deleteSessionFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -82,6 +83,7 @@ function sampleConnection(id: string, name: string): MachineState {
       keepRunsFeature,
       manualWakeFeature,
       suggestNameFeature,
+      deleteSessionFeature,
       sayInsteadFeature,
       newFolderFeature,
       noFolderFeature,

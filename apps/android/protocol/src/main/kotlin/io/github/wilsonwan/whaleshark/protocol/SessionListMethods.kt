@@ -11,6 +11,11 @@ const val MANUAL_WAKE = "manual-wake"
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val SUGGEST_NAME = "suggest-name"
 const val ARCHIVE_AFTER_MERGE = "archive-after-merge"
+const val DELETE_SESSION = "delete-session"
+
+fun deleteSession(session: String) =
+    SessionCall(SessionMethods.delete, buildJsonObject { put("session", entityId(session)) })
+
 const val KEEP_RUNS = "keep-runs"
 
 fun unsentSessions(device: String, sessions: List<String>) =

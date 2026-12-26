@@ -102,6 +102,7 @@ export interface AttachmentsOptions {
 }
 
 export interface SessionAttachments {
+  removeFiles(ids: readonly string[]): void;
   /**
    * Checks a message's attachments before anything changes, in this order: each names a stored
    * attachment, else `not_found`; each is pending, or sent with `again`, else `already_sent`; the

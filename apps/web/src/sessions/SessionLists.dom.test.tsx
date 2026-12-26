@@ -1022,8 +1022,45 @@ describe("row actions", () => {
         "Suggest a new name",
         "Mark as unread",
         "Unarchive",
+        "Delete",
         "Details",
       ]);
+    });
+
+    test("the archive offers Delete only when the computer advertises it", async () => {
+      const { user, source } = start([session("a", { title: "Old work", archivedAt: T0 - hour })]);
+      const connection = vi.spyOn(source, "getConnection");
+      await user.click(screen.getByRole("button", { name: /^Archived/ }));
+      for (const supported of [true, false]) {
+        connection.mockReturnValue({
+          source: "server",
+          state: connectedState(1, "0.0.0", supported ? ["delete-session"] : []),
+          machine: "studio",
+          live: true,
+          tooOld: false,
+        });
+        await openMenu("Old work");
+        expect(menuItems()).toContain("Unarchive");
+        expect(menuItems().includes("Delete")).toBe(supported);
+        await user.keyboard("{Escape}");
+      }
+    });
+
+    test("deleting from the archive names the session and waits for confirmation", async () => {
+      const { user, source } = start([session("a", { title: "Old work", archivedAt: T0 - hour })]);
+      const remove = vi.spyOn(source, "deleteSession");
+      await user.click(screen.getByRole("button", { name: /^Archived/ }));
+      await openMenu("Old work");
+      await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete “Old work”?" });
+      expect(dialog.textContent).toContain("This cannot be undone. Files in the folder stay.");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(remove).not.toHaveBeenCalled();
+      await openMenu("Old work");
+      await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+      await user.click(await screen.findByRole("button", { name: "Delete" }));
+      expect(remove).toHaveBeenCalledExactlyOnceWith("a");
+      expect(screen.queryByText("Old work")).toBeNull();
     });
 
     test("a place opens the session with its tab, and says how much is there", async () => {

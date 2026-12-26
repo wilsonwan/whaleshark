@@ -108,6 +108,40 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
+    fun deleteOnlyFromArchiveAfterConfirmation() = runTest {
+        val fake =
+            FakeMachine(
+                    backgroundScope,
+                    listOf(
+                        FakeMachine.project(),
+                        FakeMachine.session("s1").sessionData { put("title", "First draft") },
+                    ),
+                )
+                .apply { features = features + "delete-session" }
+        openList(fake)
+        more("s1")
+        text("Delete").assertDoesNotExist()
+        choose("Archive")
+        tap("side-sheet-open")
+        tap("manage-archives")
+        flush()
+        more("s1")
+        choose("Delete")
+        text("Delete “\u2068First draft\u2069”? This cannot be undone. Files in the folder stay.")
+            .assertExists()
+        tap("cancel-delete")
+        assertTrue(fake.params("sessions.delete").isEmpty())
+        choose("Delete")
+        tap("confirm-delete")
+        flush()
+        assertEquals(
+            listOf(buildJsonObject { put("session", "s1") }),
+            fake.params("sessions.delete"),
+        )
+        text("No archived sessions.").assertExists()
+    }
+
+    @Test
     fun bothEntrancesPinReadSnoozeWakeAndNeedsYou() = runTest {
         val fake = openList()
         tag("session-s1").performTouchInput { longClick() }
@@ -297,6 +331,7 @@ class SessionMenuTest : ShellFixture() {
         text("Pin").assertDoesNotExist()
         text("Snooze").assertDoesNotExist()
         text("Rename").assertIsEnabled()
+        text("Delete").assertDoesNotExist()
         fake.holdDirectory = true
         val reply = fake.hold("sessions.archive")
         choose("Unarchive")

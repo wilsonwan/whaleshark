@@ -846,6 +846,7 @@ class SessionExamplesTest {
                     p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
                 )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
+            "sessions.delete" -> deleteSession(session())
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
                 archivedSessions(
@@ -1209,6 +1210,7 @@ class SessionExamplesTest {
                 "sessions.keep",
                 "sessions.unsent",
                 "sessions.pin",
+                "sessions.delete",
                 "sessions.archive",
                 "sessions.archived",
                 "sessions.get",

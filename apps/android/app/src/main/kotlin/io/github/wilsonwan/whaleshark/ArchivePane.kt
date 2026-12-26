@@ -96,6 +96,7 @@ internal fun ArchivePane(
                     several,
                     menu,
                     reason = hit.reason,
+                    fromArchive = true,
                     open = open,
                 )
             }

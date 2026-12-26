@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.ClientConnection
 import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
+import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
@@ -200,6 +201,7 @@ internal class ProtocolSession(
             KEEP_RUNS,
             MANUAL_WAKE,
             SUGGEST_NAME,
+            DELETE_SESSION,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,

@@ -35,6 +35,7 @@ sealed interface EntityData {
         /** What was in the way when the server last tried to keep its computer awake. */
         val awakeProblem: String? = null,
         val serverId: String? = null,
+        val deletedSession: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "machine"
@@ -340,6 +341,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             if (!serverId.matches(it)) invalid(path, "expected a lowercase UUID")
                         }
                     },
+                    data.optional("deletedSession", ::readString),
                 )
             },
         "project" to

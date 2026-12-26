@@ -1532,6 +1532,11 @@ class FakeMachine(
                 change(source.updated { put("id", copy) })
                 return ok(buildJsonObject { put("session", copy) })
             }
+            "sessions.delete" -> {
+                entries.remove(EntityKey("session", id))
+                countArchives(id)
+                return ok()
+            }
             "sessions.archive" -> {
                 val value = params.getValue("archived").jsonPrimitive.boolean
                 if (value == isArchived(id)) return ok()
@@ -1852,13 +1857,14 @@ class FakeMachine(
 
     private fun isArchived(id: String) = entries.getValue(EntityKey("session", id)).at() != null
 
-    private suspend fun countArchives() {
+    private suspend fun countArchives(deleted: String? = null) {
         change(
             buildJsonObject {
                 put("kind", "machine")
                 put("id", "m")
                 putJsonObject("data") {
                     put("name", "Fake")
+                    if (deleted != null) put("deletedSession", deleted)
                     put("archivedSessions", entries.values.count { it.at() != null })
                 }
             }

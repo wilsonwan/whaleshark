@@ -1162,7 +1162,7 @@ export const sessionTools = [
       for (const { id, session, title, branch, state, folder, created } of rows) {
         if (worktrees.length === 20) break;
         const clean = (text: string) =>
-          scrub(server, caller, session, text).replace(/\p{Cc}/gu, " ");
+          scrub(server, caller, session ?? undefined, text).replace(/\p{Cc}/gu, " ");
         const path = clean(folder);
         const short = cutString(path, 200);
         const entry = {

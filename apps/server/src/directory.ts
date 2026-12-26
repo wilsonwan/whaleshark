@@ -102,8 +102,9 @@ export class Directory {
     const previousSchedule =
       entity.kind === "schedule" ? this.get("schedule", entity.id) : undefined;
     this.#entities.delete(name);
-    if ("removed" in entity.data) this.#forgotten = seq;
-    else this.#entities.set(name, entity);
+    if ("removed" in entity.data || (entity.kind === "machine" && entity.data.deletedSession))
+      this.#forgotten = seq;
+    if (!("removed" in entity.data)) this.#entities.set(name, entity);
     this.#archived.delete(name);
     if (isArchived(entity)) {
       this.#archived.add(name);

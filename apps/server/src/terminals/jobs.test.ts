@@ -788,3 +788,16 @@ test.each([true, false])(
     expect(s.row(id)?.state).toBe(found ? "closed" : "lost");
   },
 );
+
+test("an opening or open terminal keeps its archived session", async () => {
+  const s = await scene();
+  const session = s.start();
+  await s.sessions.archive({ session, archived: true });
+  const remove = () => s.handlers["sessions.delete"]({ session }, {} as Call);
+  const opening = s.terminals.create({ session }, size, "user");
+  await expect(remove()).rejects.toThrow("terminal");
+  const terminal = await opening;
+  await expect(remove()).rejects.toThrow("terminal");
+  await s.terminals.close(terminal.id);
+  await expect(remove()).resolves.toEqual({});
+});

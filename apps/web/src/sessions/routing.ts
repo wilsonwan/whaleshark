@@ -85,6 +85,7 @@ export function routed(
     wake: (id) => entity(id, (s, key) => s.wake(key)),
     goOn: (id, on) => entity(id, (s, key) => s.goOn(key, on)),
     archive: (id) => entity(id, (s, key) => s.archive(key)),
+    deleteSession: (id) => entity(id, (s, key) => s.deleteSession(key)),
     unarchive: (id) => entity(id, (s, key) => s.unarchive(key)),
     markRead: (id) => entity(id, (s, key) => s.markRead(key)),
     markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),

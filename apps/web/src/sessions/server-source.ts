@@ -584,8 +584,15 @@ export function createServerSource(
     const removedSessions: string[] = [];
     let changedSettings: MachineSettings | undefined;
     for (const entity of entities) {
-      if (entity.kind === "machine") machines.set(entity.id, entity);
-      else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
+      if (entity.kind === "machine") {
+        machines.set(entity.id, entity);
+        const id = entity.data.deletedSession;
+        if (id) {
+          forget(id);
+          versions.set(id, { epoch, seq: entity.seq });
+          removedSessions.push(id);
+        }
+      } else if (entity.kind === "mcp" && entity.id === "machine") mcp = entity.data;
       else if (entity.kind === "project") {
         const { data } = entity;
         if ("removed" in data) {
@@ -1848,6 +1855,7 @@ export function createServerSource(
     wake: (session) => call("sessions.snooze", { session, until: null }, done),
     goOn: (session, on) => call("sessions.goOn", { session, on }, done),
     archive: (session) => call("sessions.archive", { session, archived: true }, done),
+    deleteSession: (session) => call("sessions.delete", { session }, done),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session) => call("sessions.markRead", { session }, done),
     markUnread: (session) => call("sessions.markUnread", { session }, done),

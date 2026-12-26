@@ -582,8 +582,8 @@ shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the
 **Reset** or **Reset all** brings back the usual keys.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
-without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not
-deleted.
+without a timer. Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves

@@ -237,6 +237,7 @@ export type RowAction =
   | "wake"
   | "go on"
   | "archive"
+  | "delete"
   | "unarchive"
   | "mark as read"
   | "mark as unread";
@@ -560,6 +561,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Continues the session by itself once its usage limit resets, or takes that back. */
   goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
+  deleteSession: (id: string) => Promise<Outcome<void>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
   markRead: (id: string) => Promise<Outcome<void>>;

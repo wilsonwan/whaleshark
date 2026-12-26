@@ -465,6 +465,15 @@ test("a computer that is away says so, and the end is heard when it is back", as
   expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual(queued);
 });
 
+test("an archived session cannot be deleted while its subagent works on another computer", async () => {
+  const h = world();
+  await h.start();
+  await h.lamp.sessions.archive({ session: h.lamp.caller, archived: true });
+  expect(() => h.lamp.sessions.deleteArchived(h.lamp.caller)).toThrow(
+    "A subagent is still working",
+  );
+});
+
 test("a subagent that ended and was archived while its computer was away counts as ended", async () => {
   const h = world();
   const session = await h.start();

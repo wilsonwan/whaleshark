@@ -50,6 +50,7 @@ internal val announcedFeatures =
         "keep-runs",
         "manual-wake",
         "suggest-name",
+        "delete-session",
         "agent-fields",
         "github-sign-in",
         "github-tool",

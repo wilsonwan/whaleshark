@@ -474,6 +474,7 @@ export const sessionsPinParamsSchema = z.object({
 
 export const sessionsPinResultSchema = z.object({});
 
+export const deleteSessionFeature = "delete-session";
 export const keepRunsFeature = "keep-runs";
 
 export const sessionsKeepParamsSchema = z.object({
@@ -524,6 +525,9 @@ export const sessionsMarkReadParamsSchema = z.object({
 });
 
 export const sessionsMarkReadResultSchema = z.object({});
+
+export const sessionsDeleteParamsSchema = z.object({ session: entityIdSchema });
+export const sessionsDeleteResultSchema = z.object({});
 
 export const sessionsMarkUnreadParamsSchema = z.object({
   session: entityIdSchema,

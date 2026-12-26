@@ -5,7 +5,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams } from "@whaleshark/protocol";
 import { bestEffort } from "./best-effort.ts";
 import type { Folders } from "./folders.ts";
+import { isSystemError } from "./exit.ts";
 import { MethodError } from "./method-error.ts";
+import { projectSessionIds } from "./project-records.ts";
 import type { Projects, StoredProject } from "./projects.ts";
 import type { Sessions } from "./sessions.ts";
 
@@ -78,6 +80,17 @@ export async function movePrivateFolder(
 
 export function restorePrivateFolder(project: StoredProject | undefined) {
   if (project?.withoutFolder) mkdirSync(project.path, { recursive: true, mode: 0o700 });
+}
+
+/** Whether `project` was a private folder that no session uses and that held no files. */
+export function removeEmptyPrivateFolder(db: DatabaseSync, project: StoredProject | undefined) {
+  if (!project?.withoutFolder || projectSessionIds(db, project.id).length) return false;
+  try {
+    rmdirSync(project.path);
+    return true;
+  } catch (error) {
+    return isSystemError(error) && error.code === "ENOENT";
+  }
 }
 
 export function cleanPrivateFolders(

@@ -536,6 +536,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   });
 
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [deleting, setDeleting] = useState<MenuState | null>(null);
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
   );
@@ -1091,6 +1092,42 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       )}
       {makeFolder.dialog}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
+      {deleting && currentRoute(deleting) && sectionNow(deleting.id) === "archived" && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDeleting(null);
+          }}
+          title={
+            <span className="block text-balance wrap-anywhere whitespace-normal">
+              Delete “{sessionTitle(deleting.session)}”?
+            </span>
+          }
+          description={
+            <span className="block text-balance">
+              This cannot be undone. Files in the folder stay.
+            </span>
+          }
+          footer={
+            <>
+              <Button onClick={() => setDeleting(null)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setDeleting(null);
+                  if (!currentRoute(deleting)) return;
+                  if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
+                  void run(deleting.session, "delete", () =>
+                    deleting.source.deleteSession(deleting.id),
+                  );
+                }}
+              >
+                Delete
+              </Button>
+            </>
+          }
+        />
+      )}
       {archive && confirming && confirming.length > 0 && (
         <Dialog
           open
@@ -1156,6 +1193,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 if (action === "pin" || action === "unpin") return perform(menu, action);
                 void run(menuSession, action, call);
               }}
+              onDelete={() => setDeleting(menu)}
               onRename={() => {
                 setMenu({ ...menu, open: false, renaming: true });
                 startRename(menu.id, menu.section);

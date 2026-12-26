@@ -630,3 +630,21 @@ test("a copy of a session shows the pages of that one, which only that one can c
     "This session has no such page.",
   );
 });
+
+test("deleting a copy keeps its descendants linked to the original pages", async () => {
+  const h = await open();
+  const { page } = await h.add();
+  h.report({ type: "turn-ended", outcome: "done" });
+  const copy = await h.started();
+  h.report({ type: "turn-ended", outcome: "done" });
+  const last = await h.started();
+  const from = h.db.prepare("UPDATE sessions SET copied_from = ? WHERE id = ?");
+  from.run(h.session, copy);
+  from.run(copy, last);
+  await h.sessions.archive({ session: h.session, archived: true });
+  await h.sessions.archive({ session: copy, archived: true });
+  expect(() => h.sessions.deleteArchived(h.session)).toThrow("page");
+  h.sessions.deleteArchived(copy);
+  expect(h.read(page, last)).toEqual(h.read(page));
+  expect(() => h.sessions.deleteArchived(h.session)).toThrow("page");
+});

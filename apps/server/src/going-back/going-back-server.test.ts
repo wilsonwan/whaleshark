@@ -608,6 +608,80 @@ test.each([true, false])("editing keeps the surviving quote (remove first: %s)",
   ).toMatchObject({ quotes });
 });
 
+test("deleting a copy with a queued resend keeps the original upload", async () => {
+  const { client, session } = await begin("remember one");
+  const bytes = Buffer.from("shared");
+  const { attachment } = await client.client.upload({ name: "sample.txt", bytes });
+  const send = { session, text: "remember two", attachments: [attachment.id] };
+  const from = client.events.length;
+  await client.client.call("sessions.send", send);
+  await waitForState(client, session, "done", from);
+  const item = await message(client, session, send.text);
+  const { session: copy } = await client.client.call("sessions.copy", { session, item });
+  await client.client.call("sessions.send", { session: copy, text: "slow" });
+  await client.client.call("sessions.send", {
+    ...send,
+    session: copy,
+    again: true,
+    delivery: "queue",
+  });
+  await client.client.call("sessions.stop", { session: copy });
+  expect((await client.client.call("sessions.queue", { session: copy })).entries).toHaveLength(1);
+  await client.client.call("sessions.archive", { session: copy, archived: true });
+  await client.client.call("sessions.delete", { session: copy });
+  expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(bytes);
+  const before = client.events.length;
+  await client.client.call("sessions.send", { ...send, again: true });
+  await waitForState(client, session, "done", before);
+});
+
+test("a replaced message leaves no uploaded file after its session is deleted", async () => {
+  const { client, session } = await begin("remember one");
+  const { attachment } = await client.client.upload({
+    name: "example.txt",
+    bytes: Buffer.from("sample"),
+  });
+  const path = join(dataDir, "attachments", attachment.id);
+  const from = client.events.length;
+  await client.client.call("sessions.send", {
+    session,
+    text: "remember two",
+    attachments: [attachment.id],
+  });
+  await waitForState(client, session, "done", from);
+  expect(existsSync(path)).toBe(true);
+  const replaces = await message(client, session, "remember two");
+  const before = client.events.length;
+  await client.client.call("sessions.send", { session, text: "remember", replaces });
+  await waitForState(client, session, "done", before);
+  await client.client.call("sessions.archive", { session, archived: true });
+  await client.client.call("sessions.delete", { session });
+  expect(existsSync(path)).toBe(false);
+});
+
+test("a message replaced twice keeps the upload that goes with it", async () => {
+  const { client, session } = await begin("remember one");
+  const bytes = Buffer.from("sample");
+  const { attachment } = await client.client.upload({ name: "example.txt", bytes });
+  const send = async (text: string, replaced?: string) => {
+    const from = client.events.length;
+    await client.client.call("sessions.send", {
+      session,
+      text,
+      attachments: [attachment.id],
+      ...(replaced && { replaces: await message(client, session, replaced), again: true }),
+    });
+    await waitForState(client, session, "done", from);
+  };
+  await send("remember two");
+  await send("remember three", "remember two");
+  await send("remember four", "remember three");
+  expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(bytes);
+  await client.client.call("sessions.archive", { session, archived: true });
+  await client.client.call("sessions.delete", { session });
+  expect(existsSync(join(dataDir, "attachments", attachment.id))).toBe(false);
+});
+
 test("a message sent in the place of an earlier one takes what came after it away", async () => {
   const { client, session } = await begin("remember one", "write app.ts two", "remember three");
   const replaces = await message(client, session, "write app.ts two");

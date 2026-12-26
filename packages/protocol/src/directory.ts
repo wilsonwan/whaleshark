@@ -505,6 +505,7 @@ export const entityKinds = {
       detectedIcon: boundedText(maxMachineIconLength).optional(),
       /** The number of archived sessions. Absent from older servers: unknown. */
       archivedSessions: safeCount().optional(),
+      deletedSession: entityIdSchema.optional(),
       /**
        * What was in the way when the server last tried to keep its computer awake. An open string.
        * Absent while nothing was, and from older servers.
