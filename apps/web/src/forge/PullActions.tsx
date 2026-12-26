@@ -16,8 +16,9 @@ import { Dialog } from "../ui/Dialog";
 import { Checkbox } from "../ui/Checkbox";
 import { TitleField, BodyField } from "./Fields";
 import { Button } from "../ui/Button";
+import { plainText } from "../git";
 import { registerWrites, repositoryKey } from "./navigation";
-import { asksYou } from "./row-words";
+import { asksYou, waitingFor } from "./row-words";
 import { useForge } from "./reads";
 import { useReviewGuard } from "./review-guard";
 import { remember, textWaits, type Work } from "./work";
@@ -45,7 +46,7 @@ export const PullTools = createContext<{
   loading: (busy: boolean) => void;
   thread: (thread: ForgeThread) => ReactNode;
   /** What brings the pull request nearer to being merged. */
-  mergeStep?: { label: string; primary?: boolean; disabled: boolean; run: () => void };
+  mergeStep?: { label: ReactNode; primary?: boolean; disabled: boolean; run: () => void };
   /** The comments of the review you started, which GitHub does not have yet. */
   waiting: PullDraft["comments"];
   /** The paths you ticked at the newest commit. */
@@ -306,6 +307,18 @@ export function PullActions({
       success: draft ? "Converted to draft." : "Ready for review.",
       send: () => forge.setDraft({ ...destination, draft }),
     });
+  const below = waitingFor(p);
+  const mergeLabel = below ? (
+    <span className="flex items-center gap-1">
+      Merge into{" "}
+      <span className="max-w-36 truncate" title={plainText(p.base)}>
+        {plainText(p.base)}
+      </span>{" "}
+      · Waits for #{below.number}
+    </span>
+  ) : (
+    "Merge"
+  );
   const mergeStep =
     p.state === "draft"
       ? { label: "Ready for review", run: () => setDraft(false) }
@@ -319,7 +332,7 @@ export function PullActions({
               }),
           }
         : merge && mergeable
-          ? { label: "Merge", primary: next === "merge", run: () => start("merge") }
+          ? { label: mergeLabel, primary: !below && next === "merge", run: () => start("merge") }
           : undefined;
   const comments = pending?.draft.comments ?? [];
   const started = comments.length > 0 || !!pending?.draft.body;
@@ -393,7 +406,7 @@ export function PullActions({
               )}
               {merge && !mergeable && (
                 <Button disabled={disabled} onClick={() => start("merge")}>
-                  Merge
+                  {mergeLabel}
                 </Button>
               )}
               {p.autoMerge ? (

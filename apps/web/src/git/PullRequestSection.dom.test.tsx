@@ -481,6 +481,34 @@ test("a link the Forge item shows drops the Git card and opens in Forge from Mor
   expect(forge.textContent).toContain("Work on this");
 });
 
+test("a chain in a session opens a pull in the same repository even when it has no session link", async () => {
+  const { sessions } = startGit({
+    sessions: [
+      session("s1", {
+        pullRequest: { number: 100, state: "open", checks: "passed", failed: 0, pending: 0 },
+      }),
+    ],
+  });
+  const forge = createMockForgeSource("p1", "s1");
+  sessions.forge = () => forge;
+  const detail = await forge.pullRequest({ number: 100 });
+  if (!detail.ok) throw Error();
+  detail.value.pullRequest.chain = [
+    { number: 100, title: "Layout", state: "open" },
+    { number: 101, title: "Colours", state: "open" },
+  ];
+  vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(detail);
+  await openSession("s1");
+  await showPullRequestTab();
+  const item = await screen.findByRole("region", { name: forgeRegion(100) });
+  await act(async () => {
+    fireEvent.click(within(item).getByRole("button", { name: /#101 Colours/ }));
+  });
+  expect(screen.getByRole("region", { name: "Forge" }).textContent).toContain(
+    "Update the sidebar 101",
+  );
+});
+
 test("a stored link never follows a wrong-kind redirect", async () => {
   const { sessions } = await start({ pullRequest: linked() });
   const forge = sessions.forge("p1");

@@ -307,6 +307,18 @@ test("the Git tab keeps its account states and link fields outside the browser",
   }
 });
 
+test("a pull chain is optional and has two to ten pull requests", () => {
+  const result = methods["forge.pullRequest"].result;
+  const pull = result.parse(methodExamples["forge.pullRequest"].result[0]);
+  expect(pull.pullRequest.chain).toBeUndefined();
+  const layer = { number: 1, title: "First", state: "merged" };
+  const read = (chain: unknown[]) =>
+    result.safeParse({ ...pull, pullRequest: { ...pull.pullRequest, chain } });
+  for (const size of [1, 2, 10, 11])
+    expect(read(Array(size).fill(layer)).success).toBe(size === 2 || size === 10);
+  expect(read([layer, { ...layer, state: "other" }]).success).toBe(false);
+});
+
 test("details may name the issues a pull request closes and the pull requests that close an issue", () => {
   const pulls = methods["forge.pullRequest"].result;
   const issues = methods["forge.issue"].result;

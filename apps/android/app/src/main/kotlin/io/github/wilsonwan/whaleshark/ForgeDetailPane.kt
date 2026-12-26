@@ -276,6 +276,7 @@ internal fun ForgeDetailPane(
                     Text("Showing previous data")
                 if (
                     !machine.links.visiting &&
+                        !selection.outsideList &&
                         view.tab != ForgeTab.ISSUES &&
                         view.list.page?.incomplete == false &&
                         view.row == null &&
@@ -295,7 +296,7 @@ internal fun ForgeDetailPane(
                     if (pullMode && row is ForgePull)
                         PullHeader(
                             row,
-                            pull.asks(view.login),
+                            row.pullState(pull.asks(view.login), pull.waitingFor() != null),
                             remember(row) { System.currentTimeMillis() },
                             titleModifier.bleed(20.dp),
                         )
@@ -305,6 +306,25 @@ internal fun ForgeDetailPane(
                             remember(row) { System.currentTimeMillis() },
                             titleModifier.padding(bottom = 4.dp),
                         )
+                    if (pull != null && pullMode && pull.chain.isNotEmpty())
+                        Column {
+                            for (layer in pull.chain) {
+                                val here = layer.number == pull.summary.number
+                                val label = "#${layer.number} ${layer.title} · ${layer.state}"
+                                Text(
+                                    forgeLine(if (here) "$label · Here" else label),
+                                    Modifier.fillMaxWidth()
+                                        .testTag("chain-${layer.number}")
+                                        .clickable(enabled = interactive && !here) {
+                                            store.open(layer.number.toString())
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    inlineContent = marks,
+                                )
+                            }
+                        }
                     LaunchedEffect(row.key) {
                         if (
                             view.restoreThread == null &&

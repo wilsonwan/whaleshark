@@ -1971,7 +1971,48 @@ class ForgeScreenTest : ShellFixture() {
         assertEquals(JsonPrimitive(43), fake.params("forge.pullRequest").last()["number"])
     }
 
-    private fun TestScope.pullScreen(fake: FakeMachine, canReview: Boolean = false) {
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun chainOpensAPullOutsideTheListAndNamesTheBaseInMerge() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        fake.forge.enqueue("pullRequests", page)
+        op("forge-refresh")
+        flush()
+        pullScreen(fake, chain = true)
+        tag("forge-title").assertTextContains("Open")
+        tag("chain-42").assertTextContains("#42 Layout · open · Here")
+        tag("write-MERGE").assertTextContains("Merge into main · Waits for #41")
+        val result = fake.forge.example("pullRequest")
+        val grid =
+            result.getValue("pullRequest").jsonObject.changed {
+                put("number", 41)
+                put("title", "Grid")
+                put("state", "merged")
+            }
+        fake.forge.enqueue("pullRequest", result.changed { put("pullRequest", grid) })
+        tap("chain-41")
+        flush()
+        assertEquals(JsonPrimitive(41), fake.params("forge.pullRequest").last()["number"])
+        tag("forge-title").assertTextContains("Grid")
+        tag("chain-42").assertDoesNotExist()
+        val warning = compose.onNodeWithText("This item is no longer in the list.")
+        warning.assertDoesNotExist()
+        val withGrid = page.changed { put("items", JsonArray(listOf(grid))) }
+        fake.forge.enqueue("pullRequests", withGrid, page)
+        op("forge-refresh")
+        flush()
+        warning.assertDoesNotExist()
+        op("forge-refresh")
+        flush()
+        warning.assertExists()
+    }
+
+    private fun TestScope.pullScreen(
+        fake: FakeMachine,
+        canReview: Boolean = false,
+        chain: Boolean = false,
+    ) {
         val result = fake.forge.example("pullRequest")
         val pull = result.getValue("pullRequest").jsonObject
         fake.forge.enqueue(
@@ -1981,7 +2022,15 @@ class ForgeScreenTest : ShellFixture() {
                     "pullRequest",
                     pull.changed {
                         put("state", "open")
-                        put("mergeable", "behind")
+                        put("mergeable", if (chain) "clean" else "behind")
+                        if (chain)
+                            putJsonArray("chain") {
+                                for (n in 41..42) addJsonObject {
+                                    put("number", n)
+                                    put("title", if (n == 41) "Grid" else "Layout")
+                                    put("state", if (n == 41) "draft" else "open")
+                                }
+                            }
                         if ("review-requests" in fake.features)
                             putJsonObject("author") { put("login", "fern") }
                         put(

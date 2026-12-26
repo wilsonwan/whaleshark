@@ -370,11 +370,40 @@ export function ClosingDetails({ row }: { row: ForgeIssue | ForgePullRequest }) 
     </DetailSection>
   );
 }
+export function PullChain({ pull, repository }: { pull: ForgePullRequest; repository: string }) {
+  const { view } = useForge();
+  if (!pull.chain) return null;
+  return (
+    <nav aria-label="Pull request chain" className="flex flex-wrap items-center gap-1 text-muted">
+      {pull.chain.map((item) => (
+        <RelatedRow
+          key={item.number}
+          item={item}
+          pull
+          current={item.number === pull.number}
+          onOpen={() =>
+            showView({
+              ...view,
+              repository,
+              origin: undefined,
+              item: String(item.number),
+              job: undefined,
+              redirected: undefined,
+            })
+          }
+        />
+      ))}
+    </nav>
+  );
+}
+
 export function RelatedRow({
   item,
   pull,
   onOpen,
+  current,
 }: {
+  current?: boolean;
   item: Related;
   pull: boolean;
   onOpen: () => void;
@@ -382,15 +411,27 @@ export function RelatedRow({
   return (
     <button
       type="button"
-      className="flex w-full min-w-0 items-center gap-2 rounded-row px-1 py-0.5 text-left text-small hover:bg-hover"
+      aria-current={current ? "page" : undefined}
+      className={cx(
+        "flex min-w-0 items-center gap-2 rounded-row px-1 py-0.5 text-left text-small hover:bg-hover",
+        current === undefined ? "w-full" : "max-w-full",
+        current && "font-medium text-primary",
+      )}
       onClick={onOpen}
     >
-      <RelatedIcon pull={pull} state={item.state} />
+      {current === undefined && <RelatedIcon pull={pull} state={item.state} />}
       <span className="shrink-0 text-muted">#{item.number}</span>{" "}
       <span className="min-w-0 truncate">
         <Revealed controls text={item.title} />
       </span>
-      <span className="sr-only">, {item.state}</span>
+      {current === undefined ? (
+        <span className="sr-only">, {item.state}</span>
+      ) : (
+        <span className="shrink-0">
+          · {item.state}
+          {current && " · Here"}
+        </span>
+      )}
     </button>
   );
 }

@@ -1,4 +1,5 @@
 import type { ForgePullRequestFilter } from "@whaleshark/protocol";
+import { chainFields } from "./forge-github-chain.ts";
 import type { ForgeRepository } from "./forge.ts";
 
 export function searchText(
@@ -81,6 +82,7 @@ export const queries = {
   }`,
   pull: `query Pull(${variables}) {
     ${repository} { viewerPermission isArchived mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+      ${chainFields}
       ${item} { __typename ... on PullRequest {
         ${pull} ${detail} viewerDidAuthor
         closingIssuesReferences(first:10) { totalCount nodes { ${related} ${repo} } }
@@ -99,8 +101,11 @@ export const queries = {
       ${issue ? "" : "headRefName baseRefName headRefOid isDraft"}
     } } }
   }`,
-  threads: `query Threads(${variables}) {
-    ${repository} { pullRequest(number:$number) { reviewThreads(first:100, after:$after) {
+  chain: (declarations: string, selection: string) => `query Chain(${location}${declarations}) {
+    ${repository} { ${selection} }
+  }`,
+  threads: (declarations = "", selection = "") => `query Threads(${variables}${declarations}) {
+    ${repository} { ${selection} pullRequest(number:$number) { reviewThreads(first:100, after:$after) {
       ${page} nodes {
         id path line startLine diffSide isResolved isOutdated viewerCanResolve viewerCanUnresolve viewerCanReply
         comments(first:10) { totalCount nodes { ${metadata} } }

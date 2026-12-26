@@ -132,6 +132,7 @@ const thread = z.object({
 const mergeMethod = z.enum(["merge", "squash", "rebase"]);
 const pullRequest = pullSummary.extend({
   ...detail,
+  chain: z.array(closingPull).min(2).max(10).optional(),
   closesIssues: z.array(relatedIssue).max(10).optional(),
   closesIssuesMore: z.boolean().optional(),
   checks,

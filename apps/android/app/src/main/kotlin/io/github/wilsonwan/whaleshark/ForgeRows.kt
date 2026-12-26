@@ -60,7 +60,8 @@ internal fun ForgePull.mergeCaveats(asked: Boolean = false) =
     )
 
 /** What a pull request is. An open one has a colour only when it is ready to merge. */
-internal fun ForgePull.pullState(asked: Boolean) = pullBadge(ready(asked))
+internal fun ForgePull.pullState(asked: Boolean, waiting: Boolean = false) =
+    pullBadge(!waiting && ready(asked))
 
 private fun ForgePull.pullBadge(ready: Boolean) =
     ForgeState(

@@ -17,6 +17,23 @@ class ForgeTest {
         ExportedExamples.table("methods").obj(method.name).objects("result")[index]
 
     @Test
+    fun pullChainIsOptionalAndBounded() {
+        val result = sample(Forge.pullRequest)
+        val pull = result.obj("pullRequest")
+        assertTrue(Forge.pullRequest.result(result).pull.chain.isEmpty())
+
+        fun chain(size: Int): List<ForgeRelated> {
+            val entries = JsonArray(List(size) { pull.with("number", JsonPrimitive(it + 1)) })
+            return Forge.pullRequest
+                .result(result.with("pullRequest", pull.with("chain", entries)))
+                .pull
+                .chain
+        }
+        assertEquals((1..10).toList(), chain(10).map { it.number })
+        for (size in listOf(1, 11)) assertThrows(JsonReadException::class.java) { chain(size) }
+    }
+
+    @Test
     fun parameters() {
         fun check(max: Int, send: (String) -> Unit) {
             send("a")
