@@ -855,12 +855,11 @@ class SessionExamplesTest {
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
-                if (p["staged"]?.jsonPrimitive?.boolean == true) null
-                else
-                    gitWriteMessage(
-                        session(),
-                        p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
-                    )
+                gitWriteMessage(
+                    session(),
+                    p["paths"]?.jsonArray?.map { it.jsonPrimitive.content },
+                    p.getValue("staged").jsonPrimitive.boolean,
+                )
             "git.status",
             "git.diff" -> {
                 val target = target()

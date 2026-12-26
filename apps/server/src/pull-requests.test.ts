@@ -545,6 +545,15 @@ fs.writeFileSync(file,"");
   expect((await first).created).toBe(true);
   await wait();
 });
+test("publishing keeps a newly staged version", async () => {
+  const { publish, wait, run } = await setup();
+  write(folder, "new", "prepared");
+  run("add", "new");
+  write(folder, "new", "later");
+  await publish({ commit });
+  expect(run("show", "HEAD:new")).toBe("prepared");
+  await wait();
+});
 test("a commit of all files leaves out what likely holds a secret, and with nothing else there is no commit", async () => {
   const { publish, wait, run } = await setup();
   write(folder, "new");

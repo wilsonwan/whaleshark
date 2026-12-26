@@ -56,6 +56,25 @@ async function started(change: MockRepositoryInit = {}, options: Partial<MockGit
   return made;
 }
 
+test.each([true, false])(
+  "commit and push keeps a newly staged version with automatic staging support %s",
+  async (supported) => {
+    const { source, store } = await started({ files: [files[0]!] });
+    source.canAutoStage = () => supported;
+    expect(repositoryOf(store).counts.staged).toBe(0);
+    source.edit("s1", (repo) => {
+      repo.files[0]!.index = "prepared";
+      repo.files[0]!.worktree = "later";
+    });
+    store.setMessage("Save");
+    await store.commitAndPush();
+    expect(repositoryOf(store).counts.unstaged).toBe(1);
+    source.edit("s1", (repo) => {
+      expect(repo.files[0]?.head).toBe("prepared");
+    });
+  },
+);
+
 function repositoryOf(store: GitStore) {
   const { status } = store.getSnapshot();
   if (status.kind !== "shown" || !status.status.repository) throw new Error("No status shown");
@@ -644,6 +663,25 @@ test("a Git link read cannot acquire a replacement connection while it waits", a
   expect(store.getSnapshot().reading?.pullRequest?.number).toBe(7);
   store.dispose();
 });
+
+test.each(["publish", "publishNow"] as const)(
+  "an older server publishes only newly staged changes with %s",
+  async (action) => {
+    const { source, store } = await started({ files: [files[0]!] });
+    source.canAutoStage = () => false;
+    await flush();
+    store.setMessage("Save");
+    if (action === "publish") store.openPublish();
+    await flush();
+    source.edit("s1", (repo) => {
+      repo.files[0]!.index = "prepared";
+      repo.files[0]!.worktree = "later";
+    });
+    await store[action]();
+    expect(callsOf(source, "publish")).toMatchObject([{ params: { commit: { all: false } } }]);
+    store.dispose();
+  },
+);
 
 test("a new publication discards the former stored repository until the link is read back", async () => {
   const previous = { forge: "github", owner: "previous", name: "other" } as const;

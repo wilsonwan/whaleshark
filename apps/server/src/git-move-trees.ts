@@ -299,11 +299,14 @@ export async function save(
     if (base.mode !== "160000") tracked.push({ path, base, index: base, clean: base, work: base });
   }
   await checkoutBase(git, head.commit, tracked, temp, files);
+  const checkout: [string, BlobEntry][] = [];
+  for (const { path, clean } of tracked) if (clean) checkout.push([path, clean]);
+  const snapshot = await inspect(git, source, head.commit, dataDir, files, checkout);
+  const { changes } = snapshot;
+  const changedPaths = new Set(changes.map(({ path }) => path));
   const conversions: [string, BlobEntry][] = [];
   for (const { path, base, clean } of tracked)
-    if (clean && !same(base, clean)) conversions.push([path, clean]);
-  const snapshot = await inspect(git, source, head.commit, dataDir, files, conversions);
-  const { changes } = snapshot;
+    if (clean && (changedPaths.has(path) || !same(base, clean))) conversions.push([path, clean]);
   if (!changes.length)
     throw new MethodError(errorCode.invalidParams, "There are no uncommitted changes to move");
   let remaining = maxUntrackedBytes;

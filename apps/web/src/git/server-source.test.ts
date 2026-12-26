@@ -52,6 +52,17 @@ test("only a server with git-stop offers Stop and receives the same run", async 
   ]);
 });
 
+test("automatic staging travels with the commit on a server that offers it", async () => {
+  expect((await connected()).source.canAutoStage?.()).toBe(false);
+  const fake = fakeServer(connectedState(1, "1", ["git-auto-stage"], "other"));
+  const source = createGitServerSource(fake.server);
+  await flush();
+  void source.commit("s1", "Save", source.canAutoStage?.());
+  expect(fake.requests).toMatchObject([
+    { method: "git.commit", params: { target, message: "Save", all: true } },
+  ]);
+});
+
 describe("the actions", () => {
   test("reads wait the default time, and each write longer than the server's own limit for it", async () => {
     const { fake, source } = await connected();

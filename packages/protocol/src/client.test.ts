@@ -107,6 +107,7 @@ describe("client connection", () => {
           "git-switch",
           "git-folders",
           "git-commits",
+          "git-auto-stage",
           "review-requests",
           "pull-chains",
           "github-repositories",

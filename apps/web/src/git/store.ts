@@ -45,6 +45,7 @@ import type {
   GitSource,
   GitStatus,
   Published,
+  PublishFields,
   Suggestion,
   WriteResult,
 } from "./source";
@@ -389,7 +390,25 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       !publishAvailability(repo, moment(), snapshot, form).enabled
     )
       return;
-    await sendPublish(source.publish(session, publishFields(repo, form)));
+    await sendPublish(publishChanges(publishFields(repo, form)));
+  }
+
+  async function mayStageAll(): Promise<Outcome<boolean>> {
+    const latest = await source.status(session);
+    if (!latest.ok) return latest;
+    if (source.machine() !== machine)
+      return { ok: false, failure: { message: appFailures.connection_lost } };
+    const repo = latest.value.repository;
+    return { ok: true, value: !!repo?.complete && repo.counts.staged === 0 };
+  }
+
+  async function publishChanges(fields: PublishFields) {
+    if (fields.commit?.all && !source.canAutoStage?.()) {
+      const all = await mayStageAll();
+      if (!all.ok) return all;
+      fields.commit.all = all.value;
+    }
+    return source.publish(session, fields);
   }
 
   async function sendPublish(pending: Promise<Outcome<Published>>) {
@@ -578,11 +597,18 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       "commit",
       availability?.enabled === true,
       async () => {
-        const staged = all ? await source.stage(session, { all: true }) : null;
-        if (staged && !staged.ok) return staged;
+        const autoStage = all && source.canAutoStage?.();
+        if (all && !autoStage) {
+          const latest = await mayStageAll();
+          if (!latest.ok) return latest;
+          if (latest.value) {
+            const staged = await source.stage(session, { all: true });
+            if (!staged.ok) return staged;
+          }
+        }
         if (source.machine() !== machine)
           return { ok: false as const, failure: { message: appFailures.connection_lost } };
-        const result = await source.commit(session, message);
+        const result = await source.commit(session, message, autoStage);
         if (!push || !result.ok || source.machine() !== machine) return result;
         const { status } = result.value;
         const repo = status === null ? current : status.repository;
@@ -627,7 +653,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       const proposal = await source.generate(session, { includeChanges: !clean });
       if (!proposal.ok && proposal.failure.code !== errorCode.unsupported) return proposal;
       const { title, body } = proposal.ok ? proposal.value : { title: message, body: "" };
-      return source.publish(session, {
+      return publishChanges({
         title: title.split("\n")[0]!,
         body,
         draft: false,

@@ -14,6 +14,7 @@ internal val announcedFeatures =
         "git-switch",
         "session-links",
         "git-commits",
+        "git-auto-stage",
         "git-stop",
         "image-read",
         "session-ports",

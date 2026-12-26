@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
@@ -29,6 +30,7 @@ import io.github.wilsonwan.whaleshark.protocol.gitPull
 import io.github.wilsonwan.whaleshark.protocol.gitPush
 import io.github.wilsonwan.whaleshark.protocol.gitStage
 import io.github.wilsonwan.whaleshark.protocol.gitStartBranch
+import io.github.wilsonwan.whaleshark.protocol.gitStatus
 import io.github.wilsonwan.whaleshark.protocol.gitStop
 import io.github.wilsonwan.whaleshark.protocol.gitSwitchBranch
 import io.github.wilsonwan.whaleshark.protocol.gitUnstage
@@ -243,14 +245,18 @@ internal class GitWork(
     val allChosen
         get() = choosable.all { it.leftOut || chosen(it) }
 
-    /** Whether the server's own "all files" are the chosen ones. */
+    private var explicitChoice by mutableStateOf(before.known != null)
+
     private val serverChooses
-        get() = choosable.all { chosen(it) != it.leftOut }
+        get() = !explicitChoice && choosable.all { chosen(it) != it.leftOut }
+
+    val usesIndex
+        get() = serverChooses && (repository?.counts?.staged ?: 0L) > 0L
 
     fun chosen(entry: GitEntry) = if (entry.leftOut) entry.path in included else entry.path !in left
 
     private val chose
-        get() = changes.choosing || left.isNotEmpty() || included.isNotEmpty()
+        get() = explicitChoice || changes.choosing || left.isNotEmpty() || included.isNotEmpty()
 
     private fun compare(repository: GitRepository) {
         val before = known ?: return
@@ -263,6 +269,7 @@ internal class GitWork(
     }
 
     fun choose(entry: GitEntry, chosen: Boolean) {
+        explicitChoice = true
         fresh = fresh - entry.path
         val exceptions = if (entry.leftOut) included else left
         if (chosen == entry.leftOut) exceptions[entry.path] = Unit
@@ -270,6 +277,7 @@ internal class GitWork(
     }
 
     fun chooseAll(chosen: Boolean) {
+        explicitChoice = true
         left.clear()
         included.clear()
         if (!chosen) for (entry in choosable) choose(entry, false)
@@ -459,13 +467,16 @@ internal class GitWork(
             if (allChosen) null
             else chosen.flatMap { listOfNotNull(it.path, it.oldPath) }.distinct()
         if (paths != null && paths.size > MAX_STAGED_PATHS) return
+        val staged = usesIndex
         val before = edits
         writingMessage = true
         if (asked) problem = null
         machine.scope.launch {
             val result =
                 try {
-                    machine.actions.write(connection) { send(gitWriteMessage(session, paths)) }
+                    machine.actions.write(connection) {
+                        send(gitWriteMessage(session, paths, staged))
+                    }
                 } finally {
                     writingMessage = false
                 }
@@ -486,6 +497,7 @@ internal class GitWork(
     }
 
     private fun forgetMessage(text: String) {
+        explicitChoice = false
         if (message != text) return
         typed = false
         message = ""
@@ -566,9 +578,7 @@ internal class GitWork(
 
     private suspend fun SessionActions.Writes.change(step: GitStep, id: String?) =
         when (step) {
-            GitStep.COMMIT ->
-                stage() as? SessionResult.Failure
-                    ?: commit(message) { send(gitCommit(target, message.trim())) }
+            GitStep.COMMIT -> commitChosen()
             GitStep.FETCH -> send(gitFetch(target, id))
             GitStep.PULL -> send(gitPull(target, id))
             GitStep.PUSH -> send(gitPush(target, id))
@@ -576,6 +586,51 @@ internal class GitWork(
             GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
+
+    private val canAutoStage
+        get() = machine.connection?.features?.contains(GIT_AUTO_STAGE) == true
+
+    private suspend fun SessionActions.Writes.mayStageAll(): SessionResult<Boolean> =
+        when (val latest = send(gitStatus(target))) {
+            is SessionResult.Failure -> latest
+            is SessionResult.Success -> {
+                val repo = latest.value.repository
+                SessionResult.Success(repo != null && repo.complete && repo.counts.staged == 0L)
+            }
+        }
+
+    private suspend fun SessionActions.Writes.commitChosen(): SessionResult<GitWritten> {
+        val automatic = serverChooses && repository?.counts?.staged == 0L
+        val all = automatic && canAutoStage
+        val stageFirst =
+            if (automatic && !all) {
+                when (val latest = mayStageAll()) {
+                    is SessionResult.Failure -> return latest
+                    is SessionResult.Success -> latest.value
+                }
+            } else !serverChooses
+        if (stageFirst) {
+            val staged = stage()
+            if (staged is SessionResult.Failure) return staged
+        }
+        return commit(message) { send(gitCommit(target, message.trim(), all)) }
+    }
+
+    private suspend fun SessionActions.Writes.publishPlan(
+        plan: PullPlan,
+        text: String,
+        formMessage: String? = null,
+    ): SessionResult<PublishedPull> {
+        val wanted = plan.commit ?: return send(publishPullRequest(session, plan))
+        val checked =
+            if (wanted.all && !canAutoStage) {
+                when (val latest = mayStageAll()) {
+                    is SessionResult.Failure -> return latest
+                    is SessionResult.Success -> plan.copy(commit = wanted.copy(all = latest.value))
+                }
+            } else plan
+        return commit(text, formMessage) { send(publishPullRequest(session, checked)) }
+    }
 
     private suspend fun <T> commit(
         text: String,
@@ -684,10 +739,7 @@ internal class GitWork(
             val result =
                 try {
                     machine.actions.write(connection) {
-                        val staged =
-                            if (commits && (repository?.counts?.staged != 0L || !serverChooses))
-                                stage()
-                            else null
+                        val staged = if (commits && !serverChooses) stage() else null
                         staged as? SessionResult.Failure
                             ?: send(proposePullRequest(session, base, commits))
                     }
@@ -715,7 +767,10 @@ internal class GitWork(
         problem = refusal(GitStep.PUBLISH)?.let { GitProblem("$it.") }
         if (problem != null) return
         val all = serverChooses
-        val commit = PullCommit(form.message.trim(), all).takeIf { chosen.isNotEmpty() }
+        val commit =
+            PullCommit(form.message.trim(), all && repository?.counts?.staged == 0L).takeIf {
+                chosen.isNotEmpty()
+            }
         val plan =
             PullPlan(
                 form.title.trim(),
@@ -728,9 +783,7 @@ internal class GitWork(
             GitStep.PUBLISH,
             {
                 val staged = if (commit != null && !all) stage() else null
-                staged as? SessionResult.Failure
-                    ?: if (commit == null) send(publishPullRequest(session, plan))
-                    else commit(message, form.message) { send(publishPullRequest(session, plan)) }
+                staged as? SessionResult.Failure ?: publishPlan(plan, message, form.message)
             },
         ) {
             published(it, message)
@@ -754,12 +807,13 @@ internal class GitWork(
         if (running != null) return
         problem = refusal(GitStep.COMMIT)?.let { GitProblem("$it.") }
         if (problem != null) return
-        val all = serverChooses
+        val automatic = serverChooses
+        val all = automatic && repository?.counts?.staged == 0L
         val text = message
         run(
             GitStep.PUBLISH,
             {
-                val staged = if (all && repository?.counts?.staged == 0L) null else stage()
+                val staged = if (automatic) null else stage()
                 val words =
                     staged as? SessionResult.Failure
                         ?: send(proposePullRequest(session, null, true))
@@ -774,7 +828,7 @@ internal class GitWork(
                             false,
                             PullCommit(text.trim(), all),
                         )
-                    commit(text) { send(publishPullRequest(session, plan)) }
+                    publishPlan(plan, text)
                 }
             },
         ) {

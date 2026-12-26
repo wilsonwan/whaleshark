@@ -32,10 +32,14 @@ export const tooManyBytes = () =>
 
 export interface BlobEntry {
   mode: string;
+  permissions?: number;
   oid: string;
 }
 export type Entry = BlobEntry | null;
-export const same = (a: Entry, b: Entry) => a?.mode === b?.mode && a?.oid === b?.oid;
+export const same = (a: Entry, b: Entry) =>
+  a?.mode === b?.mode &&
+  a?.oid === b?.oid &&
+  (a?.permissions === undefined || b?.permissions === undefined || a.permissions === b.permissions);
 export interface Change {
   path: string;
   base: Entry;
@@ -44,6 +48,15 @@ export interface Change {
   clean: Entry;
   sourceFolder?: string;
 }
+export function sourceBase({ clean, work }: Change): Entry {
+  if (clean?.permissions === undefined || work?.permissions === undefined) return clean;
+  const permissions =
+    clean.mode === work.mode
+      ? work.permissions
+      : (work.permissions & 0o666) | (clean.mode === "100755" ? 0o100 : 0);
+  return { ...clean, permissions };
+}
+
 const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const absent = (e: unknown) => isSystemError(e) && e.code === "ENOENT";
 
@@ -157,7 +170,8 @@ async function contents(
     try {
       const oid = await stream(input, out, stat.size, check, algorithm);
       if ((await input.stat({ bigint: true })).ctimeNs !== before.ctimeNs) throw changed();
-      return { mode: stat.mode & 0o100 ? "100755" : "100644", oid };
+      const permissions = Number(before.mode & 0o777n);
+      return { mode: permissions & 0o100 ? "100755" : "100644", permissions, oid };
     } finally {
       await out?.close();
     }
@@ -253,6 +267,7 @@ export class MoveFiles {
   async resume(root: string, item: Displacement, change: Change) {
     if (item.path !== change.path || !/^\.whaleshark-[a-f0-9-]{36}$/.test(item.name))
       throw unsafe();
+    const clean = sourceBase(change);
     const ready = await parent(root, change.path, false, async (file, folder) => {
       if ((await identity(folder)) !== item.folder) throw unsafe();
       const temporary = join(dirname(file), item.name);
@@ -265,14 +280,14 @@ export class MoveFiles {
       if (previous) {
         if (!current) await restoreIfVacant(held, file);
         else if (current === item.prepared) {
-          if (!same(await contents(file, this.algorithm, this.check), change.clean)) throw unsafe();
+          if (!same(await contents(file, this.algorithm, this.check), clean)) throw unsafe();
           if (same(await contents(held, this.algorithm, this.check), change.work))
             await this.#discard(held, item.previous, change.work);
-          else await this.#restore(held, file, item, change.clean);
+          else await this.#restore(held, file, item, clean);
         } else if (current === previous) await unlink(held);
         else throw unsafe();
-      } else if (!current && change.work && change.clean) throw unsafe();
-      if (prepared) await this.#discard(temporary, item.prepared, change.clean);
+      } else if (!current && change.work && clean) throw unsafe();
+      if (prepared) await this.#discard(temporary, item.prepared, clean);
       return true;
     });
     if (!ready) throw unsafe();
@@ -361,7 +376,7 @@ export class MoveFiles {
               } finally {
                 await input.close();
               }
-              await output.chmod(wanted.mode === "100755" ? 0o755 : 0o644);
+              await output.chmod(wanted.permissions ?? (wanted.mode === "100755" ? 0o755 : 0o644));
             } finally {
               await output.close();
             }
