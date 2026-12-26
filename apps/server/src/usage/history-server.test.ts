@@ -67,6 +67,11 @@ test("archived sessions keep reported costs, past estimates follow the current o
   });
   expect(changed.rows[1]).toMatchObject({ priced: "estimated", estimatedCostMicros: 38 });
   await stop(server);
+  const ahead = Date.now() + 730 * 86400000;
+  const fast = await start("sessions", {
+    NODE_OPTIONS: `--import=data:text/javascript,Date.now=()=>${ahead}`,
+  });
+  await stop(fast);
   const restarted = await start();
   const nextClient = await connect();
   const next = nextClient.client;
