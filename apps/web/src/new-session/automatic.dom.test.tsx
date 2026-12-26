@@ -198,11 +198,12 @@ async function queuedConversation() {
   writeSavedSetting("readAloud.from", deviceVoice);
   const ticks = new Set<() => void>();
   const stop = vi.fn(async () => {});
+  const pieces = ["Fix the build"];
   const open = vi.fn<Microphone["start"]>(async () => stop);
   const h = await start(
     true,
     createMockDictationSource({
-      pieces: ["Fix the build"],
+      pieces,
       ticker: (tick) => {
         ticks.add(tick);
         return () => ticks.delete(tick);
@@ -216,18 +217,22 @@ async function queuedConversation() {
   const talk = { name: "Voice conversation" };
   await h.user.click(await screen.findByRole("button", talk));
   await waitFor(() => expect(open).toHaveBeenCalledOnce());
-  const speak = async () => {
-    await act(async () => {
+  const record = () =>
+    act(async () => {
       for (const piece of chunks(joined(hush(600), voice(1200), hush(1200))))
         open.mock.calls.at(-1)![1](piece);
     });
-    await act(async () => {
-      for (const tick of ticks) tick();
+  const tick = () =>
+    act(async () => {
+      for (const run of ticks) run();
     });
+  const speak = async () => {
+    await record();
+    await tick();
     await screen.findByText(/All computers are full/);
   };
   await speak();
-  return { h, open, stop, choice, answers, speak, talk };
+  return { h, open, stop, choice, answers, speak, talk, record, tick, pieces };
 }
 
 test.each(["Mute", "Pause"])(
@@ -246,8 +251,9 @@ test.each(["Mute", "Pause"])(
   },
 );
 
-test("a queued voice request keeps the microphone off while creating the session", async () => {
-  const { h, open, choice } = await queuedConversation();
+async function creatingConversation() {
+  const queued = await queuedConversation();
+  const { h, open, choice } = queued;
   h.kiln.answers["sessions.send"] = () => ({});
   const create = deferred<void>();
   const startSession = h.kiln.answers["sessions.start"]!;
@@ -257,10 +263,39 @@ test("a queued voice request keeps the microphone off while creating the session
   };
   await act(async () => choice.resolve({ state: "chosen", computer: h.kiln.id }));
   await screen.findByText("Starting the session");
-  expect(open).toHaveBeenCalledOnce();
-  await act(async () => create.resolve());
   await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+  await queued.record();
+  return { ...queued, create };
+}
+
+test("speech during session creation follows the first message on the same microphone", async () => {
+  const { h, open, stop, create, pieces, tick } = await creatingConversation();
+  await act(async () => create.resolve());
+  await waitFor(() => expect(screen.queryByText("What should your agent do?")).toBeNull());
+  pieces[0] = "Then test it";
+  await tick();
+  expect(h.kiln.of("sessions.send")).toMatchObject([
+    { text: "Fix the build" },
+    { text: "Then test it" },
+  ]);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledOnce();
 });
+
+test.each(["Mute", "Pause"])(
+  "%s during a pending follow-up stays chosen in the new session",
+  async (name) => {
+    const { h, open, create, tick } = await creatingConversation();
+    await h.user.click(screen.getByRole("button", { name }));
+    await act(async () => create.resolve());
+    await waitFor(() => expect(screen.queryByText("What should your agent do?")).toBeNull());
+    await tick();
+    expect(h.kiln.of("sessions.send")).toHaveLength(1);
+    expect(open).toHaveBeenCalledTimes(2);
+    await h.user.click(screen.getByRole("button", { name: name === "Mute" ? "Mute" : "Resume" }));
+    expect(open).toHaveBeenCalledTimes(3);
+  },
+);
 
 test("a voice conversation stops listening while Automatic waits and resumes when stopped", async () => {
   const { h, open, stop, choice, answers, speak, talk } = await queuedConversation();

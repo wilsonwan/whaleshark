@@ -20,7 +20,8 @@ async function settle() {
 function setup({
   running = false,
   heard = ["Run the tests"],
-}: { running?: boolean; heard?: (string | Promise<string>)[] } = {}) {
+  result,
+}: { running?: boolean; heard?: (string | Promise<string>)[]; result?: Promise<string> } = {}) {
   const log: string[] = [];
   let feed: ((pcm: Int16Array, capturedAtMs?: number) => void) | undefined;
   let opened = 0;
@@ -71,7 +72,7 @@ function setup({
     session: {
       send: async (text) => {
         log.push(`send ${text}`);
-        return null;
+        return result ?? null;
       },
       answer: async (request, answer) => {
         answers.push({ request, answer });
@@ -125,6 +126,125 @@ describe("a voice conversation", () => {
     t.said[0]!.finish("done");
     await settle();
     expect(t.phase()).toBe("listening");
+  });
+
+  test("speech during writing waits for the first message and sends both in order", async () => {
+    let finish!: (text: string) => void;
+    const first = new Promise<string>((resolve) => (finish = resolve));
+    const t = setup({ heard: [first, "Then build"] });
+    await settle();
+    await t.speak(t.saying());
+    await t.speak(t.saying());
+    expect(t.transcribed).toHaveLength(1);
+    expect(t.log).toEqual([]);
+    finish("Run tests");
+    await settle();
+    expect(t.log).toEqual(["send Run tests", "send Then build"]);
+    expect(t.transcribed[1]).toBeGreaterThanOrEqual(1200 * 16);
+  });
+
+  test("waiting closes the microphone but keeps completed follow-ups", async () => {
+    let finish!: (text: string) => void;
+    const t = setup({
+      heard: ["First", "Next"],
+      result: new Promise<string>((resolve) => (finish = resolve)),
+    });
+    await settle();
+    await t.speak(t.saying());
+    await t.speak(t.saying());
+    await t.speak(joined(hush(600), voice(800)));
+    t.conversation.setWaiting(true);
+    expect(t.ears().open).toBe(false);
+    expect(t.conversation.hasPendingSpeech()).toBe(true);
+    t.conversation.setWaiting(false);
+    finish("");
+    await settle();
+    expect(t.log).toEqual(["send First", "send Next"]);
+    expect(t.conversation.hasPendingSpeech()).toBe(false);
+  });
+
+  test.each(["mute", "pause", "end"] as const)(
+    "%s drops speech buffered during writing",
+    async (action) => {
+      let finish!: (text: string) => void;
+      const first = new Promise<string>((resolve) => (finish = resolve));
+      const t = setup({ heard: [first, "Next"] });
+      await settle();
+      await t.speak(t.saying());
+      await t.speak(t.saying());
+      t.conversation[action]();
+      finish("First");
+      await settle();
+      expect(t.transcribed).toHaveLength(1);
+      expect(t.log).toContain("cancelled");
+      expect(t.log.filter((entry) => entry.startsWith("send"))).toEqual([]);
+    },
+  );
+
+  test("ordinary speech waits through an approval and resumes after it closes", async () => {
+    let first!: (text: string) => void;
+    let second!: (text: string) => void;
+    const t = setup({
+      heard: [
+        new Promise<string>((resolve) => (first = resolve)),
+        new Promise<string>((resolve) => (second = resolve)),
+        "no",
+        "Third",
+      ],
+    });
+    await settle();
+    await t.speak(t.saying());
+    await t.speak(t.saying());
+    await t.speak(t.saying());
+    first("First");
+    await settle();
+    expect(t.transcribed).toHaveLength(2);
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    second("Second");
+    await settle();
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "deny" } }]);
+    expect(t.log).toEqual(["send First"]);
+    t.conversation.requestClosed("r1");
+    await settle();
+    expect(t.log).toEqual(["send First", "send Second", "send Third"]);
+  });
+
+  test("a correction replaces a reply waiting for ordinary speech to finish", async () => {
+    let finish!: (text: string) => void;
+    const pending = new Promise<string>((resolve) => (finish = resolve));
+    const t = setup({ running: true, heard: [pending, "no", "Extra"] });
+    await settle();
+    await t.speak(t.saying());
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "ls" } }),
+    );
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    await t.speak(t.saying(3200));
+    finish("Follow up");
+    await settle();
+    t.conversation.requestClosed("r1");
+    await settle();
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "deny" } }]);
+    expect(t.transcribed[1]).toBeGreaterThanOrEqual(3200 * 16);
+    expect(t.log).toEqual(["send Follow up"]);
+  });
+
+  test.each(["mute", "pause"] as const)("%s keeps a late send failure", async (action) => {
+    let finish!: (text: string) => void;
+    const t = setup({ result: new Promise<string>((resolve) => (finish = resolve)) });
+    await settle();
+    await t.speak(t.saying());
+    t.conversation[action]();
+    finish("Send failed");
+    await settle();
+    expect(t.conversation.state()).toMatchObject({ phase: "listening", note: "Send failed" });
   });
 
   test("a quiet room sends nothing", async () => {
@@ -226,6 +346,24 @@ describe("a voice conversation", () => {
     await t.speak(t.saying());
     expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "once" } }]);
     expect(t.log).toEqual([]);
+  });
+
+  test("a correction cancels an approval still being written", async () => {
+    let finish!: (text: string) => void;
+    const first = new Promise<string>((resolve) => (finish = resolve));
+    const t = setup({ running: true, heard: [first, "no"] });
+    await settle();
+    t.conversation.requestOpened(
+      approvalRequest("r1", { subject: { kind: "command", command: "git status" } }),
+    );
+    t.said[0]!.finish("done");
+    await settle();
+    await t.speak(t.saying());
+    await t.speak(t.saying());
+    finish("yes");
+    await settle();
+    expect(t.answers).toEqual([{ request: "r1", answer: { kind: "approval", choice: "deny" } }]);
+    expect(t.log).toEqual(["cancelled"]);
   });
 
   test("after two unclear answers the request is left to the screen, with the microphone closed", async () => {
