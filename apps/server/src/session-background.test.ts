@@ -713,6 +713,17 @@ test("a turn that waited for the person goes on, and the agent asks again", asyn
   expect(h.data(id)).toMatchObject({ state: "needs-you", request: { kind: "approval" } });
 });
 
+test("a normal shutdown leaves an exhausted crash retry stopped", async () => {
+  const { db, id } = await inTurn();
+  expect((await restart(db)).data(id).state).toBe("working");
+  const stopped = await restart(db);
+  expect(stopped.data(id).state).toBe("stopped");
+  await stopped.sessions.close();
+  const later = await restart(db);
+  expect(later.data(id).state).toBe("stopped");
+  expect(later.agent.opened).toEqual([]);
+});
+
 test("a turn goes on after each stop that the server was told to make, and once after a crash", async () => {
   const { db, id, sessions } = await inTurn();
   await sessions.close();
@@ -856,6 +867,162 @@ test("a turn stopped before the crash is not told of", async () => {
   await h.send(id, "Go on");
   expect(h.agent.last().turns).toEqual(["Go on"]);
 });
+
+async function waitingMessage(file = ":memory:") {
+  const db = new PatientDatabase(file);
+  onTestFinished(() => {
+    if (db.isOpen) db.close();
+  });
+  for (const migration of migrations) migration.run(db);
+  let free = roomFrom;
+  db.watchDisk({ free: () => free, log: () => {}, fail: (error) => failed.push(error) });
+  const h = setup(db);
+  const session = await h.running();
+  h.sessions.send({ session, text: "deploy", delivery: "queue" });
+  const [queued] = h.sessions.queue({ session }).entries;
+  if (!queued) throw new Error("Missing message");
+  return {
+    ...h,
+    params: { session, entry: queued.id },
+    space: (bytes: number) => {
+      free = bytes;
+    },
+  };
+}
+
+test.each(["sendQueued", "steer"])(
+  "a receipt on a full disk prevents replay of %s",
+  async (action) => {
+    const folder = mkdtempSync(join(dataDir, "receipt-"));
+    const file = join(folder, "server.db");
+    const h = await waitingMessage(file);
+    const { session } = h.params;
+    if (action === "sendQueued") h.sessions.sendQueued(h.params);
+    else {
+      h.sessions.unqueue(h.params);
+      h.sessions.send({ session, text: "deploy", delivery: "steer" });
+    }
+    const key = h.agent.last().steers[0]!.key;
+    h.space(0);
+    h.report({ type: "message-taken", key });
+    h.done();
+    const saved = join(folder, "saved.db");
+    copyFileSync(file, saved);
+    const db = new PatientDatabase(saved);
+    onTestFinished(() => db.close());
+    db.watchDisk({ free: () => roomFrom, log: () => {}, fail: (error) => failed.push(error) });
+    const next = await restart(db);
+    next.done();
+    await tick();
+    expect(next.agent.last().turns).not.toContain("deploy");
+    expect(next.sessions.queue({ session }).entries).toMatchObject([
+      { text: "deploy", held: true },
+    ]);
+  },
+);
+
+test("a full disk refuses another follow-up before acknowledging it", async () => {
+  const h = await waitingMessage();
+  h.space(0);
+  expect(() =>
+    h.sessions.send({ session: h.params.session, text: "later", delivery: "queue" }),
+  ).toThrow("disk is full");
+  expect(h.sessions.queue(h.params).entries).toHaveLength(1);
+});
+
+test.each([false, true])(
+  "shutdown remembers a delayed queue and whether it was stopped (%s)",
+  async (stop) => {
+    const file = join(mkdtempSync(join(dataDir, "retry-")), "server.db");
+    const h = await waitingMessage(file);
+    h.space(0);
+    h.done();
+    await tick();
+    if (stop) {
+      h.space(roomFrom);
+      await h.sessions.stop({ session: h.params.session });
+    }
+    await h.sessions.close();
+    h.db.close();
+    const db = new PatientDatabase(file);
+    onTestFinished(() => db.close());
+    db.watchDisk({ free: () => roomFrom, log: () => {}, fail: (error) => failed.push(error) });
+    const next = await restart(db);
+    expect(next.agent.opened.flatMap((agent) => agent.turns)).toEqual(stop ? [] : ["deploy"]);
+  },
+);
+
+test("an interrupted background turn cancels delivery waiting for disk space", async () => {
+  const h = await waitingMessage();
+  h.space(0);
+  h.done();
+  h.report(ended("npm test"));
+  h.report({ type: "turn-ended", outcome: "interrupted", own: true });
+  expect(h.data(h.params.session).state).toBe("stopped");
+  h.space(roomFrom);
+  h.clock.advance(2000);
+  await tick();
+  expect(h.agent.last().turns).toEqual(["go"]);
+});
+
+test("a stop cancels delivery waiting for disk space", async () => {
+  const h = await waitingMessage();
+  h.space(0);
+  h.done();
+  await tick();
+  h.space(roomFrom);
+  await h.sessions.stop({ session: h.params.session });
+  h.clock.advance(2000);
+  await tick();
+  expect(h.agent.last().turns).toEqual(["go"]);
+  expect(h.sessions.queue(h.params).entries).toHaveLength(1);
+});
+
+test("a full disk delays automatic delivery until the queue can be saved", async () => {
+  const h = await waitingMessage();
+  h.space(0);
+  h.done();
+  await tick();
+  expect(h.agent.last().turns).toEqual(["go"]);
+  expect(h.sessions.queue(h.params).entries).toHaveLength(1);
+  h.space(roomFrom);
+  h.clock.advance(2000);
+  await tick();
+  expect(h.agent.last().turns).toEqual(["go", "deploy"]);
+  expect(h.sessions.queue(h.params).entries).toEqual([]);
+});
+
+test.each(["working", "stopped"])("a full disk refuses sendQueued while %s", async (state) => {
+  const h = await waitingMessage();
+  if (state === "stopped") h.report({ type: "turn-ended", outcome: "interrupted" });
+  h.space(0);
+  expect(() => h.sessions.sendQueued(h.params)).toThrow("disk is full");
+  expect(h.sessions.queue(h.params).entries).toMatchObject([{ kind: "follow-up" }]);
+});
+
+test.each(["editQueued", "moveQueued"] as const)("a full disk refuses %s", async (action) => {
+  const { sessions, params, space } = await waitingMessage();
+  sessions.send({ session: params.session, text: "later", delivery: "queue" });
+  space(0);
+  expect(() => sessions[action]({ ...params, before: null, text: "change" })).toThrow(
+    "disk is full",
+  );
+});
+
+test.each(["unqueue", "restoreQueued"] as const)(
+  "a full disk refuses %s without changing the queue",
+  async (action) => {
+    const { sessions, params, space } = await waitingMessage();
+    if (action === "restoreQueued") sessions.unqueue(params);
+    const before = sessions.queue(params);
+    space(0);
+    expect(() => sessions[action](params)).toThrow("disk is full");
+    expect(sessions.queue(params)).toEqual(before);
+    space(roomFrom);
+    sessions[action](params);
+    expect(sessions.queue(params).entries).toHaveLength(action === "unqueue" ? 0 : 1);
+  },
+);
 
 test.each(["a hold", "background work", "a running child"])(
   "a full-disk stop of %s survives a crash after the turn ends",

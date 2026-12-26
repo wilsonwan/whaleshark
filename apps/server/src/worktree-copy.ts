@@ -696,6 +696,7 @@ interface CompareOptions {
   project: string;
   entries: readonly string[];
   ignored: IgnoredPaths;
+  matched?: (path: Buffer) => void;
   visit: (path: Buffer) => void;
 }
 
@@ -851,7 +852,9 @@ class Comparer implements Sink {
       if (stat.kind !== "file") return false;
       if (!isInside(await ours.realPath(), this.#worktreeReal)) return false;
       if (!project.found) return true;
-      return await this.#differsFromProject(ours, stat, project.folder, name);
+      const differs = await this.#differsFromProject(ours, stat, project.folder, name);
+      if (!differs) this.#options.matched?.(joinNames([...level.rel, name]));
+      return differs;
     } catch (error) {
       if (error instanceof Stop || !isSystemError(error)) throw error;
       return true;
@@ -912,6 +915,7 @@ export async function changedIgnored(options: {
   entries: readonly string[];
   /** Asks Git in the worktree; paths are relative to `worktree`. */
   ignored: IgnoredPaths;
+  matched?: (path: Buffer) => void;
   visit: (path: Buffer) => void;
 }): Promise<ChangedIgnored> {
   return new Comparer(options).run();

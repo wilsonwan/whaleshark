@@ -50,14 +50,29 @@ export class PatientDatabase extends MeasuredDatabase {
   readonly #spaceChanges = new Set<() => void>();
   #nested = false;
   #stops?: PendingStops;
+  #receipts?: PendingStops;
 
-  recoverStops(limit: number, recover: (ids: Set<string>) => void): void {
+  recoverStops(
+    limit: number,
+    recover: (ids: Set<string>, receipts: Set<string>) => void,
+    queueLimit = 0,
+  ): void {
     const path = this.location();
-    if (!this.#disk || !path) return recover(new Set());
+    if (!this.#disk || !path) return recover(new Set(), new Set());
     const stops = new PendingStops(join(dirname(path), "pending-stops"), this.#disk.log);
-    recover(stops.load(limit));
+    const receipts = new PendingStops(join(dirname(path), "pending-receipts"), this.#disk.log);
+    recover(stops.load(limit), receipts.load(queueLimit * 3));
     this.#stops = stops;
-    if (!this.#waiting) stops.clear();
+    this.#receipts = receipts;
+    if (!this.#waiting) {
+      stops.clear();
+      receipts.clear();
+    }
+  }
+
+  saveReceipt(session: string, entry: string) {
+    if (this.#waiting && this.#receipts && !this.#receipts.save([session + ":" + entry]))
+      throw storageFull();
   }
 
   saveStops(ids: string[]): boolean {
@@ -145,6 +160,7 @@ export class PatientDatabase extends MeasuredDatabase {
   #commitWaiting(): void {
     super.exec("COMMIT");
     this.#stops?.clear();
+    this.#receipts?.clear();
   }
 
   #writeWaiting(): void {
@@ -181,6 +197,9 @@ const bringing = [
   "schedules.update",
   "sessions.compact",
   "sessions.editQueued",
+  "sessions.moveQueued",
+  "sessions.restoreQueued",
+  "sessions.unqueue",
   "sessions.moveToWorktree",
   "sessions.startMove",
   "sessions.expectMove",
@@ -188,6 +207,7 @@ const bringing = [
   "sessions.suggestName",
   "sessions.rename",
   "sessions.send",
+  "sessions.sendQueued",
   "sessions.start",
   "sessions.switchAgent",
   "settings.update",
