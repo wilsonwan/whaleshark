@@ -1498,7 +1498,7 @@ function serverHandlers(
     ...hub.handlers,
     ...computerLinks.handlers,
     ...(transfers?.handlers ?? noMoves),
-    offersSessionMoves: () => transfers?.ready() ?? false,
+    offersSessionMoves: () => transfers !== undefined,
     ...guestLinks.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
@@ -1939,7 +1939,7 @@ async function closeArchivedTerminals(
     terminals
       .list()
       .flatMap(({ target }) => (target.session === undefined ? [] : [target.session]))
-      .filter((session) => sessions.isArchived(session)),
+      .filter((session) => sessions.shouldCloseArchivedTerminals(session)),
   );
   for (const session of archived) await closeSessionTerminals(terminals, session, log);
 }

@@ -21,12 +21,12 @@ import {
 import { dirname, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createDeflate, deflateSync } from "node:zlib";
-import { maxBranchNameBytes, type WorktreeBase } from "@whaleshark/protocol";
+import { isBranchName, maxBranchNameBytes } from "@whaleshark/protocol";
 import { isInside } from "./folders.ts";
 import { isSystemError } from "./exit.ts";
 import { statAt, type BlobEntry } from "./git-move-files.ts";
 import { MoveGit } from "./git-move-trees.ts";
-import { chooseRemote, remoteHead } from "./git-remote.ts";
+import { chooseRemote } from "./git-remote.ts";
 import {
   batch,
   requireHistory,
@@ -156,53 +156,75 @@ async function materialize(git: MoveGit, entries: Map<string, BlobEntry>, folder
   }
 }
 
-async function defaultCode(place: Place) {
-  const { git, source } = place;
-  const names = (await git.command(["remote"])).toString().trim().split("\n").filter(Boolean);
-  let base: WorktreeBase = { kind: "current" };
-  let revision = "HEAD";
-  if (names.length) {
-    const remote = await chooseRemote({ run: git.run, repository: source }, names, null, "fetch");
-    const branch = await remoteHead(git.run, git.cwd, remote);
-    if (branch) {
-      base = { kind: "remote", remote, branch, fetch: false };
-      revision = "refs/remotes/" + remote + "/" + branch;
-    }
+async function defaultBase(
+  { git, source }: Place,
+  options: MovePackingOptions,
+  signal: AbortSignal,
+) {
+  if (!(await git.command(["rev-list", "--all", "--max-count=1"])).length) {
+    const format = (await git.command(["rev-parse", "--show-object-format"])).toString().trim();
+    return {
+      head: "0".repeat(format === "sha256" ? 64 : 40),
+      branch: "session",
+      base: { kind: "current" } as const,
+    };
   }
-  const head = await git.oid(["rev-parse", "--verify", revision + "^{commit}"]);
-  const index = await git.oid(["rev-parse", head + "^{tree}"]);
-  return { code: { head, index, work: index, branch: "session", count: 0 }, base };
+  const names = (await git.command(["remote"])).toString().trim().split("\n").filter(Boolean);
+  if (!names.length) {
+    const { commit } = await git.head();
+    return { head: commit, branch: "session", base: { kind: "current" } as const };
+  }
+  const remote = await chooseRemote({ run: git.run, repository: source }, names, null, "fetch");
+  const advertised = await options.git({
+    cwd: git.cwd,
+    args: ["ls-remote", "--symref", "--", remote, "HEAD"],
+    signal,
+    startedAt: options.now(),
+    timeLimitMs: 30_000,
+    maxStdout: 4096,
+    overflow: "fail",
+  });
+  const branch =
+    advertised.code === 0 &&
+    /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout.toString())?.[1];
+  if (!branch || !isBranchName(branch))
+    throw new MoveProblem(
+      "The default branch is unknown. Check the remote on the other computer and try again.",
+    );
+  const head = await git.oid([
+    "rev-parse",
+    "--verify",
+    "refs/remotes/" + remote + "/" + branch + "^{commit}",
+  ]);
+  return {
+    head,
+    branch: "session",
+    base: { kind: "remote", remote, branch, fetch: false } as const,
+  };
 }
 
-export interface Checkout {
-  plan: StoredWorktree;
-  root: string;
+interface Files {
   temp: string;
   staged: string;
   work: string;
 }
 
-export async function prepareCheckout(
-  options: MovePackingOptions,
-  place: Place,
-  move: IncomingMove,
-  reader: Reader,
-  dir: string,
-  signal: AbortSignal,
-): Promise<Checkout> {
+export interface Checkout {
+  plan: StoredWorktree;
+  root: string;
+  files?: Files;
+}
+
+async function prepareFiles(place: Place, reader: Reader, dir: string, signal: AbortSignal) {
   const { git, source } = place;
-  const { code, base }: { code: Trees; base: WorktreeBase } = move.code
-    ? { code: trees.parse(reader.record()), base: { kind: "current" } }
-    : await defaultCode(place);
+  const code = trees.parse(reader.record());
   check(
     (await git.command(["rev-parse", "--show-object-format"])).toString().trim() ===
       (code.head.length === 40 ? "sha1" : "sha256"),
   );
   const temp = await scratch(place, dir, code.head.length);
-  if (move.code) {
-    await unpackObjects(reader, temp, code, signal);
-    await requireHistory(temp, code.head, git);
-  }
+  await unpackObjects(reader, temp, code, signal);
+  await requireHistory(temp, code.head, git);
   const work = await temp.entries("", code.work);
   for (const entries of [
     work,
@@ -220,6 +242,26 @@ export async function prepareCheckout(
     !source.sessionPath ||
       [...work.keys()].some((path) => path.startsWith(source.sessionPath + "/")),
   );
+  return {
+    head: code.head,
+    branch: code.branch,
+    base: { kind: "current" } as const,
+    files: { temp: temp.cwd, staged, work: code.work },
+  };
+}
+
+export async function prepareCheckout(
+  options: MovePackingOptions,
+  place: Place,
+  move: IncomingMove,
+  reader: Reader,
+  dir: string,
+  signal: AbortSignal,
+): Promise<Checkout> {
+  const { source } = place;
+  const prepared = move.code
+    ? await prepareFiles(place, reader, dir, signal)
+    : await defaultBase(place, options, signal);
   const id = randomUUID();
   const parent = options.worktreeFolder();
   check(!isInside(parent, source.root));
@@ -228,9 +270,7 @@ export async function prepareCheckout(
   const folder = join(parent, id);
   return {
     root: source.root,
-    temp: temp.cwd,
-    staged,
-    work: code.work,
+    ...("files" in prepared && { files: prepared.files }),
     plan: {
       id,
       project: move.project,
@@ -238,9 +278,9 @@ export async function prepareCheckout(
       repository: source.common,
       folder,
       sessionFolder: join(folder, source.sessionPath),
-      branch: code.branch,
-      base,
-      baseCommit: code.head,
+      branch: prepared.branch,
+      base: prepared.base,
+      baseCommit: prepared.head,
       state: "ready",
       created: options.now(),
       removed: null,
@@ -356,7 +396,7 @@ export async function installCheckout(
   checkout: Checkout,
   signal: AbortSignal,
 ) {
-  const { plan, root, temp, staged } = checkout;
+  const { plan, root, files } = checkout;
   const { folder, branch, baseCommit, id } = plan;
   const git = new MoveGit(moveRun(options, signal), root);
   check(
@@ -369,39 +409,50 @@ export async function installCheckout(
       .toString()
       .trimEnd() === plan.repository,
   );
-  const incoming = new MoveGit(git.run, temp);
-  if (plan.base.kind === "current") await requireHistory(incoming, baseCommit, git);
-  await promote(temp, plan.repository, signal);
+  if (files) {
+    await requireHistory(new MoveGit(git.run, files.temp), baseCommit, git);
+    await promote(files.temp, plan.repository, signal);
+  }
+  const orphan = /^0+$/.test(baseCommit);
   await git.command([
     "worktree",
     "add",
-    "--no-checkout",
-    "--detach",
+    ...(files ? ["--no-checkout"] : []),
+    ...(orphan ? ["--orphan", "-b", branch] : ["--detach"]),
     "--lock",
     "--reason",
     lockReason(id),
     "--end-of-options",
     folder,
-    baseCommit,
+    ...(orphan ? [] : [baseCommit]),
   ]);
   const metadata = await findRecord(plan);
   check(metadata && (await isLinked(plan)));
   await chmod(folder, 0o755 & ~process.umask());
   await writeFile(join(metadata, markFile), id, { flag: "wx" });
-  await copyFile(join(dirname(staged), "staged"), join(metadata, "index"), constants.COPYFILE_EXCL);
-  await installFiles(await incoming.entries("", checkout.work), staged, folder, signal);
-  const ref = "refs/heads/" + branch;
-  await git.command([
-    "update-ref",
-    "--create-reflog",
-    "-m",
-    lockReason(id),
-    "--no-deref",
-    ref,
-    baseCommit,
-    "0".repeat(baseCommit.length),
-  ]);
-  await new MoveGit(git.run, folder).command(["symbolic-ref", "HEAD", ref]);
+  if (files) {
+    const incoming = new MoveGit(git.run, files.temp);
+    await copyFile(
+      join(dirname(files.staged), "staged"),
+      join(metadata, "index"),
+      constants.COPYFILE_EXCL,
+    );
+    await installFiles(await incoming.entries("", files.work), files.staged, folder, signal);
+  } else check((await realpath(plan.sessionFolder)) === plan.sessionFolder);
+  if (!orphan) {
+    const ref = "refs/heads/" + branch;
+    await git.command([
+      "update-ref",
+      "--create-reflog",
+      "-m",
+      lockReason(id),
+      "--no-deref",
+      ref,
+      baseCommit,
+      "0".repeat(baseCommit.length),
+    ]);
+    await new MoveGit(git.run, folder).command(["symbolic-ref", "HEAD", ref]);
+  }
   await git.command(["worktree", "unlock", "--end-of-options", folder]);
 }
 
