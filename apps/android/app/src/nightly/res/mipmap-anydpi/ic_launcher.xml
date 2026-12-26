@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_picture" />
+    <foreground>
+        <layer-list>
+            <item>
+                <inset
+                    android:drawable="@drawable/ic_launcher_picture"
+                    android:insetRight="10%"
+                    android:insetBottom="10%" />
+            </item>
+            <item>
+                <vector
+                    android:width="108dp"
+                    android:height="108dp"
+                    android:viewportWidth="108"
+                    android:viewportHeight="108">
+                    <path
+                        android:fillColor="#FFFFFF"
+                        android:pathData="M23,108 L108,23 V108 Z" />
+                    <path
+                        android:fillColor="#97BDFF"
+                        android:pathData="M37,108 L108,37 V108 Z" />
+                </vector>
+            </item>
+            <item android:drawable="@drawable/nightly_ribbon" />
+        </layer-list>
+    </foreground>
+    <monochrome>
+        <layer-list>
+            <item>
+                <inset
+                    android:drawable="@drawable/ic_whale_shark"
+                    android:insetLeft="22%"
+                    android:insetTop="19%"
+                    android:insetRight="36%"
+                    android:insetBottom="39%" />
+            </item>
+            <item android:drawable="@drawable/nightly_ribbon" />
+        </layer-list>
+    </monochrome>
+</adaptive-icon>

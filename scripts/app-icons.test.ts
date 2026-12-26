@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { androidLayer, desktopIcon, favicon } from "./app-icons-make.ts";
 
@@ -28,4 +28,53 @@ test("the Android launcher picture covers the whole layer without transparency",
     androidLayer.size,
     androidLayer.size,
   ]);
+});
+
+test("only nightly releases layer a ribbon over both Android launcher designs", () => {
+  const app = "apps/android/app";
+  const launcher = (source: string) =>
+    readFileSync(`${app}/src/${source}/res/mipmap-anydpi/ic_launcher.xml`, "utf8");
+  expect(readFileSync(`${app}/build.gradle.kts`, "utf8")).toContain(
+    'if (appVersion.nightly) sourceSets.getByName("release").res.srcDir("src/nightly/res")',
+  );
+  expect(launcher("main")).not.toContain("nightly_ribbon");
+  const [colour, themed] = launcher("nightly").split("<monochrome>");
+  expect(colour).toMatch(
+    /<foreground>.*@drawable\/ic_launcher_picture.*@drawable\/nightly_ribbon/s,
+  );
+  expect(colour).not.toContain('android:shape="oval"');
+  expect(colour).toContain('android:fillColor="#FFFFFF"');
+  expect(themed).toMatch(/@drawable\/ic_whale_shark.*@drawable\/nightly_ribbon/s);
+});
+
+test("nightly resources leave the notification drawable alone", () => {
+  expect(globSync("apps/android/app/src/nightly/res/drawable*/ic_whale_shark.*")).toEqual([]);
+});
+
+test("the nightly band crosses the mask at 45 degrees and keeps the N inside the safe circle", () => {
+  const vector = readFileSync(
+    "apps/android/app/src/nightly/res/drawable/nightly_ribbon.xml",
+    "utf8",
+  );
+  const path = vector.match(/android:pathData="([^"]+)"/)?.[1] ?? "";
+  expect(vector).toContain('android:viewportWidth="108"');
+  expect(vector).toContain('android:viewportHeight="108"');
+  expect(vector).toContain('android:fillType="evenOdd"');
+  expect(vector).toContain('android:fillColor="#202044"');
+  expect(vector).toContain('android:pivotX="54"');
+  expect(vector).toContain('android:pivotY="54"');
+  expect(vector).toContain('android:rotation="-45"');
+  expect(vector).not.toMatch(/android:(?:fillAlpha|alpha)=/);
+  const [band, letter, end] = path.split("Z");
+  expect(band.trim()).toBe("M0,69 H108 V81 H0");
+  expect(end).toBe("");
+  const points = letter.trim().split(/\s+/);
+  expect(points).toHaveLength(10);
+  for (const point of points) {
+    expect(point).toMatch(/^[ML]/);
+    const [x, y] = point.slice(1).split(",").map(Number);
+    expect(y).toBeGreaterThan(69);
+    expect(y).toBeLessThan(81);
+    expect(Math.hypot(x - 54, y - 54)).toBeLessThanOrEqual(33);
+  }
 });

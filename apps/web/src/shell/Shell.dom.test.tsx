@@ -61,6 +61,34 @@ describe("regions", () => {
 });
 
 describe("sidebar", () => {
+  const nightly = "1.2.3-nightly.20261222.1";
+  test.each([
+    [nightly, "", "Whaleshark Nightly"],
+    ["1.2.3", nightly, "Whaleshark"],
+    ["1.2.3+nightly", "", "Whaleshark"],
+    [undefined, nightly, "Whaleshark Nightly"],
+    [undefined, "", "Whaleshark"],
+    [undefined, "1.2.3-nightly.invalid", "Whaleshark"],
+  ] as const)("app %s and browser build %s name Home %s", (version, build, name) => {
+    vi.stubEnv("VITE_NIGHTLY_VERSION", build);
+    try {
+      renderApp({ desktop: version ? { app: { version } } : {} });
+      expect(button(name, region("Sidebar")!).title).toBe("Home");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("the nightly name and history buttons share a non-wrapping row", () => {
+    renderApp({ desktop: { app: { version: nightly } } });
+    const home = button("Whaleshark Nightly", region("Sidebar")!);
+    const row = home.parentElement!;
+    expect(row.classList.contains("flex-nowrap")).toBe(true);
+    expect(home.classList.contains("@max-[15.5em]/sidebar:[--ui-scale:1]")).toBe(true);
+    expect(button("Go back", row)).toBeTruthy();
+    expect(button("Go forward", row)).toBeTruthy();
+  });
+
   test("the tooltip of Settings stays hidden when focus comes back from the settings", async () => {
     const { user } = renderApp();
     await user.click(button("Settings"));

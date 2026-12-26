@@ -1,3 +1,4 @@
+import { releaseKind } from "../../../../scripts/release-manifest";
 import { MoveDialogs } from "../session-move";
 import { AwayBar, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
@@ -382,16 +383,35 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const usage = view.kind === "usage";
   const update = useWaitingUpdate();
   const search = useRef<HTMLButtonElement>(null);
+  const version: unknown = useDesktop().app?.version ?? import.meta.env.VITE_NIGHTLY_VERSION;
+  const nightly = typeof version === "string" && releaseKind(version) === "nightly";
   return (
     <>
-      <TopBar desktop={desktop} className="box-content pt-2">
+      <TopBar
+        desktop={desktop}
+        className={cx(
+          "box-content pt-2",
+          nightly &&
+            "flex-nowrap @max-[19em]/sidebar:gap-0 @max-[19em]/sidebar:px-1 @max-[19em]/sidebar:[--icon-button-size:24px]",
+        )}
+      >
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
         <Button
           title="Home"
           onClick={() => runCommand(newSession)}
-          className="min-w-0 truncate rounded-row px-1 py-1 text-ui font-semibold hover:bg-hover"
+          className={cx(
+            "rounded-row py-1 font-semibold hover:bg-hover",
+            nightly
+              ? "flex shrink-0 items-center gap-1.5 px-1 text-ui @max-[19em]/sidebar:gap-1 @max-[19em]/sidebar:px-0 @max-[19em]/sidebar:text-small @max-[15.5em]/sidebar:[--ui-scale:1]"
+              : "min-w-0 truncate px-1 text-ui",
+          )}
         >
-          Whaleshark
+          Whaleshark{" "}
+          {nightly && (
+            <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-micro text-accent">
+              Nightly
+            </span>
+          )}
         </Button>
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
@@ -640,7 +660,7 @@ export function Shell({
           shown={sidebar}
           axis="width"
           size={sizes.sidebarWidth}
-          className="sidebar-metrics"
+          className="@container/sidebar sidebar-metrics"
         >
           <SourceProvider source={directory ?? scope}>
             <Sidebar desktop={desktop} shown={sidebar} />

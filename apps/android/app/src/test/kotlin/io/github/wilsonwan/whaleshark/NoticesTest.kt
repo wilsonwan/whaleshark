@@ -75,6 +75,7 @@ class NoticesTest {
         )
 
     private fun redacted(notification: Notification) {
+        assertEquals(R.drawable.ic_whale_shark, notification.smallIcon.resId)
         assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
         val public = checkNotNull(notification.publicVersion)
         assertTrue(public.actions.isNullOrEmpty())
