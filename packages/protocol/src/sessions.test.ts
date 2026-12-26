@@ -13,6 +13,8 @@ import {
   maxQueueEntryKindLength,
   queueEntrySchema,
   sessionsQueueResultSchema,
+  sessionsUnqueueParamsSchema,
+  sessionsSendQueuedParamsSchema,
   sessionsSendParamsSchema,
   sessionsSetModelParamsSchema,
   sessionsStartParamsSchema,
@@ -39,6 +41,19 @@ describe("sessions.send delivery", () => {
 });
 
 describe("queue entries", () => {
+  test("Remove and Send now distinguish an older client from one that saw revision zero", () => {
+    const original = { session, entry: entry.id };
+    for (const schema of [sessionsUnqueueParamsSchema, sessionsSendQueuedParamsSchema]) {
+      expect(schema.parse(original)).toEqual(original);
+      expect(schema.parse({ ...original, revision: 0 })).toEqual({ ...original, revision: 0 });
+      expect(schema.safeParse({ ...original, revision: -1 }).success).toBe(false);
+    }
+  });
+
+  test("the queue keeps an explicit hold and accepts entries from before holds", () => {
+    expect(queueEntrySchema.parse(entry)).toEqual(entry);
+    expect(queueEntrySchema.parse({ ...entry, held: true })).toEqual({ ...entry, held: true });
+  });
   test("an agent's entry names the sending session, without its permission ceiling or hops", () => {
     const from = { session: "🐋".repeat(200) };
     expect(
@@ -73,6 +88,10 @@ describe("queue entries", () => {
         text: "\u0001".repeat(maxMessageLength),
         at: Number.MAX_SAFE_INTEGER,
         revision: Number.MAX_SAFE_INTEGER,
+        held: true,
+        reused: Array.from({ length: maxMessageAttachments }, (_, i) =>
+          String(i).padStart(maxAttachmentIdLength, "a"),
+        ),
         from: { session: "\u0001".repeat(200) },
         attachments: Array.from({ length: maxMessageAttachments }, (_, number) => ({
           id: String(number).padStart(maxAttachmentIdLength, "a"),

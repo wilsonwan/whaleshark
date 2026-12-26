@@ -61,7 +61,8 @@ internal class WaitingState(private val owner: ComposerState) {
         owner.failure = null
         machine.scope.launch {
             try {
-                val result = change(connection) { sendQueued(owner.id, entry.id) }
+                val result =
+                    change(connection) { sendQueued(owner.id, entry.id, entry.revision ?: 0) }
                 if (result is Failure) owner.failure = result.removalFailure()
             } finally {
                 sending -= entry.id
@@ -76,7 +77,7 @@ internal class WaitingState(private val owner: ComposerState) {
         owner.failure = null
         val done =
             machine.scope.async {
-                val result = change(connection) { unqueue(owner.id, entry.id) }
+                val result = change(connection) { unqueue(owner.id, entry.id, entry.revision ?: 0) }
                 if (result is Failure) owner.failure = result.removalFailure()
                 result
             }

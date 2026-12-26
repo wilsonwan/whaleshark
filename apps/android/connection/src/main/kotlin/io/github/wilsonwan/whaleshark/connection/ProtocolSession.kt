@@ -52,6 +52,7 @@ import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.GUARDED_EDITS
 import io.github.wilsonwan.whaleshark.protocol.GUEST_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.Guests
+import io.github.wilsonwan.whaleshark.protocol.HELD_MESSAGES
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMcp
@@ -79,7 +80,9 @@ import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.QUEUED_FILE_REUSE
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
@@ -242,6 +245,9 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DIAGNOSTICS_FEATURE,
         QUEUE_EDITS,
         QUEUE_REVISIONS,
+        QUEUE_ACTION_REVISIONS,
+        HELD_MESSAGES,
+        QUEUED_FILE_REUSE,
         TERMINAL_READ,
         QUEUE_ACTIONS,
         DEVICES,

@@ -356,6 +356,18 @@ export class PointStore {
     );
   }
 
+  discardQueued(session: string, id: string): void {
+    this.db
+      .prepare(`${keepMessageKeys} FROM queue_entries WHERE session_id = ? AND id = ?`)
+      .run(session, id);
+  }
+
+  restoreQueued(session: string, id: string): void {
+    this.db
+      .prepare("DELETE FROM settings WHERE name = 'discarded-message:' || json_array(?, ?)")
+      .run(session, id);
+  }
+
   hasLeft(session: string, item: string): boolean {
     return (
       this.db

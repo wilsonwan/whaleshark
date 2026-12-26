@@ -603,7 +603,7 @@ describe("the queue", () => {
       expect(question!.textContent).toBe("Question of Collect the opening hours is waiting");
       expect(rowButtons(report!)).toEqual(["Move, 2 of 3", "Remove"]);
       await user.click(rowButton(report!, "Remove")!);
-      expect(source.unqueue).toHaveBeenLastCalledWith("a", "r1");
+      expect(source.unqueue).toHaveBeenLastCalledWith("a", "r1", 0);
       altUp();
       expect(editor().value).toBe("Mine");
     },
@@ -889,11 +889,19 @@ describe("the queue", () => {
     expect(texts()).toEqual(["One", "Two", "Four"]);
   });
 
+  test("uncertain delivery shows how to retry and sends the displayed revision", async () => {
+    const { source, user } = startQueue([{ ...three()[0]!, held: true, revision: 2 }], "working");
+    await openQueue();
+    expect(rows()[0]!.textContent).toContain("Delivery uncertain. Use Send now to retry.");
+    await user.click(rowButton(rows()[0]!, "Send now")!);
+    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", 2);
+  });
+
   test("a removed message says so in its own place, and Undo puts it back there", async () => {
     const { source } = startQueue(three(), "working");
     await openQueue();
     fireEvent.click(rowButton(rows()[1]!, "Remove")!);
-    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f2", 0);
     expect(rows()[1]!.textContent).toBe("Removed·Undo");
     await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
     expect(rows()[1]!.textContent).toBe("Removed·Undo");
@@ -1003,6 +1011,21 @@ describe("the queue", () => {
     },
   );
 
+  test("a recovered reused attachment can be sent after Undo expires", async () => {
+    const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
+    const { user, source } = startQueue(
+      [{ ...three()[0]!, attachments: [file], reused: [file.id] }],
+      "done",
+    );
+    source.restoreQueued.mockResolvedValueOnce(failure("Too late."));
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Remove")!);
+    await user.click(rowButton(rows()[0]!, "Undo")!);
+    await screen.findByText("Too late.");
+    await user.click(button("Send")!);
+    expect(source.send.mock.calls[0]?.[4]).toBe(true);
+  });
+
   test("a message that cannot be put back keeps its words in the box", async () => {
     const { user, source } = startQueue(three(), "working");
     source.restoreQueued.mockResolvedValueOnce(failure("Too late."));
@@ -1081,7 +1104,7 @@ describe("the queue", () => {
     await openQueue();
     await user.type(field(), "A draft");
     await user.click(rowButton(rows()[1]!, "Send now")!);
-    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f2");
+    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", 0);
     await waitFor(() => expect(rows()[1]!.textContent).toContain("Waiting for the agent"));
     expect(field().value).toBe("A draft");
     cleanup();
@@ -1137,7 +1160,7 @@ describe("the queue", () => {
     fireEvent.keyDown(field(), { key: "ArrowUp", altKey: true, isComposing: true });
     expect(source.unqueue).toHaveBeenCalledTimes(3);
     altUp();
-    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f2");
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f2", 0);
     await waitFor(() => expect(field().value).toBe("Newest"));
   });
 
@@ -1153,7 +1176,7 @@ describe("the queue", () => {
     );
     await openQueue();
     await user.click(rowButton(rows()[0]!, "Send now")!);
-    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f1");
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "f1", 0);
     await waitFor(() =>
       expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Run this now", "start"),
     );
@@ -1163,7 +1186,7 @@ describe("the queue", () => {
     expect(field().value).toBe("");
 
     await user.click(rowButton(rows()[2]!, "Remove")!);
-    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f3");
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f3", 0);
     act(() => source.setQueue("a", [queueEntry("f2", "follow-up", "Too late")]));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(screen.queryByText("Drop me")).toBeNull();
@@ -1914,7 +1937,7 @@ describe("attachments", () => {
       await openSession();
       await screen.findByText("+2 attachments");
       await user.click(control(action));
-      expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
+      expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first", 0);
       expect(messageField().value).toBe("Follow");
       await chip(/dot.png.*ready/);
       await chip(/notes.txt.*ready/);
@@ -1981,7 +2004,7 @@ describe("attachments", () => {
     expect(sendNow.hasAttribute("data-disabled")).toBe(true);
     await user.click(sendNow);
     fireEvent.keyDown(messageField(), { key: "ArrowUp", altKey: true });
-    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first");
+    expect(source.unqueue).toHaveBeenCalledExactlyOnceWith("a", "first", 0);
     expect(upload).not.toHaveBeenCalled();
     enter();
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", ["notes", "dot"]);

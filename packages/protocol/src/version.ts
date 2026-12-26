@@ -81,6 +81,9 @@ export const gitSwitchFeature = "git-switch";
 export const gitCreateBranchFeature = "git-create-branch";
 export const putOnGitHubFeature = "put-on-github";
 export const gitFoldersFeature = "git-folders";
+export const queueActionRevisionsFeature = "queue-action-revisions";
+export const queuedFileReuseFeature = "queued-file-reuse";
+export const heldMessagesFeature = "held-messages";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
 export const answerAttachmentsFeature = "answer-attachments";
@@ -161,6 +164,9 @@ export const supportedFeatures: readonly string[] = [
   replaceSideChatFeature,
   queueEditsFeature,
   queueRevisionsFeature,
+  queueActionRevisionsFeature,
+  heldMessagesFeature,
+  queuedFileReuseFeature,
   queueActionsFeature,
   devicesFeature,
   deviceInputFeature,
@@ -265,6 +271,9 @@ export const androidAppName = "whaleshark-android";
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
+ * `queue-action-revisions`: Remove and Send now check a supplied revision.
+ * `queued-file-reuse`: queue entries list previously sent attachment ids in `reused`.
+ * `held-messages`: a follow-up marked held requires an explicit send.
  * `queue-revisions`: a queued edit must match the revision the editor opened.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
@@ -399,6 +408,9 @@ export const serverFeatures: readonly string[] = [
   diagnosticsFeature,
   queueEditsFeature,
   queueRevisionsFeature,
+  queueActionRevisionsFeature,
+  heldMessagesFeature,
+  queuedFileReuseFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,

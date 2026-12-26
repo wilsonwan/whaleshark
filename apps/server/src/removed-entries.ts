@@ -6,13 +6,13 @@ export interface RemovedEntry {
   entry: QueuedEntry & { text: string };
   quotes?: QuoteLink[];
   attachments: readonly string[];
+  reused: readonly string[];
   before: readonly string[];
   /** The ids of the entries that stood after it, in their order. */
   after: readonly string[];
 }
 
 export class RemovedEntries {
-  #ids = new Set<string>();
   #entries = new Map<string, RemovedEntry & { at: number; timer: unknown }>();
   #clock: SessionClock;
 
@@ -22,10 +22,6 @@ export class RemovedEntries {
 
   get canUndo() {
     return this.#entries.size > 0;
-  }
-
-  has(id: string): boolean {
-    return this.#ids.has(id);
   }
 
   add(
@@ -39,7 +35,6 @@ export class RemovedEntries {
     const before = order.slice(0, index);
     const after = order.slice(index + 1);
     const { id } = removed.entry;
-    this.#ids.add(id);
     const timer = this.#clock.setTimeout(() => this.#entries.delete(id), queueRestoreMs + 1);
     this.#entries.set(id, { ...removed, before, after, at: now, timer });
   }
@@ -52,6 +47,7 @@ export class RemovedEntries {
     return {
       entry: removed.entry,
       attachments: removed.attachments,
+      reused: removed.reused,
       quotes: removed.quotes,
       order,
     };
@@ -65,7 +61,6 @@ export class RemovedEntries {
   }
 
   delete(id: string): void {
-    this.#ids.delete(id);
     this.#forget(id);
   }
 

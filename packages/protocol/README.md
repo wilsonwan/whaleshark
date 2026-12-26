@@ -813,7 +813,7 @@ A client that loses the connection after a `sessions.send` cannot know whether t
 - The key becomes the `id` of the queue entry and of the `user` item that the message turns into.
 - A `sessions.send` that failed took nothing, so the same key may be sent again.
 - A client uses a new key for every new message, and the same one for each try of it. The person's change to the text of a message that may have arrived makes a new message.
-- A message that was taken off the queue stays gone when its key comes again, until the server restarts. `sessions.restoreQueued` puts it back with the same id.
+- A message that was taken off the queue stays gone when its key comes again, even after the server restarts. `sessions.restoreQueued` puts it back with the same id.
 - An older server ignores `key` and takes the message again.
 
 ### Going back to a message
@@ -869,9 +869,15 @@ An entry has these fields:
 - The directory carries only a summary, the session's `queue` field with `count` and `version`, never the text. A client reads the entries with `sessions.queue` when the `version` changes.
 - `sessions.queue` takes `session`. It gives `entries`: the session's queue, oldest first, each with `id`, `kind`, `text` and `at`, and optionally `from` and `attachments`. The largest result, 20 entries of 100,000 characters at their largest encoded size, fits in one frame.
 - `sessions.unqueue` takes `session` and `entry`, an entry's id, and gives an empty object. It removes a `follow-up` entry. It fails with `not_found` when the session has no entry with the id, as when the entry was just sent, and with `already_sent` for a `steer` entry, which is already with the agent.
-- `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment that is left out becomes `pending` again. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. To another server, a user edits an entry by removing it and sending it again.
+- `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment left out returns to its previous state, as on removal. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. To another server, a user edits an entry by removing it and sending it again.
 
 With `queue-revisions`, each entry starts at revision zero. A missing `revision` means zero on both the entry and the edit request. Send the `revision` from when editing began. Each successful edit increases it by one. A mismatch returns `conflict` and leaves the message and its files alone.
+
+With `queue-action-revisions`, send the displayed `revision` (zero if absent) with `sessions.unqueue` and `sessions.sendQueued`. A mismatch returns `conflict`. Older clients omit the field and the server acts on the current entry.
+
+With `queued-file-reuse`, the optional `reused` list identifies previously sent files on a queue entry. When recovering the draft, keep those ids so sending it again sets `again`.
+
+With `held-messages`, a follow-up with `held: true` may already have reached the agent. Editing it keeps it on hold. Only Send now retries delivery.
 
 #### Steering
 
@@ -2924,7 +2930,7 @@ Attachments live in `attachments/` in the server's data folder. An attachment ha
 - The server checks every attachment before it changes anything: each id names a stored attachment, else `not_found`; each is `pending`, or already sent when `again` is `true`, else `already_sent`; the limits on count and total size hold, else `invalid_params`; and the session's agent takes each kind, else `unsupported`.
 - Each attachment then becomes `queued` or `sent`, as the message goes to the queue or to the agent.
 - The `user` item and the queue entry gain the field `attachments`, present only when the message has at least one: each with `id`, `kind`, `name`, `size` and `mediaType`, in the order sent.
-- When an entry drains, or a steered entry is taken, its attachments become `sent` with its `user` item. When an entry is removed with `sessions.unqueue`, its attachments become `pending` again, with a new hour. A steered message that turns back into a follow-up keeps its attachments `queued`.
+- When an entry drains, or a steered entry is taken, its attachments become `sent` with its `user` item. When an entry is removed with `sessions.unqueue`, new uploads become `pending` again, with a new hour. Reused attachments return to `sent` with their original send time. A steered message that turns back into a follow-up keeps its attachments `queued`.
 - An agent declares the kinds it takes in the `images` and `files` keys of `capabilities` in `agents.list`. A missing capability is never faked.
 
 ### Recordings

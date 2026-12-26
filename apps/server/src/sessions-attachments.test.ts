@@ -67,7 +67,7 @@ describe("attachments on messages", () => {
       size: attachment.size,
       path: path(attachment),
     });
-    return { ...context, store, pending, stateOf, path, handed };
+    return { ...context, dataDir, store, pending, stateOf, path, handed };
   };
 
   test.each([
@@ -467,6 +467,96 @@ describe("attachments on messages", () => {
         .code,
     ).toBe("not_found");
     expect(context.stateOf(file)).toBe("pending");
+  });
+
+  test("a file reused before upgrade survives removal and pruning", async () => {
+    const context = attached();
+    const file = context.pending();
+    const { sessions, clock, store, db } = context;
+    const session = sessions.start({ project: projectId, agent: "test" }).session.id;
+    sessions.send({ session, text: "original", attachments: [file.id] });
+    await tick();
+    const original = store.get(file.id);
+    clock.advance(day);
+    sessions.send({
+      session,
+      text: "reuse",
+      delivery: "queue",
+      again: true,
+      attachments: [file.id],
+    });
+    const entry = sessions.queue({ session }).entries[0]!.id;
+    await sessions.close();
+    db.exec("DROP TABLE queued_sent_files");
+    const next = setup({ db, clock, attachments: { dataDir: context.dataDir } });
+    next.sessions.unqueue({ session, entry });
+    clock.advance(60 * 60_000 + 1);
+    next.attachments.prune();
+    expect(existsSync(context.path(file))).toBe(true);
+    expect(store.get(file.id)).toEqual(original);
+  });
+
+  test.each(["remove", "edit", "undo", "keep"])(
+    "a reused file keeps its original sent lifetime after %s",
+    async (action) => {
+      const context = attached();
+      const file = context.pending();
+      const { sessions, clock, store } = context;
+      const session = sessions.start({ project: projectId, agent: "test" }).session.id;
+      sessions.send({ session, text: "original", attachments: [file.id] });
+      await tick();
+      const original = store.get(file.id);
+      clock.advance(day);
+      sessions.send({
+        session,
+        text: "reuse",
+        delivery: "queue",
+        again: true,
+        attachments: [file.id],
+      });
+      expect(sessions.queue({ session }).entries[0]).toMatchObject({ reused: [file.id] });
+      const entry = sessions.queue({ session }).entries[0]!.id;
+      if (action === "keep")
+        sessions.editQueued({ session, entry, text: "still here", attachments: [file.id] });
+      if (action === "edit") sessions.editQueued({ session, entry, text: "without" });
+      else sessions.unqueue({ session, entry });
+      if (action === "undo") {
+        sessions.restoreQueued({ session, entry });
+        sessions.unqueue({ session, entry });
+      }
+      context.report({ type: "turn-ended", outcome: "done" });
+      await tick();
+      clock.advance(60 * 60_000 + 1);
+      context.attachments.prune();
+      expect(existsSync(context.path(file))).toBe(true);
+      expect(store.get(file.id)).toEqual(original);
+    },
+  );
+
+  test("editing a reused file cannot add a different sent file", async () => {
+    const context = attached();
+    const first = context.pending();
+    const other = context.pending();
+    const { sessions } = context;
+    const session = sessions.start({ project: projectId, agent: "test" }).session.id;
+    sessions.send({ session, text: "original", attachments: [first.id, other.id] });
+    await tick();
+    sessions.send({
+      session,
+      text: "reuse",
+      delivery: "queue",
+      again: true,
+      attachments: [first.id],
+    });
+    const entry = sessions.queue({ session }).entries[0]!.id;
+    expect(
+      refusalOf(() =>
+        sessions.editQueued({ session, entry, text: "both", attachments: [first.id, other.id] }),
+      ).code,
+    ).toBe("already_sent");
+    expect(sessions.queue({ session }).entries[0]?.attachments).toEqual([first]);
+    sessions.unqueue({ session, entry });
+    expect(context.stateOf(first)).toBe("sent");
   });
 
   test("a queued message removed from the queue makes its attachments pending again, with a new hour, so they can be sent again", async () => {

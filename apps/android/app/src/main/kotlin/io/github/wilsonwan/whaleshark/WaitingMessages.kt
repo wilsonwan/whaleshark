@@ -137,7 +137,7 @@ internal fun WaitingMessages(
         look.group,
     ) {
         Column {
-            if (rows.any { it.kind == "follow-up" && it.subagentWord() == null })
+            if (here.any { it.kind == "follow-up" && it.held != true && it.subagentWord() == null })
                 RowsWait(
                     if (session.running) "Waits until it is done" else "Waits until you continue"
                 )
@@ -205,7 +205,8 @@ private class WaitingActs(
 private fun statusOf(entry: QueueEntry) =
     when (entry.kind) {
         "steer" -> "Waiting for the agent"
-        "follow-up" -> null
+        "follow-up" ->
+            if (entry.held == true) "Delivery uncertain. Use Send now to retry." else null
         else -> "Waiting"
     }
 

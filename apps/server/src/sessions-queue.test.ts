@@ -472,6 +472,48 @@ describe("the follow-up queue", () => {
       expect(summary(context, id)).toEqual({ count: 2, version: 4 });
     });
 
+    test.each(["unqueue", "sendQueued"] as const)(
+      "a stale queue action cannot %s an edit",
+      async (action) => {
+        const context = setup();
+        const session = await context.running();
+        queueSend(context, session, "old");
+        const entry = queueOf(context, session)[0]!.id;
+        context.sessions.editQueued({ session, entry, text: "new" });
+        const stale = { session, entry, revision: 0 };
+        expect(refusalOf(() => context.sessions[action](stale))).toMatchObject({
+          code: "conflict",
+        });
+        expect(queueOf(context, session)).toMatchObject([{ text: "new", revision: 1 }]);
+        expect(context.last().steers).toEqual([]);
+        context.sessions[action]({ ...stale, revision: 1 });
+        expect(queueOf(context, session).map((row) => row.kind)).toEqual(
+          action === "unqueue" ? [] : ["steer"],
+        );
+      },
+    );
+
+    test("uncertain delivery still needs Send now after an edit and a later turn", async () => {
+      const context = setup();
+      const session = await context.running();
+      steerSend(context, session, "maybe");
+      const entry = queueOf(context, session)[0]!.id;
+      context.report({ type: "message-pending", key: entry, pending: true });
+      context.report({ type: "turn-ended", outcome: "failed", error: "lost" });
+      await tick();
+      context.sessions.editQueued({ session, entry, text: "edited" });
+      queueSend(context, session, "next");
+      await tick();
+      queueSend(context, session, "later");
+      await ends(context);
+      await ends(context);
+      expect(queueOf(context, session)).toMatchObject([{ id: entry, held: true, revision: 1 }]);
+      expect(userTexts(context, session)).toEqual(["go", "next", "later"]);
+      context.sessions.sendQueued({ session, entry });
+      await tick();
+      expect(userTexts(context, session)).toEqual(["go", "next", "later", "edited"]);
+    });
+
     test("a stale edit cannot replace a newer message and its attachment", async () => {
       const context = setup();
       const session = await context.running();

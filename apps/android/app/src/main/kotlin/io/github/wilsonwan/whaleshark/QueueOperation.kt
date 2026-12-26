@@ -46,7 +46,8 @@ internal fun Failure.markLost(draft: Draft) {
     if (code == ErrorCodes.NOT_FOUND) lost(draft).forEach(UploadChip::lose)
 }
 
-internal fun QueueEntry.asDraft() = Draft(text, attachments = attachments)
+internal fun QueueEntry.asDraft() =
+    Draft(text, chips = attachments.map { UploadChip(it, again = it.id in reused.orEmpty()) })
 
 internal class QueueOperation(
     private val owner: ComposerState,
@@ -92,7 +93,7 @@ internal class QueueOperation(
                     owner.warnOfLostReply(it.removalFailure())
                 },
             ) {
-                unqueue(owner.id, entry.id)
+                unqueue(owner.id, entry.id, entry.revision ?: 0)
             } ?: return
         if (removed is Failure || machine.queue.contains(owner, connection, entry))
             machine.queue.refresh(owner, connection)
@@ -109,7 +110,13 @@ internal class QueueOperation(
         }
         val sent =
             owner.dispatch(connection, ::stillIdle) {
-                send(owner.id, message.text, Delivery.START, message.attachments)
+                send(
+                    owner.id,
+                    message.text,
+                    Delivery.START,
+                    message.attachments,
+                    again = message.chips.any { it.again },
+                )
             }
         when (sent) {
             is Success -> recovery = null

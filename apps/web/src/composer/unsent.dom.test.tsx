@@ -141,7 +141,7 @@ test("Send now releases the field when an older server message cannot be recorde
   });
   await user.click(within(queue).getByRole("button", { name: "Send now" }));
   act(() => source.setQueue("a", []));
-  expect(source.unqueue).toHaveBeenCalledWith("a", "first");
+  expect(source.unqueue).toHaveBeenCalledWith("a", "first", 0);
   expect(source.send).not.toHaveBeenCalled();
   expect(rows()[0]?.textContent).toContain("Once");
   await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
