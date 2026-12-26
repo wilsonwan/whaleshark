@@ -133,6 +133,7 @@ internal class MachineSessions(
 
     val forge = ForgeNavigation(this)
     val archives = ArchivedSessions(this)
+    val moving = SessionMoving(this)
     val fileRequests = FileRequests(clock)
     val watching = PullWatchActions(this)
     val links = LinkBooks(this)
@@ -275,6 +276,7 @@ internal class MachineSessions(
                 automations.observe()
                 missions.observe()
                 archives.observe()
+                moving.observe(snapshot)
                 agents.observe(id, snapshot, state as? Connected)
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch

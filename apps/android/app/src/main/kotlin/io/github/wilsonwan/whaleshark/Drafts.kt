@@ -272,6 +272,24 @@ internal class Drafts(
     val writesNew
         get() = entries.any { (key, draft) -> key.session == null && !draft.empty }
 
+    fun moveText(from: DraftKey, to: DraftKey) {
+        if (from == to || !canEdit(from) || !canEdit(to)) return
+        val before = this[from]
+        val files = before.chips.isNotEmpty()
+        val note = "Uploaded files stayed in the old draft."
+        if (before.text.isEmpty() && before.excerpts.isEmpty()) {
+            if (files) notes[to] = note
+            return
+        }
+        val rest = Draft(chips = before.chips)
+        if (!rest.empty && to !in entries && !canReserve(to)) return
+        val warning = warnings[from]
+        this[from] = rest
+        giveBack(to, Draft(before.text, excerpts = before.excerpts))
+        if (files) notes[to] = note
+        if (warning != null) warnings[to] = warning
+    }
+
     fun waitingSessions(machine: String) =
         (entries.keys + asides.keys + later.keys + outbox.places(machine))
             .filter { it.machine == machine && it.request == null }

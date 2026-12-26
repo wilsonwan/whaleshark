@@ -68,6 +68,7 @@ internal fun SessionRow.choices(
     suggest: Boolean = false,
     deletes: Boolean = false,
 ) = buildList {
+    if (session.move.blocksWriting) return@buildList
     if ((owner as? MissionOf)?.let { it.part == null && it.session == id } == true) {
         add(if (session.unread) RowAction.READ else RowAction.UNREAD)
         return@buildList

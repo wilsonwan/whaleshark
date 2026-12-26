@@ -4,6 +4,8 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.hub.JoinProblem
 import io.github.wilsonwan.whaleshark.hub.LinkedPicture
 import io.github.wilsonwan.whaleshark.hub.SwitchAt
+import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.ComputerLinkState
 import io.github.wilsonwan.whaleshark.protocol.ComputerLinks
 import io.github.wilsonwan.whaleshark.protocol.Event
@@ -11,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.LinkSwitch
 import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -62,25 +65,74 @@ class WorkOnOthersTest : ComputersFixture() {
             }
     }
 
-    private fun linkState(id: String) = buildJsonObject {
+    private fun linkState(id: String, linked: Boolean = false) = buildJsonObject {
         put("hub", KILN)
         for (switch in listOf("uses", "takes")) put(switch, switch in on[id].orEmpty())
-        for (list in listOf("to", "from", "out")) putJsonArray(list) {}
+        putJsonArray("out") {}
+        putJsonArray("to") {
+            if (linked && id == KILN)
+                addJsonObject {
+                    put("computer", LAMP)
+                    put("name", "Lamp")
+                    put("key", KEY)
+                    put("state", LinkedTo.OPEN)
+                }
+        }
+        putJsonArray("from") {
+            if (linked && id == LAMP)
+                addJsonObject {
+                    put("computer", KILN)
+                    put("name", "Kiln")
+                    put("key", KEY)
+                    put("lastAt", JsonNull)
+                }
+        }
     }
 
     /** Kiln is the hub. */
-    private suspend fun TestScope.open(old: String? = null): Map<String, FakeMachine> {
+    private suspend fun TestScope.open(
+        old: String? = null,
+        move: List<JsonObject>? = null,
+    ): Map<String, FakeMachine> {
+        if (move != null) {
+            on[KILN] = mutableSetOf("uses")
+            on[LAMP] = mutableSetOf("takes")
+        }
         val fakes =
             computers(
-                *ids.map { (name, id) -> name to listOf(machine(name, id)) }.toTypedArray(),
+                *ids.map { (name, id) ->
+                        val rows =
+                            when {
+                                move == null -> emptyList()
+                                id == KILN ->
+                                    listOf(
+                                        FakeMachine.project(
+                                            address =
+                                                move
+                                                    .firstOrNull()
+                                                    ?.get("data")
+                                                    ?.jsonObject
+                                                    ?.get("address")
+                                                    ?.jsonPrimitive
+                                                    ?.content
+                                        ),
+                                        FakeMachine.session("s"),
+                                    )
+                                id == LAMP -> move
+                                else -> emptyList()
+                            }
+                        name to (rows + machine(name, id))
+                    }
+                    .toTypedArray(),
                 off = ids.keys,
             )
         for ((name, fake) in fakes) {
             val id = ids.getValue(name)
             fake.features += Hub.FEATURE
             if (name != old) fake.features += ComputerLinks.FEATURE
+            if (move != null && name != old) fake.features += SESSION_MOVE
             fake.answers("hub.subscribe") { hubState(id) }
-            fake.answers("computerLinks.subscribe") { linkState(id) }
+            fake.answers("computerLinks.subscribe") { linkState(id, move != null) }
             fake.answers("computerLinks.switch") { params ->
                 for (switch in listOf("uses", "takes")) params[switch]?.let {
                     val all = on.getOrPut(id) { mutableSetOf() }
@@ -97,9 +149,360 @@ class WorkOnOthersTest : ComputersFixture() {
         }
         compose.runOnIdle { app.hub.choice.choose(KILN) }
         settle()
-        openSettings("hub")
+        if (move == null) openSettings("hub")
         settle()
         return fakes
+    }
+
+    private fun preview(size: Long = 15, problem: String? = null) = buildJsonObject {
+        put("state", "ready")
+        put("bytes", 9)
+        putJsonObject("repository") {
+            put("commits", 3)
+            put("changed", 4)
+            put("untracked", 1)
+            put("bytes", size)
+            put("ignored", JsonNull)
+            if (problem != null) put("problem", problem)
+        }
+        putJsonObject("stays") {
+            put("terminals", 1)
+            put("previews", 0)
+            put("background", 0)
+            put("sideChats", 0)
+            put("guestLinks", 0)
+            put("automations", 0)
+        }
+    }
+
+    private fun ticket(request: JsonObject) = buildJsonObject {
+        put("state", "ready")
+        put("ticket", "a".repeat(64))
+        put("expires", System.currentTimeMillis() + 600_000)
+        put("chosen", request.getValue("wanted"))
+    }
+
+    private suspend fun TestScope.moveMenu(
+        folders: List<JsonObject> =
+            listOf(FakeMachine.project("there", address = "https://github.com/example/demo.git")),
+        prepare: (FakeMachine, FakeMachine) -> Unit = { _, _ -> },
+    ): Pair<FakeMachine, FakeMachine> {
+        val computers = open(old = "Attic", move = folders)
+        val source = computers.getValue("Kiln")
+        val destination = computers.getValue("Lamp")
+        source.answers("sessions.inspectMove") { preview() }
+        destination.answers("sessions.expectMove", ::ticket)
+        source.answers("sessions.startMove") { buildJsonObject {} }
+        prepare(source, destination)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            app.hub.linked.picture.value.moveObstacle(KILN, LAMP) == null
+        }
+        more("s")
+        row("menu-move").performClick()
+        settle()
+        return source to destination
+    }
+
+    @Test
+    fun matchingNamesWithoutRemotesCanTakeCode() = runTest {
+        val (_, destination) = moveMenu(listOf(FakeMachine.project("there")))
+        tag("move-code").assertIsOn()
+        val request = destination.params("sessions.expectMove").single()
+        assertEquals(JsonPrimitive(true), request["code"])
+        assertEquals(JsonPrimitive(24), request["bytes"])
+    }
+
+    @Test
+    fun retryKeepsTheChosenFolderAgentAndCode() = runTest {
+        val (source, destination) =
+            moveMenu(
+                listOf(FakeMachine.project("a"), FakeMachine.project("b", path = "/other/demo"))
+            )
+        dismissSheet()
+        source.change(FakeMachine.session("s", agent = "missing"))
+        press("session-s")
+        loaded("message")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        row("menu-move").performClick()
+        settle()
+        row("move-folder-b").performClick()
+        settle()
+        row("move-agent-fake").performClick()
+        settle()
+        row("move-code").performClick()
+        settle()
+        source.failNext("sessions.startMove", "session_busy", "Please wait.")
+        row("confirm-move").performClick()
+        settle()
+        press("move-retry")
+        tag("move-to-Lamp").assertIsSelected()
+        tag("move-folder-b").assertIsSelected()
+        tag("move-agent-fake").assertIsSelected()
+        tag("move-code").assertIsOff()
+        assertEquals(destination.params("sessions.expectMove").takeLast(2).distinct().size, 1)
+    }
+
+    @Test
+    fun anExpiredOfferIsReplacedWithoutClosingTheSheet() = runTest {
+        var first = true
+        val (source, destination) =
+            moveMenu { _, remote ->
+                remote.answers("sessions.expectMove") { request ->
+                    if (first) {
+                        first = false
+                        ticket(request).changed { put("expires", 1) }
+                    } else ticket(request).changed { put("ticket", "b".repeat(64)) }
+                }
+            }
+        compose.mainClock.advanceTimeBy(29000)
+        settle()
+        assertEquals(1, destination.params("sessions.expectMove").size)
+        compose.mainClock.advanceTimeBy(1500)
+        settle()
+        row("confirm-move").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("b".repeat(64)),
+            source.params("sessions.startMove").single()["ticket"],
+        )
+    }
+
+    @Test
+    fun offlineDestinationRemainsInTheSheet() = runTest {
+        val (_, destination) = moveMenu()
+        dismissSheet()
+        destination.drop()
+        settle()
+        more("s")
+        row("menu-move").performClick()
+        settle()
+        tag("move-to-Lamp")
+            .assertIsNotEnabled()
+            .assertTextContains("Lamp")
+            .assertTextContains("Not connected")
+        tag("confirm-move").assertDoesNotExist()
+    }
+
+    @Test
+    fun moveChecksTheOtherComputerForEachSizeAndStartsOnlyOnTheOldOne() = runTest {
+        val (source, destination) = moveMenu()
+        tag("move-to-Attic").assertIsNotEnabled()
+        tag("move-link-Attic").assertDoesNotExist()
+        tag("move-to-Lamp").assertIsSelected()
+        assertTrue(source.params("sessions.startMove").isEmpty())
+        row("move-code").assertIsOn().performClick()
+        settle()
+        val offers = destination.params("sessions.expectMove")
+        assertEquals(listOf(24L, 9L), offers.map { it.getValue("bytes").jsonPrimitive.long })
+        assertEquals(JsonPrimitive("there"), offers.last()["project"])
+        assertEquals(JsonPrimitive(KILN), offers.last()["computer"])
+        row("confirm-move").performClick()
+        settle()
+        tag("confirm-move").assertDoesNotExist()
+        val start = source.params("sessions.startMove").single()
+        assertEquals(JsonPrimitive(false), start["code"])
+        assertEquals(JsonPrimitive(LAMP), start["computer"])
+        assertEquals(JsonPrimitive("s"), start["session"])
+        assertEquals(JsonPrimitive("a".repeat(64)), start["ticket"])
+        assertTrue(destination.params("sessions.startMove").isEmpty())
+    }
+
+    @Test
+    fun multipleFoldersRequireAChoiceBeforeAskingForATicket() = runTest {
+        val (_, destination) =
+            moveMenu(
+                listOf(FakeMachine.project("a"), FakeMachine.project("b", path = "/other/demo"))
+            )
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        row("move-folder-b").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("b"),
+            destination.params("sessions.expectMove").single()["project"],
+        )
+    }
+
+    @Test
+    fun missingFolderLeadsToTheReceivingComputer() = runTest {
+        val (_, destination) = moveMenu(emptyList())
+        tag("move-to-Lamp").assertIsNotEnabled()
+        row("move-add-Lamp").performClick()
+        settle()
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        compose.onNodeWithText("Add a folder").assertExists()
+    }
+
+    @Test
+    fun aSourceRefusalNeverAsksForATicket() = runTest {
+        var reason = "turn"
+        val (_, destination) =
+            moveMenu { source, _ ->
+                source.answers("sessions.inspectMove") {
+                    buildJsonObject {
+                        put("state", "refused")
+                        put("reason", reason)
+                        put("message", "Cannot move ($reason).")
+                    }
+                }
+            }
+        val reasons =
+            listOf(
+                "turn",
+                "subagent-running",
+                "question",
+                "changing",
+                "subagent",
+                "mission",
+                "away",
+                "guest",
+                "busy",
+            )
+        for (next in reasons) {
+            if (next != reason) {
+                reason = next
+                row("move-retry").performClick()
+                settle()
+            }
+            compose.onNodeWithText("Cannot move ($next). The session is still here.").assertExists()
+            tag("confirm-move").assertDoesNotExist()
+        }
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+    }
+
+    @Test
+    fun noRoomCanBeRetriedWithoutCode() = runTest {
+        val (_, destination) =
+            moveMenu { _, remote ->
+                remote.answers("sessions.expectMove") { request ->
+                    if (!request.getValue("code").jsonPrimitive.boolean) ticket(request)
+                    else
+                        buildJsonObject {
+                            put("state", "refused")
+                            put("reason", "space")
+                            put("message", "Not enough space.")
+                        }
+                }
+            }
+        tag("confirm-move").assertDoesNotExist()
+        row("move-code").performClick()
+        settle()
+        tag("confirm-move").assertExists()
+        assertEquals(JsonPrimitive(9), destination.params("sessions.expectMove").last()["bytes"])
+    }
+
+    @Test
+    fun overTheLimitDoesNotAskForATicketUntilTheCodeIsLeftOut() = runTest {
+        val (_, destination) =
+            moveMenu { source, _ ->
+                source.answers("sessions.inspectMove") { preview(1_000_000_000) }
+            }
+        compose.onNodeWithText("1000000009 bytes", substring = true).assertExists()
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        row("move-code").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive(false),
+            destination.params("sessions.expectMove").single()["code"],
+        )
+    }
+
+    @Test
+    fun aRepositoryProblemOffersOnlyTheConversation() = runTest {
+        val (_, destination) =
+            moveMenu { source, _ ->
+                source.answers("sessions.inspectMove") { preview(problem = "Finish the merge.") }
+            }
+        compose.onNodeWithText("Finish the merge.").assertExists()
+        tag("move-code").assertDoesNotExist()
+        assertEquals(
+            JsonPrimitive(false),
+            destination.params("sessions.expectMove").single()["code"],
+        )
+    }
+
+    @Test
+    fun anotherAgentNeedsAnExplicitChoice() = runTest {
+        val (source, destination) = moveMenu()
+        dismissSheet()
+        source.change(FakeMachine.session("s", agent = "missing"))
+        settle()
+        val count = destination.params("sessions.expectMove").size
+        more("s")
+        row("menu-move").performClick()
+        settle()
+        assertEquals(count, destination.params("sessions.expectMove").size)
+        row("move-agent-fake").performClick()
+        settle()
+        val wanted = destination.params("sessions.expectMove").last().getValue("wanted").jsonObject
+        assertEquals(JsonPrimitive("fake"), wanted["agent"])
+        assertEquals(JsonNull, wanted["model"])
+        assertEquals(count + 1, destination.params("sessions.expectMove").size)
+    }
+
+    private fun arrived() =
+        FakeMachine.session("s").sessionData {
+            put("archivedAt", 100)
+            putJsonObject("move") {
+                put("step", "done")
+                put("name", "Lamp")
+                put("computer", LAMP)
+                put("session", "new")
+            }
+        }
+
+    @Test
+    fun theDraftFollowsWhileTheListStaysPut() = runTest {
+        val (source, destination) = moveMenu()
+        val before = DraftKey("Kiln", "s")
+        val after = DraftKey("Lamp", "new")
+        compose.runOnIdle { app.drafts[before] = Draft("still writing") }
+        row("confirm-move").performClick()
+        settle()
+        destination.change(FakeMachine.session("new", "there"))
+        source.change(arrived())
+        settle()
+        tag("session-s").assertDoesNotExist()
+        tag("session-new").assertExists()
+        assertTrue(app.drafts[before].empty)
+        assertEquals("still writing", app.drafts[after].text)
+    }
+
+    @Test
+    fun filesAloneLeaveANoteAtTheNewComposer() = runTest {
+        val (source, destination) = moveMenu()
+        val old = DraftKey("Kiln", "s")
+        val file = Attachment("photo", AttachmentKind.IMAGE, "sea.png", 10, "image/png")
+        compose.runOnIdle { app.drafts[old] = Draft(attachments = listOf(file)) }
+        row("confirm-move").performClick()
+        settle()
+        destination.change(FakeMachine.session("new", "there"))
+        source.change(arrived())
+        settle()
+        press("session-new")
+        loaded("message")
+        compose.onNodeWithText("Uploaded files stayed in the old draft.").assertExists()
+        assertEquals(listOf(file), app.drafts[old].attachments)
+    }
+
+    @Test
+    fun theOpenConversationFollowsTheMove() = runTest {
+        val (source, destination) = moveMenu()
+        dismissSheet()
+        press("session-s")
+        loaded("message")
+        tag("message").performTextInput("unfinished")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        row("menu-move").performClick()
+        settle()
+        row("confirm-move").performClick()
+        settle()
+        destination.change(FakeMachine.session("new", "there"))
+        source.change(arrived())
+        settle()
+        loaded("message")
+        tag("message").assertTextContains("unfinished")
+        assertTrue(destination.timelineCalls().any { it.endsWith(" new") })
     }
 
     private suspend fun TestScope.hears(fakes: Map<String, FakeMachine>, name: String) {

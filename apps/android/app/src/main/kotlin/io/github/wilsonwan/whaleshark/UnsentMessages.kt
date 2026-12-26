@@ -215,6 +215,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         }
         val directory = machine.link.directory.snapshot.value
         val row = directory.session(session)?.data as? EntityData.Session
+        if (row?.move.blocksWriting) return false
         val tried = message.state == UnsentState.TRIED
         val keys = MESSAGE_KEYS in connection.features
         if (tried && (message.hidden || row == null || !keys || !message.sentWithKey))
