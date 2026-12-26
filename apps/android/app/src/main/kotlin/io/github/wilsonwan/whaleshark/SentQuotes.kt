@@ -9,8 +9,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -123,31 +126,40 @@ internal fun QuoteActions(
     go: (QuoteLink) -> Unit,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(
-        LocalAsk provides
-            ask?.let { add ->
+    // A new word changes the conversation. What each message gets stays the same object, so that
+    // only the message with the new word is drawn again.
+    val nowRow by rememberUpdatedState(row)
+    val nowState by rememberUpdatedState(state)
+    val nowAsk by rememberUpdatedState(ask)
+    val nowGo by rememberUpdatedState(go)
+    val asking =
+        remember(agent, ask == null) {
+            if (ask == null) null
+            else
                 { text: String, part: String? ->
                     val place =
-                        row.answerPart(text, part)?.let { id ->
+                        nowRow.answerPart(text, part)?.let { id ->
                             val item =
-                                if (id == row.item.id) row.item
-                                else state.items.firstOrNull { it.id == id }
+                                if (id == nowRow.item.id) nowRow.item
+                                else nowState.items.firstOrNull { it.id == id }
                             item?.let { AnswerPlace(it.id, it.seq) }
                         }
-                    add(Excerpt(ExcerptKind.QUOTE, agent, text, place))
+                    nowAsk?.invoke(Excerpt(ExcerptKind.QUOTE, agent, text, place))
+                    Unit
                 }
-            },
-        LocalQuoteAction provides
-            { link ->
-                if (
-                    source != null &&
-                        QUOTE_PLACES in source.features &&
-                        link.seq < row.item.seq &&
-                        state.hasAnswer(link)
-                ) {
-                    { go(link) }
-                } else null
-            },
+        }
+    val offered = source != null && QUOTE_PLACES in source.features
+    val going =
+        remember(offered) {
+            val found by derivedStateOf {
+                val links = (nowRow.item.content as? ItemContent.User)?.quotes.orEmpty()
+                links.filter { offered && it.seq < nowRow.item.seq && nowState.hasAnswer(it) }
+            };
+            { link: QuoteLink -> if (link in found) ({ nowGo(link) }) else null }
+        }
+    CompositionLocalProvider(
+        LocalAsk provides asking,
+        LocalQuoteAction provides going,
         content = content,
     )
 }
