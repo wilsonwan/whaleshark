@@ -60,7 +60,7 @@ import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
 import { CommentBar } from "./CommentBar";
-import { commentsOf, type SessionComments } from "./comments";
+import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { CurrentMatch, useFind, useFindFile } from "./Find";
 import { Filling, useDrawn } from "./filling";
@@ -317,7 +317,7 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
   );
 }
 
-type DiffLook = Pick<Look, "wrap" | "split" | "comments">;
+type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & { section?: Section };
 
 function shownFromChanges(
   path: string,
@@ -521,6 +521,7 @@ function LinesOfFile({
     <CommentedDiffs
       path={path}
       file={plainText(path)}
+      section={look.section}
       changes={changes}
       comments={look.comments}
       wrap={look.wrap}
@@ -665,7 +666,14 @@ function DiffSection({
     filling.start(sectionKey);
     return () => filling.done(sectionKey);
   }, [filling, sectionKey, busy]);
-  const shown = read.kind === "read" ? contentOf(read.result, request.path, look) : null;
+  const section =
+    request.side === "staged" || request.side === "unstaged" ? request.side : undefined;
+  const hunks = changes?.[0]?.hunks;
+  useLayoutEffect(() => {
+    if (section && hunks) return look.comments.showSection(request.path, section, hunks);
+  }, [look.comments, request.path, section, hunks]);
+  const shown =
+    read.kind === "read" ? contentOf(read.result, request.path, { ...look, section }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,

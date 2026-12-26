@@ -8,6 +8,7 @@ import { agentRunning, useConnection, useSource, type Session } from "../session
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
+import { Editor } from "./LineNotes";
 import { commentsMessage, placeName, type LineComment, type SessionComments } from "./comments";
 
 /** How long Undo stays after a comment is removed. */
@@ -57,6 +58,8 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
   const connection = useConnection();
   const { steer } = useCapabilities(source, session.agent);
   const waiting = useSyncExternalStore(comments.subscribe, comments.waiting, comments.waiting);
+  const editing = useSyncExternalStore(comments.subscribe, comments.draft, comments.draft);
+  const detached = useSyncExternalStore(comments.subscribe, comments.detached, comments.detached);
   const saved = useSyncExternalStore(comments.subscribe, comments.saved, comments.saved);
   const removed = useSyncExternalStore(comments.subscribe, comments.removed, comments.removed);
   const [sending, setSending] = useState(false);
@@ -66,9 +69,10 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     const timer = setTimeout(() => comments.forgetRemoved(), undoTime);
     return () => clearTimeout(timer);
   }, [removed, comments]);
-  if (waiting.length === 0 && !removed && saved) return null;
-  const blocked =
-    connection.source === "server" && !connection.live
+  if (waiting.length === 0 && !removed && saved && !detached) return null;
+  const blocked = editing
+    ? "Finish or cancel the comment first"
+    : connection.source === "server" && !connection.live
       ? "Not connected"
       : session.archivedAt === null
         ? worktreeBlock(session)
@@ -77,8 +81,8 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
   const addToMessage = () => {
     const draft = sessionDraft(source, session.id);
     if (draft.read().taking) return;
-    comments.save();
-    const written = comments.waiting();
+    const written = comments.ready();
+    if (!written) return;
     const excerpt = {
       kind: "comments" as const,
       source: count,
@@ -93,8 +97,8 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     focusComposer(session.id);
   };
   const send = async () => {
-    comments.save();
-    const written = comments.waiting();
+    const written = comments.ready();
+    if (!written) return;
     const text = commentsMessage(written);
     if (Array.from(text).length > maxMessageLength) {
       setFailure("The comments are too long for one message. Remove some of them.");
@@ -110,6 +114,11 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
   };
   return (
     <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2">
+      {detached && (
+        <div className="@container">
+          <Editor open={detached} comments={comments} detached />
+        </div>
+      )}
       <div role="alert" className="text-small text-error empty:hidden">
         {failure}
       </div>

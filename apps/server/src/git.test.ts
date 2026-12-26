@@ -1845,3 +1845,87 @@ describe("changes against the base branch", () => {
     expect(spaced.removed).toBe(0);
   });
 });
+
+test("blank context keeps the following edits even when Git suppresses its space", async () => {
+  write(repo, "a", "one\n\nbefore\n");
+  commitAll(env, repo);
+  git(env, repo, "config", "diff.suppressBlankEmpty", "true");
+  write(repo, "a", "one\n\nafter\n");
+  const { diff } = await open().diff("a", "unstaged");
+  expect(diff.hunks?.[0]?.lines).toEqual([
+    context("one"),
+    context(""),
+    removed("before"),
+    added("after"),
+  ]);
+});
+
+test("a directory replacing a file keeps the parent deletion separate from its children", async () => {
+  const { work } = remoteWithClone();
+  git(env, work, "rm", "a.txt");
+  write(work, "a.txt/index", "child\n");
+  git(env, work, "add", ".");
+  const { reader, project } = open(work);
+  for (const side of ["base", "staged"] as const) {
+    const read = (path: string) => reader.diff({ target: { project }, path, side });
+    expect(await read("a.txt")).toMatchObject({
+      added: 0,
+      removed: 1,
+      diff: { change: "deleted", hunks: [{ lines: [removed("one")] }] },
+    });
+    expect(await read("a.txt/index")).toMatchObject({
+      added: 1,
+      removed: 0,
+      diff: { change: "added", hunks: [{ lines: [added("child")] }] },
+    });
+  }
+});
+
+test("a commit replacing a directory with a file shows only the new file at its literal path", async () => {
+  const path = "config[1]";
+  write(repo, path + "/index", "old\n");
+  commitAll(env, repo);
+  git(env, repo, "rm", "-r", "--", path);
+  write(repo, path, "new\n");
+  commitAll(env, repo);
+  const commit = git(env, repo, "rev-parse", "HEAD").trim();
+  const { reader, project } = open();
+  expect(await reader.diff({ target: { project }, path, side: "commit", commit })).toMatchObject({
+    added: 1,
+    removed: 0,
+    diff: { change: "added", hunks: [{ lines: [added("new")] }] },
+  });
+});
+
+test("a staged rename can leave a directory behind at the old path", async () => {
+  write(repo, "config", "original\n");
+  commitAll(env, repo);
+  git(env, repo, "mv", "config", "settings");
+  write(repo, "config/index", "child\n");
+  git(env, repo, "add", ".");
+  expect(await open().diff("settings", "staged", "config")).toMatchObject({
+    added: 0,
+    removed: 0,
+    diff: { change: "renamed", oldPath: "config", hunks: [] },
+  });
+});
+
+test("a staged file and directory swap keeps each rename separate", async () => {
+  write(repo, "settings", "settings\n");
+  write(repo, "config/index", "index\n");
+  commitAll(env, repo);
+  git(env, repo, "mv", "settings", "temp");
+  git(env, repo, "mv", "config", "settings");
+  git(env, repo, "mv", "temp", "config");
+  const scene = open();
+  for (const [path, oldPath] of [
+    ["config", "settings"],
+    ["settings/index", "config/index"],
+  ] as const) {
+    expect(await scene.diff(path, "staged", oldPath)).toMatchObject({
+      added: 0,
+      removed: 0,
+      diff: { change: "renamed", oldPath, path, hunks: [] },
+    });
+  }
+});

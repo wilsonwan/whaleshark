@@ -12,6 +12,7 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
+import { excludingData } from "./files-call.ts";
 import {
   changeKind,
   parsePatch,
@@ -256,10 +257,11 @@ export class GitReader {
     command: readonly string[],
   ): Promise<GitDiffAnswer> {
     const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
+    const forFile = (args: string[]) => excludingData(args, undefined, "", ...paths);
     const summary = parseSummary(
       (
         await git(
-          [...command, ...summaryOptions, "--raw", "--numstat", "-z", "--", ...paths],
+          forFile([...command, ...summaryOptions, "--raw", "--numstat", "-z"]),
           maxSmallOutputBytes,
           "fail",
         )
@@ -273,10 +275,13 @@ export class GitReader {
       );
       if (added)
         return this.#trackedDiff(git, { path: file.path }, staged, [...command, "--diff-filter=A"]);
+      const renames = summary.records.filter((record) => record.letter === "R");
+      if (renames.length === 1 && renames[0]?.paths.at(-1) === destination)
+        return this.#trackedDiff(git, file, staged, [...command, "--diff-filter=R"]);
     }
     if (staged) await this.#checkStagedFile(git, summary, file);
     const patch = await git(
-      [...command, ...patchOptions, "-p", "--", ...paths],
+      forFile(["-c", "diff.suppressBlankEmpty=false", ...command, ...patchOptions, "-p"]),
       maxPatchBytes,
       "cut",
     );

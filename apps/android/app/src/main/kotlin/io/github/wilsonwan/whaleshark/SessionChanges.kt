@@ -51,6 +51,10 @@ internal val GitEntry.sides
             GitEntryKind.CONFLICTED -> emptyList()
         }
 
+internal fun List<GitEntry>.readablePaths() = filter {
+    it.sides.isNotEmpty()
+}.map { it.path }.toSet()
+
 internal val GitEntry.isNew
     get() =
         kind == GitEntryKind.UNTRACKED ||
@@ -405,7 +409,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             return
         }
         filesTask?.cancel()
-        val paths = entries.map { it.path }.toSet()
+        val paths = entries.readablePaths()
         files.keys.retainAll(paths)
         failures.clear()
         current.clear()
