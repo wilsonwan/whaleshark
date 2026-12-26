@@ -3,7 +3,7 @@ import { forgeId, anvilId } from "../test/machines";
 import { deferred } from "../test/agents";
 import { moveSourceRefusals, moveDestinationRefusals } from "@whaleshark/protocol";
 import { project, session } from "../test/sessions";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer";
 import {
@@ -42,6 +42,24 @@ async function setup() {
   }
   return { user, unmount, source, remote, invite, expectMove, start, dialog, workspace };
 }
+test("history stays on the session until Move to another computer closes", async () => {
+  const { user, dialog } = await setup();
+  act(() => showView({ kind: "new" }));
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  await dialog();
+  for (const button of [3, 4]) {
+    expect(fireEvent.mouseDown(document.body, { button })).toBe(false);
+    expect(fireEvent.mouseUp(document.body, { button })).toBe(false);
+    expect(currentView(getHistory())).toMatchObject({ id });
+  }
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    await user.keyboard(`{Alt>}{${key}}{/Alt}`);
+    expect(currentView(getHistory())).toMatchObject({ id });
+  }
+  await user.click(button("Cancel"));
+  expect(document.activeElement === button("Session menu")).toBe(true);
+});
+
 test("the receiving computer invites the original session and the draft follows it once", async () => {
   const { user, source, dialog, invite, start } = await setup();
   const from = draftFor(id, "local");

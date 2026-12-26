@@ -1,3 +1,4 @@
+import { dialogOpen } from "../ui/dialog-open";
 import { useEffect } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory } from "./history";
@@ -16,11 +17,7 @@ export function handleMouseButton(event: MouseEvent) {
   if (!id) return;
   event.preventDefault();
   if (event.type !== "mouseup" || overlayOpen()) return;
-  if (
-    currentView(getHistory()).kind === "start" ||
-    document.querySelector('[role="dialog"],[role="alertdialog"]')
-  )
-    return;
+  if (currentView(getHistory()).kind === "start" || dialogOpen()) return;
   runCommand(commandById(id));
 }
 

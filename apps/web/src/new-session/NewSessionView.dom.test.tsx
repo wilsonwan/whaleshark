@@ -2,7 +2,7 @@ import type { Desktop } from "../desktop";
 import { hoverForTooltip } from "../test/tooltip";
 import { writeSavedSetting } from "../saved-settings";
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
-import { openSettings } from "../shell/overlays";
+import { openAddProject, openSettings } from "../shell/overlays";
 import { act, renderHook, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -692,6 +692,29 @@ describe("choosing the machine", () => {
       local: () => choose("Connection", /^workstation/),
     };
   }
+
+  test("Connection keeps focus when the new session changes computer", async () => {
+    const { local, remote } = await sample();
+    await local();
+    await remote();
+    expect(picker("Connection").textContent).toContain("build-linux");
+    await waitFor(() => expect(document.activeElement === picker("Connection")).toBe(true));
+  });
+
+  test("Applies to keeps focus when Automations changes computer", async () => {
+    const { user } = await sample();
+    act(() => showView({ kind: "schedules", machine: "local" }));
+    await user.click(picker("Applies to"));
+    await user.click(await screen.findByRole("option", { name: /^build-linux/ }));
+    await waitFor(() => expect(document.activeElement === picker("Applies to")).toBe(true));
+  });
+
+  test("Connection keeps focus when Add project changes computer", async () => {
+    const { remote } = await sample();
+    act(() => openAddProject("elsewhere", "local"));
+    await remote();
+    await waitFor(() => expect(document.activeElement === picker("Connection")).toBe(true));
+  });
 
   test("a picked model goes along to another connection that has it", async () => {
     const { local, remote, user, expectChoices } = await sample();

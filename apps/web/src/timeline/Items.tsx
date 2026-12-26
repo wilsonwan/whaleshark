@@ -211,7 +211,7 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
           title="Save as prompt"
           aria-label="Save as prompt"
           className="rounded-mark p-1 hover:bg-hover hover:text-primary"
-          onClick={() => offerPrompt(item.text)}
+          onClick={(event) => offerPrompt({ text: item.text, opener: event.currentTarget })}
         >
           <BookBookmark className="size-3.5" />
         </button>

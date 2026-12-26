@@ -46,6 +46,14 @@ export function MachineRecovery() {
   );
 }
 
+function chooseConnection(control: string, onChoose: (id: string) => void, id: string) {
+  const trigger = document.getElementById(control);
+  onChoose(id);
+  requestAnimationFrame(() => {
+    if (!trigger?.isConnected) document.getElementById(control)?.focus();
+  });
+}
+
 /** The choice of the connection a page belongs to, or nothing while there is only that one. */
 export function PageMachine({ onChoose }: { onChoose: (id: string) => void }) {
   const source = useSource();
@@ -58,13 +66,14 @@ export function PageMachine({ onChoose }: { onChoose: (id: string) => void }) {
   if (!source.forMachine || (selected && options.length === 1)) return null;
   return (
     <Select
+      id="page-machine"
       aria-label="Applies to"
       className="text-muted! not-hover:not-data-popup-open:bg-transparent!"
       icon={<ConnectionIcon machine={selected?.value ?? null} />}
       value={selected?.value ?? null}
       placeholder="Choose a connection"
       items={options}
-      onValueChange={onChoose}
+      onValueChange={(id) => chooseConnection("page-machine", onChoose, id)}
     />
   );
 }
@@ -96,10 +105,12 @@ export function MachineChoice({
       : undefined,
   }));
   const selected = options.find((option) => option.value === source.machineId);
+  const control = compact ? "session-machine" : "project-machine";
   if (!source.forMachine) return null;
   return (
     <div className="flex flex-col gap-2">
       <Select
+        id={control}
         aria-label="Connection"
         icon={
           compact &&
@@ -114,7 +125,9 @@ export function MachineChoice({
             ? [{ value: automaticValue, label: "Automatic", icon: <Shuffle /> }, ...options]
             : options
         }
-        onValueChange={(id) => (id === automaticValue ? automatic?.onChoose() : onChoose(id))}
+        onValueChange={(id) =>
+          id === automaticValue ? automatic?.onChoose() : chooseConnection(control, onChoose, id)
+        }
       />
       {!compact && <MachineRecovery />}
     </div>

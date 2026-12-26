@@ -1,3 +1,4 @@
+import { dialogOpen } from "../ui/dialog-open";
 import { moveDialogOpen } from "../worktrees/move-command";
 import { useEffect } from "react";
 import { currentView, getHistory } from "../history";
@@ -28,23 +29,24 @@ export function handleShortcut(event: KeyboardEvent) {
         document.querySelector("[data-forge-log]") &&
         !event.target.closest('[data-forge-log], [data-column="list"]')) ||
       !command.available() ||
-      document.querySelector('[role="dialog"]:not([data-ending-style])'))
+      dialogOpen())
   )
     return;
-  if (
-    (command.id === "history.back" || command.id === "history.forward") &&
-    event.target instanceof HTMLElement &&
-    event.target.closest("[data-browser-pane]")
-  )
+  const history = command.id === "history.back" || command.id === "history.forward";
+  if (history && event.target instanceof HTMLElement && event.target.closest("[data-browser-pane]"))
     return;
   if (terminal) event.stopPropagation();
   if (
     !getOverlays().palette &&
-    document.querySelector('[role="dialog"]:not([data-ending-style])') &&
+    dialogOpen() &&
     (command.id.startsWith("terminal.") || command.id === "layout.bottom")
   )
     return;
   event.preventDefault();
+  if (history && dialogOpen()) {
+    event.stopPropagation();
+    return;
+  }
   if (event.repeat || moveDialogOpen()) return;
   const overlays = getOverlays();
   if (overlays.palette) {
@@ -53,11 +55,7 @@ export function handleShortcut(event: KeyboardEvent) {
   }
   if (overlays.cleanup || overlays.addProject !== null) return;
   if (currentView(getHistory()).kind === "start" && !command.id.startsWith("settings.")) return;
-  if (
-    overlays.settings &&
-    document.querySelector('[role="dialog"]:not([data-ending-style]),[role="alertdialog"]')
-  )
-    return;
+  if (overlays.settings && dialogOpen()) return;
   runCommand(command);
 }
 

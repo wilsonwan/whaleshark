@@ -44,17 +44,25 @@ test("the text in the box becomes a prompt, and a chosen prompt stands in the bo
   expect(source.send).not.toHaveBeenCalled();
 });
 
-test("an own message becomes a prompt from its own row", async () => {
-  const { user, source } = await start();
-  act(
-    () => void source.write("a", { id: "m", kind: "user", text: "Write a test\nfirst", time: 1 }),
-  );
-  await user.click(await screen.findByRole("button", { name: "Save as prompt" }));
-  const dialog = await screen.findByRole("dialog", { name: "Save as prompt" });
-  await user.click(within(dialog).getByRole("button", { name: "Save" }));
-  expect(savedPrompts()).toMatchObject([{ name: "Write a test", text: "Write a test\nfirst" }]);
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
+test.each(["Save", "Cancel"])(
+  "%s returns focus to the message that offered the prompt",
+  async (action) => {
+    const { user, source } = await start();
+    act(
+      () => void source.write("a", { id: "m", kind: "user", text: "Write a test\nfirst", time: 1 }),
+    );
+    const previous = savedPrompts();
+    const opener = await screen.findByRole("button", { name: "Save as prompt" });
+    await user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Save as prompt" });
+    await user.click(within(dialog).getByRole("button", { name: action }));
+    expect(document.activeElement === opener).toBe(true);
+    expect(savedPrompts()).toMatchObject(
+      action === "Cancel" ? previous : [{ name: "Write a test", text: "Write a test\nfirst" }],
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
 
 test("a prompt is changed and removed in the list, and Undo stands in its place", async () => {
   for (const name of ["Beta", "alpha", "Gamma"]) savePrompt({ name, text: name + " text" });
