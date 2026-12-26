@@ -63,6 +63,7 @@ export interface Opened {
 }
 
 export interface OpenOptions {
+  modelDefaultsFile?: string;
   mode?: "auto" | "accept-edits";
   model?: string;
   thinkingLevel?: string;
@@ -103,6 +104,7 @@ export async function openWith(
     trusted: options.trusted ?? true,
     tools: options.tools,
     reference: options.reference,
+    modelDefaultsFile: options.modelDefaultsFile,
     report: (event) => events.push(event),
     drop: (reason) => drops.push(reason),
     rawLog: (text) => raw.push(text),
