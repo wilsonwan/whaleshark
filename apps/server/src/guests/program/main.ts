@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
+import { Hooks } from "./hooks.ts";
 import { Known } from "./known.ts";
 import { Links } from "./links.ts";
 import { GuestSocket, type Arrival } from "./socket.ts";
@@ -85,6 +86,7 @@ const web = new Web({
   },
   tell,
 });
+let hooks: Hooks | undefined;
 const sockets = new Map<number, GuestSocket>();
 function mark(address: string, guest: boolean): void {
   for (const socket of sockets.values()) if (socket.address === address) socket.guest = guest;
@@ -129,14 +131,14 @@ function open(given: Arrival): void {
   const places = guest ? keptConnections : maxConnections - keptConnections;
   if (
     !given.own &&
-    (!makeRoom(connectionsOfOne, arrival, (one) => one.address === address) ||
+    (!makeRoom(hooks ? 4 : connectionsOfOne, arrival, (one) => one.address === address) ||
       (wide !== undefined && !makeRoom(connectionsOfWide, arrival, (one) => one.wide === wide)) ||
       !makeRoom(places, arrival, (one) => one.guest === guest))
   )
     return line.close(arrival.connection, true);
   const socket = new GuestSocket(arrival, line);
   sockets.set(arrival.connection, socket);
-  web.connect(socket);
+  (hooks ?? web).connect(socket);
 }
 
 function follow(order: Order): void {
@@ -145,6 +147,7 @@ function follow(order: Order): void {
       void prove(order.home, order.port).then((proof) => tell({ kind: "proof", proof }));
       return;
     case "begin":
+      if (order.hooks) hooks = new Hooks(order.hooks, tell);
       web.allow(order.origins);
       tell({ kind: "up" });
       return;
@@ -152,7 +155,7 @@ function follow(order: Order): void {
       web.allow(order.origins);
       return;
     case "number":
-      web.expect(order.ask, order.word);
+      (hooks ?? web).expect(order.ask, order.word);
       return;
     case "link":
       links.set(order.link);
@@ -197,6 +200,9 @@ function follow(order: Order): void {
       return;
     case "sent":
       sockets.get(order.connection)?.sent(order.bytes);
+      return;
+    case "result":
+      hooks?.result(order.connection, order.status);
       return;
     case "ping":
       tell({ kind: "pong", n: order.n });

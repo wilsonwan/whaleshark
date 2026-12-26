@@ -57,9 +57,15 @@ export interface LinkOrder {
 
 export type SuggestionAnswer = "taken" | "waiting" | "limit";
 
+export interface HookLimits {
+  body: number;
+  headers: number;
+  timeout: number;
+}
+
 export type Order =
   | { kind: "prove"; home: string; port: number }
-  | { kind: "begin"; origins: string[] }
+  | { kind: "begin"; origins: string[]; hooks?: HookLimits }
   /** The page is reached under these addresses from now on. */
   | { kind: "allow"; origins: string[] }
   /** Answers one request for the path `/here/<ask>` with `word`. */
@@ -91,6 +97,7 @@ export type Order =
     }
   | { kind: "close"; connection: number }
   | { kind: "sent"; connection: number; bytes: number }
+  | { kind: "result"; connection: number; status: number }
   | { kind: "ping"; n: number };
 
 export const tries = ["read", "list", "write", "run", "connect", "own"] as const;
@@ -110,6 +117,13 @@ export type Answer =
   | { kind: "close"; connection: number }
   /** The right key of a link came on the connection. Said once for each connection. */
   | { kind: "guest"; connection: number; link: string }
+  | {
+      kind: "delivery";
+      connection: number;
+      hook: string;
+      headers: Record<string, string>;
+      body: string;
+    }
   | { kind: "pong"; n: number };
 
 function frame(kind: number, length: number): Buffer {

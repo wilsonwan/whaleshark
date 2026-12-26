@@ -60,7 +60,7 @@ const (
 )
 
 // funnelPorts are the ports that Tailscale opens to the internet, the best one first.
-var funnelPorts = []uint16{443, 8443, 10000}
+var funnelPorts = []uint16{443, 10000, 8443}
 
 // gate is the one port that the device serves while a choice of a person holds.
 type gate struct {
@@ -92,10 +92,16 @@ type way struct {
 	self    *ipnstate.PeerStatus
 	own     []netip.Addr
 
-	// opens is the number of the last "open".
-	opens uint32
+	guests, hooks service
 	// heard is when the server said something last, as time since the program began.
 	heard atomic.Int64
+}
+
+type service struct {
+	*way
+	hooksOnly bool
+	// opens is the number of the last "open".
+	opens uint32
 	// letting says that somebody may come in, or soon may.
 	letting atomic.Bool
 
@@ -108,6 +114,8 @@ type way struct {
 }
 
 func (w *way) run(input io.Reader) {
+	w.guests = service{way: w}
+	w.hooks = service{way: w, hooksOnly: true}
 	ended := make(chan struct{})
 	go w.listen(input, ended)
 	go w.guard()
@@ -135,7 +143,7 @@ var began = time.Now()
 // guard ends the program when the server says nothing any more while somebody may come in.
 func (w *way) guard() {
 	for range time.Tick(w.edition.silence / 10) {
-		if w.letting.Load() && time.Since(began)-time.Duration(w.heard.Load()) > w.edition.silence {
+		if (w.guests.letting.Load() || w.hooks.letting.Load()) && time.Since(began)-time.Duration(w.heard.Load()) > w.edition.silence {
 			w.end(stuck)
 		}
 	}
@@ -168,6 +176,10 @@ func (w *way) listen(input io.Reader, ended chan<- struct{}) {
 }
 
 func (w *way) obey(said order) {
+	gate := &w.guests
+	if said.Hooks {
+		gate = &w.hooks
+	}
 	switch said.Kind {
 	case "ping":
 		w.speaker.say(pongAnswer{"pong", said.N})
@@ -192,15 +204,15 @@ func (w *way) obey(said order) {
 	case "sign-out":
 		w.signOut()
 	case "open":
-		w.opens = said.N
-		w.open(said.To, said.Name)
+		gate.opens = said.N
+		gate.open(said.To, said.Name)
 	case "shut":
-		w.close()
-		w.refuse(asked)
+		gate.close()
+		gate.refuse(asked)
 	case "look":
-		w.look(said.N)
+		gate.look(said.N)
 	case "visit":
-		w.visit(said.N, said.Ask)
+		gate.visit(said.N, said.Ask)
 	}
 }
 
@@ -341,7 +353,7 @@ func isOld(built, now time.Time) bool {
 }
 
 // obstacle is what stands against letting these people in under this name now, or "".
-func (w *way) obstacle(to audience, name string) why {
+func (w *service) obstacle(to audience, name string) why {
 	switch {
 	case w.state.State == "signed-out", w.state.State == "approval", w.state.State == "sign-in":
 		return signedOut
@@ -357,22 +369,37 @@ func (w *way) obstacle(to audience, name string) why {
 		return needsHTTPS
 	case to == anyone && !w.state.Funnel:
 		return needsFunnel
-	case to == anyone && w.port(to) == 0:
+	case w.port(to) == 0:
 		return noPort
 	}
 	return ""
 }
 
-func (w *way) port(to audience) uint16 {
+func (w *service) port(to audience) uint16 {
+	if w.hooksOnly {
+		if w.guests.uses(8443) || to == anyone && ipn.CheckFunnelPort(8443, w.self) != nil {
+			return 0
+		}
+		return 8443
+	}
 	if to == network {
 		return funnelPorts[0]
 	}
 	for _, port := range funnelPorts {
-		if ipn.CheckFunnelPort(port, w.self) == nil {
+		if !w.hooks.uses(port) && ipn.CheckFunnelPort(port, w.self) == nil {
 			return port
 		}
 	}
 	return 0
+}
+
+func (w *service) uses(port uint16) bool {
+	return w.gate != nil && w.gate.port == port || w.opening != nil && w.opening.port == port
+}
+
+func (w *way) close() {
+	w.guests.close()
+	w.hooks.close()
 }
 
 // check closes the gate, or ends its opening, when something changed that a person did not agree to.
@@ -382,6 +409,11 @@ func (w *way) check() {
 	} else if errors.Is(err, fs.ErrPermission) {
 		w.end(namesChanged)
 	}
+	w.guests.checkGate()
+	w.hooks.checkGate()
+}
+
+func (w *service) checkGate() {
 	agreed := w.gate
 	if agreed == nil {
 		agreed = w.opening
@@ -401,10 +433,10 @@ func (w *way) check() {
 
 // refuse says why nobody is let in, with the page on which a person can change that. Tailscale may
 // know a better page. It is asked afterwards, since the answer can take long.
-func (w *way) refuse(reason why) {
+func (w *service) refuse(reason why) {
 	pages := map[why]string{needsHTTPS: namesPage, needsFunnel: rulesPage, noPort: rulesPage}
 	n := w.opens
-	w.speaker.say(shutAnswer{Kind: "shut", N: n, Why: reason, Link: pages[reason]})
+	w.speaker.say(shutAnswer{Hooks: w.hooksOnly, Kind: "shut", N: n, Why: reason, Link: pages[reason]})
 	if reason != needsFunnel {
 		return
 	}
@@ -419,13 +451,13 @@ func (w *way) refuse(reason why) {
 		link := cleanLink(help.URL)
 		w.done <- func() {
 			if link != "" && n == w.opens && !w.letting.Load() {
-				w.speaker.say(pageAnswer{"page", n, link})
+				w.speaker.say(pageAnswer{w.hooksOnly, "page", n, link})
 			}
 		}
 	}()
 }
 
-func (w *way) open(to audience, name string) {
+func (w *service) open(to audience, name string) {
 	w.close()
 	reason := w.obstacle(to, name)
 	if reason == "" && w.state.State != "running" {
@@ -444,7 +476,7 @@ func (w *way) open(to audience, name string) {
 }
 
 // prepare gets the certificate, for as long as it takes, and then has the gate opened.
-func (w *way) prepare(ctx context.Context, opening *gate) {
+func (w *service) prepare(ctx context.Context, opening *gate) {
 	var current atomic.Pointer[tls.Certificate]
 	renew := func() error {
 		within, cancel := context.WithTimeout(ctx, 5*time.Minute)
@@ -469,7 +501,7 @@ func (w *way) prepare(ctx context.Context, opening *gate) {
 	}
 	pause := w.edition.pause
 	for failed := 0; ; failed++ {
-		w.speaker.say(certificateAnswer{"certificate", failed})
+		w.speaker.say(certificateAnswer{w.hooksOnly, "certificate", failed})
 		if renew() == nil {
 			break
 		}
@@ -498,7 +530,7 @@ func (w *way) prepare(ctx context.Context, opening *gate) {
 	}
 }
 
-func (w *way) begin(opening *gate, settings *tls.Config) {
+func (w *service) begin(opening *gate, settings *tls.Config) {
 	if reason := w.obstacle(opening.to, opening.name); reason != "" || w.state.State != "running" {
 		w.close()
 		if reason == "" {
@@ -521,14 +553,14 @@ func (w *way) begin(opening *gate, settings *tls.Config) {
 	})
 	if err != nil {
 		w.close()
-		if w.within(w.empty) != nil {
+		if w.within(w.restore) != nil {
 			w.end(stuck)
 		}
 		w.refuse(notOpened)
 		return
 	}
 	w.gate, w.opening = opening, nil
-	w.speaker.say(openedAnswer{"opened", w.opens, opening.to, opening.name, opening.port})
+	w.speaker.say(openedAnswer{w.hooksOnly, "opened", w.opens, opening.to, opening.name, opening.port})
 	own := w.own
 	go func() {
 		for {
@@ -536,14 +568,14 @@ func (w *way) begin(opening *gate, settings *tls.Config) {
 			if err != nil {
 				return
 			}
-			go w.visitors.arrived(conn, opening.to, own, func() bool { return !opening.shut.Load() })
+			go w.visitors.arrived(conn, opening.to, own, w.hooksOnly, func() bool { return !opening.shut.Load() })
 		}
 	}()
 }
 
 // close ends everything that is open or about to open. The program does not outlive a gate that it
 // cannot close.
-func (w *way) close() {
+func (w *service) close() {
 	w.letting.Store(false)
 	w.opening = nil
 	if w.stop != nil {
@@ -556,39 +588,51 @@ func (w *way) close() {
 	closing := w.gate
 	w.gate = nil
 	closing.shut.Store(true)
-	w.visitors.closeAll()
+	w.visitors.closeAll(w.hooksOnly)
 	err := w.within(func(ctx context.Context) error {
 		closing.listener.Close()
-		return w.empty(ctx)
+		return w.restore(ctx)
 	})
 	if err != nil {
 		w.end(stuck)
 	}
 }
 
-// exact says whether the device serves what the gate says, and nothing else.
-func exact(config *ipn.ServeConfig, open *gate) bool {
+func allowed(gates ...*gate) map[ipn.HostPort]bool {
+	ports := map[ipn.HostPort]bool{}
+	for _, open := range gates {
+		if open != nil && open.to == anyone {
+			ports[ipn.HostPort(net.JoinHostPort(open.name, strconv.Itoa(int(open.port))))] = true
+		}
+	}
+	return ports
+}
+
+func (w *way) restore(ctx context.Context) error {
+	return w.tailscale.SetServeConfig(ctx, &ipn.ServeConfig{AllowFunnel: allowed(w.guests.gate, w.hooks.gate)})
+}
+
+func exact(config *ipn.ServeConfig, gates ...*gate) bool {
+	want := allowed(gates...)
 	if config == nil {
-		return open == nil || open.to != anyone
+		return len(want) == 0
 	}
 	if len(config.TCP)+len(config.Web)+len(config.Services)+len(config.Foreground) > 0 {
 		return false
 	}
-	allowed := 0
-	for _, may := range config.AllowFunnel {
+	for at, may := range config.AllowFunnel {
+		if may && !want[at] {
+			return false
+		}
 		if may {
-			allowed++
+			delete(want, at)
 		}
 	}
-	if open == nil || open.to != anyone {
-		return allowed == 0
-	}
-	at := ipn.HostPort(net.JoinHostPort(open.name, strconv.Itoa(int(open.port))))
-	return allowed == 1 && config.AllowFunnel[at]
+	return len(want) == 0
 }
 
-func (w *way) look(n uint32) {
-	answer := servesAnswer{Kind: "serves", N: n}
+func (w *service) look(n uint32) {
+	answer := servesAnswer{Hooks: w.hooksOnly, Kind: "serves", N: n}
 	if w.gate != nil {
 		answer.To, answer.Port = w.gate.to, w.gate.port
 	}
@@ -602,7 +646,7 @@ func (w *way) look(n uint32) {
 			w.end(noTailscale)
 		}
 	}
-	answer.Exact = exact(config, w.gate)
+	answer.Exact = exact(config, w.guests.gate, w.hooks.gate)
 	w.speaker.say(answer)
 	if !answer.Exact && w.gate != nil {
 		w.close()
@@ -612,18 +656,15 @@ func (w *way) look(n uint32) {
 
 // visit goes through the open gate as a guest would, under the public name and with a certificate
 // that is checked, and brings back what it was answered. It never leaves the person's network.
-func (w *way) visit(n uint32, ask []byte) {
-	if w.visiting {
-		w.end(brokenRule)
-	}
-	if w.gate == nil || len(w.own) == 0 {
-		w.speaker.say(visitedAnswer{Kind: "visited", N: n, Problem: "shut"})
+func (w *service) visit(n uint32, ask []byte) {
+	if w.visiting || w.gate == nil || len(w.own) == 0 {
+		w.speaker.say(visitedAnswer{Hooks: w.hooksOnly, Kind: "visited", N: n, Problem: "shut"})
 		return
 	}
 	w.visiting = true
 	name, at := w.gate.name, netip.AddrPortFrom(w.own[0], w.gate.port).String()
 	go func() {
-		answer := visitedAnswer{Kind: "visited", N: n}
+		answer := visitedAnswer{Hooks: w.hooksOnly, Kind: "visited", N: n}
 		ctx, cancel := context.WithTimeout(context.Background(), visitTime)
 		defer cancel()
 		answer.Got, answer.Problem = w.ask(ctx, name, at, ask)

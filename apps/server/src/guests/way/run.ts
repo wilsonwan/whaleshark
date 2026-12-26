@@ -50,8 +50,9 @@ export class WayRun {
   #started: Omit<Started, "lock"> | undefined;
   #phase: "starting" | "checking" | "proving" | "up" = "starting";
   #about: Extract<WayAnswer, { kind: "ready" }> | undefined;
-  #entrance: Entrance | undefined;
-  #isOpen = false;
+  readonly #entrances = new Map<boolean, Entrance>();
+  readonly #open = new Set<boolean>();
+  readonly #hooks = new Set<number>();
   #last = 0;
   #ping = 0;
   #answeredPing = 0;
@@ -108,27 +109,28 @@ export class WayRun {
   }
 
   /** Lets nobody in but the program's own visit, through this entrance. */
-  prepare(entrance: Entrance): void {
-    this.shut();
-    this.#entrance = entrance;
+  prepare(entrance: Entrance, hooks = false): void {
+    this.shut(hooks);
+    this.#entrances.set(hooks, entrance);
   }
 
   /** Lets in whoever the entrance takes. */
-  open(): void {
-    this.#isOpen = true;
+  open(hooks = false): void {
+    this.#open.add(hooks);
   }
 
   /** Ends every connection and lets nobody in. */
-  shut(): void {
-    this.#isOpen = false;
-    this.#entrance?.end();
-    this.#entrance = undefined;
-    for (const socket of this.#sockets.values()) socket.destroy();
+  shut(hooks = false): void {
+    this.#open.delete(hooks);
+    this.#entrances.get(hooks)?.end();
+    this.#entrances.delete(hooks);
+    for (const [id, socket] of this.#sockets) if (this.#hooks.has(id) === hooks) socket.destroy();
   }
 
   end(): void {
     if (this.#isOver) return;
     this.shut();
+    this.shut(true);
     this.#isOver = true;
     this.#options.clock.clearTimeout(this.#timer);
     this.#started?.kill();
@@ -193,18 +195,32 @@ export class WayRun {
     } else throw new Violation("a message out of turn");
   }
 
-  #arrived({ connection, address, own }: Extract<WayAnswer, { kind: "connection" }>): void {
+  #arrived({
+    connection,
+    address,
+    own,
+    hooks: flag,
+  }: Extract<WayAnswer, { kind: "connection" }>): void {
+    const hooks = flag === true;
     if (connection <= this.#last) throw new Violation("a number that was given before");
     this.#last = connection;
     const socket = new WaySocket(connection, {
       isFull: () => (this.#started?.stdin.writableLength ?? 0) > fullAt,
       send: (order) => this.send(order),
       data: (id, bytes) => this.#write(dataFrame(id, bytes)),
-      over: (id) => this.#sockets.delete(id),
+      over: (id) => {
+        this.#hooks.delete(id);
+        this.#sockets.delete(id);
+      },
     });
     socket.on("error", () => socket.destroy());
     this.#sockets.set(connection, socket);
-    if ((!own && !this.#isOpen) || !this.#entrance?.arrived(socket, address, own)) socket.destroy();
+    if (hooks) this.#hooks.add(connection);
+    if (
+      (!own && !this.#open.has(hooks)) ||
+      !this.#entrances.get(hooks)?.arrived(socket, address, own)
+    )
+      socket.destroy();
     if (this.#sockets.size > maxWayConnections) this.#makePlace(socket);
   }
 

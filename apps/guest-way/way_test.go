@@ -156,7 +156,7 @@ func TestWhatTheNetworkDoesNotAllowIsNamedWithItsPage(t *testing.T) {
 	p.open(anyone, guestName)
 	p.wait(said{"kind": "shut", "why": noPort, "link": rulesPage})
 
-	net.allow(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=8443,10000")
+	net.allow(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=8443")
 	for port := any(nil); port == nil; {
 		p.open(anyone, guestName)
 		if port = (<-p.answers)["port"]; port != nil && port != 8443.0 {
@@ -764,4 +764,85 @@ func TestWhoIsLeavingMakesRoomForTheNext(t *testing.T) {
 	if left != maxVisitors-1 {
 		t.Errorf("%d are leaving", left)
 	}
+}
+
+func TestPublicGuestsLeaveRoomForWebhooks(t *testing.T) {
+	t.Parallel()
+	net := newTailnet(t, nodecap.HTTPS, nodecap.Funnel, nodecap.FunnelPorts+"?ports=8443,10000")
+	p := signedIn(t, net, privateFolder(t), net.settings())
+	if port := p.opened(anyone); port != 10000 {
+		t.Fatalf("guest port %d", port)
+	}
+	p.say(order{Kind: "open", Hooks: true, N: 1, To: anyone, Name: guestName})
+	p.wait(said{"kind": "opened", "hooks": true, "port": 8443})
+	p.say(order{Kind: "look", N: 2})
+	p.wait(said{"kind": "serves", "port": 10000, "exact": true})
+}
+
+func TestGuestFallbackKeepsItsPort(t *testing.T) {
+	w := &way{}
+	w.hooks = service{way: w, hooksOnly: true}
+	w.guests.opening = &gate{port: 8443}
+	if w.hooks.port(network) != 0 {
+		t.Fatal("a webhook took the port of a guest link")
+	}
+	w.guests.gate, w.guests.opening = w.guests.opening, nil
+	if w.hooks.port(network) != 0 {
+		t.Fatal("a webhook took the port of a guest link")
+	}
+	w.guests.gate = nil
+	if w.hooks.port(network) != 8443 {
+		t.Fatal("the webhook port did not become available")
+	}
+}
+
+func TestTwoPortsOnOneDevice(t *testing.T) {
+	t.Parallel()
+	net, folder := openTailnet(t), privateFolder(t)
+	p := signedIn(t, net, folder, net.settings())
+	p.opened(anyone)
+	visitor := newServersOfTailscale(t, net, folder)
+	openHooks := func(to audience) {
+		p.say(order{Kind: "open", Hooks: true, N: 1, To: to, Name: guestName})
+		p.wait(said{"kind": "opened", "hooks": true, "port": 8443, "to": to})
+	}
+	check := func(hooks bool, port int, to audience) {
+		p.say(order{Kind: "look", Hooks: hooks, N: 2})
+		p.wait(said{"kind": "serves", "n": 2, "port": port, "to": to, "exact": true})
+	}
+	visit := func(port uint16, hooks bool) {
+		t.Helper()
+		done := make(chan string, 1)
+		go func() {
+			conn, err := visitor.outsideSoon("203.0.113.9:1234", port)
+			done <- talk(t, conn, err, "question")
+		}()
+		connection, got := p.serve("answer")
+		if (connection["hooks"] == true) != hooks || got != "question" || <-done != "answer" {
+			t.Fatalf("wrong port %v", connection)
+		}
+	}
+	openHooks(network)
+	check(false, 443, anyone)
+	check(true, 8443, network)
+	if conn, err := visitor.outside("203.0.113.9:1234", 8443); err == nil {
+		conn.Close()
+		t.Fatal("public webhook")
+	}
+	openHooks(anyone)
+	check(true, 8443, anyone)
+	check(false, 443, anyone)
+	visit(8443, true)
+	visit(443, false)
+	p.say(order{Kind: "shut"})
+	p.wait(said{"kind": "shut", "why": asked})
+	check(false, 0, nobody)
+	check(true, 8443, anyone)
+	visit(8443, true)
+	p.opened(anyone)
+	p.say(order{Kind: "shut", Hooks: true})
+	p.wait(said{"kind": "shut", "hooks": true, "why": asked})
+	check(true, 0, nobody)
+	check(false, 443, anyone)
+	visit(443, false)
 }

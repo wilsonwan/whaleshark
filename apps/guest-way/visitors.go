@@ -28,6 +28,7 @@ const (
 
 // visitor is one connection from outside, of which the server has the other end.
 type visitor struct {
+	hooks  bool
 	number uint32
 	conn   net.Conn
 
@@ -149,7 +150,7 @@ func (v *visitors) greeted(each *greeting) bool {
 
 // arrived takes a connection that a listener accepted. still says whether the gate that it came
 // through is open yet.
-func (v *visitors) arrived(conn net.Conn, to audience, own []netip.Addr, still func() bool) {
+func (v *visitors) arrived(conn net.Conn, to audience, own []netip.Addr, hooks bool, still func() bool) {
 	address, outside, ok := addressOf(conn)
 	if !ok || outside && to != anyone {
 		cut(conn)
@@ -173,7 +174,7 @@ func (v *visitors) arrived(conn net.Conn, to audience, own []netip.Addr, still f
 		return
 	}
 	conn.SetDeadline(time.Time{})
-	each := &visitor{conn: conn, credit: window}
+	each := &visitor{hooks: hooks, conn: conn, credit: window}
 	each.changed = sync.NewCond(&each.mu)
 	v.mu.Lock()
 	if !still() || !mine && len(v.all) >= maxVisitors {
@@ -188,7 +189,7 @@ func (v *visitors) arrived(conn net.Conn, to audience, own []netip.Addr, still f
 	v.last++
 	each.number = v.last
 	v.all[each.number] = each
-	v.speaker.say(connectionAnswer{"connection", each.number, address.WithZone("").String(), mine})
+	v.speaker.say(connectionAnswer{hooks, "connection", each.number, address.WithZone("").String(), mine})
 	v.mu.Unlock()
 	go v.write(each)
 	v.read(each)
@@ -354,11 +355,13 @@ func (v *visitors) close(number uint32) {
 }
 
 // closeAll ends every connection at once. A visitor who takes no bytes holds up the farewell alone.
-func (v *visitors) closeAll() {
+func (v *visitors) closeAll(hooks bool) {
 	v.mu.Lock()
 	all := make([]*visitor, 0, len(v.all))
 	for _, each := range v.all {
-		all = append(all, each)
+		if each.hooks == hooks {
+			all = append(all, each)
+		}
 	}
 	v.mu.Unlock()
 	for _, each := range all {

@@ -228,6 +228,10 @@ export class Guests {
     });
   }
 
+  get device() {
+    return this.#outside.device;
+  }
+
   /** Call it once the directory holds every session. */
   start(): void {
     this.#options.directory.observeSessions({

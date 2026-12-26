@@ -69,6 +69,7 @@ interface Connection {
   isOver: boolean;
   /** The program said that a right key came on it. */
   isGuest: boolean;
+  delivered?: true;
 }
 
 function boundsOf({ one, wide }: Pick<Connection, "one" | "wide">): Bound[] {
@@ -92,6 +93,7 @@ function mayPass({ one, wide }: Connection, way: "bytesIn" | "bytesOut"): boolea
  */
 export class Door {
   readonly #clock: SessionClock;
+  readonly #perAddress: typeof ofOne;
   readonly #secret = randomBytes(32);
   readonly #strangers: Bound;
   readonly #newcomers: Allowance;
@@ -110,7 +112,8 @@ export class Door {
   #turnTimer: unknown;
   #idleTimer: unknown;
 
-  constructor(clock: SessionClock) {
+  constructor(clock: SessionClock, perAddress = ofOne) {
+    this.#perAddress = perAddress;
     this.#clock = clock;
     this.#strangers = new Bound(clock, ofStrangers);
     this.#newcomers = new Allowance(clock, newcomers.aSecond, newcomers.atOnce);
@@ -195,6 +198,12 @@ export class Door {
     this.#move(one, this.#guests);
   }
 
+  delivery(id: number): void {
+    const connection = this.#get(id);
+    if (connection.delivered) throw new Violation("two deliveries on one connection");
+    connection.delivered = true;
+  }
+
   #move(source: Source | undefined, lane: Bound): void {
     if (!source?.lane || source.lane === lane) return;
     source.lane.held -= source.bound.held;
@@ -268,7 +277,7 @@ export class Door {
     return (
       this.#sources.get(name) ?? {
         name,
-        bound: new Bound(this.#clock, isWhole ? ofOne : ofWide),
+        bound: new Bound(this.#clock, isWhole ? this.#perAddress : ofWide),
         lane: isWhole ? lane : undefined,
       }
     );
