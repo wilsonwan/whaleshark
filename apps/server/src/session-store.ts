@@ -483,7 +483,10 @@ export class SessionStore {
       SELECT agent, agent_reference FROM sessions s
       WHERE id = ? AND agent_reference IS NOT NULL
       AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
-    this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
+    this.#setReference = db.prepare(`UPDATE sessions SET agent_reference = :reference,
+      usage_so_far = CASE WHEN agent = 'claudecode' AND agent_reference IS NULL
+        AND copy_of IS NULL AND :reference IS NOT NULL THEN NULL ELSE usage_so_far END
+      WHERE id = :sessionId`);
     this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
     this.#setModel = db.prepare("UPDATE sessions SET model = ?, thinking_level = ? WHERE id = ?");
     this.#setPlan = db.prepare("UPDATE sessions SET plan = ? WHERE id = ?");
@@ -827,7 +830,7 @@ export class SessionStore {
 
   setReference(sessionId: string, reference: string | undefined): void {
     this.#retainUsageReference.run(sessionId);
-    this.#setReference.run(reference ?? null, sessionId);
+    this.#setReference.run({ reference: reference ?? null, sessionId });
   }
 
   setMode(sessionId: string, mode: PermissionMode): void {

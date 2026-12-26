@@ -881,6 +881,49 @@ test("early child turns can ask only after the spawn matches, and stale starts c
   expect(h.open()).toHaveLength(1);
 });
 
+test.each([
+  ["activity", "turn"],
+  ["turn", "turn"],
+  ["activity", "activity only"],
+  ["turn", "activity only"],
+])("a returning child can ask when %s starts first after %s", (first, previous) => {
+  const h = setup();
+  const threadId = "child";
+  const activity = (turnId: string, kind: string) =>
+    h.notify("item/started", {
+      turnId,
+      item: { id: kind, type: "subAgentActivity", kind, agentThreadId: threadId },
+    });
+  const start = (id: string, rootTurnId: string) =>
+    h.notify("turn/started", { threadId, turn: { id, rootTurnId, status: "inProgress" } });
+  activity("turn", "started");
+  if (previous === "turn") {
+    start("first", "turn");
+    h.notify("turn/completed", {
+      threadId,
+      turn: { id: "first", rootTurnId: "turn", status: "completed" },
+    });
+  }
+  activity("turn", "completed");
+  h.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  h.mapping.turnStarting();
+  h.mapping.turnStarted("next");
+  if (first === "activity") activity("next", "started");
+  start("first", "turn");
+  h.ask(userInput, { threadId, turnId: "first", questions: [question] });
+  expect(h.sent).toMatchObject([{ id: 1, error: {} }]);
+  start("fresh", "next");
+  if (first === "turn") activity("next", "started");
+  h.ask(userInput, { threadId, turnId: "fresh", questions: [question] }, 2);
+  expect(h.open()).toHaveLength(1);
+  expect(h.prompt()).toMatchObject({ questions: [{ text: "From a subagent. Colour?" }] });
+  h.answer({ kind: "question", answers: [{ chosen: ["Red"], written: null }] });
+  expect(h.sent[1]).toEqual({ id: 2, result: { answers: { colour: { answers: ["Red"] } } } });
+  expect(
+    h.events.filter((e) => e.type === "item-added" && e.content.kind === "subagent"),
+  ).toHaveLength(2);
+});
+
 test("a child item kept across turns never grants permission to ask", () => {
   const h = setup();
   const threadId = "child";

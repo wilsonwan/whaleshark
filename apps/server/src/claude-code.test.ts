@@ -110,6 +110,7 @@ interface Opened {
 }
 
 interface OpenChoices {
+  reference?: string;
   env?: Record<string, string>;
   usageSoFar?: AdapterOpenOptions["usageSoFar"];
   copyOf?: AdapterOpenOptions["copyOf"];
@@ -156,7 +157,7 @@ async function openSession(
     ultracode: choices.ultracode,
     fast: choices.fast,
     trusted,
-    reference: undefined,
+    reference: choices.reference,
     report: (event) => events.push(event),
     drop: (reason) => drops.push(reason),
     rawLog: (text) => {
@@ -1311,10 +1312,14 @@ describe("a copy of a conversation", () => {
 
 test("a zeroed first result after a resume leaves the stored totals in place", async () => {
   const original = await openSession("full-access");
+  await turn(original, "mode");
   await turn(original, "usage-one");
   const last = original.events.filter((e) => e.type === "usage").at(-1);
   expect(last?.totals).toBeDefined();
-  const run = await openSession("full-access", true, { usageSoFar: last?.totals });
+  const run = await openSession("full-access", true, {
+    reference: ofType(original, "reference")[0]!.reference,
+    usageSoFar: last?.totals,
+  });
   await turn(run, "usage-zero");
   await turn(run, "usage-resumed");
   await turn(run, "usage-two");
