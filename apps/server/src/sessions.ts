@@ -952,6 +952,16 @@ export class Sessions implements ToolSessions {
     this.#continues.schedule();
   }
 
+  checkProject(id: string) {
+    const project = this.#options.projects.get(id);
+    if (!project) {
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
+    }
+    if (this.#removing.has(id))
+      throw new MethodError(errorCode.sessionBusy, "The folder is being removed");
+    return project;
+  }
+
   checkStart(
     params: ParsedParams<"sessions.start">,
     withoutFolder = false,
@@ -959,15 +969,9 @@ export class Sessions implements ToolSessions {
     adapter: AgentAdapter;
     mode: PermissionMode;
   } {
-    const project = this.#options.projects.get(params.project);
-    if (!project && !withoutFolder) {
-      throw new MethodError(
-        errorCode.notFound,
-        `No folder has the id ${quote(params.project, 200)}`,
-      );
-    }
-    if (this.#removing.has(params.project))
-      throw new MethodError(errorCode.sessionBusy, "The folder is being removed");
+    const project = withoutFolder
+      ? this.#options.projects.get(params.project)
+      : this.checkProject(params.project);
     const adapter = this.adapter(params.agent);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
@@ -2442,6 +2446,7 @@ export class Sessions implements ToolSessions {
    */
   async stopProject(project: string, ids: readonly string[]): Promise<void> {
     for (const id of ids) this.#refuseClaim(id);
+    this.#schedules?.deleteProject(project);
     this.#removing.add(project);
     for (const id of ids) this.#stopping.add(id);
     try {

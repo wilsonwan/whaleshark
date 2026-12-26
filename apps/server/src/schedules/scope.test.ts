@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { TestClock } from "../test-sessions.ts";
+import { MemoryProcesses, TestClock } from "../test-sessions.ts";
 import { memoryReason, runCheck } from "./check.ts";
 import { scopeFolder, systemdVersion } from "./scope.ts";
 
@@ -51,8 +51,10 @@ cat "${folder}/show-0"
   const read = (name: string) =>
     existsSync(join(folder, name)) ? readFileSync(join(folder, name), "utf8") : "";
   const clock = new TestClock();
+  const processes = new MemoryProcesses();
   return {
     folder,
+    processes,
     lines,
     clock,
     args: () => read("args").split("\0").slice(0, -1),
@@ -60,6 +62,7 @@ cat "${folder}/show-0"
     runs: () => read("runs").split("\n").slice(0, -1),
     check: (script: string, env: Record<string, string> = {}, shell = "/bin/sh") =>
       runCheck({
+        processes,
         script,
         clock,
         signal: new AbortController().signal,
@@ -174,10 +177,14 @@ test("a shell that is not there is reported as without a scope", async () => {
 });
 
 test("a script that times out before systemd-run answers is never started", async () => {
-  const { check, runs, clock, folder, lines } = setup({ instead: "echo > waits; exec sleep 60" });
+  const { check, runs, clock, folder, lines, processes } = setup({
+    instead: "echo > waits; exec sleep 60",
+  });
   const result = check("echo ran >> runs");
   await expect.poll(() => existsSync(join(folder, "waits"))).toBe(true);
+  expect(processes.pids.size).toBe(1);
   clock.advance(60_000);
+  expect(processes.pids.size).toBe(0);
   expect(await result).toMatchObject({
     kind: "failed",
     reason: "the check timed out after 60 seconds",

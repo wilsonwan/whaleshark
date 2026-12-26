@@ -1064,7 +1064,6 @@ function serverHandlers(
     recordings,
     schedules: {
       visible: (project) => schedules.visible(project),
-      delete: (id) => schedules.delete(id),
     },
     terminals,
     closeTerminals: (target) =>

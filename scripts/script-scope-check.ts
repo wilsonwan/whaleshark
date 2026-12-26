@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { AgentRecords, prepareRecordsFolder } from "../apps/server/src/agent-records.ts";
 import { memoryReason, runCheck } from "../apps/server/src/schedules/check.ts";
 import type { ScopeStarter } from "../apps/server/src/schedules/scope.ts";
 import { findProgram } from "../apps/server/src/terminals/launch.ts";
@@ -30,6 +31,7 @@ export async function checkScriptScope(log: (line: string) => void): Promise<voi
   };
   const left = join(folder, "left");
   const lines: string[] = [];
+  const processes = new AgentRecords({ folder: prepareRecordsFolder(folder), log });
   const check = (
     script: string,
     {
@@ -38,6 +40,7 @@ export async function checkScriptScope(log: (line: string) => void): Promise<voi
     }: { scope?: ScopeStarter | null; signal?: AbortSignal } = {},
   ) =>
     runCheck({
+      processes,
       script,
       clock: systemSessionClock,
       signal,
@@ -74,9 +77,13 @@ export async function checkScriptScope(log: (line: string) => void): Promise<voi
     const surroundings = "env; pwd; ulimit -a; umask; grep Sig /proc/self/status; ls /proc/$$/fd";
     const [scoped, plain] = [await check(surroundings), await check(surroundings, { scope: null })];
     ok(scoped.kind === "work" && plain.kind === "work", "The surroundings could not be read");
+    const mark = /^WHALESHARK_AGENT=([\da-f-]{36})$/m;
+    const scopedMark = mark.exec(scoped.output)?.[1];
+    const plainMark = mark.exec(plain.output)?.[1];
+    ok(scopedMark && plainMark && scopedMark !== plainMark, "Each check needs its own mark");
     deepStrictEqual(
-      scoped.output.split("\n").sort(),
-      plain.output.split("\n").sort(),
+      scoped.output.replace(mark, "WHALESHARK_AGENT").split("\n").sort(),
+      plain.output.replace(mark, "WHALESHARK_AGENT").split("\n").sort(),
       "The script's surroundings differ",
     );
     log("- environment, folder, limits, signals and open files are the same as without a scope");

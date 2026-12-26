@@ -15,6 +15,8 @@ import {
 } from "@whaleshark/protocol";
 import { clientHello } from "../test-support.ts";
 import { Directory } from "../directory.ts";
+import { PatientDatabase, fullBelow } from "../full-disk.ts";
+import { migrations } from "../migrations.ts";
 import { Sessions } from "../sessions.ts";
 import {
   memoryDatabase,
@@ -1196,7 +1198,7 @@ test("the person's shell gets one script, no input, the shared environment and t
   clock.advance(minute);
   const result = await finished(id);
   expect(readFileSync(join(home, "received"), "utf8")).toBe(text);
-  const output = `wrapper${folder} ${folder} ${home} ${id} ${due} WHALESHARK_DUE_AT,WHALESHARK_SCHEDULE`;
+  const output = `wrapper${folder} ${folder} ${home} ${id} ${due} WHALESHARK_AGENT,WHALESHARK_DUE_AT,WHALESHARK_SCHEDULE`;
   expect(result).toMatchObject({
     outcome: "started",
     dueAt: due,
@@ -1213,6 +1215,7 @@ test("the person's shell gets one script, no input, the shared environment and t
   expect(items(result.session!)[0]).not.toHaveProperty("from");
   expect(environment).toHaveBeenCalledTimes(1);
   expect(env).not.toHaveProperty("WHALESHARK_SCHEDULE");
+  expect(env).not.toHaveProperty("WHALESHARK_AGENT");
   expect(logs.filter((line) => line.includes(" check exit "))).toEqual([
     `Schedule ${id} check exit 0 in 0 ms`,
   ]);
@@ -1869,4 +1872,56 @@ test("only a session that a run started belongs to its automation, and it can be
   expect(data(session)).toMatchObject({ schedule: automation, kept: true });
   sessions.keep({ session, kept: false });
   expect(data(session)).not.toHaveProperty("kept");
+});
+
+test("project removal saves all automation deletions before archiving fills the disk", async () => {
+  const db = new PatientDatabase(":memory:");
+  for (const migration of migrations) migration.run(db);
+  const { create, start, handlers, sessions } = setup(db);
+  const session = start();
+  await create(self(session));
+  await create();
+  const archived = db.prepare("SELECT 1 FROM sessions WHERE archived_at IS NOT NULL");
+  let full = false;
+  db.watchDisk({
+    free: () => {
+      if (archived.get()) full = true;
+      return full ? 0 : fullBelow;
+    },
+    log: () => {},
+    fail: (error) => {
+      throw error;
+    },
+  });
+  try {
+    await handlers["projects.remove"]({ id: project }, {} as Call);
+    expect(full).toBe(true);
+    expect(db.prepare("SELECT id FROM schedules").all()).toEqual([]);
+  } finally {
+    await sessions.close();
+    db.close();
+  }
+});
+
+test("a failed project removal keeps every automation and leaves sessions open", async () => {
+  const { db, start, create, handlers, sessions, read } = setup();
+  const session = start();
+  const ids = [await create(self(session)), await create()].sort();
+  db.exec(`CREATE TRIGGER reject_last BEFORE DELETE ON schedules
+    WHEN (SELECT count(*) FROM schedules) = 1
+    BEGIN SELECT RAISE(ABORT, 'cannot remove'); END`);
+  await expect(handlers["projects.remove"]({ id: project }, {} as Call)).rejects.toThrow(
+    "cannot remove",
+  );
+  expect(ids.map((id) => read(id).id)).toEqual(ids);
+  expect(sessions.scheduleTarget(session).archivedAt).toBeNull();
+  await sessions.close();
+});
+
+test("a session cannot acquire a new automation while its project is being removed", async () => {
+  const { start, create, sessions } = setup();
+  const session = start();
+  await sessions.stopProject(project, [session]);
+  await expect(create(self(session))).rejects.toMatchObject({ code: "session_busy" });
+  await sessions.close();
 });

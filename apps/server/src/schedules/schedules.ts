@@ -9,9 +9,11 @@ import {
   type Schedule,
   type ScheduleRun,
 } from "@whaleshark/protocol";
+import type { AgentProcessRecorder } from "../agent-records.ts";
 import type { EnvironmentReader } from "../agent-environment.ts";
 import type { GitTargets } from "../git-target.ts";
 import type { Directory } from "../directory.ts";
+import { PatientDatabase, storageFull } from "../full-disk.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
 import {
@@ -43,6 +45,7 @@ import { latestStart, runPlaces, ScheduleLimitError, onceRange } from "./limits.
 import { checkTime, nextTime } from "./time.ts";
 
 interface Options {
+  processes: AgentProcessRecorder;
   shell: () => string;
   environment: EnvironmentReader;
   folder: GitTargets["workingFolder"];
@@ -310,6 +313,11 @@ export class Schedules {
   }
 
   #save(schedule: Schedule) {
+    const { sessions } = this.#options;
+    const { target } = schedule;
+    sessions.checkProject(
+      target.kind === "new" ? target.project : sessions.scheduleTarget(target.session).project,
+    );
     this.#store.save(schedule);
     this.#publish(schedule.id);
     this.#rearm();
@@ -337,11 +345,24 @@ export class Schedules {
   }
 
   delete(id: string) {
-    inTransaction(this.#options.db, () => this.#store.remove(id));
-    this.#waiting = this.#waiting.filter((job) => job.schedule.id !== id);
-    this.#options.directory.put({ kind: "schedule", id, data: { removed: true } });
-    this.#rearm();
+    this.#delete([id]);
     return {};
+  }
+
+  deleteProject(project: string) {
+    this.#delete(this.visible(project).map(({ schedule }) => schedule.id));
+  }
+
+  #delete(ids: string[]) {
+    if (!ids.length) return;
+    const { db, directory } = this.#options;
+    inTransaction(db, () => {
+      if (db instanceof PatientDatabase && db.isFull()) throw storageFull();
+      for (const id of ids) this.#store.remove(id);
+    });
+    this.#waiting = this.#waiting.filter((job) => !ids.includes(job.schedule.id));
+    for (const id of ids) directory.put({ kind: "schedule", id, data: { removed: true } });
+    this.#rearm();
   }
 
   runs(params: ParsedParams<"schedules.runs">) {
@@ -521,6 +542,7 @@ export class Schedules {
     const started = this.#clock.now();
     try {
       const result = await runCheck({
+        processes: this.#options.processes,
         script,
         clock: this.#clock,
         signal: this.#stop.signal,

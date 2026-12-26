@@ -36,7 +36,7 @@ export interface ProjectRemovalsOptions {
   >;
   screenshots: Pick<Screenshots, "removeSessions">;
   recordings: Pick<Recordings, "removeSessions">;
-  schedules: Pick<Schedules, "visible" | "delete">;
+  schedules: Pick<Schedules, "visible">;
   terminals: Pick<Terminals, "list">;
   closeTerminals: (target: { session: string } | { project: string }) => Promise<void>;
   worktrees: Pick<Worktrees, "check">;
@@ -127,14 +127,13 @@ export class ProjectRemovals {
   }
 
   async #remove(id: string): Promise<{ kept: KeptWorktrees }> {
-    const { db, sessions, schedules, closeTerminals, log } = this.#options;
+    const { db, sessions, closeTerminals, log } = this.#options;
     const ids = projectSessionIds(db, id);
     log(`Removing the project ${id} with ${ids.length} sessions`);
     await sessions.stopProject(id, ids);
     try {
       await closeTerminals({ project: id });
       for (const session of ids) await closeTerminals({ session });
-      for (const { schedule } of schedules.visible(id)) schedules.delete(schedule.id);
       await this.#options.forgetFiles(ids);
       const kept = await this.#removeWorktrees(id);
       const deleted = inTransaction(db, () => deleteProjectRecords(db, id, this.#options.now()));
