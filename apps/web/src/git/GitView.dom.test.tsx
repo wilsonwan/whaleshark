@@ -554,3 +554,16 @@ test("a file that is no text and a renamed one say why no lines are shown", asyn
     await screen.findByText(/Renamed from\s*src\/old-name\.ts, with no changes to its lines\./),
   ).toBeTruthy();
 });
+
+test("a missing working folder offers another place in Git", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
+  git.fail({
+    action: "status",
+    code: errorCode.notFound,
+    message: "The working folder no longer exists.",
+    once: true,
+  });
+  await user.click(button("Refresh"));
+  expect(await screen.findByRole("button", { name: "Choose another place" })).toBeTruthy();
+});

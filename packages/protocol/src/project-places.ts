@@ -16,7 +16,24 @@ export const maxPlacesListed = 200;
 
 const folders = z.array(gitFolderSchema).max(maxPlacesListed);
 
+export const projectRelocationFeature = "project-relocation";
 export const projectPlacesMethods = {
+  "projects.missing": {
+    params: z.object({ project: entityIdSchema }),
+    result: z.object({ missing: z.boolean() }),
+  },
+  "projects.relocate": {
+    params: z.object({
+      project: entityIdSchema,
+      path: realPathSchema,
+      confirm: z.string().min(1).optional(),
+    }),
+    result: z.object({
+      warning: z.string(),
+      confirm: z.string(),
+      missing: z.array(z.object({ folder: realPathSchema })),
+    }),
+  },
   /**
     The folders on the server's computer that may become projects, without those that are one. It
     looks for a few seconds at most, and changes nothing.

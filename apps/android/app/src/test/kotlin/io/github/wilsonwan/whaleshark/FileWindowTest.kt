@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -82,5 +83,64 @@ class FileWindowTest : ConversationFixture() {
         }
         text("The rest of this file (5 MB) is not shown on the phone.").assertIsDisplayed()
         text("This line is beyond what can be shown on the phone.").assertIsDisplayed()
+    }
+
+    @Test fun searchRetriesInTheChosenFolder() = retryInChosenFolder(search = true)
+
+    @Test fun nestedListingRetriesInTheChosenFolder() = retryInChosenFolder(search = false)
+
+    private fun retryInChosenFolder(search: Boolean) = runTest {
+        val fake =
+            open(0) {
+                drop()
+                features = listOf(PROJECT_RELOCATION)
+                folders[null] = folderResult("/new")
+                answers("projects.missing") { buildJsonObject { put("missing", true) } }
+                answers("projects.relocate") {
+                    buildJsonObject {
+                        put("warning", "")
+                        put("confirm", "")
+                        putJsonArray("missing") {}
+                    }
+                }
+                files.search = {
+                    buildJsonObject {
+                        putJsonArray("files") {}
+                        put("complete", true)
+                        put("skipped", 0)
+                    }
+                }
+                connect()
+            }
+        val files = SessionFiles(sessions, "s")
+        files.observe(true, sessions.connection)
+        testScheduler.runCurrent()
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme { FilesScreen(files, "Session", project = "p") {} }
+            }
+        }
+        if (search) {
+            fake.failNext("files.search", "not_found", "Gone")
+            compose.onNodeWithTag("file-query").performTextInput("needle")
+            compose.onNodeWithTag("file-query").performImeAction()
+        } else {
+            fake.failNext("files.list", "not_found", "Gone")
+            compose.onNodeWithTag("entry-0").performClick()
+        }
+        settle()
+        assertEquals("not_found", files.failure?.code)
+        settle()
+        assertEquals(1, fake.params("projects.missing").size)
+        compose.onNodeWithTag("relocate").performClick()
+        settle()
+        compose.onNodeWithTag("place-use").performClick()
+        settle()
+        settle()
+        if (search) {
+            assertEquals(2, fake.params("files.search").size)
+            assertNotNull(files.search)
+        } else assertEquals("docs", files.path)
     }
 }

@@ -187,6 +187,10 @@ internal fun ProjectPage(
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             if (busy) item("busy") { LinearProgressIndicator(side.fillMaxWidth()) }
+            if (!several && connection != null)
+                item("relocate") {
+                    Column(side) { RelocateFolder(checkNotNull(machine.sessions), sheet.id) }
+                }
             sheet.rename?.let { draft ->
                 item("rename") {
                     Column(side) {
@@ -287,6 +291,13 @@ private fun Computers(project: JoinedProject, sheet: ProjectEditor, machines: Li
             sheet.error = null
             sheet.trusting = machine.entry.id
         }
+        if (connected)
+            Column(side) {
+                RelocateFolder(
+                    checkNotNull(machine.sessions),
+                    checkNotNull(project.on(machine.entry.id)).id,
+                )
+            }
     }
     val way = project.way
     val list = machines.firstNotNullOfOrNull { it.sessions }?.bringing?.list

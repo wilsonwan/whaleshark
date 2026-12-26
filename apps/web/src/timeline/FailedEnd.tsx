@@ -1,3 +1,4 @@
+import { RelocateFolder } from "../projects";
 import { TriangleAlert } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useMinuteClock } from "../sessions";
@@ -95,6 +96,7 @@ function End({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className={cx("wrap-anywhere", !last && "text-muted")}>{reason}</p>
         {details && <ErrorDetails words={error} />}
+        {last && !waits && <RelocateFolder project={last.project} />}
         {last && <Actions again={last} waits={waits} />}
       </div>
     </div>

@@ -237,6 +237,10 @@ private fun AutomationFacts(
                 ColorTokens.statusError,
             )
         }
+        if (online && runs.any { it.reason == "its folder does not exist" })
+            detail?.project(source.directory)?.let {
+                RelocateFolder(checkNotNull(source.sessions), it)
+            }
         if (detail?.known == false)
             Notice(
                 AUTOMATION_UNKNOWN,

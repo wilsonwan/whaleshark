@@ -1,3 +1,4 @@
+import { RelocateFolder } from "../projects";
 import {
   Check,
   ChevronRight,
@@ -91,6 +92,7 @@ interface RecordedFile extends Shown {
 
 interface Look {
   find: Pick<ReturnType<typeof useFind>, "search" | "match">;
+  report: (message: string) => void;
   comments: SessionComments;
   filling: Filling;
   diffs: DiffBatcher;
@@ -723,7 +725,17 @@ function Uncommitted({
   const { setKeys } = arranged;
   useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
   if (status.kind === "failed" && !last)
-    return <Failure text={status.failure.message} retry={store.retry} />;
+    return (
+      <>
+        <Failure text={status.failure.message} retry={store.retry} />
+        <RelocateFolder
+          project={session.project}
+          missing={status.failure.code === "not_found" && !session.worktree}
+          refresh={store.retry}
+          report={look.report}
+        />
+      </>
+    );
   if (!last) return <Status>Reading changes…</Status>;
   if (repository === null || repository === undefined)
     return <p className="px-3 py-2 text-muted">This folder is not a Git repository.</p>;
@@ -756,7 +768,7 @@ function Uncommitted({
 
 type BaseRead =
   | { kind: "reading" }
-  | { kind: "failed"; message: string }
+  | { kind: "failed"; message: string; missing: boolean }
   | { kind: "read"; files: BaseFiles };
 
 interface ComparisonProps {
@@ -790,7 +802,11 @@ function ComparedFiles({
       if (!live) return;
       const value: BaseRead = outcome.ok
         ? { kind: "read", files: outcome.value }
-        : { kind: "failed", message: outcome.failure.message };
+        : {
+            kind: "failed",
+            message: outcome.failure.message,
+            missing: outcome.failure.code === "not_found",
+          };
       setRead((before) =>
         before?.key === key && before.value.kind === "read" && isFromConnection(outcome)
           ? before
@@ -807,7 +823,17 @@ function ComparedFiles({
   useEffect(() => setKeys(files?.map((file) => file.path) ?? []), [files, setKeys]);
   if (value.kind === "reading") return <Status>Reading changes…</Status>;
   if (value.kind === "failed")
-    return <Failure text={value.message} retry={() => setAttempt((n) => n + 1)} />;
+    return (
+      <>
+        <Failure text={value.message} retry={() => setAttempt((n) => n + 1)} />
+        <RelocateFolder
+          project={session.project}
+          missing={value.missing && !session.worktree}
+          refresh={() => setAttempt((n) => n + 1)}
+          report={look.report}
+        />
+      </>
+    );
   const { base, more } = value.files;
   if (base === null)
     return <p className="px-3 py-2 text-muted">This repository names no default branch.</p>;
@@ -1055,8 +1081,10 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const showingFiles = range !== "commits" || !!selected;
   const find = useFind(body, showingFiles ? keys : [], fold);
   const [filling] = useState(() => new Filling());
+  const [problem, report] = useState("");
   const look: Look = {
     find,
+    report,
     comments,
     filling,
     diffs: diffs.batcher,
@@ -1168,6 +1196,11 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           arranged={arranged}
         />
       )}
+      {problem ? (
+        <p role="alert" className="px-3 py-2 text-error wrap-anywhere">
+          {plainText(problem)}
+        </p>
+      ) : null}
       <CommentBar key={session.id} session={session} comments={comments} />
     </div>
   );

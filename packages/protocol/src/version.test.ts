@@ -83,6 +83,7 @@ describe("compatibility", () => {
       "go-on",
       "sessions-go-on",
       "project-places",
+      "project-relocation",
       "skills",
       "project-choices",
       "folder-commands",

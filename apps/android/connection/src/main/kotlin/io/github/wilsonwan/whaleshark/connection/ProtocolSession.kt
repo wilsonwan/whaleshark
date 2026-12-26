@@ -53,6 +53,7 @@ import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.PROOFS
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -186,6 +187,7 @@ internal class ProtocolSession(
             "github-run-approval",
             SHARED_PROJECTS,
             PROJECT_PLACES,
+            PROJECT_RELOCATION,
             PROJECT_CHOICES,
             FOLDER_COMMANDS,
             FOLDER_PINS,

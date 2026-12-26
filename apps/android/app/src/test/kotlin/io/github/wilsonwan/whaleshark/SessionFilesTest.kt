@@ -378,6 +378,7 @@ class SessionFilesTest {
             testScheduler.runCurrent()
             val failure = files.failure!!
             assertEquals(code, failure.code)
+            assertEquals(code == "not_found", files.folderGone)
             assertEquals(
                 if (code == "not_found") "This session's folder no longer exists."
                 else "x".repeat(300),

@@ -554,6 +554,13 @@ class SessionExamplesTest {
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
             "projects.places" -> projectPlaces()
+            "projects.missing" -> projectMissing(p.str("project"))
+            "projects.relocate" ->
+                relocateProject(
+                    p.str("project"),
+                    p.str("path"),
+                    p["confirm"]?.jsonPrimitive?.content,
+                )
             "projects.toTrust" -> projectToTrust(p.str("project"))
             "projects.bring" -> {
                 val address = p["address"]?.jsonPrimitive?.content
@@ -1050,6 +1057,8 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "projects.missing",
+                "projects.relocate",
                 "projects.bring",
                 "projects.setApart",
                 "projects.setChoices",
@@ -1255,7 +1264,21 @@ class SessionExamplesTest {
                         )
                     is ListedRepository -> assertEquals(raw["repository"], listed(result))
                     is ProjectPlaces -> compareFields(raw, result)
-                    is Boolean -> assertEquals(raw["holds"], JsonPrimitive(result))
+                    is Relocation -> {
+                        assertEquals(raw.str("warning"), result.warning)
+                        assertEquals(raw.str("confirm"), result.confirm)
+                        assertEquals(
+                            raw.getValue("missing").jsonArray.map { it.jsonObject.str("folder") },
+                            result.missing,
+                        )
+                    }
+                    is Boolean ->
+                        assertEquals(
+                            raw[
+                                if (method == SessionMethods.projectMissing) "missing"
+                                else "holds"],
+                            JsonPrimitive(result),
+                        )
                     is Phones.Lists ->
                         assertEquals(
                             Phones.readChanged(Event("phones.changed", raw))!!.connected,
@@ -1689,6 +1712,8 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "projects.missing",
+                "projects.relocate",
                 "forge.repositories",
                 "forge.repository",
                 "projects.rename",

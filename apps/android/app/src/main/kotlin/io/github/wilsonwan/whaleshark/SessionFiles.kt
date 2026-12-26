@@ -96,7 +96,7 @@ private sealed interface Destination {
  * goes on [from] where it was left.
  */
 internal class SessionFiles(
-    private val machine: MachineSessions,
+    val machine: MachineSessions,
     val session: String,
     first: FilePlace? = null,
     from: FolderPlace = FolderPlace(),
@@ -471,6 +471,9 @@ internal class SessionFiles(
                 }
         }
     }
+
+    val folderGone
+        get() = (destination as? Destination.Folder)?.path == "" && failure?.code == "not_found"
 
     fun message(error: Failure) =
         when {

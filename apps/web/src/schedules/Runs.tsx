@@ -12,6 +12,7 @@ import {
   useSessionReference,
   useSource,
 } from "../sessions";
+import { RelocateFolder } from "../projects";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
@@ -150,11 +151,13 @@ function RunRow({ run }: { run: ScheduleRun }) {
 }
 
 export function Runs({
+  project,
   store,
   row,
   offline,
   manual,
 }: {
+  project?: string;
   store: Schedules;
   row: Row;
   /** Shows the runs last read, and reads none. */
@@ -199,6 +202,9 @@ export function Runs({
   return (
     <section aria-label="Runs" className="flex min-w-0 flex-col">
       <SectionHeading level={3}>Runs</SectionHeading>
+      {!offline && project && runs.some((run) => run.reason === "its folder does not exist") && (
+        <RelocateFolder key={project} project={project} />
+      )}
       <ul className="flex flex-col">
         {runs.map((run) => (
           <RunRow key={run.id} run={run} />

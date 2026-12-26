@@ -38,7 +38,7 @@ function describe(entry: FileEntry) {
 }
 
 type Row = { entry: FileEntry; path: string; level: number; ignored: boolean };
-function visible(store: FilesStore) {
+function visible(store: FilesStore, recovery: ReactNode) {
   const rows: Row[] = [];
   const notices = new Map<number, ReactNode[]>();
   function visit(path: string, level: number) {
@@ -54,13 +54,16 @@ function visible(store: FilesStore) {
         style={{ paddingLeft: level * 12 }}
       >
         {folder?.loading ? <Clock aria-label="Loading" className="size-3.5" /> : null}
-        {folder?.failure ? (
-          <div>
-            {plainText(folder.failure.message)}{" "}
-            <Button onClick={() => void store.list(path)}>Try again</Button>
-            <UpdateAfter failure={folder.failure} updated={() => void store.list(path)} />
-          </div>
-        ) : null}
+        {folder?.failure && <p>{plainText(folder.failure.message)}</p>}
+        <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden">
+          {!path && recovery}
+          {folder?.failure && (
+            <>
+              {path && <Button onClick={() => void store.list(path)}>Try again</Button>}
+              <UpdateAfter failure={folder.failure} updated={() => void store.list(path)} />
+            </>
+          )}
+        </div>
         {list?.ignored === "unknown" ? <p>Ignored files could not be marked</p> : null}
         {list?.truncated ? (
           <p>
@@ -93,11 +96,19 @@ function visible(store: FilesStore) {
   return { rows, notices };
 }
 
-export function Tree({ store, marks }: { store: FilesStore; marks: FileMarks }) {
+export function Tree({
+  store,
+  marks,
+  children,
+}: {
+  store: FilesStore;
+  marks: FileMarks;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const prefix = useRef({ time: 0, text: "" });
   const [wanted, setWanted] = useState<string>();
-  const { rows, notices } = visible(store);
+  const { rows, notices } = visible(store, children);
   const index = rows.findIndex((row) => row.path === store.active);
   const active = Math.max(0, index);
   useLayoutEffect(() => {

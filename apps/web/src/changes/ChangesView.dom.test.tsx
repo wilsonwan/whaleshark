@@ -901,3 +901,14 @@ test("a new reply leaves the reader's scroll position alone during Find", async 
   expect(panel.querySelector("mark")).toBe(mark);
   expect(scroll).not.toHaveBeenCalled();
 });
+
+test.each([
+  ["Not committed", "status"],
+  ["Against base branch", "baseFiles"],
+] as const)("a missing folder in %s offers another place", async (name, action) => {
+  const { user, git } = start();
+  git.fail({ action, code: "not_found", message: "The working folder no longer exists." });
+  const panel = await showChanges();
+  await chooseRange(user, panel, name);
+  expect(await within(panel).findByRole("button", { name: "Choose another place" })).toBeTruthy();
+});

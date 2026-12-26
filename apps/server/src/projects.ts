@@ -1,3 +1,4 @@
+import { saveProjectIdentity } from "./project-records.ts";
 import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -370,6 +371,19 @@ export class Projects {
     this.#options.log(`Removed the project ${id}`);
     this.#listChanged?.();
     return true;
+  }
+
+  relocate(id: string, path: string, identity: string, trust?: ProjectTrust): void {
+    const current = this.#byId.get(id)!;
+    this.#transaction((db) => {
+      db.prepare("UPDATE projects SET path=? WHERE id=?").run(path, id);
+      if (trust) this.writeTrust(id, trust);
+      saveProjectIdentity(db, id, identity);
+    });
+    this.#byPath.delete(current.path);
+    const project = { ...current, path, ...(trust && { trust }) };
+    this.#remember(project);
+    this.#put(project);
   }
 
   writeTrust(id: string, trust: ProjectTrust): void {

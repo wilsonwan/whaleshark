@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.keepSession
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
@@ -579,5 +580,29 @@ class AutomationsScreenTest : ShellFixture() {
         tag("automation-page").assertIsDisplayed()
         tag("automation-${id("good")}")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    }
+
+    @Test
+    fun aRunWithAMissingFolderChecksItsSessionProject() = runTest {
+        val fake = open {
+            features = listOf(PROJECT_RELOCATION)
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+            val run = ScriptedSchedules.run("r", "failed", now, "its folder does not exist")
+            automations(
+                schedules.add(
+                    "lost",
+                    "Review",
+                    target = ScriptedSchedules.continues("s"),
+                    runs = listOf(run),
+                )
+            )
+        }
+        tap("automation-${id("lost")}")
+        settle()
+        tag("relocate").assertExists()
+        assertEquals(
+            "p",
+            fake.params("projects.missing").single()["project"]?.jsonPrimitive?.content,
+        )
     }
 }

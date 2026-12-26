@@ -503,6 +503,8 @@ class SessionActions(
                             "projects.bring",
                             "projects.places",
                             "projects.toTrust",
+                            "projects.missing",
+                            "projects.relocate",
                         )
             )
             client.call(call, writeOn = connection)
