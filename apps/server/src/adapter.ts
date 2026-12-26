@@ -115,6 +115,7 @@ export interface AgentAdapter {
    * the opening's permissions and activates the grant. Absent when its agent cannot take tools.
    */
   readonly tools?: "http" | "http-after-proof";
+  readonly agentDesktops?: true;
   /** Its agent can start a conversation as a copy of another one: it takes `copyOf`. */
   readonly copies?: true;
   /**

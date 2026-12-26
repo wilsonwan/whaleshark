@@ -5,7 +5,7 @@ import type { Photo } from "./platform.ts";
 const greeting = "RFB 003.008\n";
 const resize = -223;
 const clipboard = -1063131698;
-const maxPixels = 4_000_000;
+const maxPixels = 3840 * 2160;
 
 function screen(width: number, height: number): Photo {
   if (!width || !height || width * height > maxPixels) throw new Error("Unsupported desktop size");
@@ -55,7 +55,7 @@ export function request(socket: Socket, photo: Photo, incremental: boolean) {
 export async function readRfb(
   socket: Socket,
   initial: Photo,
-  update: (photo: Photo, changed: boolean, resized: boolean) => void,
+  update: (photo: Photo, changed: boolean, resized: boolean) => void | "done",
   cut: (data: Buffer, extended: boolean) => void,
 ) {
   let photo = initial;
@@ -98,6 +98,30 @@ export async function readRfb(
         photo.pixels.set(line, start);
       }
     }
-    update(photo, changed, resized);
+    if (update(photo, changed, resized) === "done") return photo;
+  }
+}
+
+export async function desktopPhoto(path: string, signal: AbortSignal): Promise<Photo> {
+  signal.throwIfAborted();
+  const { socket, initial } = await openRfb(path);
+  const stop = () => socket.destroy();
+  const until = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  until.addEventListener("abort", stop, { once: true });
+  try {
+    until.throwIfAborted();
+    request(socket, initial, false);
+    return await readRfb(
+      socket,
+      initial,
+      (photo, _changed, resized) => {
+        if (!resized) return "done";
+        request(socket, photo, false);
+      },
+      () => {},
+    );
+  } finally {
+    until.removeEventListener("abort", stop);
+    socket.destroy();
   }
 }

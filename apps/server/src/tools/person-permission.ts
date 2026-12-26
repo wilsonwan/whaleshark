@@ -32,7 +32,12 @@ export interface PersonPermission {
  */
 export function personPermission(
   { session, sessions, conversation, signal, scrubGrant }: ToolCall<unknown>,
-  { tool, title, shown }: { tool: string; title: string; shown: Record<string, unknown> },
+  {
+    tool,
+    title,
+    shown,
+    command,
+  }: { tool: string; title: string; shown: Record<string, unknown>; command?: string },
 ): PersonPermission | undefined {
   const turn = conversation?.browserTurn(session);
   if (!conversation || !turn) return undefined;
@@ -53,7 +58,7 @@ export function personPermission(
       current.data.agent !== agent ||
       !offer ||
       (offer.enforcedBy !== "agent" && (offer.enforcedBy !== "app" || mode === "auto")) ||
-      [preview, ...Object.values(shown)].some(
+      [preview, command, ...Object.values(shown)].some(
         (value) =>
           typeof value === "string" &&
           (turn.containsSecret(value) || (scrubGrant && scrubGrant(value) !== value)),
@@ -74,7 +79,10 @@ export function personPermission(
           kind: "approval",
           title,
           reason: null,
-          subject: { kind: "tool", name: tool, input: preview },
+          subject:
+            command === undefined
+              ? { kind: "tool", name: tool, input: preview }
+              : { kind: "command", command },
           choices: [
             { id: "allow", label: "Allow once", allows: true, reach: "once" },
             { id: "deny", label: "Deny", allows: false },

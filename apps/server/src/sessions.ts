@@ -4870,6 +4870,7 @@ export class Sessions implements ToolSessions {
                     }
                   : undefined,
                 adapter.tools === "http-after-proof",
+                adapter.agentDesktops,
               );
         let granted = grantTools();
         const release = () => {

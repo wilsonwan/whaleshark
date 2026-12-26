@@ -233,7 +233,7 @@ export class Devices {
   }
 
   get busy() {
-    return this.#options.platform.setup?.busy ?? false;
+    return !!this.#options.platform.setup?.busy || !!this.desktops?.installing;
   }
 
   get setup(): PlatformSetup {

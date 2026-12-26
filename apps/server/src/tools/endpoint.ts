@@ -19,7 +19,7 @@ import { ExitError, exitCode, osReason } from "../exit.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import type { AdapterTools } from "../adapter.ts";
 import { encodedBytes, type Catalogue, type ListedTool } from "./catalogue.ts";
-import { searchOnlyDescription } from "./find-tools.ts";
+import { catalogueOf, searchOnlyDescription } from "./find-tools.ts";
 import {
   agentClosedText,
   endCalls,
@@ -86,6 +86,7 @@ export interface SessionTools {
     session: string,
     context?: RelaySession,
     pending?: boolean,
+    agentDesktops?: boolean,
   ): { tools: AdapterTools; revoke: () => void };
   /** Ends the running calls of tools that work only during a turn. */
   turnEnded(session: string, stopped: boolean): void;
@@ -255,12 +256,24 @@ export class ToolsEndpoint {
     });
     const listBytes = encodedBytes({ tools: fullList });
     const served = { catalogue, calls, fullList };
+    const withoutDesktops = catalogue.entries.has("desktop_look")
+      ? this.serve({
+          ...options,
+          catalogue: catalogueOf(
+            [...catalogue.entries.values()].filter(
+              (entry) => entry.name !== "find_tools" && !entry.name.startsWith("desktop_"),
+            ),
+          ),
+        })
+      : undefined;
     return {
       relay: (options) => {
         this.#relay = new CommandRelay(options);
       },
       trustChanged: (project) => this.#relay?.trustChanged(project),
-      grant: (session, context, pending = false) => {
+      grant: (session, context, pending = false, agentDesktops = false) => {
+        if (!agentDesktops && withoutDesktops)
+          return withoutDesktops.grant(session, context, pending);
         const earlier = this.#tokens.ofSession(session);
         if (earlier !== undefined) this.#revoke(earlier);
         const { token, grant } = this.#tokens.issue(session, options.clock.now());

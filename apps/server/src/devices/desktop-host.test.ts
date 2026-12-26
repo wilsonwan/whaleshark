@@ -41,6 +41,7 @@ function fakePrograms(dir: string) {
   for (const [name, script] of [
     ["Xtigervnc", 'echo "$@" >args; touch rfb'],
     ["openbox", ":"],
+    ["at-spi2-registryd", 'echo "$DBUS_SESSION_BUS_ADDRESS" >>registry'],
     ["dbus-daemon", "touch bus"],
   ] as const)
     writeFileSync(join(dir, name), "#!/bin/sh\n" + script + "\nexec sleep 60\n", { mode: 0o700 });
@@ -73,6 +74,13 @@ test.skipIf(process.platform !== "linux")(
     const args = readFileSync(join(root, "args"), "utf8");
     expect(args).toContain("-nolisten tcp -localhost -rfbport -1 -rfbunixpath " + host.socket);
     expect(args).toContain("-auth " + host.env.XAUTHORITY);
+    const registry = join(root, "registry");
+    expect(existsSync(registry)).toBe(false);
+    host.enableControls!();
+    host.enableControls!();
+    await vi.waitFor(() =>
+      expect(readFileSync(registry, "utf8")).toBe(host.env.DBUS_SESSION_BUS_ADDRESS + "\n"),
+    );
     const child = spawn("sleep", ["60"], { env: host.env, detached: true, stdio: "ignore" });
     await once(child, "spawn");
     const exited = once(child, "exit");
