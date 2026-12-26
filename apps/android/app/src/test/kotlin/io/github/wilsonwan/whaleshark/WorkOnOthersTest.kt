@@ -597,7 +597,8 @@ class WorkOnOthersTest : ComputersFixture() {
         settle()
         tag("session-s").assertDoesNotExist()
         tag("session-new").assertExists()
-        assertTrue(app.drafts[before].empty)
+        // The old draft goes only once the new one is on the disk.
+        compose.waitUntil(10_000) { app.drafts[before].empty }
         assertEquals("still writing", app.drafts[after].text)
     }
 
