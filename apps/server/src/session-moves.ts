@@ -52,6 +52,7 @@ interface Outgoing extends Target, Claim {
   stop: AbortController;
   sent?: Sent;
   uncertain?: boolean;
+  failure?: Refused;
   checking?: boolean;
   retry?: unknown;
   delay?: number;
@@ -94,6 +95,7 @@ const maxHave = 3500;
 const answer = z.union([
   z.object({
     id: z.uuid(),
+    familyDetails: z.boolean().optional(),
     have: z.array(z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)).max(maxHave),
   }),
   z.object({ reason: z.enum(["ticket", "agent", "busy", "link", "project", "space"]) }),
@@ -419,7 +421,7 @@ export class ComputerMoves {
               throw moveFailure(error, "repository", "The repository there could not be read.");
             })
           : [];
-      await stream.send(answer.parse({ id, have: have.slice(0, maxHave) }));
+      await stream.send(answer.parse({ id, familyDetails: true, have: have.slice(0, maxHave) }));
       move.bytes = await stream.read(moveBytesSchema);
       if (
         !(await packing.space(move.project, move.bytes, move.code).catch((error: unknown) => {
@@ -559,10 +561,7 @@ export class ComputerMoves {
           break;
         }
         if (out.sent) {
-          if (this.#out.get(out.session) !== out) return;
-          out.uncertain = true;
-          this.#options.sessions.showMove(out.session, { ...destination(out), step: "unknown" });
-          this.#check(out);
+          this.#uncertain(out);
           return;
         }
         if (error instanceof Refused) {
@@ -593,7 +592,7 @@ export class ComputerMoves {
     sessions.showMove(session, { ...target, step: "packing", bytes: 0, total: 0 });
     if (compareHistory && !have.length) throw noHistory();
     const packed = await packing
-      .pack(session, code, have, stream.signal)
+      .pack(session, code, have, stream.signal, accepted.familyDetails === true)
       .catch((error: unknown) => {
         stream.signal.throwIfAborted();
         throw packingFailure(error, code);
@@ -653,9 +652,16 @@ export class ComputerMoves {
   async #receipt(out: Outgoing, stream: MoveStream) {
     const { session } = await response(stream, receipt);
     if (out.stop.signal.aborted || this.#closed) return;
-    if (!session) return this.#fail(out, new Refused("failed"));
+    if (!session) return this.#fail(out, out.failure ?? new Refused("failed"));
     await this.#archive(out, session);
     await stream.send("archived");
+  }
+
+  #uncertain(out: Outgoing) {
+    if (this.#out.get(out.session) !== out) return;
+    out.uncertain = true;
+    this.#options.sessions.showMove(out.session, { ...destination(out), step: "unknown" });
+    this.#check(out);
   }
 
   #check(out: Outgoing) {
@@ -707,11 +713,18 @@ export class ComputerMoves {
   #fail(out: Outgoing, error: Refused) {
     const { sessions, clock } = this.#options;
     clock.clearTimeout(out.retry);
-    if (out.sent)
-      inTransaction(this.#options.db, () => {
-        requireDurableWrite(this.#options.db);
-        this.#forget(out.session);
-      });
+    if (out.sent) {
+      try {
+        inTransaction(this.#options.db, () => {
+          requireDurableWrite(this.#options.db);
+          this.#forget(out.session);
+        });
+      } catch (cause) {
+        out.failure = error;
+        this.#uncertain(out);
+        throw cause;
+      }
+    }
     this.#out.delete(out.session);
     out.stop.abort();
     out.release();

@@ -176,7 +176,7 @@ internal fun LinkedPicture.moveObstacle(source: String, destination: String): St
 private fun EntityData.Project.moveKeys() = listOfNotNull(sharedKey, address?.let(::addressKey))
 
 internal fun EntityData.Project.matchesMove(other: EntityData.Project): Boolean {
-    if (withoutFolder || other.withoutFolder) return false
+    if (apart || other.apart || withoutFolder || other.withoutFolder) return false
     val keys = moveKeys()
     val others = other.moveKeys()
     if (keys.any { it in others }) return true
@@ -185,6 +185,9 @@ internal fun EntityData.Project.matchesMove(other: EntityData.Project): Boolean 
         sharedKey ?: folderKey(path.trimEnd('/').substringAfterLast('/'))
     return folderIdentity() == other.folderIdentity()
 }
+
+internal val EntityData.Session.completedMove: SessionMove.Done?
+    get() = if (archivedAt == null) null else move as? SessionMove.Done
 
 internal fun SessionMove.listWords() =
     when (this) {

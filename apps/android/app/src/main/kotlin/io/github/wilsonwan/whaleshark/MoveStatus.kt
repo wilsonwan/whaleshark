@@ -103,7 +103,7 @@ internal fun FollowMove(
 ) {
     val directory = sources.find { it.sessions === source }?.directory ?: return
     val row = directory.session(id)?.data as? EntityData.Session
-    val done = row?.move as? SessionMove.Done
+    val done = row?.completedMove
     var follow by rememberSaveable { mutableStateOf(row != null && done == null) }
     if (row == null) return
     val destination = done?.let { move ->
@@ -154,7 +154,7 @@ private fun MoveDraftsFrom(source: HomeSource, sources: List<HomeSource>) {
         }
     for (id in waiting) {
         val row = directory.session(id)?.data as? EntityData.Session ?: continue
-        val done = row.move as? SessionMove.Done ?: continue
+        val done = row.completedMove ?: continue
         val other = sources.find { it.computer == done.computer.computer } ?: continue
         val from = DraftKey(source.id, id)
         val to = DraftKey(other.id, done.session)

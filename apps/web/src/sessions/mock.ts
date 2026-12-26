@@ -1014,7 +1014,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
     const now = Date.now();
-    const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
+    const fresh = {
+      lastActivity: now,
+      unread: false,
+      snoozedUntil: null,
+      archivedAt: null,
+      move: undefined,
+    };
     if (betweenTurns(entry) || (entry.state !== "working" && entry.state !== "needs-you")) {
       beginTurn(entry, text, fresh, attachments, undefined, quotes);
       return done;
@@ -1137,7 +1143,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         return capRefusal();
       const fields = archived
         ? { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null }
-        : { archivedAt: null };
+        : { archivedAt: null, move: undefined };
       for (const row of affected) {
         if (archived && group) groups.set(row.id, group);
         else groups.delete(row.id);

@@ -38,14 +38,7 @@ export function translated(machine: string) {
     sessions.set(row, next);
     return next;
   }
-  function sender<T extends { from?: { session: string } }>(row: T): T {
-    return row.from ? { ...row, from: { session: key(row.from.session) } } : row;
-  }
-  function item(row: TimelineItem): TimelineItem {
-    if (row.kind === "request" && "answeredBy" in row && row.answeredBy)
-      return { ...row, answeredBy: { session: key(row.answeredBy.session) } };
-    return row.kind === "user" ? sender(row) : row;
-  }
+  const { sender, item } = translateSenders(key);
   function page(value: TimelinePage): TimelinePage {
     return { ...value, items: value.items.map(item) };
   }
@@ -55,4 +48,16 @@ export function translated(machine: string) {
     session: key(chat.session),
   });
   return { key, project, session, sender, item, page, sideChat };
+}
+
+export function translateSenders(key: (id: string) => string) {
+  function sender<T extends { from?: { session: string } }>(row: T): T {
+    return row.from ? { ...row, from: { session: key(row.from.session) } } : row;
+  }
+  function item(row: TimelineItem): TimelineItem {
+    if (row.kind === "request" && "answeredBy" in row && row.answeredBy)
+      return { ...row, answeredBy: { session: key(row.answeredBy.session) } };
+    return row.kind === "user" ? sender(row) : row;
+  }
+  return { sender, item };
 }
