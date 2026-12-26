@@ -338,3 +338,40 @@ test("a posted line comment must read back from the same pull request", async ()
   expect(changes(gh)).toHaveLength(2);
   expect(JSON.parse(gh.api().at(-1)!.input).query).toMatch(/pullRequest\s*\{\s*number\s*\}/);
 });
+
+test("only the author or a writer on an open pull can ask, and never ask the author", async () => {
+  const endpoint = path + "/requested_reviewers";
+  const ask = (login: string) =>
+    gh.forge.requestReviews(
+      repository,
+      42,
+      { reviewers: [login], teams: [], remove: false },
+      request(),
+    );
+  function setup(state: string, viewerDidAuthor: boolean) {
+    gh.answer(
+      {},
+      {
+        PullTarget: repo({
+          viewerPermission: "READ",
+          nameWithOwner: "acme/widget",
+          issueOrPullRequest: { ...target, state, viewerDidAuthor },
+        }),
+        ["POST " + endpoint]: {
+          status: 201,
+          json: { number: 42, url: "https://api.github.com/" + path },
+        },
+      },
+    );
+  }
+  setup("OPEN", false);
+  await expect(ask("sky")).rejects.toMatchObject(conflict);
+  for (const state of ["CLOSED", "MERGED"]) {
+    setup(state, true);
+    await expect(ask("sky")).rejects.toMatchObject(conflict);
+  }
+  setup("OPEN", true);
+  await expect(ask("Wave")).rejects.toMatchObject({ code: "invalid_params" });
+  expect(changes(gh)).toHaveLength(0);
+  expect(await ask("sky")).toEqual({ accepted: true });
+});

@@ -1,7 +1,7 @@
 import { type SubagentWord } from "@whaleshark/protocol";
 import { GripVertical, X } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import { OriginLine, useOrigin, type QueueEntry } from "../sessions";
+import { useSyncExternalStore, useId, useLayoutEffect, useRef, useState } from "react";
+import { OriginLine, useOrigin, type AgentCapabilities, type QueueEntry } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
@@ -9,7 +9,8 @@ import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { AttachmentChips } from "./AttachmentChips";
-import { uploaded } from "./drafts";
+import type { Draft } from "./drafts";
+import { usePaste } from "./paste";
 import { useUndoTime } from "./removals";
 import { waitingWord } from "./waiting-word";
 
@@ -185,20 +186,29 @@ export function EditedRow({
   entry,
   onSave,
   onCancel,
-  written,
+  draft,
+  capabilities,
+  onChange,
 }: {
   entry: QueueEntry;
   /** Resolves once the change is made or refused. */
-  onSave: (text: string, attachments: string[]) => Promise<void>;
+  onSave: () => Promise<void>;
   onCancel: () => void;
-  /** Told each text, so that it can be kept when the message goes meanwhile. */
-  written: (text: string) => void;
+  draft: Draft;
+  capabilities: AgentCapabilities;
+  onChange?: () => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(entry.text);
-  const [files, setFiles] = useState(() => uploaded(entry.attachments));
+  const { text, chips: files } = useSyncExternalStore(draft.subscribe, draft.read);
+  useLayoutEffect(() => () => draft.dropUploads(), [draft]);
   const [saving, setSaving] = useState(false);
-  const empty = !text.trim() && files.length === 0;
+  const change = (text: string) => {
+    draft.update({ text });
+    onChange?.();
+  };
+  const paste = usePaste(field, draft, capabilities, text, change, saving);
+  const blocked =
+    (!text.trim() && files.length === 0) || files.some((chip) => chip.state !== "ready");
   useLayoutEffect(() => {
     const element = field.current!;
     element.focus();
@@ -210,10 +220,9 @@ export function EditedRow({
     element.style.height = `${element.scrollHeight}px`;
   }, [text]);
   const save = () => {
-    if (saving || empty) return;
+    if (saving || blocked) return;
     setSaving(true);
-    const ids = files.flatMap(({ file }) => ("id" in file ? [file.id] : []));
-    void onSave(text, ids).then(() => setSaving(false));
+    void onSave().then(() => setSaving(false));
   };
   return (
     <li data-entry={entry.id} className="flex shrink-0 flex-col gap-1 py-1 text-small">
@@ -223,16 +232,16 @@ export function EditedRow({
         rows={1}
         value={text}
         readOnly={saving}
-        onChange={(event) => {
-          setText(event.target.value);
-          written(event.target.value);
-        }}
+        onChange={(event) => change(event.target.value)}
+        onKeyDownCapture={paste.keyDown}
+        onKeyUp={paste.keyUp}
+        onPaste={paste.paste}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            onCancel();
+            if (!saving) onCancel();
           } else if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
             save();
@@ -243,13 +252,14 @@ export function EditedRow({
       <AttachmentChips
         chips={files}
         disabled={saving}
-        remove={(chip) => setFiles((all) => all.filter((other) => other !== chip))}
+        putIn={paste.putIn}
+        remove={(chip) => draft.remove(chip)}
       />
       <div className="flex justify-end gap-1">
         <Button variant="quiet" size="small" disabled={saving} onClick={onCancel}>
           Cancel
         </Button>
-        <Button size="small" disabled={saving || empty} onClick={save}>
+        <Button size="small" disabled={saving || blocked} onClick={save}>
           Save
         </Button>
       </div>

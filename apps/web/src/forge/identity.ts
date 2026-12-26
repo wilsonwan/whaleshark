@@ -1,9 +1,9 @@
 import { failed, ok, type Outcome } from "../sessions";
 import { repositoryKey } from "./navigation";
-import type { ForgeSource, Reply } from "./source";
+import type { ForgeSource, Reply, RoutedForge } from "./source";
 
 type ItemReply = Reply<"issue" | "pullRequest" | "run">;
-export type Verify = () => Promise<Outcome<boolean>>;
+export type Verify = (refresh?: boolean) => Promise<Outcome<boolean>>;
 
 export function verifyItem(forge: ForgeSource, item: ItemReply): Verify {
   const repository = repositoryKey(item.repository);
@@ -22,14 +22,15 @@ export function verifyItem(forge: ForgeSource, item: ItemReply): Verify {
     };
   }
   if ("pullRequest" in item) {
-    const { number, headCommit } = item.pullRequest;
-    return async () => {
-      const reply = await forge.pullRequest({ number });
+    const { number, headCommit, base } = item.pullRequest;
+    return async (refresh) => {
+      const reply = await forge.pullRequest({ number, ...(refresh && { refresh }) });
       if (!reply.ok) return reply;
       return ok(
         repositoryKey(reply.value.repository) === repository &&
           reply.value.pullRequest.number === number &&
-          reply.value.pullRequest.headCommit === headCommit,
+          reply.value.pullRequest.headCommit === headCommit &&
+          reply.value.pullRequest.base === base,
       );
     };
   }
@@ -44,25 +45,35 @@ export function verifyItem(forge: ForgeSource, item: ItemReply): Verify {
 }
 
 export function checkedSource(
-  forge: ForgeSource,
+  forge: RoutedForge,
   verify: Verify,
   active: () => boolean,
 ): ForgeSource {
-  async function checked<T>(request: () => Promise<Outcome<T>>): Promise<Outcome<T>> {
+  async function checked<T>(
+    request: () => Promise<Outcome<T>>,
+    refresh = false,
+  ): Promise<Outcome<T>> {
     const changed = failed<T>("The repository or item changed. Refresh to continue.");
-    const before = await verify();
+    const before = await verify(refresh);
     if (!before.ok) return before;
     if (!before.value || !active()) return changed;
     const result = await request();
     if (!active()) return changed;
-    const after = await verify();
+    const after = await verify(refresh);
     if (!after.ok) return after;
     return after.value ? result : changed;
   }
   return {
     ...forge,
-    changedFiles: (p) => checked(() => forge.changedFiles(p)),
-    fileDiff: (p) => checked(() => forge.fileDiff(p)),
+    choices: (p) => checked(() => forge.choices(p)),
+    changedFiles: (p) =>
+      forge.checksComparison && p.comparison
+        ? forge.changedFiles(p)
+        : checked(() => forge.changedFiles(p), true),
+    fileDiff: (p) =>
+      forge.checksComparison && p.comparison
+        ? forge.fileDiff(p)
+        : checked(() => forge.fileDiff(p), true),
     comments: (p) => checked(() => forge.comments(p)),
     comment: (p) => checked(() => forge.comment(p)),
     startText: (p) => checked(() => forge.startText(p)),

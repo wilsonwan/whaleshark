@@ -12,7 +12,7 @@ import { getMemory, newMachine, remember, resetNewSession } from "../new-session
 import { chooseTarget, startNewSession } from "../new-session/start";
 import { keepTried } from "../composer";
 import { currentView, getHistory, showView } from "../history/history";
-import { ok, failed, missingMachine } from "../sessions";
+import { appFailures, ok, failed, missingMachine } from "../sessions";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import {
@@ -33,7 +33,7 @@ import {
   machine as machineEntity,
 } from "../test/server";
 import { createWorkspace } from "./workspace";
-import { type Entity } from "@whaleshark/protocol";
+import { savedSettingsFeature, type Entity } from "@whaleshark/protocol";
 import { type Desktop } from "../desktop/desktop";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
 import { createServerSource } from "../sessions/server-source";
@@ -159,9 +159,9 @@ test("without several connections there is nothing to choose", async () => {
 
 const raw = "s/1",
   key = forgeId + "/" + raw;
-async function desktopApp() {
+async function desktopApp(features: string[] = []) {
   const local = localSummary();
-  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", [], forgeId));
+  const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", features, forgeId));
   const machines = fakeMachines([local, remote]);
   const a = fakeServer(local.state),
     b = fakeServer(remote.state);
@@ -198,6 +198,92 @@ async function desktopApp() {
   await machinesConnected(workspace.source, 2);
   return { workspace, user, a, b, local, remote, machines, pages };
 }
+
+test.each([false, true])(
+  "Enter follows the shared choice on the remote session (offline: %s)",
+  async (offline) => {
+    const { user, a, b, machines, local, remote } = await desktopApp([savedSettingsFeature]);
+    act(() => b.changed(1, "e", 1, 2, [sessionEntity(raw, 2, { state: "working" })]));
+    await user.click(row(key)!);
+    await act(async () => {
+      b.replyTo(
+        "agents.list",
+        result({
+          agents: [{ ...agent("fake", "Fake"), capabilities: { steer: true } }],
+        }),
+      );
+    });
+    const field = await screen.findByPlaceholderText(/^Message /);
+    await user.type(field, "Later");
+    expect(button("Send now")).toBeTruthy();
+    act(() => writeSavedSetting("sessions.waitForEnd", true));
+    expect(button("Send when done")).toBeTruthy();
+    if (offline) {
+      const lost = sshState(forgeId, {
+        state: "unavailable",
+        connectedBefore: true,
+        message: "lost",
+      });
+      act(() => {
+        b.setState(lost);
+        machines.set([local, { ...remote, state: lost }]);
+      });
+      await screen.findByText("Waiting for connection");
+    }
+    fireEvent.keyDown(field, { key: "Enter" });
+    if (offline) {
+      expect(b.waiting()).not.toContain("sessions.send");
+      act(() => {
+        b.setState(remote.state);
+        machines.set([local, remote]);
+      });
+      await act(async () => b.subscribed(1, { epoch: "e", seq: 2, reset: false, entities: [] }));
+    }
+    await waitFor(() =>
+      expect(b.requests.find(({ method }) => method === "sessions.send")?.params).toMatchObject({
+        session: raw,
+        text: "Later",
+        delivery: "queue",
+      }),
+    );
+    expect(a.waiting()).not.toContain("sessions.send");
+    await act(async () => b.replyTo("sessions.send", result({})));
+  },
+);
+
+test("an offline message lost before the timeline catches up stays uncertain", async () => {
+  const { user, b, local, remote, machines, workspace } = await desktopApp();
+  await user.click(row(key)!);
+  await act(async () =>
+    b.replyTo(
+      "timeline.subscribe",
+      result({ epoch: "e", seq: 1, reset: true, older: false, items: [] }),
+    ),
+  );
+  const source = workspace.source.forMachine!(forgeId);
+  const send = vi.spyOn(source, "send").mockResolvedValue(failed(appFailures.connection_lost));
+  vi.spyOn(source, "queue").mockResolvedValue(ok([]));
+  vi.spyOn(source, "fetchTimeline").mockResolvedValue({
+    hasOlder: false,
+    items: [{ kind: "user", id: "other", seq: 2, rev: 2, time: Date.now(), text: "Continue" }],
+  });
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Waiting for connection");
+  const field = screen.getByPlaceholderText(/^Message /);
+  fireEvent.change(field, { target: { value: "Continue" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  act(() => {
+    b.setState(remote.state);
+    machines.set([local, remote]);
+  });
+  await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
+  expect(send).toHaveBeenCalledOnce();
+  expect(screen.queryByText("May not have arrived")).toBeTruthy();
+});
 
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {
   const { user, b, local, remote, machines, workspace } = await desktopApp();
@@ -290,7 +376,19 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   expect(await files.list("local/" + raw)).toEqual(failed(missingMachine));
   expect(await git.status("local/" + raw)).toEqual(failed(missingMachine));
   void git.status(key);
-  void git.baseFiles(key);
+  const commit = "a".repeat(40);
+  void git.commits(key, 50);
+  void git.baseFiles(key, commit);
+  void git.diff(key, { side: "commit", commit, path: "note" });
+  expect(b.requests.find((r) => r.method === "git.commits")?.params).toEqual({
+    target: { session: raw },
+    offset: 50,
+  });
+  for (const method of ["git.baseFiles", "git.diff"])
+    expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
+      target: { session: raw },
+      commit,
+    });
   void git.account();
   void git.getPullRequest(key);
   void files.list(key);

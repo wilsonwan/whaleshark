@@ -1,55 +1,88 @@
 import { queueRestoreMs } from "@whaleshark/protocol";
 import type { QueuedEntry } from "./session-store.ts";
+import type { SessionClock } from "./timeline.ts";
 
 export interface RemovedEntry {
   entry: QueuedEntry & { text: string };
   attachments: readonly string[];
+  before: readonly string[];
   /** The ids of the entries that stood after it, in their order. */
   after: readonly string[];
 }
 
-/**
- * The queue entries that were taken off a session since the server started. An entry can be put back
- * for `queueRestoreMs`; after that only its id is kept.
- */
 export class RemovedEntries {
   #ids = new Set<string>();
-  #entries = new Map<string, RemovedEntry & { at: number }>();
+  #entries = new Map<string, RemovedEntry & { at: number; timer: unknown }>();
+  #clock: SessionClock;
 
-  add(removed: RemovedEntry, now: number): void {
-    this.#forgetOld(now);
-    this.#ids.add(removed.entry.id);
-    this.#entries.set(removed.entry.id, { ...removed, at: now });
+  constructor(clock: SessionClock) {
+    this.#clock = clock;
   }
 
   has(id: string): boolean {
     return this.#ids.has(id);
   }
 
-  get(id: string, now: number): RemovedEntry | undefined {
+  add(
+    removed: Omit<RemovedEntry, "before" | "after">,
+    queue: readonly QueuedEntry[],
+    now: number,
+  ): void {
     this.#forgetOld(now);
-    return this.#entries.get(id);
+    const order = this.#order(queue);
+    const index = order.indexOf(removed.entry.id);
+    const before = order.slice(0, index);
+    const after = order.slice(index + 1);
+    const { id } = removed.entry;
+    this.#ids.add(id);
+    const timer = this.#clock.setTimeout(() => this.#entries.delete(id), queueRestoreMs + 1);
+    this.#entries.set(id, { ...removed, before, after, at: now, timer });
+  }
+
+  restore(id: string, queue: readonly QueuedEntry[], now: number) {
+    this.#forgetOld(now);
+    const removed = this.#entries.get(id);
+    if (!removed) return undefined;
+    const order = this.#order(queue).filter((other) => other === id || !this.#entries.has(other));
+    return { entry: removed.entry, attachments: removed.attachments, order };
+  }
+
+  #order(queue: readonly QueuedEntry[]) {
+    let order = queue.map(({ id }) => id);
+    for (const { entry, before, after } of [...this.#entries.values()].reverse())
+      order = placedBefore(order, entry.id, after, before);
+    return order;
   }
 
   delete(id: string): void {
     this.#ids.delete(id);
+    this.#forget(id);
+  }
+
+  dispose(): void {
+    for (const { timer } of this.#entries.values()) this.#clock.clearTimeout(timer);
+  }
+
+  #forget(id: string) {
+    this.#clock.clearTimeout(this.#entries.get(id)?.timer);
     this.#entries.delete(id);
   }
 
   #forgetOld(now: number) {
-    for (const [id, { at }] of this.#entries)
-      if (now - at > queueRestoreMs) this.#entries.delete(id);
+    for (const [id, { at }] of this.#entries) if (now - at > queueRestoreMs) this.#forget(id);
   }
 }
 
-/** The order with `id` right before the first of `after` that is still there, or at the end. */
+/** If no successor remains, insert after the last surviving predecessor, or at the end for a move. */
 export function placedBefore(
   order: readonly string[],
   id: string,
   after: readonly string[],
+  before?: readonly string[],
 ): string[] {
   const others = order.filter((other) => other !== id);
   const next = after.find((other) => others.includes(other));
-  const at = next === undefined ? others.length : others.indexOf(next);
+  if (next !== undefined) return others.toSpliced(others.indexOf(next), 0, id);
+  const at = before ? others.findLastIndex((other) => before.includes(other)) + 1 : others.length;
   return others.toSpliced(at, 0, id);
 }

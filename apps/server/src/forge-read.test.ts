@@ -77,6 +77,7 @@ function fixture() {
     review: async () => ({ state: "approved", submittedAt: 0 }),
     setThreadResolved: async (_repo, _n, id, resolved) => ({ id, resolved }),
     editPullRequest: async () => pull,
+    requestReviews: async () => ({ accepted: true }),
     setDraft: async () => pull,
     updateBranch: async () => ({ accepted: true }),
     merge: async () => ({ merged: true, commit: null }),
@@ -95,6 +96,7 @@ function fixture() {
     account: async () => ({ state: "signed-in", login }),
     findPullRequest: unused,
     readPullRequest: unused,
+    readComparison: async () => pull,
     createPullRequest: unused,
     defaultBranch: unused,
     listIssues,
@@ -186,6 +188,7 @@ test("each write reaches the selected forge once on the request used to check th
     "review",
     "setThreadResolved",
     "editPullRequest",
+    "requestReviews",
     "setDraft",
     "updateBranch",
     "merge",
@@ -226,6 +229,7 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.review"]({ ...item, commit, event: "approve", body: "", comments: [] });
     await write["forge.resolveThread"]({ ...item, thread: "t", resolved: true });
     await write["forge.editPullRequest"]({ ...item, body: "", expectedUpdatedAt: 0 });
+    await write["forge.requestReviews"]({ ...item, reviewers: ["sky"], teams: [], remove: false });
     await write["forge.setDraft"]({ ...item, draft: true });
     await write["forge.updateBranch"]({ ...item, expectedHead: commit });
     await write["forge.merge"]({ ...item, method: "merge", expectedHead: commit });
@@ -430,6 +434,49 @@ test("run caches distinguish ids and effective filters and refresh both the list
   }
 });
 
+test("file reads reject a push after opening the pull request or during the read", async () => {
+  const { db, forge, read } = fixture();
+  try {
+    const { pullRequest, repository } = await read["forge.pullRequest"]({ target, number: 42 });
+    const { headCommit, base } = pullRequest;
+    const params = methods["forge.changedFiles"].params.parse({
+      target,
+      number: 42,
+      comparison: { headCommit, base, repository },
+    });
+    const moved = { ...pullRequest, headCommit: "b".repeat(40) };
+    const current = vi.spyOn(forge, "readComparison").mockResolvedValue(moved);
+    const diff = methods["forge.fileDiff"].params.parse({ ...params, path: "lib/a" });
+    const changed = { code: "invalid_params" };
+    await expect(read["forge.fileDiff"](diff)).rejects.toMatchObject(changed);
+    await expect(read["forge.changedFiles"](params)).rejects.toMatchObject(changed);
+    current.mockResolvedValueOnce(pullRequest);
+    await expect(read["forge.fileDiff"](diff)).rejects.toMatchObject(changed);
+    current.mockResolvedValue(pullRequest);
+    const page = await read["forge.changedFiles"](params);
+    await read["forge.fileDiff"](diff);
+    const other = {
+      ...diff,
+      comparison: { headCommit, base, repository: { ...repository, name: "other" } },
+    };
+    await expect(read["forge.fileDiff"](other)).rejects.toMatchObject(changed);
+    await expect(read["forge.changedFiles"](other)).rejects.toMatchObject(changed);
+    current.mockResolvedValue(moved);
+    const next = { ...params, comparison: { base, repository, headCommit: moved.headCommit } };
+    await expect(read["forge.changedFiles"]({ ...next, cursor: page.next! })).rejects.toMatchObject(
+      changed,
+    );
+    const list = vi.spyOn(forge, "listChangedFiles");
+    const file = vi.spyOn(forge, "readFileDiff");
+    await read["forge.fileDiff"]({ ...next, path: diff.path });
+    expect(file).toHaveBeenCalledOnce();
+    await read["forge.changedFiles"](next);
+    expect(list).toHaveBeenCalledOnce();
+  } finally {
+    db.close();
+  }
+});
+
 test("file cursors are bound to the repository, number, method, page size and server", async () => {
   const { db, read, forges, env } = fixture();
   const issue = vi.spyOn(ForgeCursors.prototype, "issue");
@@ -614,6 +661,29 @@ test("cancelling a log read during account resolution prevents download", async 
     expect(download).not.toHaveBeenCalled();
   } finally {
     await logs.close();
+    db.close();
+  }
+});
+
+test("review choices continue teams alone without restarting people or reusing the first page", async () => {
+  const { db, read, forge } = fixture();
+  try {
+    const choices = vi.spyOn(forge, "listChoices");
+    const page = methods["forge.choices"].result.parse(methodExamples["forge.choices"].result[0]);
+    choices
+      .mockResolvedValueOnce({ ...page, teams: { items: [], more: true } })
+      .mockResolvedValueOnce({ ...page, teams: { items: [{ slug: "last" }], more: false } });
+    const params = { target, reviewers: true };
+    const first = await read["forge.choices"](params);
+    expect(first.next).toBeTruthy();
+    const last = await read["forge.choices"]({ ...params, cursor: first.next });
+    expect(choices.mock.calls[1]?.slice(2)).toEqual([true, "", 5]);
+    expect(last.teams?.items).toEqual([{ slug: "last" }]);
+    expect(last.next).toBeUndefined();
+    await expect(read["forge.choices"]({ ...params, cursor: "bad" })).rejects.toMatchObject({
+      code: "invalid_params",
+    });
+  } finally {
     db.close();
   }
 });

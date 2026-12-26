@@ -619,6 +619,26 @@ describe("archiving", () => {
     expect(data(id).archivedAt).toBeNull();
   });
 
+  test("Undo still works after an archived session leaves the cache", async () => {
+    const { sessions, start, report } = setup();
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    sessions.send({ session, text: "waiting", delivery: "queue" });
+    const entry = sessions.queue({ session }).entries[0]!.id;
+    sessions.unqueue({ session, entry });
+    const stopping = sessions.stop({ session });
+    report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    await sessions.archive({ session, archived: true });
+    for (let index = 0; index < maxHeldArchived; index++) {
+      await sessions.archive({ session: start(), archived: true });
+    }
+    await sessions.archive({ session, archived: false });
+    sessions.restoreQueued({ session, entry });
+    expect(sessions.queue({ session }).entries.map(({ id }) => id)).toEqual([entry]);
+  });
+
   test("an archived session a timeline subscriber follows stays held, and follows the session after a send", async () => {
     const { sessions, start, report } = setup();
     const id = start();

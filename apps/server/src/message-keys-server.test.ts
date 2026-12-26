@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeAll, expect, test } from "vite-plus/test";
+import { maxHeldArchived } from "./sessions.ts";
 import {
   addProject,
   connect,
@@ -99,6 +100,26 @@ test("a message that waits keeps its key through a restart, its own turn and bei
     expect.objectContaining({ text: "silent now" }),
     { id: first, text: "silent first" },
   ]);
+});
+
+test("retrying a removed message after cache eviction leaves the session archived", async () => {
+  const client = await connect();
+  const session = await startSession(client, "fake", project);
+  const key = randomUUID();
+  await send(client, session, "slow");
+  await send(client, session, "silent removed", key, "queue");
+  await client.client.call("sessions.unqueue", { session, entry: key });
+  await client.client.call("sessions.stop", { session });
+  await client.client.call("sessions.archive", { session, archived: true });
+  for (let index = 0; index < maxHeldArchived * 2; index++) {
+    const other = await startSession(client, "fake", project);
+    await client.client.call("sessions.archive", { session: other, archived: true });
+  }
+
+  expect(await send(client, session, "silent removed", key, "queue")).toEqual({});
+  const { sessions } = await client.client.call("sessions.get", { sessions: [session] });
+  expect(sessions[0]?.data.archivedAt).toEqual(expect.any(Number));
+  expect(await users(client, session)).toEqual([expect.objectContaining({ text: "slow" })]);
 });
 
 test("a message that steers is taken once", async () => {

@@ -203,7 +203,6 @@ dictation/microphone.ts <- composer/dictate.ts
 dictation/microphone.ts <- composer/recording.ts
 dictation/microphone.ts <- conversation/VoiceConversation.dom.test.tsx
 dictation/microphone.ts <- conversation/ports.ts
-dictation/mock-source.ts <- composer/Dictation.dom.test.tsx
 dictation/mock-source.ts <- composer/learning.test.ts
 dictation/mock-source.ts <- conversation/VoiceConversation.dom.test.tsx
 dictation/mock-source.ts <- machines/workspace.ts
@@ -308,7 +307,6 @@ git/mock-source.ts <- worktrees/Worktrees.dom.test.tsx
 git/model.ts <- changes/ChangesView.tsx
 git/model.ts <- files/Viewer.tsx
 git/model.ts <- forge/Files.tsx
-git/paths.ts <- agents/AgentDetail.tsx
 git/paths.ts <- changes/ChangesView.tsx
 git/paths.ts <- composer/KeyDialog.tsx
 git/paths.ts <- diff/DiffView.tsx
@@ -331,7 +329,6 @@ git/paths.ts <- sessions/Origin.tsx
 git/paths.ts <- sessions/SessionRow.tsx
 git/paths.ts <- sessions/subagents.ts
 git/paths.ts <- settings/NewSessionAgent.tsx
-git/paths.ts <- settings/ProjectVariables.tsx
 git/paths.ts <- settings/SettingRows.tsx
 git/paths.ts <- settings/TitleConnection.tsx
 git/paths.ts <- settings/TitleWriter.tsx
@@ -618,12 +615,10 @@ new-session/memory.ts <- forge/Forge.dom.test.tsx
 new-session/memory.ts <- forge/Start.tsx
 new-session/memory.ts <- machines/memory.ts
 new-session/memory.ts <- machines/workspace.dom.test.tsx
-new-session/memory.ts <- palette/steps.tsx
 new-session/memory.ts <- projects/Clones.dom.test.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
 new-session/memory.ts <- shell/SessionView.tsx
-new-session/memory.ts <- start/GettingStarted.tsx
 new-session/memory.ts <- test/app.tsx
 new-session/memory.ts <- worktrees/SessionWorktree.tsx
 new-session/models.ts <- agent-line/AgentPicker.tsx

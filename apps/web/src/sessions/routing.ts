@@ -207,10 +207,13 @@ export function routed(
     setProjectTrust: (id, trust) => entity(id, (s, key) => s.setProjectTrust(key, trust)),
     setProjectVariables: (id, env, changed) =>
       entity(id, (s, key) => s.setProjectVariables(key, env, changed)),
-    setProjectSecret: (id, name, value) =>
-      entity(id, (s, key) => s.setProjectSecret(key, name, value)),
+    setProjectSecret: (id, ...args) => entity(id, (s, key) => s.setProjectSecret(key, ...args)),
     projectRemoval: (id) => entity(id, (s, key) => s.projectRemoval(key)),
     removeProject: (id) => entity(id, (s, key) => s.removeProject(key)),
+    timelinePosition(whole) {
+      const parsed = splitId(whole);
+      return parsed ? part(parsed.machine)?.source.timelinePosition(parsed.id) : undefined;
+    },
     async fetchTimeline(whole, before) {
       const parsed = splitId(whole);
       const target = parsed && part(parsed.machine);
@@ -387,8 +390,7 @@ export function routed(
       }),
     followSharedSettings: (machine, names) =>
       call(machine, (source) => source.followSharedSettings(names)),
-    setAgentSecret: (machine, agent, name, value) =>
-      call(machine, (source) => source.setAgentSecret(agent, name, value)),
+    setAgentSecret: (machine, ...args) => call(machine, (source) => source.setAgentSecret(...args)),
     projectPlaces: (machine) => call(machine, (source) => source.projectPlaces()),
     readRepository: (machine, repository) =>
       call(machine, (source) => source.readRepository(repository)),

@@ -19,6 +19,7 @@ test("a server that was off and an app that was offline catch up, and the last c
   leave();
   await stop(two);
   desk.kept.change("theme", "light");
+  laptop.kept.change("sessions.waitForEnd", true);
   laptop.kept.change("font", "inter");
   laptop.kept.change("theme", "dark");
   desk.kept.change("codeFont", "geist-mono");
@@ -27,6 +28,7 @@ test("a server that was off and an app that was offline catch up, and the last c
   laptop.connect("two");
   for (const one of [desk, laptop]) {
     await has(one, "theme", "dark");
+    await has(one, "sessions.waitForEnd", true);
     await has(one, "font", "inter");
     await has(one, "codeFont", "geist-mono");
   }

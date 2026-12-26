@@ -331,6 +331,7 @@ export class OpenCodeScripts {
       });
     }
     await this.#send("session.inbox.enqueued", { inboxID: item.id, item });
+    if (environment.command) await this.#send("session.inbox.delivered", { inboxID: item.id });
     await this.#send("session.execution.started");
     await this.#step();
     if (environment.command) {

@@ -16,6 +16,7 @@ import {
 import type { Place } from "./draft-store";
 import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
 import { joinExcerpts } from "./excerpts";
+import { tooLong } from "./length";
 import {
   fullText,
   readUnsent,
@@ -44,12 +45,32 @@ interface Written {
   id: string;
   text: string;
   at: number;
+  seq?: number;
+  from?: { session: string };
+  automatic?: string;
+  news?: unknown;
+  attachments?: readonly { id: string }[];
 }
 
 /** Whether the server has the message as `written`. A server without keys gives it an id itself. */
 export function arrivedAs(message: Shown, written: Written) {
   if (written.id === message.key) return true;
-  return written.text === fullText(message) && written.at >= message.at - clockGap;
+  if (written.from || written.automatic !== undefined || written.news) return false;
+  const { attempt, files } = message;
+  if (attempt === "keyed" || canChange(message)) return false;
+  if (!attempt && message.state !== "sent") return false;
+  if (
+    attempt &&
+    (attempt.queue.includes(written.id) ||
+      (written.seq !== undefined && written.seq <= attempt.seq))
+  )
+    return false;
+  return (
+    written.text === fullText(message) &&
+    written.at >= message.at - clockGap &&
+    files.length === (written.attachments?.length ?? 0) &&
+    files.every(({ id }, index) => id === written.attachments?.[index]?.id)
+  );
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -72,6 +93,7 @@ class Unsent {
   #listeners = new Set<() => void>();
   #settled = new Map<string, Settled>();
   #sending = false;
+  #beforeSend?: (session: Session) => UnsentMessage["attempt"];
   #editing = new Set<string>();
   /** The keys of what could not go out as soon as it was written. */
   #waited: Set<string>;
@@ -86,6 +108,13 @@ class Unsent {
   }
 
   read = () => this.#shown;
+
+  observe(beforeSend: (session: Session) => UnsentMessage["attempt"]) {
+    this.#beforeSend = beforeSend;
+    return () => {
+      if (this.#beforeSend === beforeSend) this.#beforeSend = undefined;
+    };
+  }
 
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
@@ -115,12 +144,14 @@ class Unsent {
   #change(change: (messages: readonly UnsentMessage[]) => readonly UnsentMessage[]) {
     this.follow();
     this.#messages = change(this.#messages);
-    this.#raw = writeUnsent(this.place, this.#messages);
+    const result = writeUnsent(this.place, this.#messages);
+    this.#raw = result.raw;
     this.#notify();
+    return result.saved;
   }
 
   #update(key: string, change: Partial<UnsentMessage>) {
-    this.#change((all) => all.map((row) => (row.key === key ? { ...row, ...change } : row)));
+    return this.#change((all) => all.map((row) => (row.key === key ? { ...row, ...change } : row)));
   }
 
   /** `settled` hears once whether the server took it. */
@@ -149,32 +180,41 @@ class Unsent {
     else this.#editing.delete(key);
   }
 
-  /**
-   * What was changed is another message, so it gets another key. Returns false when the message
-   * no longer waits, as another window can send or remove it meanwhile.
-   */
-  replace(key: string, text: string, files: readonly string[]): boolean {
-    let replaced = false;
-    this.#change((all) =>
-      all.map((row) => {
-        if (row.key !== key || !canChange(row)) return row;
-        replaced = true;
-        return {
-          ...row,
-          key: newKey(),
-          text,
-          files: row.files.filter(({ id }) => files.includes(id)),
-          state: "waiting",
-          hidden: undefined,
-        };
-      }),
-    );
-    return replaced;
+  replace(key: string, text: string, files: UnsentMessage["files"]) {
+    this.follow();
+    const row = this.#messages.find((message) => message.key === key);
+    if (!row || !canChange(row)) return;
+    const hold = (problem?: string) => {
+      if (this.#update(key, { state: "unsure" }))
+        return problem ?? "Your change could not be saved. Try again.";
+      return (
+        (problem ?? "Your change could not be saved.") +
+        " The original may still be sent if you close the app. Try again."
+      );
+    };
+    const problem = tooLong(text, row.excerpts);
+    if (problem) return hold(problem);
+    const replacement: UnsentMessage = {
+      ...row,
+      key: newKey(),
+      text,
+      files,
+      state: "waiting",
+      hidden: undefined,
+      attempt: undefined,
+    };
+    const messages = this.#messages.map((message) => (message === row ? replacement : message));
+    const result = writeUnsent(this.place, messages);
+    if (!result.saved) return hold();
+    this.#messages = messages;
+    this.#raw = result.raw;
+    this.#notify();
+    return null;
   }
 
   /** Sends a message again that did not show up on the server. */
   again(key: string) {
-    this.#update(key, { state: "waiting", at: Date.now() });
+    this.#update(key, { state: "waiting", at: Date.now(), attempt: undefined });
   }
 
   #settle(message: UnsentMessage, outcome: Outcome<void>) {
@@ -220,10 +260,15 @@ class Unsent {
       for (const { key } of this.#messages) this.#waited.add(key);
       return false;
     }
-    const message = this.#messages.find(({ state }) => state !== "unsure");
+    const message = this.#messages.find(
+      ({ state, key }) => state !== "unsure" || this.#editing.has(key),
+    );
     if (!message || this.#editing.has(message.key)) return false;
     const session = state.sessions.find(({ id }) => id === this.place.session);
-    if (message.state === "tried" && (message.hidden || !session || !takesKeys(source)))
+    if (
+      message.state === "tried" &&
+      (message.hidden || !session || message.attempt !== "keyed" || !takesKeys(source))
+    )
       return this.#lookFor(message, source, !!session);
     if (message.hidden) {
       this.#refuse(message, hiddenKeyText);
@@ -243,13 +288,23 @@ class Unsent {
 
   async #hand(message: UnsentMessage, session: Session, source: SessionSource) {
     const { key } = message;
-    this.#update(key, { state: "tried" });
+    const attempt = takesKeys(source) ? "keyed" : this.#beforeSend?.(session);
+    const saved = this.#update(key, { state: "tried", attempt });
+    if (!saved && attempt !== "keyed") {
+      this.#update(key, { state: "waiting", attempt: undefined });
+      this.#release(key);
+      draftFor(this.place.session, this.place.machine).update({
+        failure: "The message could not be saved for sending. Free some space and try again.",
+      });
+      return false;
+    }
+    const tried = { ...message, attempt };
     const late = this.#waited.has(key) || Date.now() - message.at > retryMs;
-    const { outcome, delivery } = await handOver(message, session, source, late);
+    const { outcome, delivery } = await handOver(tried, session, source, late);
     if (outcome.ok || !mayHaveArrived(outcome.failure)) {
       const away = !outcome.ok && outcome.failure.message === appFailures.not_connected;
-      if (away) this.#update(key, { state: message.state });
-      else this.#settle({ ...message, delivery }, outcome);
+      if (away) this.#update(key, { state: message.state, attempt: message.attempt });
+      else this.#settle({ ...tried, delivery }, outcome);
       return !away;
     }
     if (outcome.failure.message !== appFailures.connection_lost) await pause(retryMs);
@@ -267,8 +322,19 @@ class Unsent {
     }
     if (found) this.#settle(message, { ok: true, value: undefined });
     else if (message.hidden) this.#refuse(message, hiddenKeyText);
-    else this.#update(message.key, { state: listed ? "unsure" : "waiting" });
+    else {
+      this.#update(message.key, { state: listed ? "unsure" : "waiting" });
+      if (listed) this.#release(message.key);
+    }
     return true;
+  }
+
+  /** Gives the box back that waits for a message to be taken, once a person has to decide. */
+  #release(key: string) {
+    const draft = draftFor(this.place.session, this.place.machine);
+    if (!this.#settled.has(key) || draft.read().taking !== "send") return;
+    this.#settled.delete(key);
+    draft.update({ taking: null });
   }
 }
 
@@ -290,7 +356,7 @@ async function handOver(
 ) {
   const text = fullText(message);
   const files = message.files.map(({ id }) => id);
-  const key = takesKeys(source) ? message.key : undefined;
+  const key = message.attempt === "keyed" ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
     const again = files.some((id) => message.again?.includes(id)) || undefined;
     const replaces = message.replaces?.item;
@@ -323,7 +389,7 @@ async function hasArrived(message: UnsentMessage, session: string, source: Sessi
     if (queue.failure.code === errorCode.notFound) return false;
     throw new Error(queue.failure.message);
   }
-  if (queue.value.some((entry) => arrivedAs(message, entry))) return true;
+  if (queue.value.some((entry) => entry.id === message.key)) return true;
   const { items } = await source.fetchTimeline(session);
   return items.some(
     (item) => item.kind === "user" && arrivedAs(message, { ...item, at: item.time }),

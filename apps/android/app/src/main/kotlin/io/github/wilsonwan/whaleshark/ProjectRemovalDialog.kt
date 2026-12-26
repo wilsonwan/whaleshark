@@ -130,16 +130,28 @@ internal fun RemoveJoinedDialog(
         val id = project.on(machine.entry.id)?.id ?: return@mapNotNull null
         machine.sessions?.projects?.let { Triple(machine, it, id) }
     }
-    val asked = places.filter { (_, projects) -> projects.removal != null }
-    val removing = asked.any { (_, projects) -> projects.removal?.removing == true }
-    val counted = asked.all { (machine, projects) ->
-        projects.removal.let { it?.shown != null && !it.busy } &&
+    val asked =
+        places
+            .mapNotNull { (_, projects, id) ->
+                projects.selection(sheet, id)?.let { projects to it }
+            }
+            .toMap()
+    for ((projects, dialog) in sheet.removals) {
+        if (asked[projects] !== dialog)
+            SideEffect {
+                sheet.removals.remove(projects, dialog)
+                projects.discardRemoval(dialog)
+            }
+    }
+    val removing = asked.values.any { it.inBatch }
+    val counted = places.all { (machine, projects) ->
+        val dialog = asked[projects] ?: return@all true
+        dialog.shown != null &&
+            !dialog.busy &&
             key(machine.entry.id) { machine.state() } is Connected
     }
     fun close() {
-        if (removing) return
-        for ((_, projects) in places) projects.closeRemoval()
-        sheet.removing = false
+        if (!removing) sheet.closeRemovals()
     }
     AlertDialog(
         onDismissRequest = ::close,
@@ -149,7 +161,7 @@ internal fun RemoveJoinedDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 for ((machine, projects, id) in places) key(machine.entry.id) {
                     val connection = machine.state() as? Connected
-                    val dialog = projects.removal
+                    val dialog = asked[projects]
                     Row(
                         Modifier.fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -159,7 +171,7 @@ internal fun RemoveJoinedDialog(
                                 connection != null && !removing,
                                 Role.Checkbox,
                             ) {
-                                if (it) projects.askRemoval(id) else projects.closeRemoval()
+                                if (it) projects.askRemoval(id, sheet) else projects.closeRemoval()
                             },
                         Arrangement.spacedBy(12.dp),
                         Alignment.CenterVertically,
@@ -186,10 +198,10 @@ internal fun RemoveJoinedDialog(
             Action(
                 "Remove folder",
                 "remove-project-confirm",
-                enabled = asked.isNotEmpty() && counted,
+                enabled = asked.isNotEmpty() && counted && !removing,
                 look = Look.DANGER,
             ) {
-                lead.removeWith(asked.map { it.second }.filter { it !== lead })
+                lead.removeWith(sheet, asked)
             }
         },
         dismissButton = {

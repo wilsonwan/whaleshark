@@ -23,11 +23,18 @@ import { keepVariables, leavesOutVariables } from "./older-phones.ts";
 import { freemem, homedir, totalmem, userInfo } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter } from "./adapter.ts";
+import { piEnvironment, piFolder } from "./pi-program.ts";
+import { setupEnvironment } from "./agent-setup/commands.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
-import { AgentEnvironments, userShell, type EnvironmentReader } from "./agent-environment.ts";
+import {
+  AgentEnvironments,
+  userShell,
+  type EnvironmentReader,
+  type AgentEnvironment,
+} from "./agent-environment.ts";
 import { Attachments, type AttachmentLimits, type WriteBytes } from "./attachments/attachments.ts";
 import { agentRecordsFolder, type AgentProcessRecorder } from "./agent-records.ts";
 import { BrowserShares } from "./browser-shares.ts";
@@ -479,7 +486,24 @@ function serverHandlers(
     log: parts.log,
   });
   const readVariables = (agent: string) => variables.values(agent);
+  const signInEnvironment = (agent: string, inherited: AgentEnvironment) => {
+    const saved: Record<string, string> = {};
+    for (const row of settings.values.agentPreferences?.[agent]?.env ?? []) {
+      if ("value" in row) saved[row.name] = row.value;
+    }
+    const filtered = setupEnvironment(
+      { ...inherited, ...saved },
+      saved.HOME ?? inherited.HOME ?? parts.home,
+    );
+    const lookup = agent === "pi" ? piEnvironment(filtered) : filtered;
+    const env = { ...lookup, HOME: saved.HOME ?? parts.home };
+    return {
+      lookup,
+      env: agent === "pi" ? { ...env, PI_CODING_AGENT_DIR: piFolder(lookup) } : env,
+    };
+  };
   const checks = new AgentChecks({
+    signInEnvironment,
     adapters: options.adapters,
     modes,
     environment: () => environments.get(),
@@ -617,8 +641,11 @@ function serverHandlers(
       running: (starter) => linkedWork.awaySessions.running(starter),
       modeChanged: (id) => linkedWork.awaySessions.modeChanged(id),
     },
+    workerCeiling: (id) => missions.workerCeiling(id),
     mission: (id, parent) => missions.of(id, parent),
-    brief: (id) => missions.brief(id),
+    beforePullChange: (id) => missions.beforePullChange(id),
+    brief: (id, isNew) => missions.brief(id, isNew),
+    forgetBrief: (id) => missions.forgetBrief(id),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -1106,6 +1133,7 @@ function serverHandlers(
     rawLog.close();
   });
   const setups = new AgentSetups({
+    signInEnvironment,
     models,
     dataDir: parts.dataDir,
     checks,
@@ -1343,6 +1371,7 @@ function serverHandlers(
       busy:
         [
           setups,
+          devices,
           gitHubSignIn,
           mcp.list.oauth,
           clones,
@@ -1464,8 +1493,8 @@ function serverHandlers(
       });
       return {};
     },
-    "agents.setSecret": ({ agent, name, value }) => {
-      variables.setSecret(agent, name, value);
+    "agents.setSecret": ({ agent, name, value, replace }) => {
+      variables.setSecret(agent, name, value, replace);
       recheck(agent);
       reopenAgentSessions(agent);
       return {};
@@ -1477,8 +1506,8 @@ function serverHandlers(
       }
       return {};
     },
-    "projects.setSecret": ({ project, name, value }) => {
-      projectVariables.setSecret(project, name, value);
+    "projects.setSecret": ({ project, name, value, replace }) => {
+      projectVariables.setSecret(project, name, value, replace);
       reopenProjectSessions(project);
       return {};
     },
@@ -1551,6 +1580,7 @@ function serverHandlers(
     ...writes,
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
+    "git.commits": (params) => git.commits(params),
     "git.baseFiles": (params) => git.baseFiles(params),
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),

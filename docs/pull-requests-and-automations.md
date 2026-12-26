@@ -42,6 +42,10 @@ fails or someone comments. It stops after five times in a row that did not fix t
 **Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
+On an open pull request of yours or one you can write to, press **Ask for a review** beside the
+reviewers, choose people or teams, then press it again to notify them on GitHub. Beside a name,
+press **Take back** while you wait or **Ask again** after a review.
+
 In the desktop app, **PRs**, **Issues** and **Runs** are lists. What waits for you comes first, then
 what is yours, then the rest, and at the end what was merged or closed last. Each filter that is on
 stands under the search. Press it to clear it.

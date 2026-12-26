@@ -51,6 +51,7 @@ export function setup(
     continueAfterLimit?: boolean;
     db?: DatabaseSync;
     clock?: TestClock;
+    dataDir?: string;
     pages?: SessionsOptions["pages"];
     capabilities?: Partial<AgentCapabilities>;
     promptSuggestions?: boolean;
@@ -147,7 +148,7 @@ export function setup(
     processes: new MemoryProcesses(),
     idleCloseMs,
     models: { checkChoice: async () => {} },
-    attachments: testAttachments(db, clock),
+    attachments: testAttachments(db, clock, options.dataDir ? { dataDir: options.dataDir } : {}),
     pages: options.pages ?? testPages,
     clock,
   });

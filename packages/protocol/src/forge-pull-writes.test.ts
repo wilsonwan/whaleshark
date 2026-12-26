@@ -23,6 +23,7 @@ const ops = [
   "forge.review",
   "forge.resolveThread",
   "forge.editPullRequest",
+  "forge.requestReviews",
   "forge.setDraft",
   "forge.updateBranch",
   "forge.merge",
@@ -282,4 +283,21 @@ test("thread writes reject redacted ids without changing comment reads", () => {
       methods["forge.comment"].params.safeParse({ target: item.target, id: thread }).success,
     ).toBe(true);
   }
+});
+
+test("review requests take up to twenty distinct logins and team slugs", () => {
+  const check = (reviewers: string[], teams: string[]) =>
+    methods["forge.requestReviews"].params.safeParse({ ...item, remove: false, reviewers, teams })
+      .success;
+  expect(check(["sky"], ["sky"])).toBe(true);
+  expect(check([], [])).toBe(false);
+  expect(check(["sky", "Sky"], [])).toBe(false);
+  expect(check([], ["web", "WEB"])).toBe(false);
+  expect(check(["sky"], ["org/web"])).toBe(false);
+  expect(
+    check(
+      Array.from({ length: 20 }, (_, i) => "a" + i),
+      ["web"],
+    ),
+  ).toBe(false);
 });

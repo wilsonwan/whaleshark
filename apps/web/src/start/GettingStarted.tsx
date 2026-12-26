@@ -9,7 +9,7 @@ import { GuideLink } from "../help";
 import { closeStart, currentView, showView, useHistory } from "../history";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
-import { memoryFor, selectTarget } from "../new-session/memory";
+import { chooseTarget, memoryFor } from "../new-session";
 import { useSavedSetting } from "../saved-settings";
 import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
 import { AgentCards } from "../agents";
@@ -136,7 +136,7 @@ function Content(props: SheetProps & { client: boolean; noLinux: boolean; machin
 /** Finishes Getting started and opens a new session. */
 function leaveToNewSession(machine: string | undefined, project?: string) {
   finishGettingStarted();
-  if (machine && project !== undefined) selectTarget(machine, project);
+  if (machine && project !== undefined) chooseTarget(machine, project);
   closeStart();
   showView({ kind: "new" });
   queueMicrotask(() => focusComposer(newSessionKey));

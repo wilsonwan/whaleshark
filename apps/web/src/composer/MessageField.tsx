@@ -1,3 +1,4 @@
+import { usePaste } from "./paste";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
 import { AtSign, BookBookmark, Paperclip, Plus, WandSparkles } from "lucide-react";
@@ -12,6 +13,7 @@ import {
 } from "react";
 import {
   hasFeature,
+  ready,
   useConnection,
   useSource,
   useSourceState,
@@ -22,6 +24,7 @@ import { KeyHint } from "../ui/KeyHint";
 import { Revealed } from "../ui/Revealed";
 import { AttachmentChips } from "./AttachmentChips";
 import { KeyDialog, type PastedKey } from "./KeyDialog";
+import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone } from "./dictate";
@@ -37,6 +40,11 @@ import { useAppearance } from "../theme";
 export const composerColumn = "conversation-column mx-auto w-full shrink-0 px-[16px]";
 
 const typeLook = "py-1 text-prose";
+
+function fitMessage(element: HTMLTextAreaElement) {
+  element.style.height = "auto";
+  element.style.height = `${element.scrollHeight}px`;
+}
 
 export function MessageField({
   agent,
@@ -62,8 +70,8 @@ export function MessageField({
   target: GitTarget | null;
   value: string;
   onChange: (next: string) => void;
-  /** Called for Enter, or for Alt+Enter with `queue`. Not called for a key held down. */
-  onSend: (queue: boolean) => void;
+  /** Called for Enter, or for Alt+Enter with `alt`. Not called for a key held down. */
+  onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
   placeholder: string;
@@ -80,13 +88,22 @@ export function MessageField({
   const field = fieldRef ?? own;
   const source = useSource();
   const { chips, taking, failure, note, insertion, excerpts, dictation } = draft.read();
+  const paste = usePaste(
+    field,
+    draft,
+    capabilities,
+    value,
+    onChange,
+    !!readOnly || taking !== null,
+  );
   const preview = activeRecording(draft)?.preview;
   const hears = hearsMicrophone(dictation);
   const unheard = useUnheard(ongoingSound, hears);
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
-  const lists = hasFeature(useConnection(), skillsFeature);
+  const connection = useConnection();
+  const lists = hasFeature(connection, skillsFeature);
   const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
   const suggestions = useSuggestions(
     field,
@@ -148,15 +165,16 @@ export function MessageField({
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
+    const resize = () => fitMessage(element);
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
   }, [field, appearance]);
 
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight}px`;
+    fitMessage(element);
     const undone = restore.current;
     if (undone) {
       restore.current = undefined;
@@ -265,6 +283,12 @@ export function MessageField({
         />
         <AttachmentChips
           chips={chips}
+          retry={
+            offline || !ready(connection)
+              ? undefined
+              : (chip) => retryRecording(source, draft, chip)
+          }
+          putIn={paste.putIn}
           disabled={readOnly}
           remove={(chip) => {
             draft.remove(chip);
@@ -287,6 +311,7 @@ export function MessageField({
             maxLength={maxMessageLength * 2}
             {...suggestions.props}
             onPaste={(event) => {
+              if (paste.paste(event)) return;
               if (event.clipboardData.files.length) {
                 event.preventDefault();
                 add(event.clipboardData.files);
@@ -305,6 +330,8 @@ export function MessageField({
                 end: element.selectionEnd,
               });
             }}
+            onKeyDownCapture={paste.keyDown}
+            onKeyUp={paste.keyUp}
             onKeyDown={onKeyDown}
             className={`max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
           />

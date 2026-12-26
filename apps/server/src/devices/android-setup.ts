@@ -167,6 +167,10 @@ export class AndroidSetup implements PlatformSetup {
     };
   }
 
+  get busy() {
+    return this.#run !== undefined;
+  }
+
   async install(offer: string, emulator?: EmulatorSettings): Promise<void> {
     const version = emulator?.version;
     if (this.#run) {

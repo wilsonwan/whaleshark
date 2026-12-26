@@ -47,6 +47,7 @@ const pullRequests = {
   review: { ...pull, event: "comment", commit: head, body: "A review", comments: [line] },
   reply: { ...pull, thread: "t101", body: "Answer" },
   resolveThread: { ...pull, thread: "t101", resolved: true },
+  requestReviews: { ...pull, reviewers: ["lee"], teams: ["web"], remove: false },
   setDraft: { ...pull, draft: true },
   updateBranch: { ...pull, number: 108, expectedHead: head },
   merge: { ...pull, expectedHead: head, method: "squash", title: "Title", message: "Details" },
@@ -96,7 +97,8 @@ test.each(Object.keys(requests) as (Read | Write)[])(
     const fake = fakeServer(connectedState(1));
     const source = createMockSource({ projects: [sampleProject(project)], sessions: [] });
     const machine = "123456abcdef";
-    source.forge = (id) => createForgeServerSource(fake.server, id);
+    source.forge = (id) =>
+      createForgeServerSource(fake.server, id, (feature) => feature === "review-requests");
     const part = {
       source,
       name: "Build",
@@ -151,6 +153,17 @@ test.each(Object.keys(requests) as (Read | Write)[])(
     await check(key, requests[key]);
   },
 );
+
+test("an older connection cannot offer review requests even on a writable pull", async () => {
+  const fake = fakeServer(connectedState(1));
+  const source = createForgeServerSource(fake.server, project, () => false);
+  const sample = await createMockForgeSource(project).pullRequest({ number: 100 });
+  if (!sample.ok) throw Error();
+  const pending = source.pullRequest({ number: 100 });
+  fake.replyTo("forge.pullRequest", result(sample.value));
+  const reply = await pending;
+  expect(reply.ok && reply.value.pullRequest.viewer.canRequestReviews).toBe(false);
+});
 
 test("routes opaque projects and linked ids once, rejecting malformed and retired routes", async () => {
   const controller = new AbortController();
@@ -320,6 +333,44 @@ test.each([
   expect(reply.ok).toBe(false);
   expect(log).toHaveBeenCalledTimes(mode === "after" ? 1 : 0);
   if (mode === "before" || mode === "after") expect(reply).toEqual(failed("refused"));
+});
+
+test("file verification needs no details when the server checks the comparison", async () => {
+  const forge = { ...createMockForgeSource(project), checksComparison: true };
+  const cached = await forge.pullRequest({ number: 101 });
+  if (!cached.ok) throw Error();
+  const { base, headCommit } = cached.value.pullRequest;
+  const source = checkedSource(forge, verifyItem(forge, cached.value), () => true);
+  const read = vi.spyOn(forge, "pullRequest");
+  const params = {
+    number: 101,
+    comparison: { base, headCommit, repository: cached.value.repository },
+  };
+  expect((await source.changedFiles(params)).ok).toBe(true);
+  expect((await source.fileDiff({ ...params, path: "README.md" })).ok).toBe(true);
+  expect(read).not.toHaveBeenCalled();
+});
+
+test("file verification bypasses a cached pull on servers that ignore the comparison", async () => {
+  const forge = createMockForgeSource(project);
+  const cached = await forge.pullRequest({ number: 101 });
+  if (!cached.ok) throw Error();
+  const source = checkedSource(forge, verifyItem(forge, cached.value), () => true);
+  const pull = cached.value.pullRequest;
+  const moved = ok({ ...cached.value, pullRequest: { ...pull, headCommit: "b".repeat(40) } });
+  vi.spyOn(forge, "pullRequest").mockImplementation(async ({ refresh }) =>
+    refresh ? moved : cached,
+  );
+  const params = {
+    number: 101,
+    comparison: {
+      base: pull.base,
+      headCommit: pull.headCommit,
+      repository: cached.value.repository,
+    },
+  };
+  expect((await source.fileDiff({ ...params, path: "README.md" })).ok).toBe(false);
+  expect((await source.changedFiles(params)).ok).toBe(false);
 });
 
 test("sample changes survive reopening until project removal and leave prior snapshots intact", async () => {

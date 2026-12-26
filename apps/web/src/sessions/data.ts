@@ -237,6 +237,8 @@ export type ConnectionStatus =
   | {
       source: "server";
       state: ServerState;
+      /** Features of this computer before the connection dropped. */
+      lastFeatures?: readonly string[];
       /** The machine's name, once the directory has given it. */
       machine: string | null;
       /** Absent until the directory has given it, and from a server too old to be renamed. */
@@ -433,7 +435,7 @@ export interface StartRequest {
 export type StartOutcome =
   | { outcome: "started"; session: string; copied?: Copied }
   | { outcome: "not-started"; failure: Failure }
-  | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure };
+  | { outcome: "not-sent"; session: string; copied?: Copied; failure: Failure; keyed?: true };
 
 export type LinkMethod =
   | "links.list"
@@ -692,6 +694,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listPages: (session: string) => Promise<Outcome<Page[]>>;
   /** Makes an earlier version of a page the newest one again, as a new version. Gives the page. */
   restorePage: (session: string, page: string, version: number) => Promise<Outcome<Page>>;
+  /** The current timeline sequence, absent until the subscription has caught up. */
+  timelinePosition: (session: string) => number | undefined;
   /**
     A page of a session's timeline: the newest items placed before `before`, or the newest of
     all when it is missing. The fetch is the truth.
@@ -756,7 +760,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     changed: string[],
   ) => Promise<Outcome<void>>;
   /** Saves the value of a secret variable of a project, or deletes it with a null value. */
-  setProjectSecret: (id: string, name: string, value: string | null) => Promise<Outcome<void>>;
+  setProjectSecret: (
+    id: string,
+    name: string,
+    value: string | null,
+    replace?: string,
+  ) => Promise<Outcome<void | "replaced">>;
   /** What removing the project would stop and delete now, as its server counts it. */
   projectRemoval: (id: string) => Promise<Outcome<ProjectRemoval>>;
   /**
@@ -780,8 +789,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     The value is never sent back; the listing reaches the UI through a change.
   */
   setAgentSecret: (
-    ...args: [...T, agent: string, name: string, value: string | null]
-  ) => Promise<Outcome<void>>;
+    ...args: [...T, agent: string, name: string, value: string | null, replace?: string]
+  ) => Promise<Outcome<void | "replaced">>;
 
   /** What was slow or failed on the server's computer, and where the time went. */
   diagnostics: (

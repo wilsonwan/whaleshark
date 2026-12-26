@@ -11,6 +11,7 @@ import {
   renameSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -47,6 +48,35 @@ function exists(path: string) {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
+/** Runs before checking the image's link count and before signalling the previous app. */
+export function prepareBackup(path: string, store: UpdateStore, version: string) {
+  const kept = keptPath(path);
+  const marker = kept + ".identity";
+  const { attempt } = store.read();
+  if (
+    !attempt?.pending ||
+    identity(lstatSync(dirname(path), { bigint: true })) !== attempt.directory
+  )
+    return;
+  const uid = process.getuid!();
+  const current = identity(ownedFile(path, uid));
+  const updated = current === attempt.file && version === attempt.version;
+  if (updated && basename(path) === lastingName) {
+    const temp = linuxPath(join(dirname(path), attempt.name));
+    if (exists(temp) && identity(ownedFile(temp, uid)) === attempt.file) unlinkSync(temp);
+  }
+  const hasBackup = exists(kept);
+  if (hasBackup === exists(marker)) return;
+  const link = hasBackup ? kept : marker;
+  if (identity(ownedFile(link, uid)) !== attempt.original) return;
+  if (current === attempt.original) {
+    unlinkSync(link);
+  } else if (hasBackup && updated) {
+    linkSync(kept, marker);
+    writeFileSync(kept + ".tried", process.pid + "\n", { flag: "wx", mode: 0o600 });
+  }
+}
+
 function place(image: LinuxImage, temp: string, destination: string) {
   if (destination !== image.path) {
     linkSync(temp, destination);
@@ -59,46 +89,62 @@ function place(image: LinuxImage, temp: string, destination: string) {
     return;
   }
   const kept = keptPath(image.path);
-  if (exists(kept)) {
-    ownedFile(kept, image.uid);
-    unlinkSync(kept);
-  }
+  if (exists(kept + ".tried")) throw Error();
   linkSync(image.path, kept);
+  try {
+    linkSync(image.path, kept + ".identity");
+  } catch (error) {
+    if (identity(ownedFile(kept, image.uid)) === image.original) unlinkSync(kept);
+    throw error;
+  }
   try {
     if (identity(ownedFile(image.path, image.uid)) !== image.original) throw Error();
     renameSync(temp, image.path);
   } catch (error) {
-    unlinkSync(kept);
+    forgetKept(image.path, image.uid);
     throw error;
   }
+}
+
+function recordedBackup(kept: string, uid: number) {
+  const marker = kept + ".identity";
+  if (!exists(marker) || !exists(kept)) return;
+  const original = identity(ownedFile(kept, uid));
+  if (original === identity(ownedFile(marker, uid))) return original;
 }
 
 function putBack(image: LinuxImage, destination: string, attempt: Attempt) {
   if (destination !== image.path) return cleanup(image, destination, attempt);
   match(image, image.path, attempt);
   const kept = keptPath(image.path);
-  if (identity(ownedFile(kept, image.uid)) !== image.original) throw Error();
+  if (recordedBackup(kept, image.uid) !== image.original) throw Error();
+  rmSync(kept + ".tried", { force: true });
   renameSync(kept, image.path);
+  unlinkSync(kept + ".identity");
 }
 
 /** Lets the version at `path` start once more before `AppRun` brings the one before it back. */
 export function forgetTry(path: string) {
-  rmSync(keptPath(path) + ".tried", { force: true });
+  const kept = keptPath(path);
+  if (recordedBackup(kept, process.getuid!())) rmSync(kept + ".tried", { force: true });
 }
 
 /** Forgets the version that was kept when the one at `path` took its place. */
 export function forgetKept(path: string, uid: number) {
   const kept = keptPath(path);
-  forgetTry(path);
-  if (!exists(kept)) return;
-  ownedFile(kept, uid);
+  if (!recordedBackup(kept, uid)) return;
+  rmSync(kept + ".tried", { force: true });
+  unlinkSync(kept + ".identity");
   unlinkSync(kept);
 }
 
 function removeReplaced(image: LinuxImage, attempt: Attempt) {
+  const kept = keptPath(image.path);
   for (const name of readdirSync(image.folder)) {
-    if (!versioned(name)) continue;
     const path = join(image.folder, name);
+    if (path === kept) {
+      if (exists(kept + ".identity")) continue;
+    } else if (!versioned(name) || name.endsWith(".before.identity")) continue;
     const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
     if (!file || identity(file) !== attempt.original) continue;
     ownedFile(path, image.uid);
@@ -179,8 +225,9 @@ export async function recover(
     await verifyFile(image, image.path, attempt);
     recorded(store, attempt);
     if (!loaded()) throw Error();
-    store.save({ attempt: undefined, installed: running });
+    forgetKept(image.path, image.uid);
     removeReplaced(image, attempt);
+    store.save({ attempt: undefined, installed: running });
     return "installed";
   }
   if (

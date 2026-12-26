@@ -145,6 +145,7 @@ type WriteInput<
     | "forge.editIssue"
     | "forge.setIssueState"
     | "forge.lineComment"
+    | "forge.requestReviews"
     | "forge.review"
     | "forge.merge"
     | "forge.editPullRequest"
@@ -200,6 +201,12 @@ export interface Forge {
     input: WriteInput<"forge.editPullRequest">,
     request: ForgeWriteRequest,
   ): Promise<UnlinkedPull>;
+  requestReviews(
+    repository: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.requestReviews">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.requestReviews">>;
   setDraft(
     repository: ForgeRepository,
     number: number,
@@ -328,6 +335,11 @@ export interface Forge {
     number: number,
     request: ForgeRequest,
   ): Promise<UnlinkedPullFull>;
+  readComparison(
+    repository: ForgeRepository,
+    number: number,
+    request: ForgeRequest,
+  ): Promise<Pick<PullRequest, "headCommit" | "base" | "number">>;
   listChangedFiles(
     repository: ForgeRepository,
     number: number,
@@ -357,7 +369,13 @@ export interface Forge {
     id: string,
     request: ForgeRequest,
   ): Promise<ForgeComment>;
-  listChoices(repository: ForgeRepository, request: ForgeRequest): Promise<Result<"forge.choices">>;
+  listChoices(
+    repository: ForgeRepository,
+    request: ForgeRequest,
+    reviewers?: boolean,
+    after?: string,
+    teamOffset?: number,
+  ): Promise<Result<"forge.choices">>;
   id: ParsedParams<"forge.account">["forge"];
   repositoryOf(remoteUrl: string): ForgeRepository | null;
   /** The issue or pull request a web address names. */

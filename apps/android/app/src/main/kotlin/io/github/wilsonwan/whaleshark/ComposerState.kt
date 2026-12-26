@@ -137,7 +137,7 @@ internal class ComposerState(
         MessageInput(
             machine,
             key,
-            { !reserved && !dictating },
+            { !reserved && !dictating && !savingDraft },
             { session()?.agent },
             { place?.project },
         ) { connection ->
@@ -151,6 +151,9 @@ internal class ComposerState(
     val modelSheet = AgentSheetState()
 
     private var pending by mutableStateOf(emptySet<Operation>())
+
+    val savingDraft
+        get() = sending && (editing == null || held.changes)
 
     override val sending
         get() = busy(Operation.SEND)
@@ -260,7 +263,7 @@ internal class ComposerState(
         away: Boolean = false,
     ): Boolean {
         val entry = editing
-        if ((entry != null) != (action == SendAction.SAVE)) return false
+        if (sending || (entry != null) != (action == SendAction.SAVE)) return false
         fun ready(row: EntityData.Session) =
             !dictating && !reserved && row.agent == agent && draft === sent && sent.sendable
         if (entry != null && !held.changes) {
@@ -285,14 +288,19 @@ internal class ComposerState(
         machine.dictation.closeFirstTalk(this)
         val content = sent.withChips(sent.chips.filter { it.ready != null }).saved()
         if (entry != null) {
-            if (machine.unsent.replace(id, entry, content)) stopEditing() else lostEdit()
+            val found =
+                machine.unsent.replace(id, entry, content) {
+                    if (editing == entry) stopEditing()
+                }
+            if (!found) lostEdit()
         } else {
             val replaces = replacing
             failure = null
-            draft = Draft()
-            machine.drafts.endEdit(key)
-            input.moveCaret(draft.text.length)
-            machine.unsent.add(id, content, action.delivery, row, replaces = replaces)
+            machine.unsent.add(id, content, action.delivery, row, replaces = replaces) {
+                if (draft === sent) draft = Draft()
+                machine.drafts.endEdit(key)
+                input.moveCaret(draft.text.length)
+            }
         }
         return true
     }
@@ -371,9 +379,15 @@ internal class ComposerState(
 
     /** Takes a sent [message] to the box, to send it again in its old place. */
     fun editSent(item: String, message: ItemContent.User) {
-        if (replacing != null) stopEditing()
+        if (replacing == item) {
+            wantsFocus = true
+            return
+        }
+        if (dictating || machine.drafts.protected(key)) return
+        if (replacing != null) machine.drafts.finishReplacement(key)
         val draft = message.asDraft()
-        if (!canEdit || !machine.drafts.beginEdit(key, item, draft, sent = true)) return
+        if (!canEdit || !machine.drafts.beginEdit(key, item, draft, sent = true, original = draft))
+            return
         failure = null
         input.moveCaret(draft.text.length)
         wantsFocus = true

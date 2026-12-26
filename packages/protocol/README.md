@@ -1802,6 +1802,14 @@ An entry:
 - Ignored files are never listed.
 - **No event.** The server sends no status event, runs no file watcher and polls nothing. A client asks again when it needs the status: when its view opens, after a write, when a session's turn ends, and when the user asks to refresh.
 
+### `git.commits`
+
+With `git-commits`, `git.commits` takes `target` and a zero-based `offset`. It returns the default branch
+`base` (null if unknown), up to 50 `commits` reachable from HEAD but absent from that branch, newest
+first, and `more`. Each has a full `id`, first line `subject` and commit time `at` in milliseconds.
+Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
+`side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
+
 ### `git.diff`
 
 | Param     | Meaning                                                                                                                            |
@@ -1809,13 +1817,15 @@ An entry:
 | `target`  | The working folder, as above.                                                                                                      |
 | `path`    | The file's path, by the rules in [Paths](#paths).                                                                                  |
 | `oldPath` | For a staged rename or copy only: the path it came from, by the same rules. On the `unstaged` side it fails with `invalid_params`. |
-| `side`    | `staged` or `unstaged`.                                                                                                            |
+| `side`    | `staged`, `unstaged`, `base` or `commit`.                                                                                          |
 
 | `side`                            | Compares                                                                   |
 | --------------------------------- | -------------------------------------------------------------------------- |
 | `staged`                          | The index against the HEAD, or against nothing on a branch with no commit. |
 | `unstaged`                        | The working folder against the index.                                      |
 | `unstaged`, for an untracked file | The file against nothing.                                                  |
+| `base`                            | The working folder against where the branch left the default branch.       |
+| `commit`                          | The named commit against its first parent, or nothing for a root commit.   |
 
 The result has:
 
@@ -2012,6 +2022,7 @@ Each request includes `target`, the `repository` shown by the read and the `logi
 - `forge.editIssue` takes `number`, at least one of `title` and `body`, and `expectedUpdatedAt` from the issue in milliseconds. It returns the `issue` summary. A fresh timestamp mismatch gives `forge_conflict`. Another edit can still race the check. For both methods use a non-blank single-line title of up to 256 characters before trimming and a body of up to 65,536 characters, possibly empty. Only the title is trimmed.
 - `forge.setIssueState` takes `number`, `state` (`open` or `closed`) and an optional `comment`. Only closing takes a `reason` of `completed` (default), `not-planned` or `duplicate`. Only a duplicate takes `duplicateOf`, the required number of another issue in this repository. The result holds the `issue` summary. If the comment succeeds and the state change fails, the error starts with “Commented. ”.
 - `forge.addComment` takes the `number` of an issue or pull request and a `body`. It returns the posted `comment`. Both ways of commenting require non-blank text apart from the footer, up to 65,503 characters including whitespace, with valid Unicode and no controls except tab, CR and LF. The server adds two LF characters and `<sub>Sent from Whaleshark</sub>` once. Issue titles and bodies have no footer. The optional `fromApp` flag on conversation and thread comments reports whether the full body ends with this line, ignoring trailing whitespace. It can be absent on older messages or when the body was never fetched.
+- With `review-requests`, an open pull request can have `viewer.canRequestReviews` and `requestedTeams` by slug. When allowed, use `forge.choices` with `reviewers: true` for people and repository teams. Pass `next` back as `cursor` for more names. `forge.requestReviews` takes the destination, `number`, `reviewers` by login and `teams` by slug (one to twenty in all). Set `remove` to take back those requests. On `accepted: true` refresh the pull request.
 - `forge.setLabels`, `forge.setAssignees` and `forge.setMilestone` each take `number` and the field they replace. Supply the complete set of up to 50 distinct existing `labels` by non-blank name (up to 100 characters), up to 10 distinct `assignees` by login (1 to 39 characters), or a `milestone` number. Empty lists and a null milestone clear the field. Never submit a partial summary as a complete set. The result returns that field with its full objects.
 - `forge.addSubIssue` and `forge.removeSubIssue` take a parent `number` and a different `child` issue number in the same repository. They return `subIssues` with `total` and `completed`.
 - `forge.rerunRun` takes `run` and the boolean `failedOnly`. `forge.cancelRun` takes `run` for ordinary cancellation. Pass the exact run id (1 to 40 positive decimal digits, no leading zero), never its displayed number. The returned `run` summary is read once on acceptance and may still show the previous state.

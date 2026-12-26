@@ -287,6 +287,10 @@ class SessionExamplesTest {
                                     it.name == "summary" &&
                                         (value is PullDetail || value is RunDetail) -> fields
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
+                                value is PullViewer && it.name == "canRequestReviews" ->
+                                    fields[it.name] ?: JsonPrimitive(false)
+                                value is PullDetail && it.name == "requestedTeams" ->
+                                    fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail && it.name == "checks" ->
                                     fields.obj("checks")["items"]
                                 value is PullDetail && it.name == "truncated" ->
@@ -828,6 +832,7 @@ class SessionExamplesTest {
             "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "git.commits" -> gitCommits(p.obj("target").str("session"), p.num("offset").toInt())
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
@@ -859,6 +864,7 @@ class SessionExamplesTest {
                         p.str("path"),
                         GitSide.entries.single { it.wire == p.str("side") },
                         p["oldPath"]?.jsonPrimitive?.content,
+                        p["commit"]?.jsonPrimitive?.content,
                     )
             }
             "usage.report" ->
@@ -1056,6 +1062,7 @@ class SessionExamplesTest {
                 "forge.review",
                 "forge.resolveThread",
                 "forge.editPullRequest",
+                "forge.requestReviews",
                 "forge.setDraft",
                 "forge.updateBranch",
                 "forge.merge",
@@ -1167,6 +1174,7 @@ class SessionExamplesTest {
                 "git.status",
                 "git.diff",
                 "git.baseFiles",
+                "git.commits",
                 "git.stage",
                 "git.unstage",
                 "git.commit",
@@ -1272,6 +1280,7 @@ class SessionExamplesTest {
                         compareTerminal(raw.obj("terminal"), result.terminal)
                         assertEquals(raw.num("snapshotBytes"), result.snapshotSize.toLong())
                     }
+                    is BranchCommits -> compareFields(raw, result)
                     is GitBranchChanges -> {
                         assertEquals(raw["base"]?.jsonPrimitive?.contentOrNull, result.base)
                         assertEquals(
@@ -1674,6 +1683,7 @@ class SessionExamplesTest {
                 "forge.review",
                 "forge.resolveThread",
                 "forge.editPullRequest",
+                "forge.requestReviews",
                 "forge.setDraft",
                 "forge.updateBranch",
                 "forge.merge",
@@ -1786,6 +1796,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.review",
         "forge.resolveThread",
         "forge.editPullRequest",
+        "forge.requestReviews",
         "forge.setDraft",
         "forge.updateBranch",
         "forge.merge",
@@ -1837,6 +1848,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                     d.resolveThread(number(), p.str("thread"), p.flag("resolved"))
                 "forge.editPullRequest" ->
                     d.editPull(number(), p.num("expectedUpdatedAt"), value("title"), value("body"))
+                "forge.requestReviews" ->
+                    d.requestReviews(number(), names("reviewers"), names("teams"), p.flag("remove"))
                 "forge.setDraft" -> d.setDraft(number(), p.flag("draft"))
                 "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
                 "forge.merge" ->

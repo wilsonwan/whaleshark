@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, expect, test } from "vite-plus/test";
+import { beforeAll, expect, onTestFinished, test } from "vite-plus/test";
 import {
   addProject,
   connect,
@@ -12,6 +12,12 @@ import {
   useSessionServers,
   waitForState,
 } from "./test-session-server.ts";
+import { AndroidSetup } from "./devices/android-setup.ts";
+import { archives, startGoogle } from "./devices/test-catalogue.ts";
+import { FakePlatform } from "./devices/test-platform.ts";
+import { serveContent, TestClock } from "./dictation/test-downloads.ts";
+import type { Call } from "./methods.ts";
+import { setupHandlers } from "./test-connection.ts";
 import type { ProtocolClient } from "./test-support.ts";
 
 useSessionServers("all");
@@ -80,4 +86,44 @@ test("an agent in the middle of a step is told, and one that waits for the perso
   await expect.poll(isMidStep).toBe(true);
   await client.client.call("sessions.stop", { session: works });
   await expect.poll(isMidStep).toBe(false);
+});
+
+test("the server stays busy while Android tools download and unpack", async () => {
+  const google = await startGoogle();
+  const devices = new FakePlatform();
+  const tools = new AndroidSetup({
+    folder: join(root, "android"),
+    clock: new TestClock(),
+    host: { platform: "linux", arch: "x64" },
+    source: google.source,
+    log: () => {},
+    freeDisk: async () => 100 * 1024 ** 3,
+    missing: async () => ["emulator"],
+    versions: () => [],
+    installed: async () => {},
+  });
+  devices.setup = tools;
+  onTestFinished(async () => {
+    await tools.close();
+    await google.close();
+  });
+  const handlers = setupHandlers({ devices });
+  const call = {} as Call;
+  const busy = async () => (await handlers["server.activity"]({}, call)).busy;
+  let release: (() => Promise<void>) | undefined;
+  google.route("/android/repository/emulator-linux.zip", (request, response) => {
+    release = () => serveContent(archives.emulator, request, response);
+  });
+  const unpacking: Promise<boolean>[] = [];
+  tools.watch(() => {
+    if (tools.state(["emulator"])?.progress?.isUnpacking) unpacking.push(busy());
+  });
+  expect(await busy()).toBe(false);
+  const { offer } = await handlers["devices.toolsOffer"]({}, call);
+  await handlers["devices.installTools"]({ offer }, call);
+  await expect.poll(() => release).toBeDefined();
+  expect(await busy()).toBe(true);
+  await release!();
+  await expect.poll(busy).toBe(false);
+  expect(await Promise.all(unpacking)).toContain(true);
 });

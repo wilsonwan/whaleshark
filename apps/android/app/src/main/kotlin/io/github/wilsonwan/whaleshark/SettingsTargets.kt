@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
+import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.SettingsScope
 
@@ -19,6 +20,9 @@ internal class SettingsTarget(
     val settings: EntityData.Settings,
     val connected: Boolean,
 ) {
+    val sharesSettings
+        get() = sessions.connection?.features?.contains(SavedSettings.FEATURE) == true
+
     fun hasOwn(setting: FollowedSetting) = settings.onlyHere?.contains(setting) == true
 }
 
@@ -28,6 +32,8 @@ internal fun Machine.settingsTarget(): SettingsTarget? {
     val settings = directory().settings() ?: return null
     return SettingsTarget(this, sessions, settings, state() is MachineState.Connected)
 }
+
+internal fun List<SettingsTarget>.offersAll() = any { it.settings.onlyHere != null }
 
 /** The targets among [machines] that are connected and have settings. */
 @Composable

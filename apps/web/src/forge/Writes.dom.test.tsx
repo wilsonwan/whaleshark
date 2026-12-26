@@ -673,6 +673,140 @@ describe("pull request actions", () => {
       [{ ...base, enabled: false }],
     ]);
   });
+  test("more reviewers keep the query, earlier names and selections", async () => {
+    const forge = await open();
+    const choices = vi.spyOn(forge, "choices");
+    const base = { labels: { items: [], more: false }, milestones: { items: [], more: false } };
+    choices
+      .mockResolvedValueOnce(
+        ok({
+          ...base,
+          assignable: { items: [{ login: "sky" }, { login: "lee" }], more: true },
+          teams: { items: [], more: true },
+          next: "later",
+        }),
+      )
+      .mockResolvedValueOnce(
+        ok({
+          ...base,
+          assignable: { items: [{ login: "winter" }], more: false },
+          teams: { items: [{ slug: "web" }], more: false },
+        }),
+      );
+    await press("Ask for a review");
+    await press("sky");
+    fireEvent.change(within(forgeView()).getByLabelText("Find people or teams"), {
+      target: { value: "web" },
+    });
+    await press("Load more reviewers");
+    expect(choices).toHaveBeenLastCalledWith({ reviewers: true, cursor: "later" });
+    expect(within(forgeView()).queryByRole("button", { name: "winter" })).toBeNull();
+    await press("example/web");
+    for (const label of ["Remove sky", "lee", "winter"]) expect(button(label)).toBeTruthy();
+    expect(within(forgeView()).queryByRole("button", { name: "Load more reviewers" })).toBeNull();
+  });
+  test("choosing reviewers stays local until confirmed and take back keeps other requests", async () => {
+    const forge = await open();
+    const ask = vi.spyOn(forge, "requestReviews");
+    await press("Ask for a review");
+    const field = within(forgeView()).getByLabelText("Find people or teams");
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(button("lee"));
+    fireEvent.keyDown(button("lee"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(button("sky"));
+    fireEvent.keyDown(button("sky"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(button("lee"));
+    fireEvent.keyDown(button("lee"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(within(forgeView()).getByLabelText("Find people or teams"), {
+      target: { value: "le" },
+    });
+    expect(within(forgeView()).queryByRole("button", { name: "sky" })).toBeNull();
+    await press("lee");
+    expect(button("Remove lee").textContent).toBe("");
+    await press("Remove lee");
+    await press("lee");
+    await press("example/web");
+    expect(ask).not.toHaveBeenCalled();
+    await press("Ask for a review");
+    expect(ask).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      reviewers: ["lee"],
+      teams: ["web"],
+      remove: false,
+    });
+    await press("Take back request for example/web");
+    expect(ask).toHaveBeenLastCalledWith({
+      ...destination,
+      reviewers: [],
+      teams: ["web"],
+      remove: true,
+    });
+    expect(button("Take back request for lee")).toBeTruthy();
+  });
+  test("cancel without notifying anyone and keep the selection on a refusal", async () => {
+    const forge = await open(103);
+    const ask = vi
+      .spyOn(forge, "requestReviews")
+      .mockResolvedValueOnce(failed("GitHub refused the request.", "forge_failed"));
+    await press("Ask for a review");
+    await press("lee");
+    await press("Cancel");
+    expect(ask).not.toHaveBeenCalled();
+    await press("Ask for a review");
+    expect(button("Ask for a review").hasAttribute("disabled")).toBe(true);
+    await press("sky");
+    await press("Ask for a review");
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(button("Remove sky")).toBeTruthy();
+    expect(actions().textContent).toContain("GitHub refused the request.");
+  });
+  test("an open pull without permission shows waiting and past reviewers without controls", async () => {
+    const forge = setup();
+    const read = forge.pullRequest;
+    forge.pullRequest = async (p) => {
+      const reply = await read(p);
+      if (reply.ok) {
+        const pull = reply.value.pullRequest;
+        expect(pull.state).toBe("open");
+        pull.viewer.canRequestReviews = false;
+        pull.requestedReviewers = [{ login: "lee" }];
+        pull.reviews = [{ author: { login: "sky" }, state: "approved", submittedAt: 1 }];
+      }
+      return reply;
+    };
+    await show(101);
+    const reviewers = within(forgeView()).getByRole("region", { name: "Reviewers" });
+    expect(reviewers.textContent).toContain("lee");
+    expect(reviewers.textContent).toContain("sky");
+    expect(within(reviewers).queryAllByRole("button")).toHaveLength(0);
+  });
+  test("ask again by the review and hide requests when the pull closes", async () => {
+    const forge = setup();
+    const read = forge.pullRequest;
+    forge.pullRequest = async (p) => {
+      const reply = await read(p);
+      if (reply.ok)
+        reply.value.pullRequest.reviews = [
+          { author: { login: "sky" }, state: "approved", submittedAt: 1 },
+        ];
+      return reply;
+    };
+    const ask = vi.spyOn(forge, "requestReviews");
+    await show(101);
+    await press("Ask again for sky");
+    expect(ask).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      number: 101,
+      remove: false,
+      reviewers: ["sky"],
+      teams: [],
+    });
+    expect(button("Take back request for sky")).toBeTruthy();
+    await show(107);
+    expect(within(forgeView()).queryByRole("button", { name: "Ask for a review" })).toBeNull();
+    expect(within(forgeView()).queryByRole("button", { name: "Ask again for sky" })).toBeNull();
+  });
   test("draft, ready, close and reopen follow the current state", async () => {
     const forge = await open();
     const draft = vi.spyOn(forge, "setDraft");
@@ -1090,6 +1224,7 @@ describe("forms", () => {
         ...anchor,
         body: "line",
         commit: pull.headCommit,
+        base: pull.base,
       }));
       entry.drafts.set("review", review);
       refresh();

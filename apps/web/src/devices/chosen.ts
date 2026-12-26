@@ -30,3 +30,30 @@ export function chooseDevice(session: SessionKey, choice: Choice): void {
 
 export const useChosenDevice = (session: Session) =>
   useSyncExternalStore(subscribe, () => chosen.get(keyOf(session)));
+
+export interface BuildChoice {
+  device?: string;
+  refusal?: string;
+  requested?: string | undefined;
+}
+
+const builds = new Map<string, BuildChoice>();
+
+export const resetBuildChoices = () => builds.clear();
+
+const buildKey = (session: SessionKey | undefined, build: string) =>
+  JSON.stringify([session?.machine, session?.id, build]);
+
+export function useBuildChoice(session: SessionKey | undefined, build: string) {
+  const key = buildKey(session, build);
+  return useSyncExternalStore(subscribe, () => builds.get(key));
+}
+
+export function chooseBuildDevice(
+  session: SessionKey | undefined,
+  build: string,
+  choice: BuildChoice,
+) {
+  builds.set(buildKey(session, build), choice);
+  for (const listener of listeners) listener();
+}

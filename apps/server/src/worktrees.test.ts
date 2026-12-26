@@ -671,7 +671,10 @@ describe("the check", () => {
     expect(await fingerprint()).toBe(seen[0]);
     const changes = [
       () => write(made.folder, "a.txt", "changed\n"),
+      () => write(made.folder, "a.txt", "revised\n"),
+      () => chmodSync(join(made.folder, "a.txt"), 0o755),
       () => write(made.folder, ".env", "IGNORED=1\n"),
+      () => write(made.folder, ".env", "IGNORED=2\n"),
       () => commitAll(env, made.folder, "commit"),
       () => git(env, repo, "worktree", "lock", made.folder),
     ];
@@ -753,6 +756,107 @@ describe("removing a worktree", () => {
       if (!deleteUnpushed) expect(head(repo, made.branch)).toBe(tip);
     }
   });
+
+  test("an untracked nested repository stops the removal check", async () => {
+    const scene = open();
+    const made = await create(scene, { hint: "nested" });
+    git(env, made.folder, "clone", "-q", repo, "nested");
+    await expect(checked(scene, made)).rejects.toMatchObject({ code: errorCode.gitFailed });
+  });
+
+  test.each([false, true])(
+    "retargeting a replacement link requires confirmation again (staged: %s)",
+    async (staged) => {
+      write(repo, "dir/file", "tracked");
+      commitAll(env, repo, "add directory");
+      const scene = open();
+      const made = await create(scene, { hint: "replacement" });
+      const outside = join(root, "outside");
+      const other = join(root, "other");
+      write(outside, "file", "keep");
+      write(other, "file", "also keep");
+      const dir = join(made.folder, "dir");
+      rmSync(dir, { recursive: true });
+      symlinkSync(outside, dir);
+      if (staged) git(env, made.folder, "add", "-A");
+      const remove = (fingerprint: string) =>
+        scene.worktrees.remove(scene.project, record(made), { fingerprint, deleteUnpushed: false });
+      const { fingerprint } = await checked(scene, made);
+      rmSync(dir);
+      symlinkSync(other, dir);
+      const result = await remove(fingerprint);
+      expect(result.removed).toBe(false);
+      if (result.removed) return;
+      expect(result.check.fingerprint).not.toBe(fingerprint);
+      expect(await remove(result.check.fingerprint)).toMatchObject({ removed: true });
+      expect(readFileSync(join(outside, "file"), "utf8")).toBe("keep");
+      expect(readFileSync(join(other, "file"), "utf8")).toBe("also keep");
+    },
+  );
+
+  test("a copied file that became a link requires confirmation again", async () => {
+    write(repo, ".env", "same");
+    const scene = open();
+    const made = await create(scene, { hint: "linked" });
+    const { fingerprint } = await checked(scene, made);
+    const path = join(made.folder, ".env");
+    const other = join(root, "other.env");
+    write(root, "other.env", "mine");
+    rmSync(path);
+    symlinkSync(other, path);
+    const result = await scene.worktrees.remove(scene.project, record(made), {
+      fingerprint,
+      deleteUnpushed: false,
+    });
+    expect(result.removed).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("mine");
+  });
+
+  test("changing copied file permissions requires confirmation again", async () => {
+    write(repo, ".env", "same");
+    chmodSync(join(repo, ".env"), 0o644);
+    const scene = open();
+    const made = await create(scene, { hint: "permissions" });
+    const { fingerprint } = await checked(scene, made);
+    const path = join(made.folder, ".env");
+    chmodSync(path, 0o600);
+    expect(
+      await scene.worktrees.remove(scene.project, record(made), {
+        fingerprint,
+        deleteUnpushed: false,
+      }),
+    ).toMatchObject({ removed: false, check: { ignoredChanged: { paths: [".env"] } } });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  test.each(["before confirmation", "before force"])(
+    "an untracked file rewritten %s survives removal",
+    async (when) => {
+      const made = await create(open(), { hint: "notes" });
+      const notes = join(made.folder, "notes.txt");
+      writeFileSync(notes, "old");
+      const bin = join(root, "bin");
+      writeGitWrapper(
+        bin,
+        env,
+        "",
+        `"$real" "$@"
+code=$?
+case " $* " in *" worktree remove --end-of-options "*) printf new > '${notes}';; esac
+exit $code`,
+      );
+      const scene = open({ environment: { ...env, PATH: pathWith(env, bin) } });
+      const { fingerprint } = await checked(scene, made);
+      if (when === "before confirmation") writeFileSync(notes, "new");
+      const result = await scene.worktrees.remove(scene.project, record(made), {
+        fingerprint,
+        deleteUnpushed: false,
+      });
+      expect(result.removed).toBe(false);
+      expect(readFileSync(notes, "utf8")).toBe("new");
+      if (!result.removed) expect(result.check.fingerprint).not.toBe(fingerprint);
+    },
+  );
 
   test("a changed fingerprint removes nothing and returns the new check", async () => {
     const scene = open();

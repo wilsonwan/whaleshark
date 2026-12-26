@@ -265,7 +265,7 @@ internal fun OpenedChange.pictures(
     val fresh = state == "added" || state == null
     return buildList {
         fun add(end: ChangeEnd, path: String) {
-            val source = ImageSource.Change(session, path, side, end)
+            val source = ImageSource.Change(session, path, side, end, commit)
             add(end to Picture(source, path.substringAfterLast('/'), stamp))
         }
         if (!fresh)

@@ -47,6 +47,15 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun aCompleteTemporaryDraftIsDiscarded() {
+        DraftFiles { phone.root }.write(SavedDraft(inSession, "unfinished"))
+        val temporary = folder.resolve("draft1.tmp")
+        assertTrue(folder.resolve(draftFileName(inSession)).renameTo(temporary))
+        assertTrue(load()[inSession].empty)
+        assertFalse(temporary.exists())
+    }
+
+    @Test
     fun theTextAndFilesOfEachPlaceComeBackAndGoWhenCleared() {
         val drafts = load()
         val other = DraftKey("home", "s")

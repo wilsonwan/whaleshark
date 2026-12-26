@@ -93,7 +93,7 @@ private fun WidgetSettings(app: WhalesharkApp, id: Int, usage: Boolean, back: ()
     }
 }
 
-/** [computers] are the ids and names of the connections; a single one needs no choice. */
+/** [computers] are the ids and names of the connections. */
 @Composable
 internal fun SessionsWidgetPage(
     computers: List<Pair<String, String>>,
@@ -112,8 +112,8 @@ internal fun SessionsWidgetPage(
             ) {
                 choose(choice.copy(rows = choice.rows.with(rows, it)))
             }
-            if (computers.size > 1) Group("Computers")
-            if (computers.size > 1)
+            if (computers.size > 1 || computers.any { it.first in choice.withoutComputers }) {
+                Group("Computers")
                 for ((id, name) in computers) SwitchRow(
                     name.oneLine(),
                     "widget-computer-$id",
@@ -121,6 +121,7 @@ internal fun SessionsWidgetPage(
                 ) {
                     choose(choice.copy(withoutComputers = choice.withoutComputers.with(id, !it)))
                 }
+            }
         }
     }
 

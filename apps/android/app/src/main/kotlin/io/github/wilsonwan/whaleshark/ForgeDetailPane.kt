@@ -295,6 +295,7 @@ internal fun ForgeDetailPane(
                     if (pullMode && row is ForgePull)
                         PullHeader(
                             row,
+                            pull.asks(view.login),
                             remember(row) { System.currentTimeMillis() },
                             titleModifier.bleed(20.dp),
                         )
@@ -464,6 +465,9 @@ internal fun ForgeDetailPane(
                         Text("Showing the first 200 comments.")
                 }
             }
+            val waiting =
+                pull?.requestedReviewers.orEmpty().map { it.login } +
+                    pull?.requestedTeams.orEmpty().map { "${view.repository?.owner}/${it.slug}" }
             val facts =
                 when {
                     selection.runId != null -> null
@@ -479,10 +483,10 @@ internal fun ForgeDetailPane(
                                     .takeIf { it.isNotEmpty() }
                                     ?.let { "Labels" to it.joinToString { l -> l.name } },
                                 pr.milestone?.let { "Milestone" to it.title },
-                                "Reviewers" to
-                                    pull.requestedReviewers
-                                        .joinToString { it.login }
-                                        .ifEmpty { "None requested" },
+                                if (!pull.offers(ForgeOperation.ASK))
+                                    "Reviewers" to
+                                        waiting.joinToString().ifEmpty { "None requested" }
+                                else null,
                                 "Assignees" to
                                     pr.assignees.joinToString { it.login }.ifEmpty { "None" },
                             )
@@ -501,6 +505,32 @@ internal fun ForgeDetailPane(
                 item {
                     ForgeHeading("Details")
                     ForgeFacts(facts)
+                    if (
+                        pull != null &&
+                            selection.section == PullTab.Overview &&
+                            pull.offers(ForgeOperation.ASK)
+                    ) {
+                        val ready = interactive && forgeReady(store, view)
+                        ForgeHeading("Reviewers")
+                        val reviewed =
+                            pull.reviews
+                                .mapNotNull { it.author?.login }
+                                .distinct()
+                                .filter { pull.available(it) }
+                        for (name in waiting + reviewed) {
+                            val action =
+                                if (name in waiting) ForgeOperation.WITHDRAW
+                                else ForgeOperation.AGAIN
+                            ReviewerRow(name) {
+                                ForgeButton(action.label, "reviewer-$name", ready) {
+                                    store.begin(action, view, reviewer = name)
+                                }
+                            }
+                        }
+                        ForgeButton(ForgeOperation.ASK.label, "write-ASK", ready) {
+                            store.begin(ForgeOperation.ASK, view)
+                        }
+                    }
                 }
         }
     }

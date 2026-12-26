@@ -95,11 +95,13 @@ class SharedSettingsTest {
             mapOf(
                 "codeFont" to text("geist-mono"),
                 "server.branchPrefix" to text("feat/"),
+                "sessions.waitForEnd" to JsonPrimitive(true),
                 "later.version" to texts("any", "thing"),
             )
         for ((name, value) in carried) forge.savedSettings.keep(name, value, NOW)
         forge.emit(forge.savedSettings.changed(*carried.keys.toTypedArray()))
         quiet()
+        assertTrue(phone[Settings.waitForEnd])
         for ((name, value) in carried) assertEquals(value, kiln.savedSettings[name])
         assertEquals(listOf(carried.keys), kiln.puts().map { it.keys })
         assertEquals(emptyList<Any>(), forge.puts())

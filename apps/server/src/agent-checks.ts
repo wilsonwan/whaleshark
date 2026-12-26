@@ -15,12 +15,23 @@ export const checkCacheMs = 10_000;
 export const checkFailedMessage = "Whaleshark could not check this agent. Try again in a moment.";
 export const checkTimedOutMessage = `Whaleshark could not check this agent within ${checkMs / 1000} seconds. Try again in a moment.`;
 
+export type CheckedAgent = AgentCheck & { executable?: string };
+
+export type SignInEnvironment = (
+  agent: string,
+  inherited: AgentEnvironment,
+) => {
+  env: Record<string, string>;
+  lookup: AgentEnvironment;
+};
+
 export interface AgentChecksOptions {
   adapters: readonly AgentAdapter[];
   modes: AgentModes;
   /** Never rejects. */
   environment: () => Promise<AgentEnvironment>;
   variables?: AgentVariablesReader;
+  signInEnvironment?: SignInEnvironment;
   cacheMs: number;
   clock: SessionClock;
   log: (line: string) => void;
@@ -28,7 +39,7 @@ export interface AgentChecksOptions {
 
 interface Held {
   forgotten?: boolean;
-  result: Promise<AgentCheck>;
+  result: Promise<CheckedAgent>;
   settled: number | undefined;
   /** Whether the program itself said that someone is signed in. */
   signedIn?: boolean;
@@ -67,7 +78,7 @@ export class AgentChecks {
   }
 
   /** Never rejects. */
-  get(adapter: AgentAdapter): Promise<AgentCheck> {
+  get(adapter: AgentAdapter): Promise<CheckedAgent> {
     const held = this.#held.get(adapter.id);
     if (
       held !== undefined &&
@@ -94,6 +105,7 @@ export class AgentChecks {
     return Promise.all(
       this.#options.adapters.slice(0, maxAgents).map(async (adapter) => {
         const check = await this.get(adapter);
+        const env = adapter.setup && (await this.#options.environment());
         return {
           id: adapter.id,
           name: cutString(adapter.name, maxAgentTextLength),
@@ -103,9 +115,15 @@ export class AgentChecks {
           message: check.message ?? null,
           tools: adapter.tools !== undefined,
           canWriteTitles: adapter.title !== undefined,
-          ...(adapter.setup && {
-            setup: setupOffer(adapter.setup, await this.#options.environment(), check.state),
-          }),
+          ...(adapter.setup &&
+            env && {
+              setup: setupOffer(
+                adapter.setup,
+                env,
+                check.state,
+                this.#options.signInEnvironment?.(adapter.id, env).lookup,
+              ),
+            }),
           permissionModes: this.#options.modes.offered(adapter.id),
           capabilities: { ...adapter.capabilities, sideChat: hasSideChats(adapter) },
         };
@@ -121,7 +139,7 @@ export class AgentChecks {
     return isWithin(this.#options.clock, settled, this.#options.cacheMs);
   }
 
-  async #look(adapter: AgentAdapter): Promise<AgentCheck> {
+  async #look(adapter: AgentAdapter): Promise<CheckedAgent> {
     const check = await this.#run(adapter);
     if (check.state === "signed-out") this.#seen.delete(adapter.id);
     if (check.state !== "ready") return check;
@@ -130,18 +148,18 @@ export class AgentChecks {
     const ready = { ...found, ...(message && !signInUnknown && { message }) };
     if (seen === "signed-out")
       return signInUnknown
-        ? { state: "signed-out", version: check.version, message: signedOutText(adapter.name) }
+        ? { ...ready, state: "signed-out", message: signedOutText(adapter.name) }
         : { ...ready, signInUnknown: true };
     return seen === "signed-in" ? ready : check;
   }
 
-  async #run(adapter: AgentAdapter): Promise<AgentCheck> {
+  async #run(adapter: AgentAdapter): Promise<CheckedAgent> {
     const { clock, environment, variables, log } = this.#options;
     const controller = new AbortController();
     this.#running.add(controller);
     let scrub = (text: string) => text;
     let timer: unknown;
-    const timedOut = new Promise<AgentCheck>((resolve) => {
+    const timedOut = new Promise<CheckedAgent>((resolve) => {
       controller.signal.addEventListener(
         "abort",
         () => resolve({ state: "unknown", version: null, message: checkTimedOutMessage }),
@@ -152,10 +170,12 @@ export class AgentChecks {
         log(`The check of the agent ${adapter.id} did not finish within ${checkMs / 1000} seconds`);
       }, checkMs);
     });
+    let executable: string | undefined;
     const checked = (async () => {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
       controller.signal.throwIfAborted();
+      executable = adapter.setup?.signIn?.program(run.env)?.command;
       return adapter.check({ env: run.env, clean: run.clean, signal: controller.signal });
     })();
     try {
@@ -163,7 +183,7 @@ export class AgentChecks {
       if (check.state === "unknown" && !controller.signal.aborted) {
         log(`The check of the agent ${adapter.id} could not tell whether it can start a session`);
       }
-      return limit(check, scrub);
+      return { ...limit(check, scrub), ...(executable && { executable }) };
     } catch (error) {
       if (error instanceof MissingSecretError) {
         log(`The check of the agent ${adapter.id} could not read a secret environment variable`);

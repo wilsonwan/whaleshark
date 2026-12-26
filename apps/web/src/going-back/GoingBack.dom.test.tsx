@@ -28,7 +28,7 @@ const answer = (id: string, text: string) =>
     time: T0,
   }) as const;
 
-async function start(change?: (source: MockSource) => void) {
+async function start(change?: (source: MockSource) => void, caption = "Fix that") {
   const source = createMockSource(
     {
       projects: [project("p1")],
@@ -37,7 +37,7 @@ async function start(change?: (source: MockSource) => void) {
         a: [
           said("one", "Why does it close?"),
           answer("one-answer", "It sleeps."),
-          said("two", "Fix that", [sheet]),
+          said("two", caption, [sheet]),
           answer("two-answer", "Fixed."),
         ],
       },
@@ -92,15 +92,18 @@ test("a message is edited in the box, and the new one takes its place when it is
   expect(screen.queryByText(/^Takes the place/)).toBeNull();
 });
 
-test("leaving the edit gives the box back as it was", async () => {
-  const app = await start();
-  await app.user.type(await box(), "and this");
-  await choose(app, 1, "Edit and send again");
-  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
-  expect((await box()).value).toBe("and this");
-  expect(files()).toHaveLength(1);
-  expect(screen.queryByText(/^Takes the place/)).toBeNull();
-});
+test.each(["Fix that", ""])(
+  "leaving the edit gives the box back as it was for %j",
+  async (caption) => {
+    const app = await start(undefined, caption);
+    await app.user.type(await box(), "and this");
+    await choose(app, 1, "Edit and send again");
+    await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+    expect((await box()).value).toBe("and this");
+    expect(files()).toHaveLength(1);
+    expect(screen.queryByText(/^Takes the place/)).toBeNull();
+  },
+);
 
 test("an edit that did not go out waits in the box and still takes the message's place", async () => {
   const app = await start();
@@ -120,6 +123,25 @@ test("an edit that did not go out waits in the box and still takes the message's
     "one",
   );
 });
+
+test.each([false, true])(
+  "undoing Go back keeps an earlier attachment when the restored copy was removed (%s)",
+  async (remove) => {
+    const app = await start();
+    await choose(app, 1, "Edit and send again");
+    await app.user.type(await box(), "!");
+    await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+    expect(files()).toHaveLength(2);
+    await choose(app, 1, "Go back to here");
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    if (remove)
+      await app.user.click(screen.getAllByRole("button", { name: "Remove plan.txt" })[0]!);
+    await app.user.click(undo);
+    await waitFor(() => expect(shown("Fixed.")).toBe(true));
+    expect((await box()).value).toBe("Fix that!");
+    expect(files()).toHaveLength(2);
+  },
+);
 
 test("going back puts the words into the box, and undo takes them out again", async () => {
   const app = await start();

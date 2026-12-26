@@ -24,11 +24,15 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
   const set = (change: Partial<MachinesState>) => {
     if (change.machines) {
       followServerIds(state.machines, change.machines);
-      for (const { id, route, active } of state.machines) {
+      for (const { id, route, active, serverId } of state.machines) {
         const next = change.machines.find((row) => row.id === id);
         if (!next) {
           deleteMachineDrafts(id);
-        } else if (route !== next.route || (active && !next.active)) closeMachineDrafts(id);
+        } else if (serverId && next.serverId && serverId !== next.serverId) {
+          closeMachineDrafts(id);
+        } else if (active && !next.active) {
+          closeMachineDrafts(id, true);
+        } else if (route !== next.route) closeMachineDrafts(id);
       }
     }
     state = { ...state, ...change };

@@ -304,6 +304,7 @@ test("tools are offered, installed and cancelled through the handlers", async ()
   const asked: string[] = [];
   const offer = { offer: "offer-1", download: 10, disk: 20, terms: "Terms" };
   platform.setup = {
+    busy: false,
     moreVersions: async () => [{ version: "15", download: 10 }],
     offer: async (version) => ({ ...offer, ...(version && { terms: version }) }),
     install: async (name, emulator) => {

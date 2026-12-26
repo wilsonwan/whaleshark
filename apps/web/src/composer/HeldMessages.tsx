@@ -1,13 +1,20 @@
 import { X } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import type { QueueEntry } from "../sessions";
+import { useEffect, useEffectEvent, useId, useState } from "react";
+import type { AgentCapabilities, QueueEntry } from "../sessions";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
-import { changeLeftText, keepWords, unsavedText, type Draft, type KeptWhy } from "./drafts";
+import {
+  changeLeftText,
+  keepEdit,
+  editDraft,
+  readyFiles,
+  unsavedText,
+  type Draft,
+  type KeptWhy,
+} from "./drafts";
 import { useLeaving } from "./leaving";
-import { tooLong } from "./length";
 import { arrivedAs, canChange, type Shown, type unsentFor } from "./unsent";
 import { fullText, type UnsentMessage } from "./unsent-store";
 import { EditedRow, RemovedRow, rowTextLimit } from "./WaitingRow";
@@ -39,6 +46,7 @@ export function HeldMessages({
   messages,
   entries,
   draft,
+  capabilities,
   onChange,
   onDone,
 }: {
@@ -47,16 +55,16 @@ export function HeldMessages({
   /** What waits on the server, where a message may stand already. */
   entries: readonly QueueEntry[];
   draft: Draft;
+  capabilities: AgentCapabilities;
   /** Called when something may go out that could not before. */
   onChange: () => void;
   onDone: () => void;
 }) {
   const ids = useId();
-  const [editing, setEditing] = useState<UnsentMessage>();
-  const written = useRef("");
+  const [editing, setEditing] = useState<{ message: UnsentMessage; draft: Draft }>();
   const [removals, setRemovals] = useState<readonly Removed[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
-  const edited = editing?.key;
+  const edited = editing?.message.key;
   const holdBack = useEffectEvent((key: string, holds: boolean) => {
     unsent.edit(key, holds);
     if (!holds) onChange();
@@ -68,8 +76,7 @@ export function HeldMessages({
   }, [edited]);
 
   const loseEdit = (why: KeptWhy) => {
-    const text = written.current;
-    if (editing && text !== editing.text) keepWords(draft, text, why);
+    if (editing) keepEdit(draft, editing.draft, editing.message.text, why);
     setEditing(undefined);
     setFailure(null);
   };
@@ -130,19 +137,19 @@ export function HeldMessages({
               />
             );
           const mine = canChange(message) ? (message as UnsentMessage) : null;
-          if (mine && edited === key)
+          if (mine && editing && edited === key)
             return (
               <EditedRow
                 key={key}
                 entry={asEntry(mine)}
-                written={(text) => {
-                  written.current = text;
-                  setFailure(null);
-                }}
-                onSave={(text, files) => {
-                  const problem = tooLong(text, message.excerpts);
-                  setFailure(problem);
-                  if (!problem && unsent.replace(key, text, files)) stopEditing();
+                draft={editing.draft}
+                capabilities={capabilities}
+                onChange={() => setFailure(null)}
+                onSave={() => {
+                  const { text, chips } = editing.draft.read();
+                  const problem = unsent.replace(key, text, readyFiles(chips));
+                  if (problem === null) stopEditing();
+                  else if (problem) setFailure(problem);
                   return Promise.resolve();
                 }}
                 onCancel={stopEditing}
@@ -162,8 +169,8 @@ export function HeldMessages({
                   aria-describedby={ids + key}
                   className="flex min-h-7 min-w-0 flex-1 cursor-text items-center rounded-row text-left"
                   onClick={() => {
-                    written.current = mine.text;
-                    setEditing(mine);
+                    if (editing) loseEdit({ failure: unsavedText });
+                    setEditing({ message: mine, draft: editDraft(mine.text, mine.files) });
                   }}
                 >
                   {text}

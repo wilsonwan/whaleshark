@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
@@ -58,6 +59,8 @@ private constructor(
     private val localName = source?.name
     private val localSize = source?.size
     private val localKind = if (source?.image == true) AttachmentKind.IMAGE else AttachmentKind.FILE
+    val pasted = source?.pasted
+    var pasteRange: TextRange? = null
     val shared = source?.takeIf { it.shared }
     private var job: Job? = null
     val ready
@@ -107,7 +110,12 @@ private constructor(
         }
     }
 
-    fun upload(machine: MachineSessions, connection: Connected, agent: () -> String?) {
+    fun upload(
+        machine: MachineSessions,
+        connection: Connected,
+        refused: () -> Unit = {},
+        agent: () -> String?,
+    ) {
         val file = source ?: return
         if (job != null) return
         val retry = state is ChipState.Failed
@@ -132,11 +140,15 @@ private constructor(
                         }
                     when (result) {
                         is SessionResult.Success -> {
+                            pasteRange = null
                             state = ChipState.Ready(result.value)
                             file.release()
                             source = null
                         }
-                        is SessionResult.Failure -> state = ChipState.Failed(result.message)
+                        is SessionResult.Failure -> {
+                            state = ChipState.Failed(result.message)
+                            refused()
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     state = ChipState.Failed("The upload was interrupted. Try again.")

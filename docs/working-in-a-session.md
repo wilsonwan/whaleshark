@@ -20,6 +20,9 @@ should be and what must stay as it is.
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+- A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
+  if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
+  or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).
 - Press **+**, then **Saved prompts** to keep a text that you use often. It begins with what stands in
   the box. Press a prompt to put it into the box, where you can still change it. Under a message of
   your own, **Save as prompt** does the same. On the phone, press and hold the message for it. Your
@@ -32,6 +35,8 @@ should be and what must stay as it is.
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.
+- If a recording fails to upload, reconnect or make room in the message, then press **Try again**
+  beside the recording.
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
@@ -134,13 +139,16 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 ## Steer, queue and stop
 
-You can write while the agent works.
+You can write while the agent works. Here is what Send does by default.
 
 | What you want                      | Desktop                | Phone                                      |
 | ---------------------------------- | ---------------------- | ------------------------------------------ |
 | Correct it now                     | **Send now**, or Enter | **Send now**                               |
 | Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**               | **Stop**                                   |
+
+In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
+**Tell it at once** for Send and Enter. For the other choice, press Alt+Enter or hold Send on the phone.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
@@ -179,6 +187,10 @@ On the desktop, press **Tools pane** and open **Changes**. Choose what to see: *
 session**, **Not committed** or **Against base branch**. On the phone, choose
 **Changes** in the menu of a session: all changed files are on one page, and tapping the name of a
 file folds it. A changed picture shows before and after.
+
+Choose **Commits** to see the commits since the base branch, 50 at a time, with new commits
+appearing at the top as the agent works. Pick one to see what it changed, compared with its first
+parent for a merge.
 
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
@@ -471,5 +483,7 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-Press Ctrl+K to find a session, a folder or a command. The menu of a session has **Pin**,
-**Snooze** and **Archive**. An archived session is not deleted.
+Press Ctrl+K to find a session, a folder or a command. In conversations, `"connection lost" timeout`
+finds messages with those two words together in that order and `timeout` anywhere in the message.
+
+The menu of a session has **Pin**, **Snooze** and **Archive**. An archived session is not deleted.

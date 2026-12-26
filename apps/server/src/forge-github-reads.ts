@@ -1,5 +1,6 @@
 import {
   errorCode,
+  forgeCommentText,
   type ForgeIssueFilter,
   type ForgePullRequestFilter,
   type ForgeThread,
@@ -8,8 +9,10 @@ import {
 import type { ForgeRepository, ForgeRequest, PullRequest, Checks, ForgePage } from "./forge.ts";
 import { readWatch } from "./forge-github-watch.ts";
 import { fillBodies } from "./forge-bodies.ts";
-import { record } from "./forge-github-fields.ts";
+import { pathOf, record } from "./forge-github-fields.ts";
 import {
+  canWrite,
+  team,
   commentBody,
   comment,
   conversation,
@@ -51,10 +54,7 @@ function item(data: Node, number: number, kind: "Issue" | "PullRequest") {
     throw new MethodError(errorCode.notFound, `#${number} is ${other}.`);
   }
   if (value.number !== number) invalid();
-  const write =
-    repo.viewerPermission === "WRITE" ||
-    repo.viewerPermission === "MAINTAIN" ||
-    repo.viewerPermission === "ADMIN";
+  const write = canWrite(repo);
   return { repo, value, write };
 }
 
@@ -172,7 +172,7 @@ export abstract class GitHubReads {
       (data) => {
         const { value, write } = item(data, number, "Issue");
         return {
-          ...issueDetail(value, write),
+          ...issueDetail(value, write, repository),
           ...closingPullRequests(value.closedByPullRequestsReferences, repository),
         };
       },
@@ -224,8 +224,17 @@ export abstract class GitHubReads {
       after = page;
     } while (after && unresolved.length < 100);
     const pull = { ...detail, checks, threads: [...unresolved, ...resolved] };
-    await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"));
-    return pull;
+    await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"), pull.reviews);
+    return {
+      ...pull,
+      reviews: pull.reviews.map(({ author, state, submittedAt, body, cut }) => ({
+        author,
+        state,
+        submittedAt,
+        body: forgeCommentText(body),
+        cut,
+      })),
+    };
   }
 
   protected changedFileCount(repository: ForgeRepository, number: number, request: ForgeRequest) {
@@ -300,16 +309,23 @@ export abstract class GitHubReads {
     });
   }
 
-  async listChoices(repository: ForgeRepository, request: ForgeRequest) {
+  async listChoices(
+    repository: ForgeRepository,
+    request: ForgeRequest,
+    reviewers = false,
+    after?: string,
+    teamOffset = 0,
+  ) {
+    let organization = teamOffset > 0;
     const result: Result<"forge.choices"> = {
       labels: { items: [], more: false },
       milestones: { items: [], more: false },
       assignable: { items: [], more: false },
     };
     let labels: string | null = null;
-    let people: string | null = null;
+    let people: string | null = after || null;
     for (let i = 0; i < 5; i++) {
-      const first = i === 0;
+      const first = i === 0 && after === undefined;
       const getLabels = first || !!labels;
       const getPeople = first || !!people;
       if (!getLabels && !getPeople) break;
@@ -320,6 +336,7 @@ export abstract class GitHubReads {
         { ...location(repository), labels, people, getLabels, getPeople, first },
         (data) => {
           const repo = record(data.repository ?? missing());
+          if (first && reviewers) organization = record(repo.owner).__typename === "Organization";
           if (first)
             for (const group of [repo.open, repo.closed]) {
               result.milestones.items.push(...nodes(group, 100).map(milestone));
@@ -336,8 +353,32 @@ export abstract class GitHubReads {
         },
       );
     }
+    if (organization) {
+      try {
+        result.teams = { items: [], more: false };
+        for (let page = teamOffset + 1; page <= teamOffset + 5; page++) {
+          const groups = await this.runner.api(
+            request,
+            "listChoices",
+            pathOf(repository) + "/teams?per_page=100&page=" + page,
+            (json) => (Array.isArray(json) && json.length <= 100 ? json.map(team) : invalid()),
+          );
+          result.teams.items.push(...groups);
+          result.teams.more = groups.length === 100;
+          if (groups.length < 100) break;
+        }
+      } catch (error) {
+        if (
+          !(error instanceof MethodError) ||
+          (error.code !== errorCode.forgeNoPermission && error.code !== errorCode.notFound)
+        )
+          throw error;
+        delete result.teams;
+      }
+    }
     result.labels.more = !!labels;
     result.assignable.more = !!people;
+    if (reviewers && people) result.next = people;
     return result;
   }
 }

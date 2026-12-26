@@ -1,7 +1,8 @@
-import type { Result } from "@whaleshark/protocol";
+import type { Entity, Result } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
+import { deferred } from "../test/agents";
 import type { Computer } from "../test/hub";
 import { openApp } from "../test/hub-app";
 import { agent, flush, machine, sessionEntity } from "../test/server";
@@ -15,7 +16,7 @@ beforeEach(() => {
 
 type Choice = Result<"computerLinks.choose">;
 
-const atlas = (id: string) => ({
+const atlas = (id: string): Entity => ({
   kind: "project",
   id,
   seq: 1,
@@ -28,6 +29,13 @@ async function start(shares = true) {
   const { user, computers } = openApp(["Kiln", "Lamp"], (all) => {
     for (const [index, one] of all.entries()) {
       const entities = [machine(one.name, 1), atlas(`p${index + 1}`)];
+      if (index === 1)
+        entities.push({
+          kind: "project",
+          id: "p3",
+          seq: 1,
+          data: { name: "local", path: "/work/local", trust: "ask" },
+        });
       Object.assign(one.answers, {
         "directory.subscribe": () => ({ epoch: "e", seq: 1, reset: true, entities }),
         "agents.list": () => ({ agents: [agent("fake", "Fake")] }),
@@ -106,6 +114,34 @@ test("it says that it waits in line, goes on by itself, and can be stopped", asy
     .map((one) => (one as { ticket: string }).ticket);
   expect(tickets[0]).toBe(tickets[1]);
   expect(tickets[2]).not.toBe(tickets[0]);
+});
+
+test("changing folders stops the wait and keeps the replacement message", async () => {
+  const h = await start();
+  act(() => chooseTarget(h.lamp.connection));
+  const choice = deferred<Choice>();
+  let waiting = true;
+  h.answers(() => {
+    if (!waiting) return choice.promise;
+    waiting = false;
+    return { state: "waiting", place: 1 };
+  });
+  await h.send("Build it");
+  await screen.findByText(/All computers are full/);
+  await h.user.click(screen.getByRole("combobox", { name: "Folder" }));
+  await h.user.click(await screen.findByRole("option", { name: "local" }));
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await h.user.clear(box);
+  await h.user.type(box, "New message");
+  await act(async () => {
+    choice.resolve({ state: "chosen", computer: h.kiln.id });
+    await flush();
+  });
+  expect(h.kiln.of("sessions.start")).toEqual([]);
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+    "New message",
+  );
 });
 
 test("it says why no computer can take the session, and keeps the text", async () => {

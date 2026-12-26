@@ -6,7 +6,7 @@ import { directorySummary } from "../connection";
 import { showView } from "../history/history";
 import { ConnectionIcon } from "../machines/ConnectionIcon";
 import type { MachinesStore } from "../machines/store";
-import { newMachine, newSessionKey, selectTarget } from "../new-session/memory";
+import { chooseTarget, newMachine, newSessionKey } from "../new-session";
 import { showProject } from "../projects";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
@@ -102,7 +102,7 @@ export function projectChoice(state: SourceState | undefined, entry: JoinedProje
         : "New session",
     icon: <ProjectIcon project={project.id} name={entry.name} />,
     run: () => {
-      selectTarget(project.machine, project.id);
+      chooseTarget(project.machine, project.id);
       showView({ kind: "new" });
       focusComposer(newSessionKey);
       closePalette({ focus: () => composerOf(newSessionKey) });

@@ -97,6 +97,7 @@ class ServiceVoice internal constructor(service: String, hasModels: Boolean = tr
 /** The settings of the shared list that this app has a control for. */
 object Settings {
     val theme = word("theme", "system", "system", "light", "dark")
+    val waitForEnd = yesNo("sessions.waitForEnd", false)
     val fetchFirst = yesNo("newSession.fetchFirst", true)
 
     /** Reads as every name that is stored, also one unknown here, and then the names missing. */
@@ -199,6 +200,7 @@ object Settings {
     internal val all =
         (listOf(
                 theme,
+                waitForEnd,
                 fetchFirst,
                 sidebarOrder,
                 sidebarForge,

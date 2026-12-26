@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type LinkedComputers, useLinked } from "../hub";
 import {
   entryOf,
@@ -54,19 +54,20 @@ export function useAutomatic(
   const [place, setPlace] = useState<number | null>(null);
   const [isSeeking, setSeeking] = useState(false);
   const search = useRef<symbol>(undefined);
-  const stop = () => {
+  const stop = useCallback(() => {
     search.current = undefined;
     setPlace(null);
     setSeeking(false);
-  };
-  useEffect(() => () => void (search.current = undefined), []);
+  }, []);
 
   const { forMachine } = source;
   const seats = seatsOf(state, project);
   const shares = (computer: string) => !!picture?.states.get(computer)?.shares;
   const own = [...seats].find(([, { machine }]) => machine.id === source.machineId)?.[0];
   const asked = own !== undefined && shares(own) ? own : [...seats.keys()].find(shares);
-  if (!linked || !forMachine || asked === undefined) return undefined;
+  const available = !!linked && !!forMachine && asked !== undefined;
+  useLayoutEffect(() => stop, [project, available, stop]);
+  if (!available) return undefined;
 
   /** Undefined when the person stopped it, and a text when no computer can take it. */
   async function find(request: StartRequest): Promise<Seat | string | undefined> {

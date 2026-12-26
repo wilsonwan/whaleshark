@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   defaultMissionRules,
   defaultMissionSessions,
@@ -33,7 +34,14 @@ import {
   type StoredMission,
   type StoredPart,
 } from "./store.ts";
-import { beginText, coordinatorBrief, maxReportLength, newsText, partBrief } from "./words.ts";
+import {
+  beginText,
+  coordinatorBrief,
+  maxReportLength,
+  newsText,
+  partBrief,
+  projectUpdate,
+} from "./words.ts";
 
 /** News that comes within this time of each other is told together. */
 export const quietMs = 5000;
@@ -58,7 +66,7 @@ interface Options {
   db: DatabaseSync;
   directory: Directory;
   sessions: Sessions;
-  items: Pick<SessionStore, "itemKind" | "page">;
+  items: Pick<SessionStore, "itemKind" | "page" | "session">;
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
@@ -92,9 +100,11 @@ export class Missions {
   #options: Options;
   #store: MissionStore;
   #members = new Map<string, Member>();
+  #briefs = new WeakMap<Member, Pick<StoredMission, "goal" | "rules">>();
   #timers = new Map<string, unknown>();
+  #archiving = new Set<string>();
   #busy = new Set<string>();
-  #starting = new Map<string, Set<{ session?: string }>>();
+  #starting = new Map<string, Map<string, string | undefined>>();
   #failures = new Map<string, number>();
   /** Not before then is a coordinator woken that could not be woken. */
   #retryAt = new Map<string, number>();
@@ -148,7 +158,8 @@ export class Missions {
     for (let depth = 0; id && depth <= 8; depth++) {
       const member = this.#members.get(id);
       if (member) return member;
-      id = this.#data(id)?.parent;
+      const data = this.#data(id);
+      id = data ? data.parent : this.#options.items.session(id)?.parent;
     }
     return undefined;
   }
@@ -208,8 +219,9 @@ export class Missions {
     const { data } = current;
     const { mission } = owner;
     if (previous?.data.request?.id !== data.request?.id) this.#publish(mission);
-    if (owner.session !== current.id || data.archivedAt != null) return;
-    if (previous && previous.data.mode !== data.mode) this.#modeChanged(owner, data);
+    if (owner.session !== current.id) return;
+    if (previous?.data.mode !== data.mode) this.#modeChanged(owner, data);
+    if (data.archivedAt != null) return;
     if (owner.part === null) {
       if (previous && runs(previous.data.state) && !runs(data.state)) this.#rested(owner, data);
       return;
@@ -218,7 +230,8 @@ export class Missions {
   }
 
   #partChanged(member: Member, before: Session, data: Session): void {
-    if (this.#store.find(member.mission)?.archivedAt != null) return;
+    if (this.#archiving.has(member.mission) || this.#store.find(member.mission)?.archivedAt != null)
+      return;
     const { session, mission } = member;
     if (data.request && data.request.id !== before.request?.id) this.#waits(member, data);
     else if (before.request && !data.request && runs(data.state))
@@ -322,12 +335,13 @@ export class Missions {
     }
   }
 
-  #modeChanged(member: Member, { mode }: Session): void {
+  #modeChanged(member: Member, { mode, archivedAt }: Session): void {
     if (member.part !== null || mode === undefined) return;
     const mission = this.#store.get(member.mission);
     if (mission.mode !== mode)
       this.#store.save({ ...mission, mode: mode as NonNullable<Definition["mode"]> });
-    this.#background(this.#lowerParts(member.mission));
+    if (archivedAt == null && mission.archivedAt === null)
+      this.#background(this.#lowerParts(member.mission));
   }
 
   /** Brings every session of a part down to the permission mode of the coordinator. */
@@ -353,12 +367,21 @@ export class Missions {
   #ceiling(mission: string): PermissionMode | undefined {
     const coordinator = this.#coordinator(mission);
     const mode = coordinator && this.#data(coordinator.session)?.mode;
-    return mode as PermissionMode | undefined;
+    return (mode as PermissionMode | undefined) ?? this.#store.get(mission).mode;
+  }
+
+  workerCeiling(session: string): PermissionMode | undefined {
+    const member = this.#owner(session);
+    if (!member) return undefined;
+    if (this.#archiving.has(member.mission))
+      throw new ActionError(errorCode.sessionBusy, "The project is being archived");
+    this.#activeMission(member.mission);
+    return member.part !== null ? this.#ceiling(member.mission) : undefined;
   }
 
   /** Refuses a permission mode that a person or an agent wants for a session of a part. */
   checkMode({ session, mode }: { session: string; mode: PermissionMode }): void {
-    const member = this.#members.get(session);
+    const member = this.#owner(session);
     const ceiling = member && member.part !== null && this.#ceiling(member.mission);
     if (ceiling && higher(mode, ceiling))
       throw new MethodError(
@@ -415,8 +438,8 @@ export class Missions {
     );
   }
 
-  #holdsPlace({ mission, session }: Member): boolean {
-    return [...(this.#starting.get(mission) ?? [])].some((place) => place.session === session);
+  #holdsPlace({ mission, session, part }: Member): boolean {
+    return part !== null && this.#starting.get(mission)?.get(part) === session;
   }
 
   #running(mission: string): number {
@@ -429,10 +452,15 @@ export class Missions {
     return running.length + (this.#starting.get(mission)?.size ?? 0);
   }
 
-  #checkRoom(id: string): void {
-    const { maxSessions, archivedAt } = this.#store.get(id);
-    if (archivedAt !== null)
+  #activeMission(id: string): StoredMission {
+    const mission = this.#store.get(id);
+    if (mission.archivedAt !== null || this.#archiving.has(id))
       throw new ActionError(errorCode.sessionArchived, "The project is archived");
+    return mission;
+  }
+
+  #checkRoom(id: string): void {
+    const { maxSessions } = this.#activeMission(id);
     if (this.#running(id) >= maxSessions)
       throw new SessionLimitError(
         errorCode.limitReached,
@@ -496,7 +524,8 @@ export class Missions {
     const mission = this.coordinated(session);
     const part = this.#store.parts(mission.id).find(({ id }) => id === partId);
     if (!part) throw new ActionError(errorCode.notFound, "The project has no part with that id");
-    if (part.session && runs(this.#data(part.session)?.state))
+    const places = this.#starting.get(mission.id) ?? new Map<string, string | undefined>();
+    if (places.has(part.id) || (part.session && runs(this.#data(part.session)?.state)))
       throw new ActionError(
         errorCode.sessionBusy,
         "A session works on this part already. Write to it with session_send",
@@ -505,9 +534,7 @@ export class Missions {
     const at = folder === undefined ? folders[0] : folders.find(({ id }) => id === folder);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     this.#checkRoom(mission.id);
-    const place: { session?: string } = {};
-    const places = this.#starting.get(mission.id) ?? new Set();
-    this.#starting.set(mission.id, places.add(place));
+    this.#starting.set(mission.id, places.set(part.id, undefined));
     return {
       part,
       folder: at.id,
@@ -515,11 +542,11 @@ export class Missions {
       link: {
         created: (id: string) => {
           this.#join(id, mission.id, part.id);
-          place.session = id;
+          places.set(part.id, id);
         },
       },
       release: (started: boolean) => {
-        places.delete(place);
+        places.delete(part.id);
         const now = this.#store.parts(mission.id).find(({ id }) => id === part.id);
         if (started && now) this.changePart(mission.id, { ...now, state: "working" });
         else this.#touch(mission.id);
@@ -528,6 +555,7 @@ export class Missions {
   }
 
   #join(session: string, mission: string, part: string | null): void {
+    this.#activeMission(mission);
     const member = { session, mission, part, state: "idle" };
     this.#store.addMember(member);
     this.#members.set(session, member);
@@ -591,6 +619,12 @@ export class Missions {
         errorCode.notAllowed,
         "This project has no end, so it is never reached",
       );
+    const coordinator = this.#coordinator(id);
+    if (!coordinator || this.#briefs.get(coordinator)?.goal !== mission.goal)
+      throw new ActionError(
+        errorCode.notAllowed,
+        "The goal changed. Check the new goal on your next turn.",
+      );
     const parts = this.#store.parts(id);
     const open = parts.filter(({ state }) => state !== "done");
     if (!parts.length || open.length)
@@ -624,11 +658,24 @@ export class Missions {
     this.#touch(id);
   }
 
-  /** What an agent reads before the first message of its conversation, or undefined for none. */
-  brief(session: string): string | undefined {
+  brief(session: string, isNew: boolean) {
     const member = this.#members.get(session);
     const mission = member && this.#store.find(member.mission);
     if (!mission) return undefined;
+    const previous = this.#briefs.get(member);
+    const { goal, rules } = mission;
+    if (!isNew && previous?.goal === goal && previous.rules === rules) return undefined;
+    const text = isNew ? this.#firstBrief(member, mission) : projectUpdate(goal, rules);
+    this.#briefs.set(member, { goal, rules });
+    return this.#options.sessions.hideGiven(text);
+  }
+
+  forgetBrief(session: string): void {
+    const member = this.#members.get(session);
+    if (member) this.#briefs.delete(member);
+  }
+
+  #firstBrief({ session, part }: Member, mission: StoredMission) {
     const parts = this.#store.parts(mission.id);
     const around = {
       mission,
@@ -639,18 +686,13 @@ export class Missions {
         .map(({ name }) => name)
         .filter((name) => name !== missionIndexFile),
     };
-    if (member.part !== null)
-      return this.#options.sessions.hideGiven(
-        partBrief({ ...around, part: parts.find(({ id }) => id === member.part) }),
-      );
-    return this.#options.sessions.hideGiven(
-      coordinatorBrief({
-        ...around,
-        parts,
-        asks: this.#store.asks(mission.id),
-        items: this.#newest(session),
-      }),
-    );
+    if (part !== null) return partBrief({ ...around, part: parts.find(({ id }) => id === part) });
+    return coordinatorBrief({
+      ...around,
+      parts,
+      asks: this.#store.asks(mission.id),
+      items: this.#newest(session),
+    });
   }
 
   *#newest(session: string): Generator<TimelineItem> {
@@ -667,8 +709,28 @@ export class Missions {
     }
   }
 
-  #folders({ folders }: Pick<StoredMission, "folders">) {
-    return folders.flatMap((id) => this.#options.project(id) ?? []);
+  #folders({ id, folders }: Pick<StoredMission, "id" | "folders">) {
+    const coordinator = this.#coordinator(id);
+    const first = coordinator && this.#options.sessions.scheduleTarget(coordinator.session).project;
+    const ordered = first ? new Set([first, ...folders]) : folders;
+    return [...ordered]
+      .flatMap((folder) => this.#options.project(folder) ?? [])
+      .slice(0, missionLimits.folders);
+  }
+
+  #pulls(session: string) {
+    return this.#options.sessions.links
+      .pulls(session)
+      .map(({ pullRequest: { number, state } }) => ({ number, state }));
+  }
+
+  beforePullChange(session: string) {
+    const member = this.#members.get(session);
+    if (member?.part == null) return undefined;
+    const before = this.#pulls(session);
+    return () => {
+      if (!isDeepStrictEqual(before, this.#pulls(session))) this.#touch(member.mission);
+    };
   }
 
   #touch(id: string): void {
@@ -711,7 +773,7 @@ export class Missions {
     const { clock } = this.#options;
     clock.clearTimeout(this.#timers.get(id));
     this.#timers.delete(id);
-    if (this.#closed || this.#busy.has(id)) return;
+    if (this.#closed || this.#busy.has(id) || this.#archiving.has(id)) return;
     const mission = this.#store.find(id);
     if (!mission || mission.archivedAt !== null) return;
     const wait = this.#wait(mission);
@@ -825,6 +887,11 @@ export class Missions {
       [missionLink]: {
         created: (id: string) => {
           created();
+          if (this.#folders(this.#store.get(mission.id))[0]?.id !== folder.id)
+            throw new MethodError(
+              errorCode.conflict,
+              "The first folder changed while the coordinator was starting.",
+            );
           this.#join(id, mission.id, null);
         },
       },
@@ -897,7 +964,7 @@ export class Missions {
     const data = entity?.data;
     return {
       ...mission,
-      folders: this.#folders(this.#store.get(id)).map((folder) => folder.id),
+      folders: this.#folders(mission).map((folder) => folder.id),
       session,
       ...(data && {
         coordinator: {
@@ -918,10 +985,26 @@ export class Missions {
       if (mission.mode) await this.#checkWorker(folder.id, worker, mission.mode);
       else await this.#options.check({ project: folder.id, ...chosen(worker) });
     }
-    const next = { ...this.#store.get(id), ...changes };
-    if (next.endless) Object.assign(next, { state: "working", reached: null });
-    this.#store.save(next);
     const coordinator = this.#coordinator(id);
+    if (
+      changes.folders &&
+      coordinator &&
+      changes.folders[0] !== this.#options.sessions.scheduleTarget(coordinator.session).project
+    )
+      throw new MethodError(errorCode.notAllowed, "Keep the coordinator’s folder first.");
+    const current = this.#store.get(id);
+    if (
+      changes.folders?.length === missionLimits.folders &&
+      isDeepStrictEqual(
+        changes.folders,
+        this.#folders(current).map((folder) => folder.id),
+      )
+    )
+      delete changes.folders;
+    const next = { ...current, ...changes };
+    if (next.endless || next.goal !== current.goal)
+      Object.assign(next, { state: "working", reached: null });
+    this.#store.save(next);
     if (changes.title !== undefined && coordinator)
       this.#options.sessions.rename({ session: coordinator.session, title: changes.title });
     this.#touch(id);
@@ -930,7 +1013,6 @@ export class Missions {
   }
 
   get({ id }: ParsedParams<"missions.get">): Result<"missions.get"> {
-    const { links } = this.#options.sessions;
     const members = this.#membersOf(id);
     return {
       mission: this.#read(id),
@@ -938,9 +1020,8 @@ export class Missions {
         ...part,
         pullRequests: members
           .filter((member) => member.part === part.id)
-          .flatMap(({ session }) => links.pulls(session))
-          .slice(-50)
-          .map(({ pullRequest: { number, state } }) => ({ number, state })),
+          .flatMap(({ session }) => this.#pulls(session))
+          .slice(-50),
       })),
       decisions: this.#store.decisions(id),
       asks: this.#store.asks(id),
@@ -951,37 +1032,60 @@ export class Missions {
   async archive({ id, archived }: ParsedParams<"missions.archive">) {
     const mission = this.#store.get(id);
     const { sessions, clock } = this.#options;
-    if ((mission.archivedAt !== null) === archived) return { mission: this.#read(id) };
-    if (archived) {
-      this.#store.save({ ...mission, archivedAt: clock.now() });
-      this.#arm(id);
-      for (const { session } of this.#membersOf(id)) {
-        if (sessions.isArchived(session)) continue;
-        await sessions.stop({ session });
-        await sessions.archive({ session, archived: true });
-        this.#store.setPutAway(session, true);
-      }
-    } else {
-      for (const session of this.#store.putAway(id)) {
-        if (sessions.isArchived(session)) await sessions.archive({ session, archived: false });
-        this.#store.setPutAway(session, false);
-      }
-      this.#store.save({ ...this.#store.get(id), archivedAt: null });
-    }
-    this.#touch(id);
+    if (this.#archiving.has(id))
+      throw new MethodError(errorCode.sessionBusy, "The project is being archived");
+    if (
+      (mission.archivedAt !== null) === archived &&
+      (!archived || this.#membersOf(id).every(({ session }) => sessions.isArchived(session)))
+    )
+      return { mission: this.#read(id) };
+    this.#archiving.add(id);
     this.#arm(id);
+    try {
+      if (archived) {
+        for (const { session } of this.#membersOf(id)) {
+          if (sessions.isArchived(session)) continue;
+          await sessions.stop({ session });
+          await sessions.archive({ session, archived: true }, () =>
+            this.#store.setPutAway(session, true),
+          );
+        }
+        if (this.#membersOf(id).some(({ session }) => !sessions.isArchived(session)))
+          throw new MethodError(
+            errorCode.sessionBusy,
+            "The sessions of the project changed. Archive the project again.",
+          );
+      } else {
+        for (const session of this.#store.putAway(id)) {
+          if (sessions.isArchived(session)) await sessions.archive({ session, archived: false });
+          this.#store.setPutAway(session, false);
+        }
+      }
+      const archivedAt = archived ? (mission.archivedAt ?? clock.now()) : null;
+      this.#store.save({ ...this.#store.get(id), archivedAt });
+    } finally {
+      this.#archiving.delete(id);
+      this.#touch(id);
+      this.#arm(id);
+    }
     return { mission: this.#read(id) };
   }
 
   async answer({ id, ask, text }: ParsedParams<"missions.answer">) {
     const coordinator = this.#coordinator(id);
     const open = this.#store.asks(id).find((other) => other.id === ask);
-    if (open && text !== undefined && coordinator)
+    if (open && text !== undefined) {
+      if (!coordinator)
+        throw new MethodError(
+          errorCode.notFound,
+          "The project has no coordinator. Make sure it has a folder and try again when the coordinator starts.",
+        );
       await this.#options.send({
         session: coordinator.session,
         text: `“${open.text}”\n\n${text}`,
         delivery: "queue",
       });
+    }
     this.closeAsk(id, ask);
     return {};
   }

@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -95,6 +97,26 @@ class QueueStateTest {
 
     private fun send(action: SendAction = SendAction.SEND, draft: Draft = controls.draft) =
         controls.send(connection, draft, "fake", action)
+
+    @Test
+    fun queuedEditSavesThePastedFileAlongsideEarlierFiles() = runTest {
+        openEditable(listOf(queued(files = true)))
+        act(QueueAction.EDIT)
+        testScheduler.runCurrent()
+        val long = "paste".repeat(1001)
+        val input = controls.input
+        input.moveCaret(4)
+        input.type(TextFieldValue("next$long", TextRange(4 + long.length)))
+        testScheduler.runCurrent()
+        assertEquals("next", input.draft.text)
+        assertEquals(3, input.draft.attachments.size)
+        assertTrue(controls.sendWritten(SendAction.STEER) { 0 })
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("Z", "A", "upload-1"),
+            edits.single().getValue("attachments").jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
 
     @Test
     fun versionsCoalesceEvenWhenTheCountIsUnchanged() = runTest {

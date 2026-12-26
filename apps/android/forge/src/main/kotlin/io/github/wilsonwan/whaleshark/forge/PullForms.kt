@@ -13,6 +13,9 @@ fun PullDetail.offers(action: ForgeOperation, thread: String? = null): Boolean {
         COMMENT,
         REVIEW,
         LINE -> true
+        ASK,
+        AGAIN,
+        WITHDRAW -> viewer.canRequestReviews && (open || summary.state == "draft")
         EDIT -> viewer.canEdit
         CLOSE -> open || summary.state == "draft"
         REOPEN -> summary.state == "closed"
@@ -37,6 +40,16 @@ fun PullDetail.offers(action: ForgeOperation, thread: String? = null): Boolean {
     }
 }
 
+fun PullDetail.available(name: String, remove: Boolean = false): Boolean {
+    val team = '/' in name
+    val pending =
+        if (team) requestedTeams.any { it.slug.equals(name.substringAfter('/'), true) }
+        else requestedReviewers.any { it.login.equals(name, true) }
+    return pending == remove &&
+        (remove || !name.equals(summary.author?.login, true)) &&
+        name.substringAfter('/').matches(Regex("[a-zA-Z0-9_-]+"))
+}
+
 internal fun ForgeForm.fingerprint(): List<Byte> =
     java.security.MessageDigest.getInstance("SHA-256")
         .digest(request().params.toString().toByteArray())
@@ -57,6 +70,14 @@ private fun ForgeForm.validate(view: Browser): String? {
     if (!pull.offers(action, key.thread)) return "This action is no longer available."
     if (action in setOf(REVIEW, LINE, MERGE, UPDATE, ENABLE) && commit != pull.summary.headCommit)
         return "The head changed. Compare your work with the new head."
+    if (action in setOf(ASK, AGAIN, WITHDRAW)) {
+        if (reviewers.size !in 1..20) return "Choose up to 20 reviewers."
+        if (
+            reviewers.distinctBy { it.lowercase() }.size != reviewers.size ||
+                reviewers.any { !pull.available(it, action == WITHDRAW) }
+        )
+            return "Check the reviewers again."
+    }
     if (action == REVIEW) {
         if (
             event !in setOf("approve", "request-changes", "comment") ||
@@ -105,6 +126,15 @@ internal fun ForgeForm.pullRequest(): SessionCall<out ForgeChange> =
     with(place.destination) {
         val n = checkNotNull(number)
         when (action) {
+            ASK,
+            AGAIN,
+            WITHDRAW ->
+                requestReviews(
+                    n,
+                    reviewers.filterNot { '/' in it },
+                    reviewers.filter { '/' in it }.map { it.substringAfter('/') },
+                    action == WITHDRAW,
+                )
             COMMENT -> comment(n, body)
             EDIT -> editPull(n, checkNotNull(original).updatedAt, changedTitle, changedBody)
             CLOSE,

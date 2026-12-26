@@ -1,6 +1,6 @@
 import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { openSettings } from "../shell/overlays";
-import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
+import { act, renderHook, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import {
@@ -11,6 +11,9 @@ import {
   type Project,
   type Session,
   appFailures,
+  rememberIssue,
+  useIssueLink,
+  type StartOutcome,
   failed,
   ok,
   type Outcome,
@@ -39,9 +42,60 @@ import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { newSessionKey, remember } from "./memory";
+import { chooseTarget, startNewSession } from "./start";
+import { newSessionKey, remember, resetNewSession } from "./memory";
 
 beforeEach(useFastClock);
+
+async function switchBeforeReply(outcome: StartOutcome) {
+  resetNewSession();
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const start = vi.spyOn(source, "startSession").mockResolvedValue(outcome);
+  const recover = vi.fn();
+  const draft = draftFor(newSessionKey, "local");
+  draft.update({ text: "Build", issue: { project: "p1", number: 42 } });
+  const pending = startNewSession(
+    { ...source, forMachine: () => source },
+    { project: "p1", agent: "a", text: "Build", mode: null, model: null, thinkingLevel: null },
+    recover,
+  );
+  chooseTarget("lamp");
+  await pending;
+  return { draft, recover, key: start.mock.calls[0]![0].key };
+}
+
+test("after switching computers a lost reply goes to recovery with the original key", async () => {
+  const { draft, recover, key } = await switchBeforeReply({
+    outcome: "not-sent",
+    session: "new",
+    failure: { message: appFailures.timeout },
+  });
+  expect(recover).toHaveBeenCalledWith(
+    { machine: "local", session: "new" },
+    expect.objectContaining({ key, text: "Build", project: "p1" }),
+    expect.anything(),
+  );
+  expect(draft.read().text).toBe("");
+});
+
+test("after switching computers the session keeps its skipped files", async () => {
+  const copied = {
+    files: 1,
+    bytes: 4,
+    limit: null,
+    skippedCount: 1,
+    skipped: [{ path: "extra", reason: "unfamiliar" }],
+  };
+  await switchBeforeReply({ outcome: "started", session: "new", copied });
+  expect(draftFor("new", "local").read().copied).toEqual(copied);
+});
+
+test("after switching computers the session keeps its issue link", async () => {
+  rememberIssue("p1", { number: 42, state: "open", stateReason: null });
+  await switchBeforeReply({ outcome: "started", session: "new" });
+  const { result } = renderHook(() => useIssueLink(session("new")));
+  expect(result.current).toEqual({ number: 42, state: "open" });
+});
 
 const allModes = permissionModes.map((mode) => ({ mode, enforcedBy: "agent" as const }));
 
@@ -363,11 +417,38 @@ describe("sending", () => {
     expect(startSession).not.toHaveBeenCalled();
   });
 
+  test("a first message accepted without a key is not repeated after an upgrade", async () => {
+    const { user, source } = start();
+    const again = vi.spyOn(source, "send").mockResolvedValue(ok(undefined));
+    vi.spyOn(source, "startSession").mockImplementation(async () => {
+      source.put({ sessions: [session("new")] });
+      source.write("new", { id: "first", kind: "user", text: "Do it", time: Date.now() });
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        live: true,
+        machine: "test machine",
+        tooOld: false,
+        state: connectedState(2, undefined, [messageKeysFeature]),
+      });
+      return { outcome: "not-sent", session: "new", failure: { message: appFailures.timeout } };
+    });
+    await listed();
+    await user.type(field(), "Do it{Enter}");
+    await waitFor(() => expect(sessionView()).toBeTruthy());
+    expect(again).not.toHaveBeenCalled();
+    expect(screen.queryByRole("list", { name: "Messages that are not sent" })).toBeNull();
+  });
+
   test("a first message without an answer goes again with its key, and not back into a box", async () => {
     const { user, source } = start();
     const startSession = vi.spyOn(source, "startSession").mockImplementation(async () => {
       source.put({ sessions: [session("new")] });
-      return { outcome: "not-sent", session: "new", failure: { message: appFailures.timeout } };
+      return {
+        outcome: "not-sent",
+        session: "new",
+        keyed: true,
+        failure: { message: appFailures.timeout },
+      };
     });
     const again = vi.spyOn(source, "send").mockResolvedValue(ok(undefined));
     vi.spyOn(source, "getConnection").mockReturnValue({
@@ -577,6 +658,24 @@ describe("choosing the machine", () => {
     await user.click(first!);
     expect(await screen.findByRole("combobox", { name: "Folder or worktree" })).toBeTruthy();
     expect(list).toHaveBeenCalled();
+  });
+
+  test("a large paste uploads only to the chosen computer and starts with its file", async () => {
+    const { there, here, remote } = await sample();
+    const local = vi.spyOn(here, "upload");
+    const upload = vi.spyOn(there, "upload");
+    const start = vi.spyOn(there, "startSession");
+    await remote();
+    await waitFor(() => expect(screen.getByLabelText("Choose files or images")).toBeTruthy());
+    const text = "a".repeat(5001);
+    fireEvent.paste(message(), { clipboardData: { files: [], getData: () => text } });
+    await screen.findByRole("group", { name: /Pasted text.*ready/ });
+    expect(upload).toHaveBeenCalledOnce();
+    expect(local).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(send());
+    });
+    expect(start.mock.calls[0]?.[0].attachments).toHaveLength(1);
   });
 
   test("a remote start that is not sent acts only on the whole project and the right drafts", async () => {

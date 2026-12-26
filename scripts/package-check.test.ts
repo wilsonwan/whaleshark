@@ -1,7 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { testSignature } from "./test-release-signature.ts";
 import { writeServerRelease } from "./server-release.ts";
-import { existsSync, readFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  mkdtempSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
@@ -25,7 +33,8 @@ import {
   packageEnv,
   refusedSandbox,
 } from "./package-check.ts";
-import { debuggerOf, mountsOf } from "./package-restart-check.ts";
+import { forgetKept } from "../apps/desktop/src/update/images.ts";
+import { debuggerOf, mountsOf, replaceImage } from "./package-restart-check.ts";
 import { sandboxMessage } from "../apps/desktop/src/instance.ts";
 
 test("Node loads the package check without a bundler", () => {
@@ -303,4 +312,18 @@ test("the debugger of an app is known by its own id, and not before the file is 
   });
   for (const part of ["", "41501", "41501\n/devtools/browser/"])
     expect(debuggerOf(part)).toBeUndefined();
+});
+
+test("the restart check leaves only the new image after startup cleanup", ({ onTestFinished }) => {
+  const folder = mkdtempSync(join(tmpdir(), "restart-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const name = "pin.AppImage";
+  const path = join(folder, name);
+  const next = join(folder, ".next");
+  writeFileSync(path, "old", { mode: 0o700 });
+  writeFileSync(next, "new", { mode: 0o700 });
+  replaceImage(folder, name, next);
+  forgetKept(path, process.getuid!());
+  expect(readdirSync(folder)).toEqual([name]);
+  expect(readFileSync(path, "utf8")).toBe("new");
 });

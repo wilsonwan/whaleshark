@@ -8,7 +8,7 @@ import { releaseNotes } from "./update/notes";
 import { Requests } from "./update/requests";
 import { Updates } from "./update/controller";
 import { UpdateStore } from "./update/store";
-import { forgetKept, forgetTry, NotStarted } from "./update/images";
+import { forgetKept, forgetTry, NotStarted, prepareBackup } from "./update/images";
 import { ownArguments, passedOnArguments, Successor, updateTokenSwitch } from "./restart";
 import { updateBridge } from "./update/bridge";
 import { Forwards } from "./browser/forwards";
@@ -150,6 +150,19 @@ const installed = (list: typeof release) =>
     executable: process.execPath,
     env: process.env,
   });
+const appImage =
+  app.isPackaged && platform.name === "linux" ? process.env.APPIMAGE || undefined : undefined;
+if (appImage && !smoke && instance.kind === "default") {
+  try {
+    prepareBackup(
+      appImage,
+      new UpdateStore(join(app.getPath("appData"), "whaleshark")),
+      app.getVersion(),
+    );
+  } catch (error) {
+    log(`Could not prepare the version before: ${String(error)}`);
+  }
+}
 const copy = installed(release);
 const windows =
   copy?.platform === "windows" && platform.name === "windows"
@@ -166,8 +179,6 @@ const windows =
     : undefined;
 let appWindow: BrowserWindow | undefined;
 const successor = new Successor(process.argv, process.env);
-const appImage =
-  app.isPackaged && platform.name === "linux" ? process.env.APPIMAGE || undefined : undefined;
 async function replaceWith(image: string) {
   const window = appWindow;
   if (!window) throw new Error("The app has no window");
@@ -313,6 +324,7 @@ const hubWays = new HubWays({
   log,
 });
 const links = sshLinks({
+  instance: instance.kind === "other" ? instance.id : undefined,
   platform,
   files: ownSshFiles,
   prompts,
@@ -449,12 +461,17 @@ async function openWindow() {
   );
   appWindow = window;
   if (!areas.length) sizeWithoutScreen(window, place?.bounds);
-  if (place) {
-    const restore = () => restoreState(window, place.state);
-    if (startsHidden) window.once("show", restore);
-    else restore();
-  }
-  if (!smoke) window.on("close", () => rememberPlace(userData, window, log));
+  let shown = !startsHidden;
+  const restore = () => {
+    shown = true;
+    if (place) restoreState(window, place.state);
+  };
+  if (startsHidden) window.once("show", restore);
+  else restore();
+  if (!smoke)
+    window.on("close", () => {
+      if (shown) rememberPlace(userData, window, log);
+    });
   background?.attach(window);
   window.on("page-title-updated", (event) => event.preventDefault());
   attachUpdates?.(window);

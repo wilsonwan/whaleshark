@@ -123,6 +123,33 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun choosingTheSameMessageAgainKeepsTheEdit() = runTest {
+        show()
+        hold("message 2")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        hold("message 2")
+        choose("message-edit")
+        assertEquals("better words", controls.draft.text)
+        assertEquals("u2", controls.replacing)
+    }
+
+    @Test
+    fun switchingMessagesKeepsChangedWordsWithTheEarlierDraft() = runTest {
+        show()
+        box.performTextInput("half a thought")
+        hold("message 2")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        hold("message 3")
+        choose("message-edit")
+        box.assertTextContains("message 3")
+        tag("stop-replacing").performClick()
+        settle()
+        assertEquals("better words\n\nhalf a thought", controls.draft.text)
+    }
+
+    @Test
     fun theChangedMessageTakesThePlaceOfTheOldOne() = runTest {
         val fake = show()
         box.performTextInput("half a thought")
@@ -153,8 +180,7 @@ class GoingBackTest : ConversationFixture() {
         assertEquals("u2", sent.getValue("replaces").jsonPrimitive.content)
     }
 
-    @Test
-    fun theFilesOfTheMessageGoAgain() = runTest {
+    private suspend fun TestScope.showWithFile(fileOnly: Boolean = false): FakeMachine {
         val file = buildJsonObject {
             put("id", "file-1")
             put("kind", "file")
@@ -162,13 +188,21 @@ class GoingBackTest : ConversationFixture() {
             put("size", 5)
             put("mediaType", JsonNull)
         }
-        val fake =
-            show(
-                rowAt = { i ->
-                    if (i == 4) JsonObject(row(i) + ("attachments" to JsonArray(listOf(file))))
-                    else row(i)
+        return show(
+            rowAt = { i ->
+                val message = row(i) + ("attachments" to JsonArray(listOf(file)))
+                when {
+                    fileOnly && i == 3 -> JsonObject(message + ("text" to JsonPrimitive("")))
+                    !fileOnly && i == 4 -> JsonObject(message)
+                    else -> row(i)
                 }
-            )
+            }
+        )
+    }
+
+    @Test
+    fun theFilesOfTheMessageGoAgain() = runTest {
+        val fake = showWithFile()
         hold("message 4")
         choose("message-edit")
         assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
@@ -323,6 +357,204 @@ class GoingBackTest : ConversationFixture() {
         delay(3.seconds)
         repeat(3) { settle() }
         assertEquals("message 3", controls.draft.text)
+    }
+
+    @Test
+    fun switchingAwayFromTheSameMessageTwiceKeepsItsFileOnce() = runTest {
+        showWithFile()
+        for (words in listOf("first edit", "second edit")) {
+            hold("message 4")
+            choose("message-edit")
+            box.performTextReplacement(words)
+            hold("message 3")
+            choose("message-edit")
+        }
+        choose("stop-replacing")
+        assertEquals("second edit\n\nfirst edit", controls.draft.text)
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+        assertTrue(controls.draft.sendable)
+    }
+
+    @Test
+    fun undoKeepsIdenticalWordsAfterTheReturnedParagraphIsDeleted() = runTest {
+        show()
+        box.performTextInput("message 4")
+        compose.onNode(hasText("message 4") and !hasTestTag("message")).performTouchInput {
+            longClick()
+        }
+        settle()
+        choose("message-go-back")
+        assertEquals("message 4\n\nmessage 4", controls.draft.text)
+        box.performTextReplacement("message 4")
+        choose("undo-went-back")
+        assertEquals("message 4", controls.draft.text)
+    }
+
+    @Test
+    fun undoOfAFileAloneKeepsTheLineBreaksThatWereTyped() = runTest {
+        showWithFile(fileOnly = true)
+        compose.onNodeWithContentDescription("notes.txt", substring = true).performTouchInput {
+            longClick()
+        }
+        settle()
+        choose("message-go-back")
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+        box.performTextInput("mine\n\n")
+        hold("message 2")
+        choose("message-edit")
+        choose("undo-went-back")
+        choose("stop-replacing")
+        assertEquals("mine\n\n", controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+    }
+
+    @Test
+    fun undoRemovesTheReturnedWordsAndFileAfterEditingOnlyThePrefix() = runTest {
+        showWithFile()
+        box.performTextInput("mine")
+        hold("message 4")
+        choose("message-go-back")
+        box.performTextReplacement("ours\n\nmessage 4")
+        hold("message 2")
+        choose("message-edit")
+        choose("undo-went-back")
+        choose("stop-replacing")
+        assertEquals("ours", controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+    }
+
+    @Test
+    fun undoLeavesTheCaretInTheWordsThatStay() = runTest {
+        show()
+        box.performTextInput("mine")
+        hold("message 4")
+        choose("message-go-back")
+        controls.input.moveCaret(1)
+        choose("undo-went-back")
+        assertEquals("mine", controls.draft.text)
+        assertEquals(1, controls.input.value.selection.start)
+    }
+
+    @Test
+    fun goingBackToAnEditedMessageKeepsItsFileOnceEvenAfterUndo() = runTest {
+        showWithFile()
+        hold("message 4")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        hold("message 4")
+        choose("message-go-back")
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+        assertTrue(controls.draft.sendable)
+        choose("undo-went-back")
+        assertEquals("better words", controls.draft.text)
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+    }
+
+    @Test
+    fun undoKeepsAnEditWithTheSameWordsAsAClearedMessage() = runTest {
+        show()
+        hold("message 4")
+        choose("message-go-back")
+        box.performTextClearance()
+        hold("message 2")
+        choose("message-edit")
+        box.performTextReplacement("message 4")
+        hold("message 3")
+        choose("message-edit")
+        choose("undo-went-back")
+        choose("stop-replacing")
+        assertEquals("message 4", controls.draft.text)
+    }
+
+    @Test
+    fun aLostReplyKeepsAnEditOlderThanTheListedMessages() = runTest {
+        val fake = show()
+        hold("message 1")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        fake.answers("sessions.points") {
+            buildJsonObject {
+                putJsonArray("points") {
+                    for (id in listOf("u2", "u3")) add(
+                        JsonObject(offers() + ("item" to JsonPrimitive(id)))
+                    )
+                }
+            }
+        }
+        loseTheReplyFor("message 4", fake)
+        assertEquals("u1", controls.replacing)
+        assertEquals("better words", controls.draft.text)
+        choose("stop-replacing")
+        assertEquals("message 4", controls.draft.text)
+    }
+
+    @Test
+    fun undoLeavesTheCaretInAnEarlierEdit() = runTest {
+        show()
+        hold("message 2")
+        choose("message-edit")
+        controls.input.moveCaret(3)
+        hold("message 4")
+        choose("message-go-back")
+        assertEquals(3, controls.input.value.selection.start)
+        choose("undo-went-back")
+        assertEquals(3, controls.input.value.selection.start)
+    }
+
+    @Test
+    fun goingBackKeepsAnEditOfAnEarlierMessage() = runTest {
+        show()
+        hold("message 2")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        hold("message 4")
+        choose("message-go-back")
+        await(hasText("Went back"))
+        assertEquals("better words", controls.draft.text)
+        tag("replaces").assertIsDisplayed()
+        tag("stop-replacing").performClick()
+        settle()
+        assertEquals("message 4", controls.draft.text)
+    }
+
+    @Test
+    fun goingBackKeepsChangedWordsWhenTheEditedMessageLeaves() = runTest {
+        show()
+        hold("message 4")
+        choose("message-edit")
+        box.performTextReplacement("better words")
+        hold("message 3")
+        choose("message-go-back")
+        await(hasText("Went back"))
+        tag("replaces").assertDoesNotExist()
+        assertEquals("better words\n\nmessage 3", controls.draft.text)
+    }
+
+    @Test
+    fun undoTakesBackOnlyTheWordsSetAsideDuringAnEdit() = runTest {
+        show()
+        box.performTextInput("mine")
+        hold("message 2")
+        choose("message-edit")
+        box.performTextReplacement("better words\n\nmessage 4")
+        hold("message 4")
+        choose("message-go-back")
+        await(hasText("Went back"))
+        choose("undo-went-back")
+        assertEquals("better words\n\nmessage 4", controls.draft.text)
+        choose("stop-replacing")
+        assertEquals("mine", controls.draft.text)
+    }
+
+    @Test
+    fun aLostReplyLeavesOutAnUnchangedEditOfALaterMessage() = runTest {
+        val fake = show()
+        hold("message 4")
+        choose("message-edit")
+        loseTheReplyFor("message 3", fake)
+        await(hasText("Went back"))
+        assertEquals("message 3", controls.draft.text)
+        tag("replaces").assertDoesNotExist()
     }
 
     @Test

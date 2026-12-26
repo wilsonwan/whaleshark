@@ -1,5 +1,6 @@
 import {
   speechRecommendationFeature,
+  voiceRepliesFeature,
   type MethodName,
   type Params,
   type Result,
@@ -33,7 +34,7 @@ const unavailable = (reason: UnavailableReason): DictationStatus => ({
 export function createDictationServerSource(server: DesktopServer): DictationServerSource {
   let status: DictationStatus = unavailable("not-connected");
   let connection:
-    | { id: number; machine: string; engines: boolean; recommends: boolean }
+    | { id: number; machine: string; engines: boolean; recommends: boolean; voiceReplies: boolean }
     | undefined;
   let active: { id: string; listener: DictationListener } | undefined;
   type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
@@ -85,6 +86,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
         id: next.connection,
         machine: next.machine,
         engines: next.features.includes(enginesFeature),
+        voiceReplies: next.features.includes(voiceRepliesFeature),
         recommends: next.features.includes(speechRecommendationFeature),
       };
       publish(unavailable("subscribing"));
@@ -186,10 +188,13 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
     updateTerm: (params) => request("dictation.updateTerm", params),
     removeTerm: (params) => request("dictation.removeTerm", params),
     addHeardAs: (params) => request("dictation.addHeardAs", params),
-    async begin(listener, params) {
+    async begin(listener, { voiceReply, ...params }) {
       const pending: { ended?: Ending } = {};
       opening.add(pending);
-      const reply = await request("dictation.begin", params);
+      const reply = await request(
+        "dictation.begin",
+        voiceReply && connection?.voiceReplies ? { ...params, voiceReply } : params,
+      );
       opening.delete(pending);
       if (reply.ok) {
         const id = reply.value.dictation;

@@ -30,8 +30,11 @@ export const isMissing = (state: ServerState) =>
 const wasLost = (state: ServerState) =>
   state.state === "unavailable" || state.state === "needs-person";
 /** Nothing that only a person can decide, or that no other try can change, is in the way. */
-const mayTryAgain = (info: SetupReport | undefined) =>
-  !info || (!!info.version && !info.unsupported && !info.current && !info.system?.service);
+const mayTryAgain = (row?: Row) => {
+  if (row?.installFailed === "replace") return false;
+  const info = row?.info;
+  return !info || (!!info.version && !info.unsupported && !info.current && !info.system?.service);
+};
 const longestTimer = 2 ** 31 - 1;
 const route = (m: MachineSummary) => JSON.stringify([m.host, m.port, m.user, m.identityFile]);
 
@@ -69,8 +72,11 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
           const needsProbe = !info && (change || !!restored || before?.needsProbe);
           const result =
             automatic && (reply.ok || before?.result?.message) ? before?.result : reply;
-          const installFailed =
-            step === "install" && id !== localMachine ? !reply.ok : before?.installFailed;
+          let installFailed =
+            step === "install" && id !== localMachine
+              ? !reply.ok && (restored?.replace ? "replace" : true)
+              : before?.installFailed;
+          if (installFailed === "replace" && info?.system?.service === false) installFailed = true;
           return { ...all, [id]: { info, result, needsProbe, installFailed } };
         });
       });
@@ -109,6 +115,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         machine: id,
         step: "probe",
         installing: true,
+        replace: how === "replace",
       });
     },
     [desktop, run],
@@ -147,16 +154,17 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
             : state.state;
       const before = states.current.get(id);
       states.current.set(id, key);
-      if (adding) {
+      if (adding && state.state !== "not-running") {
         if (wasLost(state) && key !== before) tries.current.lost(id);
-        if (isMissing(state) && !tries.current.rest(id) && mayTryAgain(rows[id]?.info))
+        if (isMissing(state) && !tries.current.rest(id) && mayTryAgain(rows[id]))
           install(id, tries.current.has(id) ? "again" : undefined);
         continue;
       }
       if (
         key !== before &&
         (id !== localMachine || desktop.carriedServer || desktop.linux) &&
-        (state.state === "incompatible" ||
+        ((id !== localMachine && state.state === "not-running") ||
+          state.state === "incompatible" ||
           (state.state === "not-installed" && !needsLinux(state)) ||
           (state.state === "connected" &&
             (rows[id]?.needsProbe || rows[id]?.info?.current === null)))
@@ -166,7 +174,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
   }, [machines, desktop, rows, run, install, ready, turn]);
   useEffect(() => {
     const rests = machines
-      .filter((m) => m.adding && isMissing(m.state) && mayTryAgain(rows[m.id]?.info))
+      .filter((m) => m.adding && isMissing(m.state) && mayTryAgain(rows[m.id]))
       .map((m) => tries.current.rest(m.id))
       .filter((rest) => rest > 0 && rest < longestTimer);
     if (!rests.length) return;
@@ -182,7 +190,10 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
         ready,
         cancelInstall,
         install,
-        dismiss: (id) => patch(id, { result: undefined, installFailed: false }),
+        dismiss: (id) => {
+          if (rows[id]?.installFailed === "replace") void desktop.setup?.dismissInstall?.(id);
+          patch(id, { result: undefined, installFailed: false });
+        },
       }}
     >
       {children}
@@ -222,7 +233,7 @@ export function SetupMessage({
 }) {
   const { dismiss, install } = useContext(SetupContext);
   const result = useSetupResult(id);
-  const installFailed = useInstallFailed(id);
+  const installFailed = useSetupRows()[id]?.installFailed;
   const { machines } = useMachines();
   const connected = machines.find((m) => m.id === id)?.state.state === "connected";
   if (!result) return null;
@@ -237,7 +248,10 @@ export function SetupMessage({
       <div className="flex flex-wrap items-center gap-2">
         {children}
         {installFailed && !connected ? (
-          <Button variant="primary" onClick={() => install(id)}>
+          <Button
+            variant="primary"
+            onClick={() => install(id, installFailed === "replace" ? "replace" : undefined)}
+          >
             Try again
           </Button>
         ) : null}
@@ -269,10 +283,18 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
     return carried && parsed ? compareVersions(parsed, carried) : 0;
   };
   const newer = against(running) > 0 || against(info.current) > 0;
-  const current = installed && parseVersion(installed);
+  const current = installed && !info.system?.incomplete && parseVersion(installed);
   const older = exception || against(installed) < 0 || against(running) < 0;
   const starting = state.state === "connecting" && state.starting;
-  const install = local ? state.state === "not-running" : !installed && !exception && !starting;
+  const stopped = state.state === "not-running" || isMissing(state);
+  const repair =
+    installed === info.version &&
+    (info.system?.incomplete
+      ? stopped || state.state === "unavailable"
+      : stopped && info.system?.service === false);
+  const install = local
+    ? state.state === "not-running"
+    : repair || (!installed && !exception && !starting);
   const unsupported = info.unsupported;
   const message = unsupported
     ? `Not supported. ${unsupported}`
@@ -451,7 +473,7 @@ export function ServerSetup({
       {message && !(brief && (message === upToDate || message === notInstalled)) ? (
         <p>{message}</p>
       ) : null}
-      {info?.current && !brief && info.current !== running ? (
+      {info?.current && !info.system?.incomplete && !brief && info.current !== running ? (
         <p>Installed server {info.current}</p>
       ) : null}
       {info && !info.version && (!brief || isMissing(state)) ? (
@@ -478,7 +500,7 @@ export function ServerSetup({
             {installLabel}
           </Button>
         ) : null}
-        {info?.previous && !exception && !brief ? (
+        {info?.previous && !info.system?.incomplete && !exception && !brief ? (
           <Button
             disabled={!!busy}
             onClick={() => {

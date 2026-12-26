@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { failed, noCapabilities, ok } from "../sessions";
-import { agentWith, allCapabilities } from "../test/agents";
+import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
 import {
   createMockSource,
   renderApp,
@@ -10,6 +10,7 @@ import {
   showView,
   sideReply,
   type MockSource,
+  createMockDictationSource,
 } from "../test/app";
 import { project, session, T0 } from "../test/sessions";
 import { canHaveSideChat } from "../side-chat";
@@ -33,9 +34,11 @@ const reply = {
 
 async function start({
   capable = true,
+  dictation,
   change,
 }: {
   capable?: boolean;
+  dictation?: ReturnType<typeof createMockDictationSource>;
   change?: (source: MockSource) => void;
 } = {}) {
   const source = createMockSource(
@@ -48,7 +51,7 @@ async function start({
   );
   change?.(source);
   const send = vi.spyOn(source, "send");
-  const app = renderApp({ source });
+  const app = renderApp({ source, dictation });
   await act(async () => showView({ kind: "session", id: "a" }));
   return { ...app, source, send };
 }
@@ -77,6 +80,21 @@ test("the shortcut opens a side chat that answers without a word to the session"
   await waitFor(() => expect(document.activeElement).toBe(field));
   expect(send).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
+});
+
+test("a side chat keeps a large paste in its text-only box", async () => {
+  const { user, source } = await start();
+  const upload = vi.spyOn(source, "upload");
+  const text = "a".repeat(5001);
+  await user.click(await screen.findByRole("textbox", { name: "Message" }));
+  await user.paste(text);
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  await shortcut();
+  const field = await box();
+  await user.click(field);
+  await user.paste(text);
+  expect(field.value).toBe(text);
+  expect(upload).toHaveBeenCalledOnce();
 });
 
 test("a question is answered in the panel, which keeps the chat while another session shows", async () => {
@@ -147,22 +165,77 @@ test("a question that did not go out stays in the box", async () => {
   expect((await box()).value).toBe("Why?");
 });
 
-test("a first question that costs more is said before it is asked", async () => {
-  const { user } = await start({
-    change: (source) => {
-      const open = source.openSideChat;
-      vi.spyOn(source, "openSideChat").mockImplementation(async (...args) => {
-        const chat = await open(...args);
-        return chat.ok ? ok({ ...chat.value, costsMore: true }) : chat;
-      });
-    },
-  });
+test("a rejected Undo keeps an answer that finished while waiting", async () => {
+  const { user, source } = await start();
   await shortcut();
   const side = await panel();
-  expect(await within(side).findByText(/costs more/)).toBeTruthy();
   await user.type(await box(), "Why?{Enter}");
-  await waitFor(() => expect(within(side).queryByText(/costs more/)).toBeNull());
+  await within(side).findByText(sideReply);
+  await user.click(within(side).getByRole("button", { name: "Side chat menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New side chat" }));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  const current = await source.openSideChat("a");
+  if (!current.ok) throw new Error(current.failure.message);
+  await act(async () => {
+    await source.askSideChat(current.value.id, "When?");
+  });
+  expect(within(side).getByRole("button", { name: "Stop" })).toBeTruthy();
+  const pending = deferred<void>();
+  const restore = source.restoreSideChat;
+  vi.spyOn(source, "restoreSideChat").mockImplementation(async (id) => {
+    const result = await restore(id);
+    await pending.promise;
+    return result;
+  });
+  await user.click(within(side).getByRole("button", { name: "Undo" }));
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  await act(async () => pending.resolve());
+  expect(within(side).getByRole("alert").textContent).toMatch(/already has a question/);
+  expect(within(side).queryByRole("button", { name: "Stop" })).toBeNull();
+  await user.type(await box(), "Again?{Enter}");
+  expect(await within(side).findByText("Again?")).toBeTruthy();
 });
+
+function delayCostWarning(source: MockSource) {
+  const opening = deferred<void>();
+  const open = source.openSideChat;
+  vi.spyOn(source, "openSideChat").mockImplementation(async (...args) => {
+    await opening.promise;
+    const chat = await open(...args);
+    return chat.ok ? ok({ ...chat.value, costsMore: true }) : chat;
+  });
+  return opening;
+}
+
+test.each(["opening", "refresh"])(
+  "a first question waits for the cost warning on %s",
+  async (stage) => {
+    const { user, source } = await start();
+    if (stage === "refresh") {
+      await shortcut();
+      await act(() => vi.advanceTimersByTimeAsync(11_000));
+      (await box()).blur();
+    }
+    const opening = delayCostWarning(source);
+    const ask = vi.spyOn(source, "askSideChat");
+    if (stage === "opening") await shortcut();
+    const side = await panel();
+    const field = await box();
+    await user.click(field);
+    expect(source.openSideChat).toHaveBeenCalledWith("a");
+    await user.type(field, "Why?{Enter}");
+    expect(ask).not.toHaveBeenCalled();
+    const send = within(side).getByRole<HTMLButtonElement>("button", { name: "Send" });
+    await user.click(send);
+    await act(async () => opening.resolve());
+    expect(ask).not.toHaveBeenCalled();
+    expect(await within(side).findByText(/costs more/)).toBeTruthy();
+    expect(field.value).toBe("Why?");
+    await user.click(send);
+    expect(ask).toHaveBeenCalledWith(expect.any(String), "Why?");
+    await waitFor(() => expect(within(side).queryByText(/costs more/)).toBeNull());
+  },
+);
 
 test("selected words of the session go to the side chat", async () => {
   const { user, source } = await start();
@@ -212,4 +285,119 @@ test("a session whose agent cannot have one shows no way to a side chat", async 
 test("an archived session has no side chat", () => {
   expect(canHaveSideChat(session("a"), allCapabilities)).toBe(true);
   expect(canHaveSideChat(session("a", { archivedAt: T0 }), allCapabilities)).toBe(false);
+});
+
+test("focusing a new side chat keeps Undo until its original deadline", async () => {
+  const { user, source } = await start();
+  const open = vi.spyOn(source, "openSideChat");
+  await shortcut();
+  const side = await panel();
+  await user.type(await box(), "Why?{Enter}");
+  await within(side).findByText(sideReply);
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  await user.click(within(side).getByRole("button", { name: "Side chat menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New side chat" }));
+  const undo = () => within(side).queryByRole("button", { name: "Undo" });
+  expect(undo()).toBeTruthy();
+  open.mockClear();
+  const field = await box();
+  await user.click(field);
+  expect(undo()).toBeTruthy();
+  expect(open).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(4000));
+  vi.setSystemTime(Date.now() + 11_000);
+  await act(async () => {
+    field.blur();
+    field.focus();
+  });
+  expect(open).toHaveBeenCalledWith("a");
+  await act(() => vi.advanceTimersByTimeAsync(3999));
+  expect(undo()).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(undo()).toBeNull();
+});
+
+async function queueDictatedQuestion() {
+  let tick = () => {};
+  const dictation = createMockDictationSource({
+    pieces: ["Why?"],
+    ticker: (run) => {
+      tick = run;
+      return () => {};
+    },
+  });
+  const { source, user } = await start({ dictation });
+  const ask = vi.spyOn(source, "askSideChat");
+  await shortcut();
+  const side = within(await panel());
+  const field = await box();
+  await user.click(side.getByRole("button", { name: "Dictate" }));
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  await user.click(side.getByRole("button", { name: "Send" }));
+  return { source, user, ask, field, side, tick };
+}
+
+test("switching tool tabs leaves a queued dictated question in the box", async () => {
+  const { user, ask, tick } = await queueDictatedQuestion();
+  await user.click(screen.getByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: /Files/ }));
+  expect(screen.queryByRole("region", { name: "Side chat" })).toBeNull();
+  await user.click(screen.getByRole("tab", { name: "Side chat" }));
+  const field = await box();
+  await act(async () => tick());
+  expect(ask).not.toHaveBeenCalled();
+  expect(field.value).toBe("Why?");
+});
+
+test("focus retries a failed refresh of a populated chat immediately", async () => {
+  const source = createAgentSource({ sessions: [session("a")], timelines: { a: [reply] } });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  await shortcut();
+  const field = await box();
+  await user.type(field, "Why?{Enter}");
+  const side = within(await panel());
+  await side.findByText(sideReply);
+  field.blur();
+  const open = vi.spyOn(source, "openSideChat").mockResolvedValueOnce(failed("Try again"));
+  await act(async () => source.reconnect());
+  expect(side.getByRole("alert").textContent).toBe("Try again");
+  await user.click(field);
+  expect(open).toHaveBeenCalledTimes(2);
+  await user.type(field, "Again?{Enter}");
+  expect(await side.findByText("Again?")).toBeTruthy();
+});
+
+test.each(["pending", "finished"])(
+  "a dictated question waits after a %s refresh",
+  async (stage) => {
+    const { source, user, ask, field, side, tick } = await queueDictatedQuestion();
+    const refresh = delayCostWarning(source);
+    await user.click(field);
+    expect(source.openSideChat).toHaveBeenCalledWith("a");
+    if (stage === "finished") await act(async () => refresh.resolve());
+    await act(async () => tick());
+    expect(ask).not.toHaveBeenCalled();
+    expect(field.value).toBe("Why?");
+    if (stage === "pending") await act(async () => refresh.resolve());
+    expect(side.getByText(/costs more/)).toBeTruthy();
+    await user.click(side.getByRole("button", { name: "Send" }));
+    expect(ask).toHaveBeenCalledWith(expect.any(String), "Why?");
+  },
+);
+
+test("a retry that costs more shows the warning alongside the conversation", async () => {
+  const { user, source } = await start();
+  const watch = source.watchSideChat;
+  vi.spyOn(source, "watchSideChat").mockImplementation((id, listener) =>
+    watch(id, (chat) => listener({ ...chat, costsMore: true })),
+  );
+  await shortcut();
+  const side = within(await panel());
+  await user.type(await box(), "Why?{Enter}");
+  expect(side.getByRole("button", { name: "Stop" })).toBeTruthy();
+  expect(side.queryByText(/costs more/)).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(side.getByText("Why?")).toBeTruthy();
+  expect(side.queryByText(/costs more/)).toBeTruthy();
 });

@@ -3,7 +3,16 @@ import type { CleanupWindow } from "./cleanup-window.ts";
 import { remoteHead } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, opendir, realpath, rmdir, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  opendir,
+  readlink,
+  realpath,
+  rmdir,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   errorCode,
@@ -78,6 +87,7 @@ export const fetchTimedOutMessage = "The fetch did not finish within 2 minutes a
 const gitSubmodulesRefusal = "working trees containing submodules cannot be moved or removed";
 const gitUncleanRefusal = "contains modified or untracked files, use --force to delete it";
 
+const incompleteCheckMessage = "The worktree could not be checked completely.";
 const maxRecordFileBytes = 8192;
 /** What `rev-parse -q --verify` exits with when the name is unknown; a failure of Git gives another. */
 const noSuchRevisionExit = 1;
@@ -1324,8 +1334,9 @@ export class Worktrees {
     });
     if (output.cut) throw new MethodError(errorCode.tooLarge, tooManyChangesMessage);
     checkExit(output, { folders });
-    const changed = new PathList(hash, "changed");
-    const untracked = new PathList(hash, "untracked");
+    const changed = new PathList();
+    const untracked = new PathList();
+    const buffer = Buffer.allocUnsafe(64 * 1024);
     const { stdout } = output;
     let start = 0;
     const next = (): Buffer | undefined => {
@@ -1337,14 +1348,76 @@ export class Worktrees {
     };
     for (let record = next(); record !== undefined; record = next()) {
       const type = record[0];
-      if (type === 0x31) changed.add(afterFields(record, 8));
+      hash.update(record).update("\0");
+      let path: Buffer | undefined;
+      if (type === 0x31) path = afterFields(record, 8);
       else if (type === 0x32) {
-        changed.add(afterFields(record, 9));
+        path = afterFields(record, 9);
         next();
-      } else if (type === 0x75) changed.add(afterFields(record, 10));
-      else if (type === 0x3f) untracked.add(record.subarray(2));
+      } else if (type === 0x75) path = afterFields(record, 10);
+      else if (type === 0x3f) path = record.subarray(2);
+      if (path === undefined) continue;
+      if (type === 0x3f) {
+        if (path.at(-1) === 0x2f)
+          throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+        untracked.add(path);
+      } else {
+        changed.add(path);
+        // Git reports replacements separately for both staged and unstaged deletions.
+        if ((type === 0x31 || type === 0x32) && record.toString("ascii", 2, 4).includes("D"))
+          continue;
+      }
+      await this.#hashFile(budget, hash, folder, path, buffer);
     }
     return { changed: changed.listed(), untracked: untracked.listed() };
+  }
+
+  async #hashFile(
+    budget: Budget,
+    hash: Hash,
+    folder: string,
+    path: Buffer,
+    buffer: Buffer,
+  ): Promise<void> {
+    const { files, clock } = this.#options;
+    const full = Buffer.concat([Buffer.from(folder + "/"), path]);
+    if (clock.now() >= budget.end) throw budget.timedOut();
+    try {
+      const stat = await lstat(full).catch((error: unknown) => {
+        if (isSystemError(error) && (error.code === "ENOENT" || error.code === "ENOTDIR"))
+          return null;
+        throw error;
+      });
+      if (stat === null) {
+        hash.update("missing\0");
+        return;
+      }
+      hash.update(String(stat.mode)).update("\0");
+      if (stat.isSymbolicLink()) {
+        hash.update(await readlink(full, { encoding: "buffer" })).update("\0");
+        return;
+      }
+      if (!stat.isFile()) return;
+      const file = await files.open(full);
+      try {
+        if (!(await file.realPath()).equals(full) || (await file.stat()).kind !== "file")
+          throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+        const contents = createHash("sha256");
+        for (let position = 0; ;) {
+          if (clock.now() >= budget.end) throw budget.timedOut();
+          const read = await file.read(buffer, 0, buffer.length, position);
+          if (read === 0) break;
+          contents.update(buffer.subarray(0, read));
+          position += read;
+        }
+        hash.update(contents.digest());
+      } finally {
+        await file.close();
+      }
+    } catch (error) {
+      if (error instanceof MethodError || !isSystemError(error)) throw error;
+      throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+    }
   }
 
   async #ignoredChanged(
@@ -1358,7 +1431,7 @@ export class Worktrees {
     const { files, clock, projects } = this.#options;
     const session = join(worktree.folder, located.sessionPath);
     const prefix = located.sessionPath === "" ? "" : `${located.sessionPath}/`;
-    const visited = Buffer.alloc(32);
+    const visited: Buffer[] = [];
     const result = await changedIgnored({
       files,
       clock,
@@ -1367,15 +1440,14 @@ export class Worktrees {
       project: located.folder,
       entries: projects.worktreeSettings(project).copyIgnored,
       ignored: ignoredIn(budget.run, session, folders),
-      visit: (path) => {
-        const digest = createHash("sha256").update(path).digest();
-        for (let index = 0; index < digest.length; index++) {
-          visited[index] = (visited[index] ?? 0) ^ (digest[index] ?? 0);
-        }
-      },
+      visit: (path) => visited.push(path),
     });
     if (!result.complete) throw new MethodError(errorCode.tooLarge, tooManyIgnoredMessage);
-    hash.update(Buffer.concat([Buffer.from("ignored\0"), visited]));
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    for (const path of visited.sort((a, b) => Buffer.compare(a, b))) {
+      hash.update("ignored\0").update(path).update("\0");
+      await this.#hashFile(budget, hash, session, path, buffer);
+    }
     return { count: result.count, paths: result.paths.map((path) => `${prefix}${path}`) };
   }
 
@@ -1474,13 +1546,9 @@ export class Worktrees {
       )
         return { removed: false, check: closed };
     }
-    const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
-    if (!(await this.#removeWorktree(outer, located, worktree, check.present, folders, cleanup))) {
-      return {
-        removed: false,
-        check: cleanup ? check : await this.#check(outer, located, project, worktree),
-      };
-    }
+    const recheck = () => this.#check(outer, located, project, worktree);
+    const refused = await this.#removeWorktree(outer, located, worktree, check, recheck, cleanup);
+    if (refused !== null) return { removed: false, check: refused };
     const { tip } = check.branch;
     return {
       removed: true,
@@ -1501,10 +1569,12 @@ export class Worktrees {
     budget: Budget,
     located: Located,
     worktree: WorktreeRecord,
-    present: boolean,
-    folders: readonly string[],
+    check: WorktreeCheck,
+    recheck: () => Promise<WorktreeCheck>,
     cleanup?: RemovalOptions["cleanup"],
-  ): Promise<boolean> {
+  ): Promise<WorktreeCheck | null> {
+    const { present } = check;
+    const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
     const asChecked = async () => ((await linkedRecord(worktree)) !== null) === present;
     const remove = (force: boolean) =>
       budget.git(
@@ -1527,41 +1597,43 @@ export class Worktrees {
       present &&
       (await realpath(worktree.folder).catch(() => null)) !== worktree.folder
     )
-      return false;
-    if (!(await asChecked())) return false;
+      return check;
+    if (!(await asChecked())) return cleanup ? check : recheck();
     if (!present) {
       const there = await exists(worktree.folder);
       const record = await findRecord(worktree);
-      if (cleanup && (there || (await exists(worktree.folder)) || !cleanup.ready())) return false;
-      if (record === null) return true;
+      if (cleanup && (there || (await exists(worktree.folder)) || !cleanup.ready())) return check;
+      if (record === null) return null;
       // Git refuses to remove a worktree whose folder is there without its `.git` file, and has no
       // command that clears its record of one alone.
       if (there) {
         await removeRecord(record);
-        return true;
+        return null;
       }
     }
-    if (cleanup && !cleanup.ready()) return false;
+    if (cleanup && !cleanup.ready()) return check;
     const gone = async () =>
       cleanup && !(await exists(worktree.folder)) && (await findRecord(worktree)) === null;
     let output: GitOutput;
     try {
       output = await remove(false);
     } catch (error) {
-      if (error instanceof MethodError && (await gone())) return true;
+      if (error instanceof MethodError && (await gone())) return null;
       throw error;
     }
-    if (output.code !== 0 && (await gone())) return true;
+    if (output.code !== 0 && (await gone())) return null;
     if (output.code !== 0 && output.stderr.includes(gitSubmodulesRefusal)) {
       throw new MethodError(errorCode.notAllowed, submodulesMessage);
     }
     if (output.code !== 0 && output.stderr.includes(gitUncleanRefusal)) {
-      if (cleanup) return false;
-      if (!(await asChecked())) return false;
+      if (cleanup) return check;
+      const current = await recheck();
+      if (current.fingerprint !== check.fingerprint) return current;
+      if (!(await asChecked())) return recheck();
       output = await remove(true);
     }
     checkExit(output, { folders });
-    return true;
+    return null;
   }
 
   async #deleteBranch(
@@ -1682,20 +1754,11 @@ class NameCheck {
 }
 
 class PathList {
-  #hash: Hash;
-  #tag: Buffer;
   #count = 0;
   #paths: string[] = [];
 
-  constructor(hash: Hash, tag: string) {
-    this.#hash = hash;
-    this.#tag = Buffer.from(`${tag}\0`);
-  }
-
-  add(path: Buffer | undefined): void {
-    if (path === undefined) return;
+  add(path: Buffer): void {
     this.#count++;
-    this.#hash.update(Buffer.concat([this.#tag, path, Buffer.from([0])]));
     if (this.#paths.length === maxCheckPaths) return;
     const text = decodePath(path);
     if (text !== undefined) this.#paths.push(text);

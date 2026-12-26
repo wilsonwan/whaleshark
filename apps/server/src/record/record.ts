@@ -99,6 +99,7 @@ class LiveSpan implements Span {
   needed = false;
   written = false;
   readonly operation: OperationName;
+  readonly period: AbortSignal;
   readonly #finished: (span: LiveSpan) => void;
 
   constructor(
@@ -107,6 +108,7 @@ class LiveSpan implements Span {
     parent: LiveSpan | Trace | undefined,
     start: number,
     steadyStart: number,
+    period: AbortSignal,
     finished: (span: LiveSpan) => void,
   ) {
     this.operation = operation;
@@ -116,10 +118,12 @@ class LiveSpan implements Span {
     this.trace = parent?.trace ?? hex(16);
     this.start = start;
     this.steadyStart = steadyStart;
+    this.period = period;
     this.#finished = finished;
   }
 
-  get link(): Trace {
+  get link(): Trace | undefined {
+    if (this.period.aborted) return undefined;
     return { trace: this.trace, span: this.id };
   }
 
@@ -144,11 +148,12 @@ class LiveSpan implements Span {
   }
 
   set(attributes: Attributes): void {
-    if (!this.ended) this.attributes = { ...this.attributes, ...attributes };
+    if (!this.ended && !this.period.aborted)
+      this.attributes = { ...this.attributes, ...attributes };
   }
 
   end(attributes: Attributes = {}): void {
-    if (this.ended) return;
+    if (this.ended || this.period.aborted) return;
     this.set(attributes);
     this.ended = true;
     this.#finished(this);
@@ -165,6 +170,8 @@ export class Record {
   #now: () => number;
   #steady: () => number;
   #maxPieceBytes: number | undefined;
+  #period = new AbortController();
+  #deletedAt = Number.NEGATIVE_INFINITY;
   #active = new AsyncLocalStorage<LiveSpan | Trace>();
   #held: Held[] = [];
   #lost = 0;
@@ -186,6 +193,10 @@ export class Record {
     this.#now = options.now ?? Date.now;
     this.#steady = options.steady ?? (() => performance.now());
     this.#maxPieceBytes = options.maxPieceBytes;
+  }
+
+  get period(): AbortSignal {
+    return this.#period.signal;
   }
 
   get isOn(): boolean {
@@ -225,8 +236,11 @@ export class Record {
       return;
     }
     if (this.#state === "on") return;
-    if (this.#state === "off") this.gather(this.#resource);
-    this.#open(files);
+    if (this.#state === "off") {
+      this.gather(this.#resource);
+      this.#models = new ModelNumbers();
+      this.#trackedChanged = true;
+    } else this.#open(files);
     this.#state = "on";
     this.#schedule(true);
   }
@@ -242,8 +256,10 @@ export class Record {
 
   start(operation: OperationName, attributes: Attributes = {}, options: StartOptions = {}): Span {
     if (this.#state === "off") return noSpan;
+    if (options.parent instanceof LiveSpan && options.parent.period.aborted) return noSpan;
     const active = options.root ? undefined : (options.parent ?? this.#active.getStore());
-    const parent = active instanceof LiveSpan && !active.ended ? active : undefined;
+    const parent =
+      active instanceof LiveSpan && !active.period.aborted && !active.ended ? active : undefined;
     const remote = isTrace(active) ? active : undefined;
     const now = this.#now();
     const start = options.start ?? now;
@@ -253,6 +269,7 @@ export class Record {
       parent ?? remote,
       start,
       this.#steady() - (now - start),
+      this.period,
       this.#finish,
     );
     if (options.keep) span.needed = true;
@@ -304,6 +321,7 @@ export class Record {
   ): void {
     if (this.#state === "off") return;
     const { trace, span, parent, start, end } = work;
+    if (start < this.#deletedAt) return;
     this.#add({
       kind: "span",
       entry: {
@@ -346,7 +364,7 @@ export class Record {
   /** What the work that runs now, or what it is part of, says of an attribute. */
   inherited<N extends AttributeName>(name: N): Attributes[N] {
     const active = this.#active.getStore();
-    let span = active instanceof LiveSpan ? active : undefined;
+    let span = active instanceof LiveSpan && !active.period.aborted ? active : undefined;
     while (span && span.attributes[name] === undefined) span = span.parent;
     return span?.attributes[name];
   }
@@ -535,7 +553,9 @@ export class Record {
   #write(): void {
     const files = this.#files;
     if (!files) return;
+    const period = this.period;
     this.#writing = this.#writing.then(async () => {
+      if (period.aborted) return;
       if (this.#failedAt !== undefined && this.#steady() - this.#failedAt < retryMs) {
         this.#schedule();
         return;
@@ -628,6 +648,9 @@ export class Record {
   };
 
   #forget(): void {
+    this.#deletedAt = this.#now();
+    this.#period.abort();
+    this.#period = new AbortController();
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#held = [];

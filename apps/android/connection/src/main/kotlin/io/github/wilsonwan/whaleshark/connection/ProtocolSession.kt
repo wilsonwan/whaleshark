@@ -27,6 +27,7 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
+import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
@@ -138,6 +139,7 @@ internal class ProtocolSession(
             Computers.FEATURE,
             "project-icons",
             SESSION_LINKS,
+            GIT_COMMITS,
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,
@@ -161,6 +163,7 @@ internal class ProtocolSession(
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
             NEW_FOLDER,
+            "review-requests",
             GITHUB_REPOSITORIES,
             SHARED_PROJECTS,
             PROJECT_PLACES,

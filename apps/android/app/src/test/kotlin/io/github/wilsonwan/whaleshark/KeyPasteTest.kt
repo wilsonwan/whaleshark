@@ -42,6 +42,40 @@ class KeyPasteTest : ConversationFixture() {
     }
 
     @Test
+    fun aLargePasteOpensAndGoesBackIntoTheMessage() = runTest {
+        val machine = open(0) { capabilities("files") }
+        val long = "one\n".repeat(80)
+        paste(long, "ab", 1)
+        settle()
+        assertEquals("ab", draft)
+        assertArrayEquals(long.encodeToByteArray(), machine.uploaded.single())
+        text("81 lines").assertExists()
+        text("Pasted text").performClick()
+        text(long).assertExists()
+        text("Put in the message").performClick()
+        settle()
+        assertEquals("a${long}b", draft)
+        text("Pasted text").assertDoesNotExist()
+    }
+
+    @Test
+    fun anImagesOnlyAgentKeepsThePasteInTheBox() = runTest {
+        val machine = open(0) { capabilities("images") }
+        val long = "a".repeat(5001)
+        paste(long)
+        settle()
+        assertEquals(long, draft)
+        assertTrue(machine.uploaded.isEmpty())
+        machine.capabilities("files")
+        sessions.agents.refresh(checkNotNull(sessions.connection))
+        settle()
+        paste(long)
+        settle()
+        assertArrayEquals(long.encodeToByteArray(), machine.uploaded.single())
+        assertEquals("", draft)
+    }
+
+    @Test
     fun storingPutsTheReferenceWhereThePasteWent() = runTest {
         val machine = open(0)
         paste(pastedKey, "use  now", 4)

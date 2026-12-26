@@ -291,6 +291,34 @@ class AutomationsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun scriptOutputDistinguishesHistoryPreviewsFromShortenedDelivery() = runTest {
+        val full = "🐋".repeat(512)
+        val early = "🐋".repeat(511)
+        val cut = ScriptedSchedules.run("cut", "started", now - 3 * hour, output = full)
+        val runs =
+            listOf(
+                ScriptedSchedules.run("early", "started", now, output = early + "x"),
+                ScriptedSchedules.run("full", "started", now - hour, output = full),
+                ScriptedSchedules.run("short", "started", now - 2 * hour, output = early),
+                JsonObject(cut + ("outputCut" to JsonPrimitive(true))),
+            )
+        open { automations(schedules.add("script", runs = runs)) }
+        tap("automation-${id("script")}")
+        settle()
+        fun checkLabel(name: String, label: String) {
+            val chip = "run-output-${id(name)}"
+            tag("automation-page").performScrollToNode(hasTestTag(chip))
+            tag(chip).assertContentDescriptionEquals(label)
+        }
+        checkLabel("early", "Output (preview)")
+        checkLabel("full", "Output (preview)")
+        checkLabel("short", "Show output")
+        checkLabel("cut", "Output (shortened)")
+        tap("run-output-${id("cut")}")
+        checkLabel("cut", "Hide output (shortened)")
+    }
+
+    @Test
     fun runNowAddsTheRunAndSaysWhyItCannot() = runTest {
         val fake = open { usual() }
         tap("automation-${id("good")}")

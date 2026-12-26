@@ -58,6 +58,12 @@ describe("the window that was closed last", () => {
     expect(rememberedPlace(folder, [])?.bounds).toEqual({ width: 1300, height: 900 });
   });
 
+  test("drops the position when shrinking the window puts its top edge off screen", () => {
+    close(undefined, { ...bounds, x: -1600, width: 2100 });
+    const remaining = { x: 0, y: 0, width: 1280, height: 960 };
+    expect(rememberedPlace(folder, [remaining])?.bounds).toEqual({ width: 1280, height: 900 });
+  });
+
   test("is no larger than the screen", () => {
     close(undefined, { x: 0, y: 0, width: 3000, height: 2000 });
     expect(rememberedPlace(folder, screens.slice(0, 1))?.bounds).toEqual({

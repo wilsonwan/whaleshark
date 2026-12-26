@@ -81,9 +81,20 @@ internal fun mergeSessions(
             .thenByDescending { it.pinnedAt != null }
             .thenByDescending { it.state == SessionState.WORKING }
             .thenByDescending { it.at }
-    val items = (fresh.values.flatten() + kept).sortedWith(order).take(MOST_KEPT_SESSIONS)
+    val items = (fresh.values.flatten() + kept).sortedWith(order).candidates(now)
     val same = known.live && known.items == items && now - known.at in 0 until SAME_FOR
     return if (same) known else Known(items, now, live = true)
+}
+
+private fun List<WidgetSession>.candidates(now: Long): List<WidgetSession> {
+    if (size <= MOST_KEPT_SESSIONS) return this
+    val kept = take(MOST_KEPT_SESSIONS).toMutableSet()
+    for (computer in groupBy { it.target.machine }.values) {
+        for (kind in WidgetRows.entries) {
+            kept.addAll(WidgetChoice(setOf(kind)).shown(computer, now).rows)
+        }
+    }
+    return kept.toList()
 }
 
 /** The sessions a widget may show with one choice or another. */
@@ -118,6 +129,8 @@ internal val RECENT = 24.hours.inWholeMilliseconds
 private val SAME_FOR = 5.minutes.inWholeMilliseconds
 
 private const val MOST_KEPT_SESSIONS = 60
+private val MOST_CANDIDATES =
+    MOST_KEPT_SESSIONS + MAX_MACHINES * WidgetRows.entries.size * MOST_WIDGET_ROWS
 
 /** At most this many rows are shown, as more do not fit on a home screen. */
 internal const val MOST_WIDGET_ROWS = 20
@@ -191,7 +204,7 @@ internal class WidgetStore(private val file: File) {
         return try {
             val root = JSONObject(file.readText())
             WidgetState(
-                root.optJSONObject("sessions").known(MOST_KEPT_SESSIONS) { it.session() },
+                root.optJSONObject("sessions").known(MOST_CANDIDATES) { it.session() },
                 root.optJSONObject("limits").known(MOST_WIDGET_ROWS) { it.limit() },
             )
         } catch (_: JSONException) {
@@ -199,12 +212,28 @@ internal class WidgetStore(private val file: File) {
         }
     }
 
-    fun write(state: WidgetState) {
-        val root =
+    fun write(state: WidgetState, choices: Collection<WidgetChoice> = emptyList()) {
+        val sessions = state.sessions
+        fun encode(items: List<WidgetSession>) =
             JSONObject()
-                .put("sessions", state.sessions.json { it.json() })
+                .put("sessions", sessions.copy(items = items).json { it.json() })
                 .put("limits", state.limits.json { it.json() })
-        file.replaceWith(root.toString())
+                .toString()
+        val text = encode(sessions.items)
+        if (text.encodeToByteArray().size <= MOST_WIDGET_BYTES) return file.replaceWith(text)
+
+        val priority =
+            (choices + WidgetChoice()).distinct().map { it.shown(sessions.items, sessions.at) }
+        val ordered = priority.flatMap { it.rows } + priority.flatMap { it.asking } + sessions.items
+        var left = MOST_WIDGET_BYTES - encode(emptyList()).encodeToByteArray().size
+        val kept = mutableSetOf<WidgetSession>()
+        for (item in ordered.distinct()) {
+            val bytes = item.json().toString().encodeToByteArray().size + 1
+            if (bytes > left) continue
+            left -= bytes
+            kept.add(item)
+        }
+        file.replaceWith(encode(sessions.items.filter { it in kept }))
     }
 }
 

@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import android.text.format.DateFormat
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import java.time.ZoneId
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -22,10 +25,14 @@ class SessionChangesTest : ShellFixture() {
         repeat(4) { settle() }
     }
 
-    private fun TestScope.menu(entry: String) {
+    private fun openMenu() {
         compose
             .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("changes-page")))
             .performClick()
+    }
+
+    private fun TestScope.menu(entry: String) {
+        openMenu()
         tap(entry)
         settle()
     }
@@ -58,6 +65,115 @@ class SessionChangesTest : ShellFixture() {
         tag("comment-field").performTextInput(text)
         tap("comment-add")
         settle()
+    }
+
+    private suspend fun TestScope.withCommits(): FakeMachine {
+        val fake = machineWithCommits()
+        openList(fake)
+        openFiles()
+        return fake
+    }
+
+    @Test
+    fun aFinishedTurnRefreshesTheListButNotAnOpenCommit() = runTest {
+        val fake = withCommits()
+        suspend fun finishTurn() {
+            fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })
+            repeat(3) { settle() }
+            fake.change(FakeMachine.session("s1"))
+            repeat(3) { settle() }
+        }
+        menu("changes-commits")
+        awaitNode(hasTestTag("more-commits")).performClick()
+        awaitNode(hasText("Previous"))
+        fake.files.commits = { commitPage(true, "e" to "Extra", "b" to "Latest") }
+        finishTurn()
+        awaitNode(hasText("Extra"))
+        compose.onNodeWithText("Previous").assertExists()
+        tag("more-commits").assertDoesNotExist()
+        fake.files.commits = { commitPage(true, "c" to "Changed") }
+        finishTurn()
+        awaitNode(hasText("Changed"))
+        compose.onNodeWithText("Previous").assertDoesNotExist()
+        compose.onNodeWithText("Changed").performClick()
+        awaitNode(line("Line 1, added: saved"))
+        val calls = fake.params("git.commits").size
+        finishTurn()
+        assertEquals(calls, fake.params("git.commits").size)
+        compose.onNode(line("Line 1, added: saved")).assertExists()
+    }
+
+    @Test
+    fun leavingACommitSavesTheOpenComment() = runTest {
+        withCommits()
+        menu("changes-commits")
+        awaitNode(hasText("Latest")).performClick()
+        awaitNode(line("Line 1, added: saved")).performClick()
+        settle()
+        tag("comment-field").performTextInput("Check this.")
+        menu("changes-working")
+        awaitNode(line("Line 1, added: working"))
+        tag("comments-send").assertTextEquals("Send 1 comment")
+        tag("comment-1").assertTextContains("Check this.")
+    }
+
+    @Test
+    fun commitsAreReadOnlyAndPageOnTheSessionComputer() = runTest {
+        val fake = withCommits()
+        val id = "a".repeat(40)
+        awaitNode(hasTestTag("git-next"))
+        menu("changes-commits")
+        awaitNode(hasText("Latest"))
+        val time = TimeWords(ZoneId.systemDefault(), DateFormat.is24HourFormat(compose.activity))
+        val at = 1700000000000L
+        compose
+            .onNodeWithText("bbbbbbbb · ${ago(at, System.currentTimeMillis())}")
+            .assert(hasContentDescription("bbbbbbbb · ${time.dated(at)}"))
+        tag("git-next").assertDoesNotExist()
+        tap("more-commits")
+        awaitNode(hasText("Previous")).performClick()
+        awaitNode(line("Line 1, added: saved"))
+        assertEquals(id, fake.params("git.diff").last().getValue("commit").jsonPrimitive.content)
+        assertEquals(
+            id,
+            fake.params("git.baseFiles").last().getValue("commit").jsonPrimitive.content,
+        )
+        tag("git-next").assertDoesNotExist()
+        tag("git-message").assertDoesNotExist()
+        openMenu()
+        tag("git-push").assertDoesNotExist()
+        tag("git-fetch").assertDoesNotExist()
+        tap("changes-working")
+        settle()
+        awaitNode(hasTestTag("git-next"))
+        tag("git-message").assertExists()
+        openMenu()
+        tag("git-push").assertExists()
+        tag("git-fetch").assertExists()
+    }
+
+    @Test
+    fun theSameFileCanBeSeenSeparatelyInTwoCommits() = runTest {
+        withCommits()
+        menu("changes-commits")
+        awaitNode(hasTestTag("more-commits")).performClick()
+        for (title in listOf("Previous", "Latest")) {
+            awaitNode(hasText(title)).performClick()
+            awaitNode(hasTestTag("seen-0")).assertIsOff().performClick()
+            settle()
+            tag("seen-0").assertIsOn()
+            menu("changes-commits")
+        }
+        awaitNode(hasText("Previous")).performClick()
+        awaitNode(hasTestTag("seen-0")).assertIsOn()
+    }
+
+    @Test
+    fun noCommitChoiceOnAnOlderServer() = runTest {
+        oneFile()
+        openFiles()
+        openMenu()
+        tag("changes-commits").assertDoesNotExist()
     }
 
     @Test
@@ -314,4 +430,31 @@ class SessionChangesTest : ShellFixture() {
         openFiles()
         compose.onNodeWithText("This session's folder is not in a Git repository.").assertExists()
     }
+}
+
+internal fun TestScope.machineWithCommits(): FakeMachine {
+    val fake =
+        FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+    fake.features = fake.features + "git-commits"
+    fake.files.ahead = true
+    fake.files.commits = { params ->
+        if (params.getValue("offset").jsonPrimitive.int == 0) commitPage(true, "b" to "Latest")
+        else commitPage(false, "a" to "Previous")
+    }
+    fake.files.diffs["commit:docs/note"] = fake.files.diff("docs/note", listOf("saved"))
+    fake.files.status = fake.files.status(fake.files.changed("local"))
+    fake.files.diffs["unstaged:local"] = fake.files.diff("local", listOf("working"))
+    return fake
+}
+
+private fun commitPage(more: Boolean, vararg entries: Pair<String, String>) = buildJsonObject {
+    put("base", "origin/main")
+    putJsonArray("commits") {
+        for ((id, subject) in entries) addJsonObject {
+            put("id", id.repeat(40))
+            put("subject", subject)
+            put("at", 1700000000000L)
+        }
+    }
+    put("more", more)
 }

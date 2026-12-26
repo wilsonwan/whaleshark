@@ -11,7 +11,9 @@ import {
 } from "../sessions";
 import {
   clearNewSessionAttachments,
+  type Draft,
   draftFor,
+  isCurrentDraft,
   machineOf,
   readyFiles,
   uploaded,
@@ -25,17 +27,13 @@ export const goneText = "The new session is no longer on the server";
 
 export function chooseTarget(machine: string, project?: string) {
   const old = newMachine();
-  if (machine !== old || project !== undefined) {
-    abandonStart();
-    const draft = draftFor(newSessionKey, old);
-    draft.update({ failure: null });
-  }
+  if (machine !== old || (project !== undefined && project !== getMemory().project)) abandonStart();
   selectTarget(machine, project);
 }
 
 /** Opens the page that asks an agent on `machine` for an automation. A message begun stays in the box. */
 export function askForAutomation(machine: string) {
-  selectTarget(machine);
+  chooseTarget(machine);
   showView({ kind: "new", automation: true });
   focusComposer(newSessionKey, "end");
 }
@@ -44,12 +42,18 @@ export function askForAutomation(machine: string) {
 export const automationRequest = (text: string) =>
   text ? "Make an automation: " + text : "Make an automation.";
 
+const pending = new WeakSet<ReturnType<Draft["read"]>>();
+
+export function pendingStart(draft: Draft) {
+  return pending.has(draft.read());
+}
+
 let attempt = 0;
 let stopWaiting = () => {};
 
 /**
-  Gives up the start on its way, if any: its answer is ignored, the wait for its session ends,
-  and the view can send again with its text.
+  Stops waiting for the session and leaves the view free to send again. A confirmed send
+  still clears the original draft if it has not changed.
 */
 export function abandonStart() {
   attempt++;
@@ -60,7 +64,14 @@ export function abandonStart() {
 
 type KeepTried = (
   place: { machine: string; session: string },
-  message: { key: string; at: number; text: string; files: Attachment[]; project: string },
+  message: {
+    key: string;
+    at: number;
+    text: string;
+    files: Attachment[];
+    project: string;
+    attempt: "keyed" | { seq: number; queue: string[] };
+  },
   source: SessionSource,
 ) => void;
 
@@ -78,14 +89,18 @@ export async function startNewSession(
   writtenOn?: string,
 ): Promise<StartOutcome | null> {
   if (getMemory().starting) return null;
-  const mine = ++attempt;
   const connection = source.getConnection();
   const machine = machineOf(connection);
-  const draft = draftFor(newSessionKey, writtenOn ?? machine);
-  const { issue, from } = draft.read();
-  const files = readyFiles(draft.read().chips);
+  const origin = writtenOn ?? machine;
+  const draft = draftFor(newSessionKey, origin);
+  const original = draft.read();
+  if (pending.has(original)) return null;
+  const mine = ++attempt;
+  const { issue, from } = original;
+  const files = readyFiles(original.chips);
   const key = newKey();
   const at = Date.now();
+  pending.add(original);
   remember({ starting: true, creating: !!request.worktree });
   let outcome: StartOutcome;
   try {
@@ -97,9 +112,11 @@ export async function startNewSession(
   } catch (error) {
     if (mine === attempt) remember({ starting: false });
     throw error;
+  } finally {
+    pending.delete(original);
+    if (mine !== attempt && newMachine() === origin && draft.read() === original) remember({});
   }
-  if (mine !== attempt) return null;
-  if (request.worktree && connection !== source.getConnection()) {
+  if (mine === attempt && request.worktree && connection !== source.getConnection()) {
     remember({ starting: false });
     draft.update({
       failure: "The connection changed. Check the session list before starting again.",
@@ -107,6 +124,7 @@ export async function startNewSession(
     return outcome;
   }
   if (outcome.outcome === "not-started") {
+    if (mine !== attempt) return null;
     remember({ starting: false });
     draft.update({ failure: outcome.failure.message });
     return outcome;
@@ -114,21 +132,44 @@ export async function startNewSession(
   const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
   const lost = refused !== null && mayHaveArrived(refused);
   const failure = lost ? null : refused;
-  if (lost) {
+  if (lost && outcome.outcome === "not-sent") {
     const place = { machine, session: outcome.session };
-    keepTried(place, { key, at, text: request.text, files, project: request.project }, source);
+    keepTried(
+      place,
+      {
+        key,
+        at,
+        text: request.text,
+        files,
+        project: request.project,
+        attempt: outcome.keyed ? "keyed" : { seq: 0, queue: [] },
+      },
+      source,
+    );
   }
-  if (failure !== null) draft.update({ failure: failure.message, chips: uploaded(files, failure) });
   const id = outcome.session;
   if (issue?.project === request.project) linkIssue(request.project, id, issue.number);
-  stopWaiting = whenListed(
+  if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null))
+    draftFor(id, machine).update({ copied: outcome.copied });
+
+  let revision = original;
+  const unchanged = () => isCurrentDraft(origin, newSessionKey, draft) && draft.read() === revision;
+  const clearOriginal = () => {
+    if (source.forMachine && unchanged()) draft.update({ chips: [], text: "", failure: null });
+  };
+  if (failure && unchanged()) {
+    draft.update({ failure: failure.message, chips: uploaded(files, failure, original.chips) });
+    revision = draft.read();
+  }
+  if (mine !== attempt) {
+    if (!failure) clearOriginal();
+    return null;
+  }
+  const stop = whenListed(
     source,
     id,
     (session) => {
       stopWaiting = () => {};
-      if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null)) {
-        draftFor(id, machine).update({ copied: outcome.copied });
-      }
       if (failure !== null) {
         const destination = draftFor(id, machine);
         if (destination.occupied) {
@@ -144,8 +185,8 @@ export async function startNewSession(
           failure: failure.message,
         });
       }
-      if (source.forMachine) draft.update({ chips: [], text: "", failure: null });
-      else clearNewSessionAttachments();
+      clearOriginal();
+      if (!source.forMachine) clearNewSessionAttachments();
       remember({
         starting: false,
         named: false,
@@ -160,9 +201,16 @@ export async function startNewSession(
       focusComposer(id);
     },
     () => {
-      abandonStart();
+      stopWaiting = () => {};
+      remember({ starting: false });
       draft.update({ failure: goneText });
     },
   );
+  if (getMemory().starting)
+    stopWaiting = () => {
+      stop();
+      if (failure && unchanged() && revision !== original) draft.update({ failure: null });
+      if (!failure) clearOriginal();
+    };
   return outcome;
 }

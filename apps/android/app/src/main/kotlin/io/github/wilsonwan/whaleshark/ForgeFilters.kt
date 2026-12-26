@@ -84,15 +84,15 @@ internal fun FilterField(
 
 @Composable
 internal fun ForgeFilters(
-    tab: ForgeTab,
-    initial: ForgeFilter,
+    draft: ForgeSheet.Filters,
     choices: ForgeChoices?,
     close: () -> Unit,
     apply: (ForgeFilter) -> Unit,
 ) {
-    var filter by remember { mutableStateOf(initial) }
-    var number by remember { mutableStateOf(filter.pullRequest?.toString().orEmpty()) }
-    var labelSlots by remember { mutableStateOf<List<String?>>(initial.labels.orEmpty()) }
+    val tab = draft.tab
+    var filter by draft.filter
+    var number by draft.number
+    var labelSlots by draft.labelSlots
     val valid =
         runCatching { filter.json(tab) }.isSuccess &&
             (number.isEmpty() || number.toIntOrNull() != null)
@@ -100,7 +100,7 @@ internal fun ForgeFilters(
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
     val dismiss = {
-        if (filter == initial) close()
+        if (filter == draft.initial) close()
         else if (valid) {
             apply(filter)
             close()
@@ -226,7 +226,7 @@ internal fun ForgeFilters(
             Arrangement.SpaceBetween,
         ) {
             Action("Clear filters", "clear-filters") {
-                filter = ForgeFilter(query = filter.query)
+                filter = ForgeFilter()
                 number = ""
                 labelSlots = emptyList()
             }

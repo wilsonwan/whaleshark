@@ -11,7 +11,10 @@ export type Phase = "listening" | "writing" | "working" | "speaking";
 /** A microphone that cancels the app's own voice. Sound goes nowhere but `chunk`. */
 export interface Ears {
   /** Opens the microphone. Resolves to a close, or rejects with what to tell the person. */
-  open(chunk: (pcm: Int16Array) => void, lost: () => void): Promise<() => void>;
+  open(
+    chunk: (pcm: Int16Array, capturedAtMs?: number) => void,
+    lost: () => void,
+  ): Promise<() => void>;
 }
 
 /** One message being turned into text. */
@@ -23,7 +26,7 @@ export interface Transcription {
 }
 
 export interface Transcriber {
-  begin(): Transcription;
+  begin(voiceReply?: boolean): Transcription;
 }
 
 export type Said = "done" | "stopped" | { failure: string };
@@ -106,8 +109,9 @@ export function createConversation(options: ConversationOptions) {
   let preroll: Int16Array[] = [];
   let prerollSamples = 0;
   let current: Transcription | undefined;
-  let utterance = 0;
+  let finishing: Transcription | undefined;
   let speaking = 0;
+  let replyFromMs = 0;
   let announced = false;
   let stopLongWork: (() => void) | undefined;
   let awaiting: { request: string; answer: VoiceAnswer; unclear: number } | undefined;
@@ -158,10 +162,15 @@ export function createConversation(options: ConversationOptions) {
     if (held) void say(held.units, held.after, held.item, held.request);
   }
 
+  function cancelFinishing() {
+    finishing?.cancel();
+    finishing = undefined;
+  }
+
   function drop() {
+    cancelFinishing();
     current?.cancel();
     current = undefined;
-    utterance++;
     activity.reset();
     preroll = [];
     prerollSamples = 0;
@@ -172,12 +181,13 @@ export function createConversation(options: ConversationOptions) {
     close?.();
     close = undefined;
     drop();
+    if (state.phase === "writing") set({ phase: restingPhase() });
   }
 
   async function listen() {
     if (!wantsEars() || close) return;
     const token = ++opening;
-    activity = makeActivity();
+    if (!awaiting) activity = makeActivity();
     try {
       const release = await ears.open(chunk, () => end("The microphone stopped."));
       if (token !== opening || !wantsEars()) return release();
@@ -195,10 +205,15 @@ export function createConversation(options: ConversationOptions) {
     while (prerollSamples > limit && preroll.length > 1) prerollSamples -= preroll.shift()!.length;
   }
 
-  function chunk(pcm: Int16Array) {
+  function chunk(pcm: Int16Array, capturedAtMs?: number) {
     if (!close || state.ended) return;
     const strict = state.phase === "speaking";
+    if (awaiting && capturedAtMs !== undefined && capturedAtMs < replyFromMs) {
+      pcm = pcm.subarray(Math.ceil(((replyFromMs - capturedAtMs) * sampleRateHz) / 1000));
+      if (!pcm.length) return;
+    }
     const events = activity.feed(pcm, strict);
+    if (strict && awaiting) return;
     keep(pcm);
     current?.audio(pcm);
     sound.hear(pcm);
@@ -214,8 +229,8 @@ export function createConversation(options: ConversationOptions) {
       speaking++;
       mouth.stop();
     }
-    utterance++;
-    current = transcriber.begin();
+    cancelFinishing();
+    current = transcriber.begin(!!awaiting);
     for (const piece of preroll) current.audio(piece);
     preroll = [];
     prerollSamples = 0;
@@ -226,17 +241,18 @@ export function createConversation(options: ConversationOptions) {
     const transcription = current;
     if (!transcription) return;
     current = undefined;
-    const token = utterance;
+    finishing = transcription;
     set({ phase: "writing" });
     let text: string;
     try {
       text = (await transcription.finish()).trim();
     } catch (error) {
-      if (token === utterance && !state.ended)
+      if (finishing === transcription && !state.ended)
         end(error instanceof Error ? error.message : "Speech could not be turned into text.");
       return;
     }
-    if (token !== utterance || state.ended) return;
+    if (finishing !== transcription || state.ended) return;
+    finishing = undefined;
     if (!text) {
       set({ phase: restingPhase() });
       return sayHeld();
@@ -278,7 +294,17 @@ export function createConversation(options: ConversationOptions) {
     set({ phase: "speaking" });
     const said = await mouth.say(units, item);
     if (token !== speaking || state.ended) return;
-    if (typeof said === "object") set({ note: said.failure });
+    if (request && awaiting?.request === request) {
+      if (said === "done") {
+        replyFromMs = performance.now();
+        drop();
+      } else {
+        awaiting = undefined;
+        waitForClick(request);
+      }
+    }
+    if (typeof said === "object" && (!request || request !== blockedBy))
+      set({ note: said.failure });
     set({ phase: current ? state.phase : after === "listening" ? restingPhase() : after });
   }
 
@@ -400,7 +426,7 @@ export function createConversation(options: ConversationOptions) {
       mouth.resume();
       const held = heldAnswer;
       heldAnswer = undefined;
-      if (held) {
+      if (held && !heldSpeech?.request) {
         heldSpeech = undefined;
         void say(answerSpeech(held), "listening", held.item);
       } else sayHeld();

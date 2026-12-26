@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { canRun } from "../new-session/choose";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
-import { useSource, useSourceState, type Agent } from "../sessions";
+import { failed, useSource, useSourceState, type Agent } from "../sessions";
 import type { SettingState } from "../settings/setting";
 import { AgentModels } from "./AgentModels";
 import {
@@ -17,7 +17,6 @@ import {
 } from "./preferences";
 import { SharedOrOnlyHere } from "../settings";
 import { EnvironmentVariables } from "../settings/EnvironmentVariables";
-import { plainText } from "../git/paths";
 
 type Preferences = SettingState<AgentChoices>;
 
@@ -112,17 +111,19 @@ export function AgentDetail({ agent, preferences }: { agent: Agent; preferences:
             rows={setup.env ?? []}
             locked={locked || !secrets}
             saveFailure={preferences.failure}
-            save={async (rows) => {
-              const taken = await change((current) => withVariables(current, rows));
+            save={async (rows, changed) => {
+              const taken = await preferences.write({
+                ...withSetup(value, agent.id, (current) => withVariables(current, rows)),
+                changed: { agentPreferences: changed.map((name) => `${agent.id}/env/${name}`) },
+              });
               if (taken) recheck();
               return taken;
             }}
-            setSecret={async (name, value) => {
-              if (!secrets) return "Connect to change this setting.";
-              const outcome = await secrets.setAgentSecret(agent.id, name, value);
-              if (!outcome.ok) return plainText(outcome.failure.message);
-              recheck();
-              return null;
+            setSecret={async (...args) => {
+              if (!secrets) return failed("Connect to change this setting.");
+              const outcome = await secrets.setAgentSecret(agent.id, ...args);
+              if (outcome.ok) recheck();
+              return outcome;
             }}
           />
         </div>

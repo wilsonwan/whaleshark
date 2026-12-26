@@ -13,6 +13,8 @@ const number = z
   .positive()
   .max(2 ** 31 - 1);
 const login = boundedText(39).refine((value) => !/\p{Cc}/u.test(value));
+const teamSlug = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
+const teams = z.array(z.object({ slug: teamSlug }));
 const person = z.object({ login });
 const author = person.nullable();
 const label = z.object({
@@ -107,6 +109,8 @@ const commit = z.object({
   committedAt: safeCount(),
 });
 const latestReview = z.object({
+  body: body.body.optional(),
+  cut: body.cut.optional(),
   author,
   state: z.enum(["approved", "changes-requested", "commented", "dismissed"]),
   submittedAt: safeCount(),
@@ -135,15 +139,27 @@ const pullRequest = pullSummary.extend({
   commitsTotal: safeCount(),
   reviews: z.array(latestReview).max(50),
   requestedReviewers: z.array(person).max(20),
+  requestedTeams: teams.max(100).optional(),
   threads: z.array(thread).max(100),
   threadsMore: z.boolean(),
   mergeMethods: z.array(mergeMethod).max(3),
-  viewer: z.object({ canEdit: z.boolean(), canMerge: z.boolean(), canReview: z.boolean() }),
+  viewer: z.object({
+    canEdit: z.boolean(),
+    canMerge: z.boolean(),
+    canReview: z.boolean(),
+    canRequestReviews: z.boolean().optional(),
+  }),
 });
 
 const target = gitTargetSchema.refine(({ project, session }) => noNul(project ?? session ?? ""));
 const refresh = z.boolean().optional();
 const item = z.object({ target, number, refresh });
+const fileItem = item.extend({
+  comparison: pullRequestSchema
+    .pick({ headCommit: true, base: true })
+    .extend({ repository })
+    .optional(),
+});
 const milestoneTitle = boundedText(255).refine(noNul);
 const issueFilter = z.object({
   state: z.enum(["open", "closed", "all"]).optional(),
@@ -394,6 +410,22 @@ export const forgeMethods = {
       .refine(({ title, body }) => title !== undefined || body !== undefined),
     changedPull,
   ),
+  "forge.requestReviews": write(
+    existing
+      .extend({
+        reviewers: z
+          .array(login.refine((name) => /^[a-zA-Z0-9_-]+$/.test(name)))
+          .max(20)
+          .refine(distinct),
+        teams: z.array(teamSlug).max(20).refine(distinct),
+        remove: z.boolean(),
+      })
+      .refine(
+        ({ reviewers, teams }) =>
+          reviewers.length + teams.length > 0 && reviewers.length + teams.length <= 20,
+      ),
+    z.object({ accepted: z.literal(true) }),
+  ),
   "forge.setDraft": write(existing.extend({ draft: z.boolean() }), changedPull),
   "forge.updateBranch": write(
     existing.extend({ expectedHead: headCommit }),
@@ -503,7 +535,7 @@ export const forgeMethods = {
     result: z.object({}),
   },
   "forge.changedFiles": {
-    params: item.extend({ cursor: cursor.optional() }),
+    params: fileItem.extend({ cursor: cursor.optional() }),
     result: z
       .object({
         items: z.array(forgeChangedFileSchema).max(100),
@@ -514,7 +546,7 @@ export const forgeMethods = {
       .refine(({ items, unreadable }) => items.length + unreadable <= 100),
   },
   "forge.fileDiff": {
-    params: item.extend({ path: forgeFilePathSchema }),
+    params: fileItem.extend({ path: forgeFilePathSchema }),
     result: forgeFileDiffSchema,
   },
   "forge.startText": {
@@ -530,8 +562,12 @@ export const forgeMethods = {
     result: z.object({ comment }),
   },
   "forge.choices": {
-    params: z.object({ target, refresh }),
+    params: z
+      .object({ target, refresh, reviewers: z.boolean().optional(), cursor: cursor.optional() })
+      .refine((p) => !p.cursor || p.reviewers === true),
     result: z.object({
+      next: cursor.optional(),
+      teams: z.object({ items: teams.max(500), more: z.boolean() }).optional(),
       labels: z.object({ items: z.array(label).max(500), more: z.boolean() }),
       milestones: z.object({ items: milestones, more: z.boolean() }),
       assignable: z.object({ items: z.array(person).max(500), more: z.boolean() }),

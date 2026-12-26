@@ -200,6 +200,7 @@ export const savedSettings = {
   "ask.stopAgent": everywhere(yesNo(true)),
   "ask.closeTerminal": everywhere(yesNo(true)),
 
+  "sessions.waitForEnd": everywhere(yesNo(false)),
   "newSession.fetchFirst": everywhere(yesNo(true)),
 
   /**

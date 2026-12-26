@@ -128,6 +128,7 @@ internal fun MessageBox(
     above: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
     unattachable: String? = null,
+    onReturn: (() -> Unit)? = null,
     middle: @Composable RowScope.() -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -160,12 +161,15 @@ internal fun MessageBox(
                             .then(if (grown) Modifier else Modifier.widen(12.dp)),
                         enabled,
                         if (recording) owner.listening() else placeholder,
-                        recording || (launcher && busy),
+                        recording ||
+                            (launcher && busy) ||
+                            (owner is ComposerState && owner.savingDraft),
                         focus,
                         left,
                         prediction.takeUnless { recording },
                         activate,
                         launcher,
+                        onReturn,
                     )
                     Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
                         if (recording) CancelDictation(owner)
@@ -371,6 +375,7 @@ internal fun DraftField(
     prediction: Prediction? = null,
     activate: (() -> Unit)? = null,
     launcher: Boolean = false,
+    onReturn: (() -> Unit)? = null,
 ) {
     val focus = LocalFocusManager.current
     val windowWidth = LocalWindowInfo.current.containerSize.width
@@ -408,8 +413,18 @@ internal fun DraftField(
                             typing.value = it.isFocused
                     }
                     .onPreviewKeyEvent { event ->
-                        val list = input.suggestions ?: return@onPreviewKeyEvent false
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val key = event.nativeKeyEvent
+                        if (
+                            onReturn != null &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                key.hasNoModifiers() &&
+                                key.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD == 0
+                        ) {
+                            if (key.repeatCount == 0) onReturn()
+                            return@onPreviewKeyEvent true
+                        }
+                        val list = input.suggestions ?: return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.DirectionUp -> list.move(-1)
                             Key.DirectionDown -> list.move(1)

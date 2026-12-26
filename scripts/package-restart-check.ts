@@ -188,6 +188,14 @@ async function checkStorage(profile: string, running: Opened) {
   throw new Error("The old app was never held with its storage open");
 }
 
+export function replaceImage(folder: string, name: string, next: string) {
+  const path = join(folder, name);
+  const kept = join(folder, `.${name}.before`);
+  linkSync(path, kept);
+  linkSync(path, kept + ".identity");
+  renameSync(next, path);
+}
+
 /** Puts a new file in the place of a running AppImage, as an update does, and has the app start again from it. */
 export async function checkRestart(source: string, root: string) {
   const folder = join(root, "restart");
@@ -219,8 +227,7 @@ export async function checkRestart(source: string, root: string) {
     });
     await ready(first);
     const [mounted] = mountsOf(name);
-    linkSync(path, join(folder, `.${name}.before`));
-    renameSync(next, path);
+    replaceImage(folder, name, next);
     await evaluate(first, "whaleshark.window.restart()");
     await until("the app that was replaced to end", () => ended);
     const running = await opened(profile, old.id);

@@ -75,6 +75,7 @@ export function createDiffBatcher(source: GitSource, queue: Queue, size: number)
       const { path, oldPath } = request;
       const shape = {
         side: request.side,
+        ...(request.commit ? { commit: request.commit } : {}),
         ...(request.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
       };
       const key = JSON.stringify([session, shape]);

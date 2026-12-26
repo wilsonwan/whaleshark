@@ -209,7 +209,8 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
     logs,
     closes: () => closes,
     destroys: () => destroys,
-    hello: () => connection.receive(Buffer.concat([preamble, encodeMessage(clientHello())])),
+    hello: (features: string[] = []) =>
+      connection.receive(Buffer.concat([preamble, encodeMessage({ ...clientHello(), features })])),
     request: (id: number, method: string, params?: unknown) =>
       connection.receive(encodeMessage({ type: "request", id, method, params })),
   };

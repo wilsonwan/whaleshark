@@ -163,10 +163,20 @@ export class Variables {
    * Saves a secret value and lists its name as secret, in place of a plain variable of that name.
    * A null value deletes the saved value and unlists it.
    */
-  setSecret(owner: string, name: string, value: string | null) {
+  setSecret(owner: string, name: string, value: string | null, replace?: string) {
     this.#owners.check(owner);
     const rows = this.#owners.rows(owner);
-    const listed = rows.some((row) => row.name === name && isSecret(row));
+    const at = rows.findIndex((row) => row.name === (replace ?? name));
+    if (replace !== undefined) {
+      if (value === null || at < 0 || isSecret(rows[at]!))
+        throw new MethodError(
+          errorCode.invalidParams,
+          "The plain variable to replace is unavailable.",
+        );
+      if (rows.some((row) => row.name === name))
+        throw new MethodError(errorCode.invalidParams, `${name} is already set.`);
+    }
+    const listed = at >= 0 && isSecret(rows[at]!);
     if (value === null) {
       if (listed)
         this.#owners.save(
@@ -180,7 +190,6 @@ export class Variables {
     this.#secrets.set(owner, kind, name, value);
     if (listed) return;
     const row: AgentVariable = { name, secret: true };
-    const at = rows.findIndex((entry) => entry.name === name);
     try {
       this.#owners.save(owner, at < 0 ? [...rows, row] : rows.with(at, row));
     } catch (error) {

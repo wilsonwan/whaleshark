@@ -491,6 +491,70 @@ abstract class ShellFixture(
 
 class ShellTest : ShellFixture() {
     @Test
+    fun aMissingListAfterDamageDoesNotEraseMessages() {
+        val key = DraftKey("office", "s")
+        val outbox = app.drafts.outbox
+        compose.runOnIdle {
+            outbox.change(key) { listOf(UnsentMessage("k", 1, Draft("waiting").saved())) }
+        }
+        val file = app.noBackupFilesDir.resolve("machines.json")
+        file.writeText("{")
+        runBlocking {
+            outbox.save()
+            shell.load()
+            assertFalse(file.exists())
+            assertTrue(outbox.has(key, "k"))
+            shell.load()
+        }
+        assertTrue(outbox.has(key, "k"))
+        assertTrue(key in OutboxFiles { app.noBackupFilesDir }.read())
+    }
+
+    @Test
+    fun loadingConnectionsDropsOnlyMessagesOfMissingComputers() {
+        val entry = openSavedMachine()
+        val keep = DraftKey(entry.id, "s1")
+        val gone = DraftKey("gone", "s1")
+        val files = OutboxFiles { app.noBackupFilesDir }
+        val outbox = app.drafts.outbox
+        compose.runOnIdle {
+            for (key in listOf(keep, gone)) {
+                outbox.change(key) {
+                    listOf(UnsentMessage(key.machine, 1, Draft("waiting").saved()))
+                }
+            }
+        }
+        runBlocking {
+            outbox.save()
+            shell.load()
+        }
+        assertEquals(setOf(keep), files.read().keys)
+        assertTrue(outbox[gone].isEmpty())
+    }
+
+    @Test
+    fun removingAConnectionDeletesItsSavedMessages() {
+        val entry = openSavedMachine()
+        val key = DraftKey(entry.id, "s1")
+        val files = OutboxFiles { app.noBackupFilesDir }
+        val outbox = app.drafts.outbox
+        compose.runOnIdle {
+            outbox.change(key) { listOf(UnsentMessage("k", 1, Draft("waiting").saved())) }
+        }
+        runBlocking { outbox.save() }
+        assertTrue(key in files.read())
+        openConnection(entry.id)
+        tap("configure")
+        tag("remove").performScrollTo().performClick()
+        tap("confirm")
+        compose.waitUntil(10000) { shell.machines.value!!.isEmpty() }
+        assertTrue(outbox[key].isEmpty())
+        val folder = app.noBackupFilesDir.resolve("outbox")
+        compose.waitUntil(10000) { !folder.resolve(draftFileName(key)).exists() }
+        assertTrue(files.read().isEmpty())
+    }
+
+    @Test
     fun anUnsentMessageIsThereAfterTheAppWasStopped() {
         val key = DraftKey(openSavedMachine().id, "s1")
         compose.runOnIdle { app.drafts[key] = Draft("not sent yet") }

@@ -524,10 +524,18 @@ internal fun readForgePeople(f: Fields) =
         more = f.boolean("more"),
     )
 
+data class ForgeTeam(val slug: String)
+
+data class ForgeTeams(val items: List<ForgeTeam>, val more: Boolean)
+
+internal fun readForgeTeam(f: Fields) = ForgeTeam(f.match("slug", Regex("[a-zA-Z0-9_-]{1,100}")))
+
 data class ForgeChoices(
     val labels: ForgeLabels,
     val milestones: ForgeMilestones,
     val assignable: ForgePeople,
+    val teams: ForgeTeams? = null,
+    val next: String? = null,
 )
 
 internal fun readForgeChoices(f: Fields) =
@@ -535,6 +543,15 @@ internal fun readForgeChoices(f: Fields) =
         labels = readForgeLabels(f.fields("labels")),
         milestones = readForgeMilestones(f.fields("milestones")),
         assignable = readForgePeople(f.fields("assignable")),
+        next = f.optional("next") { _, _ -> f.nextCursor() },
+        teams =
+            f.optional("teams") { _, _ ->
+                val teams = f.fields("teams")
+                ForgeTeams(
+                    teams.list("items", max = 500, read = ::readForgeTeam),
+                    teams.boolean("more"),
+                )
+            },
     )
 
 data class ForgePage(

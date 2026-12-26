@@ -13,6 +13,14 @@ import org.junit.Test
 private fun JsonObject.patch(block: JsonObjectBuilder.() -> Unit) =
     JsonObject(this + buildJsonObject(block))
 
+private fun JsonObject.filePage(prefix: String) = patch {
+    val files =
+        this@filePage.getValue("items").jsonArray.mapIndexed { index, file ->
+            file.jsonObject.patch { put("path", "$prefix/$index") }
+        }
+    put("items", JsonArray(files))
+}
+
 private class Fixture(
     val time: TestScope,
     val id: String = "a/b",
@@ -640,6 +648,42 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun overlappingFilePagesRestartAtTheFirstPage() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            store.section(PullTab.Files)
+            flush()
+            val page = script.example("changedFiles")
+            val boundary = page.getValue("items").jsonArray.last()
+            script.enqueue("changedFiles", page.patch { put("items", JsonArray(listOf(boundary))) })
+            store.moreFiles()
+            flush()
+            assertEquals(listOf("lib/a", "logo.png"), view.selection.files!!.items.map { it.path })
+            assertEquals(
+                listOf(null, JsonPrimitive("next-files"), null),
+                calls("changedFiles").map { it["cursor"] },
+            )
+            assertEquals(JsonPrimitive(true), calls("changedFiles").last()["refresh"])
+        }
+    }
+
+    @Test
+    fun repeatedPathsOnAFreshReadStopAfterOneRestart() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.PULLS, "42")
+            val page = script.example("changedFiles")
+            val file = page.getValue("items").jsonArray.first()
+            val repeated = page.patch { put("items", JsonArray(listOf(file, file))) }
+            script.enqueue("changedFiles", repeated, repeated)
+            store.section(PullTab.Files)
+            flush()
+            assertEquals(2, calls("changedFiles").size)
+            assertNull(view.selection.files)
+            assertTrue(Part.FILES in view.errors)
+        }
+    }
+
+    @Test
     fun pullConversationFilesAndProposal() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")
@@ -672,7 +716,7 @@ class ForgeStoreTest {
             flush()
             assertTrue(calls("fileDiff").isEmpty())
             val page = script.example("changedFiles")
-            script.enqueue("changedFiles", page.patch { put("next", JsonNull) })
+            script.enqueue("changedFiles", page.filePage("more").patch { put("next", JsonNull) })
             store.moreFiles()
             flush()
             assertEquals(JsonPrimitive("next-files"), calls("changedFiles").last()["cursor"])
@@ -737,7 +781,7 @@ class ForgeStoreTest {
             repeat(30) { i ->
                 script.enqueue(
                     "changedFiles",
-                    page.patch {
+                    page.filePage("page-$i").patch {
                         put("next", "$i")
                         put("unreadable", 98)
                     },
@@ -2596,6 +2640,9 @@ class ForgeStoreTest {
         for (action in ForgeOperation.entries) with(Fixture(this)) {
             val pullMethod =
                 when (action) {
+                    ForgeOperation.ASK,
+                    ForgeOperation.AGAIN,
+                    ForgeOperation.WITHDRAW -> "requestReviews"
                     ForgeOperation.REVIEW -> "review"
                     ForgeOperation.LINE -> "lineComment"
                     ForgeOperation.REPLY -> "reply"
@@ -2610,7 +2657,16 @@ class ForgeStoreTest {
                     else -> null
                 }
             if (pullMethod != null) {
+                if (pullMethod == "requestReviews") fake.features += "review-requests"
                 pull {
+                    if (pullMethod == "requestReviews") {
+                        putJsonObject("viewer") {
+                            put("canEdit", true)
+                            put("canMerge", true)
+                            put("canReview", false)
+                            put("canRequestReviews", true)
+                        }
+                    }
                     if (action != ForgeOperation.READY) put("state", "open")
                     put("mergeable", "behind")
                     put("autoMerge", action == ForgeOperation.DISABLE)
@@ -2638,9 +2694,14 @@ class ForgeStoreTest {
                 repeat(2) {
                     fake.failNext("forge.$pullMethod", "forge_no_permission", "Denied")
                     if (view.form == null) {
-                        store.begin(action, view, thread = thread)
+                        val reviewer = if (action == ForgeOperation.WITHDRAW) "brook" else "sky"
+                        store.begin(action, view, thread = thread, reviewer = reviewer)
                         view.form?.let {
-                            store.update(it, it.copy(body = "Once", method = "merge"))
+                            val draft =
+                                if (action == ForgeOperation.ASK)
+                                    it.copy(reviewers = listOf(reviewer))
+                                else it.copy(body = "Once", method = "merge")
+                            store.update(it, draft)
                         }
                     }
                     view.form?.let { store.submit(it) }
@@ -3068,6 +3129,61 @@ class ForgeStoreTest {
             assertTrue(view.notice!!.contains("a".repeat(40)))
             assertFalse(view.offers(ForgeOperation.CLOSE))
             assertFalse(view.offers(ForgeOperation.REOPEN))
+        }
+    }
+
+    @Test
+    fun reviewRequestsNeedSupportAndSendOnlyTheConfirmedNames() = runTest {
+        for (supported in listOf(false, true)) with(Fixture(this)) {
+            if (supported) fake.features += "review-requests"
+            fun detail(waiting: Boolean) = pull {
+                putJsonObject("viewer") {
+                    put("canEdit", true)
+                    put("canMerge", true)
+                    put("canReview", false)
+                    put("canRequestReviews", true)
+                }
+                if (waiting) {
+                    putJsonArray("requestedTeams") { addJsonObject { put("slug", "web") } }
+                    putJsonArray("requestedReviewers") { addJsonObject { put("login", "sky") } }
+                }
+            }
+            detail(false)
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            store.work.follow(fake, "office")
+            store.begin(ForgeOperation.ASK, view)
+            flush()
+            if (!supported) {
+                assertNull(view.form)
+                return@with
+            }
+            assertEquals(JsonPrimitive(true), calls("choices").last()["reviewers"])
+            val form = view.form!!
+            store.update(form, form.copy(reviewers = listOf("sky", "example/web")))
+            assertTrue(calls("requestReviews").isEmpty())
+            assertTrue(store.work.kept().isEmpty())
+            fun send(waiting: Boolean) {
+                script.enqueue("requestReviews", script.example("requestReviews"))
+                detail(waiting)
+            }
+            send(true)
+            store.submit(view.form!!)
+            flush()
+            val sent = calls("requestReviews").single()
+            assertEquals(JsonPrimitive("sky"), sent.getValue("reviewers").jsonArray.single())
+            assertEquals(JsonPrimitive("web"), sent.getValue("teams").jsonArray.single())
+            assertEquals(listOf(ForgeTeam("web")), view.selection.pull!!.requestedTeams)
+            assertNull(view.notice)
+            send(false)
+            store.begin(ForgeOperation.WITHDRAW, view, reviewer = "sky")
+            flush()
+            assertEquals(JsonPrimitive(true), calls("requestReviews").last()["remove"])
+            send(true)
+            store.begin(ForgeOperation.AGAIN, view, reviewer = "sky")
+            flush()
+            assertEquals(3, calls("requestReviews").size)
+            assertEquals(JsonPrimitive(false), calls("requestReviews").last()["remove"])
         }
     }
 

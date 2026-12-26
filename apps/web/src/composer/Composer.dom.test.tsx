@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import {
   maxMessageAttachments,
+  maxMessageAttachmentBytes,
+  maxFileBytes,
   type Attachment,
   type SessionsCommandsResult,
+  savedSettingsFeature,
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { writeSavedSetting } from "../saved-settings";
 import { useFastClock } from "../test/fast-clock";
 import {
   type Agent,
@@ -36,7 +40,7 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
-import { changeLeftText, getDraft, unsavedText } from "./drafts";
+import { changeLeftText, getDraft, sessionDraft, uploaded, unsavedText } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
@@ -60,6 +64,8 @@ function start(
 const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const button = (name: string) => screen.queryByRole("button", { name });
 const messageField = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+const pasteText = (box: HTMLTextAreaElement, text: string) =>
+  fireEvent.paste(box, { clipboardData: { files: [], getData: () => text } });
 const userMessages = () =>
   within(screen.getByRole("region", { name: "Conversation" }))
     .queryAllByRole("article", { name: "You" })
@@ -161,6 +167,63 @@ describe("sending", () => {
 });
 
 describe("the send and stop buttons", () => {
+  test("waiting swaps Send and Enter with Alt+Enter, including their names", async () => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+      features: [savedSettingsFeature],
+    });
+    await openSession();
+    await user.type(field(), "Later");
+    expect(button("Send now")).toBeTruthy();
+    act(() => writeSavedSetting("sessions.waitForEnd", true));
+    const send = button("Send when done")!;
+    await hoverForTooltip(send);
+    expect(screen.getByText("Enter", { selector: "kbd" }).parentElement?.textContent).toBe(
+      "Send when doneEnter",
+    );
+    expect(screen.getByText("Alt+Enter", { selector: "kbd" }).parentElement?.textContent).toBe(
+      "Send nowAlt+Enter",
+    );
+    await user.click(send);
+    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+    await user.type(field(), "Next{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Next", "queue");
+    await user.type(field(), "Now{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Now", "steer");
+    act(() => source.put({ sessions: [session("a", { state: "idle" })] }));
+    await user.type(field(), "Start{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Start", "start");
+  });
+
+  test.each([
+    { name: "an older server", features: [], agent: withSteer, primary: "steer" },
+    {
+      name: "an agent that cannot steer",
+      features: [savedSettingsFeature],
+      agent: withoutSteer,
+      primary: "queue",
+    },
+  ])("waiting keeps the existing deliveries for $name", async ({ features, agent, primary }) => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+      features: [savedSettingsFeature],
+    });
+    await openSession();
+    act(() => writeSavedSetting("sessions.waitForEnd", true));
+    await user.type(field(), "Later{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+    await user.type(field(), "Now{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Now", "steer");
+    source.listAgents.mockResolvedValue(ok([agent]));
+    await act(async () => source.reconnect(features));
+    await user.type(field(), "A{Enter}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "A", primary);
+    await user.type(field(), "B{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "B", "queue");
+  });
+
   test("one button stops while there is nothing to send, and else sends, named for what Enter does; Stop then stays beside it, and says when it fails", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],
@@ -499,6 +562,97 @@ describe("the queue", () => {
   ];
   const texts = () => rows().map((row) => row.querySelector(".truncate")?.textContent ?? "");
 
+  test("switching rows keeps the unsaved change in the box", async () => {
+    const { user } = startQueue(three());
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.type(editor(), " more");
+    await user.click(rowButton(rows()[1]!, "Edit")!);
+    expect(editor().value).toBe("Two");
+    expect(field().value).toBe("One more");
+    expect(screen.getByText(unsavedText)).toBeTruthy();
+  });
+
+  test.each([
+    ["accepted", ok(undefined), "One more", ""],
+    ["refused", failure("Too late."), "One", "One more"],
+  ] as const)(
+    "an earlier save leaves the next edit open and focused when %s",
+    async (_, outcome, first, kept) => {
+      const { user, source } = startQueue(three());
+      const saved = deferred<Outcome<void>>();
+      source.editQueued.mockReturnValueOnce(saved.promise);
+      await openQueue();
+      await user.click(rowButton(rows()[0]!, "Edit")!);
+      await user.type(editor(), " more{Enter}");
+      await user.click(rowButton(rows()[1]!, "Edit")!);
+      await user.type(editor(), " more");
+      await act(async () => saved.resolve(outcome));
+      expect(texts()[0]).toBe(first);
+      expect(editor().value).toBe("Two more");
+      expect(document.activeElement).toBe(editor());
+      expect(field().value).toBe(kept);
+    },
+  );
+
+  test("Escape during a save keeps the edit open if the save fails", async () => {
+    const { user, source } = startQueue(three());
+    const saved = deferred<Outcome<void>>();
+    source.editQueued.mockReturnValueOnce(saved.promise);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.type(editor(), " more{Enter}{Escape}");
+    await act(async () => saved.resolve(failure("Too late.")));
+    expect(editor().value).toBe("One more");
+    expect(editor().readOnly).toBe(false);
+  });
+
+  test("a refused attachment removal leaves an unchanged caption out of the draft", async () => {
+    const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
+    const { user, source } = startQueue([{ ...three()[0]!, attachments: [file] }]);
+    const saved = deferred<Outcome<void>>();
+    source.editQueued.mockReturnValueOnce(saved.promise);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.click(rowButton(rows()[0]!, "Remove a.txt")!);
+    await user.click(rowButton(rows()[0]!, "Save")!);
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", []);
+    await openSession("b");
+    await act(async () => saved.resolve(failure("Too late.")));
+    await openSession("a");
+    expect(field().value).toBe("");
+  });
+
+  test("reconnecting reads an unchanged queue after a failed read", async () => {
+    const { source } = startQueue(three(), "stopped");
+    source.queue.mockResolvedValueOnce(failure("Connection lost."));
+    await openSession();
+    await screen.findByText("Connection lost.");
+    act(() => source.disconnect());
+    await act(async () => source.reconnect());
+    expect(list()).not.toBeNull();
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+    expect(screen.queryByText("Connection lost.")).toBeNull();
+  });
+
+  test("a large paste in a queued edit waits for its own upload and saves its id", async () => {
+    const { user, source } = startQueue(three());
+    const reply = deferred<Outcome<Attachment>>();
+    vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openQueue();
+    await user.click(rowButton(rows()[1]!, "Edit")!);
+    expect(pasteText(editor(), "a".repeat(5001))).toBe(false);
+    fireEvent.keyDown(editor(), { key: "Enter" });
+    expect(source.editQueued).not.toHaveBeenCalled();
+    reply.resolve(
+      ok({ name: "Pasted text.txt", kind: "file", size: 5001, id: "p", mediaType: null }),
+    );
+    await screen.findByRole("group", { name: /Pasted text.*ready/ });
+    fireEvent.keyDown(editor(), { key: "Enter" });
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"]);
+    expect(field().value).toBe("");
+  });
+
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
     const { user, source } = startQueue(three(), "working");
     await openQueue();
@@ -553,6 +707,87 @@ describe("the queue", () => {
       await openSession("a");
       expect(field().value).toBe(kept);
     }
+  });
+
+  test("undoing the second removal last keeps the original queue order", async () => {
+    const { source } = startQueue(three(), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[0]!, three()[2]!]));
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[2]!]));
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["Undo", "Two", "Three"]);
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo keeps a new arrival behind both removed messages", async () => {
+    const { source } = startQueue(three().slice(0, 2), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", three().slice(1)));
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", three().slice(2)));
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Undo", "Three"]);
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo preserves a move between removals", async () => {
+    const { source } = startQueue(three().slice(0, 2), "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[2]!, three()[1]!]));
+    await act(async () => fireEvent.click(rowButton(rows()[2]!, "Remove")!));
+    const four = queueEntry("f4", "follow-up", "Four");
+    await act(async () => source.setQueue("a", [three()[2]!, four]));
+    expect(texts()).toEqual(["Three", "Undo", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["Three", "One", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[2]!, "Undo")!));
+    expect(texts()).toEqual(["Three", "One", "Two", "Four"]);
+  });
+
+  test("Undo stays ahead of a restored successor from another device", async () => {
+    const [one, two, last] = three().map((entry, at) => ({ ...entry, at }));
+    const { source } = startQueue([one!, last!], "working");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", [two!, last!]));
+    expect(texts()).toEqual(["Undo", "Two", "Three"]);
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Three"]);
+  });
+
+  test("Undo keeps its place when a new message moves to the front", async () => {
+    const { source } = startQueue(three().slice(0, 2), "working");
+    const four = queueEntry("f4", "follow-up", "Four");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Remove")!));
+    await act(async () => source.setQueue("a", [three()[2]!, three()[0]!, four]));
+    expect(texts()).toEqual(["Three", "One", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[2]!, "Undo")!));
+    expect(texts()).toEqual(["Three", "One", "Two", "Four"]);
+  });
+
+  test("Undo stays behind an older message restored on another device", async () => {
+    const [one, two] = three();
+    const { source } = startQueue([two!], "working");
+    const four = queueEntry("f4", "follow-up", "Four");
+    await openQueue();
+    await act(async () => fireEvent.click(rowButton(rows()[0]!, "Remove")!));
+    await act(async () => source.setQueue("a", []));
+    await act(async () =>
+      source.setQueue("a", [
+        { ...one!, at: two!.at - 1 },
+        { ...four, at: two!.at + 1 },
+      ]),
+    );
+    expect(texts()).toEqual(["One", "Undo", "Four"]);
+    await act(async () => fireEvent.click(rowButton(rows()[1]!, "Undo")!));
+    expect(texts()).toEqual(["One", "Two", "Four"]);
   });
 
   test("a removed message says so in its own place, and Undo puts it back there", async () => {
@@ -969,6 +1204,204 @@ describe("attachments", () => {
   const announcements = (message: string) =>
     screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
 
+  test("a large paste uploads UTF-8, opens and replaces the current selection without sending the file", async () => {
+    const { source, user } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await openSession();
+    await user.type(field(), "abc");
+    const short = "🦈".repeat(5000);
+    expect(pasteText(field(), short)).toBe(true);
+    const long = short + "!";
+    expect(pasteText(field(), long)).toBe(false);
+    await chip(/Pasted text, 1 line, file, ready/);
+    expect(field().value).toBe("abc");
+    expect(upload).toHaveBeenCalledOnce();
+    const [name, bytes] = upload.mock.calls[0]!;
+    expect(name).toBe("Pasted text.txt");
+    expect(new TextDecoder().decode(bytes)).toBe(long);
+    field().setSelectionRange(1, 2);
+    await user.click(control("Pasted text"));
+    const dialog = await screen.findByRole("dialog", { name: "Pasted text" });
+    expect(dialog.textContent).toContain(long);
+    await user.click(control("Put in the message"));
+    expect(field().value).toBe("a" + long + "c");
+    expect(field().selectionStart).toBe(1 + long.length);
+    expect(button("Pasted text")).toBeNull();
+  });
+
+  test("the message below a paste grows when the window narrows", async () => {
+    startTwo();
+    await openSession();
+    fireEvent.change(field(), { target: { value: "Find the slow requests in this log." } });
+    pasteText(field(), "line\n".repeat(80));
+    await chip(/Pasted text.*ready/);
+    const box = field();
+    Object.defineProperty(box, "scrollHeight", { configurable: true, value: 56 });
+    fireEvent.resize(window);
+    expect(box.style.height).toBe("56px");
+  });
+
+  test("putting back the first of two pastes closes its preview and keeps the second attached", async () => {
+    const { user } = startTwo();
+    await openSession();
+    const first = "first\n".repeat(80);
+    pasteText(field(), first);
+    const one = await chip(/Pasted text, 81 lines.*ready/);
+    pasteText(field(), "second\n".repeat(81));
+    await chip(/Pasted text, 82 lines.*ready/);
+    await user.click(within(one).getByRole("button", { name: "Pasted text" }));
+    await user.click(control("Put in the message"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(field().value).toBe(first);
+    expect(screen.getByRole("group", { name: /Pasted text, 82 lines.*ready/ })).toBeTruthy();
+  });
+
+  test("putting back Windows lines leaves the caret at the end for the next paste", async () => {
+    const { user } = startTwo();
+    await openSession();
+    const putBack = async (text: string) => {
+      pasteText(field(), text);
+      await chip(/Pasted text.*ready/);
+      await user.click(control("Pasted text"));
+      await user.click(control("Put in the message"));
+    };
+    await putBack("first\r\n".repeat(80) + "end");
+    const first = "first\n".repeat(80) + "end";
+    expect(field().selectionStart).toBe(first.length);
+    const second = "second\n".repeat(80);
+    await putBack(second);
+    expect(field().value).toBe(first + second);
+    expect(field().selectionStart).toBe(first.length + second.length);
+  });
+
+  test("a paste over the single file limit stays with the browser without an upload", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload");
+    await openSession();
+    expect(pasteText(field(), "x".repeat(maxFileBytes + 1))).toBe(true);
+    expect(upload).not.toHaveBeenCalled();
+    expect(pasteText(field(), "x".repeat(5001))).toBe(false);
+    await chip(/Pasted text.*ready/);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("80 lines stay inline, 81 attach to a first message, and either plain paste shortcut bypasses once", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+    await screen.findByLabelText("Choose files or images");
+    const short = "x\r\n".repeat(79);
+    const long = short + "x\n";
+    expect(pasteText(field(), short)).toBe(true);
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      fireEvent.keyDown(field(), { key: "V", shiftKey: true, ...modifier });
+      expect(pasteText(field(), long)).toBe(true);
+    }
+    expect(pasteText(field(), long)).toBe(false);
+    await chip(/Pasted text, 81 lines, file, ready/);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("the byte limit includes the UTF-8 bytes of a paste and the files already in the draft", async () => {
+    const { source } = startTwo();
+    const upload = vi.spyOn(source, "upload");
+    await openSession();
+    const sizes = [maxFileBytes, maxFileBytes, maxMessageAttachmentBytes - 2 * maxFileBytes - 6000];
+    act(() =>
+      sessionDraft(source, "a").update({
+        chips: uploaded(sizes.map((size, index) => ({ ...stored, size, id: String(index) }))),
+      }),
+    );
+    const text = "é".repeat(5001);
+    expect(pasteText(field(), text)).toBe(true);
+    expect(upload).not.toHaveBeenCalled();
+    act(() => sessionDraft(source, "a").update({ chips: [] }));
+    expect(pasteText(field(), text)).toBe(false);
+    await chip(/Pasted text.*ready/);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("a delayed refusal follows the original paste through edits and keeps newly selected words", async () => {
+    const { source, user } = startTwo();
+    const reply = deferred<Outcome<Attachment>>();
+    vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openSession();
+    await user.type(field(), "ab");
+    field().setSelectionRange(1, 1);
+    const text = "x".repeat(5001);
+    expect(pasteText(field(), text)).toBe(false);
+    fireEvent.change(field(), { target: { value: "first ab" } });
+    fireEvent.change(field(), { target: { value: "first ab last" } });
+    field().setSelectionRange(9, 13);
+    await act(async () => reply.resolve(failed("Full")));
+    expect(field().value).toBe("first a" + text + "b last");
+    expect(button("Pasted text")).toBeNull();
+  });
+
+  test.each([true, false])(
+    "a refused send restores the pasted file and its action (new session %s)",
+    async (first) => {
+      const { source, user } = startTwo();
+      vi.spyOn(source, "upload").mockResolvedValue(ok(stored));
+      if (first) {
+        vi.spyOn(source, "startSession").mockResolvedValue({
+          outcome: "not-sent",
+          session: "a",
+          failure: { message: "Busy" },
+        });
+        await screen.findByLabelText("Choose files or images");
+      } else {
+        await openSession();
+        source.send.mockResolvedValueOnce(failed("Busy"));
+      }
+      const text = "a\n".repeat(80);
+      expect(pasteText(field(), text)).toBe(false);
+      await chip(/Pasted text, 81 lines.*ready/);
+      enter();
+      await screen.findByText("Busy");
+      await chip(/Pasted text, 81 lines.*ready/);
+      await user.click(control("Pasted text"));
+      expect((await screen.findByRole("dialog")).textContent).toContain(text);
+      await user.click(control("Put in the message"));
+      expect(field().value).toBe(text);
+      expect(button("Pasted text")).toBeNull();
+    },
+  );
+
+  test("an older server without file support keeps the same paste inline", async () => {
+    const text = "x".repeat(5001);
+    const { source, user } = startApp({
+      sessions: [session("a", { agent: "old" })],
+      features: [],
+      agents: [agentWith("old", {})],
+    });
+    const upload = vi.spyOn(source, "upload");
+    await openSession();
+    await user.click(field());
+    await user.paste(text);
+    expect(field().value).toBe(text);
+    expect(upload).not.toHaveBeenCalled();
+    cleanup();
+    startTwo();
+    await openSession();
+    expect(pasteText(field(), text)).toBe(false);
+    await chip(/Pasted text.*ready/);
+  });
+
+  test("a server refusal restores the paste and a full draft leaves pasting to the box", async () => {
+    const { source, user } = startTwo();
+    const upload = vi.spyOn(source, "upload").mockResolvedValue(failed("Full"));
+    await openSession();
+    await user.type(field(), "ab");
+    field().setSelectionRange(1, 1);
+    const text = "x".repeat(5001);
+    expect(pasteText(field(), text)).toBe(false);
+    await waitFor(() => expect(field().value).toBe("a" + text + "b"));
+    expect(button("Pasted text")).toBeNull();
+    drop(...Array.from({ length: maxMessageAttachments }, () => note()));
+    expect(pasteText(field(), text)).toBe(true);
+    expect(upload).toHaveBeenCalledOnce();
+  });
+
   test("the chooser takes several files, announces readiness, and the server decides the kind; the timeline shows sent chips without controls", async () => {
     const { source, user } = startTwo();
     const upload = vi
@@ -1110,6 +1543,7 @@ describe("attachments", () => {
     await user.click(control("Remove notes.txt"));
 
     expect(screen.getByLabelText("Choose files or images")).toBeTruthy();
+    expect(pasteText(field(), "x".repeat(5001))).toBe(true);
     drop(note("thing"));
     expect(screen.getByText("thing: The agent does not take files.")).toBeTruthy();
     drop(...Array.from({ length: maxMessageAttachments + 1 }, (_, i) => note(`refused-${i}.`)));

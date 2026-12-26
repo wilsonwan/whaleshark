@@ -11,9 +11,10 @@ import {
   scripts,
 } from "../apps/desktop/src/setup/scripts";
 import { serverReleaseFileName, type BundleArch } from "../packages/server-release/src/release";
+import { probeScript as sharedProbe } from "../packages/server-release/src/setup";
 import { exportExamples } from "../scripts/android-setup-examples";
 
-test("Android examples contain the desktop's exact shell input and checked test bundles", ({
+test("Android examples contain the exact shell input and checked test bundles", ({
   onTestFinished,
 }) => {
   const root = mkdtempSync(join(tmpdir(), "setup-"));
@@ -23,7 +24,9 @@ test("Android examples contain the desktop's exact shell input and checked test 
   function check(key: string, script: string) {
     expect(resource(key)).toEqual(Buffer.from(prefix + script + "\n"));
   }
-  check("probe", probeScript);
+  // The desktop reports a damaged install after what both apps read.
+  check("probe", sharedProbe);
+  expect(probeScript.startsWith(sharedProbe.replace(/exit 0$/, ""))).toBe(true);
   check("linger", lingerScript);
   check("preview", rollbackScript(true));
   check("rollback", rollbackScript(false));

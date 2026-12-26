@@ -748,6 +748,15 @@ describe("approvals through the directory", () => {
     expect((await read(["session-links"], { links })).links).toEqual(links);
   });
 
+  test("Forge uses server comparison checks only when announced", async () => {
+    for (const features of [[], ["forge-comparison"]]) {
+      const fake = fakeServer(connectedState(1, "0.0.0", features));
+      const source = createServerSource(fake.server);
+      await flush();
+      expect(source.forge("p").checksComparison).toBe(features.length > 0);
+    }
+  });
+
   test("only asks a server offering favicons and sends just the hostname", async () => {
     for (const features of [[], ["favicons"]]) {
       const fake = fakeServer(connectedState(1, "0.0.0", features));
@@ -1187,6 +1196,18 @@ describe("answering and the other actions", () => {
         s.setProjectChoices("p1", { startMode: null, icon: "" }),
       "projects.setChoices",
       { project: "p1", startMode: null, icon: "" },
+    ],
+    [
+      "setProjectSecret on an older server",
+      (s: ReturnType<typeof createServerSource>) => s.setProjectSecret("p1", "NEW", "plain", "OLD"),
+      "projects.setSecret",
+      { project: "p1", name: "NEW", value: "plain" },
+    ],
+    [
+      "setAgentSecret on an older server",
+      (s: ReturnType<typeof createServerSource>) => s.setAgentSecret("fake", "NEW", "plain", "OLD"),
+      "agents.setSecret",
+      { agent: "fake", name: "NEW", value: "plain" },
     ],
     [
       "setProjectTrust",

@@ -6,7 +6,13 @@ import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
-import { chooseDevice, DevicesSession } from "./chosen";
+import {
+  type BuildChoice,
+  chooseBuildDevice,
+  chooseDevice,
+  DevicesSession,
+  useBuildChoice,
+} from "./chosen";
 import { useDevicePort, useDevices } from "./port";
 import { placeOf } from "./words";
 
@@ -15,13 +21,24 @@ const endings = {
   gone: "Not kept any more. Ask for a new build.",
 };
 
-/** What the card tells when a build is on more than one device. */
-const firstOf = ["starting", "installing", "failed", "open"] as const;
-
-const tellingDevice = (list: DeviceList | undefined, build: string) =>
-  list?.devices
-    .filter((device) => device.build?.id === build)
-    .sort((a, b) => firstOf.indexOf(a.build!.state) - firstOf.indexOf(b.build!.state))[0];
+function tellingDevice(list: DeviceList | undefined, build: string, latest?: BuildChoice) {
+  const matches = list?.devices.filter((device) => device.build?.id === build);
+  // Only an emulator gets another id when it starts or stops. Where the one asked for is gone, a
+  // failure of an emulator must not hide behind an older success elsewhere.
+  const renamed = latest?.device
+    ? matches?.filter((device) => device.kind === "emulator")
+    : undefined;
+  return (
+    matches?.find((device) => device.build?.state === "starting") ??
+    matches?.find((device) => device.build?.state === "installing") ??
+    matches?.find((device) => device.id === latest?.device) ??
+    matches?.find((device) => device.id === latest?.requested) ??
+    renamed?.find((device) => device.build?.state === "failed") ??
+    renamed?.[0] ??
+    matches?.find((device) => device.build?.state === "open") ??
+    matches?.[0]
+  );
+}
 
 function progressOf(device: Device, list: DeviceList): string {
   const { name, state, build, waitsFor } = device;
@@ -45,24 +62,29 @@ export function BuildCard({ item, time }: { item: BuildItem; time: string }) {
   const port = useDevicePort(buildsFeature, item.state === "ready");
   const list = useDevices(port);
   const [isAsking, setAsking] = useState(false);
-  const [refusal, setRefusal] = useState<string>();
-  const device = tellingDevice(list, item.build);
+  const latest = useBuildChoice(session, item.build);
+  const device = tellingDevice(list, item.build, latest);
   const state = device?.build?.state;
   const isOnItsWay = isAsking || state === "starting" || state === "installing";
-  const problem = refusal ?? (state === "failed" ? device?.build?.problem : undefined);
+  const problem = latest?.refusal ?? (state === "failed" ? device?.build?.problem : undefined);
   const places = list?.devices.filter(canOpen(list)) ?? [];
-  const show = (id?: string) => {
-    if (session && id) chooseDevice(session, id);
+  const isOpen = (place: Device) => place.build?.id === item.build && place.build.state === "open";
+  const show = (id: string, requested?: string) => {
+    chooseBuildDevice(session, item.build, { device: id, requested });
+    if (session) chooseDevice(session, id);
     showToolsTab("device");
   };
   const open = async (wanted?: string) => {
     if (!port || isOnItsWay) return;
-    setRefusal(undefined);
+    chooseBuildDevice(session, item.build, { requested: wanted });
     setAsking(true);
     const outcome = await port.openBuild(item.build, wanted);
     setAsking(false);
-    if (!outcome.ok) setRefusal(outcome.failure.message);
-    show(outcome.ok ? outcome.value.device : undefined);
+    if (outcome.ok) show(outcome.value.device, wanted);
+    else {
+      chooseBuildDevice(session, item.build, { refusal: outcome.failure.message });
+      showToolsTab("device");
+    }
   };
   const name = `Build of ${item.name}`;
   if (item.state !== "ready")
@@ -113,25 +135,30 @@ export function BuildCard({ item, time }: { item: BuildItem; time: string }) {
               {!isOnItsWay ? "Open here" : state === "installing" ? "Installing" : "Starting"}
             </Button>
           )}
-          {!isOnItsWay && places.length > (state === "open" ? 0 : 1) && (
+          {!isOnItsWay && (places.length > (state === "open" ? 0 : 1) || places.some(isOpen)) && (
             <Menu
               align="end"
               trigger={<IconButton label="Choose a device" icon={<ChevronDown />} />}
             >
-              {places.map((place) => (
-                <MenuItem
-                  key={place.id}
-                  icon={place.isTablet ? <Tablet /> : <Smartphone />}
-                  detail={
-                    place.id === device?.id && state === "open"
-                      ? "Install and open it again"
-                      : placeOf(place)
-                  }
-                  onClick={() => void open(place.id)}
-                >
-                  <Revealed text={place.name} />
-                </MenuItem>
-              ))}
+              {places.map((place) => {
+                const canShow = place.id !== device?.id && isOpen(place);
+                return (
+                  <MenuItem
+                    key={place.id}
+                    icon={place.isTablet ? <Tablet /> : <Smartphone />}
+                    detail={
+                      place.id === device?.id && state === "open"
+                        ? "Install and open it again"
+                        : canShow
+                          ? "Show"
+                          : placeOf(place)
+                    }
+                    onClick={() => (canShow ? show(place.id) : void open(place.id))}
+                  >
+                    <Revealed text={place.name} />
+                  </MenuItem>
+                );
+              })}
             </Menu>
           )}
         </span>

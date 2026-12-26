@@ -1,8 +1,9 @@
 import { maxSessionQueue } from "@whaleshark/protocol";
 import { useCallback, useEffect, useState } from "react";
-import { useSource, type QueueEntry, type Session } from "../sessions";
+import { connectionId, useConnection, useSource, type QueueEntry, type Session } from "../sessions";
 
 export interface Queue {
+  version?: number;
   entries: readonly QueueEntry[];
   /** Why the last read failed, in the source's words. Null after a read that worked. */
   failure: string | null;
@@ -18,24 +19,26 @@ type Change = (entries: readonly QueueEntry[]) => readonly QueueEntry[];
  */
 export function useQueue(session: Session) {
   const source = useSource();
+  const connection = connectionId(useConnection());
   const [queue, setQueue] = useState<Queue>(nothing);
   const [reads, setReads] = useState(0);
   const { id } = session;
   const { version } = session.queue;
   useEffect(() => {
+    if (connection === null) return;
     let current = true;
     void source.queue(id).then((outcome) => {
       if (!current) return;
       setQueue((before) =>
         outcome.ok
-          ? { entries: outcome.value.slice(0, maxSessionQueue), failure: null }
+          ? { version, entries: outcome.value.slice(0, maxSessionQueue), failure: null }
           : { entries: before.entries, failure: outcome.failure.message },
       );
     });
     return () => {
       current = false;
     };
-  }, [source, id, version, reads]);
+  }, [source, connection, id, version, reads]);
   const expect = useCallback(
     (change: Change) =>
       setQueue((before) => ({ ...before, entries: change(before.entries).slice() })),

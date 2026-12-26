@@ -1173,6 +1173,19 @@ describe("an agent's settings and models", () => {
     expect(models).toHaveBeenCalledWith("codex");
   });
 
+  test("renaming an agent variable as a secret only removes the original during cleanup", async () => {
+    const { user, update } = app(null, { codex: { env: [{ name: "OLD", value: "plain" }] } });
+    const { variables } = await openVariables(user);
+    fireEvent.click(variables.getByRole("switch", { name: "OLD is secret" }));
+    fireEvent.change(variables.getByLabelText("Name"), { target: { value: "NEW" } });
+    fireEvent.click(variables.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(update).toHaveBeenCalled());
+    expect(update).toHaveBeenLastCalledWith({
+      agentPreferences: { codex: { env: [{ name: "NEW", secret: true }] } },
+      changed: { agentPreferences: ["codex/env/OLD"] },
+    });
+  });
+
   test("a secret variable is kept by its name only, and stays when a plain one is removed", async () => {
     const { user, source } = app(null, { codex: { env: [{ name: "REGION", value: "eu west" }] } });
     const setSecret = vi.spyOn(source, "setAgentSecret");

@@ -1,11 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -36,6 +38,12 @@ internal fun ProjectPage(
 ) {
     val projects = machine.sessions?.projects ?: return
     val data = project.on(machine.entry.id)?.data ?: return
+    val activity = LocalActivity.current
+    DisposableEffect(sheet) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) sheet.closeRemovals()
+        }
+    }
     val connection = machine.state() as? Connected
     val busy = projects.busy(sheet.id)
     val enabled = connection != null && !busy
@@ -164,9 +172,9 @@ internal fun ProjectPage(
     }
     if (sheet.removing) RemoveJoinedDialog(projects, sheet, project, machines)
     else
-        projects.removal
-            ?.takeIf { it.id == sheet.id }
-            ?.let { RemoveProjectDialog(projects, it, data, connection) }
+        projects.selection(sheet, sheet.id)?.let {
+            RemoveProjectDialog(projects, it, data, connection)
+        }
 }
 
 @Composable

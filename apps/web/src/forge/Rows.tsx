@@ -1,6 +1,6 @@
 import { linkColors } from "../ui/github";
 import { useMachineName } from "../machines/name";
-import { states } from "../sessions";
+import { dateTimeText as date, states } from "../sessions";
 import {
   CircleCheck,
   CircleDot,
@@ -121,7 +121,7 @@ function SessionOn({ id, target }: { id: string; target?: WatchTarget }) {
     </li>
   );
 }
-export const date = (time: number) => new Date(time).toLocaleString("en-GB");
+export { date };
 /** How long something ran, as "4m 05s" or "12s"; null unless both ends are known and in order. */
 export function elapsed(startedAt?: number | null, completedAt?: number | null) {
   if (!startedAt || !completedAt || completedAt < startedAt) return null;

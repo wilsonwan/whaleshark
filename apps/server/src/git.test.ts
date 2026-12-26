@@ -1543,7 +1543,99 @@ describe("variables inherited from whatever started the server", () => {
   });
 });
 
+test("a mode change survives without line edits", async () => {
+  git(env, repo, "config", "core.filemode", "true");
+  write(repo, "build.sh", "echo hello\n");
+  chmodSync(join(repo, "build.sh"), 0o644);
+  commitAll(env, repo);
+  chmodSync(join(repo, "build.sh"), 0o755);
+  const { diff } = open();
+  const answer = await diff("build.sh", "unstaged");
+  expect(methods["git.diff"].result.parse(answer)).toMatchObject({
+    mode: { before: "100644", after: "100755" },
+    diff: { hunks: [] },
+  });
+});
+
 describe("changes against the base branch", () => {
+  test("a large message body leaves the first line and neighbouring commits readable", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    git(env, work, "commit", "--allow-empty", "-qm", "Earlier");
+    const message = join(root, "message");
+    writeFileSync(message, "First line\nsecond line\n\n" + "body".repeat(300000));
+    git(env, work, "commit", "--allow-empty", "-qF", message);
+    git(env, work, "commit", "--allow-empty", "-qm", "Later");
+    const page = await reader.commits({ target: { project }, offset: 0 });
+    expect(page.commits.map((item) => item.subject)).toEqual(["Later", "First line", "Earlier"]);
+  });
+
+  test("lists only branch commits, newest first, fifty at a time", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const page = (offset: number) => reader.commits({ target: { project }, offset });
+    expect(await page(0)).toEqual({ base: "origin/main", commits: [], more: false });
+    const dated = { ...env, GIT_COMMITTER_DATE: "1700000000 +0000" };
+    for (let n = 1; n <= 51; n++)
+      git(dated, work, "commit", "--allow-empty", "-qm", `Step ${n}\nsecond line`);
+    const first = await page(0);
+    methods["git.commits"].result.parse(first);
+    expect(first.more).toBe(true);
+    expect(first.commits).toHaveLength(50);
+    expect(first.commits[0]).toEqual({
+      id: git(env, work, "rev-parse", "HEAD").trim(),
+      subject: "Step 51",
+      at: 1700000000000,
+    });
+    expect(await page(50)).toMatchObject({ commits: [{ subject: "Step 1" }], more: false });
+  });
+  test("a batch reads the original addition and deletion even if the paths have traded places on disk", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    git(env, work, "rm", "-q", "a.txt");
+    write(work, "new.txt", "new\n");
+    commitAll(env, work, "Replace file");
+    const commit = git(env, work, "rev-parse", "HEAD").trim();
+    rmSync(join(work, "new.txt"));
+    write(work, "a.txt", "untracked\n");
+    expect((await reader.baseFiles({ target, commit })).files).toEqual([
+      { path: "a.txt", change: "deleted" },
+      { path: "new.txt", change: "added" },
+    ]);
+    const result = await reader.diff({
+      target,
+      side: "commit",
+      commit,
+      path: "a.txt",
+      more: [{ path: "new.txt" }],
+    });
+    expect(result.diff.hunks?.[0]?.lines).toEqual([removed("one")]);
+    expect(result.more).toMatchObject([{ diff: { hunks: [{ lines: [added("new")] }] } }]);
+  });
+
+  test("reads the merge against its first parent, independently of later commits and disk", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    git(env, work, "checkout", "-qb", "topic");
+    write(work, "topic", "first parent\n");
+    commitAll(env, work, "topic");
+    git(env, work, "checkout", "-qb", "other", "origin/main");
+    write(work, "other", "merged\n");
+    commitAll(env, work, "other");
+    git(env, work, "checkout", "-q", "topic");
+    git(env, work, "merge", "-q", "--no-edit", "other");
+    const commit = git(env, work, "rev-parse", "HEAD").trim();
+    write(work, "other", "later\n");
+    commitAll(env, work, "later");
+    write(work, "extra", "disk\n");
+    expect((await reader.baseFiles({ target, commit })).files).toEqual([
+      { path: "other", change: "added" },
+    ]);
+    const diff = await reader.diff({ target, commit, side: "commit", path: "other" });
+    expect(diff.diff.hunks?.[0]?.lines).toEqual([added("merged")]);
+  });
   test("an origin/HEAD that names a missing branch falls back to origin/main, and no shared history is said plainly", async () => {
     const { work } = remoteWithClone();
     const harness = open(work);
@@ -1564,12 +1656,81 @@ describe("changes against the base branch", () => {
     write(repo, "a.txt", "one\n");
     commitAll(env, repo);
     const harness = open();
+    expect(
+      await harness.reader.commits({ target: { project: harness.project }, offset: 0 }),
+    ).toEqual({ base: null, commits: [], more: false });
     expect(await harness.reader.baseFiles({ target: { project: harness.project } })).toEqual({
       base: null,
       files: [],
       more: false,
     });
     expect((await failure(harness.diff("a.txt", "base" as Side))).code).toBe(errorCode.notFound);
+  });
+
+  test("a base batch resolves the merge base once for sixteen files", async () => {
+    const { work } = remoteWithClone();
+    const paths = Array.from({ length: 16 }, (_, i) => "file-" + i);
+    for (const path of paths) write(work, path, "new\n");
+    git(env, work, "add", ...paths);
+    let merges = 0;
+    const { reader, project } = open(work, {
+      wrap: (run) => (command) => {
+        if (command.args[0] === "merge-base") merges++;
+        return run({ ...command, startedAt: command.startedAt - merges * 2000 });
+      },
+    });
+    const answer = await reader.diff({
+      target: { project },
+      side: "base",
+      path: paths[0]!,
+      more: paths.slice(1).map((path) => ({ path })),
+    });
+    expect(merges).toBe(1);
+    expect(answer.more).toHaveLength(15);
+    expect(answer.more?.every((file) => "diff" in file && file.added === 1)).toBe(true);
+  });
+
+  test("lists a recreated base file once as modified even when identical", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    git(env, work, "rm", "--cached", "a.txt");
+    const list = () => reader.baseFiles({ target: { project } });
+    const expected = [{ path: "a.txt", change: "modified" }];
+    expect((await list()).files).toEqual(expected);
+    write(work, "a.txt", "two\n");
+    expect((await list()).files).toEqual(expected);
+  });
+
+  test("opening a recreated base file compares it with the original within the size limit", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    git(env, work, "rm", "a.txt");
+    write(work, "a.txt", "two\n");
+    const { diff } = await reader.diff({ target, path: "a.txt", side: "base" });
+    expect(diff).toMatchObject({
+      change: "modified",
+      hunks: [
+        {
+          lines: [
+            { kind: "removed", text: "one" },
+            { kind: "added", text: "two" },
+          ],
+        },
+      ],
+    });
+    write(work, "a.txt", "one\n");
+    const identical = await reader.diff({ target, path: "a.txt", side: "base" });
+    expect(identical.diff.hunks).toEqual([]);
+    truncateSync(join(work, "a.txt"), 50 * MiB + 1);
+    expect(await reader.diff({ target, path: "a.txt", side: "base" })).toMatchObject({
+      diff: { change: "modified" },
+      shown: "too-large",
+      added: null,
+      removed: null,
+    });
+    const staged = await reader.diff({ target, path: "a.txt", side: "staged" });
+    expect(staged.diff.change).toBe("deleted");
   });
 
   test("lists what differs from where the branch left the default branch, and diffs it", async () => {

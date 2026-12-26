@@ -50,8 +50,10 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 
+export const forgeComparisonFeature = "forge-comparison";
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
+export const gitCommitsFeature = "git-commits";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
@@ -60,6 +62,8 @@ export const sessionsGoOnFeature = "sessions-go-on";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const replaceVariableFeature = "replace-variable";
+export const voiceRepliesFeature = "voice-replies";
 export const queueActionsFeature = "queue-actions";
 
 /**
@@ -72,6 +76,7 @@ export const supportedFeatures: readonly string[] = [
   "project-icons",
   faviconFeature,
   "dictation-engines",
+  voiceRepliesFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",
@@ -81,10 +86,13 @@ export const supportedFeatures: readonly string[] = [
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
+  forgeComparisonFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
   gitFoldersFeature,
+  gitCommitsFeature,
+  "review-requests",
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
@@ -116,6 +124,9 @@ export const supportedFeatures: readonly string[] = [
   proofsFeature,
   fileNamesFeature,
   messageKeysFeature,
+  changedVariablesFeature,
+  changedSettingsFeature,
+  replaceVariableFeature,
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
@@ -137,6 +148,7 @@ export const androidAppName = "whaleshark-android";
 /**
  * The feature flags a server announces. `dictation`: it transcribes speech, with the
  * `dictation.*` methods. `project-icons`: it answers `projects.icon`.
+ * `voice-replies`: `dictation.begin` takes `voiceReply` for short spoken answers.
  * `dictation-engines`: `dictation.begin` takes `engine` and `terms`. `audio-attachments`: it stores
  * recordings, attachments of the kind `audio`, and answers `attachments.read`; without the flag in
  * use, it shows a recording to the client as a `file`. `favorites`: it keeps
@@ -153,12 +165,14 @@ export const androidAppName = "whaleshark-android";
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
+ * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
  * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
  * folder of a new project with `projects.create`. `other-computers`: it tells how other devices reach
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
+ * `git-commits`: it lists branch commits and reads their changes.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
@@ -237,6 +251,7 @@ export const serverFeatures: readonly string[] = [
   "project-icons",
   faviconFeature,
   "dictation-engines",
+  voiceRepliesFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",
@@ -251,10 +266,13 @@ export const serverFeatures: readonly string[] = [
   phoneDoorFeature,
   forgeSignInFeature,
   forgeToolFeature,
+  forgeComparisonFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
   gitFoldersFeature,
+  gitCommitsFeature,
+  "review-requests",
   gitHubRepositoriesFeature,
   hubFeature,
   hubMcpFeature,
@@ -268,6 +286,7 @@ export const serverFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  replaceVariableFeature,
   queueActionsFeature,
   recordReceiverFeature,
   guestsFeature,

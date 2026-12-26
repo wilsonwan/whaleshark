@@ -6441,6 +6441,10 @@ const pullWriteExamples = {
     ],
     result: [{ pullRequest: pullSummary }],
   },
+  "forge.requestReviews": {
+    params: [{ ...existingPull, reviewers: ["river"], teams: ["web"], remove: false }],
+    result: [{ accepted: true }],
+  },
   "forge.setDraft": {
     params: [{ ...existingPull, draft: true }],
     result: [{ pullRequest: pullSummary }],
@@ -7566,6 +7570,7 @@ const gitBaseFiles = {
 
 const gitDiff = {
   params: [
+    { target: { session: sessionId }, path: "notes", side: "commit", commit: "a".repeat(40) },
     { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
     { target: { session: sessionId }, path: "src/app.ts", side: "base", ignoreWhitespace: true },
     { target: { session: sessionId }, path: "src/app.ts", side: "staged" },
@@ -8239,6 +8244,16 @@ export const methodExamples: Record<
   "timeline.unsubscribe": timelineUnsubscribe,
   "git.status": gitStatus,
   "git.diff": gitDiff,
+  "git.commits": {
+    params: [{ target: { session: sessionId }, offset: 0 }],
+    result: [
+      {
+        base: "origin/main",
+        commits: [{ id: "a".repeat(40), subject: "Add notes", at: 1700000000000 }],
+        more: false,
+      },
+    ],
+  },
   "git.baseFiles": gitBaseFiles,
   "git.stage": gitStage,
   "git.unstage": gitUnstage,

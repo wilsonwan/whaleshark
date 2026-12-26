@@ -131,6 +131,7 @@ interface Pending {
   type: Command;
   reply: (record: Fields) => void;
   timer?: unknown;
+  deadline?: number;
   reject?: () => void;
 }
 
@@ -145,6 +146,7 @@ export class PiRpc {
   #failed: (inputEnded: boolean) => void;
   #pending = new Map<string, Pending>();
   #next = 0;
+  #pausedAt?: number;
   #queue: Write[] = [];
   #blocked = false;
   #drainTimer?: unknown;
@@ -181,17 +183,39 @@ export class PiRpc {
     const id = String(++this.#next);
     const value = typeof args === "function" ? args(id) : args;
     const pending: Pending = { type, reply, reject };
-    if (type !== "abort" && type !== "compact")
-      pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+    if (type !== "abort" && type !== "compact") this.#watch(pending);
     this.#pending.set(id, pending);
     this.#write({ line: JSON.stringify({ id, type, ...value }) + "\n", id });
     return id;
   }
 
+  #watch(pending: Pending, remaining = 30000) {
+    pending.deadline = (this.#pausedAt ?? this.#clock.now()) + remaining;
+    if (this.#pausedAt === undefined)
+      pending.timer = this.#clock.setTimeout(() => this.#fail(), remaining);
+  }
+
+  pauseReplies() {
+    this.#pausedAt = this.#clock.now();
+    for (const pending of this.#pending.values()) {
+      if (pending.timer !== undefined) this.#clock.clearTimeout(pending.timer);
+      pending.timer = undefined;
+    }
+  }
+
+  resumeReplies() {
+    const pausedAt = this.#pausedAt;
+    if (pausedAt === undefined) return;
+    this.#pausedAt = undefined;
+    for (const pending of this.#pending.values()) {
+      if (pending.deadline !== undefined)
+        this.#watch(pending, Math.max(0, pending.deadline - pausedAt));
+    }
+  }
+
   compactionEnded() {
     for (const pending of this.#pending.values()) {
-      if (pending.type === "compact" && pending.timer === undefined)
-        pending.timer = this.#clock.setTimeout(() => this.#fail(), 30000);
+      if (pending.type === "compact" && pending.deadline === undefined) this.#watch(pending);
     }
   }
 

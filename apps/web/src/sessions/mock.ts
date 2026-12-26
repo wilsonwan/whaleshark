@@ -610,7 +610,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return { ...capabilities, audio: capabilities.audio || !!model?.audio };
   };
 
-  const taken = new Map<string, Removed>();
+  const taken = new Map<string, Map<string, Removed>>();
   const queueOf = (session: string): readonly QueueEntry[] => queues.get(session) ?? [];
 
   function withQueue(session: Session, entries: readonly QueueEntry[]): Session {
@@ -1247,7 +1247,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!target) return refusal(leftQueueText, errorCode.notFound);
     if (target.kind === "steer") return refusal(alreadySentText, errorCode.alreadySent);
     uploads.mark(target.attachments ?? [], "pending");
-    taken.set(entry, removedFrom(held, target));
+    const removals = taken.get(session) ?? new Map<string, Removed>();
+    removals.set(entry, removedFrom(putBack(held, [...removals.values()]), target));
+    taken.set(session, removals);
     return setQueue(
       found,
       held.filter((candidate) => candidate !== target),
@@ -1319,11 +1321,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const restoreQueued: SessionSource["restoreQueued"] = (session, entry) => {
     const found = find(session);
     if (!found) return noSuchSession(session);
-    const removed = taken.get(entry);
-    if (!removed) return refusal("The removed message can no longer be put back", "not_found");
-    taken.delete(entry);
+    const removals = taken.get(session);
+    const removed = removals?.get(entry);
+    if (!removals || !removed)
+      return refusal("The removed message can no longer be put back", "not_found");
+    const restored = putBack(queueOf(session), [...removals.values()], entry);
+    removals.delete(entry);
     uploads.mark(removed.entry.attachments ?? [], "queued");
-    return setQueue(found, putBack(queueOf(session), [removed]));
+    return setQueue(found, restored);
   };
 
   function modelRefusal(
@@ -2022,6 +2027,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       write(session, restored);
       return Promise.resolve(ok(pageRecord(restored)));
     },
+    timelinePosition: (session) => timeline(session).last,
     fetchTimeline(session, before) {
       const result = page(session, before);
       if (before === undefined) return Promise.resolve(result);

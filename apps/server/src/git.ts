@@ -1,9 +1,11 @@
-import { lstat, readlink } from "node:fs/promises";
+import { lstat, mkdtemp, readlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   errorCode,
   isGitPath,
   maxGitBaseFiles,
+  maxGitCommits,
   type FileChange,
   type GitTarget,
   type ImageSource,
@@ -76,11 +78,39 @@ export interface GitReaderOptions {
   log: (line: string) => void;
 }
 
-type GitMethod = "images.read" | "git.status" | "git.diff" | "git.baseFiles";
+type GitMethod = "images.read" | "git.status" | "git.diff" | "git.baseFiles" | "git.commits";
 
 interface Base {
   name: string;
   commit: string;
+}
+
+const commitDiff = (id: string) => [
+  "diff-tree",
+  "--root",
+  "--diff-merges=first-parent",
+  "--no-commit-id",
+  "-r",
+  id,
+];
+
+function firstLinesOfGitRecords() {
+  let remaining = 1024;
+  return (chunk: Buffer) => {
+    let kept = 0;
+    for (const byte of chunk) {
+      if (byte === 0) {
+        remaining = 1024;
+        chunk[kept++] = byte;
+      } else if (byte === 10 || byte === 13) {
+        remaining = 0;
+      } else if (remaining > 0) {
+        chunk[kept++] = byte;
+        remaining--;
+      }
+    }
+    return kept === chunk.length ? chunk : Buffer.from(chunk.subarray(0, kept));
+  };
 }
 
 const remotesPrefix = "refs/remotes/";
@@ -120,18 +150,16 @@ export class GitReader {
         ...(params.more ?? []),
       ];
       const folders = hiddenFolders(folder, repository.root);
+      const paths = files.map((file) => file.path);
+      const hidden = { files: paths, folders };
+      const git = this.#gitIn(run, repository.root, hidden);
+      if (params.commit) await this.#checkCommit(run, repository.root, hidden, params.commit);
       const listed =
-        params.side === "staged"
-          ? undefined
-          : await this.#listed(
-              this.#gitIn(run, repository.root, {
-                files: files.map((file) => file.path),
-                folders,
-              }),
-              files.map((file) => file.path),
-            );
+        params.side === "staged" || params.commit ? undefined : await this.#listed(git, paths);
+      const base =
+        params.side === "base" ? await this.#base(run, repository.root, hidden) : undefined;
       const one = (file: DiffFile) =>
-        this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path));
+        this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path), base);
       const first = await one(files[0]!);
       if (params.more === undefined) return first;
       const more: GitDiffMore[] = [];
@@ -167,29 +195,55 @@ export class GitReader {
     params: ParsedParams<"git.diff">,
     file: DiffFile,
     listing: Listing | undefined,
+    base: Base | null | undefined,
   ): Promise<GitDiffAnswer> {
     const hidden: Hidden = {
       files: file.oldPath === undefined ? [file.path] : [file.path, file.oldPath],
       folders,
     };
     const git = this.#gitIn(run, root, hidden);
-    const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
     const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
     if (listing === "missing" && params.side !== "base") {
       throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
     }
     if (listing === "untracked") {
+      if (base) {
+        const { stdout: entries } = await git(
+          ["ls-tree", "-z", base.commit, "--", file.path],
+          maxSmallOutputBytes,
+          "fail",
+        );
+        if (entries.length && entries.toString("ascii", 7, 11) === "blob") {
+          if ((await untrackedFile(join(root, file.path))).kind === "too-large")
+            return result({ path: file.path, change: "modified" }, { shown: "too-large" }, null);
+          return withBaseIndex(run, root, hidden, entries, (indexed) =>
+            this.#trackedDiff(this.#gitIn(indexed, root, hidden), file, false, [
+              ...diffCommand,
+              ...spaces,
+            ]),
+          );
+        }
+      }
       return this.#untrackedDiff(git, join(root, file.path), file.path, spaces);
     }
-    const base = params.side === "base" ? await this.#base(run, root, hidden) : undefined;
     if (base === null)
       throw new MethodError(errorCode.notFound, "The repository names no default branch.");
     const command = [
-      ...diffCommand,
+      ...(params.commit ? commitDiff(params.commit) : diffCommand),
       ...(params.side === "staged" ? ["--cached"] : []),
       ...(base ? [base.commit] : []),
       ...spaces,
     ];
+    return this.#trackedDiff(git, file, params.side === "staged", command);
+  }
+
+  async #trackedDiff(
+    git: GitRun,
+    file: DiffFile,
+    staged: boolean,
+    command: readonly string[],
+  ): Promise<GitDiffAnswer> {
+    const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
     const summary = parseSummary(
       (
         await git(
@@ -199,8 +253,12 @@ export class GitReader {
         )
       ).stdout,
     );
-    if (params.side === "staged") await this.#checkStagedFile(git, summary, file);
-    const patch = await git([...command, ...patchOptions, "--", ...paths], maxPatchBytes, "cut");
+    if (staged) await this.#checkStagedFile(git, summary, file);
+    const patch = await git(
+      [...command, ...patchOptions, "-p", "--", ...paths],
+      maxPatchBytes,
+      "cut",
+    );
     const change = changeKind(summary.records.map((record) => record.letter));
     return result(
       {
@@ -210,6 +268,7 @@ export class GitReader {
       },
       parsePatch(patch.stdout, patch.cut),
       summary.counts,
+      summary.mode,
     );
   }
 
@@ -236,14 +295,17 @@ export class GitReader {
       }
       const { root } = repository;
       const hidden = { files: [change.path], folders: hiddenFolders(folder, root) };
+      if (change.commit) await this.#checkCommit(run, root, hidden, change.commit);
       const base = change.side === "base" ? await this.#base(run, root, hidden) : undefined;
       if (base === null)
         throw new MethodError(errorCode.notFound, "The repository names no default branch.");
       if (!(await this.#differs(this.#gitIn(run, root, hidden), change, base?.commit)))
         throw new MethodError(errorCode.notFound, "This file has no such change.");
-      if (change.end === "after" && change.side !== "staged") return { kind: "disk", root };
-      const revision =
-        base?.commit ?? (change.side === "staged" && change.end === "before" ? "HEAD" : ":0");
+      if (change.end === "after" && change.side !== "staged" && !change.commit)
+        return { kind: "disk", root };
+      const revision = change.commit
+        ? change.commit + (change.end === "before" ? "^1" : "")
+        : (base?.commit ?? (change.side === "staged" && change.end === "before" ? "HEAD" : ":0"));
       const blob = { cwd: root, overflow: "fail" as const, localOnly: true };
       const name = `${revision}:${change.path}`;
       const size = await run({
@@ -265,13 +327,13 @@ export class GitReader {
 
   async #differs(
     git: GitRun,
-    { side, path }: { side: "staged" | "unstaged" | "base"; path: string },
+    { side, path, commit }: Extract<ImageSource, { kind: "change" }>,
     base: string | undefined,
   ): Promise<boolean> {
     const against = side === "staged" ? ["--cached"] : base === undefined ? [] : [base];
     const { stdout } = await git(
       [
-        ...diffCommand,
+        ...(commit ? commitDiff(commit) : diffCommand),
         ...against,
         "--name-only",
         "--no-renames",
@@ -285,7 +347,67 @@ export class GitReader {
     );
     const wanted = Buffer.from(path);
     if (splitRecords(stdout).some((name) => name.equals(wanted))) return true;
-    return side !== "staged" && (await this.#listed(git, [path])).get(path) === "untracked";
+    return (
+      !commit && side !== "staged" && (await this.#listed(git, [path])).get(path) === "untracked"
+    );
+  }
+
+  commits(params: ParsedParams<"git.commits">): Promise<Result<"git.commits">> {
+    return this.#logged("git.commits", params.target, async (run) => {
+      const { targets } = this.#options;
+      const folder = await targets.folder(params.target);
+      const repository = await targets.repository(run, folder);
+      if (!repository)
+        throw new MethodError(
+          errorCode.notARepository,
+          "The working folder is not in a Git repository.",
+        );
+      const { root } = repository;
+      const hidden = { folders: hiddenFolders(folder, root) };
+      const base = await this.#base(run, root, hidden);
+      if (!base) return { base: null, commits: [], more: false };
+      const output = await run({
+        cwd: root,
+        filterStdout: firstLinesOfGitRecords(),
+        args: [
+          "log",
+          "--no-show-signature",
+          "--date-order",
+          "--format=%H%x00%ct%x00%B",
+          "-z",
+          `--skip=${params.offset}`,
+          `--max-count=${maxGitCommits + 1}`,
+          `${remotesPrefix}${base.name}..HEAD`,
+          "--",
+        ],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+        localOnly: true,
+      });
+      checkExit(output, hidden);
+      const records = splitRecords(output.stdout);
+      const commits: Result<"git.commits">["commits"] = [];
+      for (let i = 0; i + 2 < records.length && commits.length < maxGitCommits; i += 3) {
+        const id = records[i]!.toString();
+        const at = Number(records[i + 1]!.toString()) * 1000;
+        const subject = records[i + 2]!.toString();
+        commits.push({ id, at, subject });
+      }
+      return { base: base.name, commits, more: records.length > maxGitCommits * 3 };
+    });
+  }
+
+  async #checkCommit(run: Run, root: string, hidden: Hidden, id: string) {
+    const result = await run({
+      cwd: root,
+      args: ["merge-base", "--is-ancestor", id, "HEAD"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+      localOnly: true,
+    });
+    if (result.code === 1 || result.code === 128)
+      throw new MethodError(errorCode.notFound, "This commit is no longer on the branch.");
+    checkExit(result, hidden);
   }
 
   baseFiles(params: ParsedParams<"git.baseFiles">): Promise<Result<"git.baseFiles">> {
@@ -300,17 +422,21 @@ export class GitReader {
         );
       }
       const hidden: Hidden = { folders: hiddenFolders(folder, repository.root) };
-      const base = await this.#base(run, repository.root, hidden);
+      if (params.commit) await this.#checkCommit(run, repository.root, hidden, params.commit);
+      const base = params.commit
+        ? { name: params.commit, commit: params.commit }
+        : await this.#base(run, repository.root, hidden);
       if (base === null) return { base: null, files: [], more: false };
       const output = await run({
         cwd: repository.root,
         args: [
-          ...diffCommand,
+          ...(params.commit ? commitDiff(params.commit) : diffCommand),
           ...summaryOptions,
           "--no-renames",
           "--name-status",
           "-z",
-          base.commit,
+          ...(params.commit ? [] : [base.commit]),
+          "--",
         ],
         maxStdout: maxSmallOutputBytes,
         overflow: "cut",
@@ -332,7 +458,7 @@ export class GitReader {
           change: letter === "A" ? "added" : letter === "D" ? "deleted" : "modified",
         });
       }
-      if (!more) {
+      if (!more && !params.commit) {
         const untracked = await run({
           cwd: repository.root,
           args: ["ls-files", "-z", "--others", "--exclude-standard"],
@@ -341,14 +467,14 @@ export class GitReader {
         });
         checkExit(untracked, hidden);
         if (untracked.cut) more = true;
+        const tracked = new Map(files.map((file) => [file.path, file]));
         for (const record of splitRecords(untracked.stdout)) {
           const path = decodeLine(record);
           if (path === undefined || !isGitPath(path)) continue;
-          if (files.length === maxGitBaseFiles) {
-            more = true;
-            break;
-          }
-          files.push({ path, change: "added" });
+          const file = tracked.get(path);
+          if (file?.change === "deleted") file.change = "modified";
+          else if (files.length === maxGitBaseFiles) more = true;
+          else files.push({ path, change: "added" });
         }
         files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       }
@@ -524,6 +650,39 @@ type GitRun = (
   overflow: "cut" | "fail",
 ) => Promise<GitOutput>;
 
+async function withBaseIndex<T>(
+  run: Run,
+  root: string,
+  hidden: Hidden,
+  entries: Buffer,
+  work: (indexed: Run) => Promise<T>,
+) {
+  const temp = await mkdtemp(join(tmpdir(), "whaleshark-base-"));
+  try {
+    const indexFile = join(temp, "index");
+    const indexed: Run = (command) => run({ ...command, indexFile, localOnly: true });
+    const output = await indexed({
+      cwd: root,
+      args: [
+        "-c",
+        "core.hooksPath=" + temp,
+        "-c",
+        "core.splitIndex=false",
+        "update-index",
+        "-z",
+        "--index-info",
+      ],
+      input: entries,
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+    checkExit(output, hidden);
+    return await work(indexed);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
 function latin1(text: string): string {
   return Buffer.from(text).toString("latin1");
 }
@@ -542,11 +701,13 @@ function result(
   change: Pick<FileChange, "change" | "path" | "oldPath">,
   lines: PatchLines,
   counts: { added: number; removed: number } | null | undefined,
+  mode?: DiffSummary["mode"],
 ): Result<"git.diff"> {
   const shown = counts === null && lines.shown === true ? "binary" : lines.shown;
   const lineCounts =
     shown === "binary" || counts === null ? null : (counts ?? { added: 0, removed: 0 });
   return {
+    ...(mode && { mode }),
     diff:
       shown === true && lines.shown === true
         ? { ...change, binary: false, hunks: lines.hunks, linesOmitted: 0 }

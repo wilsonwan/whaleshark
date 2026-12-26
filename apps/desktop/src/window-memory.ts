@@ -15,7 +15,8 @@ export interface RememberedPlace {
 }
 
 function canBeReached({ x, y, width }: Rectangle, area: Rectangle) {
-  const across = Math.min(x + width, area.x + area.width) - Math.max(x, area.x);
+  const restoredWidth = Math.min(width, area.width);
+  const across = Math.min(x + restoredWidth, area.x + area.width) - Math.max(x, area.x);
   return across >= reachable.width && y >= area.y && y + reachable.height <= area.y + area.height;
 }
 

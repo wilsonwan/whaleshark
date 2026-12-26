@@ -62,19 +62,21 @@ export function checkCheckout(
     changedDestination();
 }
 
+function matchesRepository({ forge, repo }: Resolved, repository: ForgeDestination["repository"]) {
+  return (
+    forge.id === repository.forge &&
+    repo.owner.toLowerCase() === repository.owner.toLowerCase() &&
+    repo.name.toLowerCase() === repository.name.toLowerCase()
+  );
+}
+
 export async function checkDestination(
   resolved: Resolved,
   repository: ForgeDestination["repository"],
   checkout?: ForgeDestination["checkout"],
 ) {
-  const { forge, repo } = resolved;
   if (checkout) checkCheckout(await checkoutOf(resolved), checkout);
-  if (
-    forge.id !== repository.forge ||
-    repo.owner.toLowerCase() !== repository.owner.toLowerCase() ||
-    repo.name.toLowerCase() !== repository.name.toLowerCase()
-  )
-    changedDestination();
+  if (!matchesRepository(resolved, repository)) changedDestination();
 }
 
 export function changedDestination(): never {
@@ -198,6 +200,39 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
         ),
       );
     }
+    function filesFor({ number, comparison }: ParsedParams<"forge.changedFiles">) {
+      function changed(): never {
+        throw new MethodError(
+          errorCode.invalidParams,
+          "The repository or item changed. Refresh to continue.",
+        );
+      }
+      if (comparison && !matchesRepository(resolved, comparison.repository)) changed();
+      const identity = comparison ? [number, comparison.headCommit, comparison.base] : [number];
+      async function check(shared: typeof request) {
+        if (!comparison) return;
+        const current = await forge.readComparison(repo, number, shared);
+        if (
+          current.number !== number ||
+          current.headCommit !== comparison.headCommit ||
+          current.base !== comparison.base
+        )
+          changed();
+      }
+      function load<T extends object>(
+        method: string,
+        key: string | null,
+        get: (shared: typeof request) => Promise<T>,
+      ) {
+        return read([method, ...identity, key], async (shared) => {
+          await check(shared);
+          const result = await get(shared);
+          await check(shared);
+          return result;
+        });
+      }
+      return { identity, load };
+    }
     const project = items.project(target);
     const withSessions = <T extends UnlinkedPull>(pull: T) => ({
       ...pull,
@@ -226,6 +261,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       repository,
       request,
       read,
+      filesFor,
       withAccount,
       withSessions,
       withIssueSessions,
@@ -345,19 +381,20 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       };
     },
     "forge.changedFiles": async (params: ParsedParams<"forge.changedFiles"> & Reader) => {
-      const { forge, repo, read, binding } = await resolve(params);
+      const { forge, repo, filesFor, binding } = await resolve(params);
       const { number, cursor } = params;
-      const key = binding("forge.changedFiles", number, 100);
+      const { identity, load } = filesFor(params);
+      const key = binding("forge.changedFiles", ...identity, 100);
       const { after } = cursors.open(key, cursor);
-      const page = await read(["forge.changedFiles", number, after], (request) =>
+      const page = await load("forge.changedFiles", after, (request) =>
         forge.listChangedFiles(repo, number, after, request),
       );
       return { ...page, next: cursors.issue(key, page.next) };
     },
     "forge.fileDiff": async (params: ParsedParams<"forge.fileDiff"> & Reader) => {
-      const { forge, repo, read } = await resolve(params);
+      const { forge, repo, filesFor } = await resolve(params);
       const { number, path } = params;
-      return read(["forge.fileDiff", number, path], (request) =>
+      return filesFor(params).load("forge.fileDiff", path, (request) =>
         forge.readFileDiff(repo, number, path, request),
       );
     },
@@ -393,8 +430,19 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return {};
     },
     "forge.choices": async (params: ParsedParams<"forge.choices">) => {
-      const { forge, repo, read } = await resolve(params);
-      return read(["forge.choices"], (request) => forge.listChoices(repo, request));
+      const { forge, repo, read, binding } = await resolve(params);
+      if (!params.reviewers)
+        return read(["forge.choices"], (request) => forge.listChoices(repo, request));
+      const key = binding("forge.choices");
+      const { after, position } = cursors.open(key, params.cursor);
+      const page = await read(["forge.choices", "reviews", after, position], (request) =>
+        forge.listChoices(repo, request, true, after ?? undefined, position),
+      );
+      const next =
+        page.next || page.teams?.more
+          ? cursors.issue(key, page.next ?? "", page.teams?.more ? position + 5 : 0)
+          : undefined;
+      return { ...page, next: next ?? undefined };
     },
   };
 }

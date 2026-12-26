@@ -1,3 +1,4 @@
+import { savedSettingsFeature } from "@whaleshark/protocol";
 import { AgentPicker } from "../agent-line";
 import { joinExcerpts } from "./excerpts";
 import { HeldMessages } from "./HeldMessages";
@@ -23,6 +24,7 @@ import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
+  hasFeature,
   newKey,
   useConnection,
   useSource,
@@ -39,6 +41,7 @@ import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import {
+  type Chip,
   backAgain,
   draftFor,
   sentBefore,
@@ -77,9 +80,8 @@ const sendLabels: Record<Delivery, SendLabel> = {
 };
 
 /**
-  Enter sends and Shift+Enter starts a new line. While the agent runs, Enter steers the turn
-  when the agent can be steered and queues the message otherwise, Alt+Enter always queues, and
-  the button at the right end stops the agent. What the user typed and has not sent is kept per
+  Enter sends and Shift+Enter starts a new line. Alt+Enter takes the other delivery when
+  both are possible. What the user typed and has not sent is kept per
   session. `children` are the rows on top of the box, above its own.
 */
 export function Composer({
@@ -161,6 +163,15 @@ export function Composer({
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const queue = useQueue(session);
   const { entries } = queue;
+  useLayoutEffect(() => {
+    return unsent.observe((current) => {
+      const seq = source.timelinePosition(id);
+      if (seq === undefined || current.queue.count !== entries.length) return undefined;
+      if (entries.length && (queue.failure || current.queue.version !== queue.version))
+        return undefined;
+      return { seq, queue: entries.map(({ id }) => id) };
+    });
+  }, [unsent, source, id, entries, queue.failure, queue.version]);
   const editNewest = useRef<(() => boolean) | null>(null);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const inFlight = useRef(new Set<string>());
@@ -182,8 +193,15 @@ export function Composer({
     if (gone) showPending();
   }, [entries]);
 
+  const [waitForEnd] = useSavedSetting("sessions.waitForEnd");
+  const canChoose = running && !replaces && capabilities.steer;
+  const wait =
+    waitForEnd &&
+    (hasFeature(connection, savedSettingsFeature) ||
+      (connection.source === "server" && connection.lastFeatures?.includes(savedSettingsFeature)));
   const enterDelivery: Delivery =
-    !running || replaces ? "start" : capabilities.steer ? "steer" : "queue";
+    !running || replaces ? "start" : canChoose && !wait ? "steer" : "queue";
+  const alternate: Delivery = replaces ? "start" : canChoose && wait ? "steer" : "queue";
   usePredictionDismissals();
   const predicted =
     text || chips.length || replaces || dictation || taking || conversing || offline || archived
@@ -211,6 +229,7 @@ export function Composer({
       again,
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     spans?: readonly Span[],
+    pastes?: readonly Chip[],
   ) => {
     onSent();
     const at = Date.now();
@@ -259,7 +278,7 @@ export function Composer({
               end: span.end + shift,
             })),
           ].slice(-spanLimit),
-          chips: [...backAgain(uploaded(files, outcome.failure), again), ...current.chips],
+          chips: [...backAgain(uploaded(files, outcome.failure, pastes), again), ...current.chips],
           ...(replaces && !current.replaces && { replaces }),
           failure: outcome.failure.message,
         });
@@ -291,6 +310,7 @@ export function Composer({
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
+      chips.filter((chip) => chip.paste),
     );
   };
 
@@ -374,6 +394,7 @@ export function Composer({
         : {
             kind: "send",
             label: sendLabels[enterDelivery],
+            ...(canChoose && { alternate: sendLabels[alternate] }),
             ...(reason && { reason }),
             ...(speaking && { hint: sendHints[active ? "words" : "recording"] }),
             ...(sending && { working: sendWaits[active ? "words" : "recording"] }),
@@ -399,7 +420,7 @@ export function Composer({
         session={session}
         queue={queue}
         draft={draft}
-        steers={capabilities.steer}
+        capabilities={capabilities}
         sendBlocked={blocked}
         taking={{ pending, take }}
         editNewest={editNewest}
@@ -410,6 +431,7 @@ export function Composer({
         key={JSON.stringify(["held", machine, id])}
         unsent={unsent}
         messages={held}
+        capabilities={capabilities}
         entries={entries}
         draft={draft}
         onChange={() => void unsent.send(source)}
@@ -450,7 +472,7 @@ export function Composer({
         fieldRef={field}
         value={text}
         onChange={type}
-        onSend={(queue) => submit(queue && !replaces ? "queue" : enterDelivery)}
+        onSend={(alt) => submit(alt ? alternate : enterDelivery)}
         onAltArrowUp={() => editNewest.current?.() ?? false}
         placeholder={`Message ${to ?? session.agentName}`}
         prediction={

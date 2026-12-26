@@ -7,7 +7,7 @@ export interface Row {
   result?: SetupReply;
   progress?: Progress;
   /** The last install on another computer failed, and the person did not dismiss it. */
-  installFailed?: boolean;
+  installFailed?: boolean | "replace";
 }
 export interface Setup {
   desktop: Desktop;

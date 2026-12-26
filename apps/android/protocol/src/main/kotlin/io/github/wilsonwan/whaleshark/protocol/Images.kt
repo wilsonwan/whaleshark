@@ -46,6 +46,7 @@ sealed interface ImageSource {
         val path: String,
         val side: GitSide,
         val end: ChangeEnd,
+        val commit: String? = null,
     ) : ImageSource
 
     /** A [picture] of the proof [item]. */
@@ -107,6 +108,7 @@ fun readImage(
                         put("kind", "change")
                         put("path", source.path)
                         put("side", source.side.wire)
+                        if (source.commit != null) put("commit", source.commit)
                         put("end", source.end.wire)
                     }
                     is ImageSource.Proof -> {

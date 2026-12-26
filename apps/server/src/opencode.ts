@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { plainText } from "./clean-text.ts";
-import { commandFor, openCodeCommands, openCodeInput } from "./opencode-input.ts";
+import { commandFor } from "./agent-commands.ts";
+import { openCodeCommands, openCodeInput } from "./opencode-input.ts";
 import {
   listOpenCodeModels,
   listOpenCodeProviders,
@@ -13,10 +14,11 @@ import {
   OpenCodeModels,
 } from "./opencode-models.ts";
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
+import { interrupt, replaceChildRules, stopChildren } from "./opencode-children.ts";
 import type { AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
 import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
-import { onlyToolsRules, permissions } from "./opencode-permissions.ts";
+import { onlyToolsRules, permissions, type Rule } from "./opencode-permissions.ts";
 import { onlyToolsProblem } from "./opencode-only-tools.ts";
 import { OnlyToolsError } from "./adapter.ts";
 import type {
@@ -213,7 +215,7 @@ type Turn = {
   recovery?: Recovery;
   recoverRequests?: boolean;
   manual: boolean;
-  command?: boolean;
+  pendingCommand?: boolean;
   images?: boolean;
   steering?: OpenCodeSteering;
   settling?: boolean;
@@ -243,6 +245,7 @@ function validId(id: unknown): id is string {
 
 const placeholderTitle = /^(?:New|Child) session - \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const refusal = "OpenCode refused this permission mode.";
+const childrenStopped = "The permission mode was lowered, so the running subagents were stopped.";
 class ModeRefused extends OpenCodeError {}
 
 function modeError(error: unknown): never {
@@ -262,6 +265,7 @@ export class OpenCodeSession {
   #late = 0;
   #replyEvents = new Map<string, number>();
   #mode: PermissionMode;
+  #loweredRules?: Rule[];
   #released?: Promise<void>;
   #preparing?: Promise<void>;
   #switching?: Promise<ModeSwitch>;
@@ -330,6 +334,39 @@ export class OpenCodeSession {
   async #replace(mode: PermissionMode) {
     const permissions = await this.#rules(mode);
     await this.#server.http.patch(`/session/${this.#id}`, { permissions }).catch(modeError);
+    return permissions;
+  }
+
+  async #replaceAll(id: string, mode: PermissionMode): Promise<boolean> {
+    const rules = await this.#replace(mode);
+    this.#loweredRules = mode === "full-access" ? undefined : rules;
+    if (this.#loweredRules) return this.#stopChildren(id, rules);
+    await replaceChildRules(this.#server.http, id, rules).catch(() =>
+      this.#open.drop("OpenCode could not update its subagents"),
+    );
+    return false;
+  }
+
+  async #stopChildren(id: string, rules: Rule[]): Promise<boolean> {
+    try {
+      return await stopChildren(this.#server.http, this.#clock, id, rules, () => !this.#turn);
+    } catch (error) {
+      if (error instanceof OpenCodeError && error.status === 401) throw error;
+      throw new OpenCodeError(lostTouch);
+    }
+  }
+
+  async #stopLateChild(id: string, rules: Rule[]) {
+    try {
+      if ((await this.#stopChildren(id, rules)) && this.#turn)
+        this.#open.report({
+          type: "item-added",
+          key: randomUUID(),
+          content: { kind: "notice", text: childrenStopped },
+        });
+    } catch (error) {
+      this.#fail(error);
+    }
   }
 
   setMode(mode: PermissionMode): Promise<ModeSwitch> {
@@ -353,10 +390,10 @@ export class OpenCodeSession {
     try {
       if (this.#preparing) await this.#preparing;
       if (this.closed) return { outcome: "failed", text: lostTouch };
-      if (this.#id) await this.#replace(mode);
+      const stopped = this.#id !== undefined && (await this.#replaceAll(this.#id, mode));
       if (this.closed) return { outcome: "failed", text: lostTouch };
       this.#mode = mode;
-      return { outcome: "switched" };
+      return { outcome: "switched", ...(stopped && { notice: childrenStopped }) };
     } catch (error) {
       if (!this.closed && error instanceof ModeRefused)
         return { outcome: "refused", text: refusal };
@@ -512,6 +549,7 @@ export class OpenCodeSession {
         fields(row) &&
         row.type === "user" &&
         row.sessionID === this.#id &&
+        !turn.steering?.owns(row.id) &&
         fields(row.time) &&
         typeof row.time.created === "number" &&
         row.time.created >= (turn.submittedAt ?? 0),
@@ -581,7 +619,8 @@ export class OpenCodeSession {
       if (!copyOf) this.#acceptTitle = this.#open.acceptTitle;
       this.#open.report({ type: "reference", reference: data.id });
     }
-    if (source !== undefined) await this.#replace(this.#mode);
+    if (reference !== undefined) await this.#replaceAll(data.id, this.#mode);
+    else if (copyOf) await this.#replace(this.#mode);
     if (data.agent === "plan") await http.empty(`/session/${data.id}/agent`, { agent: "build" });
     if (source !== undefined && this.#capabilities.steer) await clearOpenCodeInbox(http, data.id);
     const { model, thinkingLevel } = this.#open;
@@ -607,6 +646,21 @@ export class OpenCodeSession {
       if (!turn.stopping) event = { type: "turn-ended", outcome: "failed", error: lostTouch };
     }
     if (this.#turn !== turn) return;
+    if (!this.#closed && turn.pendingCommand && turn.phase !== "submitted") {
+      const reply = await this.#server.http
+        .get(`/session/${this.#id}/message/${turn.id}`)
+        .catch(() => undefined);
+      if (this.#turn !== turn) return;
+      if (
+        turn.pendingCommand &&
+        fields(reply) &&
+        fields(reply.data) &&
+        reply.data.type === "user" &&
+        reply.data.id === turn.id &&
+        (reply.data.sessionID === undefined || reply.data.sessionID === this.#id)
+      )
+        this.#recordPoint(turn);
+    }
     if (this.#failure && !turn.stopping)
       event = { type: "turn-ended", outcome: "failed", error: this.#failure };
     this.#turn = undefined;
@@ -614,8 +668,8 @@ export class OpenCodeSession {
     this.#server.http.report(event);
   }
 
-  #acknowledge(turn: Turn): void {
-    turn.acknowledged = true;
+  #recordPoint(turn: Turn): void {
+    turn.pendingCommand = false;
     this.#open.report({ type: "point", point: { before: turn.id } });
   }
 
@@ -699,9 +753,9 @@ export class OpenCodeSession {
       turn.phase = "submitted";
       turn.submittedAt = this.#clock.now();
       if (command) {
-        turn.command = true;
+        turn.pendingCommand = true;
         await http.empty(path + "/command", body);
-        this.#acknowledge(turn);
+        turn.acknowledged = true;
         if (this.#turn !== turn) return;
         if (turn.stopping) this.#sendInterrupt(turn);
         if (turn.phase === "submitted") await this.#commandStatus(turn, path);
@@ -717,7 +771,8 @@ export class OpenCodeSession {
         data.type === (turn.manual ? "compaction" : "user") &&
         data.sessionID === this.#id
       ) {
-        this.#acknowledge(turn);
+        turn.acknowledged = true;
+        this.#recordPoint(turn);
         if (turn.stopping) this.#sendInterrupt(turn);
       } else if (answer !== undefined) this.#open.drop("unexpected OpenCode reply to the prompt");
     } catch (error) {
@@ -782,8 +837,7 @@ export class OpenCodeSession {
   #sendInterrupt(turn: Turn): void {
     if (turn.interruptSent) return;
     turn.interruptSent = true;
-    void this.#server.http
-      .post(`/session/${this.#id}/interrupt?resume=false`, {})
+    void interrupt(this.#server.http, this.#id!)
       .then((answer) => {
         if (!fields(answer) || typeof answer.interrupted !== "boolean")
           this.#open.drop("unexpected OpenCode reply to interrupt");
@@ -890,7 +944,7 @@ export class OpenCodeSession {
         if (fields(message) && message.sessionID !== undefined && message.sessionID !== this.#id)
           continue;
         if (
-          turn.command &&
+          turn.pendingCommand &&
           turn.phase === "submitted" &&
           fields(message) &&
           message.type === "user" &&
@@ -913,6 +967,7 @@ export class OpenCodeSession {
             if (interrupted) turn.mapping.end({ outcome: "interrupted" });
             return;
           }
+          if (turn.pendingCommand) this.#recordPoint(turn);
           this.#advance(turn, "running", fields(message.time) ? message.time.created : undefined);
           if (turn.manual) messages.push(message);
           messages.reverse();
@@ -1064,6 +1119,13 @@ export class OpenCodeSession {
       type === "session.model.selected"
     )
       return;
+    if (
+      type === "session.created" &&
+      typeof data.parentID === "string" &&
+      this.#id &&
+      this.#loweredRules
+    )
+      return void this.#stopLateChild(this.#id, this.#loweredRules);
     const payload = type === "form.created" ? data.form : data;
     if (!fields(payload) || !this.#id || payload.sessionID !== this.#id)
       return this.#drop("an OpenCode event for another session");
@@ -1085,10 +1147,12 @@ export class OpenCodeSession {
       value.created < turn.enqueuedAt
     )
       return;
+    if (turn.pendingCommand && type === "session.inbox.delivered" && data.inboxID === turn.id)
+      this.#recordPoint(turn);
     if (turn.phase === "submitted" || turn.phase === "enqueued") {
       if (
         turn.phase === "submitted" &&
-        turn.command &&
+        turn.pendingCommand &&
         type === "session.inbox.enqueued" &&
         fields(data.item) &&
         data.item.type === "user" &&

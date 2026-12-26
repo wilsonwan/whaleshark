@@ -36,14 +36,14 @@ class UnsentMessagesTest {
     private fun kept() = phone.root.resolve("outbox").listFiles().orEmpty().map(File::readText)
 
     private fun TestScope.newOutbox() =
-        Outbox(OutboxFiles { phone.root }, UnconfinedTestDispatcher(testScheduler))
+        Outbox(OutboxFiles { phone.root }, StandardTestDispatcher(testScheduler))
 
     private suspend fun TestScope.load() = newOutbox().also { it.load() }
 
     private var app: CoroutineScope? = null
 
     /** Closes the app that was open, and opens it again. */
-    private suspend fun TestScope.follow(link: MachineLink = machine) {
+    private suspend fun TestScope.follow(link: MachineLink = machine, files: DraftFiles? = null) {
         app?.cancel()
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
         app = scope
@@ -54,7 +54,7 @@ class UnsentMessagesTest {
                 scope,
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
-                drafts = Drafts(outbox = load()),
+                drafts = Drafts(files, outbox = load()).also { if (files != null) it.load() },
             )
         owner.selected.value = "s"
         rest()
@@ -99,6 +99,339 @@ class UnsentMessagesTest {
             .value
             .items
             .mapNotNull { item -> (item.content as? ItemContent.User)?.let { item.id to it.text } }
+
+    private fun blockWrites() {
+        val folder = phone.root.resolve("outbox")
+        assertTrue(folder.renameTo(phone.root.resolve("saved")))
+        phone.newFile("outbox")
+    }
+
+    @Test
+    fun reconnectingDuringAnEditStillRequiresSavingBeforeDelivery() = runTest {
+        open()
+        away()
+        write("old")
+        val original = held.single()
+        controls.held.edit(original)
+        back()
+        blockWrites()
+        write("new", SendAction.SAVE)
+        assertTrue(sends.isEmpty())
+        assertEquals(original, held.single())
+        assertEquals(original.key, controls.editing)
+        assertEquals("new", controls.draft.text)
+        assertNotNull(controls.failure)
+    }
+
+    @Test
+    fun finishingASaveCannotClearAnAlreadyRestoredDraft() = runTest {
+        open()
+        away()
+        write("old")
+        controls.draft = Draft("aside")
+        controls.held.edit(held.single())
+        controls.draft = Draft("new")
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SAVE))
+        assertTrue(controls.sending)
+        controls.stopEditing()
+        assertEquals("aside", controls.draft.text)
+        rest()
+        assertEquals("new", held.single().text)
+        assertEquals("aside", controls.draft.text)
+    }
+
+    @Test
+    fun reconnectingWaitsForUndoOrItsExpiryBeforeSendingLaterMessages() = runTest {
+        for (undo in listOf(true, false)) {
+            open()
+            machine.setQueue("s", emptyList())
+            rest()
+            away()
+            write("a")
+            write("b")
+            val a = held.first()
+            controls.held.remove(a, 6000)
+            back()
+            assertTrue(sends.isEmpty())
+            if (undo) controls.held.undo(a) else testScheduler.advanceTimeBy(6001)
+            rest()
+            assertEquals(if (undo) listOf("a", "b") else listOf("b"), texts().distinct())
+        }
+    }
+
+    @Test
+    fun aMessageWrittenDuringUndoQueuesBehindTheOneThatComesBack() = runTest {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        away()
+        write("a")
+        val a = held.single()
+        controls.held.remove(a, 6000)
+        back()
+        write("b")
+        assertTrue(sends.isEmpty())
+        val row = FakeMachine.session("s")
+        val queue = JsonObject(mapOf("count" to JsonPrimitive(0), "version" to JsonPrimitive(1)))
+        val working = mapOf("state" to JsonPrimitive("working"), "queue" to queue)
+        val data = JsonObject(row.getValue("data").jsonObject + working)
+        machine.change(JsonObject(row + ("data" to data)))
+        controls.held.undo(a)
+        rest()
+        assertEquals(listOf("a", "b"), texts().distinct())
+        assertTrue(sends.none { it["delivery"]?.jsonPrimitive?.content == "start" })
+    }
+
+    @Test
+    fun aKeylessSendWaitsUntilItsAttemptCanBeSaved() = runTest {
+        open(features = emptyArray())
+        away()
+        write("only once")
+        blockWrites()
+        back()
+        assertTrue(sends.isEmpty())
+        assertEquals(UnsentState.WAITING, held.single().state)
+        assertNotNull(controls.failure)
+        away()
+        val folder = phone.root.resolve("outbox")
+        assertTrue(folder.delete())
+        assertTrue(phone.root.resolve("saved").renameTo(folder))
+        back()
+        assertEquals(listOf("only once"), texts())
+        assertNull(controls.failure)
+    }
+
+    @Test
+    fun savingAnAttemptLeavesOtherWarningsAlone() = runTest {
+        open(features = emptyArray())
+        away()
+        write("only once")
+        owner.drafts.warnings[place] = "Another warning"
+        back()
+        assertEquals(listOf("only once"), texts())
+        assertEquals("Another warning", controls.failure)
+    }
+
+    @Test
+    fun anOldQueueEntryMovingToTheTimelineDoesNotConfirmAnotherSend() = runTest {
+        open(features = emptyArray())
+        machine.setQueue("s", listOf(queued("old", "Continue")))
+        rest()
+        val gate = machine.stall("sessions.send")
+        write("Continue")
+        away()
+        gate.complete(Unit)
+        machine.setQueue("s", emptyList())
+        machine.publish(
+            "s",
+            buildJsonObject {
+                put("id", "old")
+                put("seq", 1)
+                put("rev", 1)
+                put("time", System.currentTimeMillis())
+                put("kind", "user")
+                put("text", "Continue")
+            },
+        )
+        back()
+        assertEquals(listOf(UnsentState.UNSURE), held.map { it.state })
+    }
+
+    @Test
+    fun upgradingTheServerDoesNotRetryAnAttemptMadeWithoutAKey() = runTest {
+        open(features = emptyArray())
+        val gate = machine.hold("sessions.send")
+        write("once")
+        assertNull(keys().single())
+        assertEquals(1, arrived().size)
+        away()
+        gate.complete(Unit)
+        follow()
+        machine.features = listOf(MESSAGE_KEYS)
+        back()
+        assertEquals(1, sends.size)
+    }
+
+    @Test
+    fun aFailedEditKeepsTheDraftAndOriginalMessage() = runTest {
+        open()
+        away()
+        write("old")
+        val original = held.single()
+        controls.held.edit(original)
+        blockWrites()
+        write("new", SendAction.SAVE)
+        assertEquals("new", controls.draft.text)
+        assertEquals(original.key, controls.editing)
+        assertEquals(original, held.single())
+        assertNotNull(controls.failure)
+    }
+
+    @Test
+    fun undoPutsAMessageBeforeLaterAdditions() = runTest {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        away()
+        write("a")
+        write("b")
+        val b = held.last()
+        controls.held.remove(b, 6000)
+        write("c")
+        val words = listOf("a", "b", "c")
+        assertEquals(words, controls.held.rows(emptyList()).map { it.text })
+        controls.held.undo(b)
+        rest()
+        assertEquals(words, load()[place].map { it.text })
+        back()
+        assertEquals(words, texts().distinct())
+    }
+
+    @Test
+    fun typingDuringAnOfflineSaveCannotRepeatTheMessage() = runTest {
+        open()
+        away()
+        controls.draft = Draft("first")
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        assertTrue(controls.sending)
+        controls.input.edit("first more")
+        rest()
+        assertTrue(controls.draft.empty)
+        controls.input.edit("next")
+        assertEquals("next", controls.draft.text)
+    }
+
+    @Test
+    fun anEarlierIdenticalMessageDoesNotConfirmALostSend() = runTest {
+        val earlier = buildJsonObject {
+            put("id", "earlier")
+            put("seq", 1)
+            put("rev", 1)
+            put("time", System.currentTimeMillis())
+            put("kind", "user")
+            put("text", "Continue")
+        }
+        machine =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s")),
+                timelines = mapOf("s" to listOf(earlier)),
+            )
+        machine.features = emptyList()
+        machine.connect()
+        follow()
+        assertEquals(listOf("earlier" to "Continue"), arrived())
+        val gate = machine.hold("sessions.send")
+        write("Continue")
+        assertNull(keys().single())
+        away()
+        gate.complete(Unit)
+        follow()
+        back()
+        assertEquals(listOf(UnsentState.UNSURE), held.map { it.state })
+        assertEquals(1, sends.size)
+    }
+
+    @Test
+    fun onlyOneNewMatchOnAnOlderServerConfirmsDelivery() = runTest {
+        for (count in 0..2) {
+            open(features = emptyArray())
+            val entry = queued("old", "Continue")
+            val old = JsonObject(entry + ("at" to JsonPrimitive(System.currentTimeMillis())))
+            machine.setQueue("s", listOf(old))
+            rest()
+            val gate = machine.hold("sessions.send")
+            write("Continue")
+            away()
+            gate.complete(Unit)
+            for (n in 1..count) {
+                val item = buildJsonObject {
+                    put("id", "new-$n")
+                    put("seq", n)
+                    put("rev", n)
+                    put("time", System.currentTimeMillis())
+                    put("kind", "user")
+                    put("text", "Continue")
+                }
+                machine.publish("s", item)
+            }
+            follow()
+            back()
+            assertEquals(count == 1, held.isEmpty())
+            if (count != 1) {
+                val queue =
+                    (owner.actions.queue(checkNotNull(owner.connection), "s")
+                            as SessionResult.Success)
+                        .value
+                assertEquals(listOf(UnsentState.UNSURE), controls.held.rows(queue).map { it.state })
+                owner.unsent.remove("s", held.single().key)
+                rest()
+            }
+            assertEquals(1, sends.size)
+        }
+    }
+
+    @Test
+    fun aCompleteTemporaryFileCannotBringBackARemovedMessage() = runTest {
+        open()
+        away()
+        write("cancelled")
+        val folder = phone.root.resolve("outbox")
+        val temporary = folder.resolve("draft1.tmp")
+        assertTrue(folder.resolve(draftFileName(place)).renameTo(temporary))
+        follow()
+        val recovered = held
+        for (message in recovered) owner.unsent.remove("s", message.key)
+        rest()
+        follow()
+        back()
+        assertTrue(sends.isEmpty())
+        assertTrue(recovered.isEmpty())
+        assertFalse(temporary.exists())
+    }
+
+    @Test
+    fun overlappingRemovalsKeepTheirOrderWhicheverIsUndoneFirst() = runTest {
+        for (reverse in listOf(true, false)) {
+            open()
+            machine.setQueue("s", emptyList())
+            rest()
+            away()
+            val words = listOf("one", "two")
+            words.forEach { write(it) }
+            val rows = held
+            val list = controls.held
+            rows.reversed().forEach { list.remove(it, 6000) }
+            assertEquals(rows, list.rows(emptyList()))
+            for (row in if (reverse) rows.reversed() else rows) {
+                list.undo(row)
+                assertEquals(rows, list.rows(emptyList()))
+            }
+            rest()
+            assertEquals(rows, load()[place])
+            back()
+            assertEquals(words, texts().distinct())
+        }
+    }
+
+    @Test
+    fun aFailedOfflineWriteLeavesTheDraftOnThePhone() = runTest {
+        open()
+        away()
+        phone.newFile("outbox")
+        val files = DraftFiles { phone.root }
+        files.write(SavedDraft(place, "keep me"))
+        follow(files = files)
+        assertTrue(controls.send(null, controls.draft, "fake", SendAction.SEND))
+        rest()
+        assertEquals("keep me", controls.draft.text)
+        assertNotNull(controls.failure)
+        assertTrue(held.isEmpty())
+        follow(files = files)
+        assertEquals("keep me", controls.draft.text)
+        back()
+        assertTrue(sends.isEmpty())
+    }
 
     @Test
     fun aMessageOutlivesTheAppAndGoesOutOnceWhenTheComputerIsBack() = runTest {
@@ -265,6 +598,9 @@ class UnsentMessagesTest {
         assertTrue(message.isIn(item("known", now + 100)))
         assertFalse(message.isIn(item("other", now + 100)))
         assertFalse(message.isIn(item("known", now - 60_000)))
+        val file = Attachment("f", AttachmentKind.FILE, "plan.txt", 4, null)
+        val withFile = ItemContent.User("known", listOf(file))
+        assertFalse(message.isIn(item("known", now).copy(content = withFile)))
         assertTrue(message.isIn(item("changed by the server", 0).copy(id = "k")))
     }
 

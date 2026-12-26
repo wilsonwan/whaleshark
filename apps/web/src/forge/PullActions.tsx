@@ -119,7 +119,7 @@ export function PullActions({
   useLayoutEffect(() => {
     select(undefined);
     viewed(false);
-  }, [workKey, p.headCommit]);
+  }, [workKey, p.headCommit, p.base]);
   const refreshDrafts = useEffectEvent(update);
   useLayoutEffect(() => {
     const used = work!.methods;
@@ -238,9 +238,17 @@ export function PullActions({
   function stage(params: Request<"lineComment">) {
     if (entry.pending || !current()) return;
     const next = pending ?? newPullEdit("review", p);
-    if (!canStage(next, p.headCommit)) return;
+    if (!canStage(next, p)) return;
     const { path, side, line, startLine, body, commit } = params;
-    const comment = { path, side, line, ...(startLine && { startLine }), body, commit };
+    const comment = {
+      path,
+      side,
+      line,
+      ...(startLine && { startLine }),
+      body,
+      commit,
+      base: p.base,
+    };
     entry.drafts.delete("lineComment");
     save({ ...next, draft: { ...next.draft, comments: [...next.draft.comments, comment] } });
     select(undefined);
@@ -307,12 +315,15 @@ export function PullActions({
           : undefined;
   const comments = pending?.draft.comments ?? [];
   const started = comments.length > 0 || !!pending?.draft.body;
-  const reviewed = entry.reviewed?.commit === p.headCommit ? entry.reviewed.paths : nothing;
+  const reviewed =
+    entry.reviewed?.commit === p.headCommit && entry.reviewed.base === p.base
+      ? entry.reviewed.paths
+      : nothing;
   function setReviewed(path: string, ticked: boolean) {
     const paths = new Set(reviewed);
     if (ticked) paths.add(path);
     else paths.delete(path);
-    entry.reviewed = { commit: p.headCommit, paths };
+    entry.reviewed = { commit: p.headCommit, base: p.base, paths };
     update();
   }
   const close = () =>
@@ -332,7 +343,7 @@ export function PullActions({
         loading: setLoading,
         viewed: () => viewed(true),
         mergeStep: mergeStep && { ...mergeStep, disabled },
-        waiting: comments,
+        waiting: comments.filter((c) => c.commit === p.headCommit && c.base === p.base),
         reviewed,
         setReviewed,
       }}
@@ -443,7 +454,7 @@ export function PullActions({
                   </Button>
                   {form === "lineComment" && (
                     <Button
-                      disabled={disabled || !request || !canStage(pending, p.headCommit)}
+                      disabled={disabled || !request || !canStage(pending, p)}
                       onClick={
                         request?.kind === "lineComment" ? () => stage(request.params) : undefined
                       }
@@ -465,6 +476,26 @@ export function PullActions({
         value={{
           disabled,
           login: checks.login,
+          owner: checks.repository.owner,
+          requestReviews:
+            active && p.viewer.canRequestReviews
+              ? (names, remove, done) =>
+                  send({
+                    success: "",
+                    send: async () => {
+                      const result = await forge.requestReviews({
+                        ...destination,
+                        remove,
+                        reviewers: names.filter((name) => !name.includes("/")),
+                        teams: names
+                          .filter((name) => name.includes("/"))
+                          .map((name) => name.split("/")[1]!),
+                      });
+                      if (result.ok) done?.();
+                      return result;
+                    },
+                  })
+              : undefined,
           comment: () => start("pullComment"),
           commentWaits: textWaits(entry, "pullComment"),
           rerunFailed: (run) =>

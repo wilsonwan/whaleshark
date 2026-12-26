@@ -31,6 +31,7 @@ class PullWritesTest {
                 d.review(n, head, "request-changes", body, List(50) { line }),
                 d.resolveThread(n, "a", true),
                 d.editPull(n, MAX_SAFE_INTEGER, title, description),
+                d.requestReviews(n, listOf("sky"), List(19) { "team-$it" }, false),
                 d.setDraft(n, true),
                 d.updateBranch(n, head),
                 d.merge(n, head, "merge", title, description),
@@ -68,6 +69,7 @@ class PullWritesTest {
         }
         invalid(PullWrites.merge, """{"merged":false,"commit":null}""")
         invalid(PullWrites.merge, """{"merged":true,"commit":"abcdef"}""")
+        invalid(PullWrites.requestReviews, """{"accepted":false}""")
         invalid(PullWrites.updateBranch, """{"accepted":false}""")
         invalid(PullWrites.review, """{"review":{"state":"pending","submittedAt":0}}""")
         invalid(PullWrites.review, """{"review":{"state":"approved","submittedAt":-1}}""")
@@ -83,6 +85,10 @@ class PullWritesTest {
 
     @Test
     fun guardsAndOptionalFields() {
+        rejects { d.requestReviews(n, emptyList(), emptyList(), true) }
+        rejects { d.requestReviews(n, listOf("sky", "Sky"), emptyList(), false) }
+        rejects { d.requestReviews(n, emptyList(), listOf("org/team"), false) }
+        rejects { d.requestReviews(n, listOf("sky"), List(20) { "team-$it" }, false) }
         for (commit in listOf("a".repeat(40), head)) {
             d.review(1, commit, "approve", "", emptyList())
             d.lineComment(1, commit, line.copy(anchor = Anchor("🐳".repeat(1024), "new", 1)))

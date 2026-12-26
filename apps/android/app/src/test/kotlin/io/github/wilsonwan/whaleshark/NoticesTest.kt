@@ -450,8 +450,26 @@ class NoticesTest {
         Notices(app).retain(emptySet())
         Notices(app).reconcile("m", snapshot("s"))
         assertEquals("Lamp, Kiln", text())
+        Notices(app).hideTexts()
+        assertEquals("Lamp, Kiln", text())
+        notices.hideTexts()
+        assertEquals("Lamp, Kiln", text())
         notices.showChange(change("3", "device-sam"), "Lamp")
         assertEquals(2, active.count { it.id == 1 })
+    }
+
+    @Test
+    fun togglingPreviewsKeepsTheComputerOnARestoredSharingNotice() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val shared =
+            change("1", "mcp-1", "mcp-shared")
+                .copy(title = "Tools was shared", text = "MCP server for all your computers")
+        Notices(app, { false }).showChange(shared, "Lamp")
+        assertEquals("Lamp", text(Notification.EXTRA_BIG_TEXT))
+        val restored = Notices(app, { true })
+        restored.hideTexts()
+        assertEquals("Lamp", text())
+        assertEquals("Lamp", text(Notification.EXTRA_BIG_TEXT))
     }
 
     @Test
@@ -493,6 +511,17 @@ class NoticesTest {
                 null,
             )
         return active.single { it.id == 1 }.notification.also(::redacted)
+    }
+
+    @Test
+    fun switchingOffPreviewsHidesTheAnswerOnARestoredFinish() {
+        finished(true, null)
+        assertEquals("Finished: private answer.", text())
+        assertEquals("Finished: private answer.", text(Notification.EXTRA_BIG_TEXT))
+        val restored = Notices(app)
+        restored.hideTexts()
+        assertEquals("Finished", text())
+        assertNull(text(Notification.EXTRA_BIG_TEXT))
     }
 
     @Test

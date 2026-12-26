@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, expect, test } from "vite-plus/test";
 import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
+import { batchMs } from "./timeline.ts";
 import { Directory } from "./directory.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { backgroundLimitMs } from "./session-background.ts";
@@ -22,10 +27,24 @@ const projectId = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const secretValue = "hunter2-hunter2";
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const failed: unknown[] = [];
+const dataDir = mkdtempSync(join(tmpdir(), "ws-"));
+afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
 afterEach(() => {
   expect(failed.splice(0)).toEqual([]);
 });
+
+function addPicture(db: DatabaseSync, since: number) {
+  const id = randomUUID();
+  const folder = join(dataDir, "attachments", id);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "fence.png"), "fence");
+  db.prepare(
+    `INSERT INTO attachments (id, kind, name, size, media_type, file, state, since)
+     VALUES (?, 'image', 'fence.png', 5, 'image/png', 'fence.png', 'pending', ?)`,
+  ).run(id, since);
+  return id;
+}
 
 function setup(db = memoryDatabase()) {
   db.prepare("INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
@@ -61,7 +80,7 @@ function setup(db = memoryDatabase()) {
     processes: new MemoryProcesses(),
     idleCloseMs,
     maxQueued,
-    attachments: testAttachments(db, clock),
+    attachments: testAttachments(db, clock, { dataDir }),
     pages: testPages,
     models: new AgentModels({
       check: async () => ({ state: "ready", version: null }),
@@ -623,11 +642,7 @@ test("a turn goes on after each stop that the server was told to make, and once 
 test("an agent that had not named its conversation starts again with the same message and its attachments", async () => {
   const { db, sessions, clock } = setup();
   const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-  const picture = randomUUID();
-  db.prepare(
-    `INSERT INTO attachments (id, kind, name, size, media_type, file, state, since)
-     VALUES (?, 'image', 'fence.png', 5, 'image/png', 'fence.png', 'pending', ?)`,
-  ).run(picture, clock.now());
+  const picture = addPicture(db, clock.now());
   sessions.send({ session: id, text: "Paint it like this", attachments: [picture] });
   await tick();
   for (let update = 0; update < 2; update++) {
@@ -660,11 +675,7 @@ test("a person who writes before it goes on does not take the message away that 
 test("a message whose attachment is gone is given again without it", async () => {
   const { db, sessions, clock } = setup();
   const { id } = sessions.start({ project: projectId, agent: "test" }).session;
-  const picture = randomUUID();
-  db.prepare(
-    `INSERT INTO attachments (id, kind, name, size, media_type, file, state, since)
-     VALUES (?, 'image', 'fence.png', 5, 'image/png', 'fence.png', 'pending', ?)`,
-  ).run(picture, clock.now());
+  const picture = addPicture(db, clock.now());
   sessions.send({ session: id, text: "Paint it like this", attachments: [picture] });
   await tick();
   db.prepare("DELETE FROM attachments").run();
@@ -708,6 +719,45 @@ test("a stop before it goes on holds, also over another restart", async () => {
     expect(next.agent.opened).toHaveLength(0);
   }
 });
+
+test.each(["done", "interrupted"])(
+  "manual compaction keeps the warning after stopping automatic resumption when %s",
+  async (outcome) => {
+    const { db, id } = await inTurn();
+    const h = await restart(db, 1);
+    await h.sessions.stop({ session: id });
+    h.sessions.compact({ session: id });
+    await tick();
+    expect(h.agent.last().compactions).toBe(1);
+    h.report({
+      type: "item-added",
+      key: "c",
+      content: {
+        kind: "compaction",
+        trigger: "manual",
+        status: "running",
+        tokensBefore: null,
+        tokensAfter: null,
+      },
+    });
+    h.clock.advance(batchMs);
+    if (outcome === "done") h.done();
+    const next = outcome === "done" ? h : await restart(db);
+    if (outcome === "interrupted") {
+      expect(next.agent.opened).toHaveLength(0);
+      expect(next.items(id).find((item) => item.kind === "compaction")).toMatchObject({
+        status: "cancelled",
+      });
+    }
+    await next.send(id, "Go on");
+    expect(next.agent.last().turns).toEqual([
+      expect.stringMatching(/^\[From Whaleshark.*repeat anything\.\n\nGo on$/),
+    ]);
+    next.done();
+    await next.send(id, "More");
+    expect(next.agent.last().turns.at(-1)).toBe("More");
+  },
+);
 
 test("a cut turn stays as it is when it was archived, or its conversation cannot be taken up", async () => {
   const archived = await inTurn();

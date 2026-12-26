@@ -298,17 +298,18 @@ export class GitHub extends GitHubPullWrites implements Forge {
     });
   }
 
-  async readPullRequest(repository: ForgeRepository, number: number, request: ForgeRequest) {
+  async readComparison(repository: ForgeRepository, number: number, request: ForgeRequest) {
     if (!Number.isSafeInteger(number) || number < 1)
       throw new MethodError(errorCode.invalidParams, "Use a positive pull request number.");
     const path = pathOf(repository);
-    const pull = await this.runner.api(
-      request,
-      "readPullRequest",
-      `${path}/pulls/${number}`,
-      (json) => pullRequest(json, request.scrub),
+    return this.runner.api(request, "readPullRequest", `${path}/pulls/${number}`, (json) =>
+      pullRequest(json, request.scrub),
     );
-    return this.#withChecks(request, path, pull);
+  }
+
+  async readPullRequest(repository: ForgeRepository, number: number, request: ForgeRequest) {
+    const pull = await this.readComparison(repository, number, request);
+    return this.#withChecks(request, pathOf(repository), pull);
   }
 
   async listChangedFiles(

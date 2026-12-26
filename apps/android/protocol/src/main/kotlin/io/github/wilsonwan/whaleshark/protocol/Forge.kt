@@ -179,10 +179,17 @@ fun forgeList(
         },
     )
 
-fun forgeChoices(target: FileTarget, refresh: Boolean? = null) =
+fun forgeChoices(
+    target: FileTarget,
+    refresh: Boolean? = null,
+    reviewers: Boolean = false,
+    cursor: String? = null,
+) =
     SessionCall(
         Forge.choices,
         buildJsonObject {
+            if (reviewers) put("reviewers", true)
+            cursor?.let { put("cursor", it.checked(512)) }
             target(target)
             refresh(refresh)
         },

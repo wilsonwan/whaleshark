@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class ForgeScreenTest : ShellFixture() {
-    private suspend fun TestScope.browser(): FakeMachine {
+    private suspend fun TestScope.browser(reviewRequests: Boolean = false): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -31,6 +31,7 @@ class ForgeScreenTest : ShellFixture() {
                     },
                 ),
             )
+        if (reviewRequests) fake.features += "review-requests"
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -39,6 +40,56 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         awaitTag("forge-rows")
         return fake
+    }
+
+    @Test fun overlongDelayedSearch() = runTest { overlongSearch(false) }
+
+    @Test fun overlongKeyboardSearch() = runTest { overlongSearch(true) }
+
+    private suspend fun TestScope.overlongSearch(keyboard: Boolean) {
+        val fake = browser()
+        tap("forge-ISSUES")
+        flush()
+        val before = fake.params("forge.issues").size
+        tap("forge-search-open")
+        val query = "a".repeat(257)
+        tag("forge-search").performTextReplacement(query)
+        if (keyboard) tag("forge-search").performImeAction()
+        compose.mainClock.advanceTimeBy(450)
+        flush()
+        tag("forge-search").assertTextContains(query)
+        compose.onNodeWithText("The edit exceeds 256 characters.").assertExists()
+        assertEquals(before, fake.params("forge.issues").size)
+        val valid = "a".repeat(255) + "🚀"
+        tag("forge-search").performTextReplacement(valid)
+        tag("forge-search").performImeAction()
+        flush()
+        assertEquals(
+            JsonPrimitive(valid),
+            fake.params("forge.issues").last().getValue("filter").jsonObject["query"],
+        )
+    }
+
+    @Test
+    fun searchDuringFilterEdits() = runTest {
+        val fake = browser()
+        tap("forge-ISSUES")
+        flush()
+        tap("forge-search-open")
+        tag("forge-search").performTextReplacement("needle")
+        openForgeFilters()
+        compose.mainClock.advanceTimeBy(450)
+        flush()
+        assertEquals(
+            JsonPrimitive("needle"),
+            fake.params("forge.issues").last().getValue("filter").jsonObject["query"],
+        )
+        tap("author-me")
+        tap("apply-filters")
+        flush()
+        val filter = fake.params("forge.issues").last().getValue("filter").jsonObject
+        assertEquals(JsonPrimitive("@me"), filter["author"])
+        assertEquals(JsonPrimitive("needle"), filter["query"])
     }
 
     @Test
@@ -734,12 +785,46 @@ class ForgeScreenTest : ShellFixture() {
     @Test
     @Config(qualifiers = "w599dp-h1000dp")
     fun theFilterSheetStaysOpenWhenTheScreenTurns() = runTest {
-        browser()
+        val fake = browser()
         openForgeFilters()
         awaitTag("filter-fields")
+        tag("filter-Sort-created").performScrollTo().performClick()
+        tag("field-Author").performScrollTo().performTextReplacement("alex")
+        tag("field-Label 1").performScrollTo().performTextReplacement("one")
+        tag("field-Label 2").performScrollTo().performTextReplacement("two")
         RuntimeEnvironment.setQualifiers("w1000dp-h599dp")
         compose.activityRule.scenario.recreate()
         awaitTag("filter-fields")
+        tag("filter-Sort-created").assertIsSelected()
+        tag("field-Author").assertTextContains("alex")
+        tag("field-Label 1").assertTextContains("one")
+        tag("field-Label 2").assertTextContains("two")
+        tap("apply-filters")
+        flush()
+        val filter = fake.params("forge.pullRequests").last().getValue("filter").jsonObject
+        assertEquals(JsonPrimitive("created"), filter["sort"])
+        assertEquals(JsonPrimitive("alex"), filter["author"])
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("one"), JsonPrimitive("two"))),
+            filter["labels"],
+        )
+    }
+
+    @Test
+    fun unfinishedRunFilterSurvivesRotationUntilCancelled() = runTest {
+        browser()
+        tap("forge-RUNS")
+        flush()
+        openForgeFilters()
+        tag("field-PR number").performScrollTo().performTextReplacement("12x")
+        compose.activityRule.scenario.recreate()
+        awaitTag("filter-fields")
+        tag("field-PR number").assertTextContains("12x")
+        tag("apply-filters").assertIsNotEnabled()
+        tap("cancel-filters")
+        openForgeFilters()
+        tag("field-PR number").assert(!hasText("12x"))
+        tag("apply-filters").assertIsEnabled()
     }
 
     @Test
@@ -767,6 +852,33 @@ class ForgeScreenTest : ShellFixture() {
         tap("place-FORGE")
         flush()
         loaded("forge-title")
+    }
+
+    @Test
+    fun overlappingFilePagesStayScrollable() = runTest {
+        val fake = browser()
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        detailTag("pull-Files")
+        flush()
+        val page = fake.forge.example("changedFiles")
+        val boundary = page.getValue("items").jsonArray.last().jsonObject
+        fake.forge.enqueue(
+            "changedFiles",
+            page.changed { put("items", JsonArray(listOf(boundary))) },
+            page.changed {
+                put(
+                    "items",
+                    JsonArray(List(40) { i -> boundary.changed { put("path", "file-$i") } }),
+                )
+                put("next", JsonNull)
+            },
+        )
+        detailTag("more-files")
+        flush()
+        tag("forge-detail").performScrollToNode(hasTestTag("file-39"))
+        tag("forge-detail").performScrollToNode(hasTestTag("file-0"))
     }
 
     @Test
@@ -977,6 +1089,65 @@ class ForgeScreenTest : ShellFixture() {
         flush()
         assertEquals(1, fake.params("forge.addComment").size)
         assertEquals(before + 1, fake.params("forge.issues").size)
+    }
+
+    @Test
+    fun requestedFilterKeepsEveryPageUnderNeedsYourReview() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        val row = page.getValue("items").jsonArray.first().jsonObject
+        fun JsonObject.clean(number: Int) = changed {
+            put("state", "open")
+            put("number", number)
+            put("author", buildJsonObject { put("login", "alex") })
+            put("mergeable", "clean")
+            put("review", JsonNull)
+            put(
+                "checks",
+                this@clean.getValue("checks").jsonObject.changed { put("summary", "passed") },
+            )
+        }
+        fun requested(number: Int, next: String?) = page.changed {
+            put("items", JsonArray(listOf(row.clean(number))))
+            put("next", next)
+        }
+        fake.forge.enqueue("requested-from-me", requested(71, "later"), requested(72, null))
+        openForgeFilters()
+        tag("filter-Review-requested-from-me").performScrollTo().performClick()
+        tap("apply-filters")
+        flush()
+        loaded("forge-row-71")
+        compose.onNodeWithText("Needs your review").assertExists()
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-more"))
+        tap("forge-more")
+        flush()
+        loaded("forge-row-72")
+        compose.onNodeWithText("Other open").assertDoesNotExist()
+        compose
+            .onNodeWithText("Ready to merge", substring = true, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val detail = fake.forge.example("pullRequest")
+        val pull =
+            detail.getValue("pullRequest").jsonObject.clean(72).changed {
+                putJsonArray("requestedReviewers") {
+                    addJsonObject { put("login", fake.forge.example("account").getValue("login")) }
+                }
+            }
+        fake.forge.enqueue("pullRequest", detail.changed { put("pullRequest", pull) })
+        fake.forge.enqueue("pullRequests", requested(72, null))
+        val held = fake.hold("forge.pullRequest")
+        tap("forge-row-72")
+        loaded("forge-title")
+        tag("forge-title").assertTextContains("Checks passed")
+        tag("forge-title").assertTextContains("Open")
+        tag("forge-title").assert(!hasText("Ready to merge"))
+        held.complete(Unit)
+        flush()
+        tag("forge-detail").performScrollToNode(hasTestTag("status-review"))
+        tag("status-review").assertTextContains("Your review is requested")
+        tag("forge-detail").performScrollToIndex(0)
+        tag("forge-title").assertTextContains("Open")
+        tag("forge-title").assert(!hasText("Ready to merge"))
     }
 
     @Test
@@ -1729,10 +1900,13 @@ class ForgeScreenTest : ShellFixture() {
                     pull.changed {
                         put("state", "open")
                         put("mergeable", "behind")
+                        if ("review-requests" in fake.features)
+                            putJsonObject("author") { put("login", "fern") }
                         put(
                             "viewer",
                             pull.getValue("viewer").jsonObject.changed {
                                 put("canReview", canReview)
+                                put("canRequestReviews", "review-requests" in fake.features)
                             },
                         )
                     },
@@ -1892,6 +2066,89 @@ class ForgeScreenTest : ShellFixture() {
         op("write-REOPEN")
         flush()
         assertEquals(2, fake.params("forge.setPullRequestState").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun askForAReviewOnlyAfterChoosingPeopleAndTeams() = runTest {
+        val fake = browser(reviewRequests = true)
+        pullScreen(fake)
+        val choices = fake.forge.example("choices")
+        fake.forge.enqueue(
+            "choices",
+            choices.changed {
+                putJsonObject("assignable") {
+                    putJsonArray("items") { addJsonObject { put("login", "sky") } }
+                    put("more", true)
+                }
+                putJsonObject("teams") {
+                    putJsonArray("items") { addJsonObject { put("slug", "mobile") } }
+                    put("more", true)
+                }
+                put("next", "later")
+            },
+            choices.changed {
+                putJsonObject("teams") {
+                    putJsonArray("items") { addJsonObject { put("slug", "web") } }
+                    put("more", false)
+                }
+            },
+        )
+        tag("forge-detail").performScrollToNode(hasTestTag("write-ASK"))
+        tap("write-ASK")
+        flush()
+        tag("choose-acme/mobile").assertExists()
+        fill("reviewer", "sk")
+        tag("choose-acme/mobile").assertDoesNotExist()
+        tap("choose-sky")
+        flush()
+        tag("choose-acme/mobile").assertExists()
+        fill("reviewer", "web")
+        tap("more-reviewers")
+        flush()
+        assertEquals(JsonPrimitive("later"), fake.params("forge.choices").last()["cursor"])
+        tag("choose-acme/mobile").assertDoesNotExist()
+        tap("choose-acme/web")
+        flush()
+        tag("remove-sky").assertContentDescriptionEquals("Remove sky")
+        tag("remove-acme/web").assertContentDescriptionEquals("Remove acme/web")
+        tag("choose-sky").assertDoesNotExist()
+        tap("remove-sky")
+        flush()
+        tag("remove-sky").assertDoesNotExist()
+        tap("choose-sky")
+        flush()
+        tag("choose-acme/mobile").assertExists()
+        assertTrue(fake.params("forge.requestReviews").isEmpty())
+        fake.forge.enqueue("requestReviews", fake.forge.example("requestReviews"))
+        tap("write-submit")
+        flush()
+        val sent = fake.params("forge.requestReviews").single()
+        assertEquals(JsonPrimitive("sky"), sent.getValue("reviewers").jsonArray.single())
+        assertEquals(JsonPrimitive("web"), sent.getValue("teams").jsonArray.single())
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun takeBackPendingRequestsAndAskPastReviewersAgain() = runTest {
+        val fake = browser(reviewRequests = true)
+        pullScreen(fake)
+        val accepted = fake.forge.example("requestReviews")
+        fake.forge.enqueue("requestReviews", accepted, accepted)
+        for ((name, label) in listOf("brook" to "Take back", "river" to "Ask again")) {
+            val button = "reviewer-$name"
+            tag("forge-detail").performScrollToNode(hasTestTag(button))
+            tag(button).assertTextContains(label)
+            tap(button)
+            flush()
+            val sent = fake.params("forge.requestReviews").last()
+            assertEquals(JsonPrimitive(42), sent["number"])
+            assertEquals(JsonPrimitive(name), sent.getValue("reviewers").jsonArray.single())
+            assertTrue(sent.getValue("teams").jsonArray.isEmpty())
+            assertEquals(JsonPrimitive(name == "brook"), sent["remove"])
+        }
+        assertEquals(2, fake.params("forge.requestReviews").size)
     }
 
     @Test

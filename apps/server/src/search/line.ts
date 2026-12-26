@@ -4,20 +4,33 @@ import { placesOf, wordsOf, type Phrase, type Range } from "./words.ts";
 const before = 24;
 const lineLength = 200;
 const maxWordCut = 16;
+const maxExcerpt = maxFoundLineLength - 2;
 
-/** The start of the stretch that holds the most phrases, the earliest of those. */
-function bestStart(found: readonly (Range & { phrase: number })[]): Range {
-  let best = found[0]!;
+/** Prefer the stretch with the most quoted phrases, then the most distinct matches. */
+function bestStretch(
+  found: readonly (Range & { phrase: number })[],
+  phrases: readonly Phrase[],
+): Range {
+  const width = phrases.some(({ exact }) => exact) ? maxExcerpt : lineLength - before;
+  const firstMatch = found[0]!;
+  let best = { start: firstMatch.start, end: Math.min(firstMatch.end, firstMatch.start + width) };
+  let mostQuoted = 0;
   let most = 0;
   found.forEach((first, index) => {
     const held = new Set<number>();
+    let quoted = 0;
+    let end = first.end;
     for (const place of found.slice(index, index + maxFoundPieces)) {
-      if (place.end > first.start + lineLength - before) break;
+      if (place.end > first.start + width) break;
+      if (held.has(place.phrase)) continue;
       held.add(place.phrase);
+      if (phrases[place.phrase]!.exact) quoted++;
+      end = Math.max(end, place.end);
     }
-    if (held.size <= most) return;
+    if (quoted < mostQuoted || (quoted === mostQuoted && held.size <= most)) return;
+    mostQuoted = quoted;
     most = held.size;
-    best = first;
+    best = { start: first.start, end };
   });
   return best;
 }
@@ -38,15 +51,25 @@ function plain(text: string): string {
     .replace(/[\p{Cc}\s]+/gu, " ");
 }
 
-function merged(places: Range[]): Range[] {
-  const sorted = places.sort((a, b) => a.start - b.start || a.end - b.end);
-  const ranges: Range[] = [];
-  for (const place of sorted) {
-    const last = ranges.at(-1);
-    if (last && place.start <= last.end) last.end = Math.max(last.end, place.end);
-    else ranges.push({ ...place });
+interface Mark extends Range {
+  exact: boolean;
+}
+
+function marksOf(places: Mark[]): Mark[] {
+  const marks: Mark[] = [];
+  for (const place of places) {
+    const last = marks.at(-1);
+    if (last && place.start <= last.end) {
+      last.end = Math.max(last.end, place.end);
+      last.exact ||= place.exact;
+    } else marks.push(place);
   }
-  return ranges;
+  const limit = Math.floor((maxFoundPieces - 1) / 2);
+  if (marks.length <= limit) return marks;
+  return marks
+    .sort((a, b) => Number(b.exact) - Number(a.exact))
+    .slice(0, limit)
+    .sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -62,15 +85,20 @@ export function lineAround(written: string, phrases: readonly Phrase[]): FoundPi
   });
   if (new Set(found.map(({ phrase }) => phrase)).size < phrases.length || !found.length) return;
   found.sort((a, b) => a.start - b.start || a.end - b.end);
-  const first = bestStart(found);
-  const start = startAtWord(text, first.start - before, first.start);
-  let end = Math.min(text.length, start + lineLength);
+  const stretch = bestStretch(found, phrases);
+  const wanted = Math.max(stretch.start - before, stretch.end - maxExcerpt);
+  const start = startAtWord(text, wanted, stretch.start);
+  let end = Math.min(text.length, Math.max(start + lineLength, stretch.end));
   if (/[\uD800-\uDBFF]/u.test(text.charAt(end - 1))) end--;
-  const marks = merged(
+  const marks = marksOf(
     found
       .filter((place) => place.start >= start && place.start < end)
-      .map((place) => ({ start: place.start, end: Math.min(place.end, end) })),
-  ).slice(0, Math.floor((maxFoundPieces - 1) / 2));
+      .map((place) => ({
+        start: place.start,
+        end: Math.min(place.end, end),
+        exact: phrases[place.phrase]!.exact,
+      })),
+  );
 
   const pieces: FoundPiece[] = [];
   let spaced = true;
@@ -81,9 +109,11 @@ export function lineAround(written: string, phrases: readonly Phrase[]): FoundPi
     spaced = piece.endsWith(" ");
     pieces.push({ text: piece, found: isFound });
   };
+  const compact = marks.some((mark) => mark.exact);
   let at = start;
   for (const mark of marks) {
-    add(text.slice(at, mark.start), false);
+    const gap = compact && at > start && mark.start - at > before;
+    add(gap ? " … " : text.slice(at, mark.start), false);
     add(text.slice(mark.start, mark.end), true);
     at = mark.end;
   }

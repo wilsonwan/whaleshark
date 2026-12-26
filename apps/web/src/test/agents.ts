@@ -100,7 +100,7 @@ export interface AgentSource extends MockSource {
   setModel: ReturnType<typeof vi.fn<MockSource["setModel"]>>;
   compact: ReturnType<typeof vi.fn<MockSource["compact"]>>;
   setQueue: (session: string, entries: readonly QueueEntry[]) => void;
-  reconnect: () => void;
+  reconnect: (features?: string[]) => void;
   disconnect: () => void;
 }
 
@@ -145,8 +145,8 @@ export function createAgentSource({
         connectionListeners.delete(listener);
       };
     },
-    reconnect() {
-      connection = connected(++generation, features);
+    reconnect(nextFeatures = features) {
+      connection = connected(++generation, nextFeatures);
       for (const listener of connectionListeners) listener();
     },
     disconnect() {

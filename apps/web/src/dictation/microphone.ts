@@ -10,7 +10,7 @@ export interface Microphone {
   */
   start(
     device: string,
-    chunk: (pcm: Int16Array) => void,
+    chunk: (pcm: Int16Array, capturedAtMs?: number) => void,
     unplugged: () => void,
     signal: AbortSignal,
     cancelEcho?: boolean,
@@ -82,9 +82,9 @@ export const browserMicrophone: Microphone = {
       const input = audio.createMediaStreamSource(stream);
       const node = new AudioWorkletNode(audio, "dictation", { numberOfOutputs: 0 });
       port = node.port;
-      node.port.onmessage = ({ data }: MessageEvent<Int16Array | null>) => {
+      node.port.onmessage = ({ data }: MessageEvent<{ pcm: Int16Array; start: number } | null>) => {
         if (data === null) resolveDrain();
-        else chunk(data);
+        else chunk(data.pcm, performance.now() - (audio.currentTime - data.start) * 1000);
       };
       node.onprocessorerror = () => {
         resolveDrain();

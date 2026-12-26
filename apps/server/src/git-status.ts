@@ -56,20 +56,16 @@ export async function readStatus(
   });
   const folders = hiddenFolders(folder, repository.root);
   checkExit(output, { folders });
-  const status = parseStatus(output.stdout, output.cut, visitPath);
-  await markLeftOut(repository.root, status.entries);
-  const operation = await readOperation(run, repository.root, folders);
-  return { folder, repository: { root: repository.root, operation, ...status } };
-}
-
-async function markLeftOut(root: string, entries: GitStatusEntry[]) {
-  const untracked = entries.filter((entry) => entry.kind === "untracked");
+  const status = await parseStatus(repository.root, output.stdout, output.cut, visitPath);
+  const untracked = status.entries.filter((entry) => entry.kind === "untracked");
   const secrets = await likelySecrets(
-    root,
-    untracked.map((entry) => Buffer.from(entry.path)),
+    repository.root,
+    untracked.filter((entry) => !entry.leftOut).map((entry) => Buffer.from(entry.path)),
   );
   const left = new Set(secrets.map(String));
   for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
+  const operation = await readOperation(run, repository.root, folders);
+  return { folder, repository: { root: repository.root, operation, ...status } };
 }
 
 export async function readOperation(
@@ -183,11 +179,12 @@ function afterFields(record: Buffer, count: number): Buffer | undefined {
  * ended early: its last, unfinished record is left out and `complete` is false. Work is linear in
  * the output's size, and at most twice `maxGitStatusEntries` entries are held at once.
  */
-export function parseStatus(
+async function parseStatus(
+  root: string,
   output: Buffer,
   cut: boolean,
   visitPath: (path: Buffer) => void = () => {},
-): ParsedStatus {
+): Promise<ParsedStatus> {
   let start = 0;
   const nextRecord = (): Buffer | undefined => {
     const end = output.indexOf(0, start);
@@ -209,20 +206,50 @@ export function parseStatus(
   let upstream: string | undefined;
   let aheadBehind: [number, number] | undefined;
   let candidates: Candidate[] = [];
-  const keep = (rank: number, path: Buffer, entry: (path: string) => GitStatusEntry) => {
+  const intent: Candidate[] = [];
+  const order = async () => {
+    const left = new Set(
+      await likelySecrets(
+        root,
+        intent.map(({ path }) => path),
+      ),
+    );
+    for (const candidate of intent) {
+      if (!left.has(candidate.path)) continue;
+      status.counts.unstaged--;
+      status.counts.untracked++;
+      candidate.group = group.untracked;
+      candidate.entry = {
+        kind: "untracked",
+        path: candidate.entry.path,
+        submodule: false,
+        leftOut: true,
+      };
+    }
+    intent.length = 0;
+    candidates.sort(byGroupThenPath);
+  };
+  const keep = (
+    rank: number,
+    path: Buffer,
+    entry: (path: string) => GitStatusEntry,
+    intentToAdd = false,
+  ) => {
     const text = decodePath(path);
     if (text === undefined) {
       status.unlisted++;
       return;
     }
-    candidates.push({ group: rank, path, entry: entry(text) });
+    const candidate = { group: rank, path, entry: entry(text) };
+    candidates.push(candidate);
+    if (intentToAdd) intent.push(candidate);
+  };
+  for (let record = nextRecord(); record !== undefined; record = nextRecord()) {
     if (candidates.length >= 2 * maxGitStatusEntries) {
-      candidates.sort(byGroupThenPath);
+      await order();
       candidates = candidates.slice(0, maxGitStatusEntries);
       status.truncated = true;
     }
-  };
-  for (let record = nextRecord(); record !== undefined; record = nextRecord()) {
     const type = String.fromCharCode(record[0] ?? 0);
     if (type === "#") {
       const header = record.subarray(2);
@@ -264,16 +291,21 @@ export function parseStatus(
         status.unlisted++;
         continue;
       }
-      keep(staged === null ? group.changed : group.staged, path, (text) => ({
-        kind: "changed",
-        path: text,
-        staged,
-        unstaged,
-        ...((staged === "renamed" || staged === "copied") && old !== undefined
-          ? { oldPath: old }
-          : {}),
-        submodule,
-      }));
+      keep(
+        staged === null ? group.changed : group.staged,
+        path,
+        (text) => ({
+          kind: "changed",
+          path: text,
+          staged,
+          unstaged,
+          ...((staged === "renamed" || staged === "copied") && old !== undefined
+            ? { oldPath: old }
+            : {}),
+          submodule,
+        }),
+        xy === ".A",
+      );
     } else if (type === "u") {
       const path = afterFields(record, 10);
       if (path === undefined) continue;
@@ -299,7 +331,7 @@ export function parseStatus(
       ? { name: upstream, gone: false, ahead: aheadBehind[0], behind: aheadBehind[1] }
       : { name: upstream, gone: true, ahead: null, behind: null };
   }
-  candidates.sort(byGroupThenPath);
+  await order();
   let bytes = 2;
   for (const candidate of candidates) {
     if (status.entries.length === maxGitStatusEntries) {

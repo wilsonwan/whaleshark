@@ -25,17 +25,23 @@ const ssh: MachineSummary = {
 
 function fakeStore(
   machine: MachineSummary,
-  answers: Partial<Record<string, StepResult>>,
+  answers: Partial<Record<string, StepResult | Promise<StepResult>>>,
   after: MachineState,
 ) {
   let rows = [machine];
   const listeners = new Set<(list: MachineSummary[]) => void>();
+  const change = (state: MachineState) => {
+    rows = [{ ...machine, state }];
+    for (const listener of listeners) listener(rows);
+  };
   const retry = vi.fn(() => {
-    for (const state of [{ state: "connecting", ...at } as MachineState, after]) {
-      rows = [{ ...machine, state }];
-      for (const listener of listeners) listener(rows);
-    }
+    change({ state: "connecting", ...at });
+    change(after);
   });
+  const check = vi.fn(
+    async (_id: string, step: string) =>
+      answers[step] ?? { outcome: "passed", detail: `${step} ok` },
+  );
   const desktop = {
     storeProblem: async () => null,
     list: async () => rows,
@@ -45,14 +51,11 @@ function fakeStore(
     },
     retry,
     connect: vi.fn(),
-    check: vi.fn(
-      async (_id: string, step: string) =>
-        answers[step] ?? { outcome: "passed", detail: `${step} ok` },
-    ),
+    check,
   } as unknown as DesktopMachines;
   const store = createMachinesStore(desktop);
   store.start();
-  return { store, retry };
+  return { store, retry, check, change };
 }
 
 test("an attempt that ends as the one before it ends the wait at once", async () => {
@@ -178,23 +181,88 @@ test("the log holds the steps, the host and the port, and no message, user or ke
   expect(log).not.toContain(".ssh");
 });
 
+const connected: MachineState = {
+  state: "connected",
+  connection: 1,
+  server: { name: "whaleshark-server", version: "0.7.0" },
+  protocol: 1,
+  features: [],
+  ...at,
+};
+
 test("a connection that is up is not tried again", async () => {
-  const up: MachineState = {
-    state: "connected",
-    connection: 1,
-    server: { name: "whaleshark-server", version: "0.7.0" },
-    protocol: 1,
-    features: [],
-    ...at,
-  };
-  const { store, retry } = fakeStore({ ...ssh, state: up }, {}, up);
+  const { store, retry } = fakeStore({ ...ssh, state: connected }, {}, connected);
   await vi.waitFor(() => expect(store.get().machines).toHaveLength(1));
   const steps = await runCheck(
     store,
-    { ...ssh, state: up },
+    { ...ssh, state: connected },
     () => {},
     new AbortController().signal,
   );
   expect(retry).not.toHaveBeenCalled();
   expect(steps.every((step) => step.state.outcome === "passed")).toBe(true);
+});
+
+const throughHub: MachineState = { ...connected, throughHub: true };
+
+test("a hub disconnect during the SSH check leads to direct checks and a fresh attempt", async () => {
+  const machine = { ...ssh, state: throughHub };
+  const { store, retry, change } = fakeStore(machine, {}, failedState);
+  await vi.waitFor(() => expect(store.get().machines).toHaveLength(1));
+  const pending = runCheck(store, machine, () => {}, new AbortController().signal);
+  change(failedState);
+  expect(outcomes(await pending).slice(1, 4)).toEqual([
+    ["address", "passed"],
+    ["port", "passed"],
+    ["sign-in", "failed"],
+  ]);
+  expect(retry).toHaveBeenCalledWith(machine.id);
+});
+
+test.each([
+  ["already up", throughHub],
+  ["established during the SSH check", failedState],
+] as const)("a hub connection %s works without a reachable direct address", async (_, state) => {
+  const machine = { ...ssh, state };
+  const { store, retry, check, change } = fakeStore(
+    machine,
+    { address: { outcome: "failed", detail: "Address not found.", advice: "Check the host." } },
+    throughHub,
+  );
+  await vi.waitFor(() => expect(store.get().machines).toHaveLength(1));
+  const pending = runCheck(store, machine, () => {}, new AbortController().signal);
+  if (state !== throughHub) change(throughHub);
+  const steps = await pending;
+  expect(outcomes(steps)).toEqual([
+    ["ssh", "passed"],
+    ["address", "skipped"],
+    ["port", "skipped"],
+    ["sign-in", "passed"],
+    ["server", "passed"],
+    ["running", "passed"],
+    ["versions", "passed"],
+  ]);
+  expect(check).toHaveBeenCalledExactlyOnceWith(machine.id, "ssh");
+  expect(retry).not.toHaveBeenCalled();
+});
+
+test.each(["address", "port"])("the hub connects during the direct %s check", async (id) => {
+  const machine: MachineSummary = { ...ssh, state: { state: "connecting", ...at } };
+  let finish!: (result: StepResult) => void;
+  const probe = new Promise<StepResult>((resolve) => (finish = resolve));
+  const { store, retry, check, change } = fakeStore(machine, { [id]: probe }, failedState);
+  const pending = runCheck(store, machine, () => {}, new AbortController().signal);
+  await vi.waitFor(() => expect(check).toHaveBeenCalledWith(machine.id, id));
+  change(throughHub);
+  finish({ outcome: "failed", detail: "No answer.", advice: "Check the host." });
+  expect(outcomes(await pending)).toEqual([
+    ["ssh", "passed"],
+    ["address", id === "address" ? "skipped" : "passed"],
+    ["port", "skipped"],
+    ["sign-in", "passed"],
+    ["server", "passed"],
+    ["running", "passed"],
+    ["versions", "passed"],
+  ]);
+  expect(retry).not.toHaveBeenCalled();
 });

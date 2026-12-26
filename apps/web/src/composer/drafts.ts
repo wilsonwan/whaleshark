@@ -1,3 +1,4 @@
+import type { PastedText } from "./paste";
 import { forgetCorrections } from "./learning";
 import { editSpans, type Span } from "./spans";
 import type { Bar } from "./dictate";
@@ -23,6 +24,7 @@ import {
   watchDrafts,
   writeDraft,
   type Place,
+  type DraftFile,
   type SavedDraft,
   type StartedFrom,
 } from "./draft-store";
@@ -40,11 +42,11 @@ export interface Clip {
   wav: Uint8Array;
 }
 
-export type Chip =
+export type Chip = { paste?: PastedText } & (
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
   | {
       state: "ready";
-      file: Attachment;
+      file: DraftFile;
       since?: number;
       announcement?: number;
       clip?: Clip;
@@ -52,7 +54,8 @@ export type Chip =
       again?: true;
     }
   | { state: "gone"; file: Attachment; message: string; announcement?: number; clip?: Clip }
-  | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip };
+  | { state: "failed"; file: FileInfo; message: string; announcement?: number; clip?: Clip }
+);
 
 export interface FileInfo {
   name: string;
@@ -66,18 +69,27 @@ export const hiddenKeyText = "A key in this message was not kept. Add it again b
 
 const gone = (file: Attachment): Chip => ({ state: "gone", file, message: goneAttachmentText });
 
-export function uploaded(files: readonly Attachment[] = [], failure?: Failure): Chip[] {
-  return files.map((file) =>
-    failure?.message === expiredAttachmentText &&
-    (!failure.attachment || failure.attachment === file.id)
-      ? gone(file)
-      : { state: "ready", file, since: Date.now() },
-  );
+export function uploaded(
+  files: readonly Attachment[] = [],
+  failure?: Failure,
+  original: readonly Chip[] = [],
+): Chip[] {
+  return files.map((file) => {
+    const paste = original.find(
+      (chip) => chip.state === "ready" && chip.file.id === file.id,
+    )?.paste;
+    const chip: Chip =
+      failure?.message === expiredAttachmentText &&
+      (!failure.attachment || failure.attachment === file.id)
+        ? gone(file)
+        : { state: "ready", file, since: Date.now() };
+    return paste ? { ...chip, paste } : chip;
+  });
 }
 
 /** The files of a message that was sent, to go out with another one. */
-export const sentAgain = (files: readonly Attachment[] = []): Chip[] =>
-  files.map((file) => ({ state: "ready", file, again: true }));
+export const sentAgain = (restoredBy: string, files: readonly Attachment[] = []): Chip[] =>
+  files.map((file) => ({ state: "ready", file: { ...file, restoredBy }, again: true }));
 
 /** The ids of the files that an earlier message had. */
 export const sentBefore = (chips: readonly Chip[]) =>
@@ -166,9 +178,14 @@ function bothTexts(mine: string, theirs: string) {
   return theirs.includes(mine) ? theirs : joined(mine, theirs);
 }
 
+function chipKey(chip: Chip) {
+  if (!("id" in chip.file)) return chip;
+  return JSON.stringify([chip.file.id, chip.state === "ready" ? chip.file.restoredBy : undefined]);
+}
+
 function bothChips(mine: readonly Chip[], theirs: readonly Chip[]) {
-  const ids = new Set(mine.map((chip) => ("id" in chip.file ? chip.file.id : undefined)));
-  return [...mine, ...theirs.filter((chip) => !("id" in chip.file && ids.has(chip.file.id)))];
+  const keys = new Set(mine.map(chipKey));
+  return [...mine, ...theirs.filter((chip) => !keys.has(chipKey(chip)))];
 }
 
 /** What a person writes in one place, saved at each change. Without a place it is never saved. */
@@ -265,16 +282,13 @@ export class Draft {
     this.#project = saved?.project ?? this.#project;
     const theirs = reopened(saved);
     const kept = mine.chips.filter(({ state }) => state === "uploading" || state === "failed");
-    const own = new Map(mine.chips.map((chip) => ["id" in chip.file ? chip.file.id : "", chip]));
+    const own = new Map(mine.chips.map((chip) => [chipKey(chip), chip]));
     this.#state = {
       ...mine,
       ...theirs,
       insertion: undefined,
       spans: editSpans(mine.spans, mine.text, theirs.text),
-      chips: [
-        ...theirs.chips.map((chip) => own.get("id" in chip.file ? chip.file.id : "") ?? chip),
-        ...kept,
-      ],
+      chips: [...theirs.chips.map((chip) => own.get(chipKey(chip)) ?? chip), ...kept],
       ...(saved?.hidden && { failure: hiddenKeyText }),
     };
     this.#saved = JSON.stringify(toSave(this.#state, this.#project));
@@ -327,6 +341,7 @@ export class Draft {
     if (!this.#state.chips.includes(chip)) return;
     const completed = {
       ...result,
+      ...(chip.paste && { paste: chip.paste }),
       ...(result.state === "ready" && { since: Date.now() }),
       announcement: ++this.#announcement,
     };
@@ -339,7 +354,12 @@ export class Draft {
     for (const chip of this.#state.chips) {
       if (chip.state !== "uploading") continue;
       chip.controller.abort();
-      this.finish(chip, { state: "failed", file: chip.file, message: appFailures.connection_lost });
+      this.finish(chip, {
+        state: "failed",
+        file: chip.file,
+        clip: chip.clip,
+        message: appFailures.connection_lost,
+      });
     }
   }
 }
@@ -359,6 +379,20 @@ export const changeLeftText = "That message is no longer waiting. Your version i
 export const unsavedText = "The message was not changed. Your version is in the box.";
 
 export type KeptWhy = Pick<DraftState, "failure"> | Required<Pick<DraftState, "note">>;
+
+export function editDraft(text: string, attachments: readonly Attachment[] = []) {
+  const draft = new Draft();
+  draft.update({ text, chips: uploaded(attachments) });
+  return draft;
+}
+
+export function keepEdit(draft: Draft, edit: Draft, original: string, why: KeptWhy) {
+  const { text, chips } = edit.read();
+  const words = [text === original ? "" : text, ...chips.map((chip) => chip.paste?.text)]
+    .filter(Boolean)
+    .join("\n");
+  if (words) keepWords(draft, words, why);
+}
 
 /** Puts words after what stands in the box, and says why they are there. */
 export function keepWords(draft: Draft, words: string, why: KeptWhy) {
@@ -453,10 +487,18 @@ export function dropMachineUploads(machine: string) {
 }
 
 /** Lets go of a connection's drafts, which come back from the store when it is used again. */
-export function closeMachineDrafts(machine: string) {
+export function closeMachineDrafts(machine: string, keepRecordings = false) {
   dropMachineUploads(machine);
+  const previous = drafts.get(machine);
   drafts.delete(machine);
   forgetCorrections(machine);
+  if (!keepRecordings || !previous) return;
+  for (const [session, draft] of previous) {
+    const recordings = draft.read().chips.filter((chip) => chip.state === "failed" && chip.clip);
+    if (!recordings.length) continue;
+    const reopened = draftFor(session, machine);
+    reopened.update({ chips: [...reopened.read().chips, ...recordings] });
+  }
 }
 
 export function deleteMachineDrafts(machine: string) {

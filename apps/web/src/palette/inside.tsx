@@ -84,7 +84,7 @@ export function insideNotes({ slow, failed, reading }: Inside): string[] {
 
 export function FoundLine({ line }: Pick<FoundInside, "line">) {
   return (
-    <span className="truncate text-small text-muted">
+    <span className="line-clamp-2 wrap-anywhere text-small text-muted">
       {line.map(({ text, found }, index) =>
         found ? (
           <mark key={index} className="rounded-mark bg-accent-soft px-0.5 text-primary">

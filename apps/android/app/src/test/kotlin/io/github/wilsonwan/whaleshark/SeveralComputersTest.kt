@@ -218,6 +218,166 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun losingTheOpenProjectClearsItsRemovalChoicesOnOtherComputers() = runTest {
+        val officeNotes =
+            FakeMachine.project("m", "notes", "/home/notes", sharedKey = "folder:notes")
+        val all =
+            computers(
+                "laptop" to listOf(atlas, notes),
+                "office" to listOf(atlasAt("b"), officeNotes),
+            )
+        openSettings("projects")
+        press("project-row-a")
+        fromMenu("Atlas", "remove-project")
+        press("remove-from-office")
+        tag("remove-from-office").assertIsOn()
+        all.getValue("laptop").removeProject("a")
+        settle()
+        press("project-row-n")
+        fromMenu("notes", "remove-project")
+        for (name in all.keys) tag("remove-from-$name").assertIsOff()
+        tag("remove-project-confirm").assertIsNotEnabled()
+        press("remove-from-office")
+        press("remove-project-confirm")
+        assertEquals(
+            JsonPrimitive("m"),
+            all.getValue("office").params("projects.remove").single()["id"],
+        )
+        assertTrue(all.getValue("laptop").params("projects.remove").isEmpty())
+    }
+
+    @Test
+    fun openingANotificationLeavesThePreviousFoldersRemovalBehind() = runTest {
+        val office =
+            computers(
+                    "laptop" to listOf(atlas),
+                    "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
+                )
+                .getValue("office")
+        openSettings("projects")
+        press("project-row-a")
+        fromMenu("Atlas", "remove-project")
+        press("remove-from-office")
+        tag("remove-from-office").assertIsOn()
+        app.watch.tap(Opening(NoticeDestination("office", "s")))
+        settle()
+        awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-Details")
+        compose.onNode(hasText("notes") and hasClickAction()).performClick()
+        settle()
+        fromMenu("notes", "remove-project")
+        tag("remove-project-dialog").assertExists()
+        assertEquals(JsonPrimitive("n"), office.params("projects.removal").last()["id"])
+    }
+
+    @Test
+    fun aSingleComputerFinishesRemovalAfterLeavingDuringTheRecount() = runTest {
+        val office =
+            computers("office" to listOf(atlas, notes, FakeMachine.session("s", "n")))
+                .getValue("office")
+        openSettings("projects")
+        press("project-row-a")
+        fromMenu("Atlas", "remove-project")
+        val gate = office.stall("projects.removal")
+        press("remove-project-confirm")
+        assertEquals(2, office.params("projects.removal").size)
+        app.watch.tap(Opening(NoticeDestination("office", "s")))
+        settle()
+        awaitTag("conversation")
+        gate.complete(Unit)
+        settle()
+        assertEquals(listOf(JsonPrimitive("a")), office.params("projects.remove").map { it["id"] })
+    }
+
+    @Test
+    fun aConfirmedRemovalLeavesRoomForAnotherFoldersDialog() = runTest {
+        val office =
+            computers(
+                    "laptop" to listOf(atlas),
+                    "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
+                )
+                .getValue("office")
+        openSettings("projects")
+        press("project-row-a")
+        fromMenu("Atlas", "remove-project")
+        press("remove-from-office")
+        val gate = office.stall("projects.removal")
+        press("remove-project-confirm")
+        assertEquals(2, office.params("projects.removal").size)
+        app.watch.tap(Opening(NoticeDestination("office", "s")))
+        settle()
+        awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-Details")
+        compose.onNode(hasText("notes") and hasClickAction()).performClick()
+        settle()
+        fromMenu("notes", "remove-project")
+        tag("remove-project-dialog").assertExists()
+        gate.complete(Unit)
+        settle()
+        assertEquals(JsonPrimitive("b"), office.params("projects.remove").single()["id"])
+        tag("remove-project-dialog").assertExists()
+        press("remove-project-cancel")
+        press("back")
+        tag("project-page").assertDoesNotExist()
+    }
+
+    @Test
+    fun openingANotificationLetsConfirmedRemovalsFinish() = runTest {
+        val all =
+            computers(
+                "laptop" to listOf(atlas, FakeMachine.session("t", "a")),
+                "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
+            )
+        val laptop = all.getValue("laptop")
+        val office = all.getValue("office")
+        openSettings("projects")
+        press("project-row-a")
+        fromMenu("Atlas", "remove-project")
+        press("remove-from-laptop")
+        press("remove-from-office")
+        val gate = office.stall("projects.remove")
+        press("remove-project-confirm")
+        assertEquals(JsonPrimitive("b"), office.params("projects.remove").single()["id"])
+        assertTrue(laptop.params("projects.remove").isEmpty())
+        app.watch.tap(Opening(NoticeDestination("office", "s")))
+        settle()
+        awaitTag("conversation")
+        gate.complete(Unit)
+        settle()
+        assertEquals(1, office.params("projects.remove").size)
+        assertEquals(1, laptop.params("projects.remove").size)
+        assertEquals(JsonPrimitive("a"), laptop.params("projects.remove").single()["id"])
+    }
+
+    @Test
+    fun aDifferentCheckoutNeedsAFreshRemovalChoice() = runTest {
+        fun checkout(name: String) =
+            FakeMachine.project("c", name, "/other/atlas", sharedKey = KEY, address = ADDRESS)
+        val office =
+            computers(
+                    "laptop" to listOf(atlas),
+                    "office" to listOf(atlasAt("b"), checkout("Second")),
+                )
+                .getValue("office")
+        openSettings("projects")
+        press("project-row-a")
+        fromMenu("Atlas", "remove-project")
+        press("remove-from-office")
+        tag("remove-from-office").assertIsOn()
+        office.change(checkout("Another"))
+        settle()
+        tag("remove-from-office").assertIsOff()
+        tag("remove-project-confirm").assertIsNotEnabled()
+        press("remove-from-office")
+        tag("remove-from-office").assertIsOn()
+        assertEquals(JsonPrimitive("c"), office.params("projects.removal").last()["id"])
+        press("remove-project-confirm")
+        assertEquals(JsonPrimitive("c"), office.params("projects.remove").single()["id"])
+    }
+
+    @Test
     fun aRepositoryComesToTheTickedComputersAndTheTicksStay() = runTest {
         val all =
             computers(

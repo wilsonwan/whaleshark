@@ -1,7 +1,7 @@
 import { isReleaseVersion, releaseKind } from "../../../../scripts/release-manifest";
 import { gone, type MachineRegistry } from "../ssh/machines";
 import { localMachine, type ConnectionState } from "../server-state";
-import { updateActivity, type Reply, type Setup } from "./actions";
+import { serverIdle, updateActivity, type Reply, type Setup } from "./actions";
 import type { LeftVersion } from "./left-version";
 import { compare, tooOld, version } from "./probe";
 
@@ -56,6 +56,7 @@ class ServerUpdate {
   #away = 0;
   #due = Infinity;
   #timer?: ReturnType<typeof setTimeout>;
+  #closed = false;
   #stepping = false;
   #again = false;
 
@@ -65,6 +66,7 @@ class ServerUpdate {
   }
 
   close() {
+    this.#closed = true;
     clearTimeout(this.#timer);
   }
 
@@ -120,6 +122,7 @@ class ServerUpdate {
     this.#publish();
     try {
       const reply = await setup.handOver(id, "person", now);
+      if (this.#closed) return;
       this.#report(reply.notTaken ? await this.#stay(now) : reply);
     } finally {
       this.#pressed = false;
@@ -132,11 +135,13 @@ class ServerUpdate {
   }
 
   /** Does the update from here, for a computer that cannot do it alone. */
-  #stay(now: boolean) {
+  async #stay(now: boolean) {
     const { setup } = this.#options;
     const { id, connection } = this.target;
     if (tooOld(connection.state)) return setup.invoke("update", id, "now", now);
-    return setup.invoke("update", id, updateActivity(connection) === "idle" ? "now" : "idle");
+    const idle = updateActivity(connection) === "idle" && (await serverIdle(connection));
+    if (this.#closed) return { ok: false as const, message: gone };
+    return setup.invoke("update", id, idle ? "now" : "idle");
   }
 
   hurry() {
@@ -156,7 +161,7 @@ class ServerUpdate {
   }
 
   check() {
-    if (this.target.signal.aborted) return;
+    if (this.#closed || this.target.signal.aborted) return;
     this.#publish();
     if (this.#stepping) {
       this.#again = true;
@@ -173,7 +178,7 @@ class ServerUpdate {
     do {
       this.#again = false;
       pause = await this.#step();
-      if (this.target.signal.aborted) return;
+      if (this.#closed || this.target.signal.aborted) return;
       this.#publish();
     } while (this.#again);
     this.#schedule(pause);
@@ -201,8 +206,12 @@ class ServerUpdate {
     const { id, connection } = this.target;
     const before = setup.seen(id)?.update;
     const reply = await setup.look(id);
+    if (this.#closed) return false;
     if (before && !setup.seen(id)?.update && connection.pageState.state !== "connected")
-      await this.#options.registry.retry(id, "background");
+      await this.#options.registry.retry(id, "background", {
+        route: this.target.route,
+        selection: undefined,
+      });
     return reply.ok;
   }
 
@@ -232,6 +241,7 @@ class ServerUpdate {
     const key = state.state === "connected" ? state.connection : "old";
     if (this.#looked !== key) {
       const isKnown = (await this.#look()) || ++this.#looks >= mostLooks;
+      if (this.#closed) return;
       if (!isKnown) return soonMs;
       this.#looks = 0;
       this.#looked = key;
@@ -255,6 +265,7 @@ class ServerUpdate {
       (await connection.request("server.activity", {})).outcome !== "result"
     )
       return;
+    if (this.#closed) return;
     await setup.handOver(id, "background");
     this.#again = true;
     return;

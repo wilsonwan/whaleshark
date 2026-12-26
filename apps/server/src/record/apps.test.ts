@@ -136,3 +136,15 @@ test("the export of too many hours covers fewer, and without a record there is n
   await record.flushed();
   await expect(exportRecord(dataDir, 24)).rejects.toMatchObject({ code: "not_found" });
 }, 30_000);
+
+test("an app reconnecting after deletion can send only new measurements", async () => {
+  const old = entry({ start: now + hour - 1 });
+  record.keep(false);
+  await record.flushed();
+  record.keep(true);
+  now += 2000;
+  const fresh = entry({ start: now + hour - 1000 });
+  add([old, fresh], now + hour);
+  await record.flushed();
+  expect(readSpans(folder).map(({ span }) => span)).toEqual([fresh.span]);
+});

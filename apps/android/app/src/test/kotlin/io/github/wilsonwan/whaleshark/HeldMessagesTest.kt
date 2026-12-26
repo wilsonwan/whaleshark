@@ -31,6 +31,24 @@ class HeldMessagesTest : ConversationFixture() {
     }
 
     @Test
+    fun aWaitingEditCannotBeStoppedWhileSaving() = runTest {
+        val machine = openWithKeys()
+        machine.drop()
+        settle()
+        send("old")
+        tag("edit-${held.single().key}").performClick()
+        settle()
+        val key = DraftKey("test", "s")
+        tag("stop-editing").assertIsEnabled()
+        compose.runOnIdle { sessions.drafts.beginSend(key) }
+        settle()
+        tag("stop-editing").assertIsNotEnabled()
+        compose.runOnIdle { sessions.drafts.finishSend(key) }
+        settle()
+        tag("stop-editing").assertIsEnabled()
+    }
+
+    @Test
     fun withoutAConnectionAMessageWaitsAboveTheBoxAndGoesOutByItself() = runTest {
         val machine = openWithKeys()
         tag("offline").assertDoesNotExist()

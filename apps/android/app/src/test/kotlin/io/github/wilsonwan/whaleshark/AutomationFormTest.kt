@@ -61,6 +61,25 @@ class AutomationFormTest : ShellFixture() {
         get() = compose.runOnIdle { app.drafts.automations }
 
     @Test
+    fun editingTheMessageKeepsTheNextHourlyRun() = runTest {
+        val now = System.currentTimeMillis()
+        val due = now + 10 * 60_000
+        val hourly = buildJsonObject {
+            put("kind", "every")
+            put("minutes", 60)
+        }
+        open { automations(schedules.add("hourly", nextDueAt = due, time = hourly)) }
+        edit("hourly")
+        type("automation-message", "Count the open issues")
+        fun expected(hours24: Boolean) =
+            hasText("Next: ${TimeWords(ZoneId.systemDefault(), hours24).next(due, now)}")
+        tag("automation-next").assert(expected(true) or expected(false))
+        press("automation-repeats")
+        tap("automation-every-30")
+        tag("automation-next").assertExists().assert(!(expected(true) or expected(false)))
+    }
+
+    @Test
     fun aBlankOneSaysWhatIsMissingAndIsSaved() = runTest {
         val fake = open()
         tap("automation-new")

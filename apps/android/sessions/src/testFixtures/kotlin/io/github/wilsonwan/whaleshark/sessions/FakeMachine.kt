@@ -1330,6 +1330,7 @@ class FakeMachine(
                 val key = "${params.string("side")}:${params.string("path")}"
                 return ok(files.diffs[key] ?: return refused("not_found"))
             }
+            "git.commits" -> return ok(files.commits(params))
             "git.baseFiles" -> return ok(files.branchChanges())
             "git.stage",
             "git.unstage",

@@ -65,6 +65,24 @@ describe("subscribing", () => {
     expect(source.state()).toMatchObject({ status: "available", engines: true });
   });
 
+  test("marks voice replies only for servers that support them", async () => {
+    for (const supported of [false, true]) {
+      const features = supported ? ["dictation", "voice-replies"] : ["dictation"];
+      const fake = fakeServer(connectedState(1, "0.0.0", features));
+      const source = createDictationServerSource(fake.server);
+      await flush();
+      fake.replyTo("dictation.subscribe", {
+        outcome: "result",
+        connection: 1,
+        result: machineState(),
+      });
+      await flush();
+      void source.begin(vi.fn(), { voiceReply: true });
+      expect(fake.requests.at(-1)?.params).toEqual(supported ? { voiceReply: true } : {});
+      source.close();
+    }
+  });
+
   test("asks a newer server which model suits the languages, and takes the one an older server uses", async () => {
     const { source: older } = await subscribed();
     expect(await older.recommend(["en"])).toEqual({ ok: true, value: machineState().model });

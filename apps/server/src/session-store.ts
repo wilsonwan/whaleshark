@@ -430,6 +430,7 @@ export class SessionStore {
   readonly links: LinkStore;
   #insertSession: StatementSync;
   #updateSession: StatementSync;
+  #retainUsageReference: StatementSync;
   #setReference: StatementSync;
   #setMode: StatementSync;
   #setModel: StatementSync;
@@ -477,6 +478,11 @@ export class SessionStore {
       "SELECT 1 FROM sessions WHERE archived_at IS NOT NULL AND (archived_at, id) < (?, ?) LIMIT 1",
     );
     this.#queueLength = db.prepare("SELECT count(*) AS n FROM queue_entries WHERE session_id = ?");
+    this.#retainUsageReference =
+      db.prepare(`INSERT OR IGNORE INTO side_chat_copies (agent, agent_reference)
+      SELECT agent, agent_reference FROM sessions s
+      WHERE id = ? AND agent_reference IS NOT NULL
+      AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
     this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
     this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
     this.#setModel = db.prepare("UPDATE sessions SET model = ?, thinking_level = ? WHERE id = ?");
@@ -820,6 +826,7 @@ export class SessionStore {
   }
 
   setReference(sessionId: string, reference: string | undefined): void {
+    this.#retainUsageReference.run(sessionId);
     this.#setReference.run(reference ?? null, sessionId);
   }
 
@@ -1037,6 +1044,7 @@ export class SessionStore {
     mode: PermissionMode,
     seq: number,
   ) {
+    this.#retainUsageReference.run(session);
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,

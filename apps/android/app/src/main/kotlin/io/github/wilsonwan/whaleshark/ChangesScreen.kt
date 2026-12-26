@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,6 +21,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -42,7 +47,7 @@ private fun GitRepository.title(): String {
     }
 }
 
-/** All that changed since the last commit, on one page. [close] can bring a request along. */
+/** [close] can bring a request along. */
 @Composable
 internal fun ChangesPage(
     machine: MachineSessions,
@@ -53,6 +58,18 @@ internal fun ChangesPage(
     close: (request: String?) -> Unit,
 ) {
     val list = rememberLazyListState()
+    val commits = rememberLazyListState()
+    val history = changes.history
+    val selected = changes.selected
+    val back = {
+        when {
+            selected != null -> changes.browse()
+            history -> changes.leaveHistory()
+            else -> close(null)
+        }
+    }
+    BackHandler(history, onBack = back)
+    LaunchedEffect(selected) { if (selected != null) list.scrollToItem(0) }
     DisposableEffect(changes, list) {
         changes.place = {
             ReviewPlace(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
@@ -74,10 +91,14 @@ internal fun ChangesPage(
     val comments = changes.comments
     ForgetsRemoved(comments)
     Page(
-        changes.status?.repository?.title() ?: "Changes",
-        { close(null) },
+        selected?.id?.take(8)
+            ?: if (history) "Commits" else changes.status?.repository?.title() ?: "Changes",
+        back,
         Modifier.testTag("changes-page"),
-        menu = reviewMenu(changes, list) { close(null) } + gitMenu(changes),
+        menu =
+            reviewMenu(changes, list) { close(null) } +
+                comparisonMenu(changes) +
+                if (history) emptyList() else gitMenu(changes),
         actions = listOfNotNull(links),
         detail = {
             val total = changes.total
@@ -93,17 +114,97 @@ internal fun ChangesPage(
                 )
         },
         bottom =
-            if (comments.open != null) null
+            if (comments.open != null || history && selected == null) null
             else
                 ({ room ->
                     Column {
                         CommentPanel(comments) { close(null) }
-                        if (comments.waiting.isEmpty())
+                        if (!history && comments.waiting.isEmpty())
                             GitPanel(machine, changes, room, openLinks, close)
                     }
                 }),
     ) {
-        ChangesList(machine, changes, list)
+        if (history) CommitList(changes, commits, list) else ChangesList(machine, changes, list)
+    }
+}
+
+private fun comparisonMenu(changes: SessionChanges): List<MenuEntry> {
+    if (!changes.offersCommits || changes.status?.repository == null) return emptyList()
+    return listOfNotNull(
+        if (changes.selected == null && changes.history) null
+        else MenuEntry("Commits", LineIcons.history, tag = "changes-commits") { changes.browse() },
+        if (!changes.history) null
+        else
+            MenuEntry("Not committed", LineIcons.gitBranch, tag = "changes-working") {
+                changes.leaveHistory()
+            },
+    )
+}
+
+@Composable
+private fun ColumnScope.CommitList(
+    changes: SessionChanges,
+    commits: LazyListState,
+    files: LazyListState,
+) {
+    val selected = changes.selected
+    val page = changes.page
+    val time = rememberTimeWords()
+    val now = remember(page) { System.currentTimeMillis() }
+    LazyColumn(
+        Modifier.weight(1f).fillMaxWidth(),
+        if (selected == null) commits else files,
+        contentPadding = PaddingValues(top = cornerRoom()),
+    ) {
+        if (selected != null) {
+            item {
+                Caption(
+                    fileLabel(selected.subject).text,
+                    Modifier.padding(horizontal = reviewSide, vertical = 8.dp),
+                )
+            }
+            review(changes, changes.entries, false, files)
+            if (changes.commitFiles?.isEmpty() == true) item { Caption("No changes") }
+            else if (changes.commitFiles != null && changes.moreFiles)
+                item { Caption("More changes are not listed here.") }
+        } else if (page != null) {
+            items(page.commits) { commit ->
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clickable { changes.browse(commit) }
+                        .padding(horizontal = reviewSide, vertical = 8.dp)
+                ) {
+                    Text(
+                        fileLabel(commit.subject),
+                        inlineContent = marks,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val id = commit.id.take(8)
+                    Caption(
+                        "$id · ${ago(commit.at, now)}",
+                        Modifier.semantics {
+                            contentDescription = "$id · ${time.dated(commit.at)}"
+                        },
+                    )
+                }
+            }
+            if (page.commits.isEmpty())
+                item {
+                    Caption(
+                        if (page.base == null) "This repository names no default branch."
+                        else "No commits on this branch",
+                        Modifier.padding(horizontal = reviewSide),
+                    )
+                }
+            if (page.more && !changes.readingHistory && changes.historyFailure == null)
+                item { Action("Show more", "more-commits") { changes.browse(more = true) } }
+        }
+        if (changes.readingHistory)
+            item { Caption("Loading…", Modifier.padding(horizontal = reviewSide)) }
+        changes.historyFailure?.let { why ->
+            item { FailureLine(why, "commits-retry") { changes.retryHistory() } }
+        }
     }
 }
 
@@ -113,7 +214,7 @@ private fun reviewMenu(
     list: LazyListState,
     close: () -> Unit,
 ): List<MenuEntry> {
-    if (changes.status?.repository?.entries.isNullOrEmpty()) return emptyList()
+    if (changes.entries.isEmpty()) return emptyList()
     val folded = changes.allFolded
     return listOfNotNull(
         MenuEntry(

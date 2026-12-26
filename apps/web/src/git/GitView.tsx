@@ -1,6 +1,6 @@
 import { Clock } from "lucide-react";
 import { ArrowDown, ArrowUp, Download, GitBranch, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { agentRunning } from "../sessions/current";
 import type { Session } from "../sessions";
 import { Badge } from "../ui/Badge";
@@ -247,7 +247,7 @@ export function GitView({ session, branch }: { session: Session; branch?: string
   const root = useRef<HTMLDivElement>(null);
   const settled = useRef(false);
   settled.current = snapshot.status.kind !== "loading";
-  useEffect(() => store.attach(), [store]);
+  useLayoutEffect(() => store.attach(), [store]);
   useEffect(() => store.observeSession(agent), [store, agent]);
   useEffect(() => {
     const stop = registerFocusTarget("files", () => {

@@ -678,6 +678,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 row,
                 key,
                 UnsentState.TRIED,
+                sentWithKey = MESSAGE_KEYS in connection.features,
             )
         } else if (error != null) {
             val composer = machine.composerFor(result.id, checkNotNull(snapshot.cursor).epoch)

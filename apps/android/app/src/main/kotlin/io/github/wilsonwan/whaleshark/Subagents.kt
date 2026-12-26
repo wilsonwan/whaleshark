@@ -223,19 +223,20 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
     fun problem(subagent: Subagent) = stops.problem(subagent.key)
 
     fun hasOlder(snapshot: TimelineSnapshot) =
-        if (next == null) snapshot.older && snapshot.items.isNotEmpty() else !ended
+        if (next == null) snapshot.older && snapshot.pageBoundary != null else !ended
 
     /** Reads back until it finds one more, and stops after [PAGES_PER_LOOK] pages without any. */
-    fun lookBack(connection: Connected, snapshot: TimelineSnapshot) {
+    fun lookBack(connection: Connected, shown: SubagentsShown) {
         if (looking) return
         looking = true
         problem = null
         machine.scope.launch {
             try {
+                val seen = shown.runs.mapTo(HashSet()) { it.key }
                 var pages = 0
                 var found = false
                 while (!found && !ended && pages++ < PAGES_PER_LOOK) {
-                    val before = next ?: snapshot.items.first().seq
+                    val before = next ?: shown.timeline.pageBoundary ?: return@launch
                     when (val page = machine.actions.timelinePage(connection, session, before)) {
                         is SessionResult.Failure -> {
                             problem = page.message
@@ -243,9 +244,13 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
                         }
                         is SessionResult.Success -> {
                             val items = page.value.items
-                            val more = items.filter { it.content is ItemContent.Subagent }
-                            older = more + older
-                            found = more.isNotEmpty()
+                            val more = items.mapNotNull { item ->
+                                (item.content as? ItemContent.Subagent)?.let {
+                                    Subagent.Task(item, it)
+                                }
+                            }
+                            older = more.map { it.item } + older
+                            found = more.any { it.key !in seen && shown.childOf(it) == null }
                             next = items.firstOrNull()?.seq ?: before
                             ended = !page.value.older || items.isEmpty()
                         }

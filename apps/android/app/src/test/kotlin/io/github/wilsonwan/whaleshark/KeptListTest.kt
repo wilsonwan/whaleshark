@@ -242,7 +242,10 @@ class KeptListScreenTest : ShellFixture() {
         awaitTag("message")
         tag("message").performTextReplacement("while away")
         tap("send")
-        compose.waitForIdle()
+        compose.waitUntil(5000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText("Not sent yet").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Not sent yet").assertIsDisplayed()
         tag("message").performTextReplacement("half written")
         fake.connect()

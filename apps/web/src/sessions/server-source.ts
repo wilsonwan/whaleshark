@@ -34,6 +34,7 @@ import type {
 import {
   changedSettingsFeature,
   changedVariablesFeature,
+  replaceVariableFeature,
   conversationSearchFeature,
   faviconFeature,
   GrowingItems,
@@ -41,6 +42,7 @@ import {
   methods,
   errorCode,
   forgeSignInFeature,
+  forgeComparisonFeature,
   goingBackFeature,
   maxBranchHintCharacters,
   maxDataBytes,
@@ -360,6 +362,7 @@ export function createServerSource(
     ? { state: "connecting", socket: "", machine: owner }
     : noMachine;
   let machine: string | undefined;
+  let lastFeatures: readonly string[] | undefined;
   let connection: number | undefined;
   let cursor: Cursor | undefined;
   let machines = new Map<string, MachineEntity>();
@@ -462,6 +465,7 @@ export function createServerSource(
     return {
       source: "server",
       state,
+      ...(state.state !== "connected" && lastFeatures?.length && { lastFeatures }),
       machine: machine?.data.name ?? null,
       ...(machine?.data.hostName !== undefined && { hostName: machine.data.hostName }),
       ...(machine?.data.icon !== undefined && { icon: machine.data.icon }),
@@ -929,6 +933,8 @@ export function createServerSource(
       if (next.state === "connected" && next.connection === connection)
         clones.connect(next.connection);
     }
+    if (next.state === "connected") lastFeatures = next.features;
+    else if (machine !== next.machine) lastFeatures = undefined;
     machine = next.machine ?? undefined;
     state = next;
     if (next.state !== "connected") syncFailed = false;
@@ -1467,6 +1473,9 @@ export function createServerSource(
   }
 
   const done = () => undefined;
+  function secretReplacement(replace?: string) {
+    return replace && announces(replaceVariableFeature) ? { replace } : {};
+  }
 
   const forgeSignIn: ForgeSignInSource = {
     account: (refresh) =>
@@ -1666,7 +1675,12 @@ export function createServerSource(
     const sent = await send(session, text, "start", attachments, undefined, taken);
     return sent.ok
       ? { outcome: "started", ...created }
-      : { outcome: "not-sent", ...created, failure: sent.failure };
+      : {
+          outcome: "not-sent",
+          ...created,
+          failure: sent.failure,
+          ...(taken && { keyed: true as const }),
+        };
   }
 
   function currentMcp(target: Target) {
@@ -1719,7 +1733,10 @@ export function createServerSource(
   }
 
   return {
-    forge: (project) => createForgeServerSource(server, project),
+    forge: (project) => ({
+      ...createForgeServerSource(server, project, announces),
+      checksComparison: announces(forgeComparisonFeature),
+    }),
     get cursor() {
       return cursor;
     },
@@ -2009,8 +2026,12 @@ export function createServerSource(
         { project, env, ...(announces(changedVariablesFeature) && { changed }) },
         done,
       ),
-    setProjectSecret: (project, name, value) =>
-      call("projects.setSecret", { project, name, value }, done),
+    setProjectSecret: (project, name, value, replace) => {
+      const params = { project, name, value, ...secretReplacement(replace) };
+      return call("projects.setSecret", params, () =>
+        params.replace ? ("replaced" as const) : undefined,
+      );
+    },
     projectRemoval: (id) => call("projects.removal", { id }, (result) => result, 60_000),
     removeProject: (id) => call("projects.remove", { id }, (result) => result.kept, 180_000),
     listBases: (project) => call("worktrees.bases", { project }, (result) => result, 45_000),
@@ -2082,10 +2103,19 @@ export function createServerSource(
           );
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
-    setAgentSecret: (agent, name, value) => call("agents.setSecret", { agent, name, value }, done),
+    setAgentSecret: (agent, name, value, replace) => {
+      const params = { agent, name, value, ...secretReplacement(replace) };
+      return call("agents.setSecret", params, () =>
+        params.replace ? ("replaced" as const) : undefined,
+      );
+    },
     listPages: (session) => call("pages.list", { session }, (result) => result.pages),
     restorePage: (session, page, version) =>
       call("pages.restore", { session, page, version }, (result) => result.page),
+    timelinePosition(session) {
+      const follow = follows.get(session);
+      return follow?.state === "current" ? follow.cursor?.seq : undefined;
+    },
     fetchTimeline: async (session, before) => {
       const arriving = before === undefined && follows.get(session)?.newest;
       return (arriving && (await arriving)) || fetchPage(session, before);

@@ -389,13 +389,41 @@ test("a computer from before installs at its button, with the folders under clos
   expect(screen.getByRole("alert").textContent).toBe("<img src=x> & failed");
 });
 
-test("a server that is set up another way is replaced only at the button", async () => {
-  const report = { ...available, system: { ...system, tools: [...system.tools], service: true } };
-  const { user, api } = remoteSetup(report);
-  await screen.findByText("Another Whaleshark server is set up on Forge. Installing replaces it.");
-  expect(api.install).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Install the server" }));
-  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+test("only a successful background check finding no service clears replacement confirmation", async () => {
+  for (const service of ["unknown", "absent"]) {
+    const report = { ...available, system: { ...system, tools: [...system.tools], service: true } };
+    const install = vi
+      .fn<DesktopSetup["install"]>()
+      .mockResolvedValueOnce({ ok: false, message: "Download failed", report })
+      .mockResolvedValue({ ok: true });
+    const probe = vi
+      .fn<DesktopSetup["probe"]>()
+      .mockResolvedValueOnce({ ok: true, report })
+      .mockResolvedValue(
+        service === "unknown"
+          ? { ok: false, message: "Cannot sign in" }
+          : { ok: true, report: { ...report, system: { ...report.system, service: false } } },
+      );
+    const { user, machines, fake, unmount } = remoteSetup(report, missing, { install, probe });
+    await screen.findByText(
+      "Another Whaleshark server is set up on Forge. Installing replaces it.",
+    );
+    expect(install).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Install the server" }));
+    expect(install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+    await screen.findByText("Download failed");
+    expect(screen.getByText(/Installing replaces it/)).toBeTruthy();
+    const next = sshState(forgeId, { state: "not-running", connectedBefore: false });
+    await act(async () => {
+      machines.set([localSummary(), sshSummary(forgeId, "Forge", next)]);
+      fake.setState(next);
+    });
+    expect(probe).toHaveBeenNthCalledWith(2, forgeId, "background");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    if (service === "absent") expect(install).toHaveBeenNthCalledWith(2, forgeId);
+    else expect(install).toHaveBeenNthCalledWith(2, forgeId, "replace");
+    unmount();
+  }
 });
 
 describe("a connection that was just added", () => {
@@ -558,6 +586,22 @@ describe("a connection that was just added", () => {
       await later(installPauses.first);
       expect(install).toHaveBeenCalledTimes(3);
       expect(install.mock.calls).toEqual([[forgeId], [forgeId, "again"], [forgeId, "again"]]);
+    });
+
+    test("a failed replacement waits for a manual retry after reconnect", async () => {
+      const install = vi
+        .fn<DesktopSetup["install"]>()
+        .mockResolvedValueOnce({ ok: true, report: { ...available, system: service } })
+        .mockResolvedValue({ ok: false, message: "Download failed" });
+      const { user, turn } = added(missing, { install });
+      await user.click(await screen.findByRole("button", { name: "Install the server" }));
+      await screen.findByText("Download failed");
+      await turn({ state: "unavailable", message: "Gone", connectedBefore: false }, adding);
+      await later(installPauses.afterLoss);
+      await turn(missing, adding);
+      expect(install).toHaveBeenCalledTimes(2);
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(install).toHaveBeenNthCalledWith(3, forgeId, "replace");
     });
 
     test("soon after a lost connection is back", async () => {
@@ -883,4 +927,78 @@ test.each([
     fake.setState(state);
   });
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
+});
+
+test("a stopped server without its service offers the same release again", async () => {
+  const report = {
+    ...available,
+    current: carriedServer.version,
+    system: { ...system, tools: [...system.tools], service: false },
+  };
+  const install = vi
+    .fn<DesktopSetup["install"]>()
+    .mockResolvedValue({ ok: false, message: "Download failed", report });
+  const { user, api } = remoteSetup(
+    report,
+    { state: "not-running", connectedBefore: false },
+    { install },
+  );
+  await user.click(await screen.findByRole("button", { name: "Install the server" }));
+  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId);
+  await screen.findByText("Download failed");
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(install).toHaveBeenCalledTimes(2);
+});
+
+test("only the exact release can restore a missing target", () => {
+  const report = {
+    ...available,
+    current: carriedServer.version,
+    system: { ...system, tools: [...system.tools], service: true, incomplete: true },
+  };
+  const state = sshState(forgeId, missing);
+  expect(offer(report, state, "Forge").action).toBe("install");
+  expect(offer({ ...report, current: "2.0.1+different" }, state, "Forge").action).toBeUndefined();
+  expect(offer(report, sshState(forgeId, connectedState(2)), "Forge").action).toBeUndefined();
+});
+
+test("a resumed replacement keeps confirmation on retry", async () => {
+  const report = { ...available, system: { ...system, tools: [...system.tools], service: true } };
+  const job = { machine: forgeId, step: "download" as const, installing: true, replace: true };
+  const { user, api } = remoteSetup(report, missing, {
+    jobs: async () => [job],
+    resume: async () => ({ ok: false, message: "Download failed", report }),
+  });
+  await screen.findByText("Download failed");
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+});
+
+test("a missing target cannot run rollback", async () => {
+  remoteSetup({
+    ...available,
+    current: carriedServer.version,
+    previous: "1.0.0",
+    system: { ...system, tools: [...system.tools], service: true, incomplete: true },
+  });
+  await screen.findByText(/Installing replaces it/);
+  expect(screen.queryByRole("button", { name: /Roll back/ })).toBeNull();
+});
+
+test("a failed attachment can be repaired after checking the entry file", async () => {
+  const { user, api } = remoteSetup(
+    {
+      ...available,
+      current: carriedServer.version,
+      system: { ...system, tools: [...system.tools], service: true, incomplete: true },
+    },
+    { state: "unavailable", connectedBefore: true, message: "Cannot load the entry file" },
+    { install: vi.fn(async () => ({ ok: false as const, message: "Download failed" })) },
+  );
+  await user.click(await screen.findByRole("button", { name: "Check again" }));
+  await user.click(await screen.findByRole("button", { name: "Install the server" }));
+  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+  await screen.findByText("Download failed");
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  expect(api.install).toHaveBeenNthCalledWith(2, forgeId, "replace");
 });

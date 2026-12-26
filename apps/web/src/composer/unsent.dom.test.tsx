@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode, maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -21,6 +21,7 @@ import {
   newSessionKey,
   resetDrafts,
   sessionDraft,
+  uploaded,
   unsavedText,
 } from "./drafts";
 import { editSent } from "./put-back";
@@ -113,6 +114,202 @@ test("a server without keys is asked whether it has the message before anyone se
   expect(keys()).toEqual([undefined, undefined, undefined]);
 });
 
+test("Send now releases the field when an older server message cannot be recorded", async () => {
+  const { user, source } = start(undefined, []);
+  source.setQueue("a", [queueEntry("first", "follow-up", "Once")]);
+  await openSession();
+  const queue = await screen.findByRole("list", { name: "Queued messages" });
+  const writeItem = localStorage.setItem.bind(localStorage);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (key.startsWith("whaleshark.unsent.") && value.includes('"tried"'))
+      throw new DOMException("Full", "QuotaExceededError");
+    writeItem(key, value);
+  });
+  await user.click(within(queue).getByRole("button", { name: "Send now" }));
+  act(() => source.setQueue("a", []));
+  expect(source.unqueue).toHaveBeenCalledWith("a", "first");
+  expect(source.send).not.toHaveBeenCalled();
+  expect(rows()[0]?.textContent).toContain("Once");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  expect(field().readOnly).toBe(false);
+});
+
+test("Send now releases the field when a lost reply leaves the message uncertain", async () => {
+  const { user, source } = start(undefined, []);
+  source.setQueue("a", [queueEntry("first", "follow-up", "Once")]);
+  await openSession();
+  const queue = await screen.findByRole("list", { name: "Queued messages" });
+  vi.spyOn(source, "timelinePosition").mockReturnValue(undefined);
+  source.send.mockImplementationOnce(async (id, text) => {
+    source.write(id, { id: "accepted", kind: "user", text, time: Date.now() });
+    return noAnswer;
+  });
+  await user.click(within(queue).getByRole("button", { name: "Send now" }));
+  act(() => source.setQueue("a", []));
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(rows()[0]?.textContent).toContain("May not have arrived");
+  expect(field().readOnly).toBe(false);
+});
+
+test("a schedule in the queue cannot confirm an unkeyed send", async () => {
+  const { user, source } = start([session("a", { state: "working" })], []);
+  await openSession();
+  source.send.mockImplementationOnce(async (id, text) => {
+    source.setQueue(id, [{ ...queueEntry("scheduled", "follow-up", text), at: Date.now() }]);
+    return noAnswer;
+  });
+  await user.type(field(), "Continue{Alt>}{Enter}{/Alt}");
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(rows()[0]?.textContent).toBe("ContinueMay not have arrivedSend again");
+});
+
+test("an acknowledged message appears once when the timeline catches up after reconnect", async () => {
+  const { user, source } = start(undefined, []);
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Once");
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  vi.spyOn(source, "timelinePosition").mockReturnValue(undefined);
+  source.send.mockImplementationOnce(async (id, text) => {
+    source.write(id, { id: "accepted", kind: "user", text, time: Date.now() });
+    return done();
+  });
+  await act(async () => source.reconnect());
+  await act(() => vi.advanceTimersByTimeAsync(250));
+  expect(source.send).toHaveBeenCalledOnce();
+  expect(screen.getAllByText("Once")).toHaveLength(1);
+});
+
+test("when recording an attempt fails an unkeyed message stays pending", async () => {
+  const { user, source } = start(undefined, []);
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Once");
+  source.send.mockReturnValueOnce(deferred<Outcome<void>>().promise);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await act(async () => source.reconnect());
+  expect(source.send).not.toHaveBeenCalled();
+  expect(screen.getByText(/could not be saved/)).toBeTruthy();
+  expect(rows()[0]?.textContent).toContain("Once");
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = start(undefined, []);
+  await openSession();
+  expect(next.source.send).toHaveBeenCalledExactlyOnceWith("a", "Once", "start");
+});
+
+test.each(["queue", "session", "automation", "news"])(
+  "another origin in %s cannot confirm a lost message",
+  async (where) => {
+    const { user, source } = start(undefined, []);
+    await openSession();
+    const from = { session: "b" };
+    source.send.mockImplementationOnce(async (id, text) => {
+      if (where === "queue")
+        source.setQueue(id, [{ ...queueEntry("other", "follow-up", text), from, at: Date.now() }]);
+      else
+        source.write(id, {
+          kind: "user",
+          id: "other",
+          text,
+          time: Date.now(),
+          ...(where === "session"
+            ? { from }
+            : where === "automation"
+              ? { automatic: "Daily" }
+              : { news: { reported: 1, merged: 0, decided: 0 } }),
+        });
+      return noAnswer;
+    });
+    await write(user, "Continue");
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(rows()[0]?.textContent).toBe("ContinueMay not have arrivedSend again");
+  },
+);
+
+test.each(["timeline", "queue"])(
+  "an earlier Continue in the %s cannot confirm another one",
+  async (where) => {
+    const { user, source } = start(undefined, []);
+    await openSession();
+    const text = "Continue";
+    act(() => {
+      if (where === "timeline")
+        source.write("a", { id: "first", kind: "user", text, time: Date.now() });
+      else source.setQueue("a", [{ ...queueEntry("first", "follow-up", text), at: Date.now() }]);
+    });
+    source.send.mockImplementationOnce(async () => {
+      if (where === "queue") {
+        source.setQueue("a", []);
+        source.write("a", { id: "first", kind: "user", text, time: Date.now() });
+      }
+      return noAnswer;
+    });
+    await write(user, text);
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(rows()[0]?.textContent).toBe("ContinueMay not have arrivedSend again");
+  },
+);
+
+test.each(["Check this", ""])(
+  "a different attachment cannot confirm a lost send with caption '%s'",
+  async (text) => {
+    const { user, source } = start(undefined, []);
+    await openSession();
+    const first = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "plan.txt",
+      size: 4,
+      kind: "file",
+      mediaType: null,
+    } as const;
+    const second = { ...first, id: "00000000-0000-4000-8000-000000000002" };
+    act(() => sessionDraft(source, "a").update({ chips: uploaded([second]) }));
+    source.send.mockImplementationOnce(async () => {
+      source.write("a", {
+        id: "first",
+        kind: "user",
+        text,
+        time: Date.now(),
+        attachments: [first],
+      });
+      return noAnswer;
+    });
+    await write(user, text);
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(source.send.mock.calls[0]?.[3]).toEqual([second.id]);
+    expect(rows()[0]?.textContent).toContain("May not have arrivedSend again");
+  },
+);
+
+test("a server upgrade cannot resend a message accepted without a key before restart", async () => {
+  const { user, source } = start(undefined, []);
+  await openSession();
+  const item = { id: "first", kind: "user", text: "Once", time: Date.now() } as const;
+  source.send.mockImplementationOnce(async () => {
+    source.write("a", item);
+    source.disconnect();
+    return failed(appFailures.connection_lost);
+  });
+  await write(user, item.text);
+  expect(source.send).toHaveBeenCalledTimes(1);
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = startApp({
+    sessions: [session("a")],
+    agents: [steers],
+    features: [messageKeysFeature],
+    timelines: { a: [item] },
+  });
+  await openSession();
+  expect(next.source.send).not.toHaveBeenCalled();
+  expect(waiting()).toBeNull();
+});
+
 test("what is sent without a connection waits in order, also over a restart, and goes once", async () => {
   const first = start();
   await openSession();
@@ -134,6 +331,23 @@ test("what is sent without a connection waits in order, also over a restart, and
   act(() => source.disconnect());
   await act(async () => source.reconnect());
   expect(source.send).toHaveBeenCalledTimes(2);
+});
+
+test("a held message pastes inline offline and can take a pasted file after reconnecting", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  const text = "x".repeat(5001);
+  await user.paste(text);
+  expect((editField() as HTMLTextAreaElement).value).toBe("One" + text);
+  await act(async () => source.reconnect());
+  await user.paste(text);
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(source.send).toHaveBeenCalledOnce());
+  expect(source.send.mock.calls[0]![3]).toHaveLength(1);
 });
 
 test("a waiting message is changed in its row, and a removed one comes back to its place", async () => {
@@ -158,7 +372,85 @@ test("a waiting message is changed in its row, and a removed one comes back to i
   );
 });
 
-const editField = () => screen.getByRole("textbox", { name: "Edit the waiting message" });
+const editField = () =>
+  screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit the waiting message" });
+
+test("switching rows keeps the unsaved change in the box", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  await user.click(within(rows()[1]!).getByRole("button", { name: "Edit" }));
+  expect(editField().value).toBe("Two");
+  expect(field().value).toBe("One more");
+  expect(screen.getByText(unsavedText)).toBeTruthy();
+});
+
+test("a length warning on Save holds the original when leaving the session", async () => {
+  const { user, source } = start([session("a"), session("b")]);
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.paste("x".repeat(maxMessageLength));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByText(/This message is too long/)).toBeTruthy();
+  expect(editField()).toBeTruthy();
+  await openSession("b");
+  await act(async () => source.reconnect());
+  expect(source.send).not.toHaveBeenCalled();
+  await openSession("a");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One more"]);
+});
+
+test("an edit that cannot be saved stays open and the original stays back across restart", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect.soft(screen.queryByDisplayValue("One more")).toBeTruthy();
+  expect.soft(screen.queryByText(/could not be saved/)).toBeTruthy();
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const next = start();
+  await openSession();
+  expect(next.source.send).not.toHaveBeenCalled();
+});
+
+test("when storage keeps refusing writes the editor warns about restarting and can retry", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  writes.mockRestore();
+  await act(async () => source.reconnect());
+  expect.soft(source.send).not.toHaveBeenCalled();
+  expect.soft(screen.queryByText(/original may still be sent/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One more", "Two"]),
+  );
+});
 
 test("opening another session keeps the change in the box, and the message goes out as it was", async () => {
   const { user, source } = start([session("a"), session("b")]);
@@ -343,7 +635,9 @@ test("a message longer than the server takes stays in the box, with plain words"
   const { user, source } = start();
   await openSession();
   await user.click(field());
+  fireEvent.keyDown(field(), { key: "V", ctrlKey: true, shiftKey: true });
   await user.paste("x".repeat(maxMessageLength + 1));
+  fireEvent.keyUp(field(), { key: "V" });
   await user.keyboard("{Enter}");
   expect(
     screen.getByText("This message is too long. Shorten it to 100,000 characters."),

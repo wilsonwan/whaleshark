@@ -46,6 +46,20 @@ function expectClosed(items: KnownItem[], ran: number | null): void {
 }
 
 describe("starting and sending", () => {
+  test("a first turn with a point can be copied before startTurn returns", async () => {
+    const { sessions, failures, running, report } = setup({ copies: true });
+    let release!: () => void;
+    failures.holdTurn = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const session = await running("/review");
+    report({ type: "reference", reference: "ses_a" });
+    report({ type: "point", point: { before: "msg_review" } });
+    report({ type: "turn-ended", outcome: "done" });
+    release();
+    expect(await sessions.sessionPoints({ session })).toMatchObject({ points: [{ copy: true }] });
+  });
+
   test("a start puts an idle session in the directory, and a send makes it working with the user's message", async () => {
     const { sessions, directory, clock, items, opened } = setup();
     const { session } = sessions.start({ project: projectId, agent: "test" });

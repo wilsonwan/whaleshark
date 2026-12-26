@@ -222,6 +222,8 @@ export class SideChats {
     this.#usable(live.record.session);
     if (live.record.deletedAt !== null) {
       const current = store.ofSession(live.record.session);
+      if (current?.asked)
+        throw new MethodError(errorCode.conflict, "The newer side chat already has a question.");
       if (current) this.#remove(this.#get(current.id));
       this.#save(live, { deletedAt: null });
       this.#ready(live);

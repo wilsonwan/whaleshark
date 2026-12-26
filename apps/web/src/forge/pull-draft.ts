@@ -12,7 +12,7 @@ export type PullForm =
   | `reply:${string}`
   | "merge"
   | "setAutoMerge";
-type Pending = Request<"review">["comments"][number] & { commit: string };
+type Pending = Request<"review">["comments"][number] & { commit: string; base: string };
 export interface PullDraft {
   title: string;
   body: string;
@@ -69,6 +69,8 @@ export function pullTerms(p: ForgePullRequest) {
     p.autoMerge,
     p.mergeMethods,
     p.viewer,
+    p.requestedReviewers,
+    p.requestedTeams,
     p.locked,
     p.cut,
     p.commits.find((c) => c.id === p.headCommit)?.headline,
@@ -87,13 +89,14 @@ export function compare(edit: PullEdit, p: ForgePullRequest) {
     return true;
   if (
     (form === "merge" || form === "setAutoMerge") &&
-    (pull.base !== p.base || (draft.method && !p.mergeMethods.includes(draft.method)))
+    draft.method &&
+    !p.mergeMethods.includes(draft.method)
   )
     return true;
   return (
     !!edit.conflict ||
     (["merge", "setAutoMerge", "lineComment", "review"].includes(form) &&
-      pull.headCommit !== p.headCommit)
+      (pull.headCommit !== p.headCommit || pull.base !== p.base))
   );
 }
 export function latest(edit: PullEdit, p: ForgePullRequest, anchor?: LineSelection): PullEdit {
@@ -155,7 +158,7 @@ export function pullRequestFor(
     case "review":
       if (
         (event !== "comment" && !p.viewer.canReview) ||
-        comments.some((c) => submittedLine(edit, c) || c.commit !== commit)
+        comments.some((c) => submittedLine(edit, c) || c.commit !== commit || c.base !== p.base)
       )
         return;
       return check(form, {
@@ -197,10 +200,13 @@ export function pullRequestFor(
   }
 }
 
-export function canStage(review: PullEdit | undefined, head: string) {
+export function canStage(review: PullEdit | undefined, p: ForgePullRequest) {
   return (
     !review ||
-    (!retired(review) && review.pull.headCommit === head && review.draft.comments.length < 50)
+    (!retired(review) &&
+      review.pull.headCommit === p.headCommit &&
+      review.pull.base === p.base &&
+      review.draft.comments.length < 50)
   );
 }
 
@@ -218,7 +224,7 @@ export function matchesSelection(edit: PullEdit, selection?: LineSelection) {
   );
 }
 function pendingValue(comment: Pending) {
-  return [comment.commit, ...coordinates(comment), comment.body];
+  return [comment.commit, comment.base, ...coordinates(comment), comment.body];
 }
 export function submission(edit: PullEdit) {
   const { form, draft, pull } = edit;

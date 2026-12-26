@@ -9,7 +9,6 @@ import { Empty, ListFrame, readingText } from "./ListParts";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
 import {
   firstRound,
-  forgetLogins,
   groupRows,
   inOrder,
   isAsked,
@@ -35,12 +34,19 @@ import {
 import type { ReadItem } from "./reads";
 import { outsideGitHub, Problem } from "./Problem";
 import { defaultFields, showOf } from "./show";
-import { forgetForgeAnswers, readProjectPage, type Page } from "./all-reads";
+import {
+  forgetForgeAnswers,
+  loginOn,
+  personal,
+  readProjectPage,
+  type ListFilter,
+  type Page,
+} from "./all-reads";
 import { UpdateAfter } from "../connection";
 
 type Result =
   | { state: "reading" }
-  | { state: "read"; page: Page; rows: Row[]; pages: number }
+  | { state: "read"; page: Page; rows: Row[]; pages: number; login: string | null }
   | { state: "failed"; failure: Failure };
 
 type Results = Record<string, Result>;
@@ -49,7 +55,6 @@ const filters: Partial<Record<Tab, Fields>> = {};
 
 export function forgetAllProjectsAnswers() {
   forgetForgeAnswers();
-  forgetLogins();
   for (const tab of Object.keys(filters) as Tab[]) delete filters[tab];
 }
 
@@ -87,7 +92,7 @@ export function AllList({
     round,
   );
 
-  /** With `quiet` the rows stay until they are read again, and a project of several pages keeps its. */
+  /** With `quiet` the rows stay until they are read again, and several pages stay together for the same login. */
   function load(
     values: Fields,
     { refresh = false, more, quiet }: { refresh?: boolean; more?: Results; quiet?: Results } = {},
@@ -98,8 +103,6 @@ export function AllList({
     if (!filter) return;
     setLoaded(values);
     const targets = projects.filter((p) => {
-      const kept = quiet?.[p.id];
-      if (kept?.state === "read" && kept.pages > 1) return false;
       if (!more) return true;
       const result = more[p.id];
       return result?.state === "read" && result.page.next;
@@ -110,31 +113,36 @@ export function AllList({
         for (const p of targets) next[p.id] = { state: "reading" };
         return next;
       });
-    for (const p of targets) {
-      const earlier = more?.[p.id];
-      const cursor = earlier?.state === "read" ? earlier.page.next : null;
-      void readProjectPage(source, p, filter, {
-        cursor,
+    async function loadProject(p: Project, filter: ListFilter) {
+      const account = loginOn(source, p, refresh || personal(filter));
+      const login = await account;
+      if (serial.current !== id) return;
+      const kept = quiet?.[p.id];
+      if (kept?.state === "read" && kept.pages > 1 && login && kept.login === login) return;
+      const previous = more?.[p.id];
+      const earlier =
+        previous?.state === "read" && login && previous.login === login ? previous : undefined;
+      const outcome = await readProjectPage(source, p, filter, {
+        account,
+        cursor: earlier?.page.next,
         refresh,
         wanted: () => serial.current === id,
-      }).then((outcome) => {
-        if (serial.current !== id) return;
-        setResults((previous) => ({
-          ...previous,
-          [p.id]: outcome.ok
-            ? {
-                state: "read",
-                page: outcome.value,
-                pages: earlier?.state === "read" ? earlier.pages + 1 : 1,
-                rows: [
-                  ...(earlier?.state === "read" ? earlier.rows : []),
-                  ...(outcome.value.items as Row[]),
-                ],
-              }
-            : { state: "failed", failure: outcome.failure },
-        }));
       });
+      if (serial.current !== id) return;
+      setResults((results) => ({
+        ...results,
+        [p.id]: outcome.ok
+          ? {
+              state: "read",
+              login,
+              page: outcome.value,
+              pages: (earlier?.pages ?? 0) + 1,
+              rows: [...(earlier?.rows ?? []), ...(outcome.value.items as Row[])],
+            }
+          : { state: "failed", failure: outcome.failure },
+      }));
     }
+    for (const p of targets) void loadProject(p, filter);
   }
 
   function change(next: Fields, delay = false) {

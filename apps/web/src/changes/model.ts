@@ -1,7 +1,7 @@
 import type { FileChange } from "../diff";
 import { startsTurn, type TimelineItem } from "../timeline/model";
 
-export const changeRanges = ["session", "turn", "uncommitted", "base"] as const;
+export const changeRanges = ["session", "turn", "uncommitted", "base", "commits"] as const;
 export type ChangeRange = (typeof changeRanges)[number];
 
 export const rangeLabels: Record<ChangeRange, string> = {
@@ -9,6 +9,7 @@ export const rangeLabels: Record<ChangeRange, string> = {
   turn: "Last turn",
   uncommitted: "Not committed",
   base: "Against base branch",
+  commits: "Commits",
 };
 
 export interface EditedFile {
@@ -24,6 +25,8 @@ export interface RecordedChanges {
   /** Changes the server left out of edit items to keep them within their size limit. */
   omitted: number;
 }
+
+export const holdsTurnStart = (items: readonly TimelineItem[]) => items.some(startsTurn);
 
 function lastTurnStart(items: readonly TimelineItem[]) {
   for (let index = items.length - 1; index >= 0; index--) {
