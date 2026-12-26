@@ -183,6 +183,20 @@ internal constructor(
         offer: SetupState.Ready? = null,
     ): Outcome = submit(Action.UPDATE, now = now, confirmed = confirmedAnyway, shown = offer)
 
+    internal fun hurryWaiting(interrupt: Set<String>): Outcome =
+        synchronized(lock) {
+            val wait = active?.wait ?: return Outcome.Failure("There is no waiting update.")
+            wake(wait, interrupt)
+        }
+
+    private fun wake(wait: Wait, interrupt: Set<String>): Outcome {
+        if (!running.value.waiting || wait.wake.value != null) return busy()
+        wait.wake.value =
+            idle.read(wait.stage.target, waiting = true, interrupt = interrupt)
+                ?: return idleFailure(wait.stage.target)
+        return Outcome.Waiting
+    }
+
     suspend fun cancelUpdate(offer: SetupState.Ready? = null): Outcome {
         val job =
             synchronized(lock) {
@@ -230,7 +244,8 @@ internal constructor(
 
     internal suspend fun cancelHanded(): Outcome = submit(Action.CANCEL_HANDED)
 
-    internal suspend fun hurryHanded(): Outcome = submit(Action.HURRY_HANDED)
+    internal suspend fun hurryHanded(interrupt: Set<String>): Outcome =
+        submit(Action.HURRY_HANDED, interrupt = interrupt)
 
     internal suspend fun look(): Outcome = submit(Action.LOOK, quiet = true)
 
@@ -244,6 +259,7 @@ internal constructor(
         confirmed: Boolean = false,
         shown: SetupState.Ready? = null,
         quiet: Boolean = false,
+        interrupt: Set<String> = emptySet(),
     ): Outcome {
         while (!quiet) {
             val before =
@@ -261,13 +277,8 @@ internal constructor(
                 val wait = active?.wait
                 if (shown != null && shown.waitingUpdate !== wait?.id)
                     return Outcome.Failure(CHANGED)
-                if (action == Action.UPDATE && now && !confirmed && wait != null) {
-                    if (!running.value.waiting || wait.wake.value != null) return busy()
-                    val stamp =
-                        idle.read(wait.stage.target, true) ?: return idleFailure(wait.stage.target)
-                    wait.wake.value = stamp
-                    return Outcome.Waiting
-                }
+                if (action == Action.UPDATE && now && !confirmed && wait != null)
+                    return wake(wait, interrupt = emptySet())
                 if (active != null) return busy()
                 publish()
                 val offer = state.value as? SetupState.Ready
@@ -283,7 +294,7 @@ internal constructor(
                             shown.attempt !== offer.attempt)
                 )
                     return Outcome.Failure(CHANGED)
-                start(action, !quiet, now, confirmed, offer, quiet = quiet)
+                start(action, !quiet, now, confirmed, offer, quiet = quiet, interrupt = interrupt)
             }
         return result.await()
     }
@@ -297,8 +308,9 @@ internal constructor(
         answer: CompletableDeferred<Outcome> = CompletableDeferred(),
         refreshing: Boolean = false,
         quiet: Boolean = false,
+        interrupt: Set<String> = emptySet(),
     ): CompletableDeferred<Outcome> {
-        val run = Run(action, person, now, confirmed, offer, refreshing || quiet, quiet)
+        val run = Run(action, person, now, confirmed, offer, refreshing || quiet, quiet, interrupt)
         active = run
         if (confirmed) reading = reading?.let { Reading(it.target, it.facts) }
         if (action != Action.PROBE && action != Action.LINGER && !quiet) {
@@ -341,6 +353,7 @@ internal constructor(
         val refreshing: Boolean,
         /** True when nothing of it is shown but what it finds. */
         val quiet: Boolean,
+        private val interrupt: Set<String>,
     ) {
         lateinit var job: Job
         var wait: Wait? = null
@@ -586,10 +599,18 @@ internal constructor(
             val seen = reading ?: refuse(CHANGED)
             val id = seen.facts.update?.id ?: refuse(CHANGED)
             return open(true, seen.target) {
-                val check = guard { checkTarget(target) }
                 val answer =
-                    if (action == Action.HURRY_HANDED) hurryUpdate(id, check).value()
-                    else cancelUpdate(id, check).value()
+                    if (action == Action.HURRY_HANDED) {
+                        val stamp =
+                            idle.read(target, waiting = false, interrupt = interrupt)
+                                ?: throw Stop(idleFailure(target))
+                        val subscription = fresh(stamp)
+                        val check = guard {
+                            checkTarget(target)
+                            if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
+                        }
+                        hurryUpdate(id, check).value()
+                    } else cancelUpdate(id, guard { checkTarget(target) }).value()
                 inspect()
                 if (action == Action.CANCEL_HANDED && answer == UpdateAnswer.DONE) Outcome.Cancelled
                 else Outcome.HandedOver

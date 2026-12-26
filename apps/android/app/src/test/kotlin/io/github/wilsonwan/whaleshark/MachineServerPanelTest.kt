@@ -75,6 +75,7 @@ internal class PanelPeer(
     var installs = false
     var missing = false
     var service = "no"
+    var update = "none"
     var installExit = 255
     val replies = ConcurrentLinkedQueue<String>()
     val changes = ConcurrentLinkedQueue<String>()
@@ -137,7 +138,7 @@ tools=sha256sum tar gzip
 free=800000
 current=$installed
 service=$service
-update=none
+update=$update
 result=none
 versions=0.9.0
 """
@@ -157,7 +158,7 @@ versions=0.9.0
 
 class MachineServerPanelTest : ShellFixture() {
     private val scope by lazy { app.scope + SupervisorJob(app.scope.coroutineContext.job) }
-    private val peer = PanelPeer()
+    private var peer = PanelPeer()
     private val address = Address("test.example", 22)
     private lateinit var machine: MachineConnection
     private lateinit var setup: MachineSetup
@@ -391,6 +392,32 @@ class MachineServerPanelTest : ShellFixture() {
         compose.runOnUiThread { panel.updates.update(now = true) }
         awaitState { panel.updates.stage.value is UpdateStage.Failed }
         assertEquals(listOf("handOver", "stage", "install"), peer.changes.toList())
+    }
+
+    @Test
+    fun aHandedUpdateWaitsForConsentToStopAnotherSession() {
+        fun working(seq: Int, vararg ids: String): JsonObject {
+            val sessions =
+                ids.joinToString(",") {
+                    """{"kind":"session","id":"$it","seq":$seq,"data":{"project":"p","agent":"a",
+                "title":"$it","state":"working","created":1,"lastActivity":1}}"""
+                }
+            return Json.parseToJsonElement(
+                    """{"epoch":"test","seq":$seq,"reset":true,"entities":[$sessions]}"""
+                )
+                .jsonObject
+        }
+        var directory = working(1, "a")
+        peer = PanelPeer { directory }
+        peer.update = "abcdefabcdef person wait 2.0.0"
+        start(attach = true)
+        awaitState { panel.updates.stage.value == UpdateStage.Waiting(true, false) }
+        directory = working(2, "a", "b")
+        compose.runOnUiThread { panel.updates.updateNow(setOf("a")) }
+        assertTrue(finished(Operation.HURRY_HANDED) is Outcome.Failure)
+        assertEquals(UpdateStage.Waiting(true, false), panel.updates.stage.value)
+        compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
+        awaitState { setup.progress.value.result == Outcome.HandedOver }
     }
 
     @Test

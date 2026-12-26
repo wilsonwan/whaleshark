@@ -149,8 +149,8 @@ class ServerUpdate(
         return setup.update(now = offer.idle == Idle.IDLE, offer = offer)
     }
 
-    suspend fun updateNow() {
-        report(if (staying()) setup.update(now = true) else setup.hurryHanded())
+    suspend fun updateNow(interrupt: Set<String> = emptySet()) {
+        report(if (staying()) setup.hurryWaiting(interrupt) else setup.hurryHanded(interrupt))
     }
 
     suspend fun cancel() {

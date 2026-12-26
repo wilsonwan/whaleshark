@@ -106,7 +106,7 @@ class ServerUpdateTest : SetupFixture() {
         looked()
         update.update()
         assertEquals(UpdateStage.Waiting(true, keepOpen = false), stage<UpdateStage.Waiting>())
-        update.updateNow()
+        update.updateNow(interrupt = setOf("s"))
         assertEquals("hurry", scripts.calls.last { it != "probe" })
         stage<UpdateStage.Updating>()
     }
@@ -317,6 +317,23 @@ class ServerUpdateTest : SetupFixture() {
         update.cancel()
         stage<UpdateStage.Older>()
         assertFalse("cancel" in scripts.calls)
+    }
+
+    @Test
+    fun updateNowInstallsWhileTheSessionStillWorksWithTheAppOpen() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        assertEquals(UpdateStage.Waiting(true, keepOpen = true), stage<UpdateStage.Waiting>())
+        assertEquals(true, update.busy())
+        update.updateNow(interrupt = setOf("s"))
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        assertEquals(
+            listOf("stage", "install"),
+            scripts.calls.filter { it in listOf("stage", "install") },
+        )
     }
 
     @Test
