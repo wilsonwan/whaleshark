@@ -627,6 +627,15 @@ test("the receiver hears that the archive committed and retains that receipt for
   expect(p.next.sessions.isArchived([...p.receipts.values()][0]!)).toBe(false);
 });
 
+test("an older app can offer more code than fits when the packed move fits", async () => {
+  const p = await pair();
+  vi.spyOn(p.packing, "space").mockImplementation(async (_, bytes) => bytes <= 9);
+  const params = await p.ask({ ...p.offer, bytes: 12 });
+  await p.begin(params);
+  await expect.poll(() => p.progress()?.step).toBe("done");
+  expect(p.state.incoming).toMatchObject({ code: true, bytes: 6 });
+});
+
 test("free space is checked again for the actual stream before sending", async () => {
   const p = await pair();
   const params = await p.ask();
@@ -766,15 +775,22 @@ test("a started transfer can retry past the ticket deadline", async () => {
   expect(p.state.packed).toBe(2);
 });
 
-test("changing choices replaces an unused invitation", async () => {
-  const p = await pair();
-  const stale = await p.ask();
-  const latest = await p.ask({ ...p.offer, code: false });
-  await p.begin(stale);
-  await expect.poll(p.progress).toMatchObject({ reason: "ticket" });
-  await p.begin(latest);
-  await expect.poll(() => p.progress()?.step).toBe("done");
-});
+test.each([true, false])(
+  "either phone can confirm first (first phone wins: %s)",
+  async (firstWins) => {
+    const p = await pair();
+    const first = await p.ask();
+    const second = await p.ask({ ...p.offer, code: firstWins });
+    const unused = firstWins ? second : await p.ask();
+    await p.begin(firstWins ? first : second);
+    await expect.poll(() => p.progress()?.step).toBe("done");
+    expect(p.state.incoming).toMatchObject({ code: firstWins });
+    await p.old.sessions.archive({ session: p.session, archived: false });
+    await p.begin(unused);
+    await expect.poll(p.progress).toMatchObject({ reason: "ticket" });
+    expect(p.receipts.size).toBe(1);
+  },
+);
 
 test("a moved archive survives a restart until unarchived", async () => {
   const p = await pair();

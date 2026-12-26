@@ -1,3 +1,6 @@
+import { idOf } from "../test/hub";
+import { forgeId, anvilId } from "../test/machines";
+import { deferred } from "../test/agents";
 import { moveSourceRefusals, moveDestinationRefusals } from "@whaleshark/protocol";
 import { project, session } from "../test/sessions";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -14,7 +17,7 @@ import {
 } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { useFastClock } from "../test/fast-clock";
-import { appFailures, failed, ok } from "../sessions";
+import { appFailures, failed, ok, type SourceMachine } from "../sessions";
 import { getOverlays } from "../shell";
 
 const id = "local/s16";
@@ -22,12 +25,13 @@ const button = (name: string) => screen.getByRole("button", { name });
 beforeEach(useFastClock);
 async function setup() {
   const workspace = createWorkspace({});
-  const { user } = renderApp({ workspace, width: 480 });
+  const { user, unmount } = renderApp({ workspace, width: 480 });
   const { source } = workspace;
   await machinesConnected(source, 2);
   await act(async () => showView({ kind: "session", id }));
   const remote = source.forMachine!("000000000001");
   const start = vi.spyOn(source.forMachine!("local"), "startMove");
+  const expectMove = remote.expectMove;
   const invite = vi.spyOn(remote, "expectMove");
   async function dialog() {
     await user.click(button("Session menu"));
@@ -36,7 +40,7 @@ async function setup() {
     await waitFor(() => expect(dialog.textContent).not.toContain("Checking"));
     return within(dialog);
   }
-  return { user, source, remote, invite, start, dialog, workspace };
+  return { user, unmount, source, remote, invite, expectMove, start, dialog, workspace };
 }
 test("the receiving computer invites the original session and the draft follows it once", async () => {
   const { user, source, dialog, invite, start } = await setup();
@@ -52,7 +56,7 @@ test("the receiving computer invites the original session and the draft follows 
     expect.objectContaining({
       session: "s16",
       project: "000000000001/api-gateway",
-      bytes: 34000000,
+      bytes: 2000000,
       code: true,
     }),
   );
@@ -161,8 +165,20 @@ test("a line with no code explains a disconnected destination", async () => {
   await user.click(button("Moved to Studio"));
   expect(screen.getByText("Studio is not connected.")).toBeTruthy();
 });
-test("the code can take the move over the limit, and ignored paths never appear", async () => {
-  const { user, source, dialog } = await setup();
+test("a move fits on an older destination with less space than the code estimate", async () => {
+  const { user, invite, dialog, start, expectMove } = await setup();
+  invite.mockImplementation(async (offer) =>
+    offer.bytes > 20000000
+      ? ok({ state: "refused", reason: "space", message: "Not enough space." })
+      : expectMove(offer),
+  );
+  await dialog();
+  await user.click(button("Move"));
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ code: true }));
+});
+
+test("a high code estimate still allows a move, and ignored paths never appear", async () => {
+  const { user, source, dialog, invite } = await setup();
   const preview = await source.inspectMove(id);
   if (!preview.ok || preview.value.state !== "ready" || !preview.value.repository)
     throw Error("Inspection failed");
@@ -175,9 +191,8 @@ test("the code can take the move over the limit, and ignored paths never appear"
   const panel = await dialog();
   expect(panel.getByText(/1.20 GB/)).toBeTruthy();
   expect(panel.getByText(/ignored files/)).toBeTruthy();
-  expect(button("Move").hasAttribute("disabled")).toBe(true);
-  await user.click(panel.getByRole("checkbox"));
-  expect(button("Move").hasAttribute("disabled")).toBe(false);
+  await user.click(button("Move"));
+  expect(invite).toHaveBeenCalledWith(expect.objectContaining({ bytes: 2000000, code: true }));
 });
 test("a missing agent requires choosing a ready one and drops the old model", async () => {
   const { remote, dialog, user, invite } = await setup();
@@ -353,3 +368,142 @@ test.each(["The folder there is another repository.", "Busy."])(
     ).toBe("false");
   },
 );
+
+test("reopening after a move brings the saved draft to the destination once", async () => {
+  const { user, source, dialog, workspace, unmount } = await setup();
+  const from = draftFor(id, "local");
+  const quote = { kind: "quote" as const, source: "You", text: "Check this" };
+  act(() => from.update({ text: "Follow up", excerpts: [quote] }));
+  await dialog();
+  await user.click(button("Move"));
+  await screen.findByText(/Packing ·/);
+  unmount();
+  await act(async () => vi.advanceTimersByTime(5100));
+  const move = source.getState()!.sessions.find((s) => s.id === id)?.move;
+  if (move?.step !== "done") throw Error("Move did not finish");
+  const to = draftFor("000000000001/" + move.session, "000000000001");
+  to.update({ text: "Already here" });
+  renderApp({ workspace }).unmount();
+  renderApp({ workspace });
+  expect(to.read()).toMatchObject({ text: "Already here\nFollow up", excerpts: [quote] });
+  expect(from.read().text).toBe("");
+});
+
+test("a slower agent check leaves the first ready computer selected", async () => {
+  const { workspace, source, remote, user, invite } = await setup();
+  const other = "000000000002";
+  act(() => workspace.store.desktop.retry(other));
+  await machinesConnected(source, 3);
+  const slow = deferred<Awaited<ReturnType<typeof remote.listAgents>>>();
+  vi.spyOn(remote, "listAgents").mockReturnValue(slow.promise);
+  const fast = vi.spyOn(source.forMachine!(other), "expectMove");
+  await user.click(button("Session menu"));
+  await user.click(await screen.findByRole("menuitem", { name: "Move to another computer…" }));
+  await waitFor(() => expect(button("Move").hasAttribute("disabled")).toBe(false));
+  await act(async () => slow.resolve(ok([...sampleAgents])));
+  await user.click(button("Move"));
+  expect(invite).not.toHaveBeenCalled();
+  expect(fast).toHaveBeenCalledOnce();
+});
+
+test("losing the chosen folder requires choosing the remaining folder", async () => {
+  const { source, remote, user, dialog } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
+  const other = { ...folder, id: "000000000001/another", path: "/work/other" };
+  const read = vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    projects: [...state.projects, other],
+  });
+  const panel = await dialog();
+  await user.click(await panel.findByRole("combobox", { name: "Folder" }));
+  await user.click(await screen.findByRole("option", { name: folder.path }));
+  await act(async () => {
+    read.mockReturnValue({
+      ...state,
+      projects: [...state.projects.filter((p) => p !== folder), other],
+    });
+    await remote.removeProject(folder.id);
+    vi.advanceTimersByTime(100);
+  });
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(panel.getByRole("combobox", { name: "Folder" }));
+  await user.click(await screen.findByRole("option", { name: "/work/other" }));
+  expect(button("Move").hasAttribute("disabled")).toBe(false);
+});
+
+test("a saved draft asks for its archived session when it is absent on startup", async () => {
+  const workspace = createWorkspace({});
+  const { source } = workspace;
+  const archived = "local/archived";
+  draftFor(archived, "local").update({ text: "Waiting" });
+  const lookup = vi.spyOn(source, "showReference");
+  renderApp({ workspace });
+  await machinesConnected(source, 2);
+  expect(lookup.mock.calls.map(([key]) => key)).toContain(archived);
+});
+
+function movedSessions() {
+  const machines: SourceMachine[] = ["local", forgeId, anvilId].map((key, i) => ({
+    id: key,
+    serverId: idOf(i),
+    name: key,
+    kind: i ? "ssh" : "local",
+    active: true,
+    connection: { source: "sample" },
+    settings: null,
+    archivedCount: null,
+  }));
+  const rows = machines.map((machine, i) =>
+    session(machine.id + "/chat", {
+      machine: machine.id,
+      ...(i < 2 && {
+        archivedAt: 1,
+        move: { step: "done", computer: idOf(i + 1), name: machines[i + 1]!.name, session: "chat" },
+      }),
+    }),
+  );
+  const source = createMockSource({ projects: [project("p1")], sessions: rows });
+  const read = source.getState;
+  let state = { ...read()!, machines };
+  source.subscribe(() => {
+    state = { ...read()!, machines };
+  });
+  vi.spyOn(source, "getState").mockImplementation(() => state);
+  const [a, b, c] = rows.map((row) => draftFor(row.id, row.machine));
+  return { source, machines, first: a!, middle: b!, last: c! };
+}
+
+test.each([true, false])(
+  "a draft follows two completed moves on restart (middle listed: %s)",
+  (listed) => {
+    const { source, first, middle, last } = movedSessions();
+    const quote = { kind: "quote" as const, source: "You", text: "Remember" };
+    first.update({ text: "Continue", excerpts: [quote] });
+    source.showReference("local/chat")();
+    if (listed) source.showReference(forgeId + "/chat")();
+    renderApp({ source });
+    expect(last.read()).toMatchObject({ text: "Continue", excerpts: [quote] });
+    expect(first.read().text).toBe("");
+    expect(middle.read().text).toBe("");
+  },
+);
+
+test("reconnecting never follows an old upload away from the archived original", async () => {
+  const { source, machines, middle, last } = movedSessions();
+  const file = { id: "file", kind: "file" as const, name: "notes.txt", mediaType: null, size: 12 };
+  middle.update({ chips: uploaded([file]) });
+  const destination = machines.pop()!;
+  const archived = forgeId + "/chat";
+  source.showReference(archived)();
+  renderApp({ source });
+  await act(async () => showView({ kind: "session", id: archived }));
+  act(() => {
+    machines.push(destination);
+    source.put({});
+  });
+  expect(currentView(getHistory())).toMatchObject({ id: archived });
+  expect(last.read().note).toBeFalsy();
+  expect(middle.read().chips).toMatchObject([{ file }]);
+});

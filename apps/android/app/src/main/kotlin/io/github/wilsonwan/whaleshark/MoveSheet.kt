@@ -110,6 +110,7 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
         else
             available.find { it.machine.computer == row.session.move?.computer?.computer }
                 ?: available.firstOrNull()
+    if (picked == null && selected != null) SideEffect { picked = selected.machine.computer }
     SheetGroup(Modifier.selectableGroup()) {
         for (place in others) {
             val machine = place.machine
@@ -186,9 +187,11 @@ private fun MoveOptions(
     val remote = machine.sessions ?: return
     val connection = place.connection ?: return
     val previous = target.machine.moving.previous(row.id)?.takeIf { it.computer == there }
-    var folder by rememberSaveable { mutableStateOf(previous?.folder) }
-    val project = place.folders.singleOrNull() ?: place.folders.find { it.id == folder }
-    if (place.folders.size > 1) {
+    var folder by rememberSaveable {
+        mutableStateOf(previous?.folder ?: place.folders.singleOrNull()?.id)
+    }
+    val project = place.folders.find { it.id == folder }
+    if (place.folders.size > 1 || project == null) {
         Text("Choose the folder on ${machine.name}")
         SheetGroup(Modifier.selectableGroup()) {
             for (item in place.folders) SheetRow(
@@ -203,7 +206,7 @@ private fun MoveOptions(
     val repo = preview.repository
     var include by rememberSaveable { mutableStateOf(previous?.code ?: true) }
     val code = include && repo != null && repo.problem == null
-    val bytes = preview.total(code)
+    val estimate = preview.total(code)
     MoveDetails(if (code) "Conversation and code" else "Conversation", preview.summary(code))
     repo?.problem?.let { Text(it) }
     if (repo != null && repo.problem == null)
@@ -217,14 +220,13 @@ private fun MoveOptions(
         }
     if (repo != null && !code) Text("Code stays here.")
     MoveDetails("Staying here", preview.leftBehind())
-    if (bytes > MAX_SESSION_MOVE_BYTES) {
-        Text(
-            "The move is over 1 GB ($bytes bytes). " +
-                if (code && preview.bytes <= MAX_SESSION_MOVE_BYTES) "Leave the code here."
-                else "Reduce the size before trying again."
-        )
+    if (preview.bytes > MAX_SESSION_MOVE_BYTES) {
+        Text("The conversation is too large to move. The limit is 1 GB.")
         return
     }
+    if (estimate > MAX_SESSION_MOVE_BYTES)
+        Text("The estimate is over 1 GB. The computers will check the actual size before sending.")
+    val bytes = preview.bytes
     val agents = remote.agents.listed(connection)
     val ready = agents.orEmpty().filter { it.state == AgentState.READY }
     var chosen by rememberSaveable { mutableStateOf(previous?.agent) }

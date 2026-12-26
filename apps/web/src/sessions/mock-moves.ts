@@ -118,8 +118,9 @@ export function mockMoves(
       network.tickets.delete(ticket);
       const {
         to,
-        params: { wanted, project, bytes: total },
+        params: { wanted, project },
       } = entry;
+      const total = check.bytes + (code ? (check.repository?.bytes ?? 0) : 0);
       const target = { computer, name: to.name };
       update(row, { ...target, step: "packing", bytes: 0, total });
       let tick = 0;
