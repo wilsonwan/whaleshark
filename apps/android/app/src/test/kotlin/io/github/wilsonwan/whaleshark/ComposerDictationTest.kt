@@ -212,6 +212,69 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun refusedPasteFollowsShorterDictationAndRevision() = runTest {
+        checkRefusedPaste("original", TextRange(8), "short", "new") { "new$it" }
+    }
+
+    @Test
+    fun refusedPasteKeepsDictatedWordsWithTheSameEnding() = runTest {
+        checkRefusedPaste("Review this", TextRange(7, 11), "Check this") { "${it}Check this" }
+    }
+
+    @Test
+    fun refusedPasteKeepsDictatedWordsAfterDeletingTheOriginal() = runTest {
+        checkRefusedPaste(
+            "Review",
+            TextRange(0, 6),
+            "Review this",
+            dictateAt = TextRange(6),
+            beforeRefusal = {
+                assertEquals("Review Review this", draft.text)
+                change(TextFieldValue(draft.text, TextRange(0, 7)))
+                type(TextFieldValue("Review this", TextRange(0)))
+            },
+        ) {
+            "${it}Review this"
+        }
+    }
+
+    private suspend fun TestScope.checkRefusedPaste(
+        original: String,
+        selection: TextRange,
+        spoken: String,
+        revision: String? = null,
+        dictateAt: TextRange = TextRange(0, original.length),
+        beforeRefusal: MessageInput.() -> Unit = {},
+        expected: (String) -> String,
+    ) {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            val paste = "x".repeat(5001)
+            val gate = fake.hold("attachments.upload")
+            fake.failNext("attachments.upload", "internal", "full")
+            input.change(TextFieldValue(original, selection))
+            val pasted = original.replaceRange(selection.min, selection.max, paste)
+            input.type(TextFieldValue(pasted, TextRange(selection.min + paste.length)))
+            run()
+            input.change(TextFieldValue(original, dictateAt))
+            press()
+            controller.stop(owner)
+            run()
+            fake.piece(spoken)
+            if (revision != null) fake.piece(revision, revise = true)
+            fake.ended()
+            run()
+            input.beforeRefusal()
+            assertEquals(revision ?: spoken, owner.draft.text)
+            gate.complete(Unit)
+            run()
+            assertEquals(expected(paste), owner.draft.text)
+            assertTrue(owner.draft.chips.isEmpty())
+        }
+    }
+
+    @Test
     fun previewsAndRevisionsStayOnTheOriginalSelectionAfterDone() = runTest {
         with(Rig(this)) {
             open()

@@ -376,9 +376,11 @@ test("deleting can be undone, and a new chat takes the place of the old one", as
   await expect(ask("sideChats.send", { chat: first.id, text: "?" })).rejects.toMatchObject({
     code: "not_found",
   });
+  clock.advance(restoreMs);
   const restored = (await ask("sideChats.restore", { chat: first.id })).chat;
   expect(restored).toMatchObject({ id: first.id, deleted: false, empty: false });
   expect((await open(id)).id).toBe(first.id);
+  expect(await items(first.id)).toContainEqual(expect.objectContaining({ text: "Why?" }));
   await expect(ask("sideChats.restore", { chat: second.id })).rejects.toMatchObject({
     code: "not_found",
   });
@@ -407,6 +409,22 @@ test("a stale replacement leaves another device's question running", async () =>
   expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "agent", text: "Still here." });
   const { chat: fromOldApp } = await ask("sideChats.open", next);
   expect(fromOldApp.id).not.toBe(chat.id);
+});
+
+test("expired undo leaves the newer empty chat in place", async () => {
+  const { agent, clock, ask, open, send, items, session } = setup();
+  const id = await session();
+  const first = await open(id);
+  await send(first.id);
+  agent.report(done);
+  await ask("sideChats.delete", { chat: first.id });
+  const second = await open(id);
+  clock.advance(restoreMs + 1);
+  await expect(ask("sideChats.restore", { chat: first.id })).rejects.toMatchObject({
+    code: "not_found",
+  });
+  expect((await open(id)).id).toBe(second.id);
+  expect(await items(second.id)).toEqual([]);
 });
 
 test("undo leaves a newer chat answering its question", async () => {

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.connection.serverText
@@ -442,6 +443,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private var expected = owner.draft
         private val insertion =
             owner.input.value.selection.let { Insertion(expected.text, it.start, it.end) }
+        private val suffixLength = expected.text.length - insertion.right
         val since = machine.clock.markNow()
         var send by mutableStateOf<(() -> Boolean)?>(null)
         private var understood = false
@@ -523,7 +525,10 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             next.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)?.let {
                 return recording.cancel(it)
             }
-            owner.draft = next
+            owner.input.applyDictation(
+                next,
+                TextRange(insertion.left, expected.text.length - suffixLength),
+            )
             if (owner.draft !== next)
                 return recording.cancel("All draft slots are busy. Try again.")
             expected = next

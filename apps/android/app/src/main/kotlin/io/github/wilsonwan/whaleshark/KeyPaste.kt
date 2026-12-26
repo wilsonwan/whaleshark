@@ -26,22 +26,26 @@ import io.github.wilsonwan.whaleshark.protocol.validEnvName
 /** [text] took the place of [start] to [end] in [into]. */
 internal class Paste(val start: Int, val end: Int, val text: String, val into: String)
 
-/**
- * The text that [after] put in place of the selection of [before], when that is the whole change
- * and the caret ends behind it, as it does after a paste.
- */
-internal fun pasteBetween(before: TextFieldValue, after: TextFieldValue): Paste? {
+internal fun TextFieldValue.replacesSelectionOf(before: TextFieldValue): Boolean {
     val start = before.selection.min
     val end = before.selection.max
     val kept = before.text.length - end
-    val pastedEnd = after.text.length - kept
-    if (pastedEnd <= start || after.selection != TextRange(pastedEnd)) return null
-    if (
-        !after.text.regionMatches(0, before.text, 0, start) ||
-            !after.text.regionMatches(pastedEnd, before.text, end, kept)
+    val insertedEnd = text.length - kept
+    return insertedEnd >= start &&
+        selection == TextRange(insertedEnd) &&
+        text.regionMatches(0, before.text, 0, start) &&
+        text.regionMatches(insertedEnd, before.text, end, kept)
+}
+
+internal fun pasteBetween(before: TextFieldValue, after: TextFieldValue): Paste? {
+    val start = before.selection.min
+    if (after.selection.start <= start || !after.replacesSelectionOf(before)) return null
+    return Paste(
+        start,
+        before.selection.max,
+        after.text.substring(start, after.selection.start),
+        before.text,
     )
-        return null
-    return Paste(start, end, after.text.substring(start, pastedEnd), before.text)
 }
 
 internal class PastedKey(val match: KeyMatch, val project: String, val paste: Paste) {

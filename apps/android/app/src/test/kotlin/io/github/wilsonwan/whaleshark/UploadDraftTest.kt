@@ -103,6 +103,25 @@ class UploadDraftTest {
     }
 
     @Test
+    fun aRefusedPasteWithAnInvalidRangeStaysAvailable() = runTest {
+        open()
+        val paste = "x".repeat(5001)
+        val gate = fake.hold("attachments.upload")
+        fake.failNext("attachments.upload", "internal", "full")
+        input.change(TextFieldValue("ab", TextRange(2)))
+        input.type(TextFieldValue("ab$paste", TextRange(2 + paste.length)))
+        testScheduler.runCurrent()
+        val chip = input.draft.chips.single()
+        chip.pasteRange = TextRange(1, 3)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("ab", input.draft.text)
+        assertEquals(paste, input.draft.chips.single().pasted)
+        input.putIn(chip)
+        assertEquals("ab$paste", input.draft.text)
+    }
+
+    @Test
     fun puttingBackAnOversizedPasteAllowsEditingButBlocksSending() = runTest {
         open()
         val long = "x".repeat(100001)

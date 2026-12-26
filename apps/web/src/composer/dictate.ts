@@ -11,6 +11,7 @@ import { openFirstTalk } from "../shell";
 import { moveSpans, spanLimit, type Span } from "./spans";
 import type { Draft, Insertion } from "./drafts";
 import { movedSpeech, usedHere } from "../dictation";
+import { followReplacement } from "./paste";
 import { startInBox } from "./ongoing";
 
 export interface Active {
@@ -267,6 +268,10 @@ export function dictate(
       before.length + space.length - insertion.start,
       false,
     );
+    for (const { paste, state } of current.chips) {
+      if (paste?.into === current.text && (state === "uploading" || state === "failed"))
+        followReplacement(paste, expected, insertion.start, current.text.length - after.length);
+    }
     draft.update({ text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) });
     update({ written: true, ...(!revised && { preview: undefined }) });
   };
