@@ -25,6 +25,7 @@ import type {
   BaseFiles,
   GitDiff,
   BranchChoice,
+  BranchTarget,
   GitSource,
   GitStatus,
   PathsChange,
@@ -79,7 +80,7 @@ export type GitCall =
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
   | { action: "commit"; session: string; params: { message: string; all?: boolean } }
   | { action: "writeMessage"; session: string; params: { staged: boolean } }
-  | { action: "switchBranch"; session: string; params: BranchChoice }
+  | { action: "switchBranch"; session: string; params: BranchTarget }
   | { action: "startBranch"; session: string; params: { hint: string } };
 
 export interface MockFailure {
@@ -333,6 +334,7 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
         const message = options.commitText?.() ?? "";
         return ok({ message, generated: message !== "" });
       }),
+    canCreateBranch: () => true,
     canSwitch: () => true,
     branches: (session) =>
       run({ action: "branches", session, params: {} }, (repository) => {
@@ -350,10 +352,11 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
       }),
     switchBranch: (session, params) =>
       run({ action: "switchBranch", session, params }, (repository) => {
-        repository.branch = params.name;
-        repository.upstream = params.remote
-          ? { name: params.remote + "/" + params.name, ahead: 0, behind: 0, gone: false }
-          : null;
+        repository.branch = "create" in params ? params.create : params.name;
+        repository.upstream =
+          "remote" in params && params.remote
+            ? { name: params.remote + "/" + params.name, ahead: 0, behind: 0, gone: false }
+            : null;
         return ok(withStatus(repository));
       }),
     startBranch: (session, hint) =>

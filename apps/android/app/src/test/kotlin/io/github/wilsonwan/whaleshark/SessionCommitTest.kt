@@ -603,6 +603,58 @@ class SessionCommitTest : ShellFixture() {
         tag("switch-branch").assertTextEquals("existing-topic").assertHasClickAction()
         press("switch-branch")
         assertEquals(1, fake.params("git.branches").size)
+        tag("branch-search").performTextInput("fresh")
+        settle()
+        compose.onNodeWithText("No matching branches").assertIsDisplayed()
+        assertFalse(exists("create-branch"))
+    }
+
+    @Test
+    fun creatingUsesTheExactNameAndRefreshesTheBranch() = runTest {
+        val fake = openList()
+        fake.features = fake.features + listOf("git-switch", "git-create-branch")
+        fake.files.status = fake.files.status(branch = "main")
+        fake.files.after["git.createBranch"] = fake.files.status(branch = "feature/one")
+        fake.answers("git.branches") {
+            buildJsonObject {
+                putJsonArray("branches") {
+                    addJsonObject {
+                        put("name", "topic/login")
+                        put("remote", JsonNull)
+                        put("inUse", false)
+                    }
+                }
+            }
+        }
+        fake.restart()
+        settle()
+        openChanges()
+        press("switch-branch")
+        tag("branch-search").performTextInput("top")
+        settle()
+        tag("branch-topic/login").assertIsDisplayed()
+        compose.onNodeWithText("New branch top").assertIsDisplayed()
+        tag("branch-search").performTextReplacement("topic/login")
+        settle()
+        assertFalse(exists("create-branch"))
+        for (name in listOf("topic", "topic/login/test")) {
+            tag("branch-search").performTextReplacement(name)
+            settle()
+            compose.onNodeWithText("Name conflicts with a local branch").assertIsDisplayed()
+            assertFalse(exists("create-branch"))
+        }
+        tag("branch-search").performTextReplacement("bad..name")
+        settle()
+        compose.onNodeWithText("Invalid branch name").assertIsDisplayed()
+        assertFalse(exists("create-branch"))
+        tag("branch-search").performTextReplacement("feature/one")
+        settle()
+        press("create-branch")
+        assertEquals(
+            "feature/one",
+            fake.params("git.createBranch").single().getValue("name").jsonPrimitive.content,
+        )
+        tag("switch-branch").assertTextEquals("feature/one")
     }
 
     @Test

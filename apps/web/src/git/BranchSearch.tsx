@@ -1,5 +1,8 @@
 import { Combobox } from "@base-ui/react/combobox";
-import { Check, ChevronDown, Cloud, GitBranch, Search } from "lucide-react";
+import { useState } from "react";
+import { validBase } from "./publish";
+import { plainText } from "./paths";
+import { Check, ChevronDown, Cloud, GitBranch, Plus, Search } from "lucide-react";
 import { PathText } from "./PathText";
 import type { SelectItem } from "../ui/Select";
 
@@ -17,9 +20,45 @@ export function BranchSearch({
   selected: string;
   disabled?: boolean;
   choose: (key: string) => void;
-  switching?: { label: string; open: boolean; toggle: (open: boolean) => void; loading: boolean };
+  switching?: {
+    canCreate: boolean;
+    disabled: boolean;
+    create: (name: string) => void;
+    label: string;
+    open: boolean;
+    toggle: (open: boolean) => void;
+    loading: boolean;
+  };
   notice: React.ReactNode;
 }) {
+  const [query, setQuery] = useState("");
+  const offer =
+    switching?.canCreate &&
+    query !== "" &&
+    query !== current &&
+    !items.some((item) => item.label === query);
+  const conflict =
+    offer &&
+    items.some(
+      ({ group, label }) =>
+        group === "Local branches" &&
+        (label.startsWith(query + "/") || query.startsWith(label + "/")),
+    );
+  const warning =
+    offer && !validBase(query)
+      ? "Invalid branch name"
+      : conflict
+        ? "Name conflicts with a local branch"
+        : null;
+  const create =
+    offer && !warning
+      ? {
+          value: "create",
+          label: "New branch " + query,
+          accessibleName: "New branch " + plainText(query),
+          disabled: switching.disabled,
+        }
+      : null;
   const selectedItem = items.find((item) => item.value === selected);
   return (
     <Combobox.Root
@@ -29,13 +68,16 @@ export function BranchSearch({
         if (details.reason === "item-press") details.cancel();
         else switching.toggle(open);
       }}
-      items={items}
+      items={create ? [...items, create] : items}
+      autoHighlight={!!create}
+      onInputValueChange={setQuery}
       disabled={disabled}
       value={selectedItem ?? null}
       isItemEqualToValue={(a, b) => a.value === b.value}
       itemToStringLabel={(item) => item.label}
       onValueChange={(item) => {
-        if (item) choose(item.value);
+        if (create && item?.value === create.value) switching?.create(query);
+        else if (item) choose(item.value);
       }}
     >
       <Combobox.Trigger
@@ -67,10 +109,15 @@ export function BranchSearch({
                 className="min-w-0 flex-1 bg-transparent text-primary outline-none"
               />
             </label>
+            {warning && (
+              <p role="alert" className="px-3 py-2 text-error">
+                {warning}
+              </p>
+            )}
             <Combobox.Empty className="px-3 text-muted not-empty:py-2">
               {switching?.loading
                 ? "Loading branches…"
-                : switching && notice
+                : warning || (switching && notice)
                   ? null
                   : "No matching branches"}
             </Combobox.Empty>
@@ -88,7 +135,9 @@ export function BranchSearch({
                     disabled={item.disabled}
                     className="flex h-8 cursor-default items-center gap-2 rounded-row px-2 outline-none data-highlighted:bg-hover data-disabled:text-muted"
                   >
-                    {remote ? (
+                    {create && item.value === create.value ? (
+                      <Plus aria-hidden className="size-3.5 shrink-0 text-muted" />
+                    ) : remote ? (
                       <Cloud aria-label="Remote" className="size-3.5 shrink-0 text-muted" />
                     ) : (
                       <GitBranch aria-hidden className="size-3.5 shrink-0 text-muted" />

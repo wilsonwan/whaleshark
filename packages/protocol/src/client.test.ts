@@ -108,6 +108,7 @@ describe("client connection", () => {
           "no-folder",
           "other-computers",
           "git-switch",
+          "git-create-branch",
           "git-folders",
           "git-commits",
           "git-auto-stage",

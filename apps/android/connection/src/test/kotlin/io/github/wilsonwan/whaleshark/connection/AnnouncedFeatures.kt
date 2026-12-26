@@ -12,6 +12,7 @@ internal val announcedFeatures =
         "other-computers",
         "project-icons",
         "git-switch",
+        "git-create-branch",
         "session-links",
         "git-commits",
         "git-auto-stage",

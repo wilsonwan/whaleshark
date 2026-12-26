@@ -42,8 +42,17 @@ function markedKeys(lines: string[]) {
 function refreshAtLogin(path: string, program: string) {
   if (!existsSync(path)) return;
   const text = readBounded(path, 64 * 1024);
-  if (!markedKeys(text.split(/\r?\n/))) return;
-  const next = text.replace(/^Exec="(?:[^"\\]|\\\\(?:\\\\|["`$]))*"/m, () => `Exec=${program}`);
+  const lines = text.split("\n");
+  const entries = lines.map((line) => line.replace(/\r$/, ""));
+  const keys = markedKeys(entries);
+  const offset = keys?.findIndex((line) => line.startsWith("Exec="));
+  if (offset === undefined || offset < 0) return;
+  const index = entries.indexOf("[Desktop Entry]") + 1 + offset;
+  lines[index] = lines[index]!.replace(
+    /^(Exec=[ \t]*)(?:"(?:[^"\\]|\\[stnr]|\\\\(?:\\\\|["`$]))*"|\/(?:[^\s"\\]|\\\\)+)(?=\s|\\[stnr]|$)/,
+    (_, prefix: string) => prefix + program,
+  );
+  const next = lines.join("\n");
   if (next !== text) replace(path, (temporary) => writeFileSync(temporary, next));
 }
 

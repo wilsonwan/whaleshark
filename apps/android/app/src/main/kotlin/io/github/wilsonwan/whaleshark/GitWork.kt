@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
+import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
@@ -26,7 +27,9 @@ import io.github.wilsonwan.whaleshark.protocol.PullCommit
 import io.github.wilsonwan.whaleshark.protocol.PullPlan
 import io.github.wilsonwan.whaleshark.protocol.PullProposal
 import io.github.wilsonwan.whaleshark.protocol.PullReading
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.gitCommit
+import io.github.wilsonwan.whaleshark.protocol.gitCreateBranch
 import io.github.wilsonwan.whaleshark.protocol.gitFetch
 import io.github.wilsonwan.whaleshark.protocol.gitPull
 import io.github.wilsonwan.whaleshark.protocol.gitPush
@@ -551,8 +554,20 @@ internal class GitWork(
     }
 
     fun switchBranch(branch: GitBranch, close: () -> Unit) {
-        if (running != null || branch.inUse || refusal(GitStep.SWITCH) != null) return
-        run(GitStep.SWITCH, { send(gitSwitchBranch(target, branch.name, branch.remote)) }) {
+        if (!branch.inUse) switchBranch(gitSwitchBranch(target, branch.name, branch.remote), close)
+    }
+
+    fun createBranch(name: String, close: () -> Unit) {
+        if (
+            machine.connection?.features?.contains(GIT_CREATE_BRANCH) == true &&
+                validBranchName(name)
+        )
+            switchBranch(gitCreateBranch(target, name), close)
+    }
+
+    private fun switchBranch(call: SessionCall<GitWritten>, close: () -> Unit) {
+        if (running != null || refusal(GitStep.SWITCH) != null) return
+        run(GitStep.SWITCH, { send(call) }) {
             changes.take(it.status)
             close()
         }

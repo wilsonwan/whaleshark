@@ -8645,6 +8645,10 @@ export const methodExamples: Record<
     ],
     result: [{ status: statusAfterWrite }, { status: null }],
   },
+  "git.createBranch": {
+    params: [{ target: gitSessionTarget, name: "topic/one" }],
+    result: [{ status: statusAfterWrite }, { status: null }],
+  },
   "git.startBranch": gitStartBranch,
   "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,

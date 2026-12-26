@@ -274,6 +274,7 @@ fun gitDiff(
 private fun Fields.statusAfter() = orNull("status") { _, _ -> readGitStatus(fields("status")) }
 
 const val GIT_SWITCH = "git-switch"
+const val GIT_CREATE_BRANCH = "git-create-branch"
 
 data class GitBranch(val name: String, val remote: String?, val inUse: Boolean) {
     val label
@@ -290,6 +291,15 @@ fun gitSwitchBranch(target: FileTarget, name: String, remote: String?) =
             fileTarget(target)
             put("name", name)
             put("remote", remote)
+        },
+    )
+
+fun gitCreateBranch(target: FileTarget, name: String) =
+    SessionCall(
+        GitWrites.createBranch,
+        buildJsonObject {
+            fileTarget(target)
+            put("name", name)
         },
     )
 
@@ -315,6 +325,7 @@ object GitWrites {
             }
         }
     val switchBranch = SessionMethod("git.switchBranch", ::written)
+    val createBranch = SessionMethod("git.createBranch", ::written)
     val putOnGitHub = SessionMethod("git.putOnGitHub", ::written)
     val owners =
         SessionMethod("git.repositoryOwners") { f ->
