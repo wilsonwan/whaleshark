@@ -81,6 +81,7 @@ import {
   openFilePalette,
   openPalette,
   openSettings,
+  openSettingsOnce,
 } from "../shell/overlays";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
@@ -128,7 +129,7 @@ const definitions: readonly Command[] = [
     words: ["preferences", "options", "appearance"],
     shortcut: "Ctrl+,",
     available: always,
-    run: () => openSettings(announceUpdate() ? "about" : undefined),
+    run: () => (announceUpdate() ? openSettingsOnce("about") : openSettings()),
   },
   {
     id: "settings.shortcuts",

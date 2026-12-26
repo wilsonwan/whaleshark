@@ -197,6 +197,8 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 }
 
 let settingsInvoker: HTMLElement | null = null;
+/** A page that opened by itself, and the page that Settings returns to the next time. */
+let passing: { page: SettingsPage; before: SettingsPage | null } | null = null;
 const inSettings = () => currentView(getHistory()).kind === "settings";
 const requests = new WeakMap<View, Overlays>();
 
@@ -213,6 +215,9 @@ subscribeHistory(() => {
       },
     );
   } else if (view.kind !== "settings" && current.settings) {
+    if (passing && current.settings === passing.page)
+      current = { ...current, settings: null, lastSettings: passing.before };
+    passing = null;
     publish(closed);
   }
 });
@@ -239,6 +244,13 @@ export function openSettings(page?: SettingsPage, setting?: string, because?: st
       setting: { name: setting, at: ++finds, ...(because !== undefined && { because }) },
     }),
   });
+}
+
+/** Opens a page that the person did not choose, so Settings does not return to it. */
+export function openSettingsOnce(page: SettingsPage) {
+  const before = passing ? passing.before : current.lastSettings;
+  openSettings(page);
+  passing = { page, before };
 }
 
 export function openWordList(machine: string, project: string | null, route: string | undefined) {
