@@ -79,6 +79,7 @@ export class PiConversation {
     this.#opened = resolve;
   });
   #commands?: string;
+  #commandsUnavailable = false;
   #extensions = new Set<string>();
   #commandId?: string;
   #startupCommands?: string;
@@ -162,7 +163,12 @@ export class PiConversation {
         this.#rpc,
         this.#output,
         () => (this.#selection.switching ? undefined : !!this.#selection.current?.images),
-        (name) => (this.#commands === undefined ? undefined : this.#extensions.has(name)),
+        (name, command) => {
+          if (this.#extensions.has(name)) return true;
+          if (!command) return false;
+          if (this.#commandsUnavailable) return true;
+          return this.#commands === undefined ? undefined : false;
+        },
         () => this.#finish(active),
       ),
       turn: new PiTurn(++this.#number, {
@@ -464,13 +470,20 @@ export class PiConversation {
     const id = this.#rpc.send("get_commands", (record) => {
       if (startup) this.#startupCommands = undefined;
       else this.#commandId = undefined;
-      if (!record.success || !fields(record.data)) return;
-      const list = piCommands(record.data.commands, this.#output.clean, this.#output.drop);
-      if (!list) return;
+      const list =
+        record.success && fields(record.data)
+          ? piCommands(record.data.commands, this.#output.clean, this.#output.drop)
+          : undefined;
+      if (!list) {
+        this.#commandsUnavailable = true;
+        this.#active?.steering.flush();
+        return;
+      }
       if (this.#startupCommands) {
         this.#rpc.discard(this.#startupCommands);
         this.#startupCommands = undefined;
       }
+      this.#commandsUnavailable = false;
       this.#extensions = list.extensions;
       const encoded = JSON.stringify(list.commands);
       if (encoded === this.#commands) return;

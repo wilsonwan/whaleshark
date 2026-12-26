@@ -3339,8 +3339,7 @@ export class Sessions implements ToolSessions {
   }
 
   #readAgain(live: Live): void {
-    const { fast, ultracode, id } = live.record;
-    live.record = { ...this.#store.session(id)!, fast, ultracode };
+    live.record = this.#store.session(live.record.id)!;
     this.#forgetShown(live);
     this.#put(live);
   }
@@ -3397,8 +3396,7 @@ export class Sessions implements ToolSessions {
       this.#points.setHead(next, false);
       this.#store.endWorktreeTurn(this.#store.session(id)!, now);
     });
-    const { fast, ultracode } = record;
-    const copied = this.#live({ ...this.#store.session(id)!, fast, ultracode });
+    const copied = this.#live(this.#store.session(id)!);
     this.#sessions.set(id, copied);
     this.#put(copied);
     this.#options.log(`Copied session ${session} to ${id}`);
@@ -4499,6 +4497,8 @@ export class Sessions implements ToolSessions {
       const changes = this.#modeChanges(latest, mode);
       const model = startAnew ? latest.record.model : null;
       const thinkingLevel = startAnew ? latest.record.thinkingLevel : null;
+      const ultracode = startAnew ? latest.record.ultracode : undefined;
+      const fast = startAnew ? latest.record.fast : undefined;
       const { handover, leftOut, kept } = record;
       const earlierAgents = [from, ...(latest.record.earlierAgents ?? [])]
         .filter(
@@ -4519,6 +4519,8 @@ export class Sessions implements ToolSessions {
           earlierAgents,
           model,
           thinkingLevel,
+          fast,
+          ultracode,
           mode,
           seq: item.seq,
           pendingHandover: giveSummary === false ? undefined : item.seq,
@@ -4540,8 +4542,8 @@ export class Sessions implements ToolSessions {
         wentBack: undefined,
         model,
         thinkingLevel,
-        ultracode: startAnew ? latest.record.ultracode : undefined,
-        fast: startAnew ? latest.record.fast : undefined,
+        ultracode,
+        fast,
         context: null,
         plan: undefined,
         limit: undefined,
@@ -4746,16 +4748,15 @@ export class Sessions implements ToolSessions {
     ultracode?: boolean,
     fast?: boolean,
   ): void {
-    inTransaction(this.#options.db, () =>
-      this.#store.setModel(live.record.id, model, thinkingLevel),
-    );
-    live.record = {
+    const next = {
       ...live.record,
       model,
       thinkingLevel,
       ultracode,
       fast: fast ?? live.record.fast,
     };
+    inTransaction(this.#options.db, () => this.#store.setModel(next));
+    live.record = next;
     live.suggestion = undefined;
     this.#put(live);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);

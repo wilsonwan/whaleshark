@@ -35,6 +35,7 @@ import { StreamBatch } from "./stream-batch.ts";
 import {
   autoCompactText,
   compactErrorText,
+  failingCompactCommand,
   contextTokensAfterCompaction,
   contextTokensBeforeCompaction,
   contextWindow,
@@ -1066,6 +1067,17 @@ describe("compaction and the context figure", () => {
     expect(ofType(run, "turn-ended")).toHaveLength(1);
   });
 
+  test("only manual compaction failure overrides command success", async () => {
+    const run = await openSession("full-access");
+    const manual = await turn(run, failingCompactCommand);
+    const automatic = await turn(run, "compact-fail");
+    expect([manual, automatic]).toMatchObject([
+      { outcome: "failed", error: compactErrorText },
+      { outcome: "done" },
+    ]);
+    expect(compactionItems(run).at(-1)).toMatchObject({ trigger: "auto", status: "failed" });
+  });
+
   test("compact-auto: an auto compaction inside the user's turn, between its texts, and compact-fail fails with the stand-in's error", async () => {
     const run = await openSession("full-access");
     await turn(run, "compact-auto");
@@ -1250,6 +1262,22 @@ test("Claude Code reports only each turn's increments and gives the rounding rem
 });
 
 describe("a copy of a conversation", () => {
+  test.each([false, true])(
+    "manual compaction saves the copy's reference (at a point: %s)",
+    async (atPoint) => {
+      const original = await openSession("full-access");
+      await turn(original, "remember one");
+      const reference = ofType(original, "reference")[0]!.reference;
+      const copy = await openSession("full-access", true, {
+        copyOf: { reference, ...(atPoint && { upTo: ofType(original, "point")[0]!.point }) },
+      });
+      await turn(copy, "/compact");
+      expect(compactionItems(copy).at(-1)?.status).toBe("done");
+      expect(ofType(copy, "reference")).toHaveLength(1);
+      expect(ofType(copy, "reference")[0]!.reference).not.toBe(reference);
+    },
+  );
+
   test("has its own reference, knows the original and reports only its own usage", async () => {
     const original = await openSession("full-access");
     await turn(original, "mode");

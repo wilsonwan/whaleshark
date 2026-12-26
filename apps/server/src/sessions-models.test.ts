@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vite-plus/test";
 import { lateModelSwitchText } from "./session-errors.ts";
+import { SessionStore } from "./session-store.ts";
 import { modeSwitchMs } from "./sessions.ts";
 import {
   setup,
@@ -16,6 +17,66 @@ function storedModel(db: DatabaseSync, id: string) {
 }
 
 describe("choosing a model", () => {
+  test("Codex keeps Fast mode across a restart before its first prompt", async () => {
+    const agent = "codex";
+    const first = setup({ agent });
+    const { id } = first.sessions.start({
+      project: projectId,
+      agent,
+      model: "large",
+      fast: true,
+    }).session;
+    await first.sessions.close();
+    const next = setup({ db: first.db, agent });
+    next.sessions.send({ session: id, text: "go" });
+    await tick();
+    expect(next.opened[0]?.options.fast).toBe(true);
+  });
+
+  test.each(["start", "change", "disable", "switch model"])(
+    "Claude Code choices survive a restart after %s",
+    async (action) => {
+      const agent = "claudecode";
+      const first = setup({ agent });
+      const { id } = first.sessions.start({
+        project: projectId,
+        agent,
+        model: "large",
+        fast: action !== "change",
+        ultracode: action !== "change",
+      }).session;
+      if (action === "disable")
+        expect(new SessionStore(first.db).session(id)).toMatchObject({
+          fast: true,
+          ultracode: true,
+        });
+      if (action !== "start") {
+        first.listing.models = first.listing.models.map((model) => ({ ...model, fast: true }));
+        await first.sessions.setModel({
+          session: id,
+          model: action === "switch model" ? "small" : "large",
+          thinkingLevel: null,
+          ...(action !== "switch model" && {
+            fast: action === "change",
+            ultracode: action === "change",
+          }),
+        });
+      }
+      first.sessions.send({ session: id, text: "go" });
+      await tick();
+      first.report({ type: "reference", reference: "original" });
+      first.report({ type: "turn-ended", outcome: "done" });
+      await first.sessions.close();
+      const next = setup({ db: first.db, agent });
+      next.sessions.send({ session: id, text: "again" });
+      await tick();
+      const options = next.opened[0]?.options;
+      expect(options?.reference).toBe("original");
+      expect(!!options?.fast).toBe(action === "start" || action === "change");
+      expect(!!options?.ultracode).toBe(action !== "disable");
+    },
+  );
+
   test("a start with a model and a level stores both, and the agent opens with them", async () => {
     const { sessions, db, opened } = setup();
     const { session } = sessions.start({

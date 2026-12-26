@@ -15,7 +15,12 @@ import {
 } from "./opencode-models.ts";
 import { clearOpenCodeInbox, OpenCodeSteering } from "./opencode-steering.ts";
 import { interrupt, replaceChildRules, stopChildren } from "./opencode-children.ts";
-import type { AgentCommand, Answer, PermissionMode } from "@whaleshark/protocol";
+import {
+  startsWithCommand,
+  type AgentCommand,
+  type Answer,
+  type PermissionMode,
+} from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
 import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
 import { onlyToolsRules, permissions, type Rule } from "./opencode-permissions.ts";
@@ -40,7 +45,14 @@ import {
   minimumVersions,
   readProgramVersion,
 } from "./agent-versions.ts";
-import { fields, lostTouch, maxEventBytes, OpenCodeError, readEvents } from "./opencode-http.ts";
+import {
+  fields,
+  lostTouch,
+  maxEventBytes,
+  OpenCodeError,
+  readEvents,
+  requestMs,
+} from "./opencode-http.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
@@ -231,6 +243,9 @@ type Turn = {
 };
 
 type Recovery = {
+  deadline?: unknown;
+  terminal?: string;
+  live?: boolean;
   buffered: string[];
   bytes: number;
   timer?: unknown;
@@ -733,16 +748,17 @@ export class OpenCodeSession {
       let config: unknown;
       let commands: AgentCommand[] | undefined;
       let command;
+      const possibleCommand = text !== undefined && startsWithCommand(text);
       do {
         await this.#waitForModel();
-        if (text?.startsWith("/")) while (this.#reading) await this.#reading;
+        if (possibleCommand) while (this.#reading) await this.#reading;
         commands = this.#commands;
         command = text === undefined ? undefined : commandFor(text, commands);
         if (command) config = await http.get("/config");
         if (this.closed || turn.stopping) break;
       } while (
         this.#modelChanges.size ||
-        (text?.startsWith("/") && (this.#reading || commands !== this.#commands))
+        (possibleCommand && (this.#reading || commands !== this.#commands))
       );
       if (command) {
         if (!Array.isArray(config))
@@ -891,8 +907,10 @@ export class OpenCodeSession {
 
   #flush(turn: Turn, recovery: Recovery, replay: "steps" | "all" = "all"): void {
     this.#clock.clearTimeout(recovery.timer);
+    this.#clock.clearTimeout(recovery.deadline);
     if (turn.recovery !== recovery || this.#turn !== turn) return;
     turn.recovery = undefined;
+    if (recovery.terminal) recovery.buffered.push(recovery.terminal);
     for (const text of recovery.buffered) {
       if (this.#turn !== turn) break;
       this.#event(text, replay);
@@ -900,11 +918,19 @@ export class OpenCodeSession {
   }
 
   #recover(turn: Turn): void {
+    if (turn.recovery?.terminal) return;
     if (turn.recovery) this.#flush(turn, turn.recovery);
     if (turn !== this.#turn) return;
     const recovery: Recovery = { buffered: [], bytes: 0 };
     turn.mapping.compactions.beginRecovery();
     turn.recovery = recovery;
+    recovery.deadline = this.#clock.setTimeout(() => {
+      if (turn.recovery === recovery)
+        this.#fail(
+          new OpenCodeError("OpenCode did not return the conversation within 30 seconds."),
+          turn,
+        );
+    }, requestMs);
     turn.recoverRequests = true;
     this.#recoverRequests(turn);
     void this.#rebuild(turn, recovery)
@@ -1034,7 +1060,7 @@ export class OpenCodeSession {
     return false;
   }
 
-  #event(text: string, replay?: "steps" | "all"): void {
+  #event(text: string, replay?: "steps" | "all" | "live"): void {
     if (this.#closed) return;
     const { http } = this.#server;
     const value = http.parse(text);
@@ -1197,16 +1223,33 @@ export class OpenCodeSession {
         return;
       return turn.requests?.event(type, payload, this.#id, turn.stopping);
     }
-    if (turn.recovery) {
+    if (turn.recovery && (!replay || replay === "live")) {
       const recovery = turn.recovery;
-      recovery.bytes += Buffer.byteLength(text);
-      if (recovery.bytes <= maxEventBytes && type !== "session.execution.interrupted") {
-        recovery.buffered.push(text);
-        recovery.timer ??= this.#clock.setTimeout(() => this.#flush(turn, recovery), 1000);
+      if (
+        type === "session.idle" ||
+        type === "session.execution.succeeded" ||
+        type === "session.execution.failed" ||
+        (type === "session.execution.interrupted" && !turn.stopping)
+      ) {
+        recovery.terminal ??= text;
         return;
       }
-      this.#flush(turn, recovery);
-      if (this.#turn !== turn) return;
+      if (!recovery.live || !turn.mapping.continuesText(type, data)) {
+        recovery.bytes += Buffer.byteLength(text);
+        if (recovery.bytes <= maxEventBytes && type !== "session.execution.interrupted") {
+          recovery.buffered.push(text);
+          recovery.timer ??= this.#clock.setTimeout(() => {
+            if (turn.recovery !== recovery || this.#turn !== turn || turn.phase !== "running")
+              return;
+            recovery.live = true;
+            recovery.bytes = 0;
+            for (const event of recovery.buffered.splice(0)) this.#event(event, "live");
+          }, 1000);
+          return;
+        }
+        this.#flush(turn, recovery);
+        if (this.#turn !== turn) return;
+      }
     }
     if (
       turn.phase !== "running" &&

@@ -114,6 +114,7 @@ export class ClaudeCodeMapping {
   #discarding = false;
   #refused = new Set<string>();
   #compactionAsked = false;
+  #manualFailure?: string;
   #compaction: { key: string; trigger: CompactionTrigger } | undefined;
   #compactions = 0;
   #localOutputs = 0;
@@ -233,6 +234,7 @@ export class ClaudeCodeMapping {
     this.#tools.clear();
     this.#refused.clear();
     this.#interrupted = false;
+    this.#manualFailure = undefined;
     this.#compactionAsked = false;
     this.#compaction = undefined;
   }
@@ -547,7 +549,9 @@ export class ClaudeCodeMapping {
         typeof message.compact_error === "string" && /\S/u.test(message.compact_error)
           ? this.#sink.clean.cut(message.compact_error, maxCompactionErrorLength)
           : compactionFailedText;
-      return this.#endCompaction("failed", { error }, this.#openTrigger());
+      const trigger = this.#openTrigger();
+      if (trigger === "manual") this.#manualFailure = error;
+      return this.#endCompaction("failed", { error }, trigger);
     }
     if (message.status !== "compacting" || this.#compaction !== undefined) return;
     this.#sink.compactionStarting();
@@ -650,7 +654,10 @@ export class ClaudeCodeMapping {
 
   #turnEnd(message: Fields): ReportedTurnEnd {
     if (this.#interrupted) return { outcome: "interrupted" };
-    if (message.subtype === "success" && message.is_error !== true) return { outcome: "done" };
+    if (message.subtype === "success" && message.is_error !== true)
+      return this.#manualFailure === undefined
+        ? { outcome: "done" }
+        : { outcome: "failed", error: this.#manualFailure };
     if (typeof message.result === "string" && /\S/u.test(message.result)) {
       return { outcome: "failed", error: message.result };
     }

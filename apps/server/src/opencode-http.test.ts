@@ -1278,13 +1278,107 @@ test("scrubs JSON escapes in keys, errors and raw logs and omits split delta val
   ).toBe(true);
 });
 
-test("a waiting page does not delay live output past the recovery deadline", async () => {
+test.each([
+  { started: true, event: "session.execution.succeeded", outcome: "done" },
+  { started: false, event: "session.execution.succeeded", outcome: "done" },
+  { started: true, event: "session.idle", outcome: "done" },
+  { started: true, event: "session.execution.failed", outcome: "failed" },
+  { started: true, event: "session.execution.interrupted", outcome: "interrupted" },
+])(
+  "slow history restores the answer before $event (start seen: $started)",
+  async ({ started, event, outcome }) => {
+    const page = pendingReply();
+    const { session, begin, reconnect, send, events, id, raw, clock } = transport({
+      page: () => page.promise,
+    });
+    await session.startTurn("test");
+    if (started) begin();
+    await reconnect();
+    send(event, { reason: "user", error: { type: "provider", message: "No." } });
+    await waitFor(() => expect(raw.some((line) => line.includes(event))).toBe(true));
+    clock.advance(1200);
+    page.resolve(
+      Response.json({
+        data: [
+          {
+            type: "assistant",
+            id: livePart.assistantMessageID,
+            model: { id: "sample", providerID: "test" },
+            time: { created: 1, completed: 2 },
+            content: [{ type: "text", text: "Recovered" }],
+          },
+          { type: "user", id: id() },
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(events.slice(-2)).toMatchObject([{ content: { text: "Recovered" } }, { outcome }]),
+    );
+    await session.close();
+  },
+);
+
+test("slow history puts the missed answer before the live answer", async () => {
+  const page = pendingReply();
+  const f = transport({ page: () => page.promise });
+  await f.session.startTurn("test");
+  f.begin();
+  await f.reconnect();
+  f.send("session.text.ended", { ...livePart, text: "second" });
+  f.send("session.execution.succeeded");
+  await waitFor(() =>
+    expect(f.raw.some((line) => line.includes("session.execution.succeeded"))).toBe(true),
+  );
+  f.clock.advance(1200);
+  page.resolve(
+    Response.json({
+      data: [
+        ...[
+          ["msg_current", "second"],
+          ["msg_first", "first"],
+        ].map(([id, text]) => ({
+          type: "assistant",
+          id,
+          model: { id: "sample", providerID: "test" },
+          time: { created: 1, completed: 2 },
+          content: [{ type: "text", text }],
+        })),
+        { type: "user", id: f.id() },
+      ],
+    }),
+  );
+  await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+  expect(f.events.filter((e) => e.type === "item-added")).toMatchObject([
+    { content: { text: "first" } },
+    { content: { text: "second" } },
+  ]);
+  await f.session.close();
+});
+
+test("a stalled history lookup fails instead of confirming an unseen answer", async () => {
+  const page = pendingReply();
+  const { session, reconnect, send, raw, clock, events } = transport({ page: () => page.promise });
+  await session.startTurn("test");
+  await reconnect();
+  send("session.execution.succeeded");
+  await waitFor(() =>
+    expect(raw.some((line) => line.includes("session.execution.succeeded"))).toBe(true),
+  );
+  clock.advance(30_000);
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "failed" }));
+  page.resolve(Response.json({ data: [] }));
+  await session.close();
+});
+
+test("a waiting page does not delay updates to visible text past the recovery deadline", async () => {
   const page = pendingReply();
   const { session, begin, reconnect, send, events, clock, raw } = transport({
     page: () => page.promise,
   });
   await session.startTurn("test");
   begin();
+  send("session.text.delta", { ...livePart, delta: "af" });
+  await waitFor(() => expect(events.at(-1)?.type).toBe("text-appended"));
   await reconnect();
   send("session.text.ended", { ...livePart, text: "after" });
   send("session.execution.succeeded");
@@ -1292,13 +1386,11 @@ test("a waiting page does not delay live output past the recovery deadline", asy
     expect(raw.some((line) => line.includes("session.execution.succeeded"))).toBe(true),
   );
   clock.advance(999);
-  expect(events.at(-1)?.type).toBe("commands");
+  expect(events.at(-1)?.type).toBe("text-appended");
   clock.advance(1);
-  expect(events.slice(2)).toMatchObject([
-    { type: "item-added", content: { text: "after" } },
-    { outcome: "done" },
-  ]);
+  expect(events.at(-1)).toMatchObject({ type: "item-changed", content: { text: "after" } });
   page.resolve(Response.json({ data: [] }));
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
   await session.close();
 });
 
@@ -2009,10 +2101,58 @@ test("an unconfirmed steer closes the private server and fails the turn", async 
   expect(f.events.some((e) => e.type === "message-taken")).toBe(false);
 });
 
+test("a prompt starting with a path need not wait for a command refresh", async () => {
+  const page = pendingReply();
+  let reads = 0;
+  const f = transport({
+    route(path) {
+      if (path === "/command" && ++reads > 1) return page.promise;
+    },
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+  f.send("command.updated");
+  await waitFor(() => expect(reads).toBe(2));
+  const started = f.session.startTurn("/project/src/main.ts is the right file");
+  await waitFor(() => expect(f.raw.filter((line) => line.includes("/prompt"))).toHaveLength(2));
+  page.resolve(Response.json({ data: [] }));
+  await started;
+  f.begin();
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.filter((e) => e.type === "turn-ended")).toHaveLength(2));
+  await f.session.close();
+});
+
+test("a command refresh does not hold up a path or the next steer", async () => {
+  const page = pendingReply();
+  let reads = 0;
+  const f = transport({
+    route(path, init) {
+      if (path === "/command" && ++reads > 1) return page.promise;
+      if (path.endsWith("/prompt") && JSON.parse(init.body as string).resume === false)
+        return Response.json({}, { status: 400 });
+    },
+  });
+  await f.session.startTurn("start");
+  f.begin();
+  f.send("command.updated");
+  await waitFor(() => expect(reads).toBe(2));
+  f.session.steer("path", "/project/src/main.ts is the right file", []);
+  f.session.steer("stop", "Stop editing that file", []);
+  await waitFor(() => expect(f.raw.filter((line) => line.includes("/prompt"))).toHaveLength(3));
+  page.resolve(Response.json({ data: [] }));
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+  await f.session.close();
+});
+
 test("a steered command, a refused steer and invalid input stay untaken", async () => {
   const f = transport({
     route(path, init) {
-      if (path === "/command") return Response.json({ data: [{ name: "review" }] });
+      if (path === "/command")
+        return Response.json({ data: [{ name: "review" }, { name: "git:commit/all" }] });
       if (path.endsWith("/prompt") && JSON.parse(init.body as string).resume === false)
         return Response.json({}, { status: 400 });
     },
@@ -2020,6 +2160,7 @@ test("a steered command, a refused steer and invalid input stay untaken", async 
   await f.session.startTurn("start");
   f.begin();
   f.session.steer("command", "/review", []);
+  f.session.steer("nested", "/git:commit/all args", []);
   f.session.steer("invalid", "", []);
   f.session.steer("refused", "refuse", []);
   await waitFor(() => expect(f.logs).toHaveLength(2));
