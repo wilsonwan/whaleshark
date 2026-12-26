@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.Reply
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -45,7 +46,11 @@ internal fun protocol(
 ) =
     ScriptedServer().apply {
         greeting = Hello(major, features, AppInfo("server", version))
-        answer = { Reply.Success(it.id, directory(1)) }
+        answer = {
+            if (it.method == "server.activity")
+                Reply.Failure(it.id, ReplyError("unknown_method", "Unknown method."))
+            else Reply.Success(it.id, directory(1))
+        }
     }
 
 internal class Scripts {

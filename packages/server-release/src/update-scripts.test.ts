@@ -63,6 +63,17 @@ const environment = (env: Record<string, string> = {}) => ({
 const handOver = (id: string, options: Partial<HandOver> = {}) =>
   run(handOverScript(release, "x64", id, { by: "person", now: false, ...options }));
 
+function interruptPublication(
+  id: string,
+  options: Partial<HandOver> = {},
+  before = 'mkdir -p "$config/systemd/user"',
+) {
+  const start = handOverScript(release, "x64", id, { by: "person", now: false, ...options });
+  const interrupted = start.replace(before, () => `kill -KILL $$\n${before}`);
+  expect(run(interrupted).status).toBeNull();
+  expect(readlinkSync(join(program(), ".update"))).toBe(`.update-${id}`);
+}
+
 const lines = () =>
   run(probeScript)
     .stdout.split("\n")
@@ -114,6 +125,103 @@ describe.skipIf(process.platform !== "linux")("on the computer", () => {
     expect(calls()).toContain(`--user restart ${unit}`);
     expect(statSync(job(first)).mode & 0o077).toBe(0);
     expect(statSync(join(job(first), "env")).mode & 0o077).toBe(0);
+  });
+
+  test("a handover interrupted after publishing the link can be retried", () => {
+    interruptPublication(first);
+    expect(existsSync(unitFile())).toBe(false);
+    expect(lines()).toEqual([
+      "update=none",
+      `result=failed ${version} The service manager there did not take the update.`,
+    ]);
+    expect(handOver(second).status).toBe(0);
+    expect(lines()[0]).toBe(`update=${second} person download ${version}`);
+    expect(calls()).toContain(`--user restart ${unit}`);
+  });
+
+  test("a previous unit cannot run an interrupted replacement", () => {
+    expect(handOver(first, { by: "itself" }).status).toBe(0);
+    interruptPublication(second, { replaces: first });
+    expect(readFileSync(unitFile(), "utf8")).toContain(job(first));
+    expect(lines()[0]).toBe("update=none");
+  });
+
+  test.each(["idle", "pending", "failed"])("reload an interrupted replacement (%s)", (state) => {
+    script(
+      "systemctl",
+      `case "$2" in
+  is-enabled) echo enabled ;;
+  show) echo ActiveState=inactive; if [ -e "$HOME/pending" ]; then echo Job=42; fi ;;
+  daemon-reload)
+    if [ -e "$HOME/loaded" ]; then
+      test -L "${program()}"/.handover-probe-* || exit 1
+      case "${state}" in failed) exit 1 ;; pending) touch "$HOME/pending" ;; esac
+    fi
+    cp "${unitFile()}" "$HOME/loaded" ;;
+  start) cp "$HOME/loaded" "$HOME/started" ;;
+esac`,
+    );
+    expect(handOver(first, { by: "itself" }).status).toBe(0);
+    writeFileSync(join(job(first), "state"), "wait");
+    interruptPublication(second, { replaces: first }, "systemctl --user daemon-reload &&");
+    expect(readFileSync(join(home, "loaded"), "utf8")).toContain(job(first));
+    expect(readFileSync(unitFile(), "utf8")).toContain(job(second));
+    const result = lines();
+    if (state === "failed") {
+      expect(result).toEqual([
+        "update=none",
+        `result=failed ${version} The service manager there did not take the update.`,
+      ]);
+    } else expect(result[0]).toContain(second);
+    if (state === "idle")
+      expect(readFileSync(join(home, "started"), "utf8")).toContain(job(second));
+    else expect(existsSync(join(home, "started"))).toBe(false);
+  });
+
+  test("a probe during publication leaves the handover alone", () => {
+    script("probe", probeScript);
+    script(
+      "mv",
+      `/bin/mv "$@" || exit 1
+if [ "$3" = "${program()}/.update" ]; then probe > "$HOME/probe"; fi`,
+    );
+    expect(handOver(first).status).toBe(0);
+    expect(readFileSync(join(home, "probe"), "utf8")).toContain(`update=${first} person download`);
+    expect(lines()[0]).toContain(first);
+  });
+
+  test("a service file left disabled and inactive cannot keep a job waiting", () => {
+    expect(handOver(first).status).toBe(0);
+    script(
+      "systemctl",
+      'case "$2" in is-enabled) echo disabled ;; show) echo ActiveState=inactive ;; esac',
+    );
+    expect(lines()[0]).toBe("update=none");
+    expect(handOver(second).status).toBe(0);
+  });
+
+  test("a handover interrupted after enable starts only when no start is pending", () => {
+    interruptPublication(first, {}, 'systemctl --user restart "$unit"');
+    expect(calls()).toContain(`--user enable ${unit}`);
+    expect(calls()).not.toContain(`--user restart ${unit}`);
+    script(
+      "systemctl",
+      `echo "$*" >> "$HOME/calls"
+case "$2" in
+  is-enabled) echo enabled ;;
+  show) echo ActiveState=inactive; if [ -e "$HOME/pending" ]; then echo Job=42; fi ;;
+  start) test -L "${program()}"/.handover-probe-* ;;
+esac`,
+    );
+    writeFileSync(join(home, "pending"), "");
+    expect(lines()[0]).toContain(first);
+    expect(calls()).not.toContain(`--user start ${unit}`);
+    rmSync(join(home, "pending"));
+    expect(lines()[0]).toContain(first);
+    expect(calls()).toContain(`--user start ${unit}`);
+    writeFileSync(join(job(first), "starts"), "1");
+    expect(lines()[0]).toContain(first);
+    expect(calls().match(/--user start /g)).toHaveLength(1);
   });
 
   test("the service downloads, checks and starts the updater of the new server", () => {
