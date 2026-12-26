@@ -52,6 +52,8 @@ internal class McpHub(
 
     fun shared(server: String) = shared?.find { it.server == server }
 
+    fun moveKey(server: String) = "${computer.computer}/$server"
+
     fun moved(server: String) = here?.moved?.find { it.server == server }
 
     fun leavesOut(server: String, scope: McpScope? = null, id: String? = null) =
@@ -193,6 +195,10 @@ internal class HubMcpBook(
     fun leaveOut(place: McpHub, what: HubMcpOut, out: Boolean) =
         change(what.server, place.computer.computer, HubMcp.leaveOut(what, out))
 
+    suspend fun shareImport(place: McpHub, server: McpServer) =
+        computers.changeMcp(place.hub.computer, HubMcp.share(server.id, null, app())) is
+            SessionResult.Success
+
     fun share(place: McpHub, server: String, with: List<String>?) =
         change(server, place.hub.computer, HubMcp.share(server, with, app()))
 
@@ -239,21 +245,51 @@ internal class HubMcpBook(
         done: (McpServer) -> Unit,
     ) =
         changes.run(HAND_OVER, done) {
-            val given = McpDefinition(name, enabled = true, server.transport)
-            val call = HubMcp.add(given, with, app(), moved = true)
-            val added = computers.changeMcp(place.hub.computer, call)
-            if (added is SessionResult.Success) {
-                val move = HubMcp.move(server.id, added.value.id)
-                if (computers.changeMcp(place.computer.computer, move) is SessionResult.Failure)
-                    changes.fail(
-                        server.id,
-                        "Added on the hub, but ${place.computer.name} did not hear of it. Switch ${server.name} off here yourself.",
+            transfer(place, server, name, with, place.moveKey(server.id))
+        }
+
+    private suspend fun transfer(
+        place: McpHub,
+        server: McpServer,
+        name: String,
+        with: List<String>?,
+        error: String,
+    ): SessionResult<McpServer> {
+        val given = McpDefinition(name, enabled = true, server.transport)
+        val call = HubMcp.add(given, with, app(), moved = true)
+        val added = computers.changeMcp(place.hub.computer, call)
+        if (added is SessionResult.Success) {
+            val move = HubMcp.move(server.id, added.value.id)
+            if (computers.changeMcp(place.computer.computer, move) is SessionResult.Failure)
+                changes.fail(
+                    error,
+                    "Added on the hub, but ${place.computer.name} did not hear of it. Switch ${server.name} off there yourself.",
+                )
+        }
+        return added
+    }
+
+    fun moveAll(moves: List<Pair<McpHub, McpServer>>) =
+        changes.run(ALL) {
+            for ((place, server) in moves) {
+                val result =
+                    if (place.isHub)
+                        computers.changeMcp(
+                            place.hub.computer,
+                            HubMcp.share(server.id, null, app()),
+                        )
+                    else transfer(place, server, server.name, null, ALL)
+                if (result is SessionResult.Failure)
+                    return@run SessionResult.Failure(
+                        "${server.name} on ${place.computer.name}. ${result.message}"
                     )
+                if (changes.problem(ALL) != null) break
             }
-            added
+            SessionResult.Success(Unit)
         }
 
     companion object {
+        const val ALL = "move-all"
         const val ADD = "add"
         const val HAND_OVER = "hand-over"
     }

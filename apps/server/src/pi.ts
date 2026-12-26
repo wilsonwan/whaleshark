@@ -6,6 +6,7 @@ import { extensionExists, giveTools, piExtension } from "./pi-grant.ts";
 import { PiOutput } from "./pi-output.ts";
 import { listPiModels, piDefaults } from "./pi-models.ts";
 import {
+  prepareCopy,
   OnlyToolsError,
   type AgentAdapter,
   type AdapterOpenOptions,
@@ -114,7 +115,8 @@ export function piAdapter(
     },
     async open(input) {
       const open = { ...input, env: piEnvironment(input.env) };
-      const checked = await piVersion(locate(open.env), open.env, clock);
+      const checked = await piVersion(locate(open.env), open.env, clock, open.openingSignal);
+      open.openingSignal?.throwIfAborted();
       if (checked.state !== "ready") throw new Error(checked.message);
       const { program, version } = checked;
       open.log(
@@ -227,10 +229,12 @@ async function startPi(
     await process.close();
   }
 
-  if (open.onlyTools && !(await handover)) {
-    await close();
-    throw new OnlyToolsError("Pi", "Pi did not show that it uses only the reading tools");
-  }
+  if (open.onlyTools)
+    await prepareCopy(open.openingSignal, close, async () => {
+      if (await handover) return;
+      await close();
+      throw new OnlyToolsError("Pi", "Pi did not show that it uses only the reading tools");
+    });
 
   return {
     get closing() {

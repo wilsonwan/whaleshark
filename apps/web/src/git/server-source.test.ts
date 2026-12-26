@@ -113,8 +113,17 @@ describe("the actions", () => {
     expect(source.canSwitch()).toBe(true);
     void source.switchBranch("s1", { name: "topic", remote: "origin", inUse: false });
     expect(fake.requests[0]?.params).toEqual({ target, name: "topic", remote: "origin" });
-    fake.setState(connectedState(3));
+    expect(source.canCreateBranch()).toBe(false);
+    fake.setState(connectedState(3, "1", ["git-switch", "git-create-branch"]));
+    expect(source.canCreateBranch()).toBe(true);
+    void source.switchBranch("s1", { create: "topic/one" });
+    expect(fake.requests[1]).toMatchObject({
+      method: "git.createBranch",
+      params: { target, name: "topic/one" },
+    });
+    fake.setState(connectedState(4));
     expect(source.canSwitch()).toBe(false);
+    expect(source.canCreateBranch()).toBe(false);
   });
 
   test("status asks git.status for the session and gives the status", async () => {
@@ -568,4 +577,12 @@ test("only a connected computer advertising repository creation offers it for it
   fake.setState(connectedState(3));
   expect(source.supportsGitHubCreation()).toBe(false);
   source.close();
+});
+
+test("publish checks follow the connected server", async () => {
+  const { source, fake } = await connected();
+  fake.setState(connectedState(2, "1", ["pull-publish-expected"]));
+  expect(source.checksPublish?.()).toBe(true);
+  fake.setState(connectedState(3, "1", []));
+  expect(source.checksPublish?.()).toBe(false);
 });

@@ -131,7 +131,17 @@ internal fun AutomationForm(
     val values = remember(draft, original) { AutomationValues(draft, original) }
     val saving = book.saving == key
     fun edit(change: AutomationDraft.() -> AutomationDraft) {
-        if (!saving) forms[key] = (forms[key] ?: draft).change().copy(typed = true)
+        if (saving) return
+        val before = forms[key] ?: draft
+        val next = before.change()
+        forms[key] =
+            next.copy(
+                typed = true,
+                targetBefore =
+                    if (original != null && before.target == null && next.target != null)
+                        values.target
+                    else before.targetBefore,
+            )
     }
     val target =
         rememberAutomationTarget(source, sessions, values, !saving) { edit { copy(target = it) } }
@@ -205,7 +215,7 @@ internal fun AutomationForm(
                 .padding(top = 12.dp, bottom = 16.dp)
         ) {
             if (changed && draft.typed)
-                Changed({ forms[key] = draft.copy(base = original.fingerprint()) }) {
+                Changed({ forms[key] = draft.keepChanges(original) }) {
                     forms.drop(key)
                     problem = null
                 }

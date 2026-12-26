@@ -37,6 +37,12 @@ your own computers.
 - When an agent films the browser that you share, the film goes from your app to the computer of the
   session and stays there. One that the agent never shows you is deleted after a day. Whaleshark's record
   holds nothing of the page.
+- A session’s Linux desktop has its own screen, clipboard and session bus. It does not show the
+  screen of anyone signed in there. Its pictures and your input travel over your existing connection.
+  Guests cannot see or control it. To type characters such as emoji, the server can briefly put text
+  on that desktop’s clipboard and then restore the previous text. Programs on that desktop can
+  read the clipboard. **A separate screen is not a sandbox.** Programs run as the agent’s user
+  and can read and change the files that user can access.
 - The screen of an emulator goes to your app while you look at it, and to an agent that you let work
   when it reads the screen, takes a picture or reads the log. Whaleshark's record holds nothing of it.
   What you type on an emulator with your phone goes only to that emulator, and the app asks the keyboard

@@ -89,8 +89,12 @@ test("while the sidebar is limited, the palette offers the other choices and the
     new Set(projects.flatMap((p) => p.dataset.projectId!.split(" ").map((id) => id.split("/")[0])))
       .size,
   ).toBe(3);
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connections" }));
-  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
+  await user.click(
+    within(screen.getByRole("navigation", { name: "Settings pages" })).getByRole("button", {
+      name: "Connections",
+    }),
+  );
+  const connections = within(await screen.findByRole("group", { name: "Connections" }));
   expect(connections.queryByText("Local")).toBeNull();
 });
 

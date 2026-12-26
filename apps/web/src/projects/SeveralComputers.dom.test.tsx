@@ -75,7 +75,7 @@ async function start({ office = [] as Entity[], laptop = [] as Entity[], relocat
     ).toHaveLength(2),
   );
   act(() => openSettings("projects"));
-  const page = within(await screen.findByRole("dialog", { name: "Folders" }));
+  const page = within(await screen.findByRole("group", { name: "Folders" }));
   const comes = (fake: FakeServer, entity: Entity) =>
     act(async () => fake.changed(1, "e", 1, 2, [{ ...entity, seq: 2 }]));
   const open = async (name: RegExp) => user.click(page.getByRole("button", { name }));
@@ -127,7 +127,7 @@ test("the sidebar groups the sessions of both computers under one heading, and n
   act(() => writeSavedSetting("sidebar.grouping", "project"));
   const sidebar = screen.getByRole("complementary", { name: "Sidebar", hidden: true });
   const headings = within(sidebar).getAllByRole("heading", { hidden: true });
-  expect(headings.map((heading) => heading.textContent)).toEqual(["atlas"]);
+  expect(headings.map((heading) => heading.textContent)).toEqual(["Sessions", "atlas"]);
   expect(within(sidebar).getAllByText(/^Work p[12]$/)).toHaveLength(2);
   expect(sidebar.querySelectorAll("[data-project-icon]")).toHaveLength(1);
 });

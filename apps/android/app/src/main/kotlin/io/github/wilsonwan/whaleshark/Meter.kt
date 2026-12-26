@@ -59,6 +59,7 @@ internal fun LimitPart(
     window: LimitWindow,
     now: Long,
     color: Color = agentColor(agent),
+    detail: TimeWords? = null,
 ) {
     val left = window.percentUsed?.let { Math.round((100 - it) * 10) / 10.0 }
     val low = left != null && left < LOW_PERCENT
@@ -66,11 +67,13 @@ internal fun LimitPart(
         windowName(agent, window),
         left?.let {
             (if (it == Math.floor(it)) it.toLong().toString() else it.toString()) + "% left"
-        },
+        } ?: if (detail != null) "Remaining unknown" else null,
         left?.let { (it / 100).toFloat() },
         if (low) LocalWhalesharkColors.current[ColorTokens.highlightIcon] else color,
         low,
-        window.resetsAt?.takeIf { it > now }?.let { "Resets in " + timeLeft(it - now) },
+        if (detail != null)
+            window.resetsAt?.let { "Resets ${detail.dated(it)}" } ?: "Reset time unknown"
+        else window.resetsAt?.takeIf { it > now }?.let { "Resets in " + timeLeft(it - now) },
     )
 }
 

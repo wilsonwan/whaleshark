@@ -22,11 +22,12 @@ import { MethodError } from "../method-error.ts";
 import type { Handlers } from "../methods.ts";
 import { hubChanged, mcpShared, type ChangeNotice } from "../notifications/changes.ts";
 import { computerName } from "../phones/code.ts";
-import type { PhonesOptions } from "../phones/phones.ts";
+import type { Phones, PhonesOptions } from "../phones/phones.ts";
 import type { SavedSettings } from "../saved-settings/index.ts";
 import type { SessionClock } from "../timeline.ts";
 import { runsInWsl } from "../wsl.ts";
 import type { deliver } from "./courier.ts";
+import { HubDevices } from "./devices.ts";
 import { Keeper } from "./keeper.ts";
 import { LeadDesk } from "./lead-desk.ts";
 import { McpCounter, type CounterOptions } from "./mcp-counter.ts";
@@ -113,6 +114,14 @@ export class Hub {
   readonly #reachSwitch: ReachSwitch;
   #reach: { desk: ReachDesk; here: ReachHere; leads: LeadDesk } | undefined;
   #links: LinkSide | undefined;
+  #devices: HubDevices | undefined;
+
+  useDevices(phones: Phones | undefined, current: () => ListedComputer | null) {
+    const { db, clock, id } = this.#options;
+    this.#devices = new HubDevices({ db, clock, id, phones, current, way: () => this.#member.way });
+    this.#devices.use(this.#hub);
+    return this.#devices.handlers;
+  }
 
   constructor(options: HubOptions) {
     this.#options = options;
@@ -132,6 +141,7 @@ export class Hub {
       changed,
       closed: this.#closed,
       removed: (computer) => {
+        this.#devices?.forgetRemoved();
         this.#counter?.remove(computer);
         this.#shares?.forget(computer);
         this.#reach?.desk.remove(computer);
@@ -155,15 +165,19 @@ export class Hub {
       leadsElsewhere: options.leadsElsewhere,
     });
     this.#use();
-    options.saved.onKept(setting, () => {
-      if (this.#chosen() === this.#hub) return;
-      this.#use();
-      this.#changed();
-      options.hubChanged?.();
-      this.#guests?.hubChanged();
-      this.#links?.hubChanged();
-      this.#tellOfHub();
-    });
+    options.saved.onKept(
+      setting,
+      () => {
+        if (this.#chosen() === this.#hub) return;
+        this.#use();
+        this.#changed();
+        options.hubChanged?.();
+        this.#guests?.hubChanged();
+        this.#links?.hubChanged();
+        this.#tellOfHub();
+      },
+      (value, phone) => (value === this.#hub ? undefined : this.#devices?.warning(phone)),
+    );
   }
 
   /**
@@ -315,6 +329,7 @@ export class Hub {
 
   async stop(): Promise<void> {
     this.#member.stop();
+    this.#devices?.stop();
     this.#here?.stop();
     this.#reach?.here.stop();
     this.#keeper.stop();
@@ -405,7 +420,9 @@ export class Hub {
     this.#hub = this.#chosen();
     const isHub = this.#hub === this.#options.id;
     this.#keeper.use(isHub);
+    if (this.#devices?.reporting) this.#member.withdrawDevices();
     this.#member.use(this.#hub, isHub);
+    this.#devices?.use(this.#hub);
     this.#here?.use(this.#hub, isHub);
     this.#offerMcp();
     this.#reachSwitch.use(this.#hub);
@@ -449,6 +466,7 @@ export class Hub {
     "hub.admit": (params) => this.#keeper.admit(params),
     "hub.join": (params) => {
       this.#member.join(params);
+      this.#devices?.joined();
       this.#here?.joined();
       this.#reach?.here.startOver();
       this.#guests?.joined();
@@ -493,6 +511,14 @@ export class Hub {
     },
     "hub.take": async (params) => {
       const { state } = this.#keeper.takeFrom(params);
+      if (state === "taken" && params.devices && this.#devices) {
+        const computer = this.#keeper.computerOf(params.member);
+        if (!computer) return { state: "gone" };
+        const devices = await this.#devices.report(params.member, computer, params.devices);
+        if (!devices || this.#keeper.computerOf(params.member) !== computer)
+          return { state: "gone" };
+        return { state, devices };
+      }
       const addresses = state === "taken" ? await this.#addresses?.() : undefined;
       return { state, ...(addresses?.length && { addresses }) };
     },

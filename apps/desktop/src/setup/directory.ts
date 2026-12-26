@@ -1,4 +1,9 @@
-import { losesWorkOnRestart, machineIconOf, settingsEntityId } from "@whaleshark/protocol";
+import {
+  losesWorkOnRestart,
+  machineIconOf,
+  sessionWorking,
+  settingsEntityId,
+} from "@whaleshark/protocol";
 import type {
   DirectoryChanged,
   DirectorySubscribeResult,
@@ -13,6 +18,7 @@ interface View {
   epoch: string;
   seq: number;
   busy: Set<string>;
+  working: Set<string>;
   sessions: Map<string, boolean>;
   modes: Map<string, string | undefined>;
   agents: Map<string, string>;
@@ -53,6 +59,7 @@ function interruptions(view: View, changes: DirectoryChanged[], after: number): 
 }
 
 function apply(view: View, entities: Entity[]) {
+  const working = !!view.working.size;
   let changed = false;
   for (const entity of entities) {
     if (entity.kind === "settings" && entity.id === settingsEntityId) {
@@ -71,10 +78,12 @@ function apply(view: View, entities: Entity[]) {
     changed ||= view.modes.get(entity.id) !== entity.data.mode;
     view.modes.set(entity.id, entity.data.mode);
     view.agents.set(entity.id, entity.data.agent);
+    if (sessionWorking(entity.data)) view.working.add(entity.id);
+    else view.working.delete(entity.id);
     if (losesWorkOnRestart(entity.data)) view.busy.add(entity.id);
     else view.busy.delete(entity.id);
   }
-  return changed;
+  return changed || working !== !!view.working.size;
 }
 
 export class Directory {
@@ -179,6 +188,9 @@ export class Directory {
       if (name && name !== unknownName) this.#machineName = name;
       for (const listener of this.#listeners) listener();
     }
+  }
+  get working() {
+    return this.#activity !== "unknown" && !!this.#view?.working.size;
   }
   get activity() {
     return this.#activity;
@@ -288,6 +300,7 @@ export class Directory {
               epoch,
               seq,
               busy: new Set(),
+              working: new Set(),
               sessions: new Map(),
               agents: new Map(),
               modes: new Map(),

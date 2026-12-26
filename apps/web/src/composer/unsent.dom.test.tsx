@@ -141,7 +141,7 @@ test("Send now releases the field when an older server message cannot be recorde
   });
   await user.click(within(queue).getByRole("button", { name: "Send now" }));
   act(() => source.setQueue("a", []));
-  expect(source.unqueue).toHaveBeenCalledWith("a", "first");
+  expect(source.unqueue).toHaveBeenCalledWith("a", "first", 0);
   expect(source.send).not.toHaveBeenCalled();
   expect(rows()[0]?.textContent).toContain("Once");
   await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
@@ -800,6 +800,110 @@ test("a message for a session that was archived meanwhile is kept in the box, wh
   expect(field().value).toBe("Still open?");
   expect(waiting()).toBeNull();
   expect(source.send).not.toHaveBeenCalled();
+});
+
+test("permanent deletion leaves the offline message in New session even with its project", async () => {
+  const { user, source } = start();
+  const machine = machineOf(source.getConnection());
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Keep me");
+  source.queue.mockResolvedValue(failed("No such session", errorCode.notFound));
+  act(() => source.remove({ sessions: ["a"] }));
+  await act(async () => source.reconnect());
+  expect(draftFor(newSessionKey, machine).read()).toMatchObject({
+    text: "Keep me",
+    failure: removedText,
+  });
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("a failed check keeps an unlisted session's message until the archive is reachable", async () => {
+  const { user, source } = start();
+  const place = { machine: machineOf(source.getConnection()), session: "a" };
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Keep me");
+  act(() => source.remove({ sessions: ["a"] }));
+  source.queue.mockResolvedValueOnce(failed("Try later"));
+  await act(async () => source.reconnect());
+  expect(readUnsent(place).messages).toMatchObject([{ text: "Keep me" }]);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(draftFor("a", place.machine).read()).toMatchObject({
+    text: "Keep me",
+    failure: archivedText,
+  });
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("full storage cannot cause two attempts across restart", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Keep me");
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  source.send.mockResolvedValueOnce(failed("Refused"));
+  await act(async () => source.reconnect());
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  writes.mockRestore();
+  const next = start();
+  await openSession();
+  expect(source.send.mock.calls.length + next.source.send.mock.calls.length).toBe(1);
+  expect(next.source.send).toHaveBeenCalledOnce();
+});
+
+test("restart resumes a deleted session's return to New session", async () => {
+  const { user, source } = start();
+  const machine = machineOf(source.getConnection());
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Keep me");
+  source.queue.mockResolvedValue(failed("No such session", errorCode.notFound));
+  act(() => source.remove({ sessions: ["a"] }));
+  const writeItem = localStorage.setItem.bind(localStorage);
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (key.startsWith("whaleshark.draft.")) throw new DOMException("Full", "QuotaExceededError");
+    writeItem(key, value);
+  });
+  await act(async () => source.reconnect());
+  expect(draftFor(newSessionKey, machine).read().text).toBe("Keep me");
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  writes.mockRestore();
+  const next = start([session("b")]);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(draftFor(newSessionKey, machine).read()).toMatchObject({
+    text: "Keep me",
+    failure: removedText,
+  });
+  expect(readUnsent({ machine, session: "a" }).messages).toEqual([]);
+  expect(next.source.send).not.toHaveBeenCalled();
+});
+
+test("a refused offline message stays saved until the draft fits", async () => {
+  const { user, source } = start();
+  const place = { machine: machineOf(source.getConnection()), session: "a" };
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "Keep me");
+  const writeItem = localStorage.setItem.bind(localStorage);
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (key.startsWith("whaleshark.draft.")) throw new DOMException("Full", "QuotaExceededError");
+    writeItem(key, value);
+  });
+  source.send.mockResolvedValueOnce(failed("Refused"));
+  await act(async () => source.reconnect());
+  expect(field().value).toBe("Keep me");
+  expect(readUnsent(place).messages).toMatchObject([{ text: "Keep me", state: "unsure" }]);
+  writes.mockRestore();
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(readUnsent(place).messages).toEqual([]);
+  expect(source.send).toHaveBeenCalledTimes(1);
 });
 
 test("a message whose session is gone with its project is kept in New session, which says why", async () => {

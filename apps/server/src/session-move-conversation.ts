@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   agentIdSchema,
+  modelChoiceSchema,
   entityIdSchema,
   maxPagesPerSession,
   maxSessionLinks,
@@ -156,6 +157,7 @@ export const member = z.object({
   titleByUser: z.boolean(),
   created: safeCount(),
   agent: agentIdSchema,
+  choice: modelChoiceSchema.optional(),
   mode: permissionModeSchema,
   seq: safeCount().max(Number.MAX_SAFE_INTEGER - 1000),
   items: safeCount().max(100_000),
@@ -227,6 +229,8 @@ export async function conversation(
     records.map((record) => ({
       ...record,
       parent: record.parent ?? null,
+      ...(record.parent &&
+        record.model && { choice: { model: record.model, thinkingLevel: record.thinkingLevel } }),
       items: count.get(record.id)?.n,
       queue: store.queueLength(record.id),
       pulls: links.pulls(record.id).length,

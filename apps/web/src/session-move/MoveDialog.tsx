@@ -1,12 +1,14 @@
-import { maxSessionMoveBytes } from "@whaleshark/protocol";
+import { maxSessionMoveBytes, moveHistoryFeature } from "@whaleshark/protocol";
 import { useEffect, useState, useSyncExternalStore, useEffectEvent } from "react";
-import { sizeText } from "../composer";
+import { isOff, openAgentSettings, states } from "../agents";
+import { draftFor, sizeText } from "../composer";
 import { formatSize } from "../dictation";
 import { useLinked } from "../hub";
 import { useMachinesStore } from "../machines";
 import { isPermissionMode } from "../permissions";
 import {
   useSource,
+  hasFeature,
   type Agent,
   type SourceState,
   type SessionSource,
@@ -87,7 +89,7 @@ function Agents({
   useEffect(() => {
     let current = true;
     void source.listAgents().then((result) => {
-      if (current) listed(result.ok ? result.value.filter((agent) => agent.state === "ready") : []);
+      if (current) listed(result.ok ? result.value : []);
     });
     return () => {
       current = false;
@@ -129,7 +131,20 @@ export function MoveDialog({
   const [include, setInclude] = useState(initial?.code ?? true);
   const [lists, setLists] = useState(new Map<SessionSource, readonly Agent[]>());
   const { id, model, thinkingLevel, mode } = session;
-  const origin = state.machines.find((m) => m.id === session.machine)?.serverId;
+  const draft = draftFor(id, session.machine);
+  const unsent = [
+    session.queue.count > 0 && "Waiting messages move on hold.",
+    draft.occupied && "Draft text follows on this device. Attachments stay here.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const here = state.machines.find((m) => m.id === session.machine);
+  const origin = here?.serverId;
+  const compare =
+    here &&
+    hasFeature(here.connection, moveHistoryFeature) &&
+    typeof inspection === "object" &&
+    !!inspection.repository;
   const project = state.projects.find((p) => p.id === session.project);
   const local = splitId(id)?.id;
   useEffect(() => {
@@ -152,13 +167,28 @@ export function MoveDialog({
     const target = source.forMachine?.(machine.id);
     const match =
       origin && project
-        ? destination(origin, machine, project, state.projects, links?.states, sample)
+        ? destination(origin, machine, project, state.projects, links?.states, sample, compare)
         : { reason: "Not connected" };
-    const agents = target && lists.get(target);
+    const preferences = target?.getState()?.settings?.agentPreferences;
+    const all = target && lists.get(target)?.filter((a) => !isOff(preferences, a.id));
+    const agents = all?.filter((a) => a.state === "ready");
+    const blocked =
+      !match.reason && !agents?.length
+        ? (all?.find((a) => a.state === "signed-out") ??
+          all?.find((a) => a.id === session.agent) ??
+          all?.[0])
+        : undefined;
+    const problem =
+      blocked &&
+      (blocked.state === "unknown"
+        ? blocked.message || blocked.name + " · Unknown"
+        : blocked.name +
+          (blocked.state === "outdated" ? " " : " is ") +
+          states[blocked.state].toLowerCase());
     const reason =
       match.reason ??
-      (!agents ? "Checking agents…" : !agents.length ? "No agent ready" : undefined);
-    return { machine, target, agents, ...match, reason };
+      (!agents ? "Checking agents…" : !agents.length ? (problem ?? "No agent ready") : undefined);
+    return { machine, target, blocked, agents, ...match, reason };
   });
   const selected = choice
     ? options.find((o) => o.machine.serverId === choice && !o.reason)
@@ -169,7 +199,7 @@ export function MoveDialog({
   const folders = selected?.folders ?? [];
   const place = folder
     ? folders.find((p) => p.id === folder)?.id
-    : folders.length === 1
+    : !selected?.manual && folders.length === 1
       ? folders[0]?.id
       : undefined;
   if (!folder && place) setFolder(place);
@@ -185,19 +215,25 @@ export function MoveDialog({
     info && !over && place && chosen && origin && computer && local
       ? () =>
           submit({ computer, folder: place, agent: chosen, code }, () =>
-            beginMove(source, session, computer, {
-              session: local,
-              computer: origin,
-              project: place,
-              code,
-              bytes: info.bytes,
-              wanted: {
-                agent: chosen,
-                mode: mode && isPermissionMode(mode) ? mode : "ask",
-                model: same ? model : null,
-                thinkingLevel: same ? thinkingLevel : null,
+            beginMove(
+              source,
+              session,
+              computer,
+              {
+                session: local,
+                computer: origin,
+                project: place,
+                code,
+                bytes: info.bytes,
+                wanted: {
+                  agent: chosen,
+                  mode: mode && isPermissionMode(mode) ? mode : "ask",
+                  model: same ? model : null,
+                  thinkingLevel: same ? thinkingLevel : null,
+                },
               },
-            }),
+              selected?.manual,
+            ),
           )
       : undefined;
   return (
@@ -241,7 +277,7 @@ export function MoveDialog({
               disabled: !!reason,
             }))}
           />
-          {options.map(({ target, machine, folders, action }) => {
+          {options.map(({ target, machine, folders, action, blocked }) => {
             if (folders && target && !lists.has(target))
               return (
                 <Agents
@@ -250,7 +286,7 @@ export function MoveDialog({
                   report={(agents) => setLists((before) => new Map(before).set(target, agents))}
                 />
               );
-            if (!action) return null;
+            if (!action && !blocked) return null;
             return (
               <button
                 key={machine.id}
@@ -258,15 +294,18 @@ export function MoveDialog({
                 className="self-start text-accent hover:underline"
                 onClick={() => {
                   close();
-                  if (action === "link") openSettings("hub");
+                  if (blocked) openAgentSettings(blocked.id, machine.id);
+                  else if (action === "link") openSettings("hub");
                   else openAddProject("elsewhere", machine.id);
                 }}
               >
-                {action === "link" ? "Link them" : "Add the folder there"} · {machine.name}
+                {blocked ? "Open Agents" : action === "link" ? "Link them" : "Add the folder there"}{" "}
+                · {machine.name}
               </button>
             );
           })}
-          {(folders.length > 1 || (folders.length === 1 && !place)) && (
+          {selected?.manual && <p>We’ll compare Git histories first.</p>}
+          {(selected?.manual || folders.length > 1 || (folders.length === 1 && !place)) && (
             <Select
               aria-label="Folder"
               placeholder="Choose a folder"
@@ -294,6 +333,7 @@ export function MoveDialog({
               onCheckedChange={setInclude}
             />
           )}
+          {unsent && <p className="text-muted">{unsent}</p>}
           <Summary inspection={inspection} code={code} bytes={bytes} />
           {over && (
             <p role="alert" className="text-error">

@@ -16,6 +16,10 @@ export const isLow = (left: number) => left < lowBelowPercent;
 export const leftOf = (window: LimitWindow) =>
   window.percentUsed === null ? null : Math.round((100 - window.percentUsed) * 10) / 10;
 
+export function currentLeft(window: LimitWindow, now: number) {
+  return window.resetsAt !== null && window.resetsAt <= now ? null : leftOf(window);
+}
+
 /**
   The window with the least left among those that count for the model. A window for another model
   does not count, nor one that reset since it was read.
@@ -23,9 +27,9 @@ export const leftOf = (window: LimitWindow) =>
 export function tightestWindow(windows: readonly LimitWindow[], model: string | null, now: number) {
   let tightest: { window: LimitWindow; left: number } | null = null;
   for (const window of windows) {
-    const { scope, resetsAt } = window;
-    const left = leftOf(window);
-    if (left === null || (resetsAt !== null && resetsAt <= now)) continue;
+    const { scope } = window;
+    const left = currentLeft(window, now);
+    if (left === null) continue;
     const counts =
       scope === null ||
       scope.toLowerCase() === everyModel ||
@@ -37,7 +41,7 @@ export function tightestWindow(windows: readonly LimitWindow[], model: string | 
 
 const readings = new WeakMap<SessionSource, readonly AgentLimits[]>();
 
-/** What is left of the tightest limit of a session's agent, or null when it is not known. */
+/** The agent’s windows and the tightest one with a known percentage, if any. */
 export function useTightestLimit(session: Session) {
   const source = useSource();
   const connected = ready(useConnection());
@@ -65,5 +69,12 @@ export function useTightestLimit(session: Session) {
   if (!hasLimits) return null;
   const agents = held?.source === source ? held.agents : readings.get(source);
   const entry = agents?.find(({ agent }) => agent === session.agent);
-  return entry?.limits ? tightestWindow(entry.limits.windows, session.model, Date.now()) : null;
+  if (!entry?.limits) return null;
+  const { windows } = entry.limits;
+  if (!windows.length) return null;
+  return {
+    tightest: tightestWindow(windows, session.model, Date.now()),
+    windows,
+    agent: entry.agent,
+  };
 }

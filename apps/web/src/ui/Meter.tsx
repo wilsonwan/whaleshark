@@ -20,6 +20,7 @@ export function MeterButton({
   share,
   tone,
   figure,
+  detail,
   ...props
 }: Omit<ComponentProps<"button">, "children" | "className" | "name"> & {
   name: ReactNode;
@@ -27,15 +28,16 @@ export function MeterButton({
   share: number;
   tone: MeterTone;
   figure: ReactNode;
+  detail?: string;
 }) {
   return (
     <button
       {...props}
       type="button"
-      className="flex min-h-8 w-full items-center gap-2.5 rounded-row px-2 text-left text-small transition-colors hover:bg-hover data-popup-open:bg-hover"
+      className="grid min-h-8 w-full grid-cols-[minmax(0,auto)_minmax(2rem,1fr)_auto] items-center gap-x-2.5 rounded-row px-2 text-left text-small transition-colors hover:bg-hover data-popup-open:bg-hover"
     >
-      <span className="max-w-32 shrink-0 truncate text-muted">{name}</span>{" "}
-      <span aria-hidden className="h-1 min-w-8 flex-1 overflow-hidden rounded-full bg-line-strong">
+      <span className="max-w-32 truncate text-muted">{name}</span>{" "}
+      <span aria-hidden className="h-1 min-w-8 overflow-hidden rounded-full bg-line-strong">
         <span
           data-share
           data-tone={tone}
@@ -43,7 +45,12 @@ export function MeterButton({
           style={{ width: `${share * 100}%` }}
         />
       </span>
-      <span className={cx("shrink-0", words[tone])}>{figure}</span>
+      <span className={words[tone]}>{figure}</span>
+      {detail && (
+        <span aria-hidden className="col-span-full pb-1 text-right text-muted">
+          {detail}
+        </span>
+      )}
     </button>
   );
 }

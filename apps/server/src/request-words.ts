@@ -1,10 +1,12 @@
 import {
+  maxRequestTitleLength,
   plainCommandWords,
   type ApprovalSubject,
   type FileChange,
   type RequestDetails,
 } from "@whaleshark/protocol";
 import { commandSentence } from "./command-words.ts";
+import { toolFields } from "./files-only.ts";
 import { pushTarget } from "./push-target.ts";
 
 type Approval = Extract<RequestDetails, { kind: "approval" }>;
@@ -57,12 +59,8 @@ function editWords({
 }
 
 function inputField(input: string | null, key: string): string | undefined {
-  try {
-    const value = (JSON.parse(input ?? "") as Record<string, unknown> | null)?.[key];
-    return typeof value === "string" ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  const value = toolFields(input)[key];
+  return typeof value === "string" ? value : undefined;
 }
 
 function hostOf(url: string | undefined): string | undefined {
@@ -101,6 +99,36 @@ function subjectWords(subject: ApprovalSubject, title: string, folder?: string):
         ? title
         : toolWords(subject.name, subject.input);
   }
+}
+
+interface StartNames {
+  project: string;
+  projectName(id: string): string | undefined;
+  computerName(id: string): string | undefined;
+}
+
+export function startApproval(subject: ApprovalSubject, names: StartNames) {
+  if (subject.kind !== "tool") return;
+  const match = /^(?:whaleshark[._]|mcp__whaleshark__)(session|subagent)_start$/u.exec(
+    subject.name,
+  );
+  if (!match) return;
+  const fields = toolFields(subject.input);
+  const { computer, project } = fields;
+  if (typeof computer !== "string" || !computer || computer === "any") return;
+  if (project !== undefined && typeof project !== "string") return;
+  const child = match[1] === "subagent";
+  if (child && project !== undefined) return;
+  const id = project ?? names.project;
+  const where = names.computerName(computer) || computer;
+  const folder = names.projectName(id) || id;
+  const words = `Start a ${child ? "subagent" : "session"} in ${folder} on ${where}?`;
+  fields.computer = where;
+  if (project !== undefined) fields.project = folder;
+  return {
+    subject: { ...subject, input: JSON.stringify(fields) },
+    asks: isPlain(words, maxRequestTitleLength) ? words : undefined,
+  };
 }
 
 /** What an approval asks, as one question that never says less than what a yes allows. */

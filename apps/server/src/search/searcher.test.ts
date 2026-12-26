@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ItemContent } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { fitContent } from "../item-size.ts";
 import { migrations } from "../migrations.ts";
 import { runMigrations } from "../migrate.ts";
 import { temporaryFolder } from "../test-support.ts";
@@ -276,3 +277,22 @@ test("finds words in scripts without spaces", () => {
   expect(places("気天")).toEqual([]);
   expect(places("ข้าว")).toEqual(["a:2"]);
 });
+
+test.each([false, true])(
+  "finds the end of a long stored reply with an earlier index: %s",
+  (earlier) => {
+    session("long");
+    const text = "Opening " + "paragraph ".repeat(26400) + "finalword";
+    write("long", fitContent(agent(text)).content);
+    if (earlier) {
+      index.put("long", 1, [{ seq: 1, time: clock, text: "Opening" }]);
+      close();
+      const previous = new DatabaseSync(join(folder, searchFileName));
+      previous.exec("PRAGMA user_version = 2");
+      previous.close();
+      open();
+    }
+    expect([...searcher.fill()]).toHaveLength(1);
+    expect(places("opening finalword")).toEqual(["long:1"]);
+  },
+);

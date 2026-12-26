@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { ClientConnection } from "@whaleshark/protocol";
+import { ClientConnection, deviceReportSchema } from "@whaleshark/protocol";
 import { z } from "zod";
 import { serverApp } from "../app.ts";
 import { connectSocket, errorLine, phoneIdPattern, relay } from "../attach.ts";
@@ -9,6 +9,7 @@ import { resolveDataDir, socketPathFor } from "../paths.ts";
 import { firstObject } from "../phones/pair-command.ts";
 import {
   hubAddressesLine,
+  hubDevicesLine,
   hubSockets,
   hubTakeLine,
   linksSocketName,
@@ -17,7 +18,10 @@ import {
   type HubTakeState,
 } from "./program.ts";
 
-const inputSchema = z.strictObject({ notices: z.array(z.unknown()) });
+const inputSchema = z.strictObject({
+  devices: deviceReportSchema.optional(),
+  notices: z.array(z.unknown()),
+});
 
 function parseInput(line: string | undefined) {
   if (line === undefined) return undefined;
@@ -52,7 +56,8 @@ async function runTake(member: string, dataDir: string): Promise<void> {
   client.open();
   try {
     await client.ready;
-    const { state, addresses } = await client.call("hub.take", { member, notices: input.notices });
+    const { state, addresses, devices } = await client.call("hub.take", { member, ...input });
+    if (devices) process.stdout.write(hubDevicesLine(devices));
     if (addresses) process.stdout.write(hubAddressesLine(addresses));
     done(state);
   } catch (error) {

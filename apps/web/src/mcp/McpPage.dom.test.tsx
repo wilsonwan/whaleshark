@@ -566,6 +566,7 @@ test("the workspace selector keeps namesakes separate, and Escape closes only th
   const local = workspace.source.forMachine!("local");
   const change = vi.spyOn(remote, "changeMcp");
   const here = vi.spyOn(local, "changeMcp");
+  expect(screen.getByText(/A hub can hold MCP servers for all your computers/)).toBeTruthy();
   const picker = screen.getByRole("combobox", { name: "Applies to" });
   await user.click(picker);
   expect(screen.queryByRole("option", { name: "All connections" })).toBeNull();
@@ -576,7 +577,7 @@ test("the workspace selector keeps namesakes separate, and Escape closes only th
     "build-linux",
   );
   await user.keyboard("{Escape}");
-  await screen.findByRole("dialog", { name: "MCP servers" });
+  await screen.findByRole("group", { name: "MCP servers" });
   expect(change).not.toHaveBeenCalled();
   await user.click(button("Remove docs"));
   await user.click(button("Confirm removal"));

@@ -26,8 +26,8 @@ export type UpdateStage =
   /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
   | { state: "older"; asks: boolean }
   /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
-  | { state: "waiting"; busy: boolean; keepOpen: boolean }
-  | { state: "updating"; keepOpen: boolean }
+  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean; updateId?: string }
+  | { state: "updating"; keepOpen: boolean; phase?: "preparing" | "restarting" }
   | { state: "failed"; problem: string; asks: boolean };
 
 export interface MachineSummary {
@@ -206,11 +206,19 @@ const isPort = (value: unknown): value is number =>
 const cut = (text: string, max = maxNoteLength) => Array.from(text).slice(0, max).join("");
 
 function readStage(value: unknown): UpdateStage | undefined {
-  const { state, asks, busy, keepOpen, problem } = record(value) ?? {};
+  const { state, asks, busy, keepOpen, problem, phase, automatic, updateId } = record(value) ?? {};
   const isFlag = (flag: unknown): flag is boolean => typeof flag === "boolean";
   if (state === "older" && isFlag(asks)) return { state, asks };
-  if (state === "waiting" && isFlag(busy) && isFlag(keepOpen)) return { state, busy, keepOpen };
-  if (state === "updating" && isFlag(keepOpen)) return { state, keepOpen };
+  if (state === "waiting" && isFlag(busy) && isFlag(keepOpen))
+    return {
+      state,
+      busy,
+      keepOpen,
+      ...(isText(updateId) && { updateId }),
+      ...(automatic === true && { automatic }),
+    };
+  if (state === "updating" && isFlag(keepOpen))
+    return { state, keepOpen, ...((phase === "preparing" || phase === "restarting") && { phase }) };
   if (state === "failed" && isFlag(asks) && textField(problem)) return { state, problem, asks };
 }
 

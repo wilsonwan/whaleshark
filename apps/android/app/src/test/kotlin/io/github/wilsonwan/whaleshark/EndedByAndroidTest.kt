@@ -403,6 +403,37 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
     }
 
     @Test
+    fun draftsOnBothBranchesSurviveRecreation() = runTest {
+        val fake = changes()
+        fun openForm() {
+            compose
+                .onNode(
+                    hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("changes-page"))
+                )
+                .performClick()
+            press("git-publish")
+        }
+        suspend fun switchTo(branch: String) {
+            systemBack()
+            settle()
+            fake.drop()
+            settle()
+            fake.files.status = fake.files.status(fake.files.changed("a.kt"), branch = branch)
+            fake.connect()
+            settle()
+            openForm()
+        }
+        openForm()
+        tag("pull-title").performTextReplacement("My topic")
+        switchTo("another")
+        tag("pull-title").performTextReplacement("My other topic")
+        endAndReturn()
+        tag("pull-title").assert(hasText("My other topic"))
+        switchTo("topic")
+        tag("pull-title").assert(hasText("My topic"))
+    }
+
+    @Test
     fun aPullRequestIsStillBeingWritten() = runTest {
         val fake = changes()
         compose

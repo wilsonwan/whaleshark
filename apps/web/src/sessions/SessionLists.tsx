@@ -54,6 +54,7 @@ import {
   type ListEntry,
 } from "./arrangement";
 import { useMinuteClock } from "./minute-clock";
+import { rowTime } from "./SessionRow";
 import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";
 import { ownerOf, ownSessions } from "./owner";
@@ -179,6 +180,8 @@ const groupNames = new Map([
   [newGroup, "New"],
   [recentGroup, "Recent"],
 ]);
+
+const isWorking = (row: Session) => row.state === "working" || !!row.hold;
 
 const noSelection: ReadonlySet<string> = new Set();
 
@@ -361,7 +364,28 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       });
     return matching(rows, showOnly, { tree, projects, openId });
   }, [archived, sessions, now, showOnly, tree, owned, projects, openId]);
-  const listed = useMemo(() => [...arranged.sessions].sort(sessionOrder(sort)), [arranged, sort]);
+  const working = useMemo(() => arranged.sessions.filter(isWorking), [arranged.sessions]);
+  const [rename, setRename] = useState<RenameState | null>(null);
+  const [workingExpansion, setWorkingExpansion] = useState<ReadonlyMap<string, boolean> | null>(
+    null,
+  );
+  const workingOnly = workingExpansion !== null;
+  if (workingOnly && !working.length) setWorkingExpansion(null);
+  const listed = useMemo(() => {
+    const rows = workingOnly
+      ? arranged.sessions.filter((row) => row.id === rename?.id || isWorking(row))
+      : arranged.sessions;
+    return [...rows].sort(sessionOrder(sort));
+  }, [arranged, sort, workingOnly, rename]);
+  const shownExpanded = useMemo(
+    () =>
+      workingExpansion
+        ? new Set(
+            listed.filter((row) => workingExpansion.get(row.id) !== false).map((row) => row.id),
+          )
+        : expanded,
+    [workingExpansion, listed, expanded],
+  );
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const entries = useMemo(() => {
     const all = joinProjects(state?.projects ?? []);
@@ -380,7 +404,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const build = (rows: readonly Session[], group: string): ListEntry[] =>
       treeLines(rows, tree, expanded, openId).map((line) => ({ kind: "row", line, group }));
     const { entries: main, earlier: quiet } = arrangeList(
-      treeLines(listed, tree, expanded, openId),
+      treeLines(listed, tree, shownExpanded, openId),
       tree,
       {
         grouping,
@@ -404,6 +428,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     };
   }, [
     listed,
+    shownExpanded,
     grouping,
     needsYouFirst,
     foldAfter,
@@ -431,6 +456,19 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const drawers = allDrawers.filter((drawer) => has[drawer]);
   const shownDrawer =
     layout.drawer !== null && drawers.includes(layout.drawer) ? layout.drawer : null;
+  const sharedTitles = useMemo(() => {
+    const computers = new Map<string, string>();
+    const shared = new Set<string>();
+    for (const list of [lists.sessions, ...(shownDrawer ? [lists[shownDrawer]] : [])]) {
+      for (const entry of list) {
+        if (entry.kind !== "row" || !entry.line.row) continue;
+        const { label, row } = entry.line;
+        if (computers.has(label) && computers.get(label) !== row.machine) shared.add(label);
+        computers.set(label, row.machine);
+      }
+    }
+    return shared;
+  }, [lists, shownDrawer]);
   const idsOf = (list: readonly ListEntry[]) =>
     list.flatMap((entry) => (entry.kind === "row" && entry.line.row ? [entry.line.row.id] : []));
   const visible = [...idsOf(lists.sessions), ...(shownDrawer ? idsOf(lists[shownDrawer]) : [])];
@@ -540,7 +578,6 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
   );
-  const [rename, setRename] = useState<RenameState | null>(null);
   const renameRef = useRef(rename);
   renameRef.current = rename;
 
@@ -790,7 +827,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           ?.querySelector<HTMLButtonElement>("button[aria-expanded]")
           ?.focus();
       }
-      expand(session.id, next);
+      if (workingExpansion && working.includes(session)) {
+        setWorkingExpansion(new Map(workingExpansion).set(session.id, next));
+      } else expand(session.id, next);
     },
     suggest: (session) => {
       const target = actionTarget(session, sectionOf(session, now));
@@ -949,7 +988,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           label={label}
           depth={depth}
           expandable={expandable}
-          open={open && (!elsewhere || byPerson.has(session.id))}
+          open={
+            open &&
+            (!elsewhere ||
+              (workingExpansion && list === "sessions"
+                ? workingExpansion.get(session.id) === true
+                : byPerson.has(session.id)))
+          }
           elsewhere={elsewhere}
           running={running.length}
           below={tree.descendants.get(session.id)?.length ?? 0}
@@ -959,7 +1004,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           machine={machine}
           facts={facts.get(session.id)}
           worktree={worktreeOf(session)}
-          grouped={grouping === "project" && entry.group === entries.ofProject.get(session.project)}
+          showComputer={
+            (depth > 0 && !!session.startedOn) ||
+            (sharedTitles.has(label) && entry.group !== session.machine)
+          }
+          showFolder={
+            depth === 0 &&
+            !(grouping === "project" && entry.group === entries.ofProject.get(session.project))
+          }
           now={now}
           current={session.id === openId}
           selected={selection.has(session.id)}
@@ -993,6 +1045,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const cardSession = card
     ? (sessions.get(card.id) ?? archivedRows.find((row) => row.id === card.id))
     : undefined;
+  const cardRunning = cardSession ? runningBelow(tree, cardSession.id) : [];
   const latestCard = useRef(cardSession);
   latestCard.current = cardSession;
   const cardId = card?.id;
@@ -1012,6 +1065,19 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       {[...references].map(([id, target]) => (
         <ParentReference key={id} id={id} source={target} />
       ))}
+      <div className="mx-(--sidebar-inset) flex h-7 shrink-0 items-center justify-between border-t border-line-strong/50 px-(--sidebar-pad) text-small text-muted">
+        <h2 className="font-medium">Sessions</h2>
+        {working.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={workingOnly}
+            className="flex h-6 items-center gap-1 rounded-row px-1.5 hover:bg-hover hover:text-primary aria-pressed:bg-fill-strong aria-pressed:text-primary"
+            onClick={() => setWorkingExpansion(workingOnly ? null : new Map())}
+          >
+            <span className="tabular-nums">{working.length}</span> working
+          </button>
+        )}
+      </div>
       <ShownOnly
         only={only}
         onClear={() => {
@@ -1030,7 +1096,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               </p>
             )}
             {lists.sessions.length > 0 ? (
-              <ul aria-label="Sessions" className="flex flex-col gap-0.5 px-(--sidebar-inset) pb-2">
+              <ul aria-label="Sessions" className="flex flex-col px-(--sidebar-inset) pb-2">
                 {rows("sessions")}
               </ul>
             ) : null}
@@ -1039,7 +1105,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {drawers.length > 0 ? (
           <div
             data-drawers
-            className="mx-(--sidebar-inset) flex max-h-[50cqh] shrink-0 flex-col gap-0.5 border-t border-line-strong/50 py-1.5"
+            className="mx-(--sidebar-inset) flex max-h-[50cqh] shrink-0 flex-col gap-0.5 border-t border-line-strong/50 py-1.5 [@media(max-height:780px)]:gap-0 [@media(max-height:780px)]:py-0.5 [@media(max-height:780px)]:[--sidebar-row:1.5rem]"
           >
             {drawers.map((drawer) => (
               <DrawerPart
@@ -1164,8 +1230,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           machine={machineRows.get(cardSession.machine)}
           facts={facts.get(cardSession.id)}
           worktree={worktreeOf(cardSession)}
+          time={rowTime(cardSession, sectionOf(cardSession, now), now)}
+          running={cardRunning.length}
           subagents={tree.descendants.get(cardSession.id)?.length ?? 0}
-          waiting={waitingBelow(runningBelow(tree, cardSession.id))}
+          waiting={waitingBelow(cardRunning)}
         />
       )}
       {menu && menuSession ? (

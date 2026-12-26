@@ -1,6 +1,13 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useMachines } from "../machines/context";
-import { useSource, useConnection, useSourceState, type Session, splitId } from "../sessions";
+import {
+  connectionId,
+  useSource,
+  useConnection,
+  useSourceState,
+  type Session,
+  splitId,
+} from "../sessions";
 import { VisualsContext } from "./context";
 import type { DesktopPages } from "./desktop";
 import { FullScreen } from "./FullScreen";
@@ -19,6 +26,7 @@ export function PageProvider({
   const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
+  const connected = connectionId(connection);
   const machine = connection.source === "server" ? connection.state.machine : "local";
   const { machines } = useMachines();
   const [saved] = useState(() => new Map<string, Visuals>());
@@ -41,6 +49,9 @@ export function PageProvider({
     saved.set(key, visuals);
     return visuals.attach(source);
   }, [visuals, source, key, saved]);
+  useLayoutEffect(() => {
+    if (connected !== null) visuals?.resume();
+  }, [visuals, connected]);
   useLayoutEffect(() => {
     for (const [name, book] of saved) {
       if (

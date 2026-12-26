@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { OnlyToolsError, type AgentAdapter } from "./adapter.ts";
+import { prepareCopy, OnlyToolsError, type AgentAdapter } from "./adapter.ts";
 import { claudeCodeAdapter } from "./claude-code.ts";
 import {
   onlyToolsOptions,
@@ -47,6 +47,21 @@ describe("Claude Code", () => {
       names,
       systemSessionClock,
     );
+
+  test("a quick reply lists the same built-ins as a side chat", () => {
+    expect(onlyToolsOptions([]).options.tools).toEqual(onlyToolsOptions(names).options.tools);
+  });
+
+  test("a quick reply refuses every built-in and tool search", async () => {
+    const { options } = onlyToolsOptions([]);
+    const check = options.hooks!.PreToolUse![0]!.hooks[0]!;
+    for (const tool_name of ["ToolSearch", "Read", "mcp__whaleshark__read_file"])
+      expect(
+        await check({ hook_event_name: "PreToolUse", tool_name } as never, undefined, {
+          signal: new AbortController().signal,
+        }),
+      ).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  });
 
   test("is asked for every call and lets only the given tools through", async () => {
     const { options, settings, extraArgs } = onlyToolsOptions(names);
@@ -328,10 +343,10 @@ describe("OpenCode", () => {
 });
 
 describe("Pi", () => {
-  function hold(active: () => string[]) {
+  function hold(active: () => string[], allowed = names) {
     const answers: string[] = [];
     let check!: (call: { toolName: string }) => unknown;
-    holdTo({ getActiveTools: active, on: (_, handler) => (check = handler) }, names, (reply) =>
+    holdTo({ getActiveTools: active, on: (_, handler) => (check = handler) }, allowed, (reply) =>
       answers.push(reply),
     );
     return { answers, check: (toolName: string) => check({ toolName }) };
@@ -348,6 +363,14 @@ describe("Pi", () => {
     expect(args.join(" ")).toContain(
       "--no-extensions --extension builtin:mcp --tools mcp__whaleshark__*",
     );
+  });
+
+  test("a quick reply starts only with no tools and refuses even the side chat tools", async () => {
+    const pi = hold(() => [], []);
+    await vi.waitFor(() => expect(pi.answers).toEqual(["1"]));
+    expect(pi.check(tools[0]!)).toMatchObject({ block: true });
+    const other = hold(() => tools, []);
+    await vi.waitFor(() => expect(other.answers).toEqual(["0"]));
   });
 
   test("blocks every other call and answers once the tools are there", async () => {
@@ -400,4 +423,23 @@ test.each<[string, () => AgentAdapter]>([
   });
   await expect(opening).rejects.toThrow(OnlyToolsError);
   await expect(opening).rejects.toThrow(`Whaleshark could not make sure that ${name} only reads`);
+});
+
+test("aborting a copy closes the adapter while it is checking its tools", async () => {
+  const controller = new AbortController();
+  let release = () => {};
+  const close = vi.fn(async () => {
+    release();
+  });
+  const checking = prepareCopy(
+    controller.signal,
+    close,
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  controller.abort();
+  expect(close).toHaveBeenCalledOnce();
+  await checking;
 });

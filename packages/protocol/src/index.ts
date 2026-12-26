@@ -37,6 +37,7 @@ export * from "./github-repositories.ts";
 export * from "./guests.ts";
 export * from "./computer-links.ts";
 export * from "./hub.ts";
+export * from "./hub-devices.ts";
 export * from "./key-shapes.ts";
 export * from "./mcp.ts";
 export * from "./messages.ts";

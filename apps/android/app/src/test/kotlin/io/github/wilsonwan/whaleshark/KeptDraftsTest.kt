@@ -47,6 +47,41 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun movingToFullStorageKeepsTheSavedSource() = runBlocking {
+        val to = DraftKey("home", "other")
+        val drafts = load()
+        drafts[inSession] = Draft("keep these words")
+        saveUntil(drafts) { kept().size == 1 }
+        val blocked = folder.resolve(draftFileName(to))
+        assertTrue(blocked.mkdir())
+        drafts.moveText(inSession, to)
+        saveUntil(drafts) { drafts.background.failed || drafts[inSession].text.isNotEmpty() }
+        assertEquals("keep these words", load()[inSession].text)
+        assertTrue(blocked.delete())
+        drafts.moveText(inSession, to)
+        saveUntil(drafts) { !folder.resolve(draftFileName(inSession)).exists() }
+        assertEquals("keep these words", load()[to].text)
+    }
+
+    @Test
+    fun restartingBetweenCopyAndRemovalDoesNotAppendTheWordsTwice() = runBlocking {
+        val to = DraftKey("home", "other")
+        val drafts = load()
+        drafts[inSession] = Draft("from office")
+        drafts[to] = Draft("already here")
+        saveUntil(drafts) { kept().size == 2 }
+        val source = folder.resolve(draftFileName(inSession))
+        val original = source.readBytes()
+        drafts.moveText(inSession, to)
+        saveUntil(drafts) { load()[to].text.contains("from office") }
+        source.writeBytes(original)
+        val reopened = load()
+        reopened.moveText(inSession, to)
+        assertEquals("already here\n\nfrom office", reopened[to].text)
+        assertTrue(reopened[inSession].empty)
+    }
+
+    @Test
     fun aRecoveredMessageKeepsItsQueueWarningAfterReload() = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
@@ -181,6 +216,28 @@ class KeptDraftsTest {
         owner(fake, restored)
         assertEquals("", restored[inSession].text)
         assertNull(restored.notes[inSession])
+        assertEquals("[]", restored.answers.save())
+    }
+
+    @Test
+    fun aServerRestartReturnsTheSavedAnswerToTheDraft() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val drafts = load()
+        val before = owner(fake, drafts)
+        before.selected.value = "s"
+        fake.play("s", Turn.QUESTION)
+        testScheduler.runCurrent()
+        checkNotNull(before.composer?.request).update(0) { Response().write("half", false) }
+        val bundle = drafts.answers.save()
+        before.cancel()
+        fake.restart()
+
+        val restored = load()
+        restored[inSession] = Draft("ordinary")
+        restored.answers.restore(bundle)
+        owner(fake, restored)
+        assertEquals("ordinary\n\nhalf", restored[inSession].text)
         assertEquals("[]", restored.answers.save())
     }
 

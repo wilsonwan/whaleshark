@@ -14,6 +14,7 @@ import {
   runState,
   states,
   type RunState,
+  type Session,
   useMinuteClock,
   useSource,
   useSourceState,
@@ -60,6 +61,7 @@ function useProjectOf(target: Detail["target"]) {
 function AutomationRow({
   row,
   value,
+  latest,
   run,
   chosen,
   tabbable,
@@ -71,6 +73,7 @@ function AutomationRow({
 }: {
   row: Row;
   value: Detail;
+  latest: Session | undefined;
   run: RunState | undefined;
   /** The one shown beside the list. */
   chosen: boolean;
@@ -86,7 +89,9 @@ function AutomationRow({
   const now = useMinuteClock();
   const project = useProjectOf(value.target);
   const { enabled, nextDueAt, lastRun } = row.data;
-  const result: LastResult | undefined = lastRun ? lastResult(lastRun, now, run) : undefined;
+  const result: LastResult | undefined = lastRun
+    ? lastResult(lastRun, now, run, latest)
+    : undefined;
   const tone = result?.tone ?? "quiet";
   const [Icon, color] = icons[lastRun?.outcome === "missed" ? "quiet" : tone];
   const place = [project, whenText(value.trigger.time, now)].filter(Boolean).join(" · ");
@@ -200,6 +205,25 @@ function ReadRow({
   );
 }
 
+function MissingRun({ store, row }: { store: Schedules; row: Row }) {
+  const source = useSource();
+  useEffect(() => {
+    const controller = new AbortController();
+    let release: (() => void) | undefined;
+    void store.lastSession(row, controller.signal).then(
+      (id) => {
+        if (id && !controller.signal.aborted) release = source.showReference(whole(source, id));
+      },
+      () => {},
+    );
+    return () => {
+      controller.abort();
+      release?.();
+    };
+  }, [source, store, row]);
+  return null;
+}
+
 export function AutomationList({
   store,
   create,
@@ -244,14 +268,20 @@ export function AutomationList({
   const runs = useMemo(() => {
     const tree = listFamilies(sessions);
     const found = new Map<string, RunState>();
+    const latest = new Map<string, Session>();
     for (const session of sessions ?? []) {
       const { automation } = session;
-      const state = automation && found.get(automation) !== "needs-you" && runState(session, tree);
+      if (!automation) continue;
+      const previous = latest.get(automation);
+      if (!previous || previous.created < session.created) latest.set(automation, session);
+      const state = found.get(automation) !== "needs-you" && runState(session, tree);
       if (state) found.set(automation, state);
     }
-    return found;
+    return { active: found, latest };
   }, [sessions]);
-  const visible = rows.filter((row) => shown(row, store.known(row.id), filter, query));
+  const visible = rows.filter((row) =>
+    shown(row, store.known(row.id), filter, query, runs.latest.get(row.id)),
+  );
   const ids = new Set(visible.map((row) => row.id));
   const order = [...ids].join("\n");
   const tell = useEffectEvent(() => onListed([...ids]));
@@ -266,6 +296,18 @@ export function AutomationList({
   );
   return (
     <>
+      {!offline &&
+        rows.map((row) => {
+          const last = row.data.lastRun;
+          const session = runs.latest.get(row.id);
+          return (
+            row.id !== opened &&
+            last?.outcome === "started" &&
+            (!session || session.created < last.at) && (
+              <MissingRun key={row.id} row={row} store={store} />
+            )
+          );
+        })}
       <div className="flex shrink-0 items-center gap-1 px-3 pt-1 pb-2">
         <div className="relative min-w-0 flex-1">
           <Search
@@ -314,7 +356,8 @@ export function AutomationList({
                   <AutomationRow
                     row={row}
                     value={value}
-                    run={runs.get(row.id) ?? (starting.has(row.id) ? "working" : undefined)}
+                    latest={runs.latest.get(row.id)}
+                    run={runs.active.get(row.id) ?? (starting.has(row.id) ? "working" : undefined)}
                     chosen={row.id === chosen}
                     tabbable={row.id === tabbable}
                     current={row.id === used}

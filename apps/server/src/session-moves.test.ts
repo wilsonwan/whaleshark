@@ -1,3 +1,5 @@
+import { record } from "./record/index.ts";
+import { SessionStore } from "./session-store.ts";
 import { deleteSessionRecords } from "./project-records.ts";
 import { MoveProblem } from "./session-move-pack.ts";
 import { MoveSizeError } from "./session-move-stream.ts";
@@ -188,7 +190,7 @@ async function pair() {
     if (result.state !== "ready") throw new Error(result.reason);
     return { session: params.session, computer: desk, ticket: result.ticket, code: params.code };
   };
-  const begin = (params: Awaited<ReturnType<typeof ask>>) =>
+  const begin = (params: Awaited<ReturnType<typeof ask>> & { compareHistory?: boolean }) =>
     sender.handlers["sessions.startMove"](params, call);
   const progress = () => old.directory.get("session", session)?.data.move;
   const restart = async (side: "sender" | "receiver") => {
@@ -852,7 +854,7 @@ test("only expected problems cross the connection and fit the app message", asyn
   const message = "a".repeat(999) + "…";
   expect(await p.expectMove()).toMatchObject({ state: "refused", message });
   space.mockRejectedValueOnce(new Error("private"));
-  const generic = "The move did not finish. Check the connection and try again.";
+  const generic = "The move did not finish. Try again.";
   expect(await p.expectMove()).toMatchObject({ state: "refused", message: generic });
   vi.spyOn(p.packing, "have").mockRejectedValueOnce(problem);
   await p.begin(await p.ask());
@@ -861,7 +863,7 @@ test("only expected problems cross the connection and fit the app message", asyn
   await p.begin(await p.ask());
   await expect
     .poll(p.progress, { timeout: 5000 })
-    .toMatchObject({ step: "failed", message: generic });
+    .toMatchObject({ step: "failed", message: "The code could not be packed." });
 });
 
 test.each(["pack", "receive"] as const)(
@@ -906,3 +908,102 @@ test.each(["older", "current"])(
       );
   },
 );
+
+test.each([
+  ["packing", "The code could not be packed.", "move_pack"],
+  ["sending", "The session could not be sent.", "move_send"],
+  ["unpacking", "The session could not be unpacked there.", "move_unpack"],
+  ["finishing", "The session could not be unpacked there.", "move_unpack"],
+  ["default branch", "The default branch is unknown.", "move_default_branch"],
+  ["space", "There is too little space.", "move_space"],
+  ["connection", "The connection was lost.", "move_connection"],
+])("reports and counts a %s failure without personal details", async (phase, message, reason) => {
+  const p = await pair();
+  const finish = vi.fn();
+  const start = vi.spyOn(record, "start").mockImplementation((name, attrs) => {
+    if (name === "step" && attrs?.["whaleshark.step"] === "session_move")
+      return { end: finish, set: vi.fn(), link: undefined };
+    return { end: vi.fn(), set: vi.fn(), link: undefined };
+  });
+  try {
+    p.state.at = (step) => {
+      if (phase === "default branch" && step === "unpacking")
+        throw new MoveProblem("The default branch is unknown.", "default_branch");
+      if (phase === "space" && step === "unpacking")
+        throw Object.assign(new Error("private"), { code: "ENOSPC" });
+      if (step === phase) throw new Error("private");
+      if (phase === "connection" && step === "sending") p.state.break();
+    };
+    await p.begin(await p.ask({ ...p.offer, code: phase !== "default branch" }));
+    await expect.poll(() => p.progress()?.step, { timeout: 4000 }).toBe("failed");
+    expect(p.progress()).toMatchObject({ message: expect.stringContaining(message) });
+    expect(finish.mock.calls).toEqual([[{ "error.type": reason }]]);
+  } finally {
+    start.mockRestore();
+  }
+});
+
+test("waiting messages stay through failure and leave only with the archive", async () => {
+  const p = await pair();
+  const session = p.session;
+  new SessionStore(p.old.db).restoreEntry(
+    session,
+    { id: "waiting", text: "later", kind: "held", at: 1, revision: 1 },
+    ["waiting"],
+  );
+  await p.restart("sender");
+  const queue = () => p.old.sessions.queue({ session }).entries;
+  const params = await p.ask();
+  p.state.space = false;
+  await p.begin(params);
+  await expect.poll(p.progress).toMatchObject({ step: "failed", reason: "space" });
+  expect(queue()).toHaveLength(1);
+  p.state.space = true;
+  await p.begin(await p.ask());
+  await expect.poll(() => p.progress()?.step).toBe("done");
+  expect(queue()).toEqual([]);
+  await p.restart("sender");
+  expect(queue()).toEqual([]);
+});
+
+test.each([true, false])(
+  "a manual choice requires history even with code set to %s",
+  async (code) => {
+    const p = await pair();
+    vi.spyOn(p.packing, "have").mockResolvedValue([]);
+    await p.begin({ ...(await p.ask({ ...p.offer, code })), compareHistory: true });
+    await expect
+      .poll(p.progress)
+      .toMatchObject({ step: "failed", message: expect.stringContaining("no commit in common") });
+    expect(p.state.packed).toBe(0);
+  },
+);
+
+test("a local receipt journal error is not called a lost connection", async () => {
+  const p = await pair();
+  p.old.db.exec(
+    "CREATE TRIGGER cannot_save BEFORE INSERT ON outgoing_moves BEGIN SELECT RAISE(ABORT,'private'); END",
+  );
+  await p.begin(await p.ask());
+  await expect.poll(() => p.progress()?.step, { timeout: 4000 }).toBe("failed");
+  expect(p.progress()).toMatchObject({ message: "This computer could not save the move." });
+});
+
+test("a server without moves does not announce manual history checks", () => {
+  const client = setupConnection();
+  expect(client.sent[0]).toMatchObject({
+    features: expect.not.arrayContaining(["session-move-history"]),
+  });
+});
+
+test("the receiver reports a failure to save the incoming move before publishing it", async () => {
+  const p = await pair();
+  p.next.db.exec(
+    "CREATE TRIGGER cannot_save BEFORE INSERT ON incoming_moves BEGIN SELECT RAISE(ABORT,'private'); END",
+  );
+  await p.begin(await p.ask());
+  await expect
+    .poll(p.progress, { timeout: 3000 })
+    .toMatchObject({ step: "failed", message: "The other computer could not save the move." });
+  expect(p.receipts.size).toBe(0);
+});

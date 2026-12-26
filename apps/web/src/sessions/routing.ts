@@ -162,10 +162,10 @@ export function routed(
         const entries = await s.queue(key);
         return entries.ok ? ok(entries.value.map(translate.sender)) : entries;
       }),
-    unqueue: (id, entry) => entity(id, (s, key) => s.unqueue(key, entry)),
+    unqueue: (id, ...args) => entity(id, (s, key) => s.unqueue(key, ...args)),
     editQueued: (id, ...args) => entity(id, (s, key) => s.editQueued(key, ...args)),
     moveQueued: (id, ...args) => entity(id, (s, key) => s.moveQueued(key, ...args)),
-    sendQueued: (id, entry) => entity(id, (s, key) => s.sendQueued(key, entry)),
+    sendQueued: (id, ...args) => entity(id, (s, key) => s.sendQueued(key, ...args)),
     restoreQueued: (id, entry) => entity(id, (s, key) => s.restoreQueued(key, entry)),
     setModel: (id, ...args) => entity(id, (s, key) => s.setModel(key, ...args)),
     compact: (id) => entity(id, (s, key) => s.compact(key)),
@@ -267,6 +267,9 @@ export function routed(
     subscribeTimeline(whole, listener) {
       return subscribe(whole, (target, id) =>
         target.source.subscribeTimeline(id, {
+          quickReply: (reply) => {
+            if (!target.retired.aborted) listener.quickReply?.({ ...reply, session: whole });
+          },
           item: (item) => {
             if (!target.retired.aborted) listener.item(target.translate.item(item));
           },

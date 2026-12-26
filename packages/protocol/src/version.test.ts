@@ -4,8 +4,10 @@ import { compatible, featuresInUse, serverFeatures } from "./version.ts";
 describe("compatibility", () => {
   test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
+      "agent-desktops",
       "dictation",
       "portForwardStreams",
+      "portForwardFamily",
       "schedule-checks",
       "clientRequests",
       "browserActions",
@@ -40,9 +42,11 @@ describe("compatibility", () => {
       "no-folder",
       "other-computers",
       "git-switch",
+      "git-create-branch",
       "git-folders",
       "git-commits",
       "git-auto-stage",
+      "pull-publish-expected",
       "git-init",
       "git-status-pages",
       "put-on-github",
@@ -53,6 +57,7 @@ describe("compatibility", () => {
       "github-run-approval",
       "hub",
       "hub-mcp",
+      "hub-devices",
       "computer-links",
       "hub-reach",
       "image-read",
@@ -61,6 +66,9 @@ describe("compatibility", () => {
       "diagnostics",
       "queue-edits",
       "queue-revisions",
+      "queue-action-revisions",
+      "held-messages",
+      "queued-file-reuse",
       "message-keys",
       "changed-variables",
       "changed-settings",
@@ -79,6 +87,7 @@ describe("compatibility", () => {
       "say-instead",
       "shared-projects",
       "side-chats",
+      "quick-replies",
       "replace-side-chat",
       "terminal-read",
       "devices",
@@ -112,6 +121,7 @@ describe("compatibility", () => {
       "manual-wake",
       "suggest-name",
       "session-move",
+      "session-move-history",
       "delete-session",
       "missions",
       "mission-edits",
@@ -119,6 +129,7 @@ describe("compatibility", () => {
       "computer-use",
       "agent-updates",
       "archive-after-merge",
+      "reset-id",
     ]);
   });
 

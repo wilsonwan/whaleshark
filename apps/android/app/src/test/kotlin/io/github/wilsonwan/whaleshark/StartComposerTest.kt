@@ -481,7 +481,15 @@ class StartComposerTest : ShellFixture() {
         tap("attach")
         testScheduler.runCurrent()
         awaitTag("attach-file")
+        tag("start-composer").assertDoesNotExist()
+        dismissSheet("Add")
+        tag("new-session").assertIsNotFocused()
+        tap("attach")
+        tap("add-project-file")
+        testScheduler.runCurrent()
         tag("new-project").assertContentDescriptionEquals("Folder: Demo")
+        tag("message").assertIsNotFocused().assertTextContains("@")
+        tag("suggestions").assertExists()
     }
 
     @Test
@@ -746,8 +754,7 @@ class StartComposerTest : ShellFixture() {
         )
     }
 
-    @Test
-    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
+    private suspend fun TestScope.listen(): Triple<FakeMachine, MachineSessions, TestMicrophone> {
         val fake = openList()
         fake.drop()
         fake.features = listOf("dictation")
@@ -767,6 +774,42 @@ class StartComposerTest : ShellFixture() {
         flush()
         assertEquals(1, microphone.starts)
         tag("conversation-phase").assertTextEquals("Listening")
+        return Triple(fake, sessions, microphone)
+    }
+
+    @Test
+    fun backEndsTheListeningConversation() = runTest {
+        val (_, sessions, microphone) = listen()
+        systemBack()
+        flush()
+        tag("new-session").assertIsNotFocused()
+        tag("conversation-phase").assertDoesNotExist()
+        assertNull(sessions.newSession.conversation)
+        assertEquals(1, microphone.releases)
+    }
+
+    @Test
+    fun attachmentFailureIsVisibleWithoutOpeningTheBox() = runTest {
+        val fake = openList()
+        fake.capabilities("images")
+        tap("new-session")
+        flush()
+        systemBack()
+        tap("attach")
+        tag("attach-camera").assertIsDisplayed()
+        dismissSheet("Add")
+        val input = shell.machines.value!!.single().sessions!!.newSession.input
+        val failure = "Allow camera access to take a photo."
+        compose.runOnIdle {
+            input.attach(checkNotNull(input.attachmentTarget()), emptyList(), listOf(failure))
+        }
+        compose.onNodeWithText(failure).assertIsDisplayed()
+        tag("new-session").assertIsNotFocused()
+    }
+
+    @Test
+    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
+        val (fake, sessions, microphone) = listen()
         tag("start").assertDoesNotExist()
         assertTrue(microphone.samples(ShortArray(16 * 400)))
         assertTrue(microphone.samples(ShortArray(16 * 400) { if (it % 2 == 0) 4000 else -4000 }))

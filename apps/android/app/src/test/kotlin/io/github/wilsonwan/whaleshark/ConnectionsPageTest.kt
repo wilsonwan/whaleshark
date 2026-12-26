@@ -4,6 +4,8 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Question
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -59,6 +61,38 @@ class ConnectionsPageTest : ComputersFixture() {
         assertEquals(listOf(beta), file().read().entries)
         assertEquals(listOf(beta), shell.machines.value!!.map { it.entry })
         assertNull(app.engine.connections.get("a"))
+    }
+
+    @Test
+    fun removalCountsOnlyUnsentMessagesOnThisComputer() {
+        openBoth()
+        openConnection("a")
+        tap("configure")
+        val drafts = app.drafts
+        val session = DraftKey("a", "s")
+        drafts[DraftKey("b", null)] = Draft("elsewhere")
+        tag("remove").performScrollTo().performClick()
+        compose.onNodeWithText("unsent", substring = true).assertDoesNotExist()
+        drafts[DraftKey("a", null)] = Draft("start")
+        compose.onNodeWithText("1 unsent message on this phone.", substring = true).assertExists()
+        drafts[session] = Draft("later")
+        runBlocking { assertNull(drafts.exchange(session)) }
+        drafts[session] = Draft("reply")
+        val waiting = UnsentMessage("a", 1, SavedText("waiting", emptyList()))
+        drafts.outbox.change(session) {
+            listOf(waiting, waiting.copy(key = "b", state = UnsentState.TAKEN))
+        }
+        compose.onNodeWithText("4 unsent messages on this phone.", substring = true).assertExists()
+        val question = Question("Which?", null, emptyList(), false, true)
+        drafts.answers.keep(
+            AnswerKey("a", "s", "epoch", "questions", 1),
+            RequestDetails.Questions(listOf(question, question)),
+            List(2) { Response().write("This one", false) },
+        )
+        drafts[DraftKey("a", "s", "approval")] = Draft("Do this instead")
+        compose.onNodeWithText("6 unsent messages on this phone.", substring = true).assertExists()
+        tap("confirm")
+        assertAlphaIsGone()
     }
 
     @Test

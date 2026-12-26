@@ -27,19 +27,7 @@ import kotlinx.coroutines.launch
 /** The phones that are connected to [machine] now, when its server can tell. */
 @Composable
 internal fun ConnectedPhones(machine: Machine) {
-    val sessions = machine.sessions ?: return
-    val connected = machine.state() as? MachineState.Connected ?: return
-    if (Phones.FEATURE !in connected.features) return
-    var names by remember(connected) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(sessions, connected) {
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            sessions.link.events.collect { event ->
-                Phones.readChanged(event)?.let { names = it.connected }
-            }
-        }
-        val reply = sessions.actions.phones(connected)
-        if (reply is SessionResult.Success) names = reply.value.connected
-    }
+    val names = phoneLists(machine)?.connected.orEmpty()
     if (names.isEmpty()) return
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
@@ -58,4 +46,22 @@ internal fun ConnectedPhones(machine: Machine) {
             style = MaterialTheme.typography.bodyMedium,
         )
     }
+}
+
+@Composable
+internal fun phoneLists(machine: Machine): Phones.Lists? {
+    val sessions = machine.sessions ?: return null
+    val connected = machine.state() as? MachineState.Connected ?: return null
+    if (Phones.FEATURE !in connected.features) return null
+    var lists by remember(sessions, connected) { mutableStateOf<Phones.Lists?>(null) }
+    LaunchedEffect(sessions, connected) {
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            sessions.link.events.collect { event ->
+                Phones.readChanged(event)?.let { lists = it }
+            }
+        }
+        val reply = sessions.actions.phones(connected)
+        if (lists == null && reply is SessionResult.Success) lists = reply.value
+    }
+    return lists
 }

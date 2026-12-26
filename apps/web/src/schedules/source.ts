@@ -271,6 +271,16 @@ export function createSchedules(request: Request, sample = false) {
     get,
     detail,
     write,
+    lastSession: (row: Row, signal: AbortSignal) =>
+      limited(row, signal, async () => {
+        const { runs } = await call("schedules.runs", { id: row.id, limit: 1 });
+        const run = runs[0];
+        return run?.schedule === row.id &&
+          run.startedAt === row.data.lastRun?.at &&
+          run.outcome === "started"
+          ? run.session
+          : null;
+      }),
     /** Fifty runs, newest first, of those before `before`. */
     runs: (row: Row, signal: AbortSignal, before?: string): Promise<RunPage> =>
       limited(row, signal, async () => {

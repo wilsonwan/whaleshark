@@ -1,3 +1,4 @@
+import { goOnFeature } from "@whaleshark/protocol";
 import { SelectionArea } from "../composer";
 import {
   CalendarClock,
@@ -17,6 +18,9 @@ import { useCapabilities } from "../new-session";
 import { useScheduleLabel } from "../schedules";
 import {
   Dot,
+  hasFeature,
+  useConnection,
+  useMinuteClock,
   type LinkedItem,
   isWithoutFolder,
   linkedItemIcons,
@@ -36,12 +40,14 @@ import {
   type SubagentState,
   useSubagents,
 } from "../subagents";
+import { messageTime } from "../timeline";
+import { Button } from "../ui/Button";
 import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
-import { isLow, LimitMeter, useTightestLimit } from "../usage";
+import { isLow, LimitMeter, usable, useTightestLimit } from "../usage";
 import { Branch } from "./Branch";
 import { Line, LineButton } from "./Line";
 import { latestPlan, type Plan } from "./plan";
@@ -194,6 +200,43 @@ function Links({ items }: { items: readonly LinkedItem[] }) {
   );
 }
 
+function Continuation({ session }: { session: Session }) {
+  const source = useSource();
+  const supported = hasFeature(useConnection(), goOnFeature);
+  const now = useMinuteClock();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const time = session.limitWait?.resetsAt ?? null;
+
+  async function undo() {
+    setBusy(true);
+    const result = await source.goOn(session.id, false);
+    setFailure(result.ok ? null : result.failure.message);
+    setBusy(false);
+  }
+
+  return (
+    <div className="px-2 py-1 text-small">
+      <div className="flex items-center gap-2">
+        <p className="flex-1">
+          This session goes on by itself after the reset
+          {usable(time) && time > now ? ` at ${messageTime(time, now)}` : ""}.
+        </p>
+        {supported && session.parent == null && (
+          <Button variant="quiet" size="small" disabled={busy} onClick={() => void undo()}>
+            Undo
+          </Button>
+        )}
+      </div>
+      {failure && (
+        <p role="alert" className="text-error wrap-anywhere">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Group({ children }: { children: ReactNode }) {
   return (
     <div className="flex flex-col border-line py-1 not-first:border-t empty:hidden">{children}</div>
@@ -252,8 +295,11 @@ function Content({ session, facts }: { session: Session; facts: ReturnType<typeo
         </Group>
       )}
       <Group>
+        {session.limitWait?.action === "continue" && (
+          <Continuation key={`continue-${session.id}`} session={session} />
+        )}
         <ContextMeter key={session.agent} session={session} />
-        {limit && <LimitMeter limit={limit} />}
+        {limit && <LimitMeter key={session.id} limit={limit} />}
       </Group>
     </>
   );
@@ -292,7 +338,7 @@ export function SessionSummary({
   const shown = beside && wanted;
   const low = [
     facts.contextLow && "the context is nearly full",
-    facts.limit && isLow(facts.limit.left) && "a limit is nearly used up",
+    facts.limit?.tightest && isLow(facts.limit.tightest.left) && "a limit is nearly used up",
   ].filter(Boolean);
   const warns = low.length > 0 && !shown;
   const button = {
@@ -338,7 +384,7 @@ export function SessionSummary({
         <aside
           ref={card}
           aria-label={name}
-          className="absolute top-2 right-4 z-10 max-h-[calc(100%-1.5rem)] w-66 overflow-y-auto rounded-card bg-fill p-1.5"
+          className="absolute top-2 right-4 min-[1920px]:right-[max(4*var(--spacing),50%-500px-70*var(--spacing))] z-10 max-h-[calc(100%-1.5rem)] w-66 overflow-y-auto rounded-card bg-fill p-1.5"
         >
           {content}
         </aside>

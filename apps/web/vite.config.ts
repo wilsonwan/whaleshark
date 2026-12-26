@@ -1,3 +1,4 @@
+import { nightlyVariable } from "../../scripts/release-version.ts";
 import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
@@ -8,6 +9,9 @@ const productionPolicy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob: 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
 export default defineConfig({
   base: "./",
+  define: {
+    "import.meta.env.VITE_NIGHTLY_VERSION": JSON.stringify(process.env[nightlyVariable] ?? ""),
+  },
   build: {
     assetsInlineLimit: 0,
     // Browsers with native light-dark(), so the build keeps it instead of lowering it.

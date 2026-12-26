@@ -57,6 +57,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
   const connection = useConnection();
   const { steer } = useCapabilities(source, session.agent);
   const waiting = useSyncExternalStore(comments.subscribe, comments.waiting, comments.waiting);
+  const saved = useSyncExternalStore(comments.subscribe, comments.saved, comments.saved);
   const removed = useSyncExternalStore(comments.subscribe, comments.removed, comments.removed);
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -65,7 +66,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     const timer = setTimeout(() => comments.forgetRemoved(), undoTime);
     return () => clearTimeout(timer);
   }, [removed, comments]);
-  if (waiting.length === 0 && !removed) return null;
+  if (waiting.length === 0 && !removed && saved) return null;
   const blocked =
     connection.source === "server" && !connection.live
       ? "Not connected"
@@ -112,6 +113,14 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
       <div role="alert" className="text-small text-error empty:hidden">
         {failure}
       </div>
+      {!saved && (
+        <div role="alert" className="flex items-center gap-2 text-small text-error">
+          Could not save comment changes on this device.
+          <Button size="small" variant="quiet" onClick={() => comments.persist()}>
+            Retry saving
+          </Button>
+        </div>
+      )}
       <div className="flex items-center gap-1.5">
         {waiting.length ? (
           <>

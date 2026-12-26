@@ -1791,11 +1791,40 @@ describe("the timeline in the app", () => {
       });
       const region = await open();
       const listener = (): TimelineListener => ({
+        quickReply: (reply) => listeners.forEach((one) => one.quickReply?.(reply)),
         item: (item) => listeners.forEach((one) => one.item(item)),
         reload: (page) => listeners.forEach((one) => one.reload(page)),
       });
       return { source, region, listener };
     }
+
+    test("a quick reply grows below its message without moving a reader who scrolled up", async () => {
+      const { region, listener } = await openReloadable([
+        agentDraft("a1", "Working"),
+        userDraft("u1", "Why?"),
+      ]);
+      const sizes = { scrollHeight: 2000, clientHeight: 500 };
+      fakeScroll(region, sizes);
+      region.scrollTop = 1500;
+      fireEvent.scroll(region);
+      fireEvent.wheel(region, { deltaY: -100 });
+      region.scrollTop = 300;
+      fireEvent.scroll(region);
+      for (const text of ["Passed", "Passed on."]) {
+        sizes.scrollHeight += 100;
+        act(() =>
+          listener().quickReply!({
+            session: "a",
+            message: "u1",
+            text,
+            complete: text.endsWith("."),
+          }),
+        );
+        await nextFrame();
+        expect(articles(region).at(-1)!.textContent).toContain("Quick reply · " + text);
+        expect(region.scrollTop).toBe(300);
+      }
+    });
 
     test("replaces the items with its page, goes to the end and follows, and says nothing", async () => {
       const { region, listener } = await openReloadable([
@@ -2066,6 +2095,41 @@ describe("the timeline in the app", () => {
       const fetches = vi.spyOn(result.source, "fetchTimeline");
       return { ...result, fetches };
     }
+
+    test("scrolling offline waits for the connection before fetching earlier messages", async () => {
+      const items = Array.from({ length: 51 }, (_, index) => userDraft("u" + index));
+      const source = createAgentSource({ sessions: [session("a")], timelines: { a: items } });
+      renderApp({ source });
+      const region = await open();
+      const fetches = vi.spyOn(source, "fetchTimeline");
+      act(source.disconnect);
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      fireEvent.wheel(region, { deltaY: -100 });
+      fireEvent.scroll(region);
+      expect(fetches).not.toHaveBeenCalled();
+      act(() => source.reconnect());
+      expect(fetches).toHaveBeenCalledExactlyOnceWith("a", 2);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(articles(region)).toHaveLength(51);
+    });
+
+    test("a failed page waits for a new scroll attempt near the top", async () => {
+      const { fetches } = longSetUp(51);
+      const region = await open();
+      fetches.mockClear().mockRejectedValueOnce(new Error("Disconnected"));
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      const scroll = () => {
+        fireEvent.wheel(region, { deltaY: -100 });
+        fireEvent.scroll(region);
+      };
+      scroll();
+      await nextFrame();
+      expect(fetches).toHaveBeenCalledTimes(1);
+      fireEvent.wheel(region, { deltaY: -100 });
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(fetches).toHaveBeenCalledTimes(2);
+      expect(articles(region)).toHaveLength(51);
+    });
 
     test("near the top, fetches the page before the oldest item, one at a time, until none is older", async () => {
       const { fetches } = longSetUp(120);

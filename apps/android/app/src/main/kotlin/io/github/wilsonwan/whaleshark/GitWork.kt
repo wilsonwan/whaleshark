@@ -10,7 +10,9 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
+import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
@@ -19,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.protocol.GitWritten
 import io.github.wilsonwan.whaleshark.protocol.LinkedPull
 import io.github.wilsonwan.whaleshark.protocol.MAX_STAGED_PATHS
+import io.github.wilsonwan.whaleshark.protocol.PULL_PUBLISH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.PublishedPull
@@ -26,7 +29,10 @@ import io.github.wilsonwan.whaleshark.protocol.PullCommit
 import io.github.wilsonwan.whaleshark.protocol.PullPlan
 import io.github.wilsonwan.whaleshark.protocol.PullProposal
 import io.github.wilsonwan.whaleshark.protocol.PullReading
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.getPullRequest
 import io.github.wilsonwan.whaleshark.protocol.gitCommit
+import io.github.wilsonwan.whaleshark.protocol.gitCreateBranch
 import io.github.wilsonwan.whaleshark.protocol.gitFetch
 import io.github.wilsonwan.whaleshark.protocol.gitPull
 import io.github.wilsonwan.whaleshark.protocol.gitPush
@@ -69,14 +75,24 @@ internal data class GitProblem(
 
 /** The words of a pull request that is not open yet. */
 @Stable
-internal class PullDraft(base: String, message: String) {
+internal class PullDraft(base: String, message: String, var branch: String?) {
+    var checkout: GitRepository? = null
+    var remote: ForgeRepository? = null
+
+    fun written() = WrittenPull(title, body, base, draft, message, branch)
+
+    var suggested by mutableStateOf(base)
+    val destination
+        get() = base.trim().ifEmpty { suggested.ifEmpty { null } }
+
+    var reused by mutableStateOf(false)
     var title by mutableStateOf("")
     var body by mutableStateOf("")
     var base by mutableStateOf(base)
     var draft by mutableStateOf(false)
     var message by mutableStateOf(message)
 
-    constructor(written: WrittenPull) : this(written.base, written.message) {
+    constructor(written: WrittenPull) : this(written.base, written.message, written.branch) {
         title = written.title
         body = written.body
         draft = written.draft
@@ -90,6 +106,7 @@ internal class PullDraft(base: String, message: String) {
 
     fun take(proposal: PullProposal) {
         if (message.isBlank() || message == proposed?.title) message = proposal.title
+        if (suggested.isBlank()) suggested = proposal.base
         if (base.isBlank()) base = proposal.base
         title = proposal.title
         body = proposal.body
@@ -207,6 +224,10 @@ internal class GitWork(
     private var sending: SentCommit? = null
     private var unanswered: SentCommit? = null
 
+    private val otherDrafts =
+        mutableMapOf<String, WrittenPull>().apply {
+            for (pull in before.otherPulls) pull.branch?.let { put(it, pull) }
+        }
     var draft by mutableStateOf(before.pull?.let(::PullDraft))
         private set
 
@@ -229,7 +250,8 @@ internal class GitWork(
                 left.keys.toSet(),
                 included.keys.toSet(),
                 known ?: listed.takeIf { chose },
-                draft?.run { WrittenPull(title, body, base, draft, message) },
+                draft?.written(),
+                otherPulls = otherDrafts.values.toList(),
             )
 
     private val repository
@@ -398,6 +420,10 @@ internal class GitWork(
 
     private fun PullDraft.problem() =
         when {
+            destination == null -> "Choose a base branch"
+            checkout?.let { it.root != repository?.root || it.head != repository?.head } == true ->
+                "The checkout changed. Reopen the form to review it"
+            reused -> "This pull request is already open"
             title.isBlank() -> "Write a title"
             !validPullTitle(title) -> "Use one line of up to 256 characters for the title"
             !validPullBody(body) -> "Use up to 65,536 characters for the description"
@@ -411,6 +437,14 @@ internal class GitWork(
 
     /** Follows what was read of the folder. */
     fun accept(repository: GitRepository?) {
+        if (publishing && draft?.checkout == null) draft?.checkout = repository
+        if (
+            publishing &&
+                running == null &&
+                draft?.branch != null &&
+                draft?.branch != repository?.branch
+        )
+            publishing = false
         if (repository?.complete == true && !repository.truncated) {
             val paths = repository.entries.map { it.path }.toSet()
             left.keys.retainAll(paths + keptOut)
@@ -538,10 +572,8 @@ internal class GitWork(
                 is SessionResult.Success -> {
                     readFailure = null
                     reading = read.value
-                    if (publishing && running == null && !offersPull) {
+                    if (publishing && running == null && !offersPull && draft?.reused != true)
                         publishing = false
-                        draft = null
-                    }
                 }
                 is SessionResult.Failure ->
                     readFailure =
@@ -551,8 +583,20 @@ internal class GitWork(
     }
 
     fun switchBranch(branch: GitBranch, close: () -> Unit) {
-        if (running != null || branch.inUse || refusal(GitStep.SWITCH) != null) return
-        run(GitStep.SWITCH, { send(gitSwitchBranch(target, branch.name, branch.remote)) }) {
+        if (!branch.inUse) switchBranch(gitSwitchBranch(target, branch.name, branch.remote), close)
+    }
+
+    fun createBranch(name: String, close: () -> Unit) {
+        if (
+            machine.connection?.features?.contains(GIT_CREATE_BRANCH) == true &&
+                validBranchName(name)
+        )
+            switchBranch(gitCreateBranch(target, name), close)
+    }
+
+    private fun switchBranch(call: SessionCall<GitWritten>, close: () -> Unit) {
+        if (running != null || refusal(GitStep.SWITCH) != null) return
+        run(GitStep.SWITCH, { send(call) }) {
             changes.take(it.status)
             close()
         }
@@ -650,12 +694,26 @@ internal class GitWork(
     private val canAutoStage
         get() = machine.connection?.features?.contains(GIT_AUTO_STAGE) == true
 
-    private suspend fun SessionActions.Writes.mayStageAll(): SessionResult<Boolean> =
+    private val checksPublish
+        get() = machine.connection?.features?.contains(PULL_PUBLISH_EXPECTED) == true
+
+    private suspend fun SessionActions.Writes.mayStageAll(
+        expected: GitRepository? = null
+    ): SessionResult<Boolean> =
         when (val latest = send(gitStatus(target))) {
             is SessionResult.Failure -> latest
             is SessionResult.Success -> {
                 val repo = latest.value.repository
-                SessionResult.Success(repo != null && repo.complete && repo.counts.staged == 0L)
+                if (
+                    expected != null &&
+                        (repo == null ||
+                            repo.root != expected.root ||
+                            repo.branch != expected.branch ||
+                            repo.head != expected.head)
+                )
+                    SessionResult.Failure("The checkout changed. Refresh and try again.")
+                else
+                    SessionResult.Success(repo != null && repo.complete && repo.counts.staged == 0L)
             }
         }
 
@@ -679,16 +737,33 @@ internal class GitWork(
     private suspend fun SessionActions.Writes.publishPlan(
         plan: PullPlan,
         text: String,
+        selection: Selection?,
         formMessage: String? = null,
     ): SessionResult<PublishedPull> {
-        val wanted = plan.commit ?: return send(publishPullRequest(session, plan))
+        val wanted = plan.commit
         val checked =
-            if (wanted.all && !canAutoStage) {
-                when (val latest = mayStageAll()) {
+            if (!checksPublish || wanted?.all == true && !canAutoStage) {
+                when (val latest = mayStageAll(plan.expected)) {
                     is SessionResult.Failure -> return latest
-                    is SessionResult.Success -> plan.copy(commit = wanted.copy(all = latest.value))
+                    is SessionResult.Success ->
+                        if (wanted != null && wanted.all && !canAutoStage)
+                            plan.copy(commit = wanted.copy(all = latest.value))
+                        else plan
                 }
             } else plan
+        if (wanted == null) return send(publishPullRequest(session, checked))
+        if (selection != null) {
+            if (!checksPublish) {
+                when (val latest = send(getPullRequest(session))) {
+                    is SessionResult.Failure -> return latest
+                    is SessionResult.Success ->
+                        if (latest.value.repository != plan.repository)
+                            return SessionResult.Failure("The push destination changed.")
+                }
+            }
+            val staged = stage(selection, plan.expected, plan.repository)
+            if (staged is SessionResult.Failure) return staged
+        }
         return commit(text, formMessage) { send(publishPullRequest(session, checked)) }
     }
 
@@ -742,17 +817,30 @@ internal class GitWork(
             interrupted = code == "git_interrupted",
         )
 
-    /** Stages the chosen files and nothing else. */
-    private suspend fun SessionActions.Writes.stage(): SessionResult<GitWritten> {
-        val files = chosen
-        var last = send(if (allChosen) gitStage(target) else gitUnstage(target))
-        val named = if (allChosen) files.filter { it.leftOut } else files
-        val paths = named.flatMap {
-            listOfNotNull(it.path, it.oldPath.takeIf { _ -> it.staged == "renamed" })
-        }
-        for (part in paths.chunked(MAX_STAGED_PATHS)) {
+    private class Selection(val all: Boolean, val files: List<GitEntry>) {
+        fun paths(entries: List<GitEntry> = files) =
+            entries
+                .flatMap { file ->
+                    listOfNotNull(file.path, file.oldPath.takeIf { file.staged == "renamed" })
+                }
+                .distinct()
+    }
+
+    private fun selection() = if (serverChooses) null else Selection(allChosen, chosen)
+
+    private suspend fun SessionActions.Writes.stage(
+        selection: Selection = Selection(allChosen, chosen),
+        expected: GitRepository? = null,
+        destination: ForgeRepository? = null,
+    ): SessionResult<GitWritten> {
+        val first =
+            if (selection.all) gitStage(target, expected = expected, destination = destination)
+            else gitUnstage(target, expected = expected, destination = destination)
+        var last = send(first)
+        val named = if (selection.all) selection.files.filter { it.leftOut } else selection.files
+        for (part in selection.paths(named).chunked(MAX_STAGED_PATHS)) {
             if (last is SessionResult.Failure) return last
-            last = send(gitStage(target, part))
+            last = send(gitStage(target, part, expected, destination))
         }
         return last
     }
@@ -760,11 +848,25 @@ internal class GitWork(
     /** Opens the form of a pull request, with the words written before or new ones. */
     fun compose() {
         problem = null
+        note = null
         publishing = true
         machine.gitHub.readAccount()
-        if (draft != null) return
-        draft = PullDraft(reading?.suggestedBase.orEmpty(), message)
-        propose()
+        val branch = repository?.branch
+        val previous = draft
+        if (branch != null && previous?.branch != null && previous.branch != branch) {
+            previous.branch?.let { otherDrafts[it] = previous.written() }
+            draft = null
+        }
+        if (draft == null && branch != null) draft = otherDrafts.remove(branch)?.let(::PullDraft)
+        val saved = draft
+        val form = saved ?: PullDraft(reading?.suggestedBase.orEmpty(), message, branch)
+        form.checkout = repository
+        form.remote = reading?.repository
+        if (branch != null) form.branch = branch
+        form.suggested = reading?.suggestedBase ?: form.suggested
+        form.reused = false
+        draft = form
+        if (saved == null) propose()
     }
 
     private var seen: GitProblem? = null
@@ -785,28 +887,33 @@ internal class GitWork(
         readPull()
     }
 
+    private fun proposal(base: String?, changes: Boolean, selection: Selection?) = kotlin.run {
+        val paths = if (changes) selection?.paths() else null
+        if (paths != null && (!checksPublish || paths.size !in 1..MAX_STAGED_PATHS))
+            proposePullRequest(session, base, false)
+        else proposePullRequest(session, base, changes, paths)
+    }
+
     fun propose() {
         val form = draft ?: return
         val connection: Connected = machine.connection ?: return
         if (writing) return
-        val base = form.base.trim().takeIf { it.isNotEmpty() && validBranchName(it) }
+        val base = form.destination?.takeIf(::validBranchName)
         val title = form.title
         val body = form.body
-        val commits = chosen.isNotEmpty() && !untrusted
+        val request = proposal(base, chosen.isNotEmpty() && !untrusted, selection())
         writing = true
         note = null
         machine.scope.launch {
             val result =
                 try {
                     machine.actions.write(connection) {
-                        val staged = if (commits && !serverChooses) stage() else null
-                        staged as? SessionResult.Failure
-                            ?: send(proposePullRequest(session, base, commits))
+                        send(request)
                     }
                 } finally {
                     writing = false
                 }
-            if (draft !== form) return@launch
+            if (draft !== form || form.reused) return@launch
             when (result) {
                 is SessionResult.Success -> {
                     if (form.title == title && form.body == body) form.take(result.value)
@@ -826,35 +933,45 @@ internal class GitWork(
         if (running != null) return
         problem = refusal(GitStep.PUBLISH)?.let { GitProblem("$it.") }
         if (problem != null) return
-        val all = serverChooses
+        val expected = form.checkout ?: return
+        if (expected.branch == null || form.branch != null && form.branch != expected.branch) return
+        val selection = selection()
         val commit =
-            PullCommit(form.message.trim(), all && repository?.counts?.staged == 0L).takeIf {
-                chosen.isNotEmpty()
-            }
+            PullCommit(form.message.trim(), selection == null && expected.counts.staged == 0L)
+                .takeIf {
+                    chosen.isNotEmpty()
+                }
         val plan =
             PullPlan(
                 form.title.trim(),
                 form.body,
-                form.base.trim().ifEmpty { null },
+                form.destination,
                 form.draft,
                 commit,
+                expected,
+                form.remote ?: reading?.repository,
             )
         run(
             GitStep.PUBLISH,
             {
-                val staged = if (commit != null && !all) stage() else null
-                staged as? SessionResult.Failure ?: publishPlan(plan, message, form.message)
+                publishPlan(plan, message, selection, form.message)
             },
         ) {
-            published(it, message)
+            published(it, message, form)
         }
     }
 
-    private fun published(pull: PublishedPull, text: String) {
+    private fun published(pull: PublishedPull, text: String, form: PullDraft? = null) {
         reading = reading?.copy(pullRequest = pull.pullRequest)
-        draft = null
-        publishing = false
-        note = null
+        if (form != null && !pull.created) {
+            form.reused = true
+            note =
+                "This PR was already open. Copy your title and description into GitHub to apply them."
+        } else {
+            if (form != null) draft = null
+            publishing = false
+            note = null
+        }
         unanswered = null
         forgetMessage(text)
         changes.load()
@@ -867,28 +984,38 @@ internal class GitWork(
         if (running != null) return
         problem = refusal(GitStep.COMMIT)?.let { GitProblem("$it.") }
         if (problem != null) return
-        val automatic = serverChooses
-        val all = automatic && repository?.counts?.staged == 0L
+        val expected = repository ?: return
+        if (expected.branch == null) return
+        val destination = reading?.repository
+        val base = reading?.suggestedBase
+        val selection = selection()
+        val request = proposal(base, true, selection)
+        val all = selection == null && expected.counts.staged == 0L
         val text = message
         run(
             GitStep.PUBLISH,
             {
-                val staged = if (automatic) null else stage()
-                val words =
-                    staged as? SessionResult.Failure
-                        ?: send(proposePullRequest(session, null, true))
+                val words = send(request)
                 if (words is SessionResult.Failure && words.code != ErrorCodes.UNSUPPORTED) words
                 else {
                     val written = (words as? SessionResult.Success)?.value
+                    val resolved =
+                        base
+                            ?: written?.base
+                            ?: return@run SessionResult.Failure(
+                                "Choose a base branch in Open a PR."
+                            )
                     val plan =
                         PullPlan(
                             written?.title ?: text.trim().lineSequence().first().take(MAX_TITLE),
                             written?.body.orEmpty(),
-                            null,
+                            resolved,
                             false,
                             PullCommit(text.trim(), all),
+                            expected,
+                            destination,
                         )
-                    publishPlan(plan, text)
+                    publishPlan(plan, text, selection)
                 }
             },
         ) {

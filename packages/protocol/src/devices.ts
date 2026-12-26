@@ -12,6 +12,7 @@ import { boundedText } from "./messages.ts";
 
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
+export const agentDesktopsFeature = "agent-desktops";
 /** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
 export const deviceUseFeature = "device-use";
 /** The server starts and stops emulators, and says so in `DeviceList.emulators`. */
@@ -30,10 +31,10 @@ export const maxDeviceNameLength = 100;
 /** The most open views of devices that one connection holds. */
 export const maxConnectionDeviceViews = 4;
 
-export const deviceKinds = ["emulator", "phone"] as const;
+export const deviceKinds = ["emulator", "phone", "desktop"] as const;
 /** How a real phone is connected. */
 export const deviceConnections = ["cable", "wifi"] as const;
-export const devicePlatforms = ["android", "ios"] as const;
+export const devicePlatforms = ["android", "ios", "linux"] as const;
 /** `unauthorized`: the person has yet to allow it on the device. */
 export const deviceStates = ["off", "starting", "ready", "unauthorized", "offline"] as const;
 /** `missing`: the computer has no tools for devices. */
@@ -114,6 +115,7 @@ export const deviceSchema = z.object({
   id: deviceIdSchema,
   name: boundedText(maxDeviceNameLength),
   kind: z.enum(deviceKinds),
+  session: entityIdSchema.optional(),
   platform: z.enum(devicePlatforms),
   /** The version of its system for people, such as `17`. Absent while it is not known. */
   version: boundedText(maxDeviceVersionLength).optional(),
@@ -172,6 +174,9 @@ export const emulatorsSchema = z.object({
 
 export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
+  desktopSetup: z
+    .object({ missing: z.array(boundedText(80)).max(12), command: boundedText(400).optional() })
+    .optional(),
   /** In the order to show them. */
   devices: z.array(deviceSchema).max(maxDevices),
   /**
@@ -218,14 +223,18 @@ export const deviceMethods = {
    * its id from now on.
    */
   "devices.start": {
-    params: z.object({ device: deviceIdSchema }),
+    params: z.union([z.object({ device: deviceIdSchema }), z.object({ session: entityIdSchema })]),
     result: z.object({ device: deviceIdSchema }),
   },
   /** Stops an emulator, whoever started it, or ends its wait. */
   "devices.stop": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
   /** Makes an emulator, which is off. */
   "devices.create": {
-    params: z.object({ settings: emulatorSettingsSchema }),
+    params: z.object({
+      settings: emulatorSettingsSchema,
+      device: deviceIdSchema.optional(),
+      kind: z.enum(deviceKinds).optional(),
+    }),
     result: z.object({ device: deviceIdSchema }),
   },
   /**

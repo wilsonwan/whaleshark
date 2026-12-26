@@ -233,6 +233,7 @@ object SessionMethods {
     val readMedia = SessionMethod("media.read", ::readMediaPage)
     val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
+    val spendReset = SessionMethod("usage.spendReset", ::readAgentLimits)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
     val computerUse = SessionMethod("computer.use", ::readComputerUse)
     val recordReport = SessionMethod("record.report", ::readDiagnosticsReport)
@@ -503,6 +504,7 @@ object SessionMethods {
                 GitWrites.push,
                 GitWrites.branches,
                 GitWrites.switchBranch,
+                GitWrites.createBranch,
                 GitWrites.owners,
                 GitWrites.putOnGitHub,
                 GitWrites.startBranch,
@@ -513,6 +515,7 @@ object SessionMethods {
                 listPorts,
                 usageReport,
                 usageLimits,
+                spendReset,
                 computerUse,
                 recordReport,
                 recordExport,
@@ -652,17 +655,18 @@ fun validMessage(text: String, hasAttachments: Boolean = false) =
 fun readQueue(session: String) =
     SessionCall(SessionMethods.queue, buildJsonObject { put("session", entityId(session)) })
 
-private fun queuedEntry(session: String, entry: String) = buildJsonObject {
+private fun queuedEntry(session: String, entry: String, revision: Long? = null) = buildJsonObject {
     require(queueId.matches(entry))
+    revision?.let { put("revision", it) }
     put("session", entityId(session))
     put("entry", entry)
 }
 
-fun unqueueMessage(session: String, entry: String) =
-    SessionCall(SessionMethods.unqueue, queuedEntry(session, entry))
+fun unqueueMessage(session: String, entry: String, revision: Long? = null) =
+    SessionCall(SessionMethods.unqueue, queuedEntry(session, entry, revision))
 
-fun sendQueuedMessage(session: String, entry: String) =
-    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry))
+fun sendQueuedMessage(session: String, entry: String, revision: Long? = null) =
+    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry, revision))
 
 fun restoreQueuedMessage(session: String, entry: String) =
     SessionCall(SessionMethods.restoreQueued, queuedEntry(session, entry))

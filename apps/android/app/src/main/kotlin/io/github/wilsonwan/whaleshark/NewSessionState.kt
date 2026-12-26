@@ -85,6 +85,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private var agentId by mutableStateOf<String?>(null)
     private var chosen by mutableStateOf(ModelChoice())
     private var savedModel = false
+    private val draftModels = mutableMapOf<String, ModelChoice>()
 
     /** Whether the person chose it for the message that is being written, for any project. */
     private var pickedModel = false
@@ -217,7 +218,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         return snapshot.cursor?.epoch == epoch && snapshot.entities[entity.key] == entity
     }
 
-    fun open(filter: String?) {
+    fun open(filter: String?, compact: Boolean = false) {
         if (machine.drafts[key].empty) {
             proposal = null
             proposedFrom = null
@@ -235,6 +236,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (pending == null && !kept) {
             val list = directory.projectList(filter)
             if (made?.under != filter) made = null
+            draftModels.clear()
             pickedModel = false
             pickedMode = false
             projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
@@ -245,7 +247,14 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         takeMadeProject()
         followProject()
         noteOrigin()
-        machine.connection?.let(agents::refresh)
+        if (compact) {
+            if (agents.cached.isNotEmpty()) updateAgents(agents.cached)
+            machine.models.observe()
+        } else expand(refresh = true)
+    }
+
+    fun expand(refresh: Boolean = false) {
+        if (refresh) machine.connection?.let(agents::refresh)
         observePlaces(fresh = true)
     }
 
@@ -300,6 +309,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val over = settings()?.agentDefault(agent).orEmpty()
         val own = chosenProject()?.ownAgent()
         val kept = KeptModel(agent, choice.copy(ultracode = false), over, own)
+        draftModels[agent] = kept.choice
         pickedModel = true
         followed = kept
         machine.keep(machine.kept.copy(model = kept))
@@ -328,11 +338,20 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
      * attachments stay, as they were uploaded to their connection.
      */
     fun exchangeText(other: NewSessionState, name: String) {
-        if (pending != null || other.pending != null || other.dictating) return
-        val typed = other.input.draft
-        val own = input.draft.text
-        edit(typed.text)
-        other.edit(own)
+        if (pending != null || other.pending != null || dictating || other.dictating) return
+        val (from, to) = if (other.draft.text.isEmpty()) this to other else other to this
+        val source = from.machine.drafts
+        val destination = to.machine.drafts
+        if (!source.canEdit(from.key) || !destination.canEdit(to.key)) return
+        val limit = ProtocolLimits.MAX_MESSAGE_LENGTH
+        val rest = from.draft.edit(to.draft.text, limit, puttingBack = true)
+        val moved = to.draft.edit(from.draft.text, limit, puttingBack = true)
+        val freesSlot = source === destination && rest.empty
+        if (to.draft.empty && !moved.empty && !freesSlot && !destination.canReserve(to.key)) return
+        from.input.invalidatePicker()
+        to.input.invalidatePicker()
+        from.draft = rest
+        to.draft = moved
         waiting.add(other.waiting.release(), other.waiting.problems)
         other.waiting.clear()
         if (other.input.draft.chips.isNotEmpty())
@@ -518,7 +537,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         )
             return
         agentId = agent
-        chosen = ModelChoice(model)
+        chosen = draftModels[agent]?.takeIf { it.model == model } ?: ModelChoice(model)
         savedModel = false
         unavailable = false
         keepModel(agent, chosen)
@@ -659,6 +678,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                             "The session may have been created. Check the session list before starting again."
                     is StartResult.Started -> {
                         made = null
+                        draftModels.clear()
                         pickedModel = false
                         pickedMode = false
                         machine.used(connection, agent.id, sent.choice)

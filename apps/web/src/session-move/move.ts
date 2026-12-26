@@ -1,6 +1,7 @@
 import { linkedRoute } from "../hub";
 import {
   sessionMoveFeature,
+  moveHistoryFeature,
   type ComputerLinks,
   type Params,
   type Result,
@@ -33,6 +34,7 @@ export function destination(
   projects: readonly Project[],
   links: ReadonlyMap<string, ComputerLinks> | undefined,
   sample: boolean,
+  compareHistory = false,
 ) {
   const there = machine.serverId;
   const from = links?.get(here);
@@ -46,7 +48,7 @@ export function destination(
       !project.apart &&
       (project.sharedKey
         ? p.sharedKey === project.sharedKey
-        : !p.sharedKey && p.name === project.name),
+        : !p.sharedKey && p.address === project.address && p.name === project.name),
   );
   if (!connected(machine)) return { reason: "Not connected" };
   if (!there || !hasFeature(machine.connection, sessionMoveFeature))
@@ -57,6 +59,10 @@ export function destination(
       return { reason: "Not linked", action: "link" as const };
     if (link.state !== "open" || to.closed)
       return { reason: to.closed || "Link unavailable", action: "link" as const };
+  }
+  if (!folders.length && compareHistory && hasFeature(machine.connection, moveHistoryFeature)) {
+    const candidates = projects.filter((p) => p.machine === machine.id && !p.withoutFolder);
+    if (candidates.length) return { folders: candidates, manual: true };
   }
   if (!folders.length) return { reason: "Folder missing", action: "folder" as const };
   return { folders };
@@ -73,6 +79,7 @@ export async function beginMove(
   session: Session,
   computer: string,
   params: Params<"sessions.expectMove">,
+  compareHistory = false,
 ) {
   const failedHere = (why: string) => why + " The session is still here.";
   const target = splitId(params.project);
@@ -96,6 +103,7 @@ export async function beginMove(
     session: session.id,
     computer,
     ticket: expected.value.ticket,
+    ...(compareHistory && { compareHistory }),
     code: params.code,
   });
   if (result.ok) return;

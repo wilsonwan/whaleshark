@@ -133,6 +133,7 @@ class Unsent {
   #sending = false;
   #beforeSend?: (session: Session) => UnsentMessage["attempt"];
   #editing = new Set<string>();
+  #returning = new Set<string>();
   /** The keys of what could not go out as soon as it was written. */
   #waited: Set<string>;
 
@@ -291,15 +292,32 @@ class Unsent {
         this.#notify();
       }, arrivalMs);
     }
-    this.remove(message.key, false);
+    if (outcome.ok) this.remove(message.key, false);
     if (settled) settled(outcome);
     else if (!outcome.ok) giveBack(this.place, message, outcome.failure);
+    if (!outcome.ok) this.#finishReturn(message, this.place);
   }
 
   #refuse(message: UnsentMessage, text: string, place = this.place) {
     this.#settled.delete(message.key);
-    this.remove(message.key, false);
     giveBack(place, message, { message: text });
+    this.#finishReturn(message, place);
+  }
+
+  #finishReturn(message: UnsentMessage, place: Place) {
+    const draft = draftFor(place.session, place.machine);
+    if (!draft.savingFailed) return this.remove(message.key, false);
+    this.#returning.add(message.key);
+    this.#update(message.key, {
+      state: "unsure",
+      returnToNew: place.session === newSessionKey ? true : undefined,
+    });
+    const stop = draft.subscribe(() => {
+      if (draft.savingFailed) return;
+      stop();
+      this.#returning.delete(message.key);
+      this.#change((all) => all.filter((row) => row.key !== message.key || row.state !== "unsure"));
+    });
   }
 
   /** Sends what waits, one after the other, for as long as the server is there. */
@@ -309,6 +327,9 @@ class Unsent {
     try {
       await alone(this.place, async () => {
         this.follow();
+        for (const message of this.#messages)
+          if (message.returnToNew && !this.#returning.has(message.key))
+            this.#refuse(message, removedText, { ...this.place, session: newSessionKey });
         while (await this.#sendNext(source));
       });
     } finally {
@@ -333,17 +354,26 @@ class Unsent {
       (message.hidden || !session || message.attempt !== "keyed" || !takesKeys(source))
     )
       return this.#lookFor(message, source, !!session);
-    if (message.hidden) {
-      this.#refuse(message, hiddenKeyText);
-      return true;
+    if (!session) {
+      let gone =
+        message.project !== undefined && !state.projects.some(({ id }) => id === message.project);
+      if (!gone) {
+        const connection = source.getConnection();
+        const queue = await source.queue(this.place.session);
+        if (connection !== source.getConnection() || !this.#messages.includes(message)) return true;
+        if (!queue.ok && queue.failure.code !== errorCode.notFound) {
+          await pause(retryMs);
+          return true;
+        }
+        gone = !queue.ok;
+      }
+      if (gone) {
+        this.#refuse(message, removedText, { ...this.place, session: newSessionKey });
+        return true;
+      }
     }
-    if (!session || (session.archivedAt !== null && !message.archived)) {
-      const kept =
-        !!session ||
-        message.project === undefined ||
-        state.projects.some(({ id }) => id === message.project);
-      if (kept) this.#refuse(message, archivedText);
-      else this.#refuse(message, removedText, { ...this.place, session: newSessionKey });
+    if (message.hidden || !session || (session.archivedAt !== null && !message.archived)) {
+      this.#refuse(message, message.hidden ? hiddenKeyText : archivedText);
       return true;
     }
     return this.#hand(message, session, source);
@@ -356,7 +386,7 @@ class Unsent {
     if (pending) pending.accepted = undefined;
     const attempt = takesKeys(source) ? "keyed" : this.#beforeSend?.(session);
     const saved = this.#update(key, { state: "tried", attempt });
-    if (!saved && attempt !== "keyed") {
+    if (!saved && (message.state === "waiting" || attempt !== "keyed")) {
       this.#update(key, { state: "waiting", attempt: undefined });
       this.#release(key);
       draftFor(this.place.session, this.place.machine).update({
@@ -394,7 +424,7 @@ class Unsent {
       return true;
     }
     if (found) this.#settle(message, { ok: true, value: undefined });
-    else if (message.hidden) this.#refuse(message, hiddenKeyText);
+    else if (listed && message.hidden) this.#refuse(message, hiddenKeyText);
     else {
       this.#update(message.key, { state: listed ? "unsure" : "waiting" });
       if (listed) this.#release(message.key);

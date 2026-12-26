@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -120,6 +121,7 @@ data class HubNotices(val epoch: String, val seq: Long, val notices: List<KeptHu
 /** The part of a server that collects the notices of the person's computers for the phones. */
 object Hub {
     const val FEATURE = "hub"
+    const val DEVICES = "hub-devices"
     /** The feature of a server that leads devices to other computers, or is reached like that. */
     const val REACH = "hub-reach"
     const val CHANGED = "hub.changed"
@@ -280,6 +282,124 @@ object Hub {
                 put("hub", hub)
                 put("on", on)
             },
+        )
+
+    data class Device(
+        val key: String,
+        val name: String,
+        val device: String,
+        val by: String,
+        val at: Long,
+    )
+
+    data class Affected(val key: String, val name: String, val connected: Boolean)
+
+    data class Receipt(
+        val computer: String,
+        val on: Boolean?,
+        val applied: Long,
+        val elsewhere: List<String>,
+        val problem: String?,
+    )
+
+    data class DeviceList(
+        val hub: String,
+        val seq: Long,
+        val devices: List<Device>,
+        val removed: Map<String, Long>,
+    )
+
+    data class Devices(
+        val enabledFor: String?,
+        val affected: List<Affected>,
+        val list: DeviceList?,
+        val computers: List<Receipt>,
+        val problem: String?,
+    )
+
+    data class Switched(val done: Boolean, val affected: List<Affected>)
+
+    data class Removal(val seq: Long, val keyElsewhere: Boolean)
+
+    private fun Fields.affected() =
+        list("affected") {
+            Affected(it.matching("key", key), it.text("name", 64), it.boolean("connected"))
+        }
+
+    private fun readDevices(f: Fields) =
+        DeviceList(
+            f.matching("hub", serverId),
+            f.count("seq"),
+            f.list("devices", max = 32) {
+                Device(
+                    it.matching("key", key),
+                    it.plainName("name", 64),
+                    it.one("device", "phone", "computer"),
+                    it.text("by", 12),
+                    it.count("at"),
+                )
+            },
+            f.list("removed") { it.matching("key", key) to it.count("seq") }.toMap(),
+        )
+
+    fun devices() =
+        SessionCall(
+            SessionMethod("hub.devices") { f ->
+                Devices(
+                    if (f.required("enabledFor") is JsonNull) null
+                    else f.matching("enabledFor", serverId),
+                    f.affected(),
+                    if ("list" in f.json) readDevices(f.fields("list")) else null,
+                    f.list("computers") {
+                        Receipt(
+                            it.matching("computer", serverId),
+                            if (it.required("on") is JsonNull) null else it.boolean("on"),
+                            it.count("applied"),
+                            it.ids("elsewhere", key).toList(),
+                            it.optionalText("problem", MAX_MESSAGE_LENGTH),
+                        )
+                    },
+                    f.optionalText("problem", MAX_MESSAGE_LENGTH),
+                )
+            },
+            JsonObject(emptyMap()),
+        )
+
+    fun switchDevices(hub: String, on: Boolean, keep: List<String>? = null) =
+        SessionCall(
+            SessionMethod("hub.switchDevices") { Switched(it.boolean("done"), it.affected()) },
+            buildJsonObject {
+                put("hub", hub)
+                put("on", on)
+                if (keep != null) put("keep", JsonArray(keep.map { JsonPrimitive(it) }))
+            },
+        )
+
+    fun approveDevice(key: String, name: String, device: String, by: String) =
+        SessionCall(
+            SessionMethod("hub.approveDevice") { it.count("seq") },
+            buildJsonObject {
+                put("key", key)
+                put("name", name)
+                put("device", device)
+                put("by", by)
+            },
+        )
+
+    fun removeDevice(key: String) =
+        SessionCall(
+            SessionMethod("hub.removeDevice") {
+                Removal(it.count("seq"), it.boolean("keyElsewhere"))
+            },
+            buildJsonObject { put("key", key) },
+        )
+
+    fun deviceComputers() =
+        SessionCall(
+            SessionMethod("hub.deviceComputers") {
+                it.list("computers", read = ListedComputer::read)
+            },
+            JsonObject(emptyMap()),
         )
 
     private fun readKept(f: Fields): KeptHubNotice {

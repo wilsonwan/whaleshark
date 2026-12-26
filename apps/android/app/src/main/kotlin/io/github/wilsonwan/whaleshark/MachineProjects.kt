@@ -96,6 +96,8 @@ internal class MachineProjects(private val machine: MachineSessions) {
     private val directory
         get() = machine.link.directory.snapshot.value
 
+    val commandEdits = mutableStateMapOf<String, CommandEdit>()
+
     private val changes = mutableStateMapOf<String, Unit>()
 
     /** The connections whose computers get a project too, once the directory shows it here. */

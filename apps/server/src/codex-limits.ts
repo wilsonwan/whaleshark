@@ -8,7 +8,7 @@ import { isFields, type Fields } from "./codex-rpc.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import type { SessionClock } from "./timeline.ts";
 import { resolveReset } from "./usage/continuations.ts";
-import { nextLimitObservation, normaliseLimits } from "./usage/limits.ts";
+import { nextLimitObservation, normaliseLimits, startsNewWindow } from "./usage/limits.ts";
 
 function display(value: unknown, clean: TextCleaner) {
   return typeof value === "string" && value.trim()
@@ -148,12 +148,17 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
       });
       return { ...codexLimits(reply, check.clean), observed, ...(account && { account }) };
     },
-    async spendReset(check: CheckOptions, accountKey?: string) {
+    async spendReset(
+      check: CheckOptions,
+      accountKey?: string,
+      _handle?: string,
+      requestId?: string,
+    ) {
       const { reply } = await request(
         check,
         "account/rateLimitResetCredit/consume",
         {
-          idempotencyKey: randomUUID(),
+          idempotencyKey: requestId ?? randomUUID(),
         },
         accountKey,
       ).catch(() => {
@@ -168,11 +173,17 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
   };
 }
 
-function fill(window: LimitWindow, previous?: LimitWindow): LimitWindow {
+function fill(
+  window: LimitWindow,
+  previous: LimitWindow | undefined,
+  now: number,
+  published?: LimitWindow,
+): LimitWindow {
+  const reset = startsNewWindow(previous?.resetsAt != null ? previous : published, window, now);
   return {
     ...window,
     scope: window.scope ?? previous?.scope ?? null,
-    percentUsed: window.percentUsed ?? previous?.percentUsed ?? null,
+    percentUsed: window.percentUsed ?? (reset ? null : (previous?.percentUsed ?? null)),
     resetsAt: window.resetsAt ?? previous?.resetsAt ?? null,
     lengthMs: window.lengthMs ?? previous?.lengthMs ?? null,
   };
@@ -203,7 +214,12 @@ export class CodexLimits {
       const published = latest?.windows.find((w) => w.id === window.id);
       const pending = this.#pending.get(window.id);
       this.#pending.set(window.id, {
-        window: fill(window, pending?.published === published ? pending?.window : undefined),
+        window: fill(
+          window,
+          pending?.published === published ? pending?.window : undefined,
+          this.#clock.now(),
+          published,
+        ),
         order: nextLimitObservation(),
         published,
       });
@@ -223,7 +239,7 @@ export class CodexLimits {
     for (const [id, { window, order }] of this.#pending) {
       const old = latest?.windows.find((candidate) => candidate.id === id);
       observations.set(id, order);
-      windows.push(fill(window, old));
+      windows.push(fill(window, old, this.#clock.now()));
     }
     this.#pending.clear();
     this.#sink.report({ type: "limits", limits: { plan, banked: null, windows, observations } });
@@ -234,7 +250,8 @@ export class CodexLimits {
     const latest = this.#sink.latestLimits?.();
     const windows = new Map(latest?.windows.map((window) => [window.id, window]));
     for (const [id, { window, published }] of this.#pending) {
-      if (windows.get(id) === published) windows.set(id, fill(window, published));
+      if (windows.get(id) === published)
+        windows.set(id, fill(window, published, this.#clock.now()));
     }
     const reading = normaliseLimits(
       { plan: null, banked: null, windows: [...windows.values()] },

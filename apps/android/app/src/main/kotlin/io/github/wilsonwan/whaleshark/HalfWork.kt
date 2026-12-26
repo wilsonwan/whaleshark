@@ -22,6 +22,7 @@ internal data class WrittenPull(
     val base: String,
     val draft: Boolean,
     val message: String,
+    val branch: String? = null,
 )
 
 /** [changes] is the id of the waiting comment that this one takes the place of, with its text. */
@@ -43,6 +44,7 @@ internal data class WrittenWork(
     val known: Set<String>? = null,
     val pull: WrittenPull? = null,
     val comment: WrittenComment? = null,
+    val otherPulls: List<WrittenPull> = emptyList(),
 )
 
 /** What the person wrote about the changes of sessions and did not send. */
@@ -101,15 +103,9 @@ internal class HalfWork {
         put("left", JsonArray(work.left.map(::JsonPrimitive)))
         put("included", JsonArray(work.included.map(::JsonPrimitive)))
         work.known?.let { put("known", JsonArray(it.map(::JsonPrimitive))) }
-        work.pull?.let {
-            putJsonObject("pull") {
-                put("title", hideKeys(it.title))
-                put("body", hideKeys(it.body))
-                put("base", hideKeys(it.base))
-                put("draft", it.draft)
-                put("message", hideKeys(it.message))
-            }
-        }
+        work.pull?.let { put("pull", writePull(it)) }
+        if (work.otherPulls.isNotEmpty())
+            put("otherPulls", JsonArray(work.otherPulls.map(::writePull)))
         work.comment?.let {
             putJsonObject("comment") {
                 put("path", it.path)
@@ -130,15 +126,7 @@ internal class HalfWork {
             row.texts("left"),
             row.texts("included"),
             if ("known" in row) row.texts("known") else null,
-            row["pull"]?.jsonObject?.let {
-                WrittenPull(
-                    it.text("title"),
-                    it.text("body"),
-                    it.text("base"),
-                    it.getValue("draft").jsonPrimitive.boolean,
-                    it.text("message"),
-                )
-            },
+            row["pull"]?.jsonObject?.let(::readPull),
             row["comment"]?.jsonObject?.let {
                 val place =
                     LinePlace(
@@ -153,6 +141,26 @@ internal class HalfWork {
                     }
                 WrittenComment(it.text("path"), place, it.text("text"), changes)
             },
+            row["otherPulls"]?.jsonArray.orEmpty().map { readPull(it.jsonObject) },
+        )
+
+    private fun writePull(pull: WrittenPull) = buildJsonObject {
+        put("branch", pull.branch?.let(::hideKeys))
+        put("title", hideKeys(pull.title))
+        put("body", hideKeys(pull.body))
+        put("base", hideKeys(pull.base))
+        put("draft", pull.draft)
+        put("message", hideKeys(pull.message))
+    }
+
+    private fun readPull(row: JsonObject) =
+        WrittenPull(
+            row.text("title"),
+            row.text("body"),
+            row.text("base"),
+            row.getValue("draft").jsonPrimitive.boolean,
+            row.text("message"),
+            row["branch"]?.jsonPrimitive?.contentOrNull,
         )
 
     private fun JsonObject.text(name: String) = getValue(name).jsonPrimitive.content

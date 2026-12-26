@@ -22,7 +22,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.connection.sessionsGoOn
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -54,7 +53,7 @@ internal fun ColumnScope.SideMenu(
         SectionHeading("Connections", side = 20.dp)
         for (source in sources) ConnectionLink(
             source,
-            machines.find { it.entry.id == source.id }?.updateStage() ?: UpdateStage.None,
+            machines.find { it.entry.id == source.id },
         ) {
             actions.connection(source.id)
         }
@@ -91,13 +90,13 @@ internal fun ColumnScope.SideMenu(
 }
 
 /** The one line under the name of a connection, or null while there is nothing to say. */
-internal fun HomeSource.line(update: UpdateStage): String? =
+@Composable
+private fun HomeSource.line(update: UpdateStage, machine: Machine?): String? =
     when {
         installs -> "Installing…"
         update is UpdateStage.Older -> "Update available"
-        update is UpdateStage.Waiting ->
-            if (state.sessionsGoOn) QUIET_WORDS else "Updates when its work is done"
-        update is UpdateStage.Updating -> "Updating…"
+        update is UpdateStage.Waiting || update is UpdateStage.Updating ->
+            machine?.updateWords(update)
         update is UpdateStage.Failed -> "Update did not work"
         else -> state.brief().takeIf { it != CONNECTED }
     }
@@ -114,10 +113,11 @@ internal fun HomeSource.waitsForPerson(update: UpdateStage) =
 
 /** Leads to the page of a connection, where everything that can be done with it is. */
 @Composable
-private fun ConnectionLink(source: HomeSource, update: UpdateStage, open: () -> Unit) {
+private fun ConnectionLink(source: HomeSource, machine: Machine?, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val tokens = LocalWhalesharkColors.current
-    val line = source.line(update)
+    val update = machine?.updateStage() ?: UpdateStage.None
+    val line = source.line(update, machine)
     val connected = source.state is MachineState.Connected
     Row(
         Modifier.fillMaxWidth()

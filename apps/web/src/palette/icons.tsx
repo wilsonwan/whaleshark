@@ -1,5 +1,7 @@
 import {
   Folder,
+  Gauge,
+  Shield,
   Anvil,
   Archive,
   ArrowDown,
@@ -112,6 +114,9 @@ const own: Record<string, LucideIcon> = {
   "session.sideChat": MessagesSquare,
   "session.archive": Archive,
   "session.stop": Square,
+  "composer.model": Bot,
+  "composer.effort": Gauge,
+  "composer.permissions": Shield,
   "session.switchAgent": ArrowLeftRight,
   "session.compact": Shrink,
   "session.dictate": Mic,

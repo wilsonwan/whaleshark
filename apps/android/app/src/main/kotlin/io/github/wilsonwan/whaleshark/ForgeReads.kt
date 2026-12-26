@@ -125,7 +125,6 @@ internal fun LazyListScope.fileItems(
                     { if (seen) viewed.remove(key) else viewed[key] = look }
                 },
         ) {
-            if (!seen && !changed && current != null) viewed[key] = current
             store.openFile(file.path)
         }
         if (changed)
@@ -262,10 +261,23 @@ internal fun DiffPane(
     view: Browser,
     enabled: Boolean,
     position: LazyListState,
+    viewed: MutableMap<LookKey, FileLook>,
     thread: @Composable (ForgeThread) -> Unit,
 ) {
     val s = view.selection
     val diff = s.diff
+    val pull = s.pull
+    if (diff != null && diff.hidden == null && s.since == null && pull != null) {
+        val file = s.files?.items?.find { it.path == diff.diff.path }
+        if (file != null) {
+            val key = view.lookKey(file)
+            val current = pull.look(file)
+            LaunchedEffect(key, current) {
+                val previous = viewed[key]
+                if (previous?.blob == null || current.blob == null) viewed[key] = current
+            }
+        }
+    }
     val rows =
         remember(diff, s.pull?.threads, s.since) {
             diff

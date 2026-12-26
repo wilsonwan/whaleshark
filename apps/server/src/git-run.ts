@@ -95,6 +95,9 @@ export function gitEnvironment(base: AgentEnvironment): AgentEnvironment {
   return { ...Object.fromEntries(kept), ...fixedVariables };
 }
 
+export const gitDiskFull = (stderr: string) =>
+  /: (No space left on device|Disk quota exceeded)$/m.test(stderr);
+
 const credentialPattern = /:\/\/[^\s/]*@/g;
 const controlCharacters = /(?!\n)\p{Cc}/gu;
 
@@ -110,7 +113,7 @@ export function gitMessage(
   hidden: readonly string[] = [],
   folders: readonly string[] = [],
 ): string {
-  if (/: (No space left on device|Disk quota exceeded)$/m.test(stderr)) return fullDiskMessage;
+  if (gitDiskFull(stderr)) return fullDiskMessage;
   let text = stderr.replace(credentialPattern, "://***@");
   const replacements = [
     ...hidden.map((path) => [path, "the file"] as const),

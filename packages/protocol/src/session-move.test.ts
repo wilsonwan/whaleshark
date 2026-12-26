@@ -206,3 +206,12 @@ test("both move lines keep the other computer and session, with the old unknown 
     }
   }
 });
+
+test("only a manual move asks the source to compare histories", () => {
+  expect(start.params.parse({ ...move, compareHistory: true })).toMatchObject({
+    compareHistory: true,
+  });
+  expect(move).not.toHaveProperty("compareHistory");
+  expect(serverFeatures).toContain("session-move-history");
+  expect(supportedFeatures).toContain("session-move-history");
+});

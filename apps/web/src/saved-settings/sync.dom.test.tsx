@@ -2,6 +2,7 @@ import type { SavedSetting, SettingStamp } from "@whaleshark/protocol";
 import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { InStepText } from "../settings";
 import { connectedState, fakeServer, result } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 import {
@@ -288,4 +289,36 @@ test("kept filters follow the person from one computer to another", async () => 
   const second = await connect([], "studio");
   await quiet();
   expect(sent(second).flat()).toContainEqual([key, filters]);
+});
+
+test("without hub-devices a refused hub change shows the usual message and is not retried", async () => {
+  const server = await connect([]);
+  render(<InStepText computer={kiln} />);
+  const hub = "11111111-0000-4000-8000-000000000000";
+  act(() => writeSavedSetting("hub.computer", hub));
+  await quiet();
+  expect(sent(server)).toEqual([[["hub.computer", hub]]]);
+  server.replyTo(
+    "savedSettings.put",
+    result({
+      refused: [{ name: "hub.computer", reason: "Changing the hub would disconnect this device." }],
+    }),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+  expect(screen.getByText("The server there has no room for 1 of your settings")).toBeTruthy();
+  expect(sent(server)).toEqual([]);
+});
+
+test("a theme change still goes out after correcting the clock while connected", async () => {
+  vi.setSystemTime(now + 3 * 86_400_000);
+  const server = await connect([]);
+  writeSavedSetting("theme", "dark");
+  await quiet();
+  expect(sent(server)).toEqual([[["theme", "dark"]]]);
+  server.replyTo("savedSettings.put", result({ refused: [] }));
+  await settle();
+  vi.setSystemTime(now);
+  writeSavedSetting("theme", "light");
+  await quiet();
+  expect(sent(server)).toEqual([[["theme", "light"]]]);
 });

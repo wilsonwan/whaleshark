@@ -16,6 +16,7 @@ import kotlinx.serialization.json.put
 
 /** Says that the server opens TCP connections to its own computer for a client. */
 const val PORT_STREAMS = "portForwardStreams"
+const val PORT_FAMILY = "portForwardFamily"
 
 internal const val STREAM_CONTROL_KIND = 0x03
 internal const val STREAM_DATA_KIND = 0x04
@@ -136,11 +137,13 @@ class PortStreams(
      * [PortRefusedException] when the server does not, and a [PortClosedException] when the
      * connection to the server ends first.
      */
-    suspend fun open(session: String, port: Int): PortStream {
+    suspend fun open(session: String, port: Int, family: Int? = null): PortStream {
         require(port in 1..65535)
+        require(family == null || family == 4 || family == 6)
         return open("open", isWide = false) {
             put("session", entityId(session))
             put("port", port)
+            if (family != null) put("family", family)
         }
     }
 

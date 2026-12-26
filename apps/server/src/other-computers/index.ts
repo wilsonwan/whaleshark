@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readLinuxRelease } from "../linux-systems.ts";
 import { userInfo } from "node:os";
 import type { ListedComputer } from "@whaleshark/protocol";
 import type { Transfers } from "../connection.ts";
@@ -36,6 +36,7 @@ export interface OtherComputersOptions {
 
 export function otherComputers(options: OtherComputersOptions): {
   handlers: OtherComputersHandlers;
+  current(): ListedComputer | null;
   shownChanged(): void;
   /** This computer's own SSH server, at the port at which other devices know it. */
   sshServer(signal: AbortSignal): Promise<SshServer | "blocked" | undefined>;
@@ -59,15 +60,13 @@ export function otherComputers(options: OtherComputersOptions): {
       inWindows: runsInWsl(),
       clock,
       log,
-      osRelease: () => {
-        try {
-          return readFileSync("/etc/os-release", "utf8");
-        } catch {
-          return "";
-        }
-      },
+      osRelease: readLinuxRelease,
     });
   return {
+    current: () => {
+      description?.refresh();
+      return description?.current ?? null;
+    },
     shownChanged: () => description?.shownChanged(),
     sshServer: async (signal) => description?.sshServer(signal),
     async addresses() {

@@ -775,7 +775,48 @@ const hubKept = hubNotices.map((notice, index) => ({
   notice,
 }));
 const hubEpoch = "Zr0bT5yXv2Lk9Wd3Ha7Qm1";
+const approval = { key: phonePublicKey, name: "Pixel", device: "phone", by: "abcdef123456" };
+const deviceList = {
+  hub: kilnId,
+  seq: 2,
+  devices: [{ ...approval, at: 123 }],
+  removed: [{ key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", seq: 1 }],
+};
+const affected = [{ key: phonePublicKey, name: "Pixel", connected: true }];
+const receipt = { applied: 1, elsewhere: [] };
 const hubExamples = {
+  "hub.devices": {
+    params: [{}],
+    result: [
+      {
+        enabledFor: null,
+        affected: [],
+        list: deviceList,
+        computers: [{ computer: lampId, on: true, ...receipt }],
+      },
+      { enabledFor: kilnId, affected, computers: [] },
+    ],
+  },
+  "hub.approveDevice": { params: [approval], result: [{ seq: 2 }] },
+  "hub.removeDevice": {
+    params: [{ key: phonePublicKey }],
+    result: [{ seq: 3, keyElsewhere: true }],
+  },
+  "hub.switchDevices": {
+    params: [
+      { hub: kilnId, on: true },
+      { hub: kilnId, on: false },
+      { hub: kilnId, on: false, keep: [phonePublicKey] },
+    ],
+    result: [
+      { done: false, affected },
+      { done: true, affected: [] },
+    ],
+  },
+  "hub.deviceComputers": {
+    params: [{}],
+    result: [{ computers: [computerDescriptions[0]!.computer] }],
+  },
   "hub.subscribe": { params: [{}], result: hubStates },
   "hub.key": { params: [{ hub: kilnId }], result: [{ key: phonePublicKey }] },
   "hub.admit": {
@@ -813,10 +854,21 @@ const hubExamples = {
   "hub.take": {
     params: [
       { member: phoneId, notices: hubNotices },
+      {
+        member: phoneId,
+        notices: [],
+        devices: {
+          on: true,
+          wait: true,
+          description: computerDescriptions[1]!.computer,
+          ...receipt,
+        },
+      },
       { member: phoneId, notices: [] },
     ],
     result: [
       { state: "taken", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "taken", devices: deviceList },
       { state: "taken" },
       { state: "gone" },
     ],
@@ -3276,6 +3328,9 @@ const sideChat = {
   costsMore: false,
   deleted: false,
 };
+const quickReplies = [
+  { session: sessionId, message: sideChat.id, text: "Passed on.", complete: true },
+];
 const sideChats = [sideChat, { ...sideChat, working: true, empty: false }];
 const ofSideChat = [{ chat: sideChat.id }];
 const sideChatExamples = {
@@ -4682,7 +4737,7 @@ const reading = {
 };
 const usageLimits = { params: [{}, { refresh: true }], result: [{ agents: [reading] }] };
 const usageSpendReset = {
-  params: [{ agent: "fake" }],
+  params: [{ agent: "fake", accountKey: "a".repeat(64), resetId: "r".repeat(32) }],
   result: [{ ...reading, limits: { ...reading.limits, banked: 1 } }],
 };
 const usageFigures = {
@@ -7649,6 +7704,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...notificationsSent.map((data) => ({ type: "event", name: "notifications.sent", data })),
     ...timelineChanged.map((data) => ({ type: "event", name: "timeline.changed", data })),
+    ...quickReplies.map((data) => ({ type: "event", name: "quickReplies.changed", data })),
     ...sideChats.map((data) => ({ type: "event", name: "sideChats.changed", data })),
     ...wordListChanged.map((data) => ({ type: "event", name: "dictation.wordListChanged", data })),
     ...dictationStates.map((data) => ({ type: "event", name: "dictation.changed", data })),
@@ -8645,6 +8701,10 @@ export const methodExamples: Record<
     ],
     result: [{ status: statusAfterWrite }, { status: null }],
   },
+  "git.createBranch": {
+    params: [{ target: gitSessionTarget, name: "topic/one" }],
+    result: [{ status: statusAfterWrite }, { status: null }],
+  },
   "git.startBranch": gitStartBranch,
   "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,
@@ -8738,6 +8798,7 @@ export const eventExamples: Record<EventName, readonly unknown[]> = {
   ],
   "notifications.sent": notificationsSent,
   "timeline.changed": timelineChanged,
+  "quickReplies.changed": quickReplies,
   "sideChats.changed": sideChats,
   "dictation.wordListChanged": wordListChanged,
   "dictation.changed": dictationStates,

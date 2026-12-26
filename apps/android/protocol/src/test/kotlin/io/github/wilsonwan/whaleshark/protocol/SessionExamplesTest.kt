@@ -918,6 +918,7 @@ class SessionExamplesTest {
             "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
             "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
             "git.branches" -> gitBranches(target())
+            "git.createBranch" -> gitCreateBranch(target(), p.str("name"))
             "git.switchBranch" ->
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
             "git.repositoryOwners" -> repositoryOwners(target())
@@ -974,6 +975,8 @@ class SessionExamplesTest {
             "schedules.runNow" -> runScheduleNow(p.str("id"))
             "schedules.runs" ->
                 listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
+            "usage.spendReset" ->
+                spendReset(p.str("agent"), p.str("accountKey"), p.str("resetId"), null)
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "computer.use" -> computerUse()
             "record.report" ->
@@ -1287,12 +1290,14 @@ class SessionExamplesTest {
                 "git.push",
                 "git.branches",
                 "git.switchBranch",
+                "git.createBranch",
                 "git.repositoryOwners",
                 "git.putOnGitHub",
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
                 "usage.limits",
+                "usage.spendReset",
                 "computer.use",
                 "record.report",
                 "record.export",
@@ -1627,6 +1632,10 @@ class SessionExamplesTest {
                     is FoundPlaces,
                     is PageRead -> compareFields(raw, result)
                     is PageRecord -> compareFields(raw["page"], result)
+                    is AgentLimits -> {
+                        assertEquals(raw.str("agent"), result.agent)
+                        assertEquals(raw.obj("limits").num("banked"), result.limits?.banked)
+                    }
                     is UsageReport -> {
                         compareFigures(raw.obj("totals"), result.totals)
                         val rows = raw.objects("rows")

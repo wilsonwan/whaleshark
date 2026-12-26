@@ -17,7 +17,7 @@ export async function openPage(
 ) {
   const app = openApp(names, prepare);
   await act(async () => openSettings(id));
-  const page = within(await screen.findByRole("dialog", { name: title }));
+  const page = within(await screen.findByRole("group", { name: title }));
   await act(flush);
   return { ...app, page };
 }

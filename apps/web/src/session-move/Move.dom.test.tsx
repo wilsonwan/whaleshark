@@ -3,7 +3,7 @@ import { forgeId, anvilId } from "../test/machines";
 import { deferred } from "../test/agents";
 import { moveSourceRefusals, moveDestinationRefusals } from "@whaleshark/protocol";
 import { project, session } from "../test/sessions";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { draftFor, uploaded } from "../composer";
 import {
@@ -42,12 +42,31 @@ async function setup() {
   }
   return { user, unmount, source, remote, invite, expectMove, start, dialog, workspace };
 }
+test("history stays on the session until Move to another computer closes", async () => {
+  const { user, dialog } = await setup();
+  act(() => showView({ kind: "new" }));
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  await dialog();
+  for (const button of [3, 4]) {
+    expect(fireEvent.mouseDown(document.body, { button })).toBe(false);
+    expect(fireEvent.mouseUp(document.body, { button })).toBe(false);
+    expect(currentView(getHistory())).toMatchObject({ id });
+  }
+  for (const key of ["ArrowLeft", "ArrowRight"]) {
+    await user.keyboard(`{Alt>}{${key}}{/Alt}`);
+    expect(currentView(getHistory())).toMatchObject({ id });
+  }
+  await user.click(button("Cancel"));
+  expect(document.activeElement === button("Session menu")).toBe(true);
+});
+
 test("the receiving computer invites the original session and the draft follows it once", async () => {
   const { user, source, dialog, invite, start } = await setup();
   const from = draftFor(id, "local");
   act(() => from.update({ text: "Follow up tomorrow" }));
   const panel = await dialog();
   expect(panel.getByText(/3 commits not pushed, 5 changed files/)).toBeTruthy();
+  expect(panel.getByText(/Draft text follows on this device. Attachments stay here/)).toBeTruthy();
   expect(panel.getByText("34 MB")).toBeTruthy();
   expect(panel.getByText("Not connected")).toBeTruthy();
   expect(panel.queryByRole("combobox")).toBeNull();
@@ -506,4 +525,90 @@ test("reconnecting never follows an old upload away from the archived original",
   expect(currentView(getHistory())).toMatchObject({ id: archived });
   expect(last.read().note).toBeFalsy();
   expect(middle.read().chips).toMatchObject([{ file }]);
+});
+
+test.each([false, true])(
+  "Move explains a signed-out destination and opens its agent settings (another agent switched off: %s)",
+  async (off) => {
+    const { remote, dialog, user } = await setup();
+    const list = vi.spyOn(remote, "listAgents");
+    if (!off) {
+      list.mockResolvedValue(ok([]));
+      const empty = await dialog();
+      expect(empty.getByText("No agent ready")).toBeTruthy();
+      expect(empty.queryByRole("button", { name: /Open Agents/ })).toBeNull();
+      expect(empty.queryByText(/Draft text|Waiting messages/)).toBeNull();
+      await user.click(empty.getByRole("button", { name: "Cancel" }));
+    }
+    list.mockResolvedValue(
+      ok([
+        { ...sampleAgents[0]!, name: "Codex", state: "signed-out", message: null },
+        ...(off ? [{ ...sampleAgents[0]!, id: "other", name: "Other" }] : []),
+      ]),
+    );
+    if (off) {
+      const state = remote.getState()!;
+      vi.spyOn(remote, "getState").mockReturnValue({
+        ...state,
+        settings: { ...state.settings!, agentPreferences: { other: { off: true } } },
+      });
+    }
+    const panel = await dialog();
+    expect(panel.getByText("Codex is signed out")).toBeTruthy();
+    expect(button("Move").hasAttribute("disabled")).toBe(true);
+    await user.click(panel.getByRole("button", { name: /Open Agents · build-linux/ }));
+    expect(getOverlays().settings).toBe("agents");
+    expect(await screen.findByRole("heading", { name: "Codex" })).toBeTruthy();
+  },
+);
+test("Move explains that waiting messages arrive on hold", async () => {
+  const { source, dialog } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    sessions: state.sessions.map((s) =>
+      s.id === id ? { ...s, queue: { count: 1, version: 1 } } : s,
+    ),
+  });
+  expect((await dialog()).getByText(/Waiting messages move on hold/)).toBeTruthy();
+});
+
+test.each([
+  ["missing", "Codex is not installed"],
+  ["outdated", "Codex needs an update"],
+  ["unknown", "Check Codex again"],
+] as const)("Move explains a %s agent", async (state, words) => {
+  const { remote, dialog } = await setup();
+  vi.spyOn(remote, "listAgents").mockResolvedValue(
+    ok([{ ...sampleAgents[0]!, name: "Codex", state, message: "Check Codex again" }]),
+  );
+  const panel = await dialog();
+  expect(panel.getByText(words)).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+});
+
+test("one unmatched clone still needs a choice and a history check", async () => {
+  const { source, user, dialog, start } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    projects: state.projects.map((p) =>
+      p.machine === "local" ? p : { ...p, sharedKey: "folder:other" },
+    ),
+  });
+  const panel = await dialog();
+  expect(panel.getByText("We’ll compare Git histories first.")).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(panel.getByRole("combobox", { name: "Folder" }));
+  await user.click(
+    await screen.findByRole("option", {
+      name: state.projects.find((p) => p.id === "000000000001/api-gateway")!.path,
+    }),
+  );
+  await user.click(button("Move"));
+  await waitFor(() =>
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ compareHistory: true })),
+  );
 });

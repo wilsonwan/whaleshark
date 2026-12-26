@@ -1,9 +1,14 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { AttachmentStore } from "../attachments/store.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { EventData, KnownItem, MethodName, Result, SideChat } from "@whaleshark/protocol";
 import { OnlyToolsError, type AdapterEvent, type AgentAdapter } from "../adapter.ts";
+import { scheduleDelivery } from "../schedules/delivery.ts";
+import { sender } from "../sessions.ts";
+import { missionNews } from "../missions/link.ts";
+import { commandApproval } from "../sessions-test-support.ts";
 import type { Handlers } from "../methods.ts";
 import { memoryDatabase, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAdapter } from "../test-sessions.ts";
@@ -76,6 +81,7 @@ function setup({
   const events: { name: string; data: unknown }[] = [];
   const subscriptions = new Map<string, () => void>();
   const call = {
+    features: ["quick-replies"],
     sendEvent: (name: string, data: unknown) => events.push({ name, data }),
     subscriptions: () => [...subscriptions.keys()],
     subscribe: (name: string, end: () => void) => subscriptions.set(name, end),
@@ -107,7 +113,7 @@ function setup({
       .filter(({ name }) => name === "sideChats.changed")
       .map(({ data }) => data as EventData<"sideChats.changed">);
   const session = async () => {
-    const { id } = (await ask("sessions.start", { project, agent: "test" })).session;
+    const { id } = (await ask("sessions.start", { project, agent: agent.adapter.id })).session;
     await ask("sessions.send", { session: id, text: "Build it" });
     await tick();
     agent.report({ type: "reference", reference: "conversation-1" });
@@ -115,7 +121,21 @@ function setup({
     await tick();
     return id;
   };
-  return { db, clock, agent, grants, handlers, ask, open, send, items, states, session };
+  return {
+    events,
+    call,
+    db,
+    clock,
+    agent,
+    grants,
+    handlers,
+    ask,
+    open,
+    send,
+    items,
+    states,
+    session,
+  };
 }
 
 const says = (text: string): AdapterEvent => ({
@@ -314,6 +334,33 @@ test.each([true, false])(
       reference: "conversation-1",
       upTo: { before: "more" },
     });
+  },
+);
+
+test.each([true, false])(
+  "the first question skips a slow copy made before the latest answer (refresh %s)",
+  async (refresh) => {
+    const { agent, ask, open, send, session } = setup();
+    const id = await session();
+    await ask("sessions.send", { session: id, text: "More" });
+    await tick();
+    const main = agent.last();
+    let release = () => {};
+    agent.failures.hold = new Promise((resolve) => (release = resolve));
+    const chat = await open(id);
+    main.options.report(says("The build passed"));
+    main.options.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    if (refresh) await open(id);
+    const held = agent.opens.held;
+    const before = agent.opened.length;
+    await send(chat.id);
+    release();
+    await tick();
+    expect(held).toBe(refresh ? 2 : 1);
+    const copies = agent.opened.slice(before);
+    expect(copies[0]).toMatchObject({ closes: 1, turns: [] });
+    expect(copies[1]?.turns).toEqual([expect.stringContaining("Why?")]);
   },
 );
 
@@ -681,3 +728,358 @@ test.each(["now", "day"])(
     expect(archived()).not.toBeNull();
   },
 );
+
+async function working(enabled = true, adapter: Partial<AgentAdapter> = {}, dataDir?: string) {
+  const context = setup({ adapter, dataDir });
+  const { ask, session, agent } = context;
+  const id = await session();
+  await ask("settings.update", { quickReplies: { test: enabled } });
+  await ask("sessions.send", { session: id, text: "Continue" });
+  await tick();
+  const work = agent.last();
+  await ask("timeline.subscribe", { session: id });
+  const steer = async (text = "Why?", delivery = "steer") => {
+    await ask("sessions.send", { session: id, text, delivery, quickReply: true });
+    await tick();
+  };
+  const replies = () =>
+    context.events.filter((e) => e.name === "quickReplies.changed").map((e) => e.data);
+  return { ...context, id, work, steer, replies };
+}
+
+test("a quick reply follows the steer, streams beside it, accounts for usage and survives reopening without entering the transcript", async () => {
+  const { id, agent, work, steer, replies, items, db, clock, ask } = await working();
+  work.options.report({ type: "plan", steps: [{ text: "Run checks", state: "doing" }] });
+  work.options.report(uses("tests", "running"));
+  work.options.report(says("Checking now"));
+  clock.advance(1000);
+  await steer();
+  const copy = agent.last();
+  expect(copy).not.toBe(work);
+  expect(work.steers[0]?.text).toMatch(/short reply.*next words.*\nWhy\?/);
+  expect(copy.options).toMatchObject({
+    copyOf: { reference: "conversation-1" },
+    onlyTools: true,
+    tools: { preAllowed: [], servers: [] },
+  });
+  for (const part of [
+    "already passed on",
+    "three short sentences",
+    "person's language",
+    "Never promise",
+    "working agent will answer",
+    "Run checks",
+    "tests",
+    "Checking now",
+    "Why?",
+  ])
+    expect(copy.turns[0]).toContain(part);
+  const message = work.steers[0]!.key;
+  work.options.report({ type: "message-taken", key: message });
+  copy.options.report(says("Because"));
+  copy.options.report({ type: "text-appended", key: "a", text: " it works." });
+  copy.options.report({
+    type: "usage",
+    model: "small",
+    input: 10,
+    output: 5,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: null,
+    cost: 7,
+  });
+  copy.options.report(done);
+  expect(copy.closes).toBe(1);
+  expect(work).toMatchObject({ interrupts: 0, closes: 0 });
+  expect(replies()).toMatchObject([
+    { text: "Because", complete: false },
+    { text: "Because it works.", complete: false },
+    { message, text: "Because it works.", complete: true },
+  ]);
+  expect(
+    db.prepare("SELECT cost_micros FROM usage WHERE session_id=? AND turn_seq<0").get(id)
+      ?.cost_micros,
+  ).toBe(7);
+  work.options.report(done);
+  const history = await items(id);
+  expect(history.find((item) => item.id === message)).toMatchObject({ kind: "user", text: "Why?" });
+  expect(JSON.stringify(history)).not.toMatch(/short reply|Because/);
+  const { session: copyId } = await ask("sessions.copy", {
+    session: id,
+    item: history.find((item) => item.kind === "user" && item.text === "Continue")!.id,
+  });
+  await ask("timeline.subscribe", { session: copyId });
+  expect(replies().at(-1)).toMatchObject({
+    session: copyId,
+    message,
+    text: "Because it works.",
+    complete: true,
+  });
+  for (const stop of stops.splice(0)) await stop();
+  const again = setup({ db });
+  await again.ask("timeline.subscribe", { session: id });
+  expect(again.events).toContainEqual({
+    name: "quickReplies.changed",
+    data: { session: id, message, text: "Because it works.", complete: true },
+  });
+});
+
+test("only one copy runs and the next answers all the intervening messages under the last", async () => {
+  const { agent, work, steer, replies } = await working();
+  await steer();
+  const first = agent.last();
+  await steer("Second");
+  await steer("Third");
+  expect(agent.last()).toBe(first);
+  first.options.report(says("First"));
+  first.options.report(done);
+  await tick();
+  expect(first.closes).toBe(1);
+  expect(agent.last().turns[0]).toContain("Second\n\nThird");
+  agent.report(says("Together"));
+  work.options.report(done);
+  agent.report(done);
+  expect(replies().at(-1)).toMatchObject({
+    text: "Together",
+    complete: true,
+    message: work.steers[2]?.key,
+  });
+});
+
+test.each(["timeout", "stop", "end", "failure", "tool"])(
+  "a copy closes quietly on %s",
+  async (reason) => {
+    const { agent, work, steer, replies, clock, ask, id } = await working();
+    await steer();
+    const copy = agent.last();
+    if (reason === "timeout") {
+      clock.advance(44999);
+      expect(copy.closes).toBe(0);
+      clock.advance(1);
+    }
+    if (reason === "stop") {
+      const stopping = ask("sessions.stop", { session: id });
+      await tick();
+      expect(copy.closes).toBe(1);
+      work.options.report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+    }
+    if (reason === "end") work.options.report(done);
+    if (reason === "failure")
+      copy.options.report({ type: "turn-ended", outcome: "failed", error: "Oops" });
+    if (reason === "tool") copy.options.report(uses("read_file"));
+    expect(copy.closes).toBe(1);
+    copy.options.report(says("Late"));
+    expect(replies()).toEqual([]);
+    expect(work.steers).toHaveLength(1);
+  },
+);
+
+test.each(["off", "unsupported", "command", "queue", "approval", "question", "old app"])(
+  "no copy or hidden line for %s",
+  async (reason) => {
+    const { agent, work, steer, call } = await working(
+      reason !== "off",
+      reason === "unsupported" ? { onlyTools: undefined } : {},
+    );
+    if (reason === "old app") call.features = [];
+    if (reason === "approval" || reason === "question")
+      work.options.report({
+        type: "request",
+        key: "r",
+        details:
+          reason === "approval"
+            ? commandApproval
+            : {
+                kind: "question",
+                questions: [
+                  { text: "Which?", header: null, options: [], multiple: false, written: true },
+                ],
+              },
+      });
+    const text = reason === "command" ? "/compact" : "Hello";
+    await steer(text, reason === "queue" ? "queue" : "steer");
+    expect(agent.last()).toBe(work);
+    expect(work.steers.map((row) => row.text)).toEqual(reason === "queue" ? [] : [text]);
+  },
+);
+
+test.each(["claudecode", "opencode", "pi", "codex"])(
+  "%s uses its default until the person changes it",
+  async (name) => {
+    const { session, ask, agent } = setup({ agent: testAdapter(name) });
+    const id = await session();
+    await ask("sessions.send", { session: id, text: "Continue" });
+    await tick();
+    const work = agent.last();
+    await ask("sessions.send", { session: id, text: "Why?", delivery: "steer", quickReply: true });
+    await tick();
+    expect(agent.last() !== work).toBe(name === "claudecode" || name === "opencode");
+  },
+);
+
+test.each(["automation", "coordinator", "agent"])(
+  "a message from an %s gets no reply",
+  async (kind) => {
+    const { work, ask, id, agent } = await working();
+    const signal = new AbortController().signal;
+    const extra =
+      kind === "automation"
+        ? { [scheduleDelivery]: { id: "first", signal, accepted: () => {} } }
+        : kind === "coordinator"
+          ? { [missionNews]: { news: { reported: 1, merged: 0, decided: 0 }, accepted: () => {} } }
+          : {
+              [sender]: {
+                session: (await ask("sessions.start", { project, agent: "test" })).session.id,
+                signal,
+              },
+            };
+    await ask("sessions.send", {
+      session: id,
+      text: "News",
+      delivery: "steer",
+      quickReply: true,
+      ...extra,
+    });
+    await tick();
+    expect(agent.last()).toBe(work);
+    expect(work.steers).toHaveLength(1);
+    expect(work.steers[0]!.text).not.toContain("short reply");
+  },
+);
+
+test("Send now on a queued message starts a copy only once it has been steered", async () => {
+  const { agent, work, steer, id, ask } = await working();
+  await steer("Later", "queue");
+  const entry = (await ask("sessions.queue", { session: id })).entries[0]!.id;
+  expect(agent.last()).toBe(work);
+  await ask("sessions.sendQueued", { session: id, entry, quickReply: true });
+  await tick();
+  expect(work.steers[0]?.text).toContain("short reply");
+  expect(agent.last().turns[0]).toContain("Later");
+});
+
+test("a copy that fails to open leaves the steer intact without an error in the conversation", async () => {
+  const { agent, work, steer, id, items, replies } = await working();
+  agent.failures.open = new Error("copy failed");
+  await steer();
+  work.options.report({ type: "message-taken", key: work.steers[0]!.key });
+  work.options.report(done);
+  expect((await items(id)).at(-1)).toMatchObject({ kind: "user", text: "Why?" });
+  expect(replies()).toEqual([]);
+});
+
+test("a permission request before the next batch keeps that copy from starting", async () => {
+  const { agent, work, steer } = await working();
+  await steer();
+  const first = agent.last();
+  await steer("What now?");
+  work.options.report({ type: "request", key: "approval", details: commandApproval });
+  first.options.report(done);
+  await tick();
+  expect(work.steers).toHaveLength(2);
+  expect(agent.last()).toBe(first);
+});
+
+test.each([true, false])(
+  "editing clears the old reply even when completed is %s",
+  async (complete) => {
+    const { ask, id, work, agent, steer, replies, db } = await working();
+    await steer("What colour?");
+    const copy = agent.last();
+    copy.options.report(says("Blue."));
+    if (complete) copy.options.report(done);
+    const stopping = ask("sessions.stop", { session: id });
+    await tick();
+    work.options.report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    const entry = work.steers[0]!.key;
+    await ask("sessions.editQueued", { session: id, entry, text: "What is two plus two?" });
+    copy.options.report(done);
+    expect(replies().at(-1)).toMatchObject({ message: entry, text: "", complete: true });
+    expect(db.prepare("SELECT text FROM quick_replies WHERE message=?").get(entry)).toBeUndefined();
+  },
+);
+
+test("a quick reply waits for the first conversation reference after steering", async () => {
+  const { agent, ask } = setup();
+  const id = (await ask("sessions.start", { project, agent: "test" })).session.id;
+  await ask("settings.update", { quickReplies: { test: true } });
+  await ask("sessions.send", { session: id, text: "Begin" });
+  await tick();
+  const work = agent.last();
+  await ask("sessions.send", {
+    session: id,
+    text: "/src/main.ts is the wrong file",
+    delivery: "steer",
+    quickReply: true,
+  });
+  await tick();
+  expect(work.steers[0]?.text).toContain("short reply");
+  expect(agent.last()).toBe(work);
+  work.options.report({ type: "reference", reference: "early" });
+  await tick();
+  expect(agent.last().options.copyOf).toEqual({ reference: "early" });
+  expect(agent.last().turns[0]).toContain("/src/main.ts");
+});
+
+test("a timed out open is aborted and keeps the next copy waiting until it closes", async () => {
+  const { steer, clock, agent: base } = await working();
+  let release = () => {};
+  base.failures.hold = new Promise((resolve) => (release = resolve));
+  try {
+    await steer();
+    clock.advance(45000);
+    await steer("Next");
+    expect(base.opens.held).toBe(1);
+  } finally {
+    release();
+  }
+  await tick();
+  expect(base.opened.at(-2)?.options.openingSignal?.aborted).toBe(true);
+  expect(base.opened.at(-2)?.closes).toBe(1);
+  expect(base.last().turns[0]).toContain("Next");
+});
+
+test.each(["What does this error mean?", ""])(
+  "a quick reply receives the same screenshot with text '%s'",
+  async (text) => {
+    const dataDir = mkdtempSync(join(tmpdir(), "whaleshark-quick-"));
+    const { agent, work, db, clock, id, ask } = await working(true, {}, dataDir);
+    stops.push(async () => rmSync(dataDir, { recursive: true }));
+    const attachment = "00000000-0000-4000-8000-000000000001";
+    const name = "error.png";
+    new AttachmentStore(db).insert({
+      id: attachment,
+      name,
+      file: name,
+      kind: "image",
+      mediaType: "image/png",
+      size: 1,
+      since: clock.now(),
+    });
+    const folder = join(dataDir, "attachments", attachment);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, name), "x");
+    await ask("sessions.send", {
+      session: id,
+      text,
+      attachments: [attachment],
+      delivery: "steer",
+      quickReply: true,
+    });
+    await tick();
+    const files = work.steerAttachments.get(work.steers[0]!.key);
+    expect(files).toHaveLength(1);
+    expect(agent.last()).not.toBe(work);
+    expect(agent.last().turnAttachments[0]).toEqual(files);
+  },
+);
+
+test("supporting quick replies alone leaves an ordinary steer unchanged", async () => {
+  const { agent, work, ask, id } = await working();
+  await ask("sessions.send", { session: id, text: "Keep this exact", delivery: "steer" });
+  await tick();
+  expect(work.steers[0]?.text).toBe("Keep this exact");
+  expect(agent.last()).toBe(work);
+});

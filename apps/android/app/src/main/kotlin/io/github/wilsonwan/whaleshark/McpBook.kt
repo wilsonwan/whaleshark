@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.McpImported
 import io.github.wilsonwan.whaleshark.protocol.McpKey
 import io.github.wilsonwan.whaleshark.protocol.McpScope
 import io.github.wilsonwan.whaleshark.protocol.McpServer
@@ -122,8 +123,12 @@ internal class McpBook(val machine: MachineSessions, clock: TimeSource) {
         }
 
     /** Calls [done] when all of them were copied. */
-    fun import(found: McpSearch, done: () -> Unit) =
-        change(
+    fun import(
+        found: McpSearch,
+        share: suspend (McpServer) -> Boolean,
+        done: () -> Unit,
+    ) =
+        change<List<McpImported>>(
             IMPORT,
             { results ->
                 found.refused = results.mapNotNull { it.error?.let { why -> it.id to why } }.toMap()
@@ -132,7 +137,17 @@ internal class McpBook(val machine: MachineSessions, clock: TimeSource) {
                 else found.copied += results.filter { it.server != null }.map { it.id }
             },
         ) {
-            servers.import(it, found.chosen)
+            when (val result = servers.import(it, found.chosen)) {
+                is SessionResult.Failure -> result
+                is SessionResult.Success ->
+                    SessionResult.Success(
+                        result.value.map { row ->
+                            val server = row.server
+                            if (server == null || share(server)) row
+                            else row.copy(error = "not_shared")
+                        }
+                    )
+            }
         }
 
     companion object {

@@ -23,7 +23,7 @@ import { creationProgress, unfinishedCreation } from "./github-creation.ts";
 import { grantScope } from "./forge-run.ts";
 import { signInOptions } from "./forge-github-clone.ts";
 import type { GitHub } from "./forge-github.ts";
-import type { ForgeRequest } from "./forge.ts";
+import type { ForgeRequest, Forges } from "./forge.ts";
 import { readStatus } from "./git-status.ts";
 import { newFileSecrets } from "./likely-secrets.ts";
 import {
@@ -79,6 +79,7 @@ type WriteMethod =
   | "git.push"
   | "git.branches"
   | "git.switchBranch"
+  | "git.createBranch"
   | "git.putOnGitHub"
   | "git.startBranch";
 
@@ -107,6 +108,7 @@ const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> =
   },
   "git.branches": { ms: stageTimeLimitMs },
   "git.switchBranch": { ms: stageTimeLimitMs },
+  "git.createBranch": { ms: stageTimeLimitMs },
   "git.startBranch": { ms: stageTimeLimitMs },
 };
 
@@ -138,6 +140,7 @@ export class GitWriteSlots {
 }
 
 export interface GitWriterOptions {
+  forges?: Forges;
   dataDir: string;
   runGit: RunGit;
   clock: SessionClock;
@@ -217,8 +220,22 @@ export class GitWriter {
     });
   }
 
+  async #checkStage(scene: Scene, expected: ParsedParams<"git.stage">["expected"]) {
+    if (!expected) return;
+    checkCheckout(await statusBefore(scene), expected);
+    if (!expected.repository) return;
+    const { forges } = this.#options;
+    if (!forges) throw new MethodError(errorCode.gitFailed, "Cannot check the push destination.");
+    const target = await forges.forTarget(
+      { ...scene, folders: [...scene.folders], branch: expected.branch },
+      forges.request(scene.folders),
+    );
+    checkDestination(expected.repository, target);
+  }
+
   stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {
     return this.#write("git.stage", params.target, async (scene) => {
+      await this.#checkStage(scene, params.expected);
       if (params.paths === undefined) {
         await stageAll(scene);
       } else {
@@ -234,6 +251,7 @@ export class GitWriter {
 
   unstage(params: ParsedParams<"git.unstage">): Promise<Result<"git.unstage">> {
     return this.#write("git.unstage", params.target, async (scene) => {
+      await this.#checkStage(scene, params.expected);
       if (params.paths === undefined) {
         // A `git reset` without paths would also end a merge in progress.
         await git(scene, ["reset", "-q", "--", "."]);
@@ -326,17 +344,11 @@ export class GitWriter {
     return this.#remote("git.push", params, owner, async (scene) => {
       const before = await statusBefore(scene);
       const { expected } = params;
-      if (
-        expected &&
-        (expected.root !== before.root ||
-          expected.branch !== before.branch ||
-          expected.head !== before.head)
-      ) {
-        throw new MethodError(
-          errorCode.gitFailed,
-          "Committed, but the repository, branch or commit changed. Nothing was pushed.",
-        );
-      }
+      checkCheckout(
+        before,
+        expected,
+        "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+      );
       checkNoOperation(before);
       const branch = checkBranch(before);
       const remote = await selectRemote(scene, branch, "push");
@@ -381,10 +393,11 @@ export class GitWriter {
   }
 
   switchBranch(
-    params: ParsedParams<"git.switchBranch">,
+    params: ParsedParams<"git.switchBranch"> | ParsedParams<"git.createBranch">,
     sessions: Pick<Sessions, "protectSource">,
   ): Promise<Result<"git.switchBranch">> {
-    return this.#write("git.switchBranch", params.target, async (scene) => {
+    const method = "remote" in params ? "git.switchBranch" : "git.createBranch";
+    return this.#write(method, params.target, async (scene) => {
       const { root, gitDir } = scene.repository;
       return sessions.protectSource(
         root,
@@ -394,6 +407,12 @@ export class GitWriter {
           const changed = new Set<string>();
           const before = await statusBefore(scene, (path) => changed.add(path.toString()));
           checkNoOperation(before);
+          if (!("remote" in params)) {
+            if (!isBranchName(params.name))
+              throw new MethodError(errorCode.invalidBranch, "Invalid branch name.");
+            await createLocalBranch(scene, params.name);
+            return { status: await statusAfter(scene) };
+          }
           const { name, remote } = params;
           const choice = (await branchChoices(scene, false)).find(
             (branch) => branch.name === name && branch.remote === remote,
@@ -458,7 +477,7 @@ export class GitWriter {
       const wanted = branchNaming(this.#options.branchNaming()).fallback(params.hint);
       for (const branch of suffixed(wanted)) {
         if (await branchExists(scene, branch)) continue;
-        await git(scene, ["switch", "--quiet", "--no-track", "--create", branch]);
+        await createLocalBranch(scene, branch);
         return { branch, status: await statusAfter(scene) };
       }
       throw new MethodError(
@@ -1002,6 +1021,17 @@ async function pushBranch(
   return { remote: name(remote), branch: name(branch) };
 }
 
+async function createLocalBranch(scene: Scene, branch: string) {
+  await git(scene, [
+    "switch",
+    "--quiet",
+    "--no-track",
+    "--no-recurse-submodules",
+    "--create",
+    branch,
+  ]);
+}
+
 async function git(
   scene: Scene,
   args: readonly string[],
@@ -1066,6 +1096,33 @@ export function checkNoOperation(repository: GitRepository): void {
     errorCode.operationInProgress,
     `${operationNames[repository.operation]} is in progress, so this is not done here. Finish or abort it in a terminal, or ask the agent to.`,
   );
+}
+
+export function checkDestination(
+  destination: NonNullable<ParsedParams<"git.stage">["expected"]>["repository"],
+  { forge, repository }: Awaited<ReturnType<Forges["forTarget"]>>,
+) {
+  if (
+    destination &&
+    (destination.forge !== forge.id ||
+      destination.owner !== repository.owner ||
+      destination.name !== repository.name)
+  )
+    throw new MethodError(errorCode.gitFailed, "The checkout or push destination changed.");
+}
+
+export function checkCheckout(
+  before: GitRepository,
+  expected: ParsedParams<"pullRequests.publish">["expected"],
+  message = "The checkout or push destination changed.",
+) {
+  if (
+    expected &&
+    (expected.root !== before.root ||
+      expected.branch !== before.branch ||
+      expected.head !== before.head)
+  )
+    throw new MethodError(errorCode.gitFailed, message);
 }
 
 export function checkBranch(repository: GitRepository): string {

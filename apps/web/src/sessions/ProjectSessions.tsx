@@ -32,7 +32,7 @@ export function ProjectSessions({ entry }: { entry: JoinedProject }) {
     <SettingsGroup title="Sessions">
       <ul
         aria-label={`Sessions in ${entry.name}`}
-        className="mx-3.5 flex flex-col"
+        className="mx-3.5 flex flex-col min-[1920px]:[--sidebar-glyph:--spacing(3)]"
         onKeyDown={(event) => {
           if (event.key === "Escape") event.currentTarget.blur();
         }}
@@ -46,7 +46,6 @@ export function ProjectSessions({ entry }: { entry: JoinedProject }) {
               worktree={session.worktree}
               machine={state?.machines.find(({ id }) => id === session.machine)}
               now={now}
-              grouped
               current={false}
               tabbable
               onOpen={() => openSession(source, session)}

@@ -254,8 +254,8 @@ internal fun AgentWorking(machine: MachineSessions, session: String) {
 private fun plan(work: GitWork, repository: GitRepository, form: PullDraft): String {
     val branch = fileLabel(repository.branch ?: "HEAD").text
     val into =
-        form.base.trim().ifEmpty { null }?.let { fileLabel(it).text }
-            ?: "the repository’s default branch"
+        form.destination?.let { fileLabel(it).text }
+            ?: return "Choose a base branch before publishing."
     val end = "opens a PR into $into."
     val count = if (work.usesIndex) repository.counts.staged else work.chosen.size.toLong()
     if (count > 0) {
@@ -358,7 +358,10 @@ internal fun PullForm(machine: MachineSessions, changes: SessionChanges, detail:
                 form.base,
                 false,
                 !busy,
-                note = "The repository’s default branch".takeIf { form.base.isBlank() },
+                note =
+                    if (form.base.isBlank())
+                        form.destination?.let { fileLabel(it).text } ?: "Choose a base branch"
+                    else null,
                 keyboard =
                     KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,

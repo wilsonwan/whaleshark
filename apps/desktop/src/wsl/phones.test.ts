@@ -30,7 +30,7 @@ afterEach(async () => {
 
 type State = Parameters<Parameters<Options["connection"]["onStateChange"]>[0]>[0];
 type Options = ConstructorParameters<typeof LinuxPhones>[0];
-const connected = { state: "connected" } as State;
+const connected = { state: "connected", connection: 1 } as State;
 const offline = { state: "offline" } as unknown as State;
 const lan = { address: "127.0.0.1", adapter: "WLAN", tailnet: false };
 const tailscale = { address: "100.101.102.103", adapter: "Tailscale", tailnet: true };
@@ -54,6 +54,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
   const did: string[] = [];
   const answers: Partial<Record<string, { exitCode: number; output?: string }>> = {};
   const logs: string[] = [];
+  const subscribed = vi.fn();
   const doors: Params<"computers.door">["door"][] = [];
   const opened: ForwardEndpoint[] = [];
   const world = {
@@ -80,7 +81,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
       return world.state;
     },
     get openPhones() {
-      if (world.older || world.state !== connected) return undefined;
+      if (world.older || world.state.state !== "connected") return undefined;
       return (endpoint: ForwardEndpoint): ForwardHandle => {
         opened.push(endpoint);
         const result = Promise.resolve(world.silent ? "connect_failed" : "ok") as Promise<"ok">;
@@ -97,6 +98,7 @@ async function fixture({ count = 0, port = 0 } = {}) {
       return () => {};
     },
     request: async (method, params) => {
+      if (method === "phones.subscribe") subscribed();
       if (method === "computers.door") doors.push((params as Params<"computers.door">).door);
       return {
         outcome: "result",
@@ -164,6 +166,8 @@ async function fixture({ count = 0, port = 0 } = {}) {
     steps,
     phones,
     port: at,
+    subscribed,
+    changed,
     become: (state: State) => {
       world.state = state;
       changed(state);
@@ -196,6 +200,23 @@ const listens = (port: number) =>
     });
     socket.once("error", () => resolve(false));
   });
+
+test("an unexpected drop shuts the door and the first reconnect advertises it once", async () => {
+  const { phones, letIn, changed, become, doors, open, subscribed, port } = await fixture();
+  await phones.prepare();
+  letIn(1);
+  phones.done();
+  await open();
+  changed(offline);
+  expect(phones.state.open).toBe(false);
+  doors.length = 0;
+  const next = { state: "connected", connection: 2 } as State;
+  become(next);
+  changed(next);
+  await open();
+  expect(subscribed).toHaveBeenCalledTimes(2);
+  expect(doors).toEqual([{ port, addresses: ["127.0.0.1"] }]);
+});
 
 test("tells the server in Linux where other devices reach it, only while the door is in use", async () => {
   const { phones, doors, letIn, port, shut } = await fixture();

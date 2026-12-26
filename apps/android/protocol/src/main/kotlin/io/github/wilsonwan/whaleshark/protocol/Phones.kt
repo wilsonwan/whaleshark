@@ -42,7 +42,7 @@ object Phones {
     }
 
     /** The devices of a server's list. [byHand] are connected without a line that it wrote. */
-    class Lists(private val listed: List<Listed>, private val byHand: List<ByHand>) {
+    class Lists(val listed: List<Listed>, val byHand: List<ByHand>) {
         /** The names of the phones that are connected now, the latest first. */
         val connected: List<String>
             get() {

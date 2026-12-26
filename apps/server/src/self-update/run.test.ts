@@ -27,7 +27,6 @@ const to = "2.0.0";
 const times: UpdateTimes = {
   lookMs: 1000,
   quietMs: 60_000,
-  stepMs: 60_000,
   stoppedMs: 10_000,
   silentMs: 300_000,
   startMs: 30_000,
@@ -132,12 +131,12 @@ test("a result that cannot be written is logged, and the update still leaves not
   expectNothingLeft();
 });
 
-test("a busy server is updated once nothing ran for a quiet minute", async () => {
+test("a busy server updates on the first confirmed idle reading", async () => {
   handOver();
   const looks: Work[] = [busy, busy, idle, busy, idle];
-  await update(looks);
+  expect(await update(looks)).toBe(6);
   expect(installed()).toBe(to);
-  expect(clock).toBeGreaterThanOrEqual(3000 + times.quietMs);
+  expect(clock).toBe(2 * times.lookMs + times.steadyMs);
 });
 
 test("an update that began by itself waits a quiet minute even when nothing runs", async () => {
@@ -147,21 +146,21 @@ test("an update that began by itself waits a quiet minute even when nothing runs
   expect(clock).toBeGreaterThanOrEqual(times.quietMs);
 });
 
-test("the end of a step of an agent is waited for, up to a minute", async () => {
-  const midStep: Work = { ...idle, midStep: true };
-  handOver();
-  await update([midStep, midStep, idle]);
-  expect(installed()).toBe(to);
-  expect(clock).toBeLessThan(times.stepMs);
-});
-
-test("a step that goes on longer than a minute does not hold the update up", async () => {
-  handOver();
-  await update([{ ...idle, midStep: true }]);
-  expect(installed()).toBe(to);
-  expect(clock).toBeGreaterThanOrEqual(times.stepMs);
-  expect(clock).toBeLessThan(2 * times.stepMs);
-});
+test.each(["person", "itself"])(
+  "%s waits through a long step even at the final check",
+  async (by) => {
+    handOver(by);
+    const step: Work = { ...idle, midStep: true };
+    const before = by === "person" ? 1 : 61;
+    const looks = await update([
+      ...Array<Work>(before).fill(idle),
+      ...Array<Work>(80).fill(step),
+      idle,
+    ]);
+    expect(looks).toBe(before + 80 + (by === "person" ? 2 : 61));
+    expect(installed()).toBe(to);
+  },
+);
 
 test("work that begins right before the switch puts the update back to waiting", async () => {
   handOver();
@@ -176,7 +175,7 @@ test("work that begins right before the switch puts the update back to waiting",
     idle,
   ]);
   expect(atLastLook).toBe(from);
-  expect(clock).toBeGreaterThanOrEqual(times.quietMs);
+  expect(clock).toBe(times.lookMs + times.steadyMs);
   expect(result()?.outcome).toBe("done");
 });
 

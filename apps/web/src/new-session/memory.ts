@@ -18,6 +18,7 @@ import {
   type KeptChoices,
   type PickedModel,
 } from "./kept-choices";
+import type { AgentChoice } from "./starting";
 import { useSyncExternalStore } from "react";
 
 export { newSessionKey };
@@ -40,7 +41,11 @@ export interface NewSessionMemory {
   /** What came along with the message from another connection, which may not offer it here. */
   carried: { model?: PickedModel; mode?: PermissionMode };
   /** What was chosen for the message being written, which goes along to another connection. */
-  prepared: { model?: boolean; mode?: boolean };
+  prepared: {
+    model?: boolean;
+    mode?: boolean;
+    models?: ReadonlyMap<string, AgentChoice>;
+  };
   choice?: WorktreeChoice;
   creating: boolean;
   draft: string;
@@ -184,7 +189,11 @@ export function pickModel(
   remember({
     kept,
     carried: { ...memory.carried, model: undefined },
-    prepared: { ...memory.prepared, model: true },
+    prepared: {
+      ...memory.prepared,
+      model: true,
+      models: new Map(memory.prepared.models).set(pick.agent, { ...pick, fast: !!pick.fast }),
+    },
   });
 }
 

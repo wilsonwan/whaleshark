@@ -44,6 +44,10 @@ export function GettingStarted({ gitFor }: { gitFor?: GitFor }) {
   const view = currentView(useHistory());
   const title = useRef<HTMLHeadingElement>(null);
   const started = useRef(false);
+  const resume = useRef<StepId | null>(null);
+  useEffect(() => {
+    if (view.kind !== "start" && view.kind !== "settings") resume.current = null;
+  }, [view]);
   const { settings, palette, cleanup, ready } = useOverlays();
   const waits = settings !== null || palette || cleanup !== null || ready !== null;
   return (
@@ -60,6 +64,7 @@ export function GettingStarted({ gitFor }: { gitFor?: GitFor }) {
       className="top-1/2 left-1/2 h-[min(calc(var(--spacing)*165),calc(100dvh-48px))] w-160 max-w-[calc(100vw-48px)] -translate-1/2 max-[700px]:inset-0 max-[700px]:h-auto max-[700px]:w-auto max-[700px]:max-w-none max-[700px]:translate-none max-[700px]:rounded-none"
     >
       <Place
+        resume={resume}
         all={view.kind === "start" && view.all === true}
         gitFor={gitFor}
         title={title}
@@ -72,6 +77,7 @@ export function GettingStarted({ gitFor }: { gitFor?: GitFor }) {
 }
 
 interface SheetProps {
+  resume: RefObject<StepId | null>;
   all: boolean;
   gitFor?: GitFor;
   title: RefObject<HTMLHeadingElement | null>;
@@ -147,6 +153,7 @@ function leaveToNewSession(machine: string | undefined, project?: string) {
 }
 
 function Sheet({
+  resume,
   all: allAtFirst,
   gitFor,
   title,
@@ -178,7 +185,9 @@ function Sheet({
       : step === "agents"
         ? agents.ready || !agents.known
         : step !== "project" || projects.length > 0;
-  const [chosen, open] = useState<StepId | null>(null);
+  const [chosen, open] = useState(() =>
+    resume.current && steps.includes(resume.current) ? resume.current : null,
+  );
   const step = chosen ?? openingStep(steps, position, met);
   if (chosen === null && (agents.known || !running)) open(step);
   const [furthest, setFurthest] = useState(0);
@@ -196,7 +205,8 @@ function Sheet({
   useEffect(() => {
     if (shown.current !== step) title.current?.focus();
     shown.current = step;
-  }, [step, title]);
+    resume.current = step;
+  }, [step, title, resume]);
 
   const ownGit = useGitSource();
   const git = gitFor?.(machine ?? localMachine) ?? ownGit;

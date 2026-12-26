@@ -1,7 +1,8 @@
+import { releaseKind } from "../../../../scripts/release-manifest";
 import { MoveDialogs } from "../session-move";
-import { AwayBar, useAsk } from "../composer";
+import { AwayBar, composerOf, focusComposer, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
-import { overlayOpen, useOverlays } from "./overlays";
+import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
@@ -35,7 +36,7 @@ import {
   Settings,
   Plus,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { ConnectionButton, useDesktop } from "../connection";
 import { Badge } from "../ui/Badge";
@@ -45,7 +46,11 @@ import { useMachines } from "../machines/context";
 import {
   canGoBack,
   canGoForward,
+  currentView,
+  getHistory,
+  subscribeHistory,
   seenView,
+  workingView,
   useHistory,
   showView,
   type View,
@@ -85,6 +90,7 @@ import { showProject } from "../projects";
 import { HeaderTitle } from "../sessions";
 import { ProjectSessions, SessionLists } from "../sessions/SessionLists";
 import { SessionMenu } from "../sessions/SessionMenu";
+import { manualWidth } from "../ui/size";
 import { cx, openInSidebar } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { KeyHint } from "../ui/KeyHint";
@@ -123,7 +129,10 @@ function useLeaveOnEscape(over: boolean, leave: () => void) {
   useEffect(() => {
     if (!over) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) leave();
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) {
+        event.preventDefault();
+        leave();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -382,21 +391,40 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const usage = view.kind === "usage";
   const update = useWaitingUpdate();
   const search = useRef<HTMLButtonElement>(null);
+  const version: unknown = useDesktop().app?.version ?? import.meta.env.VITE_NIGHTLY_VERSION;
+  const nightly = typeof version === "string" && releaseKind(version) === "nightly";
   return (
     <>
-      <TopBar desktop={desktop} className="box-content pt-2">
+      <TopBar
+        desktop={desktop}
+        className={cx(
+          "box-content pt-2 [@media(max-height:780px)]:h-10 [@media(max-height:780px)]:pt-1",
+          nightly &&
+            "flex-nowrap @max-[19em]/sidebar:gap-0 @max-[19em]/sidebar:px-1 @max-[19em]/sidebar:[--icon-button-size:24px]",
+        )}
+      >
         <RegionToggle region="sidebar" label="Sidebar" icon={<PanelLeft />} shown={shown} />
         <Button
           title="Home"
           onClick={() => runCommand(newSession)}
-          className="min-w-0 truncate rounded-row px-1 py-1 text-ui font-semibold hover:bg-hover"
+          className={cx(
+            "rounded-row py-1 font-semibold hover:bg-hover",
+            nightly
+              ? "flex shrink-0 items-center gap-1.5 px-1 text-ui @max-[19em]/sidebar:gap-1 @max-[19em]/sidebar:px-0 @max-[19em]/sidebar:text-small @max-[15.5em]/sidebar:[--ui-scale:1]"
+              : "min-w-0 truncate px-1 text-ui",
+          )}
         >
-          Whaleshark
+          Whaleshark{" "}
+          {nightly && (
+            <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-micro text-accent">
+              Nightly
+            </span>
+          )}
         </Button>
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-(--sidebar-inset) mb-1.5 flex shrink-0 items-center gap-1">
+      <div className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 flex-wrap items-center gap-1">
         <Button
           aria-label={newSession.title}
           title={
@@ -404,33 +432,39 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           }
           onClick={() => runCommand(newSession)}
           className={cx(
-            "@container flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-line bg-control px-2.5",
+            "@container flex h-9 min-w-[7.5em] flex-1 items-center gap-1.5 rounded-full border border-line bg-control px-1.5",
             "text-left text-ui font-medium text-primary transition-colors hover:bg-control-hover",
             "[&_svg]:size-(--sidebar-icon) [&_svg]:shrink-0",
           )}
         >
-          <Plus />
-          <span className="min-w-0 truncate">{newSession.title}</span>
-          {newSession.shortcut && (
-            <KeyHint className="ml-auto bg-transparent px-0 @max-[9.75rem]:hidden">
-              {newSession.shortcut}
-            </KeyHint>
-          )}
+          <Plus className="@max-[8em]:hidden" />
+          <span className="flex h-full min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden">
+            <span className="flex h-full shrink-0 items-center whitespace-nowrap">
+              {newSession.title}
+            </span>
+            {newSession.shortcut && (
+              <KeyHint className="ml-auto h-full bg-transparent px-0">
+                {newSession.shortcut}
+              </KeyHint>
+            )}
+          </span>
         </Button>
-        <IconButton
-          label="Add folder"
-          icon={<FolderPlus />}
-          onClick={() => runCommand(addProject)}
-        />
-        <IconButton
-          ref={search}
-          label="Search"
-          aria-haspopup="dialog"
-          icon={<Search />}
-          shortcut={palette.shortcut}
-          onClick={() => runCommand(palette)}
-        />
-        <SortFilterButton />
+        <div className="ml-auto flex items-center gap-1">
+          <IconButton
+            label="Add folder"
+            icon={<FolderPlus />}
+            onClick={() => runCommand(addProject)}
+          />
+          <IconButton
+            ref={search}
+            label="Search"
+            aria-haspopup="dialog"
+            icon={<Search />}
+            shortcut={palette.shortcut}
+            onClick={() => runCommand(palette)}
+          />
+          <SortFilterButton />
+        </div>
       </div>
       <SidebarNavigation view={view} />
       <SidebarMissions view={view} />
@@ -440,7 +474,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </div>
       <JoinedNotice />
       <MetNotice />
-      <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset)">
+      <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset) [@media(max-height:780px)]:h-9">
         <IconButton
           label={update ? `Settings, ${update.words}` : "Settings"}
           icon={
@@ -448,6 +482,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
               <Settings />
             </Marked>
           }
+          aria-current={view.kind === "settings" ? "page" : undefined}
+          className={view.kind === "settings" ? openInSidebar + " text-primary!" : undefined}
           shortcut={settings.shortcut}
           onClick={() => runCommand(settings)}
         />
@@ -465,10 +501,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   );
 }
 
-function useShownSession() {
-  const history = useHistory();
+function useShownSession(view: View) {
   const state = useSourceState();
-  const view = seenView(history);
   if (view.kind !== "session") return null;
   const session = state?.sessions.find((candidate) => candidate.id === view.id);
   return session
@@ -486,6 +520,14 @@ function ViewMenu({ children }: { children?: ReactNode }) {
   return <Menu>{children}</Menu>;
 }
 
+const headerColumns: Partial<Record<View["kind"], string>> = {
+  new: "basis-[712px] px-2.5",
+  project: "basis-[712px] px-6",
+  missions: "basis-[712px] px-3.5",
+  usage: "basis-372 px-6.5",
+  session: "conversation-column basis-full px-[calc(16px-1.5*var(--spacing))]",
+};
+
 function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
   switch (view.kind) {
     case "forge":
@@ -496,6 +538,8 @@ function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
       return "Projects";
     case "mission":
       return <MissionTitle view={view} />;
+    case "settings":
+      return "Settings";
     case "usage":
       return "Usage";
     case "coming-soon":
@@ -544,12 +588,14 @@ function AskingTerminals({ session }: { session: Session | null }) {
 }
 
 export function Shell({
+  settings,
   forge,
   gitFor,
   directory,
   desktopWindow,
   pages,
 }: {
+  settings: ReactNode;
   forge?: ForgeNavigation;
   gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
@@ -557,14 +603,16 @@ export function Shell({
   pages?: DesktopPages;
 }) {
   const { state, window } = useLayout();
-  const { settings } = useOverlays();
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
   const [grouping] = useSavedSetting("sidebar.grouping");
   const needsYouListed = needsYouFirst || grouping === "state";
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
-  const shown = useShownSession();
-  const view = seenView(useHistory());
+  const history = useHistory();
+  const view = seenView(history);
+  const workspace = workingView(history);
+  const context = useShownSession(workspace);
+  const shown = view.kind === "settings" ? null : context;
   const scope = useSource();
   const { machines, loaded } = useMachines();
   const { instance, localServer, update } = useDesktop();
@@ -611,12 +659,33 @@ export function Shell({
   useLeaveOnEscape(toolsOver, closeOverTools);
   useLeaveOnEscape(sidebarOver, closeSidebarOver);
   useEffect(closeSidebarOver, [view]);
+  const focusComposerOnReturn = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (view.kind !== "session") return;
+    return subscribeHistory(() => {
+      if (
+        currentView(getHistory()).kind === "settings" &&
+        composerOf(view.id) === document.activeElement
+      )
+        focusComposerOnReturn.current = view.id;
+    });
+  }, [view]);
+  useLayoutEffect(() => {
+    if (view.kind === "settings") return;
+    if (view.kind === "session" && focusComposerOnReturn.current === view.id)
+      focusComposer(view.id);
+    focusComposerOnReturn.current = null;
+  }, [view]);
   useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
   const header = useHeaderPlaces(ViewMenu);
+  const shifted = window.width >= 1920 && header.layout === "shifted-session";
+  const column =
+    window.width >= 1920 &&
+    (header.layout === "empty-automations" ? "basis-280 px-2.5" : headerColumns[view.kind]);
   const cluster = (
     <ControlCluster
       tools={tools}
@@ -640,7 +709,7 @@ export function Shell({
           shown={sidebar}
           axis="width"
           size={sizes.sidebarWidth}
-          className="sidebar-metrics"
+          className="@container/sidebar sidebar-metrics"
         >
           <SourceProvider source={directory ?? scope}>
             <Sidebar desktop={desktop} shown={sidebar} />
@@ -656,7 +725,11 @@ export function Shell({
           value={sizes.sidebarWidth}
           min={sizes.sidebar.min}
           max={sizes.sidebar.max}
-          onResize={(width, done) => setSidebarWidth(width, { persist: done })}
+          onResize={(width, done) =>
+            setSidebarWidth(manualWidth(width, sidebarWidths.default, window.width), {
+              persist: done,
+            })
+          }
           onReset={() => setSidebarWidth(sidebarWidths.default)}
         />
       ) : null}
@@ -673,87 +746,108 @@ export function Shell({
             </div>
           </SourceProvider>
         )}
-        {settings === null && <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />}
+        <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
             inert={toolsWide || sidebarOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
-            <TopBar desktop={desktop} className="@container">
-              <div
-                className={
-                  instance?.kind === "other" ? "flex min-w-0 flex-1 items-center gap-1" : "contents"
-                }
-              >
+            <TopBar
+              desktop={desktop}
+              className={cx("@container", shifted && "relative mr-74 gap-[8px]! px-0!")}
+            >
+              <div className={column ? "flex flex-1 items-center gap-1" : "contents"}>
                 {beside ? null : (
                   <>
                     <HiddenSidebarToggle view={view} />
                     {!small && <HistoryButtons />}
                   </>
                 )}
-                {client ? null : shown ? (
-                  <>
-                    <PageTitle
-                      title={<HeaderTitle session={shown.session} />}
-                      belongsTo={
-                        <span className="flex min-w-0 items-baseline gap-2.5">
-                          {shown.owner?.kind === "automation" && (
-                            <AutomationOf
-                              machine={shown.owner.session.machine}
-                              id={shown.owner.id}
-                            />
-                          )}
-                          {shown.owner?.kind === "mission" && (
-                            <MissionOf machine={shown.session.machine} id={shown.owner.id} />
-                          )}
-                          <button
-                            type="button"
-                            className="max-w-full truncate rounded-row hover:text-primary"
-                            onClick={() => showProject(shown.session.project)}
-                          >
-                            {shown.project}
-                          </button>
-                        </span>
+              </div>
+              <div className={column ? cx("flex min-w-0 items-center gap-1", column) : "contents"}>
+                <div
+                  className={
+                    instance?.kind === "other"
+                      ? "flex min-w-0 flex-1 items-center gap-1"
+                      : "contents"
+                  }
+                >
+                  {client && view.kind !== "settings" ? null : shown ? (
+                    <>
+                      <PageTitle
+                        title={<HeaderTitle session={shown.session} />}
+                        belongsTo={
+                          <span className="flex min-w-0 items-baseline gap-2.5">
+                            {shown.owner?.kind === "automation" && (
+                              <AutomationOf
+                                machine={shown.owner.session.machine}
+                                id={shown.owner.id}
+                              />
+                            )}
+                            {shown.owner?.kind === "mission" && (
+                              <MissionOf machine={shown.session.machine} id={shown.owner.id} />
+                            )}
+                            <button
+                              type="button"
+                              className="max-w-full truncate rounded-row hover:text-primary"
+                              onClick={() => showProject(shown.session.project)}
+                            >
+                              {shown.project}
+                            </button>
+                          </span>
+                        }
+                      />
+                    </>
+                  ) : view.kind === "project" ? null : (
+                    <PageTitle title={viewTitle(view)} />
+                  )}
+                  <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
+                </div>
+                {instance?.kind === "other" ? (
+                  <span className="flex max-w-[30%] min-w-0">
+                    <Badge variant="accent">
+                      <span role="note" aria-label={`Instance ${instance.label}`}>
+                        {instance.label}
+                      </span>
+                    </Badge>
+                  </span>
+                ) : null}
+                <div
+                  className={cx(
+                    "flex items-center justify-end gap-1",
+                    instance?.kind === "other" ? "shrink-0" : "flex-1",
+                  )}
+                >
+                  <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
+                  {(!beside || !needsYouListed) && (
+                    <NextRequest
+                      compact
+                      onEmpty={() =>
+                        root.current
+                          ?.querySelector<HTMLElement>('main [data-toggle="sidebar"]')
+                          ?.focus()
                       }
                     />
-                  </>
-                ) : view.kind === "project" ? null : (
-                  <PageTitle title={viewTitle(view)} />
-                )}
-                <div ref={header.setBelongsTo} className="flex min-w-0 empty:hidden" />
+                  )}
+                </div>
               </div>
-              {instance?.kind === "other" ? (
-                <span className="flex max-w-[30%] min-w-0">
-                  <Badge variant="accent">
-                    <span role="note" aria-label={`Instance ${instance.label}`}>
-                      {instance.label}
-                    </span>
-                  </Badge>
-                </span>
-              ) : null}
-              <div
-                className={cx(
-                  "flex items-center justify-end gap-1",
-                  instance?.kind === "other" ? "shrink-0" : "flex-1",
-                )}
-              >
-                <div ref={header.setButtons} className="flex items-center gap-1 empty:hidden" />
-                {(!beside || !needsYouListed) && (
-                  <NextRequest
-                    compact
-                    onEmpty={() =>
-                      root.current
-                        ?.querySelector<HTMLElement>('main [data-toggle="sidebar"]')
-                        ?.focus()
-                    }
-                  />
-                )}
-                {tools ? null : cluster}
+              <div className={column ? "flex flex-1 justify-end" : "contents"}>
+                {!tools &&
+                  (shifted ? (
+                    <div className="absolute -right-74 pr-(--bar-inset)">{cluster}</div>
+                  ) : (
+                    cluster
+                  ))}
               </div>
             </TopBar>
             <header.Provider value={header.places}>
-              {client ? (
+              {settings}
+              {workspace.kind === "schedules" && !client ? (
+                <Activity mode={view.kind === "settings" ? "hidden" : "visible"}>
+                  <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
+                </Activity>
+              ) : view.kind === "settings" ? null : client ? (
                 loaded ? (
                   <FirstConnection />
                 ) : null
@@ -772,8 +866,6 @@ export function Shell({
                 <Bots />
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
-              ) : view.kind === "schedules" ? (
-                <SchedulesView key={scope.routeKey ?? view.machine} view={view} />
               ) : view.kind === "missions" ? (
                 <SourceProvider source={directory ?? scope}>
                   <MissionsPage />
@@ -826,12 +918,14 @@ export function Shell({
               fill={toolsWide}
               sheet
             >
-              <ToolsPane
-                session={shown?.session ?? null}
-                shown={tools}
-                desktop={desktop}
-                controls={tools ? cluster : null}
-              />
+              <Activity mode={view.kind === "settings" ? "hidden" : "visible"}>
+                <ToolsPane
+                  session={context?.session ?? null}
+                  shown={state.tools && toolsPaneFits(workspace)}
+                  desktop={desktop}
+                  controls={tools ? cluster : null}
+                />
+              </Activity>
             </Region>
           </div>
         </div>
@@ -855,13 +949,13 @@ export function Shell({
           size={sizes.bottomHeight}
           sheet
         >
-          {state.bottom ? <AskingTerminals session={shown?.session ?? null} /> : null}
+          {state.bottom ? <AskingTerminals session={context?.session ?? null} /> : null}
         </Region>
       </div>
     </div>
   );
   return (
-    <PageProvider desktop={pages} session={shown?.session ?? null}>
+    <PageProvider desktop={pages} session={context?.session ?? null}>
       <HelpDialogs />
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>

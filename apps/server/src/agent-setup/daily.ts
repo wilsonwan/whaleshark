@@ -9,6 +9,7 @@ import type { SessionClock } from "../timeline.ts";
 
 const day = 24 * 60 * 60_000;
 const history = z.object({
+  remaining: z.array(z.string()).default([]),
   last: z.number().nullable(),
   failures: z.array(
     z.object({
@@ -31,7 +32,6 @@ interface Options {
 export class DailyUpdates {
   #options: Options;
   #history: z.output<typeof history>;
-  #remaining: string[] = [];
   #timer?: unknown;
   #closed = false;
   #running = false;
@@ -41,7 +41,7 @@ export class DailyUpdates {
     const row = options.db
       .prepare("SELECT value FROM settings WHERE name = 'agentUpdateHistory'")
       .get();
-    this.#history = { last: null, failures: [] };
+    this.#history = { last: null, failures: [], remaining: [] };
     if (row) {
       try {
         this.#history = history.parse(JSON.parse(String(row.value)));
@@ -96,7 +96,9 @@ export class DailyUpdates {
     if (this.#closed || this.#running || !enabled()) return;
     const { last } = this.#history;
     const delay =
-      this.#remaining.length || last === null ? 60_000 : Math.max(60_000, last + day - clock.now());
+      this.#history.remaining.length || last === null
+        ? 60_000
+        : Math.max(60_000, last + day - clock.now());
     this.#timer = clock.setTimeout(() => void this.#check(), delay);
   }
 
@@ -105,15 +107,21 @@ export class DailyUpdates {
     try {
       const { clock, adapters, attempt } = this.#options;
       if (!this.idle) return;
-      if (!this.#remaining.length) {
+      if (!this.#history.remaining.length) {
         this.#history.last = clock.now();
+        this.#history.remaining = adapters
+          .filter((a) => a.setup?.install?.command)
+          .map((a) => a.id);
         this.#save();
-        this.#remaining = adapters.filter((a) => a.setup?.install?.command).map((a) => a.id);
       }
-      while (this.#remaining.length && this.idle) {
-        const started = await attempt(this.#remaining[0]!);
+      while (this.#history.remaining.length && this.idle) {
+        const agent = this.#history.remaining[0]!;
+        const started =
+          adapters.some((a) => a.id === agent && a.setup?.install?.command) &&
+          (await attempt(agent));
         if (!started && !this.idle) return;
-        this.#remaining.shift();
+        this.#history.remaining.shift();
+        this.#save();
         if (started) return;
       }
     } finally {

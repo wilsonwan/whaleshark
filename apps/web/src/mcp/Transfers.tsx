@@ -1,3 +1,4 @@
+import type { HubPlace } from "./place";
 import { inSentence } from "../machines/name";
 import { maxMcpServers, methods, type McpDefinition } from "@whaleshark/protocol";
 import { ChevronDown } from "lucide-react";
@@ -62,11 +63,13 @@ function Details({ choice }: { choice: Choice }) {
 }
 
 export function Transfers({
+  hub,
   name,
   id,
   target,
   disabled,
 }: {
+  hub?: HubPlace;
   name: string;
   id: string;
   target: Target;
@@ -186,7 +189,19 @@ export function Transfers({
               failure = uncertain;
               continue;
             }
-            results.set(id, "error" in row ? problems[row.error] : "Imported");
+            if ("error" in row) results.set(id, problems[row.error]);
+            else if (hub) {
+              const share = await hub.change(hub.hub.id, "hub.mcpShare", {
+                server: row.server.id,
+                computers: null,
+              });
+              results.set(
+                id,
+                "message" in share
+                  ? "Imported, but only on the hub. Open it there to share it."
+                  : "Imported",
+              );
+            } else results.set(id, "Imported");
           }
         } else
           failure =
@@ -208,6 +223,18 @@ export function Transfers({
           if (remaining === 0 || directory.servers.length >= maxMcpServers) {
             failure = problems.limit_reached;
             break;
+          }
+          if (hub) {
+            const added = await hub.change(hub.hub.id, "hub.mcpAdd", {
+              ...choice.value,
+              computers: null,
+            });
+            if ("message" in added) results.set(choice.id, added.message);
+            else {
+              remaining--;
+              results.set(choice.id, "Copied");
+            }
+            continue;
           }
           const result = await source.changeMcp!(
             { ...target, directory },
@@ -292,7 +319,8 @@ export function Transfers({
           footer={<Button onClick={close}>{phase.kind === "done" ? "Done" : "Cancel"}</Button>}
         >
           <p>
-            To <Text value={name} />. Each one is off until you turn it on.
+            To <Text value={name} />
+            {hub && " for all your computers"}. Each one is off until you turn it on.
           </p>
           {phase.kind === "source" && !choices.length && (
             <p role="status">No other connection is on.</p>

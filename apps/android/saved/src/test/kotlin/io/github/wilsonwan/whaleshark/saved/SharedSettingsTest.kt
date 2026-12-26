@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -241,6 +242,26 @@ class SharedSettingsTest {
     }
 
     @Test
+    fun aRefusedHubChangeIsReportedOnceWithoutRetrying() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        kiln.answers("savedSettings.put") {
+            Json.parseToJsonElement(
+                    """{"refused":[{"name":"hub.computer","reason":"Changing the hub would disconnect this device."}]}"""
+                )
+                .jsonObject
+        }
+        val hub = "11111111-0000-4000-8000-000000000000"
+        phone[Settings.hub] = hub
+        quiet()
+        advanceTimeBy(1.hours)
+        runCurrent()
+        assertEquals(InStep.Refused(1), phone.inStep.value["kiln"])
+        assertEquals(listOf(mapOf(Settings.hub.name to text(hub))), kiln.puts())
+    }
+
+    @Test
     fun whatAComputerRefusesIsCountedAndAFailedExchangeIsTriedAgain() = runTest {
         val phone = phone()
         val kiln = computer()
@@ -429,5 +450,20 @@ class SharedSettingsTest {
         assertEquals(text("Atlas"), storage.value("$names/a.example/maps"))
         assertEquals(text("Atlas"), storage.value("$names/x"))
         assertTrue(checkNotNull(storage.stamp("$names/a.example/atlas")).at >= NOW)
+    }
+
+    @Test
+    fun changesStillGoOutAfterCorrectingTheClock() = runTest {
+        var now = NOW + 3.days.inWholeMilliseconds
+        val phone = SharedSettings(MemoryStorage(), backgroundScope) { now }.apply { load() }
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        phone[Settings.theme] = "dark"
+        quiet()
+        assertEquals(dark, kiln.savedSettings[theme])
+        now = NOW
+        phone[Settings.theme] = "light"
+        quiet()
+        assertEquals(text("light"), kiln.savedSettings[theme])
     }
 }

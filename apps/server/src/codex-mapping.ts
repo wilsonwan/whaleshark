@@ -761,8 +761,7 @@ export class CodexMapping {
     if (turn.status === "completed") return { outcome: "done" };
     if (turn.status === "interrupted") return { outcome: "interrupted" };
     if (turn.status !== "failed") {
-      if (this.#manual || typeof turn.status !== "string" || turn.status === "inProgress")
-        return undefined;
+      if (typeof turn.status !== "string" || turn.status === "inProgress") return undefined;
       return { outcome: "failed", error: "Whaleshark could not tell how the Codex turn ended." };
     }
     const error = isFields(turn.error) ? turn.error : {};

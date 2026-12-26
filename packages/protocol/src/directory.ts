@@ -183,6 +183,10 @@ export const maxAddedModels = 20;
 /** The most the `agentPreferences` setting takes, encoded, so that settings stay within one frame. */
 export const maxAgentPreferencesBytes = 16 * 1024;
 
+export const quickRepliesSchema = z
+  .record(agentIdSchema, z.boolean())
+  .refine((rows) => Object.keys(rows).length <= 64);
+
 export const addedModelSchema = z.strictObject({
   id: modelIdSchema,
   /** Absent shows the id. */
@@ -420,16 +424,19 @@ export function runningBackground(session: {
   return session.background?.filter(({ end }) => !end) ?? [];
 }
 
+export function sessionWorking(session: {
+  state: string;
+  background?: readonly SessionBackground[] | undefined;
+}): boolean {
+  return session.state === "working" || runningBackground(session).length > 0;
+}
+
 /** Whether a restart of the server cuts something of the session off: a turn or background work. */
 export function losesWorkOnRestart(session: {
   state: string;
   background?: readonly SessionBackground[] | undefined;
 }): boolean {
-  return (
-    session.state === "working" ||
-    session.state === "needs-you" ||
-    runningBackground(session).length > 0
-  );
+  return session.state === "needs-you" || sessionWorking(session);
 }
 
 /** The most agents a session's `earlierAgents` names. */
@@ -717,6 +724,7 @@ export const entityKinds = {
       allowPortForwardStreams: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
+      quickReplies: quickRepliesSchema.optional(),
       /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
       promptSuggestions: z.boolean().optional(),
       /** Whether the server keeps its computer awake while an agent works. Absent from older servers. */

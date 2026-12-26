@@ -19,15 +19,15 @@ const plainName = /^[A-Za-z0-9._-]+$/;
 export class Holder {
   #env: NodeJS.ProcessEnv;
   #spawn: Spawn;
-  #held?: { system: string; child: ChildProcess };
+  #held?: { system: string; version: string; child: ChildProcess };
 
   constructor(env: NodeJS.ProcessEnv, spawn: Spawn) {
     this.#env = env;
     this.#spawn = spawn;
   }
 
-  hold(system: string): void {
-    if (this.#held?.system === system) return;
+  hold(system: string, version: string): void {
+    if (this.#held?.system === system && this.#held.version === version) return;
     this.release();
     const shell = windowsProgram(this.#env, "cmd.exe");
     const program = windowsProgram(this.#env, "wsl.exe");
@@ -44,7 +44,7 @@ export class Holder {
     } catch {
       return;
     }
-    const held = { system, child };
+    const held = { system, version, child };
     this.#held = held;
     const ended = () => {
       if (this.#held === held) this.#held = undefined;

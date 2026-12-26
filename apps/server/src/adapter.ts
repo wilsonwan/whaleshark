@@ -103,7 +103,12 @@ export interface AgentAdapter {
    * One attempt per explicit client request. `handle` names a reset from the adapter's last
    * reading, for an adapter that reports one per credit. Reject with a safe diagnostic for people.
    */
-  spendReset?(options: CheckOptions, accountKey?: string, handle?: string): Promise<void>;
+  spendReset?(
+    options: CheckOptions,
+    accountKey?: string,
+    handle?: string,
+    requestId?: string,
+  ): Promise<void>;
   /**
    * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
    * server with a header. `http-after-proof` permits discovery only until the adapter verifies
@@ -185,7 +190,26 @@ export type UsageEvent = Usage<number> & {
   late?: boolean;
 };
 
+export async function prepareCopy(
+  signal: AbortSignal | undefined,
+  close: () => Promise<void>,
+  prepare: () => Promise<void>,
+) {
+  if (!signal) return prepare();
+  const abort = () => {
+    void close().catch(() => {});
+  };
+  if (signal.aborted) return close();
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    await prepare();
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 export interface AdapterOpenOptions {
+  openingSignal?: AbortSignal;
   modelDefaultsFile?: string;
   readForWrite?: (path: string) => Promise<string | undefined>;
   fast?: boolean;

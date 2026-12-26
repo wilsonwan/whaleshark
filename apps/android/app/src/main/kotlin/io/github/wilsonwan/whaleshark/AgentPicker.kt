@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -28,6 +30,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.util.lerp as lerpPixels
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
@@ -118,6 +122,7 @@ internal fun ModelButton(
     choices: AgentChoices,
     sheet: AgentSheetState,
     modifier: Modifier = Modifier,
+    share: Float = 1f,
 ) {
     val colors = MaterialTheme.colorScheme
     val running = Running(choices)
@@ -134,13 +139,14 @@ internal fun ModelButton(
         modifier
             .clip(CircleShape)
             .clickable(enabled, role = Role.Button) { sheet.show() }
-            .testTag("model")
+            .testTag(if (share == 0f) "compact-model" else "model")
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = "Agent and model"
                 stateDescription =
                     listOfNotNull(
                             agent?.displayName.takeIf { it != name },
+                            AGENT_DEFAULT.takeIf { share == 0f && name == agent?.displayName },
                             revealHidden(name).text,
                             running.levelName?.let { revealHidden(it).text },
                             "fast mode".takeIf { fast },
@@ -156,33 +162,45 @@ internal fun ModelButton(
                 else disabled()
             }
             .heightIn(min = touchTarget)
-            .padding(vertical = 5.dp)
-            .background(colors.surfaceContainerHighest, CircleShape)
-            .padding(horizontal = 10.dp),
+            .padding(4.dp)
+            .clip(CircleShape)
+            .layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                val width = lerpPixels(40.dp.roundToPx(), child.width, share * share * share)
+                layout(width, child.height) { child.placeRelative(0, 0) }
+            }
+            .background(colors.surfaceContainerHighest)
+            .padding(horizontal = lerp(9.dp, 10.dp, share)),
         Arrangement.spacedBy(6.dp),
         Alignment.CenterVertically,
     ) {
-        choices.agentId?.let { AgentIcon(it, size = 18.dp) }
-        ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-            Text(
-                revealHidden(name),
-                inlineContent = marks,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            running.levelName?.let {
+        AgentIcon(choices.agentId.orEmpty(), size = lerp(iconSize, 18.dp, share))
+        Row(
+            Modifier.graphicsLayer { alpha = share },
+            Arrangement.spacedBy(6.dp),
+            Alignment.CenterVertically,
+        ) {
+            ProvideTextStyle(MaterialTheme.typography.labelLarge) {
                 Text(
-                    revealHidden(it),
-                    Modifier.weight(1f, fill = false),
-                    color = colors.onSurfaceVariant,
+                    revealHidden(name),
                     inlineContent = marks,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                running.levelName?.let {
+                    Text(
+                        revealHidden(it),
+                        Modifier.weight(1f, fill = false),
+                        color = colors.onSurfaceVariant,
+                        inlineContent = marks,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
+            if (choices.busy) RunningMark(size = 14.dp)
         }
-        if (fast) Icon(LineIcons.zap, contentDescription = null, Modifier.size(14.dp))
-        if (choices.busy) RunningMark(size = 14.dp)
     }
     if (sheet.open && (enabled || choices.busy)) AgentSheet(choices, running, sheet)
 }

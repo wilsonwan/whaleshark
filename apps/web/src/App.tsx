@@ -29,7 +29,7 @@ import {
   currentView,
   dropMissingViews,
   getHistory,
-  seenView,
+  workingView,
   subscribeHistory,
   useHistory,
 } from "./history/history";
@@ -189,7 +189,8 @@ function AppContent({
   useMouseHistoryButtons();
   const forge = useMemo(() => provided ?? createForgeNavigation(source), [provided, source]);
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
-  const view = seenView(useHistory());
+  const history = useHistory();
+  const view = workingView(history);
   const target = defaultMachine(state?.filter, state?.machines);
   const newTarget = useNewMachine();
   const open =
@@ -274,6 +275,13 @@ function AppContent({
                                     <DeviceProvider source={active?.devices}>
                                       <Voice source={active?.dictation}>
                                         <Shell
+                                          settings={
+                                            <SourceProvider source={settingsSource}>
+                                              <Voice source={settings?.dictation}>
+                                                <SettingsWindow inUse={open} />
+                                              </Voice>
+                                            </SourceProvider>
+                                          }
                                           gitFor={(machine) =>
                                             workspace
                                               ? (workspace.tools.get(machine) ?? workspace.fallback)
@@ -300,11 +308,6 @@ function AppContent({
                               <CommandPalette />
                               <SourceProvider source={source.forMachine?.(target) ?? source}>
                                 <CleanupOverlay />
-                              </SourceProvider>
-                              <SourceProvider source={settingsSource}>
-                                <Voice source={settings?.dictation}>
-                                  <SettingsWindow inUse={open} />
-                                </Voice>
                               </SourceProvider>
                               <AddProjectDialog />
                               <ComputerReady onFirst={finishGettingStarted} />

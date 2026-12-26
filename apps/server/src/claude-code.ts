@@ -31,7 +31,7 @@ import type {
   ModelSwitch,
   SubagentStop,
 } from "./adapter.ts";
-import { letsThrough, OnlyToolsError } from "./adapter.ts";
+import { letsThrough, prepareCopy, OnlyToolsError } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
 import {
@@ -266,12 +266,18 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       ]);
       return { ...limits, ...(credits.length > 0 && { credits }) };
     },
-    async spendReset({ env, signal }, _accountKey, handle) {
+    async spendReset({ env, signal }, _accountKey, handle, requestId) {
       if (!resets) throw new Error("Claude Code resets are not available on this connection.");
       if (!handle) throw new Error("Choose which Claude Code reset to use on the Limits page.");
       const program = options.locate(env);
       if (!program) throw new Error(notInstalledText);
-      await resets.redeem(env, signal, handle, await installedVersion(program, env, signal));
+      await resets.redeem(
+        env,
+        signal,
+        handle,
+        await installedVersion(program, env, signal),
+        requestId,
+      );
     },
     async title(request) {
       const program = options.locate(request.env);
@@ -305,8 +311,10 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
         args: program.args,
         env: open.env,
         cwd: open.folder,
+        signal: open.openingSignal,
         clock,
       });
+      open.openingSignal?.throwIfAborted();
       if (version === undefined) throw new Error(unreadableVersionText);
       const minimum = minimumVersions.claudecode;
       if (compareVersions(version, minimum) < 0) {
@@ -319,7 +327,12 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       const session = new ClaudeCodeSession(open, program, clock, (advertised) => {
         cancelsQueued = advertised;
       });
-      if (open.onlyTools) await session.checkOnlyTools();
+      if (open.onlyTools)
+        await prepareCopy(
+          open.openingSignal,
+          () => session.close(),
+          () => session.checkOnlyTools(),
+        );
       return session;
     },
     async check({ env, signal }) {
@@ -499,7 +512,10 @@ class ClaudeCodeSession implements AdapterSession {
       ...(only && only.options),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
-      hooks: { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
+      hooks:
+        only && !tools?.preAllowed.length
+          ? only.options.hooks
+          : { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized", ...(only && only.extraArgs) },
       systemPrompt: { type: "preset", preset: "claude_code" },

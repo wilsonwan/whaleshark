@@ -110,14 +110,14 @@ test("opened from About it lies over Settings, marks the notes read, and Escape 
   read.mockResolvedValue({ notes: "Hello" });
   const { user } = renderApp({ desktop });
   act(() => openSettings("about", "What's new"));
-  const about = await screen.findByRole("dialog", { name: "About" });
+  const about = await screen.findByRole("group", { name: "About" });
   const row = within(about.querySelector<HTMLElement>('[data-setting-name="What\'s new"]')!);
   await user.click(row.getByRole("button", { name: "Open" }));
   await (await shown()).findByText("Hello");
   expect(readSavedSetting("shown.notes")).toBe("1.2.3");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: /^What's new/ })).toBeNull());
-  expect(screen.getByRole("dialog", { name: "About" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "About" })).toBeTruthy();
   await waitFor(() =>
     expect(document.activeElement).toBe(row.getByRole("button", { name: "Open" })),
   );

@@ -40,11 +40,24 @@ function markedKeys(lines: string[]) {
 
 /** Gives the new path to a copy of the entry that a desktop made to start the app at login. */
 function refreshAtLogin(path: string, program: string) {
-  if (!existsSync(path)) return;
-  const text = readBounded(path, 64 * 1024);
-  if (!markedKeys(text.split(/\r?\n/))) return;
-  const next = text.replace(/^Exec="(?:[^"\\]|\\\\(?:\\\\|["`$]))*"/m, () => `Exec=${program}`);
-  if (next !== text) replace(path, (temporary) => writeFileSync(temporary, next));
+  try {
+    if (!existsSync(path)) return;
+    const text = readBounded(path, 64 * 1024);
+    const lines = text.split("\n");
+    const entries = lines.map((line) => line.replace(/\r$/, ""));
+    const keys = markedKeys(entries);
+    const offset = keys?.findIndex((line) => line.startsWith("Exec="));
+    if (offset === undefined || offset < 0) return;
+    const index = entries.indexOf("[Desktop Entry]") + 1 + offset;
+    lines[index] = lines[index]!.replace(
+      /^(Exec=[ \t]*)(?:"(?:[^"\\]|\\[stnr]|\\\\(?:\\\\|["`$]))*"|\/(?:[^\s"\\]|\\\\)+)(?=\s|\\[stnr]|$)/,
+      (_, prefix: string) => prefix + program,
+    );
+    const next = lines.join("\n");
+    if (next !== text) replace(path, (temporary) => writeFileSync(temporary, next));
+  } catch {
+    return;
+  }
 }
 
 export function desktopEntry(
@@ -80,6 +93,7 @@ export function desktopEntry(
         ),
         `"${quoted}"`,
       );
+
     try {
       const keys = markedKeys(readBounded(path, 64 * 1024).split(/\r?\n/));
       if (!keys) return unchanged;

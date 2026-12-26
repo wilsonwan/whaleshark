@@ -28,7 +28,7 @@ afterEach(() => {
 
 async function about() {
   act(() => openSettings("about"));
-  return screen.findByRole("dialog", { name: "About" });
+  return screen.findByRole("group", { name: "About" });
 }
 
 const rowOf = (page: HTMLElement, name: string) =>
@@ -122,7 +122,7 @@ test("what a check found out about a computer is in the bug report details, not 
   };
   const { user } = desktopApp({ setup });
   act(() => openSettings("connections"));
-  const connections = within(await screen.findByRole("dialog", { name: "Connections" }));
+  const connections = within(await screen.findByRole("group", { name: "Connections" }));
   await connections.findByRole("button", { name: "Keep it running" });
   for (const button of connections.getAllByRole("button", { expanded: false }))
     if (button.textContent?.includes("Forge")) await user.click(button);
@@ -175,12 +175,12 @@ test("Licence shows Whaleshark's own licence, and Back returns to its row", asyn
   const { user } = desktopApp();
   const page = await about();
   await user.click(rowOf(page, "Licence").getByRole("button", { name: "View" }));
-  const licence = within(await screen.findByRole("dialog", { name: "Licence" }));
+  const licence = within(await screen.findByRole("group", { name: "Licence" }));
   expect((await licence.findByRole("region", { name: "Licence of Whaleshark" })).textContent).toBe(
     "The project's own text",
   );
   await user.click(licence.getByRole("button", { name: "Back to About" }));
-  const back = await screen.findByRole("dialog", { name: "About" });
+  const back = await screen.findByRole("group", { name: "About" });
   await waitFor(() =>
     expect(document.activeElement).toBe(rowOf(back, "Licence").getByRole("button")),
   );

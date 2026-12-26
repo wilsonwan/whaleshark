@@ -105,7 +105,11 @@ function Steps({
           ) : state.step === "comparing" ? (
             <SameNumber key="same" onAnswer={connecting.compared} />
           ) : (
-            <Button key="cancel" onClick={onClose}>
+            <Button
+              key="cancel"
+              className={state.step === "connecting" ? "mr-auto" : ""}
+              onClick={onClose}
+            >
               Cancel
             </Button>
           )}

@@ -15,10 +15,8 @@ import type { Work } from "./work.ts";
 
 export interface UpdateTimes {
   lookMs: number;
-  /** How long nothing may run before an update that waited, or began by itself, goes on. */
+  /** How long nothing may run before an automatic update goes on. */
   quietMs: number;
-  /** How long a server on which nothing else runs waits for an agent to end a step. */
-  stepMs: number;
   /** How long no server may run before that counts as idle, and not as a restart. */
   stoppedMs: number;
   /** How long a server may leave the question unanswered. */
@@ -34,7 +32,6 @@ export interface UpdateTimes {
 export const updateTimes: UpdateTimes = {
   lookMs: 2_000,
   quietMs: 60_000,
-  stepMs: 60_000,
   stoppedMs: 10_000,
   silentMs: 5 * 60_000,
   startMs: 10 * 60_000,
@@ -92,12 +89,11 @@ async function update(parts: UpdateParts, files: JobFiles): Promise<End> {
     if (installedVersion(context) === job.version) return check(parts, files);
     files.releaseInstall();
   }
-  let waited = job.by === "itself";
   for (;;) {
     const running = installedVersion(context);
     if (running === job.version) return { outcome: "done" };
     if (running !== undefined && newerThan(running, job.version)) return "dropped";
-    const end = await waitUntilIdle(parts, files, waited);
+    const end = await waitUntilIdle(parts, files);
     if (end !== "ready") return end;
     const errors: string[] = [];
     const quiet = { ...context, err: (line: string) => errors.push(line) };
@@ -106,8 +102,7 @@ async function update(parts: UpdateParts, files: JobFiles): Promise<End> {
     if (typeof step === "number") return { outcome: "failed", problem: problem() };
     if (!files.hurried) {
       const seen = await parts.work.look();
-      waited = true;
-      if (turnedOff(job, seen) || (seen.kind !== "idle" && seen.kind !== "stopped")) continue;
+      if (turnedOff(job, seen) || (!idle(seen) && seen.kind !== "stopped")) continue;
     }
     if (running !== undefined) files.from = running;
     if (!files.claimInstall()) return { outcome: "cancelled" };
@@ -136,11 +131,11 @@ function installedVersion(context: ServiceContext): string | undefined {
   }
 }
 
-async function waitUntilIdle(
-  parts: UpdateParts,
-  files: JobFiles,
-  waited: boolean,
-): Promise<"ready" | End> {
+function idle(seen: Work): boolean {
+  return seen.kind === "idle" && !seen.midStep;
+}
+
+async function waitUntilIdle(parts: UpdateParts, files: JobFiles): Promise<"ready" | End> {
   const { job, times, work, now, sleep } = parts;
   files.setState("wait");
   files.started();
@@ -158,11 +153,10 @@ async function waitUntilIdle(
     const lasted = now() - kindSince;
     if (turnedOff(job, seen)) return "dropped";
     switch (seen.kind) {
-      case "idle": {
-        const quiet = (waited ? times.quietMs : 0) + (seen.midStep ? times.stepMs : 0);
-        if (now() - quietSince >= quiet) return "ready";
+      case "idle":
+        if (!idle(seen)) quietSince = now();
+        else if (job.by === "person" || now() - quietSince >= times.quietMs) return "ready";
         break;
-      }
       case "stopped":
         if (lasted >= times.stoppedMs) return "ready";
         break;
@@ -177,7 +171,6 @@ async function waitUntilIdle(
         quietSince = now();
         break;
       case "busy":
-        waited = true;
         quietSince = now();
     }
     await sleep(times.lookMs);

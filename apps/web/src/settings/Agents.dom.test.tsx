@@ -38,7 +38,7 @@ describe("Agents and agent tools", () => {
       act(() => {
         runCommand(commandById("settings.agent-tools"));
       });
-      await screen.findByRole("dialog", { name: "Agent tools" });
+      await screen.findByRole("group", { name: "Agent tools" });
       return screen.getAllByRole<HTMLInputElement>("textbox");
     }
 
@@ -177,7 +177,7 @@ describe("Agents and agent tools", () => {
 
     async function settingsPage() {
       act(() => openSettings("sessions"));
-      return within(await screen.findByRole("dialog", { name: "Sessions" }));
+      return within(await screen.findByRole("group", { name: "Sessions" }));
     }
 
     const writers = [
@@ -577,19 +577,27 @@ describe("Agents and agent tools", () => {
       const model = await dialog.findByRole("button", { name: "Large Default" });
       expect(trigger.textContent).toBe("Codex");
       expect(trigger.getAttribute("aria-label")).toBe("Written by, Codex");
-      expect(dialog.queryByRole("slider")).toBeNull();
+      expect(
+        within(trigger.parentElement!).queryByRole("button", { name: /^Effort, / }),
+      ).toBeNull();
       await user.click(model);
       expect(update).toHaveBeenLastCalledWith({ titleWriter: { ...own, model: "large" } });
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Written by" })).toBeNull());
       await user.click(trigger);
       dialog = writerPopup();
       expect(dialog.queryByRole("button", { name: "Fast mode" })).toBeNull();
-      dialog.getByRole("slider", { name: "Effort" }).focus();
+      const effort = within(trigger.parentElement!).getByRole("button", { name: /^Effort, / });
+      await user.click(effort);
+      expect(screen.queryByRole("button", { name: "Fast mode" })).toBeNull();
+      effort.focus();
       await user.keyboard("{ArrowRight}");
       expect(update).toHaveBeenLastCalledWith({
         titleWriter: { agent: "codex", model: "large", thinkingLevel: "high" },
       });
-      expect(trigger.textContent).toMatch(/^Codex · Large\s*High$/);
+      expect(trigger.textContent).toBe("Codex · Large");
+      expect(effort.textContent).toBe("High");
+      await user.click(trigger);
+      dialog = writerPopup();
       expect(trigger.getAttribute("aria-label")).toBe("Written by, Codex · Large High");
       await user.click(dialog.getByRole("button", { name: "Agent's own choice" }));
       expect(update).toHaveBeenLastCalledWith({ titleWriter: own });
@@ -652,7 +660,8 @@ describe("Agents and agent tools", () => {
         expect(screen.queryByRole("dialog", { name: "Agent and model" })).toBeNull(),
       );
       await user.click(trigger);
-      await user.click(popup().getByRole("button", { name: "Fast mode" }));
+      await user.click(within(trigger.parentElement!).getByRole("button", { name: /^Effort, / }));
+      await user.click(screen.getByRole("button", { name: "Fast mode" }));
       expect(update).toHaveBeenLastCalledWith({
         newSessionAgent: { agent: "claudecode", model: "opus", thinkingLevel: null, fast: true },
         scope: "everywhere",
@@ -709,7 +718,7 @@ describe("Agents and agent tools", () => {
         { name: /^Agent and model, Codex Small High/ },
         { timeout: 3000 },
       );
-      expect(within(set).getByLabelText("Fast mode")).toBeTruthy();
+      expect(within(set.parentElement!).getByLabelText("Fast mode")).toBeTruthy();
       await user.click(screen.getByLabelText("Name"));
       await user.paste("Nightly");
       await user.click(screen.getByLabelText(/Prompt/));
@@ -725,7 +734,7 @@ describe("Agents and agent tools", () => {
       await user.click(await screen.findByRole("menuitem", { name: "Blank automation" }));
       await user.click(await picker(/^Agent and model, Codex Small High/));
       await user.click(await popup().findByRole("button", { name: /^Large/ }));
-      expect(await picker(/^Agent and model, Codex Large Low/)).toBeTruthy();
+      expect(await picker(/^Agent and model, Codex Large High/)).toBeTruthy();
     });
   });
 });
@@ -734,7 +743,7 @@ describe("Sessions page", () => {
   async function openSessions(source: MockSource) {
     const rendered = renderApp({ source });
     act(() => openSettings("sessions"));
-    const dialog = await screen.findByRole("dialog", { name: "Sessions" });
+    const dialog = await screen.findByRole("group", { name: "Sessions" });
     const group = within(dialog).getByRole("region", { name: "New sessions" });
     return { ...rendered, dialog, group };
   }
@@ -834,7 +843,7 @@ describe("Sessions page", () => {
     const write = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
     const { user } = renderApp({ source });
     await act(async () => openSettings("sessions"));
-    const page = within(screen.getByRole("dialog", { name: "Sessions" }));
+    const page = within(screen.getByRole("group", { name: "Sessions" }));
     expect(page.getByRole("heading", { name: "When a limit stops an agent" })).toBeTruthy();
     const continuation = page.getByRole("switch", { name: "Continue when the limit resets" });
     const snooze = page.getByRole("switch", { name: "Snooze the session until then" });

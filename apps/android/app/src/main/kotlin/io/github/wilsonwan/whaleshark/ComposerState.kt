@@ -149,6 +149,7 @@ internal class ComposerState(
         }
 
     val modelSheet = AgentSheetState()
+    var expansion by mutableStateOf<State<Float>?>(null)
 
     private var pending by mutableStateOf(emptySet<Operation>())
 

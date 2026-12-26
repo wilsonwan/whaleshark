@@ -7,6 +7,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice as InstalledVoice
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -115,7 +116,7 @@ private sealed interface Made {
 }
 
 /** The phone's own voice. It gives its sound to the player, which can then pause it and go back. */
-private class PhoneVoice(private val engine: TextToSpeech, private val folder: File) : Voice {
+internal class PhoneVoice(private val engine: TextToSpeech, private val folder: File) : Voice {
     private val running = mutableMapOf<String, Channel<Made>>()
     private val formats = mutableMapOf<String, Pair<Int, Int>>()
     private var count = 0
@@ -195,7 +196,12 @@ private class PhoneVoice(private val engine: TextToSpeech, private val folder: F
             private fun begin(): String? {
                 val part = rest.firstOrNull() ?: return null
                 val name = "read-${++count}"
-                val to = File.createTempFile("read", ".wav", folder)
+                val to =
+                    try {
+                        File.createTempFile("read", ".wav", folder)
+                    } catch (_: IOException) {
+                        throw ReadingFailed(NOT_SAID)
+                    }
                 synchronized(running) { running[name] = Channel(Channel.UNLIMITED) }
                 id = name
                 file = to

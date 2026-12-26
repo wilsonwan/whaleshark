@@ -86,7 +86,7 @@ export class Updates {
   };
 
   /** Call once the page is there. Returns whether what an earlier start left is settled. */
-  async loaded(refresh: () => void): Promise<boolean> {
+  async loaded(refresh: () => string | void): Promise<boolean> {
     const { image, windows, store, version } = this.options;
     try {
       if (windows) {
@@ -106,9 +106,8 @@ export class Updates {
         });
         void windows.list?.().catch(() => undefined);
       } else if (this.pending && image) {
-        const result = await recover(image, store, version, () => this.ready());
-        if (result === "installed") refresh();
-        else this.change({ problem: "interrupted" });
+        const result = await recover(image, store, version, () => this.ready(), refresh);
+        if (result !== "installed") this.change({ problem: "interrupted" });
       }
     } catch {
       this.change({ problem: "interrupted" });

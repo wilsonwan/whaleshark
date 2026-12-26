@@ -204,6 +204,42 @@ test("an unfamiliar block cannot hide an assistant authentication error", () => 
   ]);
 });
 
+test.each([null, { code: 401 }])(
+  "an assistant error with diagnostic %j still fails",
+  (errorMessage) => {
+    const { running, send, events, settle } = fixture();
+    running();
+    send({
+      type: "message_end",
+      message: { role: "assistant", stopReason: "error", errorMessage, content: [] },
+    });
+    settle();
+    expect(events.at(-1)).toEqual({
+      type: "turn-ended",
+      outcome: "failed",
+      error: "Pi could not finish the turn.",
+    });
+  },
+);
+
+test("a successful retry with an unfamiliar block clears the earlier error", () => {
+  const { running, send, events, settle } = fixture();
+  running();
+  send({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "error", errorMessage: "busy", content: [] },
+  });
+  send({ type: "agent_end", willRetry: true });
+  send(delta);
+  send({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "stop", content: [{ type: "future" }] },
+  });
+  send({ type: "auto_retry_end", success: true });
+  settle();
+  expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+});
+
 test("only the last assistant error or final retry failure survives, and abort wins", () => {
   const { running, send, events, settle, pi, reply } = fixture();
   running();

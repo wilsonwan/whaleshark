@@ -293,7 +293,7 @@ export function Composer({
     );
     if (!saved) {
       draft.update({
-        ...(!spans && { text, chips: uploaded(files), taking: null }),
+        ...(!spans && { text, chips: backAgain(uploaded(files), again), taking: null }),
         failure: "The message could not be saved for sending. Free some space and try again.",
       });
       return;
@@ -358,7 +358,7 @@ export function Composer({
     unqueuing.current.add(entry.id);
     showPending();
     draft.update({ failure: null });
-    void source.unqueue(id, entry.id).then((outcome) => {
+    void source.unqueue(id, entry.id, entry.revision ?? 0).then((outcome) => {
       unqueuing.current.delete(entry.id);
       const stillListed = listed.current.some((candidate) => candidate.id === entry.id);
       if (!outcome.ok || !stillListed) {
@@ -373,13 +373,13 @@ export function Composer({
         });
       } else if (outcome.ok && action === "send" && here && canSend()) {
         const files = entry.attachments ?? [];
-        deliver({ text: entry.text, delivery: "start", excerpts: [], files });
+        deliver({ text: entry.text, delivery: "start", excerpts: [], files, again: entry.reused });
       } else {
         caretAtEnd.current = true;
         const text = [entry.text, draft.read().text].filter(Boolean).join("\n");
         draft.update({
           text,
-          chips: [...uploaded(entry.attachments), ...draft.read().chips],
+          chips: [...backAgain(uploaded(entry.attachments), entry.reused), ...draft.read().chips],
           ...(!outcome.ok && {
             failure: `${outcome.failure.message}.`,
             uncertainRemoval: true,

@@ -430,9 +430,43 @@ describe("requests", () => {
     },
   );
 
+  test.each([false, true])(
+    "two denials deliver both instructions in order once (restart %s)",
+    async (restart) => {
+      const first = await asking({});
+      const { report, answer, requestId, last } = first;
+      report({ type: "reference", reference: "conversation" });
+      for (const key of ["child-a", "child-b"])
+        report({ type: "request", key, details: approval(), denyStops: true });
+      const instructions = ["Use the existing dependency", "Keep the tests"];
+      instructions.forEach((instead, i) =>
+        answer(requestId(i), { kind: "approval", choice: "no", instead }),
+      );
+      await tick();
+      expect(last().answers).toHaveLength(2);
+      const current = restart ? setup({ db: first.db }) : first;
+      if (restart) {
+        current.sessions.goOnAfterRestart();
+        current.clock.advance(goOnAfterMs);
+      } else report({ type: "turn-ended", outcome: "interrupted" });
+      await tick();
+      const expected = restart ? [] : ["go"];
+      for (const text of instructions) {
+        expected.push(text);
+        expect(current.last().turns).toEqual(expected);
+        current.report({ type: "turn-ended", outcome: "done" });
+        await tick();
+      }
+      expect(current.last().turns).toEqual(expected);
+    },
+  );
+
   const replacement = "Use the packages we have";
 
-  async function restartAfterDenial(child?: "available" | "at limit") {
+  async function restartAfterDenial(
+    child?: "available" | "at limit",
+    instructions = [replacement],
+  ) {
     const first = setup({ copies: true });
     const parent = child ? await first.running() : undefined;
     if (parent) first.report({ type: "reference", reference: "parent" });
@@ -447,13 +481,15 @@ describe("requests", () => {
     first.sessions.send({ session: id, text: "go" });
     await tick();
     first.report({ type: "reference", reference: "conversation" });
-    first.report({ type: "request", key: "r", details: approval(), denyStops: true });
-    first.sessions.answer({
-      session: id,
-      request: first.directory.get("session", id)!.data.request!.id,
-      answer: { kind: "approval", choice: "no", instead: replacement },
-    });
-    await tick();
+    for (const instead of instructions) {
+      first.report({ type: "request", key: instead, details: approval(), denyStops: true });
+      first.sessions.answer({
+        session: id,
+        request: first.directory.get("session", id)!.data.request!.id,
+        answer: { kind: "approval", choice: "no", instead },
+      });
+      await tick();
+    }
     const next = setup({ db: first.db, copies: true });
     if (parent && child === "at limit") {
       for (let i = 0; i < defaultSubagentSettings.subagentsRunning; i++)
@@ -473,6 +509,16 @@ describe("requests", () => {
     const parent = next.opened.find((agent) => agent.options.sessionId === next.parent);
     expect(parent?.turns).toHaveLength(1);
     expect(parent!.turns[0]).not.toContain(next.id);
+  });
+
+  test("both child instructions resume without a failure report to the parent", async () => {
+    const instructions = [replacement, "Run tests"];
+    const next = await restartAfterDenial("available", instructions);
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    const child = next.opened.find((agent) => agent.options.sessionId === next.id)!;
+    expect(child.turns).toEqual([replacement]);
+    expect(next.sessions.queue({ session: next.parent! }).entries).toEqual([]);
   });
 
   test("the parent hears when the child cannot resume at the running limit", async () => {

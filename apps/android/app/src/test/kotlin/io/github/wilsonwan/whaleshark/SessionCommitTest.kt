@@ -236,8 +236,11 @@ class SessionCommitTest : ShellFixture() {
         return fake
     }
 
-    private suspend fun TestScope.openMixedChanges(): FakeMachine {
-        val fake = openList()
+    private suspend fun TestScope.openMixedChanges(checked: Boolean = false): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        if (checked) fake.features = fake.features + "pull-publish-expected"
+        openList(fake)
         fake.pull()
         fake.account("signed-in")
         val files = fake.files
@@ -296,6 +299,165 @@ class SessionCommitTest : ShellFixture() {
         way("commit-only")
         assertEquals(1, fake.params("git.commit").size)
         assertTrue(fake.params("git.stage").isEmpty())
+    }
+
+    @Test
+    fun proposingForSelectedFilesLeavesTheIndexAlone() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        press("choose-1")
+        openMenu()
+        press("git-publish")
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertEquals(
+            JsonPrimitive(false),
+            fake.params("pullRequests.generate").single()["includeChanges"],
+        )
+    }
+
+    @Test
+    fun selectedFilesAreOnlyStagedOnConfirmationWithTheReviewedCheckout() = runTest {
+        val fake = openMixedChanges(checked = true)
+        way("choose-files")
+        press("choose-1")
+        openMenu()
+        press("git-publish")
+        assertEquals(listOf("a.kt"), fake.params("pullRequests.generate").single().paths())
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertTrue(fake.params("git.stage").isEmpty())
+        press("git-next")
+        for (method in listOf("git.unstage", "git.stage", "pullRequests.publish")) {
+            val expected = fake.params(method).single().getValue("expected").jsonObject
+            assertEquals(reading["repository"], expected["repository"])
+            assertEquals(JsonPrimitive("topic"), expected["branch"])
+            assertEquals(JsonPrimitive("a".repeat(40)), expected["head"])
+        }
+    }
+
+    @Test
+    fun existingPullLeavesTheUnusedDescriptionAvailable() = runTest {
+        val fake = openWithEdit()
+        openMenu()
+        press("git-publish")
+        tag("pull-body").performTextReplacement("My description")
+        val result = fake.forge.example("pullRequests.publish")
+        fake.answers("pullRequests.publish") {
+            JsonObject(result + ("created" to JsonPrimitive(false)))
+        }
+        press("git-next")
+        tag("pull-body").assert(hasText("My description"))
+        tag("pull-note").assertTextContains("already open", substring = true)
+    }
+
+    @Test
+    fun aChangedCheckoutStopsPublicationOnAnOlderServer() = runTest {
+        val fake = openWithEdit()
+        openMenu()
+        press("git-publish")
+        fake.files.status = fake.files.status(fake.files.changed("b.kt"), branch = "other")
+        press("git-next")
+        assertTrue(fake.params("pullRequests.publish").isEmpty())
+        tag("git-problem").assertExists()
+    }
+
+    @Test
+    fun changingTheRemoteBeforeSelectedPublicationKeepsTheIndexOnOlderServers() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        press("choose-1")
+        openMenu()
+        press("git-publish")
+        fake.answers("pullRequests.get") {
+            JsonObject(reading + ("repository" to JsonNull))
+        }
+        press("git-next")
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("pullRequests.publish").isEmpty())
+    }
+
+    @Test
+    fun refreshingTheHeadRequiresReviewBeforePublishing() = runTest {
+        val fake = openWithEdit()
+        openMenu()
+        press("git-publish")
+        fake.drop()
+        settle()
+        fake.files.status =
+            requireNotNull(fake.files.status).with("head" to JsonPrimitive("b".repeat(40)))
+        fake.connect()
+        settle()
+        press("git-next")
+        tag("git-problem").assertExists()
+        assertTrue(fake.params("pullRequests.publish").isEmpty())
+    }
+
+    @Test
+    fun anUnknownBaseWaitsForAChoice() = runTest {
+        val fake = openList()
+        fake.account("signed-in")
+        fake.answers("pullRequests.get") {
+            JsonObject(reading + mapOf("pullRequest" to JsonNull, "suggestedBase" to JsonNull))
+        }
+        fake.files.status = fake.files.status(fake.files.changed("a.kt"), branch = "topic")
+        fake.hold("pullRequests.generate")
+        openChanges()
+        openMenu()
+        press("git-publish")
+        tag("pull-title").performTextReplacement("Mine")
+        tag("pull-commit").performTextReplacement("Save")
+        press("git-next")
+        tag("git-problem").assertExists()
+        tag("pull-base").performTextReplacement("release")
+        settle()
+        assertTrue(fake.params("pullRequests.publish").isEmpty())
+    }
+
+    @Test
+    fun clearingBaseKeepsTheSuggestedDestination() = runTest {
+        val fake = openWithEdit()
+        openMenu()
+        press("git-publish")
+        tag("pull-base").performTextClearance()
+        press("git-next")
+        assertEquals(JsonPrimitive("main"), fake.params("pullRequests.publish").single()["base"])
+    }
+
+    @Test
+    fun returningToTheBranchRestoresTheDescription() = runTest {
+        val fake = openWithEdit()
+        openMenu()
+        press("git-publish")
+        tag("pull-body").performTextReplacement("Keep my notes")
+        for (branch in listOf("main", "another", "topic")) {
+            fake.drop()
+            settle()
+            fake.files.status = fake.files.status(fake.files.changed("a.kt"), branch = branch)
+            fake.answers("pullRequests.get") {
+                JsonObject(
+                    reading +
+                        mapOf(
+                            "pullRequest" to JsonNull,
+                            "branch" to JsonPrimitive(branch),
+                            "suggestedBase" to JsonPrimitive("main"),
+                        )
+                )
+            }
+            fake.connect()
+            settle()
+            assertFalse(exists("pull-form"))
+            if (branch == "another") {
+                openMenu()
+                press("git-publish")
+                press("git-next")
+                assertEquals(1, fake.params("pullRequests.publish").size)
+                assertFalse(exists("pull-form"))
+            }
+        }
+        openMenu()
+        press("git-publish")
+        tag("pull-body").assert(hasText("Keep my notes"))
     }
 
     @Test
@@ -603,6 +765,58 @@ class SessionCommitTest : ShellFixture() {
         tag("switch-branch").assertTextEquals("existing-topic").assertHasClickAction()
         press("switch-branch")
         assertEquals(1, fake.params("git.branches").size)
+        tag("branch-search").performTextInput("fresh")
+        settle()
+        compose.onNodeWithText("No matching branches").assertIsDisplayed()
+        assertFalse(exists("create-branch"))
+    }
+
+    @Test
+    fun creatingUsesTheExactNameAndRefreshesTheBranch() = runTest {
+        val fake = openList()
+        fake.features = fake.features + listOf("git-switch", "git-create-branch")
+        fake.files.status = fake.files.status(branch = "main")
+        fake.files.after["git.createBranch"] = fake.files.status(branch = "feature/one")
+        fake.answers("git.branches") {
+            buildJsonObject {
+                putJsonArray("branches") {
+                    addJsonObject {
+                        put("name", "topic/login")
+                        put("remote", JsonNull)
+                        put("inUse", false)
+                    }
+                }
+            }
+        }
+        fake.restart()
+        settle()
+        openChanges()
+        press("switch-branch")
+        tag("branch-search").performTextInput("top")
+        settle()
+        tag("branch-topic/login").assertIsDisplayed()
+        compose.onNodeWithText("New branch top").assertIsDisplayed()
+        tag("branch-search").performTextReplacement("topic/login")
+        settle()
+        assertFalse(exists("create-branch"))
+        for (name in listOf("topic", "topic/login/test")) {
+            tag("branch-search").performTextReplacement(name)
+            settle()
+            compose.onNodeWithText("Name conflicts with a local branch").assertIsDisplayed()
+            assertFalse(exists("create-branch"))
+        }
+        tag("branch-search").performTextReplacement("bad..name")
+        settle()
+        compose.onNodeWithText("Invalid branch name").assertIsDisplayed()
+        assertFalse(exists("create-branch"))
+        tag("branch-search").performTextReplacement("feature/one")
+        settle()
+        press("create-branch")
+        assertEquals(
+            "feature/one",
+            fake.params("git.createBranch").single().getValue("name").jsonPrimitive.content,
+        )
+        tag("switch-branch").assertTextEquals("feature/one")
     }
 
     @Test
@@ -704,6 +918,8 @@ class SessionCommitTest : ShellFixture() {
         fake.pull(linked("topic"))
         way("commit-publish")
         val plan = fake.params("pullRequests.publish").single()
+        assertEquals(JsonPrimitive("topic"), plan.getValue("expected").jsonObject["branch"])
+        assertEquals(JsonPrimitive("main"), plan["base"])
         assertEquals("Fix login", plan.getValue("title").jsonPrimitive.content)
         val commit = plan.getValue("commit").jsonObject
         assertEquals("Add the form", commit.getValue("message").jsonPrimitive.content)

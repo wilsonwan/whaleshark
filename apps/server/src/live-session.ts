@@ -69,6 +69,7 @@ export interface Switch {
 }
 
 export interface Turn {
+  quickMessages?: Set<string>;
   browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;
   handover?: number;

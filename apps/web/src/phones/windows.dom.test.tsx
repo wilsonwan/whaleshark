@@ -20,7 +20,7 @@ afterEach(() => restoreRealTimers());
 
 const showWindows = async () => {
   act(() => openSettings("windows"));
-  await screen.findByRole("dialog", { name: "Windows" });
+  await screen.findByRole("group", { name: "Windows" });
   await flush();
 };
 
@@ -88,7 +88,7 @@ async function connections(first: PhonesDoor = { open: false }) {
     },
   });
   act(() => openSettings("connections"));
-  await screen.findByRole("dialog", { name: "Connections" });
+  await screen.findByRole("group", { name: "Connections" });
   await flush();
   const asked = (method: string) => fake.requests.filter((one) => one.method === method);
   return {

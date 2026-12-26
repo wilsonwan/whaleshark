@@ -1,21 +1,23 @@
-import { Slider } from "@base-ui/react/slider";
 import { Popover } from "@base-ui/react/popover";
+import type { registerAgentPicker, PickerChoice } from "../agent-line";
 import { AgentMark } from "../agent-line/AgentMark";
 import {
   AudioLines,
   Check,
   ChevronDown,
   ChevronRight,
+  Gauge,
   Search,
   Star,
   TriangleAlert,
   Zap,
 } from "lucide-react";
 import {
-  Fragment,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -27,12 +29,13 @@ import {
   findModel,
   hearsMark,
   levelItems,
+  keptLevel,
   modelItems,
   modelProviders,
   toChoice,
   unsetLevel,
 } from "../agent-line/choices";
-import { PermissionRow, type PermissionMode } from "../permissions";
+import { ModeIcon, modeName, PermissionRow, type PermissionMode } from "../permissions";
 import { useSource, useSourceState, type Agent, type Model } from "../sessions";
 import {
   agentChoices,
@@ -95,6 +98,7 @@ function showSelected(list: HTMLDivElement | null) {
 }
 
 interface Props {
+  register?: typeof registerAgentPicker;
   list: AgentList;
   agent: Agent | undefined;
   models: ModelList;
@@ -103,8 +107,7 @@ interface Props {
   mode: string | null;
   sessionControls?: {
     id: string;
-    open: boolean;
-    setOpen: (open: boolean) => void;
+    session: string;
     name: string;
     switchReason?: string;
     switchAgent: (id: string) => void;
@@ -116,6 +119,7 @@ interface Props {
     changeMode: (mode: PermissionMode) => void;
   };
   /** Takes a pick where the picker is not that of a session. */
+  draftModels?: ReadonlyMap<string, AgentChoice>;
   onPick?: (choice: AgentChoice) => void;
   onPickMode?: (mode: PermissionMode) => void;
   onUseSessionAgent?: () => void;
@@ -129,7 +133,7 @@ interface Props {
   arrow?: boolean;
   /** Looks like the other controls of a settings row. */
   filled?: boolean;
-  fast: boolean;
+  fast?: boolean;
   ultracode?: boolean;
   toggleUltracode?: () => void;
   disabled: boolean;
@@ -178,12 +182,14 @@ function agentRows(
 }
 
 export function ComposerPicker({
+  register,
   list,
   agent,
   models,
   model,
   level,
   mode,
+  draftModels,
   onPick,
   onPickMode,
   onUseSessionAgent,
@@ -193,7 +199,7 @@ export function ComposerPicker({
   label,
   arrow = false,
   filled = false,
-  fast,
+  fast: selectedFast,
   ultracode = false,
   toggleUltracode,
   disabled,
@@ -202,6 +208,8 @@ export function ComposerPicker({
   sessionControls: controls,
 }: Props) {
   const source = useSource();
+  const canChangeSpeed = selectedFast !== undefined && (!controls || agent?.id === "claudecode");
+  const fast = canChangeSpeed && !!selectedFast;
   const {
     favorites,
     loading: favoritesLoading,
@@ -209,8 +217,8 @@ export function ComposerPicker({
     refused,
     setRefused,
   } = useModelFavorites(source);
-  const [openHere, setOpenHere] = useState(false);
-  const opened = controls ? controls.open : openHere;
+  const [active, setActive] = useState<PickerChoice | null>(null);
+  const opened = active === "model";
   const [wasOpen, setWasOpen] = useState(false);
   /** Undefined until it is known whether a favorite can be chosen. It then holds until closing. */
   const [view, setView] = useState<"favorites" | "agent">();
@@ -339,20 +347,34 @@ export function ComposerPicker({
     provider === undefined ||
     (toggled[provider] ?? (spread?.open || rows.some((row) => row.model === selectedModel)));
   function setOpened(open: boolean) {
-    setOpenHere(open);
-    controls?.setOpen(open);
+    setActive(open ? "model" : null);
   }
   function choose(id: string, next: string | null) {
     const switched = id !== agent?.id;
     if (controls) {
       if (switched) {
-        controls.setOpen(false);
+        setActive(null);
         controls.switchAgent(id);
-      } else if (next !== model) controls.changeModel(next, level);
+      } else if (next !== model) {
+        const keepFast = fast && findModel(models, next)?.fast;
+        controls.changeModel(next, level, keepFast ? true : undefined);
+      }
       return;
     }
-    if (switched || automatic || next !== model)
-      onPick?.({ agent: id, model: next, level: null, fast: false });
+    if (switched || automatic || next !== model) {
+      const previous = draftModels?.get(id);
+      const target = switched ? undefined : findModel(models, next);
+      onPick?.(
+        previous?.model === next
+          ? previous
+          : {
+              agent: id,
+              model: next,
+              level: keptLevel(target, level),
+              fast: fast && !!target?.fast,
+            },
+      );
+    }
   }
   function update(next: string | null, speed: boolean) {
     if (controls) {
@@ -426,10 +448,86 @@ export function ComposerPicker({
       </div>
     );
   }
-  return (
+  const composer = !!register;
+  const speed = canChangeSpeed && !!current?.fast;
+  const ultra = agent?.id === "claudecode" && toggleUltracode;
+  const levels = current ? levelItems(current) : [];
+  const hasEffort = levels.length > 0 || speed;
+  const hasPermissions = !!(agent && (mode || (onPickMode && agent.modes?.length)));
+  const canSwitch = !!controls && !controls.switchReason;
+  const session = controls?.session;
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!register || disabled) return;
+    return register({
+      source,
+      session,
+      canSwitch,
+      effort: hasEffort,
+      permissions: hasPermissions,
+      open(choice) {
+        setActive(choice);
+        return group.current?.querySelector<HTMLButtonElement>(`[data-picker="${choice}"]`) ?? null;
+      },
+    });
+  }, [register, disabled, source, session, canSwitch, hasEffort, hasPermissions]);
+  const effortName = levels.length ? (effort?.name ?? level ?? unsetLevel) : "Fast mode";
+  const permission = mode === null ? "Not chosen yet" : modeName(mode);
+  const next = controls?.nextMode;
+  const triggerStyle = cx(
+    "flex items-center gap-1.5 disabled:opacity-45",
+    filled
+      ? "h-8.5 rounded-full bg-control px-3.5 text-ui hover:bg-control-hover data-popup-open:bg-control-hover"
+      : "h-7 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",
+  );
+  function step(event: KeyboardEvent) {
+    if (disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = levels.findIndex((item) => item.value === selectedLevel);
+    const at = {
+      ArrowRight: index + 1,
+      ArrowUp: index + 1,
+      ArrowDown: index - 1,
+      ArrowLeft: index - 1,
+      Home: 0,
+      End: levels.length - 1,
+    }[event.key];
+    if (at === undefined) return;
+    event.preventDefault();
+    const item = levels[at];
+    if (!item) return;
+    event.currentTarget.querySelectorAll("button")[at]?.focus();
+    if (item.value !== level) update(item.value, fast);
+  }
+  const ultraButton = ultra && (
+    <button
+      type="button"
+      aria-label="Ultracode"
+      aria-pressed={ultracode}
+      disabled={disabled}
+      className={
+        hasEffort
+          ? cx(rowButton, "w-full")
+          : cx(triggerStyle, "shrink-0 aria-pressed:bg-chosen @max-[10.5rem]/pickers:px-1")
+      }
+      title="Ultracode requires Claude Code Workflows and a supported model"
+      onClick={ultra}
+    >
+      {!hasEffort && <Zap aria-hidden className="size-3.5" />}
+      <span
+        className={cx(
+          ultracode && "ultracode-shimmer",
+          !hasEffort && "@max-[16rem]/pickers:hidden",
+        )}
+      >
+        Ultracode
+      </span>
+    </button>
+  );
+  const modelPicker = (
     <Popover.Root open={opened} onOpenChange={setOpened}>
       <Popover.Trigger
         id={controls?.id}
+        data-picker="model"
         disabled={disabled}
         aria-label={[
           `${pickerName},`,
@@ -439,17 +537,18 @@ export function ComposerPicker({
         ]
           .filter(Boolean)
           .join(" ")}
-        title={provider ? `${displayTitle} · ${provider}` : undefined}
+        title={[displayTitle, provider].filter(Boolean).join(" · ")}
         className={cx(
-          "ml-auto flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden",
-          filled
-            ? "h-8.5 rounded-full bg-control px-3.5 text-ui hover:bg-control-hover data-popup-open:bg-control-hover"
-            : "h-7 rounded-row px-2 text-small hover:bg-hover data-popup-open:bg-hover",
+          triggerStyle,
+          "min-w-0 overflow-hidden",
+          composer &&
+            agent &&
+            "@max-[10.5rem]/pickers:px-1 @max-[19rem]/pickers:shrink-0 @max-[19rem]/pickers:gap-0",
           apiSelected && "max-w-64!",
         )}
       >
         {agent && <AgentMark agent={agent.id} size="size-3.5" />}
-        <span className="truncate">
+        <span className={cx("truncate", composer && agent && "@max-[19rem]/pickers:hidden")}>
           {writerName && (
             <>
               <Revealed text={writerName} />
@@ -458,10 +557,6 @@ export function ComposerPicker({
           )}
           <Revealed text={title} />
         </span>
-        {effort && <span className="shrink-0 text-muted">{effort.name}</span>}
-        {fast && (
-          <Zap aria-label="Fast mode" className="size-3.5 fill-current text-highlight-icon" />
-        )}
         {arrow && <ChevronDown aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}
       </Popover.Trigger>
       <Popover.Portal>
@@ -527,11 +622,16 @@ export function ComposerPicker({
                     aria-current={!writer && item.id === agent?.id ? "true" : undefined}
                     onClick={() => {
                       show("agent");
-                      if (item.id !== agent?.id)
-                        choose(
-                          item.id,
-                          writer ? null : (choices?.agentPreferences[item.id]?.startWith ?? null),
-                        );
+                      if (item.id === agent?.id) return;
+                      const previous = draftModels?.get(item.id);
+                      choose(
+                        item.id,
+                        previous
+                          ? previous.model
+                          : writer
+                            ? null
+                            : (choices?.agentPreferences[item.id]?.startWith ?? null),
+                      );
                     }}
                   >
                     <span className="relative grid">
@@ -701,61 +801,154 @@ export function ComposerPicker({
                 {refused}
               </p>
             )}
-            <div className="flex shrink-0 flex-col gap-1 border-t border-line p-2 not-has-[button,input]:not-has-[[role=group]]:hidden">
-              <div className="flex flex-wrap items-center gap-1 empty:hidden">
-                {current && current.levels.length > 0 && (
-                  <EffortSlider
-                    key={current.id}
-                    items={levelItems(current)}
-                    chosen={level}
-                    standard={current.defaultLevel}
-                    disabled={disabled}
-                    onChoose={(value) => update(value, fast)}
-                  />
-                )}
-                {toggleUltracode && agent?.id === "claudecode" && (
-                  <button
-                    type="button"
-                    aria-pressed={ultracode}
-                    disabled={disabled}
-                    title="Ultracode requires Claude Code Workflows and a supported model"
-                    className="ml-auto h-7 rounded-full bg-control px-3 text-small font-medium hover:bg-control-hover aria-pressed:bg-chosen disabled:opacity-45"
-                    onClick={toggleUltracode}
-                  >
-                    <span className={ultracode ? "ultracode-shimmer" : undefined}>Ultracode</span>
-                  </button>
-                )}
-                {!writer && (!controls || agent?.id === "claudecode") && current?.fast && (
-                  <button
-                    className={cx(
-                      iconButton,
-                      !(toggleUltracode && agent?.id === "claudecode") && "ml-auto",
-                    )}
-                    aria-label="Fast mode"
-                    disabled={disabled}
-                    title="Fast mode"
-                    aria-pressed={fast}
-                    onClick={() => update(level, !fast)}
-                  >
-                    <Zap className={fast ? "fill-current text-highlight-icon" : ""} />
-                  </button>
-                )}
-              </div>
-              {agent && (mode || (onPickMode && agent.modes?.length)) && (
-                <PermissionRow
-                  agent={agent}
-                  mode={mode}
-                  next={controls?.nextMode}
-                  disabled={disabled}
-                  refusal={controls?.modeRefusal}
-                  onChoose={controls?.changeMode ?? onPickMode}
-                />
-              )}
-            </div>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+  return (
+    <div
+      ref={group}
+      className={cx(
+        "ml-auto flex min-w-0 max-w-full items-center justify-end gap-1",
+        composer && "@container/pickers w-full flex-1",
+      )}
+    >
+      {modelPicker}
+      {!hasEffort && ultraButton}
+      {hasEffort && (
+        <Popover.Root
+          open={active === "effort"}
+          onOpenChange={(open) => setActive(open ? "effort" : null)}
+        >
+          <Popover.Trigger
+            data-picker="effort"
+            disabled={disabled}
+            onKeyDown={step}
+            aria-label={`Effort, ${effortName}${fast && levels.length ? ", Fast mode" : ""}`}
+            title={effortName}
+            className={cx(triggerStyle, "shrink-0 text-muted @max-[10.5rem]/pickers:px-1")}
+          >
+            {fast && speed ? (
+              <Zap aria-label="Fast mode" className="size-3.5 fill-current text-highlight-icon" />
+            ) : (
+              <Gauge aria-hidden className="size-3.5" />
+            )}
+            <span
+              className={cx(
+                "max-w-24 truncate",
+                composer && "@max-[19rem]/pickers:max-w-14 @max-[16rem]/pickers:hidden",
+              )}
+            >
+              {effortName}
+            </span>
+          </Popover.Trigger>
+          <Choices name="Effort" className="w-[min(14rem,var(--available-width))]">
+            {levels.length > 0 && (
+              <div role="group" aria-label="Effort" onKeyDown={step}>
+                {levels.map((item) => (
+                  <button
+                    type="button"
+                    key={item.value}
+                    className={cx(rowButton, "w-full")}
+                    disabled={disabled}
+                    aria-pressed={item.value === selectedLevel}
+                    onClick={() => update(item.value, fast)}
+                  >
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      <Revealed text={item.label} />
+                    </span>{" "}
+                    {item.detail && <span className="text-meta text-muted">{item.detail}</span>}
+                    {item.value === selectedLevel && (
+                      <Check aria-hidden className="size-4 shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+            {speed && (
+              <button
+                type="button"
+                className={cx(rowButton, "w-full")}
+                aria-pressed={fast}
+                disabled={disabled}
+                onClick={() => update(level, !fast)}
+              >
+                <Zap
+                  aria-hidden
+                  className={cx("size-4", fast && "fill-current text-highlight-icon")}
+                />{" "}
+                Fast mode
+              </button>
+            )}
+            {ultraButton}
+          </Choices>
+        </Popover.Root>
+      )}
+      {agent && hasPermissions && (
+        <Popover.Root
+          open={active === "permissions"}
+          onOpenChange={(open) => setActive(open ? "permissions" : null)}
+        >
+          <Popover.Trigger
+            data-picker="permissions"
+            disabled={disabled}
+            aria-label={`Permissions, ${permission}`}
+            title={permission}
+            className={cx(triggerStyle, "shrink-0 whitespace-nowrap @max-[10.5rem]/pickers:px-1")}
+          >
+            <ModeIcon mode={mode ?? ""} aria-hidden className="size-3.5" />
+            <span
+              data-permission-mode=""
+              aria-live="polite"
+              className={cx(mode !== "full-access" && "@max-[13.5rem]/pickers:hidden")}
+            >
+              {permission}
+            </span>
+          </Popover.Trigger>
+          <Choices name="Permissions" className="w-[min(20rem,var(--available-width))]">
+            {next && (
+              <p role="status" className="px-2 py-1 text-muted">
+                Changing to {modeName(next)}…
+              </p>
+            )}
+            <PermissionRow
+              agent={agent}
+              mode={mode}
+              disabled={disabled}
+              refusal={controls?.modeRefusal}
+              onChoose={controls?.changeMode ?? onPickMode}
+            />
+          </Choices>
+        </Popover.Root>
+      )}
+    </div>
+  );
+}
+
+function Choices({
+  name,
+  className,
+  children,
+}: {
+  name: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <Popover.Portal>
+      <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
+        <Popover.Popup
+          aria-label={name}
+          className={cx(
+            "floating-layer max-h-[var(--available-height)] overflow-y-auto rounded-card p-1.5 text-small",
+            className,
+          )}
+        >
+          {children}
+        </Popover.Popup>
+      </Popover.Positioner>
+    </Popover.Portal>
   );
 }
 
@@ -796,131 +989,5 @@ function Failure({ message, retry }: { message: string; retry: () => void }) {
         Try again
       </button>
     </div>
-  );
-}
-
-function EffortSlider({
-  items,
-  chosen,
-  standard,
-  disabled,
-  onChoose,
-}: {
-  items: ReturnType<typeof levelItems>;
-  chosen: string | null;
-  /** The level that runs while none is chosen, when it is known. */
-  standard: string | undefined;
-  disabled: boolean;
-  onChoose: (value: string) => void;
-}) {
-  const [preview, setPreview] = useState<number | null>(null);
-  const [pending, setPending] = useState<number | null>(null);
-  if (!disabled && pending !== null) setPending(null);
-  const index =
-    preview ?? pending ?? items.findIndex((item) => item.value === (chosen ?? standard));
-  const unset = index < 0;
-  const last = items.length - 1;
-  const at = (position: number) => items[Math.min(last, Math.round(position))];
-  const betweenSteps = 0.0001;
-  const untouched = chosen === null && preview === null && pending === null;
-  const position = untouched ? index + (index > 0 ? betweenSteps : -betweenSteps) : index;
-  return (
-    <Slider.Root
-      className="flex min-w-0 flex-1 items-center gap-3 px-2"
-      min={0}
-      max={Math.max(1, last)}
-      step={0.001}
-      value={position}
-      disabled={disabled || (last === 0 && !unset)}
-      onValueChange={setPreview}
-      onValueCommitted={(next) => {
-        setPreview(null);
-        const item = at(next);
-        if (item && item.value !== chosen) {
-          setPending(items.indexOf(item));
-          onChoose(item.value);
-        }
-      }}
-    >
-      <span className="w-18 shrink-0 truncate text-small text-muted">
-        {unset ? (chosen ?? unsetLevel) : at(index)?.label}
-      </span>
-      <Slider.Control
-        className={cx(
-          "flex h-8 min-w-0 flex-1 touch-none items-center rounded-row px-1.5 select-none",
-          unset && "has-focus-visible:outline-2 has-focus-visible:outline-accent",
-        )}
-      >
-        <Slider.Track className="relative h-3 w-full before:absolute before:inset-y-0 before:-inset-x-1.5 before:rounded-full before:bg-accent/25">
-          {!unset && (
-            <Slider.Indicator
-              className={cx(
-                "relative h-full bg-accent before:absolute before:inset-y-0 before:-left-1.5 before:w-1.5 before:rounded-l-full before:bg-accent",
-                preview === null && "motion-safe:transition-[width] duration-150 ease-out",
-              )}
-            />
-          )}
-          {items.map((item, i) => {
-            const left = (100 * i) / Math.max(1, last) + "%";
-            return (
-              <Fragment key={item.value}>
-                <span
-                  aria-hidden
-                  title={item.label}
-                  className={cx(
-                    "absolute top-1/2 size-1 -translate-1/2 rounded-full",
-                    i <= index ? "bg-accent-fg" : "bg-accent/70",
-                  )}
-                  style={{ left }}
-                />
-                {item.value === standard && (
-                  <span
-                    aria-hidden
-                    className={cx(
-                      "pointer-events-none absolute top-full mt-1 text-micro leading-none font-normal tracking-normal text-muted",
-                      i === 0
-                        ? "-ml-1.5"
-                        : i === last
-                          ? "ml-1.5 -translate-x-full"
-                          : "-translate-x-1/2",
-                    )}
-                    style={{ left }}
-                  >
-                    {defaultMark}
-                  </span>
-                )}
-              </Fragment>
-            );
-          })}
-          <Slider.Thumb
-            aria-label="Effort"
-            onKeyDownCapture={(event) => {
-              const delta = ["ArrowRight", "ArrowUp"].includes(event.key)
-                ? 1
-                : ["ArrowLeft", "ArrowDown"].includes(event.key)
-                  ? -1
-                  : 0;
-              if (!delta) return;
-              event.preventDefault();
-              event.stopPropagation();
-              const item = items[Math.round(index) + delta];
-              if (item && !disabled) onChoose(item.value);
-            }}
-            getAriaValueText={(_, value) => {
-              if (unset) return chosen ?? unsetLevel;
-              const item = at(value);
-              return item ? item.label + (item.value === standard ? ", default" : "") : "";
-            }}
-            className={cx(
-              "size-4.5 rounded-full border border-accent bg-float has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent",
-              preview === null &&
-                "motion-safe:transition-[inset-inline-start] duration-150 ease-out",
-              untouched && "pointer-events-none",
-              unset && "opacity-0",
-            )}
-          />
-        </Slider.Track>
-      </Slider.Control>
-    </Slider.Root>
   );
 }

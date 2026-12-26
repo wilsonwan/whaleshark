@@ -4,6 +4,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
@@ -52,6 +53,40 @@ class ComposerTest : ConversationFixture() {
         tag("model").assertDoesNotExist()
         assertEquals(field, message.getUnclippedBoundsInRoot())
         assertEquals(control, mic.getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun sessionControlsFollowTheFieldInBothDirections() = runTest {
+        open(0)
+        settle()
+        tag("compact-model").assertIsDisplayed().performClick()
+        compose.dismissSheet("Model")
+        message.assertIsNotFocused()
+        val clock = compose.mainClock
+        clock.autoAdvance = false
+        fun position(time: Long): Float {
+            clock.advanceTimeBy(time)
+            compose.waitForIdle()
+            val field = message.getUnclippedBoundsInRoot()
+            return field.top.value - tag("attach").getUnclippedBoundsInRoot().top.value
+        }
+        val closed = position(16)
+        message.performClick()
+        val first = position(80)
+        val second = position(64)
+        val opened = position(240)
+        assertTrue(
+            "$closed $first $second $opened",
+            closed > first && first > second && second > opened,
+        )
+        compose.runOnIdle { focusManager.clearFocus() }
+        val back = position(80)
+        assertTrue(opened < back && back < closed)
+        message.performTouchInput { click(Offset(center.x, 12.dp.toPx())) }
+        val reversed = position(128)
+        message.assertIsFocused()
+        assertTrue("$opened $reversed $back", opened < reversed && reversed < back)
+        clock.autoAdvance = true
     }
 
     @Test

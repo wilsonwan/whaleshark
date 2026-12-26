@@ -18,7 +18,7 @@ import {
   chooseModel,
   closePicker,
   effort,
-  effortSlider,
+  effortButton,
   shownMode,
   modelRows,
   openPicker,
@@ -61,7 +61,7 @@ describe("the model and thinking pickers of a session", () => {
     await openPicker(user);
     expect(modelRows()).toEqual([]);
     expect(screen.getByText("This agent uses its default model.")).toBeTruthy();
-    expect(effortSlider()).toBeNull();
+    expect(effortButton()).toBeNull();
     expect(source.listModels).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /^Context: / })).toBeNull();
   });
@@ -77,7 +77,7 @@ describe("the model and thinking pickers of a session", () => {
     expect(chosen()).toEqual(["Large model Default"]);
     expect(effort()).toBe("Not set");
     act(() => source.put({ sessions: [session("a", { state: "done", model: "small" })] }));
-    expect(effortSlider()).toBeNull();
+    expect(effortButton()).toBeNull();
     act(() => source.put({ sessions: [session("a", { state: "done", model: "large" })] }));
     expect(effort()).toBe("Not set");
     act(() =>
@@ -86,7 +86,7 @@ describe("the model and thinking pickers of a session", () => {
       }),
     );
     expect(effort()).toBe("High");
-    expect(picker().textContent).toBe("Large modelHigh");
+    expect(picker().textContent).toBe("Large model");
 
     act(() => source.put({ sessions: [session("a", { state: "done", model: "retired" })] }));
     expect(picker().textContent).toBe("retired");
@@ -129,6 +129,96 @@ describe("the model and thinking pickers of a session", () => {
     expect(chosen()).toEqual(["Large model Default"]);
   });
 
+  test.each(["codex", "claudecode"])(
+    "only Claude Code can change speed during a session with %s",
+    async (agent) => {
+      const { user, source } = startApp({
+        sessions: [session("a", { agent, model: "large", state: "working", fast: true })],
+        agents: [agentWith(agent, allCapabilities)],
+        models: { [agent]: [{ ...sampleModels[1]!, fast: true }, large({ fast: true })] },
+      });
+      await openSession();
+      await listed();
+      await user.click(effortButton()!);
+      const speed = screen.queryByRole("button", { name: "Fast mode" });
+      if (agent === "claudecode") {
+        await user.click(speed!);
+        expect(source.setModel).toHaveBeenCalledExactlyOnceWith(
+          "a",
+          "large",
+          null,
+          undefined,
+          false,
+        );
+      } else {
+        expect(speed).toBeNull();
+        await user.click(screen.getByRole("button", { name: "Medium" }));
+        expect(source.setModel).toHaveBeenCalledExactlyOnceWith("a", "large", "medium");
+        await chooseModel(user, "Large two");
+        expect(source.setModel).toHaveBeenLastCalledWith("a", "large-2", null);
+      }
+    },
+  );
+
+  test("Enter after an arrow keeps the effort on the newly focused row", async () => {
+    const row = session("a", { model: "large", thinkingLevel: "low", state: "working" });
+    const { user, source } = startApp({ sessions: [row] });
+    source.setModel.mockImplementation(async (_id, model, thinkingLevel) => {
+      source.put({ sessions: [{ ...row, model, thinkingLevel }] });
+      return done();
+    });
+    await openSession();
+    await listed();
+    effortButton()!.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Low" })),
+    );
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Medium" }));
+    await user.keyboard("{Enter}");
+    expect(effort()).toBe("Medium");
+    expect(source.setModel).toHaveBeenCalledExactlyOnceWith("a", "large", "medium");
+    await closePicker(user);
+  });
+
+  test("the picker hides model, effort and permission labels in order and reserves room for Full access when typing", async () => {
+    const row = session("a", {
+      model: "large",
+      thinkingLevel: "high",
+      mode: "ask",
+      state: "working",
+    });
+    const { user, source } = startApp({ sessions: [row] });
+    await openSession();
+    await listed();
+    const group = picker().parentElement!;
+    expect(group.classList).toContain("@container/pickers");
+    expect(within(picker()).getByText("Large model").classList).toContain(
+      "@max-[19rem]/pickers:hidden",
+    );
+    expect(within(effortButton()!).getByText("High").classList).toContain(
+      "@max-[16rem]/pickers:hidden",
+    );
+    expect(within(group).getByText("Ask for everything").classList).toContain(
+      "@max-[13.5rem]/pickers:hidden",
+    );
+    act(() => source.put({ sessions: [{ ...row, mode: "full-access" }] }));
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Keep going");
+    const full = within(group).getByText("Full access");
+    expect(full.className).not.toContain("hidden");
+    const actions = screen.getByRole("button", { name: "Send options" }).parentElement!;
+    expect(within(actions).getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(actions.classList).toContain("flex-wrap");
+    expect(group.parentElement!.classList).toContain("min-w-36");
+    const bar = screen.getByRole("button", { name: "Add to the message" }).parentElement!;
+    expect(bar.contains(actions)).toBe(true);
+    expect(bar.classList).toContain("@max-[21rem]:[--icon-button-size:1.5rem]");
+    expect(actions.classList).toContain("@max-[21rem]:gap-0");
+    for (const trigger of within(group).getAllByRole("button"))
+      expect(trigger.classList).toContain("@max-[10.5rem]/pickers:px-1");
+  });
+
   test("step through the levels and switch models, keeping the level only where the new model offers it", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large" })],
@@ -143,7 +233,7 @@ describe("the model and thinking pickers of a session", () => {
     await openPicker(user);
     const steps = [];
     for (let step = 0; step < 4; step++) {
-      effortSlider()!.focus();
+      effortButton()!.focus();
       await user.keyboard("{ArrowRight}");
       steps.push(effort());
     }
@@ -159,7 +249,7 @@ describe("the model and thinking pickers of a session", () => {
     await chooseModel(user, "Large model Default");
     expect(source.setModel).toHaveBeenLastCalledWith("a", "large", "high");
     await openPicker(user);
-    effortSlider()!.focus();
+    effortButton()!.focus();
     await user.keyboard("{ArrowLeft}");
     expect(source.setModel).toHaveBeenLastCalledWith("a", "large", "medium");
     await chooseModel(user, "Large two");
@@ -242,7 +332,7 @@ describe("the model and thinking pickers of the New session view", () => {
 
   async function setHigh(user: ReturnType<typeof startApp>["user"]) {
     await openPicker(user);
-    effortSlider()!.focus();
+    effortButton()!.focus();
     await user.keyboard("{End}");
     expect(effort()).toBe("High");
   }
@@ -255,12 +345,12 @@ describe("the model and thinking pickers of the New session view", () => {
     await setHigh(user);
     await chooseModel(user, "Small model");
     await openPicker(user);
-    expect(effortSlider()).toBeNull();
+    expect(effortButton()).toBeNull();
     await chooseModel(user, "Large model Default");
     await openPicker(user);
     expect(effort()).toBe("Not set");
     await setHigh(user);
-    expect(picker().textContent).toBe("Large modelHigh");
+    expect(picker().textContent).toBe("Large model");
     expect(await send()).toMatchObject({ agent: "one", model: "large", thinkingLevel: "high" });
   });
 });
@@ -576,7 +666,7 @@ describe("switching agent", () => {
     await openPicker(user);
     expect(shownMode()).toBe("Accept edits");
     expect(modelRows()).toEqual([{ text: "Pearl Default", chosen: true, disabled: false }]);
-    expect(effortSlider()!.getAttribute("aria-valuetext")).toBe("Not set");
+    expect(effort()).toBe("Not set");
     await closePicker(user);
     expect(meter()).toBeNull();
     expect(await screen.findByRole("button", { name: "Show handover for Opal" })).toBeTruthy();

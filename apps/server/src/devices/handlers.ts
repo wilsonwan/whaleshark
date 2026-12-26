@@ -1,7 +1,8 @@
-import { errorCode } from "@whaleshark/protocol";
+import { agentDesktopsFeature, errorCode } from "@whaleshark/protocol";
 import type { Builds } from "../builds/builds.ts";
 import { MethodError } from "../method-error.ts";
-import type { Handlers } from "../methods.ts";
+import type { Handlers, Call } from "../methods.ts";
+import { desktopId } from "./desktops.ts";
 import type { Devices } from "./devices.ts";
 import { DeviceRefused } from "./platform.ts";
 
@@ -42,10 +43,28 @@ export function createDeviceHandlers(
   devices: Devices,
   builds: Pick<Builds, "find">,
 ): DeviceHandlers {
+  const desktops = (call: Call) =>
+    call.features?.includes(agentDesktopsFeature) ? devices.desktops : undefined;
+  const requireDesktop = (call: Call) => {
+    const service = desktops(call);
+    if (!service)
+      throw new MethodError(errorCode.notFound, "This connection has no Linux desktops.");
+    return service;
+  };
+  const android = (device: string | undefined) => {
+    if (device && desktopId(device))
+      throw new MethodError(errorCode.invalidParams, "A Linux desktop is not an Android emulator.");
+  };
   return {
     "devices.list": ({ watch }, call) => {
-      if (!watch) return devices.list();
-      const { list, stop } = devices.follow((next) => call.sendEvent("devices.changed", next));
+      const service = desktops(call);
+      service?.check();
+      if (!watch && !service) return devices.list();
+      const { list, stop } = devices.follow(
+        (next) => call.sendEvent("devices.changed", next),
+        !!service,
+      );
+      if (!watch) return list.finally(stop);
       call.subscribe(stream, stop);
       return list;
     },
@@ -54,32 +73,53 @@ export function createDeviceHandlers(
       return {};
     },
     "devices.attach": async (params, call) => {
+      if (desktopId(params.device)) requireDesktop(call);
       await devices.attach(params, call);
       return {};
     },
-    "devices.giveBack": ({ device }) => {
+    "devices.giveBack": ({ device }, call) => {
+      if (desktopId(device)) requireDesktop(call);
       devices.uses.giveBack(device);
       return {};
     },
-    "devices.start": async ({ device }) => {
+    "devices.start": async (params, call) => {
+      if ("session" in params)
+        return { device: await answered(requireDesktop(call).start(params.session)) };
+      const { device } = params;
+      if (desktopId(device)) {
+        const service = requireDesktop(call);
+        const row = service.rows().find((d) => d.id === device);
+        if (!row?.session) throw new MethodError(errorCode.notFound, "That desktop has stopped.");
+        return { device: await answered(service.start(row.session)) };
+      }
       const { device: id } = await answered(devices.starts.start(device));
       return { device: id };
     },
-    "devices.stop": async ({ device }) => {
-      await answered(devices.starts.stop(device));
+    "devices.stop": async ({ device }, call) => {
+      await answered(
+        desktopId(device) ? requireDesktop(call).stop(device) : devices.starts.stop(device),
+      );
       return {};
     },
     "devices.setAtOnce": ({ count }) => {
       devices.starts.setAtOnce(count);
       return {};
     },
-    "devices.create": async ({ settings }) => ({
-      device: await answered(devices.starts.create(settings)),
-    }),
-    "devices.change": async ({ device, settings }) => ({
-      device: await answered(devices.starts.change(device, settings)),
-    }),
+    "devices.create": async ({ settings, device, kind }) => {
+      android(device);
+      if (kind === "desktop")
+        throw new MethodError(
+          errorCode.invalidParams,
+          "Use devices.start with a session to start a desktop.",
+        );
+      return { device: await answered(devices.starts.create(settings)) };
+    },
+    "devices.change": async ({ device, settings }) => {
+      android(device);
+      return { device: await answered(devices.starts.change(device, settings)) };
+    },
     "devices.delete": async ({ device }) => {
+      android(device);
       await answered(devices.starts.delete(device));
       return {};
     },
@@ -90,9 +130,10 @@ export function createDeviceHandlers(
       await answered(devices.pairing((phones) => phones.connect(address)));
       return {};
     },
-    "devices.openBuild": async ({ build, device }) => ({
-      device: await answered(devices.opens.open(builds.find(build), device)),
-    }),
+    "devices.openBuild": async ({ build, device }) => {
+      android(device);
+      return { device: await answered(devices.opens.open(builds.find(build), device)) };
+    },
     "devices.moreVersions": async () => ({
       versions: await answered(async () => devices.setup.moreVersions()),
     }),

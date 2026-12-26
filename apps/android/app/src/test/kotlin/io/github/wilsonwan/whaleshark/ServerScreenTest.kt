@@ -97,11 +97,11 @@ internal class ScriptedUpdates(stage: UpdateStage = UpdateStage.None) : ServerUp
         calls.add(if (now) "update now" else "update")
     }
 
-    override fun updateNow(interrupt: Set<String>) {
+    override fun updateNow(interrupt: Set<String>, updateId: String?) {
         calls.add(if (interrupt.isEmpty()) "now" else "interrupt $interrupt")
     }
 
-    override fun cancel() {
+    override fun cancel(updateId: String?) {
         calls.add("cancel")
     }
 

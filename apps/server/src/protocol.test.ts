@@ -105,7 +105,9 @@ describe("hello and ping", () => {
     const hello = {
       type: "hello",
       protocol: 1,
-      features: [...serverFeatures],
+      features: serverFeatures.filter(
+        (feature) => feature !== "agent-desktops" || process.platform === "linux",
+      ),
       app: { name: "whaleshark-server", version },
       now,
     };

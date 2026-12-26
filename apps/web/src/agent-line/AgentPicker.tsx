@@ -1,6 +1,7 @@
+import { registerAgentPicker } from "./picker";
 import { inSentence, useMachineName } from "../machines/name";
 import { errorCode } from "@whaleshark/protocol";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useOfferedAgents, useKnownAgent, type AgentList } from "../new-session/agents";
 import { canRun } from "../new-session/choose";
 import { modeName, useSessionMode } from "../permissions";
@@ -26,7 +27,6 @@ import { useModelList } from "../new-session/models";
 import { useSelectAction } from "../ui/useSelectAction";
 import { sessionDraft } from "../composer/drafts";
 import { chosenModel, descriptionLimit, nameLimit, findModel, keptLevel } from "./choices";
-import { registerAgentPicker } from "./picker";
 import { UpdateAfter } from "../connection";
 
 function options(list: AgentList, session: Session, known: Agent | null) {
@@ -104,7 +104,6 @@ export function AgentPicker({ session }: { session: Session }) {
   const machine = useMachineName(session.machine);
   const { list, reload } = useOfferedAgents(source, session.agent);
   const known = useKnownAgent(source, session.agent);
-  const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<Choice>();
   const [notice, setNotice] = useState<{ source: SessionSource; agent: string; message: string }>();
   const target = useKnownAgent(source, choice?.to.id ?? "");
@@ -150,18 +149,6 @@ export function AgentPicker({ session }: { session: Session }) {
       return state?.sessions.find((row) => row.id === id);
     });
   const disabled = !!reason || !target || !canRun(target) || mode === null;
-  useLayoutEffect(() => {
-    if (reason) return;
-    return registerAgentPicker({
-      source,
-      session: session.id,
-      open: () => {
-        setOpen(true);
-        return document.getElementById(picker);
-      },
-    });
-  }, [reason, picker, source, session.id]);
-
   if (notice && (notice.source !== source || notice.agent !== session.agent)) setNotice(undefined);
   if (choice && (choice.source !== source || choice.connection !== connection)) {
     if (pending && choice.source === source)
@@ -213,11 +200,12 @@ export function AgentPicker({ session }: { session: Session }) {
   const label = (id: string) => items.find((item) => item.value === id)?.label ?? id;
   const next = choice && <Revealed controls text={label(choice.to.id)} />;
   return (
-    <div className="flex min-w-0 flex-col items-end">
+    <div className="flex min-w-36 flex-1 flex-col">
       {Array.from(ancestors, (id) => (
         <AncestorReference key={id} id={id} />
       ))}
       <ComposerPicker
+        register={registerAgentPicker}
         list={list}
         agent={known ?? undefined}
         models={models.list}
@@ -242,8 +230,7 @@ export function AgentPicker({ session }: { session: Session }) {
         retryModels={models.reload}
         sessionControls={{
           id: picker,
-          open,
-          setOpen,
+          session: session.id,
           name: session.agentName,
           switchReason: reason,
           switchAgent: select,

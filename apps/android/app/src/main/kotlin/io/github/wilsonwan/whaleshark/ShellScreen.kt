@@ -579,11 +579,13 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val starting = drafting ?: written ?: startingMachine(all, only, selected)
                     StartWhereMade(all, starting) { composingOn = it.entry.id }
-                    val showStart = wide && bare() && opened == null && pending == null
+                    val showStart = bare() && opened == null && pending == null
                     val form = starting?.sessions?.newSession.takeIf { composing || showStart }
+                    val filter = starting?.project?.collectAsState()?.value
                     if (form != null) {
-                        RetainedEffect(form) {
-                            form.restore(starting?.project?.value)
+                        RetainedEffect(form, filter) {
+                            if (showStart && !wide) form.open(filter, compact = true)
+                            else form.restore(filter)
                             onRetire { form.close() }
                         }
                     }
@@ -695,16 +697,26 @@ internal fun ShellScreen(shell: Shell) {
                     val frame = frameAt(place)
                     val latestFrame = rememberUpdatedState(frame)
                     val latestSources = rememberUpdatedState(sources)
+                    val expansion by
+                        messageMotion(
+                            composing || form?.dictating == true,
+                            form?.input?.focused == true,
+                        )
                     val starter =
                         starting?.sessions?.let { own ->
                             fun open() {
-                                if (!own.newSession.shown)
-                                    own.newSession.open(starting.project.value)
+                                if (!own.newSession.shown) own.newSession.open(filter)
+                                else if (!wide && !composing) own.newSession.expand(refresh = true)
                                 compose(starting)
+                            }
+                            fun collapse() {
+                                own.newSession.conversation?.left()
+                                composing = false
                             }
                             Starter(
                                 composing,
-                                { if (it) open() else composing = false },
+                                { if (it) open() else collapse() },
+                                expansion,
                             ) { room ->
                                 key(own) {
                                     StartComposer(
@@ -734,11 +746,16 @@ internal fun ShellScreen(shell: Shell) {
                                                 composing = false
                                                 over = STARTING
                                             },
-                                            { composing = false },
+                                            ::collapse,
                                             ::open,
+                                            {
+                                                own.newSession.expand()
+                                                compose(starting)
+                                            },
                                         ),
                                         composing,
                                         wide,
+                                        expansion,
                                     )
                                 }
                             }
@@ -1136,12 +1153,18 @@ internal fun ShellScreen(shell: Shell) {
                     val motion = remember { PageMotion() }
                     val floating = remember { FloatingPlace() }
                     val fullScreenSessions = LocalPhoneSettings.current.fullScreenSessions
-                    fun placed(route: String) =
+                    fun hasBar(route: String) =
                         !wide &&
                             showsPlaces(route, fullScreenSessions) &&
                             !(route == DEVICE && source?.devices?.isTakenBy(session) == true) &&
-                            !(gettingStarted && route == "home") &&
-                            !(composing && (route == "home" || route.startsWith("archive/")))
+                            !(gettingStarted && route == "home")
+                    fun barShare(route: String) =
+                        when {
+                            route == "home" || route.startsWith("archive/") -> 1f - expansion
+                            route.startsWith("session/") ->
+                                1f - (sessions?.composer?.expansion?.value ?: 0f)
+                            else -> 1f
+                        }
                     @Composable
                     fun groundOf(route: String) =
                         if (gettingStarted && !wide && route == "home")
@@ -1411,15 +1434,16 @@ internal fun ShellScreen(shell: Shell) {
                                                         go = base.go,
                                                     )
                                                 val currentStack = latestStack.value
+                                                val inset = barHeight * barShare(route)
                                                 Box(
                                                     Modifier.fillMaxSize()
                                                         .background(groundOf(route))
                                                         .then(
-                                                            if (placed(route))
-                                                                Modifier.padding(bottom = barHeight)
+                                                            if (hasBar(route))
+                                                                Modifier.padding(bottom = inset)
                                                                     .consumeWindowInsets(
                                                                         PaddingValues(
-                                                                            bottom = barHeight
+                                                                            bottom = inset
                                                                         )
                                                                     )
                                                             else Modifier
@@ -1761,18 +1785,22 @@ internal fun ShellScreen(shell: Shell) {
                                         }
                                 }
                                 if (sessionList && split.mounted) SessionGrip(split)
-                                val barShown = placed(stack.last())
+                                val barShown = hasBar(stack.last())
+                                val share = barShare(stack.last())
                                 val barAlpha =
                                     animateFloatAsState(
                                         if (barShown) 1f else 0f,
                                         tween(if (barShown) BAR_IN else BAR_OUT),
                                     )
                                 val barDrawn by remember { derivedStateOf { barAlpha.value > 0f } }
-                                if (barShown || barDrawn && !wide)
+                                if (share > 0f && (barShown || barDrawn && !wide))
                                     PlaceBar(
                                         frame,
                                         Modifier.align(Alignment.BottomCenter)
-                                            .graphicsLayer { alpha = barAlpha.value }
+                                            .graphicsLayer {
+                                                alpha = barAlpha.value * share
+                                                translationY = size.height * (1f - share)
+                                            }
                                             .then(
                                                 if (stack.last() in tabRoots) Modifier.opens(sheet)
                                                 else Modifier
@@ -1785,7 +1813,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 barHeight = with(density) { it.height.toDp() }
                                             },
                                     )
-                                FloatingLines(floating, if (barShown) barHeight else 0.dp) {
+                                FloatingLines(floating, if (barShown) barHeight * share else 0.dp) {
                                     for (choice in all) choice.sessions?.let { UndoLine(it) }
                                 }
                             }
@@ -1807,7 +1835,13 @@ internal fun ShellScreen(shell: Shell) {
                     store.viewing?.let { key(it) { PictureViewer(store, it) } }
                 }
             }
-            PromptDialogs(shell.prompts, shell::expected)
+            PromptDialogs(shell.prompts, shell::expected) { computer ->
+                val saved = shell.connectionTo(computer.id)
+                if (saved == null) {
+                    shell.reviewing = computer
+                    show("settings", "connections", "$ADD_LISTED${computer.id}")
+                } else show("settings", "connections", "connection", "edit", connection = saved)
+            }
             val asked by shell.prompts.pending.collectAsState()
             if (asked.isEmpty()) app?.others?.let { AccessDialog(it.answering) }
         }

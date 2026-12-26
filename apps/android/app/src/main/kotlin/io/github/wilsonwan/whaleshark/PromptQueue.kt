@@ -5,11 +5,14 @@ import io.github.wilsonwan.whaleshark.connection.LetInQuestion
 import io.github.wilsonwan.whaleshark.connection.PersonPrompts
 import io.github.wilsonwan.whaleshark.connection.SignInNotice
 import io.github.wilsonwan.whaleshark.connection.SignInQuestion
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 internal sealed interface Prompt {
+    class Changed(val computer: ListedComputer) : Prompt
+
     class Trust(val question: HostKeyQuestion, val reply: CompletableDeferred<Boolean>) : Prompt
 
     class Answer(val question: SignInQuestion, val reply: CompletableDeferred<String?>) : Prompt
@@ -44,6 +47,10 @@ internal class PromptQueue : PersonPrompts {
 
     override fun notice(notice: SignInNotice) {
         pending.update { it + Prompt.Notice(notice) }
+    }
+
+    fun changed(computer: ListedComputer) {
+        pending.update { it + Prompt.Changed(computer) }
     }
 
     fun dismiss(prompt: Prompt) {

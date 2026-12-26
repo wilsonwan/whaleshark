@@ -175,6 +175,38 @@ describe("a build", () => {
     await expect.poll(() => row(tablet.id)?.build).toBeUndefined();
   });
 
+  test.each([false, true])(
+    "opens only the last build during launch (running ID visible: %s)",
+    async (visible) => {
+      const { opens, build, row, emulators, platform, reaches } = await setup();
+      const start = emulators.start.bind(emulators);
+      let launch = () => {};
+      const waiting = new Promise<void>((resolve) => {
+        launch = resolve;
+      });
+      emulators.start = async (device) => {
+        if (!visible) await waiting;
+        const running = await start(device);
+        if (visible) await waiting;
+        return running;
+      };
+      const first = opens.open(build, tablet.id);
+      if (visible) await expect.poll(() => platform.devices[0]?.state).toBe("starting");
+      else await reaches(tablet.id, "starting");
+      await opens.open(
+        { ...build, id: "build-2", app: "com.example.other" },
+        platform.devices[0]!.id,
+      );
+      launch();
+      const id = await first;
+      emulators.boot(id);
+      expect(row(id)?.build).toMatchObject({ id: "build-2", seq: 2 });
+      await reaches(id, "open");
+      expect(platform.installed).toHaveLength(1);
+      expect(platform.opened).toEqual([{ app: "com.example.other", isFresh: true }]);
+    },
+  );
+
   test("gives its place to the one that is opened after it", async () => {
     const { opens, build, row, emulators, platform, reaches } = await setup();
     const id = await opens.open(build);

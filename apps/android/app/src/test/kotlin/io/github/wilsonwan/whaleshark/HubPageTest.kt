@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.hub.HubPicture
 import io.github.wilsonwan.whaleshark.hub.JoinProblem
+import io.github.wilsonwan.whaleshark.protocol.Access
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubLink
@@ -12,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.HubMember
 import io.github.wilsonwan.whaleshark.protocol.HubState
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +22,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 private const val OFFICE = "11111111-1111-4111-8111-111111111111"
 private const val KILN = "22222222-2222-4222-8222-222222222222"
@@ -39,7 +42,7 @@ private fun state(
     closed: String? = null,
 ) = HubState(hub, stays, closed, link, members, null, removed)
 
-class HubPageTest : ShellFixture() {
+class HubPageTest : ComputersFixture() {
     private var hub: String? = null
     private var members = 0
     private var before = emptyList<String>()
@@ -69,20 +72,22 @@ class HubPageTest : ShellFixture() {
         if (before.isNotEmpty()) putJsonArray("mcpBefore") { before.forEach { add(it) } }
     }
 
+    private fun machine(name: String, id: String) = buildJsonObject {
+        put("id", "server")
+        put("seq", 5)
+        put("kind", "machine")
+        putJsonObject("data") {
+            put("name", name)
+            put("hostName", name)
+            put("icon", "")
+            put("serverId", id)
+        }
+    }
+
     private suspend fun TestScope.open(
         vararg features: String = arrayOf(Hub.FEATURE)
     ): FakeMachine {
-        val machine = buildJsonObject {
-            put("id", "server")
-            put("seq", 5)
-            put("kind", "machine")
-            putJsonObject("data") {
-                put("name", "office")
-                put("hostName", "office")
-                put("icon", "")
-                put("serverId", OFFICE)
-            }
-        }
+        val machine = machine("office", OFFICE)
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -108,6 +113,265 @@ class HubPageTest : ShellFixture() {
 
     private fun text(value: String) = compose.onNodeWithText(value, substring = true)
 
+    private fun TestScope.awaitDevice(check: () -> Boolean) {
+        compose.waitUntil(15000) {
+            flush()
+            check()
+        }
+    }
+
+    @Test
+    fun turningOffTheHubWaitsForTheChoiceOfWhichDevicesToKeep() = runTest {
+        val key = shell.testDeviceKey()
+        val server = HubDeviceServer(OFFICE, KILN, key)
+        val fake = open(Hub.FEATURE, Hub.DEVICES)
+        server.install(fake)
+        fake.answers("hub.switchDevices") { params ->
+            buildJsonObject {
+                put("done", "keep" in params)
+                putJsonArray("affected") {
+                    addJsonObject {
+                        put("key", key)
+                        put("name", "Pixel")
+                        put("connected", true)
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { app.hub.choice.choose(OFFICE) }
+        hears(fake, OFFICE)
+        awaitDevice { app.hub.devices?.status != null }
+        openSettings("hub")
+        switch("hub-off").performClick()
+        tap("confirm")
+        awaitDevice {
+            compose.onAllNodesWithTag("hub-keep-$key").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(OFFICE, app.shared[Settings.hub])
+        tap("confirm")
+        awaitDevice { app.shared[Settings.hub] == null }
+        assertEquals(
+            listOf(
+                Hub.switchDevices(OFFICE, false).params,
+                Hub.switchDevices(OFFICE, false, listOf(key)).params,
+            ),
+            fake.calls.filter { it.method == "hub.switchDevices" }.map { it.params },
+        )
+    }
+
+    @Test
+    fun onlyTheJoinedComputerChangesItsSwitchAndItPreviewsWhatItWouldDrop() = runTest {
+        val key = shell.testDeviceKey()
+        val server = HubDeviceServer(OFFICE, KILN, key)
+        server.on = false
+        val fakes =
+            computers(
+                "office" to listOf(machine("office", OFFICE)),
+                "barge" to listOf(machine("barge", KILN)),
+                off = setOf("office", "barge"),
+            )
+        val office = fakes.getValue("office")
+        val barge = fakes.getValue("barge")
+        server.install(office)
+        office.features += listOf(Hub.FEATURE, Hub.DEVICES)
+        barge.features += Hub.FEATURE
+        barge.answers("hub.subscribe") {
+            buildJsonObject {
+                put("hub", OFFICE)
+                putJsonArray("removed") {}
+                putJsonObject("link") {
+                    put("key", key)
+                    put("state", "reached")
+                }
+            }
+        }
+        var enabled = false
+        barge.answers("hub.devices") {
+            buildJsonObject {
+                put("enabledFor", OFFICE.takeIf { enabled })
+                putJsonArray("affected") {}
+                putJsonArray("computers") {}
+            }
+        }
+        barge.answers("hub.switchDevices") { params ->
+            val on = params.getValue("on").jsonPrimitive.boolean
+            val done = on || "keep" in params
+            if (done) enabled = on
+            buildJsonObject {
+                put("done", done)
+                putJsonArray("affected") {
+                    if (!on)
+                        addJsonObject {
+                            put("key", key)
+                            put("name", "Pixel")
+                            put("connected", true)
+                        }
+                }
+            }
+        }
+        office.connect()
+        barge.connect()
+        compose.runOnIdle { app.hub.choice.choose(OFFICE) }
+        awaitDevice {
+            app.hub.devices?.status != null && KILN in app.hub.computers.picture.value.states
+        }
+        openSettings("hub")
+        val row = "hub-devices-$KILN"
+        tag(row).assertDoesNotExist()
+        assertFalse(barge.calls.any { it.method == "hub.devices" })
+        barge.features += Hub.DEVICES
+        barge.restart()
+        awaitDevice { compose.onAllNodesWithTag(row).fetchSemanticsNodes().isNotEmpty() }
+        switch(row).assertIsOff().assertTextContains("Whoever controls the hub", substring = true)
+        tag(row).performClick()
+        awaitDevice { enabled }
+        settle()
+        switch(row).assertIsOn().performClick()
+        awaitDevice {
+            compose.onAllNodesWithTag("hub-keep-$key").fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("hub-keep-$key").assertIsOn().assertTextContains("Pixel (this phone)")
+        tap("cancel")
+        assertTrue(enabled)
+        office.drop()
+        awaitDevice { app.hub.devices == null }
+        switch("hub-off").performClick()
+        tap("confirm")
+        awaitDevice {
+            compose.onAllNodesWithTag("hub-keep-$key").fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("hub-keep-$key").assertIsOn()
+        tap("cancel")
+        assertEquals(OFFICE, app.shared[Settings.hub])
+        assertTrue(enabled)
+        office.connect()
+        awaitDevice { compose.onAllNodesWithTag(row).fetchSemanticsNodes().isNotEmpty() }
+        switch(row).performClick()
+        awaitDevice {
+            compose.onAllNodesWithTag("hub-keep-$key").fetchSemanticsNodes().isNotEmpty()
+        }
+        tap("hub-keep-$key")
+        text("This app will lose this connection").assertExists()
+        tap("confirm")
+        awaitDevice { !enabled }
+        val calls = barge.calls.filter { it.method == "hub.switchDevices" }
+        assertEquals(Hub.switchDevices(OFFICE, true).params, calls.first().params)
+        assertEquals(Hub.switchDevices(OFFICE, false, emptyList()).params, calls.last().params)
+        assertFalse(office.calls.any { it.method == "hub.switchDevices" })
+        office.answers("hub.remove") { buildJsonObject {} }
+        switch("hub-remove-$KILN").performClick()
+        tap("confirm")
+        awaitDevice {
+            compose.onAllNodesWithTag("hub-keep-$key").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertFalse(office.calls.any { it.method == "hub.remove" })
+        tap("confirm")
+        awaitDevice { office.calls.any { it.method == "hub.remove" } }
+        assertEquals(
+            Hub.switchDevices(OFFICE, false, listOf(key)).params,
+            barge.calls.last { it.method == "hub.switchDevices" }.params,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp", fontScale = 2f)
+    fun approvalAndRemovalEachNeedOneAnswerAndNameThisPhone() = runTest {
+        val key = shell.testDeviceKey()
+        val server = HubDeviceServer(OFFICE, KILN, key)
+        val fake = open(Hub.FEATURE, Hub.DEVICES, Phones.FEATURE)
+        server.install(fake)
+        compose.runOnIdle { app.hub.choice.choose(OFFICE) }
+        members = 1
+        hears(fake, OFFICE)
+        openSettings("hub")
+        val row = "hub-device-$key"
+        awaitDevice { compose.onAllNodesWithTag(row).fetchSemanticsNodes().isNotEmpty() }
+        assertControls()
+        switch("hub-device-help").performClick()
+        text("An approved device can let others in too.").assertExists()
+        switch(row).assertTextContains("Pixel (this phone)").assertTextContains(LET_ALL)
+        tag("hub-devices-$KILN").assertDoesNotExist()
+        tag(row).performClick()
+        text("office and kiln").assertExists()
+        tag("confirm").assertIsDisplayed()
+        tap("cancel")
+        assertFalse(server.approved)
+        tag(row).performClick()
+        tap("confirm")
+        awaitDevice { app.hub.devices?.status?.list?.devices?.size == 1 }
+        val call = fake.calls.single { it.method == "hub.approveDevice" }
+        assertEquals(Hub.approveDevice(key, "Pixel", "phone", app.shared.app).params, call.params)
+        switch(row).assertTextContains("Remove everywhere").performClick()
+        text("This app will lose its connections").assertExists()
+        tag("confirm").assertIsDisplayed()
+        tap("cancel")
+        assertFalse(server.removed)
+        tag(row).performClick()
+        tap("confirm")
+        awaitDevice { app.hub.devices?.status?.list?.removed?.get(key) == 2L }
+        assertEquals(
+            Hub.removeDevice(key).params,
+            fake.calls.single { it.method == "hub.removeDevice" }.params,
+        )
+        text("Still to do on kiln").assertExists()
+        server.applied = 2
+        awaitDevice { app.hub.devices?.status?.computers?.single()?.applied == 2L }
+        text("Still to do").assertDoesNotExist()
+    }
+
+    @Test
+    fun waitingDevicesKeepTheComputerKindAndAreListedOnceByKey() {
+        val key = Access.random()
+        val other = Access.random()
+        val phones =
+            Phones.subscribe.result(
+                buildJsonObject {
+                    putJsonArray("phones") {
+                        addJsonObject {
+                            put("name", "Desk")
+                            put("device", "computer")
+                            put("key", key)
+                            put("connected", false)
+                        }
+                    }
+                    putJsonArray("byHand") {
+                        for ((index, value) in listOf(key, other, null).withIndex()) addJsonObject {
+                            put("id", index)
+                            put("name", "Tablet")
+                            if (value != null) put("key", value)
+                        }
+                    }
+                }
+            )
+        val empty = Hub.DeviceList(OFFICE, 0, emptyList(), emptyMap())
+        val tablet = HubDevice(other, "Tablet", "phone")
+        assertEquals(listOf(HubDevice(key, "Desk", "computer"), tablet), phones.waiting(empty))
+        val desk = Hub.Device(key, "Desk", "computer", "00000000000a", 1)
+        assertEquals(listOf(tablet), phones.waiting(empty.copy(devices = listOf(desk))))
+        assertEquals("Tablet", tablet.label(key))
+    }
+
+    @Test
+    fun onlySwitchedOnComputersCountAndAHandwrittenKeySurvivesConfirmation() {
+        val server = HubDeviceServer(OFFICE, KILN, Access.random())
+        val member = HubMember(KILN, "barge", server.key, null)
+        val picture = HubPicture(mapOf(OFFICE to state(members = listOf(member))))
+        fun status() = Hub.devices().method.result(server.status())
+        server.removed = true
+        for (on in listOf(false, null)) {
+            server.on = on
+            assertEquals(listOf("office"), status().reached("office", picture))
+            assertTrue(status().progress(picture).isEmpty())
+        }
+        server.on = true
+        server.applied = 1
+        assertEquals(listOf("office", "barge"), status().reached("office", picture))
+        assertEquals(listOf("Still to do on barge"), status().progress(picture))
+        server.applied = 2
+        server.elsewhere = true
+        assertTrue(status().progress(picture).single().contains("by hand"))
+    }
+
     @Test
     fun aPersonWithOneComputerChoosesItAndTurnsItOffAgain() = runTest {
         val fake = open()
@@ -124,6 +388,9 @@ class HubPageTest : ShellFixture() {
         members = 1
         hears(fake, OFFICE)
         text("office is the hub").assertExists()
+        text("Devices of the hub").assertDoesNotExist()
+        text("Let in the devices of the hub").assertDoesNotExist()
+        assertFalse(fake.calls.any { it.method == "hub.devices" })
         tag("hub-notifications").assertExists()
         text("Joined").assertExists()
         assertControls()

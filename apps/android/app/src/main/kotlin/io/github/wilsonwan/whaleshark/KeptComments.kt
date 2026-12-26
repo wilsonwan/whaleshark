@@ -34,6 +34,10 @@ internal class KeptComments(
     private val store = OrderedPreferences("line-comments", scope, context, io)
     private var all by mutableStateOf(emptyMap<String, List<LineComment>>())
 
+    private var failed by mutableStateOf(emptySet<String>())
+
+    fun unsaved(machine: String, session: String) = key(machine, session) in failed
+
     fun on(machine: String, session: String) = all[key(machine, session)].orEmpty()
 
     suspend fun load() {
@@ -53,7 +57,9 @@ internal class KeptComments(
         val key = key(machine, session)
         all = all + (key to comments)
         val at = System.currentTimeMillis()
-        store.save {
+        store.saveChecked({ saved ->
+            if (all[key] == comments) failed = if (saved) failed - key else failed + key
+        }) {
             if (comments.isEmpty()) remove(key) else putString(key, write(at, comments))
         }
     }
@@ -61,6 +67,7 @@ internal class KeptComments(
     fun forget(machine: String) {
         val gone = all.keys.filter { it.startsWith(key(machine, "")) }
         all = all - gone.toSet()
+        failed = failed - gone.toSet()
         store.save { gone.forEach(::remove) }
     }
 

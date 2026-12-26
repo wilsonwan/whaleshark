@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
   changedSettingsFeature,
+  queueActionRevisionsFeature,
   changedVariablesFeature,
   entityListSchema,
   itemExamples,
@@ -1583,7 +1584,15 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(fake.requests[0]).toMatchObject({ method: "sessions.queue", params: { session: "s1" } });
     reply(fake, {
       entries: [
-        { id: "q1", kind: "follow-up", text: "One", at: 10, revision: 3 },
+        {
+          id: "q1",
+          kind: "follow-up",
+          text: "One",
+          at: 10,
+          revision: 3,
+          held: true,
+          reused: ["a"],
+        },
         { id: "q2", kind: "steer", text: "Two", at: 20 },
         { id: "q3", kind: "a-kind-from-later", text: "Three", at: 30 },
       ],
@@ -1591,7 +1600,15 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(await result).toEqual({
       ok: true,
       value: [
-        { id: "q1", kind: "follow-up", text: "One", at: 10, revision: 3 },
+        {
+          id: "q1",
+          kind: "follow-up",
+          text: "One",
+          at: 10,
+          revision: 3,
+          held: true,
+          reused: ["a"],
+        },
         { id: "q2", kind: "steer", text: "Two", at: 20 },
         { id: "q3", kind: "unknown", text: "Three", at: 30 },
       ],
@@ -1607,6 +1624,24 @@ describe("the queue, models, compaction and the session's new fields", () => {
     reply(fake);
     expect(await result).toEqual({ ok: true, value: undefined });
   });
+
+  test.each(["unqueue", "sendQueued"] as const)(
+    "%s passes even revision zero to servers that check it",
+    async (method) => {
+      for (const features of [[], [queueActionRevisionsFeature]]) {
+        const { fake, source } = await connected(features);
+        fake.requests.length = 0;
+        const result = source[method]("s1", "q1", 0);
+        expect(fake.requests[0]?.params).toStrictEqual({
+          session: "s1",
+          entry: "q1",
+          ...(features.length && { revision: 0 }),
+        });
+        reply(fake);
+        expect(await result).toEqual({ ok: true, value: undefined });
+      }
+    },
+  );
 
   test("unqueue calls sessions.unqueue with the entry", async () => {
     const { fake, result } = await call((source) => source.unqueue("s1", "q1"));
@@ -1908,3 +1943,25 @@ describe("choosing the source", () => {
     expect(mock).toHaveBeenCalledOnce();
   });
 });
+
+test.each([false, true])(
+  "Send now requests a quick reply only from a server offering it (%s)",
+  async (enabled) => {
+    const { fake, source } = await connected(enabled ? ["quick-replies"] : []);
+    fake.requests.length = 0;
+    const extra = enabled ? { quickReply: true } : {};
+    const sent = source.send("s1", "Hello", "steer");
+    expect(fake.requests[0]?.params).toEqual({
+      session: "s1",
+      text: "Hello",
+      delivery: "steer",
+      ...extra,
+    });
+    fake.reply({ outcome: "result", connection: 1, result: {} });
+    await sent;
+    const queued = source.sendQueued("s1", "q1");
+    expect(fake.requests[0]?.params).toEqual({ session: "s1", entry: "q1", ...extra });
+    fake.reply({ outcome: "result", connection: 1, result: {} });
+    await queued;
+  },
+);

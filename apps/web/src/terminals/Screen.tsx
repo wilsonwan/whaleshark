@@ -32,7 +32,7 @@ import { useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useTerminals } from "./context";
-import { fitsPaste, inputQueue, tooMuchPaste } from "./input";
+import { fitsPaste, tooMuchPaste } from "./input";
 import { sameTerminal, type TerminalList } from "./list";
 import { LinesBar, type LinesPlace } from "./LinesBar";
 import { output } from "./output";
@@ -90,8 +90,6 @@ function connect(
   let ready = false;
   let pressed = false;
   let placing: number | undefined;
-  const inputLifetime = new AbortController();
-  const queue = inputQueue((text) => port.input(record.id, text, inputLifetime.signal), report);
   function latest() {
     const selected = list.state.selected;
     return selected && selected !== record && sameTerminal(selected, record) ? selected : current;
@@ -218,7 +216,7 @@ function connect(
       if (screen.hasSelection()) place();
     });
     screen.onData((text) => {
-      if (running() && screen === terminal) queue.push(text);
+      if (running() && screen === terminal) list.input(record, text);
     });
     screen.attachCustomKeyEventHandler((event) => {
       if (event.defaultPrevented) return false;
@@ -242,10 +240,6 @@ function connect(
     if (!terminal || stopped) return;
     terminal.textarea?.setAttribute("aria-label", label(current));
     terminal.options.disableStdin = !running();
-    if (current.state !== "running") {
-      inputLifetime.abort();
-      queue.stop();
-    }
     if (ready && resized) terminal.resize(next.cols, next.rows);
   }
   const stream = output(
@@ -295,8 +289,6 @@ function connect(
     links.lifetime.abort();
     links.leave();
     stream.stop();
-    inputLifetime.abort();
-    queue.stop();
     resize.disconnect();
     element.removeEventListener("paste", native, true);
     if (terminal) terminal.options.disableStdin = true;

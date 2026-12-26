@@ -25,7 +25,7 @@ import { ProjectCommands } from "./ProjectCommands";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Activity, useEffect, useId, useRef, useState } from "react";
 import {
   hasFeature,
   joinProjects,
@@ -485,7 +485,11 @@ function ProjectRow({
       </div>
       {removing && <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />}
       {worktrees && <ProjectWorktrees project={project.id} />}
-      {commands && supportsCommands && <ProjectCommands project={project} offline={offline} />}
+      {commands && (
+        <Activity mode={supportsCommands ? "visible" : "hidden"}>
+          <ProjectCommands project={project} offline={offline} />
+        </Activity>
+      )}
       {variables && <ProjectVariables project={project} offline={offline} />}
       {repository.panel}
       {trustFailure ? (

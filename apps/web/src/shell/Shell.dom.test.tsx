@@ -7,7 +7,7 @@ import { goBack } from "../history/history";
 import { getLayout, setToolsWidth } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions";
-import { fakeDesktopWindow, renderApp } from "../test/app";
+import { fakeDesktopWindow, renderApp, setWindowSize, showView } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
 import { project, session } from "../test/sessions";
@@ -61,10 +61,38 @@ describe("regions", () => {
 });
 
 describe("sidebar", () => {
+  const nightly = "1.2.3-nightly.20261222.1";
+  test.each([
+    [nightly, "", "Whaleshark Nightly"],
+    ["1.2.3", nightly, "Whaleshark"],
+    ["1.2.3+nightly", "", "Whaleshark"],
+    [undefined, nightly, "Whaleshark Nightly"],
+    [undefined, "", "Whaleshark"],
+    [undefined, "1.2.3-nightly.invalid", "Whaleshark"],
+  ] as const)("app %s and browser build %s name Home %s", (version, build, name) => {
+    vi.stubEnv("VITE_NIGHTLY_VERSION", build);
+    try {
+      renderApp({ desktop: version ? { app: { version } } : {} });
+      expect(button(name, region("Sidebar")!).title).toBe("Home");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("the nightly name and history buttons share a non-wrapping row", () => {
+    renderApp({ desktop: { app: { version: nightly } } });
+    const home = button("Whaleshark Nightly", region("Sidebar")!);
+    const row = home.parentElement!;
+    expect(row.classList.contains("flex-nowrap")).toBe(true);
+    expect(home.classList.contains("@max-[15.5em]/sidebar:[--ui-scale:1]")).toBe(true);
+    expect(button("Go back", row)).toBeTruthy();
+    expect(button("Go forward", row)).toBeTruthy();
+  });
+
   test("the tooltip of Settings stays hidden when focus comes back from the settings", async () => {
     const { user } = renderApp();
     await user.click(button("Settings"));
-    await screen.findByRole("dialog");
+    await screen.findByRole("group", { name: "General" });
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(button("Settings")));
     await act(async () => {});
@@ -109,6 +137,37 @@ describe("sheets", () => {
     expect(pane().style.width).toBe(`${Number(handle.getAttribute("aria-valuenow")) + 8}px`);
     await user.click(button("Make wide"));
     expect(pane().style.width).toBe("");
+  });
+
+  test("large windows align each fixed header with its page and leave the pane buttons outside", async () => {
+    const { user } = renderApp({
+      width: 1919,
+      source: createMockSource({
+        projects: [project("p1", "lantern")],
+        sessions: [session("s1", { title: "Trim the wick", project: "p1", pinnedAt: 1 })],
+      }),
+    });
+    const main = region("Main")!;
+    const title = () => main.querySelector("[data-page-title]")!;
+    expect(title().closest(".basis-\\[712px\\]")).toBeNull();
+    act(() => setWindowSize(1920));
+    expect(title().closest(".basis-\\[712px\\]")).toBeTruthy();
+    act(() => showView({ kind: "usage" }));
+    expect(title().closest(".basis-372")).toBeTruthy();
+    act(() => showView({ kind: "missions" }));
+    expect(title().closest(".basis-\\[712px\\]")).toBeTruthy();
+    act(() => showView({ kind: "project", id: "p1" }));
+    expect(button("Actions for lantern").closest(".basis-\\[712px\\]")).toBeTruthy();
+    expect(main.querySelector("[data-pinned]")?.closest("ul")?.className).toContain(
+      "min-[1920px]:[--sidebar-glyph:",
+    );
+    await user.click(within(region("Sidebar")!).getByRole("button", { name: /^Trim the wick,/ }));
+    const header = title().closest(".conversation-column");
+    expect(header?.contains(button("Session menu", main))).toBe(true);
+    expect(header?.contains(button("Tools pane", main))).toBe(false);
+    expect(
+      within(main).getByRole("complementary", { name: "Session summary" }).className,
+    ).toContain("min-[1920px]:right-[max(");
   });
 
   test("the header shows a session's title, then its project", async () => {
@@ -280,6 +339,41 @@ describe("dragging a resize handle", () => {
       .map(([, value]) => JSON.parse(value as string));
   }
 
+  test("the sidebar can cross the original default with the keyboard in either direction", () => {
+    renderApp({ width: 2560 });
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    for (const width of [360, 344, 328, 312, 295, 279]) {
+      fireEvent.keyDown(handle, { key: "ArrowLeft" });
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(width));
+    }
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(readSavedSetting("sidebar.width")).toBe(311);
+    fireEvent.doubleClick(handle);
+    expect(handle.getAttribute("aria-valuenow")).toBe("376");
+  });
+
+  test("automatic width follows the window without saving it and a drag starts at the visible edge", () => {
+    renderApp({ width: 2560 });
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    const resize = (width: number) => act(() => setWindowSize(width));
+    const shown = () => handle.getAttribute("aria-valuenow");
+    expect(shown()).toBe("376");
+    resize(3840);
+    expect(shown()).toBe("420");
+    expect(readSavedSetting("sidebar.width")).toBe(296);
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 420 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 380 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 380 });
+    resize(1920);
+    expect(shown()).toBe("380");
+    resize(2560);
+    expect(shown()).toBe("380");
+    fireEvent.doubleClick(handle);
+    expect(shown()).toBe("376");
+    expect(readSavedSetting("sidebar.width")).toBe(296);
+  });
+
   test("the sidebar follows its right edge, remembers the width and resets on double click", () => {
     renderApp();
     const handle = screen.getByRole("separator", { name: "Resize sidebar" });
@@ -339,7 +433,7 @@ describe("sidebar entries", () => {
     const { user } = renderApp();
     expect(pages()).toEqual(["Forge", "Bots", "Automations"]);
     await user.click(button("Settings", region("Sidebar")!));
-    const group = within(await screen.findByRole("dialog", { name: "General" })).getByRole("list", {
+    const group = within(await screen.findByRole("group", { name: "General" })).getByRole("list", {
       name: "At the top",
     });
     within(group).getByRole("button", { name: "Move Automations, 3 of 3" }).focus();

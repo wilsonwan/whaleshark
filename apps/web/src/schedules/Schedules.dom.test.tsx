@@ -71,6 +71,21 @@ test("New automation opens a blank one or a template, and takes the focus back w
     await waitFor(() => expect(document.activeElement).toBe(button("New automation")));
   }
 });
+test("an automation edit survives a visit to Settings", async () => {
+  const { user, row } = await startSample();
+  await user.click(row);
+  await user.click(button("Edit"));
+  await user.type(await screen.findByLabelText("Name"), " draft");
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(within(await screen.findByRole("dialog")).getByLabelText("Name")).toHaveProperty(
+    "value",
+    daily + " draft",
+  );
+});
+
 test("Enter on a row opens its details with their title in focus, and Edit takes the focus back", async () => {
   const { user, row } = await startSample();
   row.focus();
@@ -795,6 +810,59 @@ test("an agent schedule stays in its creator's project and the server chooses pe
     target: { kind: "new", agent: "sample-ready", project: "p1" },
   });
 });
+async function editTarget(target: Schedule["target"]) {
+  const bases = sampleBases();
+  bases.remote.push({ remote: "origin", branch: "release" });
+  const source = createMockSource(
+    { projects: [project("p1"), project("p2")], sessions: [], bases: { p1: bases } },
+    { agents: [{ ...agentWith("claudecode", {}), modes: [{ mode: "ask", enforcedBy: "agent" }] }] },
+  );
+  const store = source.schedules!;
+  const { schedule } = await store.write(undefined, "schedules.create", {
+    name: sample.name,
+    prompt: sample.prompt,
+    enabled: true,
+    trigger: sample.trigger,
+    target,
+  });
+  const row = () => store.snapshot().rows.get(schedule.id)!;
+  const { user } = renderApp({ source });
+  open();
+  await user.click(await screen.findByRole("button", { name: /^Review builds, / }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  async function keep(next: Schedule["target"]) {
+    await act(async () => {
+      await store.write(row(), "schedules.update", { id: schedule.id, target: next });
+    });
+    await user.click(await screen.findByRole("button", { name: "Keep my changes" }));
+    await user.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    return (await store.get(row(), new AbortController().signal)).target;
+  }
+  return { user, keep };
+}
+
+test("keeping permissions preserves Ultracode and the folder chosen elsewhere", async () => {
+  const target = { kind: "new", project: "p1", agent: "claudecode", ultracode: true } as const;
+  const { user, keep } = await editTarget({ ...target, mode: "ask" });
+  await user.click(await screen.findByRole("combobox", { name: "Permissions" }));
+  await user.click(await screen.findByRole("option", { name: "Default" }));
+  const latest = { ...target, project: "p2" };
+  expect(await keep({ ...latest, mode: "ask" })).toEqual(latest);
+});
+
+test("keeping Fetch first saves the branch chosen elsewhere", async () => {
+  const base = { kind: "remote", remote: "origin", branch: "main", fetch: true } as const;
+  const target = { kind: "new", project: "p1", agent: "claudecode", worktree: { base } } as const;
+  const { user, keep } = await editTarget(target);
+  await user.click(await screen.findByRole("checkbox", { name: "Fetch first" }));
+  const release = { ...base, branch: "release" };
+  expect(await keep({ ...target, worktree: { base: release } })).toEqual({
+    ...target,
+    worktree: { base: { ...release, fetch: false } },
+  });
+});
+
 test("a schedule saved with Claude Code's old default entry shows the default model, and keeps its level", async () => {
   const levels = [
     { id: "low", name: "Low" },
@@ -843,24 +911,24 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
   );
   const combobox = (name: string) => screen.getByRole("combobox", { name });
   const picker = () => screen.getByRole("button", { name: /^Agent and model, / });
-  const effort = () => screen.getByRole("slider", { name: "Effort" });
-  await waitFor(() => expect(picker().textContent).toBe("OpusHigh"));
+  const effort = () => screen.getByRole("button", { name: /^Effort, / });
+  await waitFor(() => expect(picker().textContent).toBe("Opus"));
   await waitFor(() => expect(button("Save").hasAttribute("disabled")).toBe(false));
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toEqual(original.target);
   await user.click(combobox("Permissions"));
   await user.click(await screen.findByRole("option", { name: "Default" }));
-  await user.click(picker());
+  await user.click(effort());
   effort().focus();
   await user.keyboard("{ArrowLeft}");
-  expect(effort().getAttribute("aria-valuetext")).toBe("Low");
+  expect(effort().textContent).toBe("Low");
   await user.keyboard("{Escape}");
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "low" });
-  await user.click(picker());
+  await user.click(effort());
   effort().focus();
   await user.keyboard("{ArrowRight}");
-  expect(effort().getAttribute("aria-valuetext")).toBe("High, default");
+  expect(effort().textContent).toBe("High");
   await user.keyboard("{Escape}");
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
@@ -916,6 +984,17 @@ test("a row says a recent run in words with the full time on hover", async () =>
     await flush();
   });
   expect(screen.getByText("Done 2h ago").title).toBe(when(now - 2 * 3_600_000));
+});
+
+test("only the empty Automations page centres its header with the templates", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  renderApp({ source, width: 3840 });
+  open();
+  await screen.findByText(/^No automations on .* yet$/);
+  const title = () => document.querySelector("[data-page-title]")!;
+  expect(title().closest(".basis-280")).toBeTruthy();
+  act(() => showView({ kind: "new" }));
+  expect(title().closest(".basis-280")).toBeNull();
 });
 
 test("an empty connection offers the templates, a template can bring a script, and a chosen one is saved switched off", async () => {

@@ -36,6 +36,16 @@ const found = (page: HTMLElement, name: string) =>
   page.querySelector(`[data-setting-name="${name}"]`)?.hasAttribute("data-found");
 
 describe("settings window", () => {
+  test("the header containing Close is capped at the page width plus its padding on large screens", async () => {
+    renderApp({ width: 3840 });
+    act(() => openSettings("general"));
+    const page = await screen.findByRole("group", { name: "General" });
+    const close = within(page).getByRole("button", { name: "Close" });
+    expect(close.parentElement?.className).toContain(
+      "min-[1920px]:max-w-[calc(920px+11*var(--spacing))]",
+    );
+  });
+
   test("Sessions saves what Send does while the agent works", async () => {
     const { user } = renderApp();
     act(() => openSettings("sessions"));
@@ -52,8 +62,8 @@ describe("settings window", () => {
   test("a page opens at its top, whatever was scrolled on the page before, and so does an agent's page", async () => {
     const { user } = renderApp();
     act(() => openSettings("general"));
-    await screen.findByRole("dialog", { name: "General" });
-    const content = () => screen.getByRole("dialog").querySelector(".overflow-y-auto.flex-1")!;
+    await screen.findByRole("group", { name: "General" });
+    const content = () => screen.getByRole("main").querySelector(".overflow-y-auto.flex-1")!;
     content().scrollTop = 300;
     await user.click(pageButton("Agents"));
     expect(content().scrollTop).toBe(0);
@@ -66,7 +76,7 @@ describe("settings window", () => {
   test("the closed part of Notifications has a name for a screen reader", async () => {
     renderApp();
     act(() => openSettings("notifications"));
-    const page = await screen.findByRole("dialog", { name: "Notifications" });
+    const page = await screen.findByRole("group", { name: "Notifications" });
     expect(within(page).getByRole("group", { name: "More" })).toBeTruthy();
   });
 
@@ -74,7 +84,7 @@ describe("settings window", () => {
     const { user } = renderApp();
     const settings = screen.getByRole("button", { name: "Settings" });
     await user.click(settings);
-    const dialog = await screen.findByRole("dialog", { name: "General" });
+    const dialog = await screen.findByRole("group", { name: "General" });
     expect(within(dialog).getByRole("heading", { name: "General" })).toBeTruthy();
     expect(pageButton("General").getAttribute("aria-current")).toBe("page");
     const pages = screen.getByRole("navigation", { name: "Settings pages" });
@@ -106,15 +116,19 @@ describe("settings window", () => {
     for (const button of buttons)
       expect(button.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     await user.click(pageButton("Keyboard shortcuts"));
-    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Keyboard shortcuts" })).toBeTruthy();
     expect(pageButton("General").getAttribute("aria-current")).toBeNull();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull(),
+    );
     expect(document.activeElement).toBe(settings);
     await user.keyboard("{Control>},{/Control}");
-    const again = await screen.findByRole("dialog", { name: "General" });
+    const again = await screen.findByRole("group", { name: "Keyboard shortcuts" });
     await user.click(within(again).getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull(),
+    );
   });
 
   test("searching filters the pages, Enter opens the first match on its row, and Escape clears the search", async () => {
@@ -141,7 +155,7 @@ describe("settings window", () => {
     await user.clear(search);
     await user.paste("branch prefix");
     await user.keyboard("{Enter}");
-    const page = await screen.findByRole("dialog", { name: "Worktrees" });
+    const page = await screen.findByRole("group", { name: "Worktrees" });
     await waitFor(() => expect(found(page, "Branch names")).toBe(true));
     await user.clear(search);
     await user.type(search, "zzz");
@@ -159,7 +173,7 @@ describe("settings window", () => {
     const settings = palette.getByRole("group", { name: "Settings" });
     const name = "Before closing a terminal that is busy";
     await user.click(within(settings).getByRole("option", { name: new RegExp(name) }));
-    const page = await screen.findByRole("dialog", { name: "General" });
+    const page = await screen.findByRole("group", { name: "General" });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
     await waitFor(() => expect(found(page, name)).toBe(true));
     await waitFor(() =>
@@ -193,23 +207,28 @@ describe("settings window", () => {
 });
 
 describe("a window too narrow for the list beside the page", () => {
-  test("shows one at a time, with a way back, and the focus goes along", async () => {
+  test("the page stays in place while its picker opens and returns focus", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     act(() => openSettings("general"));
-    const page = within(await screen.findByRole("dialog", { name: "General" }));
+    const page = within(await screen.findByRole("group", { name: "General" }));
     expect(page.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
     await user.click(page.getByRole("button", { name: "All settings" }));
-    await screen.findByRole("dialog", { name: "Settings" });
     expect(document.activeElement).toBe(pageButton("General"));
-    expect(screen.queryByRole("region", { name: "Look" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Look" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(page.queryByRole("navigation")).toBeNull();
+    await user.click(page.getByRole("button", { name: "All settings" }));
+    await user.type(page.getByRole("searchbox"), "sess");
+    await user.keyboard("{Escape}");
+    expect(page.getByRole("searchbox")).toHaveProperty("value", "");
     await user.click(pageButton("Sessions"));
-    await screen.findByRole("dialog", { name: "Sessions" });
+    await screen.findByRole("group", { name: "Sessions" });
     const back = screen.getByRole("button", { name: "All settings" });
     expect(document.activeElement).toBe(back);
     await user.click(back);
     act(() => openSettings("about"));
-    expect(await screen.findByRole("dialog", { name: "About" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "About" })).toBeTruthy();
     expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
   });
 
@@ -221,7 +240,7 @@ describe("a window too narrow for the list beside the page", () => {
     await user.click(screen.getByRole("searchbox", { name: "Search settings" }));
     await user.paste("fetch before");
     await user.keyboard("{Enter}");
-    const page = await screen.findByRole("dialog", { name: "Worktrees" });
+    const page = await screen.findByRole("group", { name: "Worktrees" });
     await waitFor(() => expect(found(page, "Fetch first")).toBe(true));
     expect(document.activeElement?.closest("[data-setting-name]")).not.toBeNull();
   });
@@ -250,7 +269,7 @@ describe("General page", () => {
   test("holds Look, Conversations, Sidebar, Your devices and Ask first, what asks first is kept in this browser, and Look sets the colours, the sizes and the code font on the document root", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
-    const dialog = await screen.findByRole("dialog", { name: "General" });
+    const dialog = await screen.findByRole("group", { name: "General" });
     const titles = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
@@ -319,7 +338,7 @@ describe("Keyboard shortcuts page", () => {
   test("shows the commands in groups, and the search of Settings finds them by name and keys", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     act(() => openSettings("shortcuts"));
-    const page = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    const page = await screen.findByRole("group", { name: "Keyboard shortcuts" });
     const groups = within(page)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
@@ -354,11 +373,11 @@ describe("About page", () => {
       },
     });
     act(() => openSettings("general"));
-    const general = within(await screen.findByRole("dialog", { name: "General" }));
+    const general = within(await screen.findByRole("group", { name: "General" }));
     await user.type(general.getByRole("searchbox", { name: "Search settings" }), "logs");
     const listed = within(general.getByRole("list", { name: "Settings on About" }));
     await user.click(listed.getByRole("button", { name: "Open logs folder" }));
-    const about = await screen.findByRole("dialog", { name: "About" });
+    const about = await screen.findByRole("group", { name: "About" });
     await waitFor(() => expect(found(about, "Open logs folder")).toBe(true));
     const dialog = within(about);
     expect(
@@ -389,7 +408,7 @@ describe("About page", () => {
   test("in a plain browser it has Updates and Help without the logs folder, and opens Getting started", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     act(() => openSettings("about"));
-    const dialog = await screen.findByRole("dialog", { name: "About" });
+    const dialog = await screen.findByRole("group", { name: "About" });
     expect(
       within(dialog)
         .getAllByRole("heading", { level: 3 })
@@ -402,7 +421,7 @@ describe("About page", () => {
     expect(within(dialog).getByText("Copy details for a bug report")).toBeTruthy();
     const row = within(dialog).getByText("Getting started").closest("[data-setting-name]")!;
     await user.click(within(row as HTMLElement).getByRole("button", { name: "Open" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "About" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "About" })).toBeNull());
     expect(currentView(getHistory())).toMatchObject({ kind: "start" });
   });
 });
@@ -498,7 +517,7 @@ describe("Notifications page", () => {
     for (const kind of ["approval", "question", "finished", "failed", "automation"] as const)
       writeSavedSetting(`notify.${kind}`, "off");
     const { user, notifications } = await page();
-    const dialog = screen.getByRole("dialog", { name: "Notifications" });
+    const dialog = screen.getByRole("group", { name: "Notifications" });
     for (const text of [
       "Your phone has its own setting",
       "Also for trust and secrets",
@@ -610,7 +629,7 @@ describe("Applies to, with two connections", () => {
 
   async function page(name: SettingsPage, title: string) {
     act(() => openSettings(name));
-    return within(await screen.findByRole("dialog", { name: title }));
+    return within(await screen.findByRole("group", { name: title }));
   }
 
   const scopes = () => screen.getAllByRole("combobox", { name: "Applies to" });

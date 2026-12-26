@@ -5,6 +5,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
+const val SESSION_MOVE_HISTORY = "session-move-history"
 const val SESSION_MOVE = "session-move"
 const val MAX_SESSION_MOVE_BYTES = 1_000_000_000L
 const val SESSION_MOVE_TICKET_MS = 600_000L
@@ -263,7 +264,13 @@ object SessionMoves {
             },
         )
 
-    fun start(session: String, computer: String, ticket: String, code: Boolean) =
+    fun start(
+        session: String,
+        computer: String,
+        ticket: String,
+        code: Boolean,
+        compareHistory: Boolean = false,
+    ) =
         SessionCall(
             start,
             buildJsonObject {
@@ -271,6 +278,7 @@ object SessionMoves {
                 put("session", entityId(session))
                 put("computer", computer)
                 put("ticket", ticket)
+                if (compareHistory) put("compareHistory", true)
                 put("code", code)
             },
         )

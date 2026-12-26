@@ -548,15 +548,24 @@ fs.writeFileSync(file,"");
   expect((await first).created).toBe(true);
   await wait();
 });
-test("publishing keeps a newly staged version", async () => {
-  const { publish, wait, run } = await setup();
-  write(folder, "new", "prepared");
-  run("add", "new");
-  write(folder, "new", "later");
-  await publish({ commit });
-  expect(run("show", "HEAD:new")).toBe("prepared");
-  await wait();
-});
+test.each([true, false])(
+  "publishing keeps a newly staged version with checkout checks %s",
+  async (checked) => {
+    const { publish, wait, run } = await setup();
+    write(folder, "new", "prepared");
+    run("add", "new");
+    write(folder, "new", "later");
+    const expected = {
+      root: realpathSync(folder),
+      branch: "topic",
+      head: run("rev-parse", "HEAD"),
+      repository: { forge: "github" as const, owner: "acme", name: "widget" },
+    };
+    await publish({ commit, ...(checked ? { expected } : {}) });
+    expect(run("show", "HEAD:new")).toBe("prepared");
+    await wait();
+  },
+);
 test("a commit of all files leaves out what likely holds a secret, and with nothing else there is no commit", async () => {
   const { publish, wait, run } = await setup();
   write(folder, "new");
@@ -1075,3 +1084,47 @@ test("polling a tree finds both merges and archives without a client", async () 
   );
   expect(failed).toEqual([]);
 });
+
+test.each(["branch", "head", "destination"])(
+  "publishing refuses a changed %s before staging",
+  async (change) => {
+    const { run, publish } = await setup();
+    const head = run("rev-parse", "HEAD");
+    const expected = {
+      root: realpathSync(folder),
+      branch: "topic",
+      head,
+      repository: { forge: "github" as const, owner: "acme", name: "widget" },
+    };
+    if (change === "branch") run("switch", "-c", "other");
+    if (change === "head") run("commit", "--allow-empty", "-m", "Later");
+    if (change === "destination")
+      run("remote", "set-url", "origin", "git@github.com:other/widget.git");
+    write(folder, "later", "other work");
+    const before = run("rev-parse", "HEAD");
+    await expect(publish({ expected, commit })).rejects.toMatchObject({ code: "git_failed" });
+    expect(run("rev-parse", "HEAD")).toBe(before);
+    expect(run("diff", "--cached")).toBe("");
+  },
+);
+
+test.each(["git.unstage", "git.stage"] as const)(
+  "a changed publish destination blocks %s",
+  async (method) => {
+    const { run, handlers, session, call } = await setup();
+    write(folder, "a", "prepared");
+    run("add", "a");
+    write(folder, "a", "later");
+    const expected = {
+      root: realpathSync(folder),
+      head: run("rev-parse", "HEAD"),
+      branch: "topic",
+      repository: { forge: "github" as const, owner: "acme", name: "widget" },
+    };
+    run("remote", "set-url", "origin", "git@github.com:other/widget.git");
+    await expect(
+      handlers[method]({ target: { session }, all: true, expected }, call),
+    ).rejects.toMatchObject({ code: "git_failed" });
+    expect(run("show", ":a")).toBe("prepared");
+  },
+);

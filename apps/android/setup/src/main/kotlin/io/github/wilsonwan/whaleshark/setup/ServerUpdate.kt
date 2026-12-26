@@ -27,8 +27,6 @@ import kotlinx.serialization.json.booleanOrNull
 
 private val soon = 3.seconds
 private val away = 10.seconds
-private val later = 60.seconds
-private val afterWork = 65.seconds
 
 /**
  * Where the update of the server of one computer stands, for the row and the pages that need it.
@@ -41,9 +39,20 @@ sealed interface UpdateStage {
     data class Older(val asks: Boolean) : UpdateStage
 
     /** Goes on when the work there is done. With [keepOpen], only while the app is open. */
-    data class Waiting(val busy: Boolean, val keepOpen: Boolean) : UpdateStage
+    data class Waiting(
+        val busy: Boolean,
+        val keepOpen: Boolean,
+        val automatic: Boolean = false,
+        val updateId: String? = null,
+    ) : UpdateStage
 
-    data class Updating(val keepOpen: Boolean) : UpdateStage
+    enum class Phase {
+        PREPARING,
+        INSTALLING,
+        RESTARTING,
+    }
+
+    data class Updating(val keepOpen: Boolean, val phase: Phase = Phase.INSTALLING) : UpdateStage
 
     data class Failed(val problem: String, val asks: Boolean) : UpdateStage
 }
@@ -61,16 +70,25 @@ class ServerUpdate(
     private var looked: VerifiedAttach? = null
     private var begun: VerifiedAttach? = null
 
+    private val quiet = MutableStateFlow<Pair<VerifiedAttach, String>?>(null)
+
     val stage =
         combine(
                 machine.attaches,
                 setup.setupState,
                 setup.progress,
                 machine.directory.activity,
-                combine(failure, pressed, ::Pair),
-            ) { attempt, state, progress, activity, (failure, pressed) ->
-                val busy = activity.holds(attempt?.state)
-                stage(attempt?.state, state as? SetupState.Ready, progress, busy, failure, pressed)
+                combine(failure, pressed, quiet, ::Triple),
+            ) { attempt, state, progress, activity, (failure, pressed, quiet) ->
+                val ready = state as? SetupState.Ready
+                val update = ready?.facts?.update
+                val busy =
+                    activity.busy ||
+                        (update?.byPerson == false &&
+                            (!activity.current ||
+                                quiet?.first !== attempt ||
+                                quiet?.second != update.id))
+                stage(attempt?.state, ready, progress, busy, failure, pressed)
             }
             .stateIn(owner, SharingStarted.Eagerly, UpdateStage.None)
 
@@ -80,8 +98,7 @@ class ServerUpdate(
             machine.appVisibility,
             setup.setupState,
             machine.directory.snapshot,
-            machine.directory.activity,
-        ) { _, _, _, _, _ ->
+        ) { _, _, _, _ ->
             signs()
         }
 
@@ -99,7 +116,6 @@ class ServerUpdate(
     ): UpdateStage {
         val carried = carried ?: return UpdateStage.None
         val older = state.updatesTo(carried, ready?.facts)
-        val gone = state !is MachineState.Connected && !state.tooOld()
         val update = ready?.facts?.update
         val result = ready?.facts?.result
         val asks = state.tooOld()
@@ -110,18 +126,32 @@ class ServerUpdate(
                 }
         return when {
             progress.action == Action.UPDATE && progress.result == null ->
-                if (progress.waiting) UpdateStage.Waiting(busy, keepOpen = true)
-                else UpdateStage.Updating(keepOpen = true)
+                when {
+                    progress.canCancel -> UpdateStage.Waiting(busy, keepOpen = true)
+                    progress.restarting -> UpdateStage.Updating(true, UpdateStage.Phase.RESTARTING)
+                    progress.step == Step.INSTALL || progress.step == Step.CLEANUP ->
+                        UpdateStage.Updating(true)
+                    else -> UpdateStage.Updating(true, UpdateStage.Phase.PREPARING)
+                }
             state is MachineState.Connected && !older -> UpdateStage.None
             update != null ->
-                if (
-                    update.state == RunningUpdate.State.WAIT ||
-                        busy && update.state == RunningUpdate.State.DOWNLOAD
-                )
-                    if (gone) UpdateStage.Updating(false) else UpdateStage.Waiting(busy, false)
-                else UpdateStage.Updating(keepOpen = false)
+                when (update.state) {
+                    RunningUpdate.State.DOWNLOAD ->
+                        UpdateStage.Updating(false, UpdateStage.Phase.PREPARING)
+                    RunningUpdate.State.WAIT ->
+                        UpdateStage.Waiting(
+                            busy,
+                            false,
+                            automatic = !update.byPerson,
+                            updateId = update.id,
+                        )
+                    RunningUpdate.State.INSTALL -> UpdateStage.Updating(false)
+                    RunningUpdate.State.CHECK,
+                    RunningUpdate.State.UNDO ->
+                        UpdateStage.Updating(false, UpdateStage.Phase.RESTARTING)
+                }
             !older -> UpdateStage.None
-            pressed -> UpdateStage.Updating(keepOpen = false)
+            pressed -> UpdateStage.Updating(false, UpdateStage.Phase.PREPARING)
             failed != null -> UpdateStage.Failed(failed.message, asks)
             result?.outcome == UpdateResult.Outcome.FAILED &&
                 result.version.compareTo(carried) == 0 -> UpdateStage.Failed(result.problem, asks)
@@ -151,19 +181,28 @@ class ServerUpdate(
         return setup.update(now = offer.idle == Idle.IDLE && machine.serverIdle(), offer = offer)
     }
 
-    suspend fun updateNow(interrupt: Set<String> = emptySet()) {
-        report(if (staying()) setup.hurryWaiting(interrupt) else setup.hurryHanded(interrupt))
+    suspend fun updateNow(
+        interrupt: Set<String> = emptySet(),
+        updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId,
+    ) {
+        report(
+            if (updateId == null && staying()) setup.hurryWaiting(interrupt)
+            else setup.hurryHanded(interrupt, updateId)
+        )
     }
 
-    suspend fun cancel() {
-        report(if (staying()) setup.cancelUpdate() else setup.cancelHanded())
+    suspend fun cancel(updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId) {
+        report(
+            if (updateId == null && staying()) setup.cancelUpdate()
+            else setup.cancelHanded(updateId)
+        )
     }
 
     /** Whether something runs there that an update stops, or null when nobody can tell. */
     suspend fun busy(): Boolean? {
         val activity = machine.directory.activity.value
         if (!activity.current) return null
-        if (activity.holds(machine.currentAttach?.state)) return true
+        if (activity.busy) return true
         return machine.serverBusy()
     }
 
@@ -179,21 +218,19 @@ class ServerUpdate(
         val visible: Boolean,
         val update: RunningUpdate?,
         val allowed: Boolean,
-        val busy: Boolean,
     )
 
     private fun signs() =
         Signs(
             machine.currentAttach,
             machine.appVisibility.value.visible,
-            update(),
+            facts()?.update,
             machine.directory.snapshot.value.entities.values.any {
                 (it.data as? EntityData.Settings)?.updateByItself == true
             },
-            machine.directory.activity.value.holds(machine.currentAttach?.state),
         )
 
-    private fun update() = (setup.setupState.value as? SetupState.Ready)?.facts?.update
+    private fun facts() = (setup.setupState.value as? SetupState.Ready)?.facts
 
     private suspend fun follow() {
         while (true) {
@@ -227,14 +264,18 @@ class ServerUpdate(
             }
             looked = attempt
         }
-        val update = update()
-        val mayBegin = seen.allowed && begun !== attempt && sameChannel(running, carried)
-        if (update != null && !(mayBegin && update.mayGiveWayTo(carried)))
-            return when {
-                update.state != RunningUpdate.State.WAIT -> soon
-                seen.busy -> later
-                else -> afterWork
-            }
+        val facts = facts()
+        val update = facts?.update
+        val mayBegin =
+            seen.allowed &&
+                begun !== attempt &&
+                sameChannel(running, carried) &&
+                facts?.mayUpdateByItself(carried) != false
+        if (update != null && !(mayBegin && update.mayGiveWayTo(carried))) {
+            if (update.state == RunningUpdate.State.WAIT && !update.byPerson)
+                quiet.value = if (machine.serverIdle()) attempt to update.id else null
+            return soon
+        }
         if (mayBegin) {
             begun = attempt
             setup.handOver(person = false, now = false)
@@ -257,8 +298,10 @@ internal suspend fun MachineConnection.serverIdle() =
 
 private suspend fun MachineConnection.serverBusy(unsupported: Boolean? = null): Boolean? =
     try {
-        val busy = call("server.activity", JsonObject(emptyMap()))["busy"] as? JsonPrimitive
-        busy?.takeUnless { it.isString }?.booleanOrNull
+        val activity = call("server.activity", JsonObject(emptyMap()))
+        val busy = activity["busy"] as? JsonPrimitive
+        if ((activity["midStep"] as? JsonPrimitive)?.booleanOrNull == true) true
+        else busy?.takeUnless { it.isString }?.booleanOrNull
     } catch (error: CallException) {
         if ((error.failure as? CallFailure.Server)?.error?.code == ErrorCodes.UNKNOWN_METHOD)
             unsupported

@@ -1,8 +1,8 @@
 import {
+  sessionsGoOnFeature,
   errorCode,
   runningBackground,
   type SessionBackground,
-  sessionsGoOnFeature,
 } from "@whaleshark/protocol";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -20,7 +20,7 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { useDesktop } from "./setup-context";
 
 const mostNames = 3;
-const waitingText = "Updates when its work is done";
+const waitingText = "Waits for work to finish";
 const quietText = "Waits for a quiet moment";
 
 /** Where the update of the server of a computer stands. Undefined when there is none to do. */
@@ -36,14 +36,8 @@ interface Working {
   background: readonly SessionBackground[];
 }
 
-/**
-  The sessions there in which something runs that an update stops. Undefined where the server lets
-  every session go on after it.
-*/
-function useWorking(id: string): Working[] | undefined {
+function useWorking(id: string): Working[] {
   const sessions = useSourceState()?.sessions ?? [];
-  const state = useMachines().machines.find((machine) => machine.id === id)?.state;
-  if (state?.state === "connected" && state.features.includes(sessionsGoOnFeature)) return;
   return sessions.flatMap(({ machine, archivedAt, state, title, ...session }): Working[] => {
     if (machine !== id || archivedAt !== null) return [];
     const background = runningBackground(session);
@@ -67,12 +61,13 @@ function inBackground({ title, background }: Working) {
   return `${background.length === 1 ? one : `${background.length} ${more}`} in “${title}”`;
 }
 
-export function waitingWords(working: readonly Working[] | undefined) {
-  if (!working) return quietText;
+export function waitingWords(working: readonly Working[]) {
   const needYou = working.filter(({ state }) => state === "needs-you");
-  if (needYou.length === 1) return `${waitingText}. “${needYou[0]!.title}” needs you`;
-  if (needYou.length > 1) return `${waitingText}. ${needYou.length} sessions need you`;
-  if (!working.length || working.some(({ state }) => state === "working")) return waitingText;
+  if (needYou.length === 1) return `“${needYou[0]!.title}” needs you`;
+  if (needYou.length > 1) return `${needYou.length} sessions need you`;
+  const count = working.filter(({ state }) => state === "working").length;
+  if (count) return `Waits for ${count} ${count === 1 ? "agent" : "agents"} to finish`;
+  if (!working.length) return waitingText;
   return working.length === 1
     ? `Waits for ${inBackground(working[0]!)}`
     : `Waits for background work in ${working.length} sessions`;
@@ -158,7 +153,17 @@ export function UpdateButton({ id, variant }: { id: string; variant?: ButtonVari
   );
 }
 
-function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
+function WaitingActions({
+  id,
+  hurries,
+  updateId,
+}: {
+  id: string;
+  hurries: boolean;
+  updateId?: string;
+}) {
+  const state = useMachines().machines.find((machine) => machine.id === id)?.state;
+  const resumable = state?.state === "connected" && state.features.includes(sessionsGoOnFeature);
   const { setup } = useDesktop();
   const name = inSentence(useMachineName(id));
   const working = useWorking(id);
@@ -167,7 +172,7 @@ function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   if (!setup) return null;
   const act = async (change: "hurryUpdate" | "cancelUpdate") => {
     setProblem(undefined);
-    const reply = await setup[change](id);
+    const reply = await setup[change](id, updateId);
     if (!reply.ok) setProblem(reply.message);
   };
   const hurry = async () => {
@@ -177,7 +182,7 @@ function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        {hurries ? <Button onClick={() => void hurry()}>Update now</Button> : null}
+        {hurries || resumable ? <Button onClick={() => void hurry()}>Update now</Button> : null}
         <Button onClick={() => void act("cancelUpdate")}>Cancel</Button>
       </div>
       {problem ? (
@@ -196,14 +201,16 @@ function WaitingActions({ id, hurries }: { id: string; hurries: boolean }) {
   );
 }
 
-function wordsOf(stage: UpdateStage, working: readonly Working[] | undefined) {
+function wordsOf(stage: UpdateStage, working: readonly Working[]) {
   switch (stage.state) {
     case "older":
       return "The server is older";
     case "waiting":
-      return waitingWords(working);
+      return stage.automatic && !working.length && !stage.busy ? quietText : waitingWords(working);
     case "updating":
-      return "Updating the server…";
+      if (stage.phase === "preparing") return "Getting ready…";
+      if (stage.phase === "restarting") return "Starting again…";
+      return "Installing…";
     case "failed":
       return "The update did not work";
   }
@@ -244,7 +251,12 @@ export function UpdateState({
         <p className="whitespace-pre-line text-error wrap-anywhere">{stage.problem}</p>
       ) : null}
       {stage.state === "waiting" ? (
-        <WaitingActions id={id} hurries={!(stage.keepOpen && stage.busy)} />
+        <WaitingActions
+          key={stage.updateId}
+          updateId={stage.updateId}
+          id={id}
+          hurries={!(stage.keepOpen && stage.busy)}
+        />
       ) : null}
     </>
   );
@@ -315,20 +327,32 @@ const isOlder = ({ update }: MachineSummary) =>
   (update?.state === "older" || update?.state === "failed") && !update.asks;
 
 /** Updates every older server at the same time. Nothing while there are fewer than two. */
-export function UpdateAll() {
+export function UpdateAll({ only }: { only?: readonly (string | null)[] }) {
   const { setup } = useDesktop();
-  const older = useMachines().machines.filter(isOlder);
-  if (!setup || older.length < 2) return null;
+  const { machines } = useMachines();
+  const older = machines.filter(
+    (row) => isOlder(row) && (!only || (row.update?.state === "older" && only.includes(row.id))),
+  );
+  if (!setup) return null;
+  const group = older.length >= 2;
+  const separate = only
+    ?.filter((id) => !group || !older.some((row) => row.id === id))
+    .map((id) => <UpdateHere key={id} machine={id} />);
+  if (!group)
+    return separate ?? (machines.length < 2 ? null : <div aria-hidden className="h-11.5" />);
   return (
     <div className="flex items-center gap-3 px-3.5 py-1.5">
-      <span className="min-w-0 flex-1 text-small text-muted">{older.length} older servers</span>
+      {!only && (
+        <span className="min-w-0 flex-1 text-small text-muted">{older.length} older servers</span>
+      )}
       <Button
         onClick={() => {
           for (const { id } of older) void setup.update(id);
         }}
       >
-        Update all
+        {only && only.length !== older.length ? `Update ${older.length} servers` : "Update all"}
       </Button>
+      {separate}
     </div>
   );
 }

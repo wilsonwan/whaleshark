@@ -21,7 +21,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val formSaver =
     listSaver<Form, String>(
@@ -97,8 +99,13 @@ private fun CodeEntry(first: Boolean, start: Boolean, text: String, paste: (Stri
 private fun warning(address: Address) =
     "Forget the host key of ${address.host}? Only do this if you know the key of the computer changed, for example after a reinstall. Otherwise someone may be intercepting the connection."
 
-private fun removalText(machine: Machine?) =
+private fun removalText(machine: Machine?, count: Int) =
     "Remove ${machine?.name} from this phone?" +
+        when (count) {
+            0 -> ""
+            1 -> " This deletes 1 unsent message on this phone."
+            else -> " This deletes $count unsent messages on this phone."
+        } +
         (if (machine?.serverId == null) "" else " You can connect it again later.") +
         "\n\nThe key of this phone stays on the computer. To take it away as well, open " +
         "Whaleshark on the computer, go to Settings, then Connections, and remove " +
@@ -143,8 +150,11 @@ internal fun ListedForm(
     val app = LocalContext.current.applicationContext as WhalesharkApp
     val entries by app.others.entries.collectAsState()
     var found by retain { mutableStateOf<ListedComputer?>(null) }
-    val listed = found ?: entries.find { it.id == id }
-    SideEffect { found = listed }
+    val listed = found ?: shell.reviewing?.takeIf { it.id == id } ?: entries.find { it.id == id }
+    SideEffect {
+        found = listed
+        if (shell.reviewing === listed) shell.reviewing = null
+    }
     if (listed != null) MachineForm(shell, all, null, back, open, listed = listed, onEdited = {})
     else
         Page("Add a connection", back) {
@@ -269,10 +279,21 @@ internal fun MachineForm(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (full) Text(FULL)
-            if (listed != null)
+            if (listed != null) {
+                val stored by
+                    produceState(emptySet<HostKey>(), listed) {
+                        value = withContext(Dispatchers.IO) { shell.knownKeys(listed) }
+                    }
+                if (
+                    stored.isNotEmpty() && stored.none { it.fingerprint in listed.fingerprints() }
+                ) {
+                    Text("Saved key\n" + stored.joinToString("\n") { it.fingerprint })
+                    Text("New key\n" + listed.fingerprints().joinToString("\n"))
+                }
                 Text(
                     "The address of ${listed.name} comes from your list. Next, the app asks whether it is the right computer. \"How to check\" there shows the fingerprint to compare with the one on ${listed.name} itself."
                 )
+            }
             val codeEntry: @Composable () -> Unit = {
                 CodeEntry(codeFirst, scanning, text, ::paste)
                 rejected?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -407,7 +428,7 @@ internal fun MachineForm(
         null -> Unit
         "remove" ->
             Confirm(
-                removalText(machine),
+                removalText(machine, old?.let { shell.drafts.unsentMessageCount(it.id) } ?: 0),
                 "Remove connection",
                 close,
             ) {

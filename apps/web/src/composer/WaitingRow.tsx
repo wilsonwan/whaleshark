@@ -37,11 +37,13 @@ function wordText({ kind }: SubagentWord) {
 
 export function WaitingRow({
   entry,
+  below,
   busy,
   dragged,
   actions,
 }: {
   entry: QueueEntry;
+  below?: React.ReactNode;
   busy: boolean;
   dragged: boolean;
   /** Null for a message the agent already has, or of a kind this app does not know. */
@@ -65,6 +67,9 @@ export function WaitingRow({
       aria-describedby={word ? undefined : descriptionId}
       className={cx("group shrink-0 rounded-row", dragged && "bg-control")}
     >
+      {entry.held && entry.kind === "follow-up" && (
+        <div className="text-muted text-sm">Delivery uncertain. Use Send now to retry.</div>
+      )}
       {sender && !word && <OriginLine label="From" origin={sender} />}
       <div className={rowLook}>
         {move && (
@@ -128,6 +133,7 @@ export function WaitingRow({
           <IconButton label="Remove" icon={<X />} disabled={busy} onClick={actions.remove} />
         )}
       </div>
+      {below}
     </li>
   );
 }

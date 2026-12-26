@@ -97,9 +97,9 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
     state: "ok",
     limits: { banked: 0 },
   });
-  expect(calls()).toHaveLength(3);
+  expect(calls()).toHaveLength(4);
   for (const [index, call] of calls().entries()) {
-    const spend = index === 1;
+    const spend = index === 2;
     expect(call).toMatchObject({
       folder: expect.stringContaining(home),
       permissions: 0o700,
@@ -125,6 +125,19 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
   expect(
     readFileSync(join(dataDir, "logs", "agents.log"), "utf8").includes("private account"),
   ).toBe(false);
+});
+
+test("a confirmed reset forwards the shared provider request ID", async () => {
+  const { adapter, env, cache } = setup();
+  const id = "8c3d4055-a87d-852f-8304-e303890c1351";
+  await adapter.spendReset!(
+    { clean: plainText, env, signal: new AbortController().signal },
+    undefined,
+    undefined,
+    id,
+  );
+  expect(calls()[0]?.params.idempotencyKey).toBe(id);
+  await cache.close();
 });
 
 test("signed out, Codex keeps the capabilities but cannot read or spend", async () => {
@@ -485,3 +498,39 @@ test("a pending full window schedules snooze and continuation at settlement with
     db.close();
   }
 });
+
+test.each(["immediate", "queued"])(
+  "a sparse Codex reset after a full window requests the new percentage (%s)",
+  async (delivery) => {
+    const { clock, cache, adapter } = setup();
+    const reset = clock.now() / 1000 + 60;
+    const reading = (usedPercent: number, resetsAt: number) =>
+      codexLimits({ rateLimits: { primary: { usedPercent, resetsAt } } }, plainText);
+    const read = vi
+      .spyOn(adapter, "readLimits")
+      .mockResolvedValueOnce(reading(100, reset))
+      .mockResolvedValue(reading(2, reset + 300));
+    await cache.list();
+    const live = new CodexLimits(clock, {
+      clean: plainText,
+      latestLimits: () => cache.latest("codex"),
+      report(event) {
+        if (event.type === "limits") cache.merge("codex", event.limits);
+      },
+    });
+    clock.advance(55_000);
+    if (delivery === "queued") {
+      live.update({ rateLimits: { primary: { usedPercent: 100 } } });
+      live.update({ rateLimits: { primary: { usedPercent: 100 } } });
+    }
+    clock.advance(5000);
+    live.update({ rateLimits: { primary: { resetsAt: reset + 300 } } });
+    expect(live.pendingReset()).toBeNull();
+    clock.advance(5000);
+    expect(cache.latest("codex")?.windows[0]?.percentUsed).toBeNull();
+    expect((await cache.list(true)).agents[0]?.limits?.windows[0]?.percentUsed).toBe(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    live.close();
+    await cache.close();
+  },
+);

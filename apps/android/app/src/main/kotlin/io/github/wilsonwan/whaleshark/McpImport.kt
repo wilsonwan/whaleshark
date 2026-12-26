@@ -23,6 +23,7 @@ private val side = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
 
 private val refusals =
     mapOf(
+        "not_shared" to "Imported, but only on the hub. Open it there to share it.",
         "conflict" to "Name already in use. The existing server was left unchanged.",
         "limit_reached" to "The list is full.",
         "not_found" to "No longer there, or the ten minutes are over. Look again.",
@@ -51,7 +52,10 @@ internal fun McpImportPage(
     val book = sessions.mcp
     val search = retain { McpSearch() }
     val state = machine.state()
-    val connected = state is MachineState.Connected
+    val owner = LocalHub.current
+    val used = owner?.choice?.state?.collectAsState()?.value?.used
+    val place = machine.mcpHub(machines)?.takeIf { it.isHub && it.shared != null }
+    val connected = state is MachineState.Connected && (used == null || place != null)
     val busy = book.busy(McpBook.IMPORT)
     DisposableEffect(book) { onDispose { book.forget(McpBook.IMPORT) } }
     LaunchedEffect(connected) {
@@ -92,7 +96,13 @@ internal fun McpImportPage(
                             enabled = connected && !busy && search.chosen.isNotEmpty(),
                             look = Look.FILLED,
                         ) {
-                            book.import(search, leave)
+                            book.import(
+                                search,
+                                { server ->
+                                    place == null || owner?.mcp?.shareImport(place, server) == true
+                                },
+                                leave,
+                            )
                         }
                     }
                 }),
@@ -115,6 +125,7 @@ internal fun McpImportPage(
             book.problem(McpBook.IMPORT)?.let {
                 Column(side) { McpProblem(it, book.machine) }
             }
+            if (place != null) Caption("Imported servers are for all your computers.", side)
             if (search.project)
                 FromProject(sessions, search, connected && !busy) {
                     book.copied = it
@@ -186,7 +197,7 @@ private fun Found(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
             )
-            if (copied) Caption("Imported") else why?.let { Caption(it) }
+            if (why != null) Caption(why) else if (copied) Caption("Imported")
         }
     }
 }

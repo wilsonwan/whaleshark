@@ -297,6 +297,7 @@ abstract class ShellFixture(
         }
     }
 
+    internal var commentStore = KeptComments()
     internal val drawings = ScriptedDrawings()
     internal val decoders = ScriptedDecoders()
     internal val costly = MutableStateFlow(false)
@@ -451,6 +452,7 @@ abstract class ShellFixture(
                     StandardTestDispatcher(testScheduler),
                     machineId = connection.entry.id,
                     drafts = app.drafts,
+                    comments = commentStore,
                     clock = testScheduler.timeSource,
                 )
                 .also {

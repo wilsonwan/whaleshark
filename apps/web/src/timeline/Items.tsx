@@ -1,3 +1,4 @@
+import { QuickReply } from "../sessions";
 import { useScheduleLabel } from "../schedules/Links";
 import { OriginLine, useOrigin } from "../sessions";
 import type { SessionHold } from "@whaleshark/protocol";
@@ -134,6 +135,7 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
         </div>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
       </div>
+      <QuickReply message={item.id} />
       <MessageMeta item={item} now={now} />
     </article>
   );
@@ -209,7 +211,7 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
           title="Save as prompt"
           aria-label="Save as prompt"
           className="rounded-mark p-1 hover:bg-hover hover:text-primary"
-          onClick={() => offerPrompt(item.text)}
+          onClick={(event) => offerPrompt({ text: item.text, opener: event.currentTarget })}
         >
           <BookBookmark className="size-3.5" />
         </button>

@@ -59,6 +59,7 @@ interface Followed {
   connection?: number;
   state?: ComputerLinks | undefined;
   knowsLinks: boolean;
+  checkedHub?: string | null;
 }
 
 interface Open extends Followed {
@@ -222,6 +223,12 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
       tried.clear();
     }
     const open = openLinks();
+    for (const one of open.values()) {
+      const current = hub.picture().states.get(one.id)?.hub;
+      if (current === one.followed.checkedHub) continue;
+      one.followed.checkedHub = current;
+      if (current !== undefined && current !== one.state.hub) void refresh(one, current).then(look);
+    }
     for (const off of notes.read().off) finishSwitchingOff(off, open);
     if (used() === null) return;
     for (const one of open.values()) forgetWhatIsOff(one);
@@ -245,9 +252,17 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
     );
   }
 
-  async function refresh(one: Open): Promise<ComputerLinks | undefined> {
+  async function refresh(
+    one: Open,
+    changedHub?: string | null,
+  ): Promise<ComputerLinks | undefined> {
     const reply = await ask(one, "computerLinks.subscribe", {});
     if (!("result" in reply) || one.followed.connection !== one.connection) return undefined;
+    if (
+      changedHub !== undefined &&
+      (one.followed.checkedHub !== changedHub || one.followed.state !== one.state)
+    )
+      return undefined;
     one.followed.state = reply.result;
     return reply.result;
   }
@@ -567,6 +582,7 @@ export function createLinkedComputers({ hub, machines, storage }: LinkedComputer
       const next = state.state === "connected" ? state.connection : undefined;
       if (next === one.connection) return;
       one.connection = next;
+      one.checkedHub = undefined;
       one.state = undefined;
       one.knowsLinks = state.state === "connected" && state.features.includes(computerLinksFeature);
       if (one.knowsLinks) void subscribe();

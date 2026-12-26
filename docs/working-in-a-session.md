@@ -124,6 +124,17 @@ words, hold them and press **Side chat**.
   answer of Codex and Pi costs more. The side chat says so before you ask.
 - Claude Code, Codex, OpenCode and Pi can do this. Other agents do not show it.
 
+## Quick replies
+
+When you choose **Send now** on the desktop, the agent gets your message right away. While it
+works, a copy of the conversation can give a short **Quick reply** under your message. The copy
+cannot use tools. Its answer stays out of the agent’s conversation and counts in **Usage**.
+
+In **Settings → Agents**, choose an agent and turn **Quick replies while it works** on or off.
+It starts on for Claude Code and OpenCode. It starts off for Codex and Pi because each copy reads
+the whole conversation again, which can cost much more. With quick replies off, a line under a
+waiting message shows what the agent is doing.
+
 ## Listen to an answer
 
 On the phone, press **Read aloud** below an answer, beside **Copy** and **Share**. The first time,
@@ -417,6 +428,28 @@ when you close it. If the phone asks for it, update **Android System WebView** i
 
 The page comes through the connection that the app already has. **Allow port forwarding** in the
 settings of the computer turns this off.
+
+## A Linux desktop for a session
+
+A Linux computer can give a session its own screen in memory. It works without a monitor and without
+anyone signed in at the computer. The screen starts at 1280 × 800 and takes the session's name.
+Watching and taking over need an app that supports Linux desktops. The server support comes first.
+
+If programs are missing, the server lists them and, on systems it recognises, gives you one command
+to run on that computer. It never installs them or asks for your password. On Ubuntu or Debian, run
+`sudo apt install tigervnc-standalone-server openbox dbus-daemon`. Ask for the device list again
+after installation.
+
+A session gets one desktop. Up to three can run on the computer if it has enough free memory.
+When you use the mouse, touch the screen or type, the agent waits. Give control back to let it
+continue right away, or leave the controls alone for 30 seconds.
+
+Closing the view lets programs keep running. After 30 minutes without anyone watching or using
+the desktop, it closes. Stopping it, archiving or deleting the session, or stopping the server
+also closes it and ends its programs. Save your work first. Files you saved stay on the computer.
+
+The screen is separate, but programs have the same access to your files as the agent.
+See [What stays private](what-stays-private.md).
 
 ## Use an Android emulator or phone
 

@@ -76,6 +76,46 @@ class AnsweringTest {
         )
 
     @Test
+    fun onlyTheHubInTheCheckedRequestCanApproveItsKeyOnce() = test { answering ->
+        val pixel = asking("Pixel", lathe)
+        reveal(pixel)
+        val card = answering.cards.value.single()
+        assertEquals(listOf(lathe.id), card.targets)
+        answering.approveAt(card.id, kiln.id) { error("Not asked") }
+        answering.approveAt(card.id, lathe.id) {
+            assertEquals(pixel.opening, it)
+            null
+        }
+        answering.approveAt(card.id, lathe.id) { error("Already answered") }
+        answered(pixel, AccessOutcome(true, listOf(lathe.id)))
+        assertEquals(emptyList<AccessCard>(), answering.cards.value)
+    }
+
+    @Test
+    fun oneApprovalCoversTheCheckedMembersThatOptedIn() = test { answering ->
+        links.add(kiln)
+        links.add(press)
+        val pixel = asking("Pixel", lathe, kiln, press)
+        reveal(pixel)
+        val card = answering.cards.value.single()
+        var approvals = 0
+        answering.approveAt(card.id, lathe.id, listOf(kiln.id)) {
+            approvals++
+            null
+        }
+        assertEquals(1, approvals)
+        answered(
+            pixel,
+            AccessOutcome(
+                true,
+                listOf(lathe.id, kiln.id),
+                listOf(AccessOutcome.Problem(press.id, AccessOutcome.NOT_CONNECTED)),
+            ),
+        )
+        assertEquals(emptyList<Call>(), links.of("phones.letIn"))
+    }
+
+    @Test
     fun bothEndsGetTheSameNumberAndTheKeyIsLetInWhereThisPhoneIsConnected() = test { answering ->
         links.add(kiln)
         val pixel = asking("Pixel", kiln, press)

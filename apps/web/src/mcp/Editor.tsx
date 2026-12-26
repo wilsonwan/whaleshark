@@ -1,13 +1,15 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { hubMcpPrefix, maxHubMcpName, type McpServer } from "@whaleshark/protocol";
-import { useSource } from "../sessions";
+import { hubMcpPrefix, maxMcpServers, maxHubMcpName, type McpServer } from "@whaleshark/protocol";
+import { online } from "./place";
+import { useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { RadioGroup } from "../ui/RadioGroup";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { definition, origin } from "./definition";
 import { HubSees, WhoMayUse } from "./OnHub";
-import type { HubAdd, HubPlace } from "./place";
+import type { HubAdd, HubPlace, LocalAdd } from "./place";
 import { check, draft, type Draft } from "./draft";
 import { Review, headerRules } from "./Review";
 import type { Change } from "./source";
@@ -24,14 +26,14 @@ export function Editor({
   old?: McpServer;
   /** Given when a new server can also run on the hub. */
   place?: HubPlace;
-  send: (action: Change | HubAdd) => void;
+  send: (action: Change | HubAdd | LocalAdd) => void;
   busy: boolean;
 }) {
   const source = useSource();
   const isBlankAtFirst = !initial && !old;
-  const [d, set] = useState(
-    () => initial ?? ((isBlankAtFirst && unfinishedServer(source)) || draft(old)),
-  );
+  const saved = isBlankAtFirst ? unfinishedServer(source) : undefined;
+  const resume = saved?.hub === place?.hub.id ? saved : undefined;
+  const [d, set] = useState(() => initial ?? resume?.draft ?? draft(old));
   const [errors, show] = useState<Record<string, string>>({});
   const [review, preview] = useState<ReturnType<typeof check>["review"]>();
   const back = useRef<HTMLButtonElement>(null);
@@ -40,14 +42,30 @@ export function Editor({
   }, [review]);
   const prefix = useId();
   const http = d.kind === "http";
-  const [chosenPlace, choosePlace] = useState<"hub" | "here">();
-  const [computers, chooseComputers] = useState<string[] | null>(null);
-  const hub = (chosenPlace ?? (http ? "hub" : "here")) === "hub" ? place?.hub : undefined;
+  const machines = useSourceState()?.machines ?? [];
+  const [destination, chooseLocal] = useState(resume?.local);
+  const available = machines.filter(online);
+  const local = available.find(
+    (row) => row.id === destination?.id && row.serverId === destination?.serverId,
+  );
+  const [computers, chooseComputers] = useState<string[] | null>(resume?.computers ?? null);
+  const hub = destination ? undefined : place?.hub;
+  const unavailable = !!destination && !local;
+  const full = ((local?.mcp ?? hub?.directory)?.servers.length ?? 0) >= maxMcpServers;
+  function keep(draft: Draft, target: typeof destination, allowed: string[] | null) {
+    if (isBlankAtFirst)
+      keepUnfinishedServer(source, {
+        draft,
+        hub: place?.hub.id,
+        local: target,
+        computers: allowed,
+      });
+  }
   const given = hub ? { ...d, enabled: true } : d;
   function edit(patch: Partial<Draft>) {
     const next = { ...d, ...patch };
     set(next);
-    if (isBlankAtFirst) keepUnfinishedServer(source, next);
+    keep(next, destination, computers);
     show({});
     preview(undefined);
   }
@@ -109,6 +127,7 @@ export function Editor({
             <Review value={before} />
           </>
         )}
+        {local && <strong>Only on {local.name}</strong>}
         <strong>{before ? "After saving" : "New server"}</strong>
         <Review value={review.next} hub={hub?.name} />
         {hub && place && (
@@ -142,13 +161,15 @@ export function Editor({
             Back to edit
           </Button>
           <Button
-            disabled={busy}
+            disabled={busy || unavailable || full}
             variant="primary"
             onClick={() =>
               send(
                 hub
                   ? { method: "hub.mcpAdd", params: { ...review.next, computers } }
-                  : review.action,
+                  : local && review.action.method === "mcp.add"
+                    ? { method: "local", computer: local, params: review.action.params }
+                    : review.action,
               )
             }
           >
@@ -184,26 +205,47 @@ export function Editor({
         }}
       />
       {place && (
-        <div className="flex flex-col gap-2">
-          <strong>Where it runs</strong>
-          <SegmentedControl
-            className="self-start"
-            aria-label="Where it runs"
-            options={[
-              { value: "hub", label: "On the hub, for your computers" },
-              { value: "here", label: `Only on ${place.computer.name}` },
-            ]}
-            value={hub ? "hub" : "here"}
-            onValueChange={choosePlace}
-          />
-          {hub && (
-            <>
-              <HubSees hub={hub.name} isProgram={!http} />
-              <p>Agents see it with {hubMcpPrefix} in front of its name.</p>
-              <WhoMayUse members={place.members} value={computers} onChange={chooseComputers} />
-            </>
-          )}
-        </div>
+        <details>
+          <summary className="cursor-pointer">More</summary>
+          <div className="flex flex-col gap-2">
+            <strong>Where it runs</strong>
+            <RadioGroup
+              aria-label="Where it runs"
+              options={[
+                { value: "", label: "On the hub, for your computers" },
+                ...available.map((row) => ({ value: row.id, label: `Only on ${row.name}` })),
+              ]}
+              value={destination?.id ?? ""}
+              onValueChange={(id) => {
+                const row = available.find((one) => one.id === id);
+                const next = row && { id: row.id, serverId: row.serverId, name: row.name };
+                chooseLocal(next);
+                keep(d, next, computers);
+              }}
+            />
+            {hub && (
+              <>
+                <HubSees hub={hub.name} isProgram={!http} />
+                <p>Agents see it with {hubMcpPrefix} in front of its name.</p>
+                <WhoMayUse
+                  members={place.members}
+                  value={computers}
+                  onChange={(next) => {
+                    chooseComputers(next);
+                    keep(d, destination, next);
+                  }}
+                />
+              </>
+            )}
+          </div>
+        </details>
+      )}
+      {local && <p>Only on {local.name}</p>}
+      {unavailable && (
+        <p role="alert">{destination.name} is unavailable. Choose a computer under More.</p>
+      )}
+      {full && (
+        <p role="alert">{local?.name ?? hub?.name} is full. Choose another computer under More.</p>
       )}
       {field("address", http ? "URL" : "Command", d.address, (address) => ({ address }))}
       {http ? (
@@ -302,6 +344,7 @@ export function Editor({
       <div className="flex flex-col gap-2">
         <Button
           variant="primary"
+          disabled={unavailable || full}
           onClick={() => {
             const { errors, review } = check(given, old);
             if (hub && d.name.length > maxHubMcpName)
@@ -316,6 +359,8 @@ export function Editor({
           <Button
             onClick={() => {
               set(draft());
+              chooseLocal(undefined);
+              chooseComputers(null);
               show({});
               forgetUnfinishedServer(source);
             }}

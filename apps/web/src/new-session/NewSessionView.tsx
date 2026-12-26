@@ -1,3 +1,4 @@
+import { registerAgentPicker } from "../agent-line";
 import { noFolderFeature } from "@whaleshark/protocol";
 import { FolderPlus, MessageSquare } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
@@ -478,6 +479,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               <>
                 {live && (
                   <ComposerPicker
+                    register={registerAgentPicker}
                     key={machine}
                     list={list}
                     agent={chosenAgent}
@@ -486,6 +488,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     level={level}
                     mode={mode}
                     fast={fast}
+                    draftModels={prepared.models}
                     onPick={({ agent: id, ...next }) => {
                       const name =
                         (id === agent ? findModel(models, next.model)?.name : undefined) ??

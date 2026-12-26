@@ -258,26 +258,23 @@ export function UsageCharts({
         )}
         <ul className="mt-4 grid grid-cols-1 gap-3">
           {lines
-            .map(([id, row]) => ({ id, size: sum(row) }))
-            .sort((a, b) => b.size - a.size)
+            .map(([id, row]) => ({ id, size: showTokens ? sum(row) : Math.round(sum(row) * 1e6) }))
+            .concat([...idle].map((id) => ({ id, size: 0 })))
+            .sort((a, b) => b.size - a.size || agentName(a.id).localeCompare(agentName(b.id)))
             .map(({ id, size }) => (
               <li key={id} className="flex items-center gap-2.5">
-                <LineMark agent={id} />
+                {idle.has(id) ? (
+                  <span aria-hidden className="w-6 shrink-0" />
+                ) : (
+                  <LineMark agent={id} />
+                )}
                 <AgentMark agent={id} />
                 <span className="min-w-0 flex-1 truncate">{agentName(id)}</span>
                 <span className="font-medium">
-                  {showTokens ? amount(size) : dollars(BigInt(Math.round(size * 1e6)))}
+                  {showTokens ? amount(size) : dollars(BigInt(size))}
                 </span>
               </li>
             ))}
-          {[...idle].map((id) => (
-            <li key={id} className="flex items-center gap-2.5">
-              <span aria-hidden className="w-6 shrink-0" />
-              <AgentMark agent={id} />
-              <span className="min-w-0 flex-1 truncate">{agentName(id)}</span>
-              <span className="font-medium">{showTokens ? amount(0) : dollars(0n)}</span>
-            </li>
-          ))}
         </ul>
         {reports.some((r) => !r.trend && r.totals.turns > 0) && (
           <p className="mt-3 text-small text-muted">Some connections did not report history.</p>

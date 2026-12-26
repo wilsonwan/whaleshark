@@ -1,7 +1,7 @@
 import { isReleaseVersion, releaseKind } from "../../../../scripts/release-manifest";
 import { gone, type MachineRegistry } from "../ssh/machines";
 import { localMachine, type ConnectionState } from "../server-state";
-import { serverIdle, updateActivity, type Reply, type Setup } from "./actions";
+import { serverBusy, serverIdle, type Reply, type Setup } from "./actions";
 import type { LeftVersion } from "./left-version";
 import { compare, tooOld, version } from "./probe";
 
@@ -10,8 +10,8 @@ export type UpdateStage =
   /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
   | { state: "older"; asks: boolean }
   /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
-  | { state: "waiting"; busy: boolean; keepOpen: boolean }
-  | { state: "updating"; keepOpen: boolean }
+  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean; updateId?: string }
+  | { state: "updating"; keepOpen: boolean; phase?: "preparing" | "restarting" }
   | { state: "failed"; problem: string; asks: boolean };
 
 type Target = NonNullable<ReturnType<MachineRegistry["target"]>>;
@@ -25,7 +25,6 @@ interface Options {
 const soonMs = 3_000;
 const awayMs = 10_000;
 const laterMs = 60_000;
-const afterWorkMs = 65_000;
 const mostLooks = 3;
 
 function running(state: ConnectionState) {
@@ -36,11 +35,10 @@ function running(state: ConnectionState) {
 
 /** Whether something runs there that an update stops, or undefined when nobody can tell. */
 async function busyThere({ connection }: Target): Promise<boolean | undefined> {
-  const activity = updateActivity(connection);
+  const activity = connection.directory.activity;
   if (activity === "unknown") return undefined;
   if (activity === "busy") return true;
-  const reply = await connection.request("server.activity", {});
-  return reply.outcome === "result" ? (reply.result as { busy: boolean }).busy : undefined;
+  return serverBusy(connection);
 }
 
 /** Follows the server of one computer, and updates it with one press or by itself. */
@@ -49,6 +47,8 @@ class ServerUpdate {
   #options: Options;
   #failure?: string;
   #pressed = false;
+  #restarting = false;
+  #quiet?: { connection: number; id: string };
   /** The connections on which that computer was asked, and on which an update was begun by itself. */
   #looked?: number | "old";
   #looks = 0;
@@ -81,11 +81,10 @@ class ServerUpdate {
     const carried = this.#carried;
     if (!carried) return;
     const own = setup.updating(id);
-    const busy = updateActivity(connection) === "busy";
-    if (own)
-      return own.waiting
-        ? { state: "waiting", busy, keepOpen: true }
-        : { state: "updating", keepOpen: true };
+    const busy = connection.directory.activity === "busy";
+    if (own === "waiting") return { state: "waiting", busy, keepOpen: true };
+    if (own === "installing") return { state: "updating", keepOpen: true };
+    if (own) return { state: "updating", keepOpen: true, phase: own };
     if (!active) return;
     const there = running(state);
     const asks = tooOld(state);
@@ -94,14 +93,28 @@ class ServerUpdate {
     const older = !newer && (asks || (there !== undefined && compare(there, carried) < 0));
     const connected = state.state === "connected";
     if (connected && !older) return;
+    if (this.#restarting) return { state: "updating", keepOpen: false, phase: "restarting" };
     if (update) {
-      const waits = update.state === "wait" || (busy && update.state === "download");
-      return waits && (connected || asks)
-        ? { state: "waiting", busy, keepOpen: false }
-        : { state: "updating", keepOpen: false };
+      if (update.state === "wait")
+        return {
+          state: "waiting",
+          busy:
+            busy ||
+            (update.by === "itself" &&
+              (state.state !== "connected" ||
+                this.#quiet?.connection !== state.connection ||
+                this.#quiet.id !== update.id)),
+          keepOpen: false,
+          updateId: update.id,
+          ...(update.by === "itself" && { automatic: true }),
+        };
+      if (update.state === "download")
+        return { state: "updating", keepOpen: false, phase: "preparing" };
+      if (update.state === "install") return { state: "updating", keepOpen: false };
+      return { state: "updating", keepOpen: false, phase: "restarting" };
     }
     if (!older) return;
-    if (this.#pressed) return { state: "updating", keepOpen: false };
+    if (this.#pressed) return { state: "updating", keepOpen: false, phase: "preparing" };
     const problem =
       this.#failure ??
       (result?.outcome === "failed" && compare(result.version, carried) === 0
@@ -131,6 +144,7 @@ class ServerUpdate {
   }
 
   #report(reply: Reply) {
+    if (!reply.ok) this.#restarting = false;
     this.#failure = reply.ok ? undefined : reply.message;
   }
 
@@ -139,7 +153,7 @@ class ServerUpdate {
     const { setup } = this.#options;
     const { id, connection } = this.target;
     if (tooOld(connection.state)) return setup.invoke("update", id, "now", now);
-    const idle = updateActivity(connection) === "idle" && (await serverIdle(connection));
+    const idle = connection.directory.activity === "idle" && (await serverIdle(connection));
     if (this.#closed) return { ok: false as const, message: gone };
     return setup.invoke("update", id, idle ? "now" : "idle");
   }
@@ -157,7 +171,10 @@ class ServerUpdate {
   }
 
   #publish() {
-    this.#options.registry.setUpdate(this.target.id, this.stage);
+    const stage = this.stage;
+    if (stage?.state === "updating" && stage.keepOpen && stage.phase === "restarting")
+      this.#restarting = true;
+    this.#options.registry.setUpdate(this.target.id, stage);
   }
 
   check() {
@@ -234,6 +251,7 @@ class ServerUpdate {
       if (there === undefined) return;
       if (compare(there, carried) >= 0) {
         this.#failure = undefined;
+        this.#restarting = false;
         return update() ? soonMs : undefined;
       }
       connection.directory.watch();
@@ -245,6 +263,7 @@ class ServerUpdate {
       if (!isKnown) return soonMs;
       this.#looks = 0;
       this.#looked = key;
+      this.#restarting = false;
     }
     const seen = update();
     if (state.state !== "connected" || there === undefined) return seen ? awayMs : undefined;
@@ -256,7 +275,11 @@ class ServerUpdate {
         if (seen.state !== "download") connection.expectStart();
         return soonMs;
       }
-      return updateActivity(connection) === "busy" ? laterMs : afterWorkMs;
+      if (seen.by === "itself")
+        this.#quiet = (await serverIdle(connection))
+          ? { connection: state.connection, id: seen.id }
+          : undefined;
+      return soonMs;
     }
     if (!mayBegin) return;
     this.#begun = state.connection;
@@ -334,7 +357,7 @@ export class ServerUpdates {
     ...args: unknown[]
   ): Promise<Reply & { busy?: boolean }> {
     const { setup } = this.#options;
-    const [now] = args;
+    const [argument] = args;
     if (
       action !== "update" &&
       action !== "hurryUpdate" &&
@@ -344,10 +367,18 @@ export class ServerUpdates {
       return setup.invoke(action, id, ...args);
     const server = typeof id === "string" ? this.#servers.get(id) : undefined;
     if (!server) return { ok: false, message: gone };
-    if (args.length > (action === "update" ? 1 : 0) || (now !== undefined && now !== "now"))
+    if (
+      args.length > (action === "updateStops" ? 0 : 1) ||
+      (action === "update" && argument !== undefined && argument !== "now")
+    )
       return { ok: false, message: "Invalid setup request." };
+    if ((action === "hurryUpdate" || action === "cancelUpdate") && args.length) {
+      const stage = server.stage;
+      if (stage?.state !== "waiting" || stage.updateId !== argument)
+        return { ok: false, message: "The waiting update changed. Check again." };
+    }
     if (action === "update") {
-      await server.press(now === "now");
+      await server.press(argument === "now");
       return { ok: true };
     }
     if (action === "hurryUpdate") return server.hurry();

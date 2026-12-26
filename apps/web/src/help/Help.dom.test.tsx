@@ -104,10 +104,10 @@ test("on a first install the help icon has no dot, and the help menu opens the l
   await user.click(await screen.findByRole("button", { name: "Help" }));
   await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
   expect(open).toHaveBeenCalledOnce();
-  expect(screen.queryByRole("dialog", { name: "About" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "About" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: /^Help/ }));
   await user.click(await screen.findByRole("menuitem", { name: "Open logs folder" }));
-  const about = await screen.findByRole("dialog", { name: "About" });
+  const about = await screen.findByRole("group", { name: "About" });
   await waitFor(() =>
     expect(
       about.querySelector('[data-setting-name="Open logs folder"]')?.hasAttribute("data-found"),

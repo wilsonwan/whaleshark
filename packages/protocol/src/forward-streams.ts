@@ -50,7 +50,7 @@ export interface ForwardCarrier {
 }
 
 export type StreamTarget =
-  | { type: "open"; session: string; port: number }
+  | { type: "open"; session: string; port: number; family?: 4 | 6 }
   | { type: "open-phones" }
   | { type: "open-computer"; computer: string }
   | { type: "open-ssh" };

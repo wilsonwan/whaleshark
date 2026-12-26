@@ -17,8 +17,9 @@ import { systemSessionClock } from "../timeline.ts";
 import { Android } from "./android.ts";
 import { kvmProblem, type EmulatorComputer } from "./android-emulators.ts";
 import type { FoundEmulators } from "./platform.ts";
+import { Devices } from "./devices.ts";
 import { FakeAdb } from "./test-adb.ts";
-import { ForgottenNotes } from "./test-platform.ts";
+import { ForgottenNotes, roomy } from "./test-platform.ts";
 
 const disk = vi.hoisted(() => ({ failure: "" }));
 
@@ -127,6 +128,7 @@ async function setup(program: string, options: Partial<EmulatorComputer> = {}) {
     });
   return {
     android,
+    stop,
     makeAndroid,
     adb,
     notes,
@@ -243,6 +245,48 @@ describe("the emulators of a computer", () => {
 
 describe("an emulator of the server's own", () => {
   const settings = { size: "phone", version: "17" } as const;
+
+  test.each(["delete", "change"])(
+    "a late %s cannot reach another emulator on the same port",
+    async (action) => {
+      const { android, stop, adb } = await setup("exec sleep 30");
+      stop();
+      const devices = new Devices({
+        ...roomy(),
+        platform: android,
+        clock: systemSessionClock,
+        log: () => {},
+        isWorking: () => false,
+      });
+      onTestFinished(() => devices.stop());
+      await devices.follow().list;
+      const { starts } = devices;
+      const first = await starts.create(settings);
+      const second = await starts.create({ ...settings, size: "tablet" });
+      const { device } = await starts.start(first);
+      const serial = android.emulators.own[0]!.serial;
+      await starts.stop(device);
+      const next = await starts.start(second);
+      expect(android.emulators.own[0]!.serial).toBe(serial);
+      await expect(
+        action === "delete" ? starts.delete(device) : starts.change(device, settings),
+      ).rejects.toThrow("not there");
+      expect(android.emulators.offIdOf(next.device)).toBe(second);
+      adb.set({
+        serial,
+        state: "device",
+        shell: (command) =>
+          command.startsWith("getprop") ? `${second.slice(4)}\n17\n1\n` : "picture",
+      });
+      await expect
+        .poll(
+          async () => (await devices.list()).devices.find((row) => row.id === next.device)?.state,
+        )
+        .toBe("ready");
+      expect(String(await android.picture(next.device))).toBe("picture");
+      await expect(android.picture(device)).rejects.toThrow("not connected");
+    },
+  );
 
   test("is made beside those of the person, and starts from its own folder", async () => {
     const { android, own, home } = await setup("exec sleep 30");

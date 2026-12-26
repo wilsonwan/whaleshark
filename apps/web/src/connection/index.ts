@@ -5,6 +5,7 @@ export { KeyHelp } from "./KeyHelp";
 export { LinuxHere, LinuxLifetime } from "./LinuxHere";
 export { NewerServer } from "./NewerServer";
 export {
+  foundInstallation,
   ServerSetup,
   SetupMessage,
   SetupProvider,

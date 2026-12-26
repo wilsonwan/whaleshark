@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.LinkSwitch
 import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -94,6 +95,7 @@ class WorkOnOthersTest : ComputersFixture() {
     private suspend fun TestScope.open(
         old: String? = null,
         move: List<JsonObject>? = null,
+        lampAgents: JsonObject? = null,
     ): Map<String, FakeMachine> {
         if (move != null) {
             on[KILN] = mutableSetOf("uses")
@@ -130,9 +132,11 @@ class WorkOnOthersTest : ComputersFixture() {
             )
         for ((name, fake) in fakes) {
             val id = ids.getValue(name)
+            if (id == LAMP && lampAgents != null) fake.agents = lampAgents
             fake.features += Hub.FEATURE
             if (name != old) fake.features += ComputerLinks.FEATURE
-            if (move != null && name != old) fake.features += SESSION_MOVE
+            if (move != null && name != old)
+                fake.features += listOf(SESSION_MOVE, SESSION_MOVE_HISTORY)
             fake.answers("hub.subscribe") { hubState(id) }
             fake.answers("computerLinks.subscribe") { linkState(id, move != null) }
             fake.answers("computerLinks.switch") { params ->
@@ -187,9 +191,10 @@ class WorkOnOthersTest : ComputersFixture() {
     private suspend fun TestScope.moveMenu(
         folders: List<JsonObject> =
             listOf(FakeMachine.project("there", address = "https://github.com/example/demo.git")),
-        prepare: (FakeMachine, FakeMachine) -> Unit = { _, _ -> },
+        lampAgents: JsonObject? = null,
+        prepare: suspend (FakeMachine, FakeMachine) -> Unit = { _, _ -> },
     ): Pair<FakeMachine, FakeMachine> {
-        val computers = open(old = "Attic", move = folders)
+        val computers = open(old = "Attic", move = folders, lampAgents = lampAgents)
         val source = computers.getValue("Kiln")
         val destination = computers.getValue("Lamp")
         source.answers("sessions.inspectMove") { preview() }
@@ -204,6 +209,39 @@ class WorkOnOthersTest : ComputersFixture() {
         row("menu-move").performClick()
         settle()
         return source to destination
+    }
+
+    @Test
+    fun moveShowsTheReasonAndOpensTheAgentOnTheDestination() = runTest {
+        val (_, destination) =
+            moveMenu(
+                lampAgents = catalogue(agentEntry("codex", "signed-out", name = "Codex"), capable())
+            ) { _, remote ->
+                val off = buildJsonObject { putJsonObject("fake") { put("off", true) } }
+                remote.change(FakeMachine.settings("agentPreferences" to off))
+            }
+        compose.onNodeWithText("Codex is signed out").assertExists()
+        tag("confirm-move").assertDoesNotExist()
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        row("move-open-agent").performClick()
+        settle()
+        tag("agent-page").assertExists()
+        compose.onNodeWithText("Codex").assertExists()
+    }
+
+    @Test
+    fun moveSaysThatWaitingMessagesArriveOnHold() = runTest {
+        moveMenu { source, _ ->
+            source.change(
+                FakeMachine.session("s").sessionData {
+                    putJsonObject("queue") {
+                        put("version", 1)
+                        put("count", 1)
+                    }
+                }
+            )
+        }
+        compose.onNodeWithText("Waiting messages move on hold.").assertExists()
     }
 
     @Test
@@ -310,6 +348,7 @@ class WorkOnOthersTest : ComputersFixture() {
     @Test
     fun moveChecksBothCodeChoicesAndStartsOnlyOnTheOldOne() = runTest {
         val (source, destination) = moveMenu()
+        assertEquals(JsonPrimitive("s"), source.params("sessions.inspectMove").single()["session"])
         tag("move-to-Attic").assertIsNotEnabled()
         tag("move-link-Attic").assertDoesNotExist()
         tag("move-to-Lamp").assertIsSelected()
@@ -348,8 +387,42 @@ class WorkOnOthersTest : ComputersFixture() {
     }
 
     @Test
+    fun chooseEvenOneUnmatchedFolderAndCompareHistory() = runTest {
+        val (source, destination) = moveMenu(listOf(FakeMachine.project("other", path = "/other")))
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        compose.onNodeWithText("We’ll compare Git histories first.").assertExists()
+        row("move-folder-other").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("other"),
+            destination.params("sessions.expectMove").single()["project"],
+        )
+        row("confirm-move").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive(true),
+            source.params("sessions.startMove").single()["compareHistory"],
+        )
+    }
+
+    @Test
+    fun aNonGitSessionCanAddItsFolderBesideAnUnrelatedProject() = runTest {
+        val (_, destination) =
+            moveMenu(listOf(FakeMachine.project("other", path = "/other"))) { source, _ ->
+                source.answers("sessions.inspectMove") {
+                    JsonObject(preview() + ("repository" to JsonNull))
+                }
+            }
+        checkAddFolder(destination)
+    }
+
+    @Test
     fun missingFolderLeadsToTheReceivingComputer() = runTest {
         val (_, destination) = moveMenu(emptyList())
+        checkAddFolder(destination)
+    }
+
+    private fun TestScope.checkAddFolder(destination: FakeMachine) {
         tag("move-to-Lamp").assertIsNotEnabled()
         row("move-add-Lamp").performClick()
         settle()
@@ -555,6 +628,9 @@ class WorkOnOthersTest : ComputersFixture() {
         compose.onNodeWithContentDescription("Menu").performClick()
         row("menu-move").performClick()
         settle()
+        compose
+            .onNodeWithText("Draft text follows on this phone. Attachments stay here.")
+            .assertExists()
         row("confirm-move").performClick()
         settle()
         destination.change(FakeMachine.session("new", "there"))
@@ -602,6 +678,8 @@ class WorkOnOthersTest : ComputersFixture() {
     fun whatAnotherDeviceSwitchedOnIsAskedAndOneThatIsAwayCanOnlyBeSwitchedOff() = runTest {
         on[LAMP] = mutableSetOf("uses")
         val fakes = open(old = "Attic")
+        assertTrue(fakes.getValue("Attic").params("computerLinks.subscribe").isEmpty())
+        assertTrue(fakes.getValue("Lamp").params("computerLinks.subscribe").isNotEmpty())
         tag("links-uses-$ATTIC").assertDoesNotExist()
         row("links-$ATTIC").assert(hasAnyDescendant(hasText("Its server is too old")))
         row("links-uses-$LAMP").assertIsOn()

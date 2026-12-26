@@ -210,6 +210,8 @@ internal class Link(
         }
     }
 
+    private fun knownStamp(name: String) = has[name]?.takeUnless { it.tooFarAhead(kept.now()) }
+
     private fun hear(settings: List<SavedSetting>) {
         val joining = exchange.last(computer) == null
         for (setting in settings) {
@@ -218,7 +220,7 @@ internal class Link(
                 problem = Problem.CLOCK
                 continue
             }
-            val known = has[name]
+            val known = knownStamp(name)
             if (known == null || stamp > known) has[name] = stamp
             if (!isForEveryDevice(name, value) || !isNewer(setting)) continue
             val ofServer = ServerSettingName.of(name) != null
@@ -235,7 +237,7 @@ internal class Link(
         if (!heard) return
         val mine = kept[name] ?: return
         if (!isForEveryDevice(name, mine.value)) return
-        val known = has[name]
+        val known = knownStamp(name)
         val stamp = mine.stamp
         if (stamp == null || stamp.tooFarAhead(kept.now())) {
             if (known == null && (stamp != null || !isDefault(name, mine.value)))

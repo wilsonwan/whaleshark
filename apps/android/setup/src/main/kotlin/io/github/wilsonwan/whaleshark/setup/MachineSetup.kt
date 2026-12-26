@@ -74,8 +74,7 @@ internal constructor(
         get() = machine.name
 
     private val carried = release?.let { ServerVersion.parse(it.version) }
-    private val idle = IdleChecks(machine, forUpdate = true)
-    private val idleToRollBack = IdleChecks(machine, forUpdate = false)
+    private val idle = IdleChecks(machine)
     private val lock = Any()
     private var reading: Reading? = null
     private var plan: Plan? = null
@@ -148,6 +147,7 @@ internal constructor(
         }
         val facts = observed.facts
         val status = facts.status(attempt?.state, carried)
+        val activity = idle.status(observed.target)
         val exception = carried != null && status == Status.OLDER && attempt?.state.tooOld()
         state.value =
             SetupState.Ready(
@@ -158,8 +158,8 @@ internal constructor(
                 carried = release?.version,
                 status = status,
                 message = facts.message(status, name, attempt?.state, carried),
-                idle = idle.status(observed.target),
-                idleToRollBack = idleToRollBack.status(observed.target),
+                idle = activity,
+                idleToRollBack = activity,
                 confirmation = if (exception) confirmation(name) else null,
             )
     }
@@ -242,10 +242,11 @@ internal constructor(
     internal suspend fun handOver(person: Boolean, now: Boolean): Outcome =
         submit(Action.HAND_OVER, now = now, quiet = !person)
 
-    internal suspend fun cancelHanded(): Outcome = submit(Action.CANCEL_HANDED)
+    internal suspend fun cancelHanded(id: String?): Outcome =
+        submit(Action.CANCEL_HANDED, updateId = id)
 
-    internal suspend fun hurryHanded(interrupt: Set<String>): Outcome =
-        submit(Action.HURRY_HANDED, interrupt = interrupt)
+    internal suspend fun hurryHanded(interrupt: Set<String>, id: String?): Outcome =
+        submit(Action.HURRY_HANDED, interrupt = interrupt, updateId = id)
 
     internal suspend fun look(): Outcome = submit(Action.LOOK, quiet = true)
 
@@ -260,7 +261,10 @@ internal constructor(
         shown: SetupState.Ready? = null,
         quiet: Boolean = false,
         interrupt: Set<String> = emptySet(),
+        updateId: String? = null,
     ): Outcome {
+        if ((action == Action.HURRY_HANDED || action == Action.CANCEL_HANDED) && updateId == null)
+            return Outcome.Failure(CHANGED)
         while (!quiet) {
             val before =
                 synchronized(lock) {
@@ -273,6 +277,8 @@ internal constructor(
         val result =
             synchronized(lock) {
                 if (!scope.isActive) return Outcome.Cancelled
+                if (updateId != null && updateId != reading?.facts?.update?.id)
+                    return Outcome.Failure(CHANGED)
                 if (!person) return@synchronized requestProbe()
                 val wait = active?.wait
                 if (shown != null && shown.waitingUpdate !== wait?.id)
@@ -337,9 +343,9 @@ internal constructor(
         return answer
     }
 
-    private fun idleFailure(target: VerifiedTarget, checks: IdleChecks = idle) =
+    private fun idleFailure(target: VerifiedTarget) =
         Outcome.Failure(
-            if (checks.status(target) == Idle.BUSY)
+            if (idle.status(target) == Idle.BUSY)
                 "An agent is working on $name. Update when it finishes."
             else "The app cannot tell whether $name is idle."
         )
@@ -552,6 +558,7 @@ internal constructor(
                     throw stop
                 }
             if (!changed) return result
+            if (action == Action.UPDATE) running.update { it.copy(restarting = true) }
             machine.expectStart()
             machine.retryAfterChange(launched)
             val facts = refresh(target)
@@ -676,7 +683,8 @@ internal constructor(
                                 },
                             )
                             .value()
-                if (!now) return@open stage
+                if (!now || (!installing && !confirmed && idle.status(target) == Idle.BUSY))
+                    return@open stage
                 validate(shown, facts, saved != null)
                 val needsIdle =
                     !confirmed &&
@@ -684,9 +692,14 @@ internal constructor(
                             liveBeforeStage ||
                             machine.currentAttach?.state is MachineState.Connected)
                 val stamp =
-                    if (needsIdle)
-                        initial ?: idle.read(target, false) ?: throw Stop(idleFailure(target))
-                    else null
+                    when {
+                        !needsIdle -> null
+                        installing && initial != null -> initial
+                        else ->
+                            idle.read(target, false)?.takeIf {
+                                initial == null || initial.attempt === it.attempt
+                            } ?: throw Stop(idleFailure(target))
+                    }
                 val installed =
                     installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
                         validate(shown, facts, saved != null)
@@ -695,10 +708,10 @@ internal constructor(
             }
         }
 
-        private suspend fun fresh(stamp: IdleReading, checks: IdleChecks = idle): Long =
-            checks.refresh(stamp)
+        private suspend fun fresh(stamp: IdleReading): Long =
+            idle.refresh(stamp)
                 ?: throw Stop(
-                    idleFailure(stamp.attempt.target, checks),
+                    idleFailure(stamp.attempt.target),
                     restart = stamp.foreground != null,
                 )
 
@@ -795,8 +808,7 @@ internal constructor(
             live()
             val stamp =
                 if (action == Action.ROLLBACK)
-                    idleToRollBack.read(shown.target, false)
-                        ?: throw Stop(idleFailure(shown.target, idleToRollBack))
+                    idle.read(shown.target, false) ?: throw Stop(idleFailure(shown.target))
                 else null
             return open(true, shown.target) {
                 val preview = rollbackPreview(::live).value()
@@ -810,13 +822,12 @@ internal constructor(
                     return@open Outcome.Reviewed(preview)
                 }
                 if (preview != shown.plan) refuse(REVIEW)
-                val subscription = fresh(stamp, idleToRollBack)
+                val subscription = fresh(stamp)
                 val result =
                     rollback(
                         guard {
                             live()
-                            if (!idleToRollBack.current(stamp, subscription))
-                                throw Stop(idleFailure(target, idleToRollBack))
+                            if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
                             launch(attempt)
                         }
                     )

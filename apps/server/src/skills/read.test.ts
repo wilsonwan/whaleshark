@@ -90,3 +90,16 @@ test("each agent looks where its own settings say, and only at home without a pr
     expect(all.some((folder) => folder.startsWith("/p/"))).toBe(true);
   }
 });
+
+test("the picker gets a quoted command name without the YAML comment", async () => {
+  skill("own/files", described('"tidy" # command name', "'It''s #1' # note"));
+  expect(await readSkills([join(root, "own")], {})).toEqual([
+    { name: "tidy", description: "It's #1", hint: null, skill: true },
+  ]);
+});
+
+test("the picker keeps quotes and Markdown headings in block descriptions", async () => {
+  skill("own/tidy", described("tidy", '|-\n  "Tidy files"\n  # Usage\n  Run "tidy"'));
+  const [command] = await readSkills([join(root, "own")], {});
+  expect(command?.description).toBe('"Tidy files" # Usage Run "tidy"');
+});

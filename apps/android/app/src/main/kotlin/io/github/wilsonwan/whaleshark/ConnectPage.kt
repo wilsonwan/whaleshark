@@ -54,12 +54,19 @@ internal fun ConnectPage(
             Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             Alignment.CenterHorizontally,
         ) {
+            if (step == ConnectStep.Connecting)
+                Action(
+                    "Cancel",
+                    "connect-stop",
+                    Modifier.widthIn(min = buttonWidth),
+                    onClick = stop,
+                )
             if (!ended && step !is ConnectStep.Comparing)
                 CircularProgressIndicator(Modifier.size(32.dp))
             StepText(state)
             for (problem in state.problems) MessageLine(problemText(problem), TextAlign.Center)
             if (step is ConnectStep.Comparing) SameNumber(attempt)
-            else
+            else if (step != ConnectStep.Connecting && !connected)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (ended)
                         Action(

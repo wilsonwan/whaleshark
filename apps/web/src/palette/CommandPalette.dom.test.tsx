@@ -112,6 +112,9 @@ describe("command palette", () => {
       "Switch between light and dark",
       "Use light mode",
       "Use dark mode",
+      "Agent and model…",
+      "Effort and speed…",
+      "Permission mode…",
       "Open dictation settings",
       "Open word list",
       "Open agent settings",
@@ -130,6 +133,14 @@ describe("command palette", () => {
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
     act(() => writeSavedSetting("keyboard.shortcuts", { "layout.tools": "Ctrl+J" }));
     expect(within(option).getByText("Ctrl+J").closest("kbd")).toBeTruthy();
+  });
+
+  test("the permission command opens only the composer permissions after the palette closes", async () => {
+    const { user } = await openFromButton();
+    await user.paste(">permission mode");
+    await user.click(screen.getByRole("option", { name: /Permission mode…/ }));
+    await screen.findByRole("dialog", { name: "Permissions" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 
   test("Escape closes it without running anything, and it is empty when it opens again", async () => {
@@ -155,8 +166,10 @@ describe("command palette", () => {
     const matches = [
       "Use light mode",
       "Use dark mode",
+      "Agent and model…",
+      "Permission mode…",
       "Colour mode…",
-      "Switch between light and dark",
+      "Show all 6",
       "Colours",
       "What to show",
       "Agent and model",
@@ -164,7 +177,11 @@ describe("command palette", () => {
       "Written by",
     ];
     expect(titles()).toEqual([...matches, "Show all 6"]);
-    await user.click(screen.getByRole("option", { name: "Show all 6" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Settings" })).getByRole("option", {
+        name: "Show all 6",
+      }),
+    );
     expect(titles()).toEqual([...matches, "Model by API key"]);
     await user.clear(search);
     await user.paste("nothing like this");
@@ -176,7 +193,7 @@ describe("command palette", () => {
     const { user, trigger } = await openFromButton();
     await user.paste("open keyboard");
     await user.keyboard("{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Keyboard shortcuts" })).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
     );

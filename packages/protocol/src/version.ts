@@ -1,4 +1,5 @@
-import { sessionMoveFeature } from "./session-move.ts";
+import { hubDevicesFeature } from "./hub-devices.ts";
+import { moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
@@ -29,6 +30,7 @@ import { proofsFeature } from "./proofs.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import { deviceToolsFeature } from "./device-tools.ts";
 import {
+  agentDesktopsFeature,
   deviceMakeFeature,
   devicePairFeature,
   devicePhonesFeature,
@@ -51,7 +53,7 @@ import {
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
-import { sideChatsFeature } from "./side-chats.ts";
+import { quickRepliesFeature, sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
 import { speechRecommendationFeature } from "./speech-recommendation.ts";
@@ -65,11 +67,13 @@ export const agentUpdatesFeature = "agent-updates";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeSinceLookFeature = "forge-since-look";
+export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
 export const keptFiltersFeature = "kept-filters";
+export const portForwardFamilyFeature = "portForwardFamily";
 export const phoneDoorFeature = "phoneDoor";
 export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
@@ -78,8 +82,12 @@ export const gitInitFeature = "git-init";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
+export const gitCreateBranchFeature = "git-create-branch";
 export const putOnGitHubFeature = "put-on-github";
 export const gitFoldersFeature = "git-folders";
+export const queueActionRevisionsFeature = "queue-action-revisions";
+export const queuedFileReuseFeature = "queued-file-reuse";
+export const heldMessagesFeature = "held-messages";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
 export const answerAttachmentsFeature = "answer-attachments";
@@ -126,9 +134,11 @@ export const supportedFeatures: readonly string[] = [
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
+  gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "git-auto-stage",
+  "pull-publish-expected",
   gitInitFeature,
   gitStatusPagesFeature,
   putOnGitHubFeature,
@@ -139,6 +149,7 @@ export const supportedFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubDevicesFeature,
   computerLinksFeature,
   recordFeature,
   diagnosticsFeature,
@@ -154,9 +165,13 @@ export const supportedFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  quickRepliesFeature,
   replaceSideChatFeature,
   queueEditsFeature,
   queueRevisionsFeature,
+  queueActionRevisionsFeature,
+  heldMessagesFeature,
+  queuedFileReuseFeature,
   queueActionsFeature,
   devicesFeature,
   deviceInputFeature,
@@ -194,12 +209,14 @@ export const supportedFeatures: readonly string[] = [
   suggestNameFeature,
   deleteSessionFeature,
   sessionMoveFeature,
+  moveHistoryFeature,
   missionsFeature,
   missionEditsFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
+  resetIdFeature,
 ];
 
 /**
@@ -246,10 +263,12 @@ export const androidAppName = "whaleshark-android";
  * `git-init`: it can start Git in a working folder.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
+ * `hub-devices`: the hub can approve and remove devices for computers that allow it.
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `hub-reach`: it takes `hub.reach`, and with `portForwardStreams` also in use, a client of the hub
  * may open streams to the SSH servers of the computers that joined.
@@ -260,6 +279,9 @@ export const androidAppName = "whaleshark-android";
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
+ * `queue-action-revisions`: Remove and Send now check a supplied revision.
+ * `queued-file-reuse`: queue entries list previously sent attachment ids in `reused`.
+ * `held-messages`: a follow-up marked held requires an explicit send.
  * `queue-revisions`: a queued edit must match the revision the editor opened.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
@@ -287,11 +309,14 @@ export const androidAppName = "whaleshark-android";
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
+ * `quick-replies`: sessions.send and sessions.sendQueued accept quickReply to request a reply
+ * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
+ * `agent-desktops`: a Linux server includes session desktops for clients that also announce it.
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
@@ -322,6 +347,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
@@ -333,8 +359,10 @@ export const androidAppName = "whaleshark-android";
  * shared for use, with the client method `browser.film`.
  */
 export const serverFeatures: readonly string[] = [
+  agentDesktopsFeature,
   "dictation",
   "portForwardStreams",
+  portForwardFamilyFeature,
   "schedule-checks",
   "clientRequests",
   "browserActions",
@@ -369,9 +397,11 @@ export const serverFeatures: readonly string[] = [
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
+  gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "git-auto-stage",
+  "pull-publish-expected",
   gitInitFeature,
   gitStatusPagesFeature,
   putOnGitHubFeature,
@@ -382,6 +412,7 @@ export const serverFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubDevicesFeature,
   computerLinksFeature,
   hubReachFeature,
   imageReadFeature,
@@ -390,6 +421,9 @@ export const serverFeatures: readonly string[] = [
   diagnosticsFeature,
   queueEditsFeature,
   queueRevisionsFeature,
+  queueActionRevisionsFeature,
+  heldMessagesFeature,
+  queuedFileReuseFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -408,6 +442,7 @@ export const serverFeatures: readonly string[] = [
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
+  quickRepliesFeature,
   replaceSideChatFeature,
   terminalReadFeature,
   devicesFeature,
@@ -441,6 +476,7 @@ export const serverFeatures: readonly string[] = [
   manualWakeFeature,
   suggestNameFeature,
   sessionMoveFeature,
+  moveHistoryFeature,
   deleteSessionFeature,
   missionsFeature,
   missionEditsFeature,
@@ -448,6 +484,7 @@ export const serverFeatures: readonly string[] = [
   computerUseFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
+  resetIdFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

@@ -19,9 +19,13 @@ export async function openPicker(user: User) {
 }
 
 export async function closePicker(user: User) {
-  picker().focus();
+  const open = document.querySelector<HTMLButtonElement>('[data-picker][aria-expanded="true"]');
+  const dialog = screen.getByRole("dialog", { name: /^(Agent and model|Permissions|Effort)$/ });
+  open?.focus();
   await user.keyboard("{Escape}");
-  await waitFor(() => expectGone(popup.name));
+  await waitFor(() => {
+    if (dialog.isConnected) throw new Error(`${dialog.ariaLabel} is still open`);
+  });
 }
 
 function expectGone(name: string) {
@@ -55,15 +59,17 @@ export async function chooseModel(user: User, name: string | RegExp) {
   await waitFor(() => expectGone(popup.name));
 }
 
-export const effortSlider = () => screen.queryByRole("slider", { name: "Effort" });
-export const effort = () => effortSlider()?.getAttribute("aria-valuetext");
+export const effortButton = () => screen.queryByRole("button", { name: /^Effort, / });
+export const effort = () => effortButton()?.textContent;
 
-/** The mode the open picker names, or null when it has no permissions. */
+/** The mode the trigger names, or null when it has no permissions. */
 export const shownMode = () =>
   document.querySelector("[data-permission-mode]")?.textContent ?? null;
 
 export async function openModes(user: User) {
-  const dialog = await openPicker(user);
+  if (!screen.queryByRole("dialog", { name: "Permissions" }))
+    await user.click(await screen.findByRole("button", { name: /^Permissions, / }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Permissions" }));
   return within(
     await dialog.findByRole("group", { name: "Permission mode" }),
   ).getAllByRole<HTMLButtonElement>("button");

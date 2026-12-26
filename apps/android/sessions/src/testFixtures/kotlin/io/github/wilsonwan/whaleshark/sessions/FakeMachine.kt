@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.connection.UploadQueue
+import io.github.wilsonwan.whaleshark.connection.phoneFeatures
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
@@ -558,7 +559,7 @@ class FakeMachine(
                     }
                 },
                 "1",
-                features,
+                phoneFeatures(),
             )
         client.addEventMessageListener { delivered += it }
         client.addOutputListener { received += it }
@@ -571,7 +572,7 @@ class FakeMachine(
         mutableState.value =
             MachineState.Connected(
                 app,
-                features,
+                (client.state.value as ConnectionState.Open).features,
                 emptyList(),
                 nextConnection++,
                 throughHub = throughHub,
@@ -625,14 +626,15 @@ class FakeMachine(
     }
 
     /** The sessions and ports that a page connected to. */
-    val openedPorts = mutableListOf<Pair<String, Int>>()
+    val openedPorts = mutableListOf<Triple<String, Int, Int?>>()
 
     override suspend fun openPort(
         connection: MachineState.Connected,
         session: String,
         port: Int,
+        family: Int?,
     ): PortStream {
-        openedPorts += session to port
+        openedPorts += Triple(session, port, family)
         return object : PortStream {
             override suspend fun read(): ByteArray? = null
 
@@ -1339,6 +1341,16 @@ class FakeMachine(
             }
             "usage.report" ->
                 return if (usage.supported) ok(usage.report(params)) else refused("unknown_method")
+            "usage.spendReset" ->
+                return ok(
+                    usage.limits
+                        .getValue("agents")
+                        .jsonArray
+                        .first {
+                            it.jsonObject.string("agent") == params.string("agent")
+                        }
+                        .jsonObject
+                )
             "usage.limits" ->
                 return if (usage.supported) ok(usage.limits) else refused("unknown_method")
             "git.status",
@@ -1365,6 +1377,7 @@ class FakeMachine(
             "git.pull",
             "git.push",
             "git.switchBranch",
+            "git.createBranch",
             "git.putOnGitHub",
             "git.startBranch" -> return ok(files.write(call.method))
             "git.writeMessage" ->

@@ -290,6 +290,11 @@ class QuietLinesTest : ConversationFixture() {
             val early = top()
             compose.mainClock.advanceTimeBy(1000)
             assertEquals(early, top())
+            compose.runOnIdle { focusManager.clearFocus() }
+            repeat(4) { compose.mainClock.advanceTimeByFrame() }
+            val closed = tag("compact-model").getUnclippedBoundsInRoot()
+            compose.mainClock.advanceTimeBy(1000)
+            assertEquals(closed, tag("compact-model").getUnclippedBoundsInRoot())
         } finally {
             compose.mainClock.autoAdvance = true
             compose.runOnUiThread { scaleAnimations(1f) }

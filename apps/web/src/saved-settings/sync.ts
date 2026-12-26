@@ -208,6 +208,11 @@ export function createSync(kept: Kept, storage: () => Storage) {
       }
     }
 
+    #known(name: string) {
+      const stamp = this.#has.get(name);
+      return stamp && !isTooFarAhead(stamp, kept.now()) ? stamp : undefined;
+    }
+
     #hear(settings: readonly SavedSetting[]) {
       const isJoining = lastTimes()[this.#computer] === undefined;
       for (const { name, value, stamp } of settings) {
@@ -215,7 +220,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
           this.#problem = "clock";
           continue;
         }
-        const known = this.#has.get(name);
+        const known = this.#known(name);
         if (!known || compareStamps(stamp, known) > 0) this.#has.set(name, stamp);
         if (!isForEveryDevice(name, value)) continue;
         if (!isNewer({ name, value, stamp })) continue;
@@ -232,7 +237,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
       if (!this.#heard) return;
       const mine = kept.get(name);
       if (!mine || !isForEveryDevice(name, mine.value)) return;
-      const has = this.#has.get(name);
+      const has = this.#known(name);
       if (!mine.stamp || isTooFarAhead(mine.stamp, kept.now())) {
         if (!has && (mine.stamp || !isDefault(name, mine.value)))
           kept.write(name, mine.value, kept.lowest());

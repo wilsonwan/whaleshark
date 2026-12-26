@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.computers.OtherComputers
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.ConnectionLog
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MAX_ADDRESSES
 import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -268,7 +269,7 @@ open class WhalesharkApp : Application() {
                 { noBackupFilesDir },
                 ::createSessions,
                 ::createServerPanel,
-                drafts.outbox,
+                drafts,
                 { machine ->
                     drafts.removeMachine(machine)
                     scope.launch { drafts.outbox.save() }
@@ -381,7 +382,7 @@ internal class Shell(
     folder: () -> File,
     private val createSessions: (MachineConnection, MutableStateFlow<String?>) -> MachineSessions,
     private val createServerPanel: (MachineConnection, MachineSetup) -> ServerPanel,
-    private val outbox: Outbox,
+    val drafts: Drafts,
     private val removeDrafts: (String) -> Unit,
     private val renameComputer: (from: String, to: String) -> Unit,
     private val added: AddedConnections,
@@ -419,6 +420,7 @@ internal class Shell(
      * for, or an empty id. It holds no password and no code.
      */
     val typed = mutableMapOf<String, Form>()
+    var reviewing: ListedComputer? = null
     val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
     val message = MutableStateFlow<String?>(null)
@@ -440,7 +442,7 @@ internal class Shell(
         added.load()
         seen = withContext(Dispatchers.IO) { identities.read() }
         val ids = saved.entries.map { it.id }
-        if (loaded != null && !saved.damaged) outbox.keepOnly(ids.toSet())
+        if (loaded != null && !saved.damaged) drafts.outbox.keepOnly(ids.toSet())
         withContext(Dispatchers.IO) {
             lists.keepOnly(ids)
             for (id in ids) lists.read(id)?.let { firstLists[id] = it }
@@ -598,11 +600,11 @@ internal class Shell(
 
     fun knownKeys(computer: ListedComputer): Set<HostKey> {
         val unsettled = entries.filter { seen[it.id]?.server == null }
-        val atItsAddresses = unsettled.flatMap { entry ->
-            computer.reachedAt().mapNotNull { known.find(entry.id, it) }
-        }
-        return known.remembered(computer.id) + atItsAddresses
+        return known.remembered(computer.id) + keysAt(unsettled, computer.reachedAt())
     }
+
+    private fun keysAt(connections: List<MachineEntry>, addresses: List<Address>) =
+        connections.flatMap { entry -> addresses.mapNotNull { known.find(entry.id, it) } }.toSet()
 
     fun keepKeys(computer: ListedComputer, pins: Map<Address, HostKey>) =
         known.remember(computer.id, pins)
@@ -617,28 +619,92 @@ internal class Shell(
     /** Saves [computer] of the list with [pins] for its addresses, and connects to it. */
     suspend fun takeIn(computer: ListedComputer, pins: Map<Address, HostKey>): JoinResult =
         withContext(NonCancellable + Dispatchers.Main.immediate) {
-            changes.withLock {
-                val form = computer.form(pins.keys)
-                form.duplicate(entries)?.let {
-                    return@withLock pinTo(it, pins)
-                }
-                if (entries.size >= MAX_MACHINES) return@withLock JoinResult.NotSaved(FULL)
-                val next = form.entry(UUID.randomUUID().toString())
-                val updated = entries + next
-                try {
-                    withContext(Dispatchers.IO) { file.write(updated, next, pins) }
-                } catch (_: Exception) {
-                    return@withLock JoinResult.NotSaved(SAVE_FAILED)
-                }
-                remember(seen + (next.id to computer.identity(server = computer.id)))
-                added.add(next.id)
-                publish(updated)
-                connections.get(next.id)?.connect()
-                JoinResult.Joined(next.id)
-            }
+            changes.withLock { saveComputer(computer, pins, automatic = false) }
         }
 
-    private suspend fun pinTo(entry: MachineEntry, pins: Map<Address, HostKey>): JoinResult {
+    suspend fun fromHub(computer: ListedComputer): JoinResult = changes.withLock {
+        val keys = computer.keys()
+        if (!computer.canConnect || keys.isEmpty()) return@withLock JoinResult.NoAccess
+        val addresses = computer.reachedAt().distinctBy { it.toString().lowercase() }
+        val saved = entries.filter { seen[it.id]?.server == computer.id }
+        val knownAt = entries.filter { entry ->
+            entry.addresses.any { address -> addresses.any(address::same) }
+        }
+        val before =
+            withContext(Dispatchers.IO) {
+                val byId =
+                    saved
+                        .flatMap { pins(it).values }
+                        .toSet()
+                        .ifEmpty {
+                            known.remembered(computer.id)
+                        }
+                val byAddress = keysAt(knownAt, addresses)
+                if (byId.isNotEmpty() && byAddress.any { it !in byId })
+                    return@withContext emptySet()
+                byId.ifEmpty { byAddress }.ifEmpty { keys.toSet() }
+            }
+        val key = keys.firstOrNull { it in before } ?: return@withLock JoinResult.OtherKey
+        for (one in knownAt) {
+            val expected = expected(one.id)
+            if (expected.isNotEmpty() && key.fingerprint !in expected)
+                return@withLock JoinResult.OtherKey
+        }
+        val pins = addresses.take(MAX_ADDRESSES).associateWith { key }
+        val entry = saved.firstOrNull() ?: computer.form(pins.keys).duplicate(entries)
+        if (entry != null) {
+            if (seen[entry.id]?.server?.let { it != computer.id } == true)
+                return@withLock JoinResult.OtherKey
+            return@withLock try {
+                if (pins.keys.all { address -> entry.addresses.any(address::same) })
+                    pinTo(entry, pins, automatic = true)
+                else
+                    withContext(NonCancellable) {
+                        val old =
+                            entry.addresses.filter { address -> pins.keys.none(address::same) }
+                        val next =
+                            entry.copy(addresses = (pins.keys.toList() + old).take(MAX_ADDRESSES))
+                        val updated = entries.map { if (it.id == entry.id) next else it }
+                        withContext(Dispatchers.IO) { file.write(updated, next, pins) }
+                        publish(updated)
+                        JoinResult.Joined(entry.id)
+                    }
+            } catch (_: IOException) {
+                JoinResult.NotSaved(SAVE_FAILED)
+            }
+        }
+        withContext(NonCancellable) { saveComputer(computer, pins, automatic = true) }
+    }
+
+    private suspend fun saveComputer(
+        computer: ListedComputer,
+        pins: Map<Address, HostKey>,
+        automatic: Boolean,
+    ): JoinResult {
+        val form = computer.form(pins.keys)
+        form.duplicate(entries)?.let {
+            return pinTo(it, pins, automatic)
+        }
+        if (entries.size >= MAX_MACHINES) return JoinResult.NotSaved(FULL)
+        val next = form.entry(UUID.randomUUID().toString())
+        val updated = entries + next
+        try {
+            withContext(Dispatchers.IO) { file.write(updated, next, pins) }
+        } catch (_: Exception) {
+            return JoinResult.NotSaved(SAVE_FAILED)
+        }
+        remember(seen + (next.id to computer.identity(server = computer.id)))
+        added.add(next.id)
+        publish(updated)
+        if (!automatic) connections.get(next.id)?.connect()
+        return JoinResult.Joined(next.id)
+    }
+
+    private suspend fun pinTo(
+        entry: MachineEntry,
+        pins: Map<Address, HostKey>,
+        automatic: Boolean,
+    ): JoinResult {
         val agrees =
             withContext(Dispatchers.IO) {
                 val own = pins.filterKeys { entry.addresses.any(it::same) }
@@ -648,8 +714,11 @@ internal class Shell(
                     }
             }
         if (!agrees) return JoinResult.OtherKey
-        added.add(entry.id)
-        connections.get(entry.id)?.connect()
+        if (automatic) connections.get(entry.id)?.admitted()
+        else {
+            added.add(entry.id)
+            connections.get(entry.id)?.connect()
+        }
         return JoinResult.Joined(entry.id)
     }
 

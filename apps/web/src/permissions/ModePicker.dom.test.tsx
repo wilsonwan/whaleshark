@@ -36,9 +36,24 @@ async function open(id = "a") {
 }
 
 async function modeIn(user: ReturnType<typeof start>["user"]) {
-  await (await openPicker(user)).findByRole("group", { name: "Permissions" });
+  await user.click(await screen.findByRole("button", { name: /^Permissions, / }));
+  await screen.findByRole("dialog", { name: "Permissions" });
   return shownMode();
 }
+
+test("history shortcuts leave focus on the new session's permission mode", async () => {
+  const { user } = start([], [careful]);
+  const [ask, edits] = await openModes(user);
+  ask!.focus();
+  await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+  expect(document.activeElement).toBe(ask);
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(edits);
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  expect(document.activeElement).toBe(edits);
+  await user.keyboard("{ArrowLeft}");
+  expect(document.activeElement).toBe(ask);
+});
 
 describe("the session's mode picker", () => {
   test("shows the session's mode, lists its agent's modes in ladder order, and shows a mode it no longer offers or the app does not know", async () => {
@@ -55,6 +70,11 @@ describe("the session's mode picker", () => {
       "Accept edits: edits in the session's folder go through, most else asks first",
       "Full access: the agent acts without asking first",
     ]);
+    modes[0]!.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(modes[1]);
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(modes[0]);
     const byApp = "Whaleshark enforces this mode, not the agent.";
     expect(modes.map((mode) => mode.getAttribute("aria-description"))).toEqual([
       byApp,
@@ -116,7 +136,8 @@ describe("the session's mode picker", () => {
     await open();
     await chooseMode(user, "Full access");
     expect(spy).toHaveBeenCalledWith("a", "full-access");
-    expect(shownMode()).toBe("Changing to Full access…");
+    expect(screen.getByText("Changing to Full access…")).toBeTruthy();
+    expect(shownMode()).toBe("Ask for everything");
     expect(picker().disabled).toBe(true);
     const [careful, , free] = await openModes(user);
     expect(careful!.getAttribute("aria-pressed")).toBe("true");
@@ -128,6 +149,10 @@ describe("the session's mode picker", () => {
     await waitFor(() => expect(shownMode()).toBe("Full access"));
     expect(picker().disabled).toBe(false);
     expect(document.activeElement).toBe(free);
+    const trigger = screen.getByRole("button", { name: "Permissions, Full access" });
+    expect(trigger.textContent).toBe("Full access");
+    expect(trigger.querySelector("svg")).toBeTruthy();
+    expect(trigger.querySelector("[data-permission-mode]")?.className).not.toContain("hidden");
   });
 
   test("a failed switch shows on the composer's failure line, keeps the mode, and lists the agents again", async () => {

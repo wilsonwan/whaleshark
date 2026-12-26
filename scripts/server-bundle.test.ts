@@ -167,6 +167,7 @@ describe("the modules only tests use", () => {
     { fileName: "voice-program.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "pi-extension.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "host-main.js", type: "chunk", isEntry: true, moduleIds: [] },
+    { fileName: "desktop-program.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "search-program.js", type: "chunk", isEntry: true, moduleIds: [] },
   ];
 

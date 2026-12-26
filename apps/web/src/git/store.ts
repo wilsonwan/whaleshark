@@ -12,6 +12,8 @@ import {
   offerPublish,
   publishAvailability,
   publishFields,
+  reviewedCheckout,
+  checkoutChanged,
   validBase,
   type PublishDraft,
   type PullRequestState,
@@ -40,7 +42,7 @@ import {
   type Moment,
 } from "./model";
 import type {
-  BranchChoice,
+  BranchTarget,
   GitRepository,
   GitSource,
   RepositoryFields,
@@ -157,7 +159,7 @@ export interface GitStore {
   /** Commits, pushes and opens the pull request, with a written title and description. */
   publishNow: () => Promise<void>;
   branches: () => ReturnType<GitSource["branches"]>;
-  switchBranch: (branch: BranchChoice) => Promise<Outcome<WriteResult> | null>;
+  switchBranch: (branch: BranchTarget) => Promise<Outcome<WriteResult> | null>;
   startBranch: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
@@ -284,7 +286,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       const text = `${created ? "Opened" : "Pushed to"} #${pullRequest.number}.`;
       set({
         running: null,
-        form: null,
+        form: memory.formState === "closed" ? null : memory.draft,
         suggestion: null,
         notice: noticeLine(text, false),
         readError: null,
@@ -380,6 +382,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const { edits } = current;
     memory.draft = {
       ...current,
+      fallback: current.fallback || result.value.base,
       ...(edits.title === confirmed.title ? { title } : {}),
       ...(edits.body === confirmed.body ? { body } : {}),
       ...(commit && !edits.message ? { message: title } : {}),
@@ -398,28 +401,31 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       !publishAvailability(repo, moment(), snapshot, form).enabled
     )
       return;
-    await sendPublish(publishChanges(publishFields(repo, form)));
+    await sendPublish(publishChanges(publishFields(repo, form)), form);
   }
 
-  async function mayStageAll(): Promise<Outcome<boolean>> {
+  async function mayStageAll(expected?: PublishFields["expected"]): Promise<Outcome<boolean>> {
     const latest = await source.status(session);
     if (!latest.ok) return latest;
     if (source.machine() !== machine)
       return { ok: false, failure: { message: appFailures.connection_lost } };
     const repo = latest.value.repository;
+    if (checkoutChanged(repo, expected))
+      return { ok: false, failure: { message: "The checkout changed. Refresh and try again." } };
     return { ok: true, value: !!repo?.complete && repo.counts.staged === 0 };
   }
 
   async function publishChanges(fields: PublishFields) {
-    if (fields.commit?.all && !source.canAutoStage?.()) {
-      const all = await mayStageAll();
+    const automatic = fields.commit?.all && !source.canAutoStage?.();
+    if (!source.checksPublish?.() || automatic) {
+      const all = await mayStageAll(fields.expected);
       if (!all.ok) return all;
-      fields.commit.all = all.value;
+      if (automatic && fields.commit) fields.commit.all = all.value;
     }
     return source.publish(session, fields);
   }
 
-  async function sendPublish(pending: Promise<Outcome<Published>>) {
+  async function sendPublish(pending: Promise<Outcome<Published>>, form?: SavedDraft) {
     set({
       running: "publish",
       notice: null,
@@ -431,7 +437,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const result = await pending;
     memory.pending = null;
     memory.result = result;
-    if (result.ok) {
+    if (result.ok && form && !result.value.created) {
+      memory.draft = { ...form, reused: result.value.pullRequest.number };
+    } else if (result.ok && form) {
       memory.formState = "closed";
       memory.draft = null;
     }
@@ -497,6 +505,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         appliedStatusTime = sentAt;
         if (outcome.ok) {
           applyStatus(outcome.value);
+          if (snapshot.reading && snapshot.reading.branch !== outcome.value.repository?.branch)
+            reads.request("directory");
           followStatus();
         } else {
           const { status } = snapshot;
@@ -667,11 +677,20 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       refusedFor = availability.reason;
       return;
     }
+    const expected = reviewedCheckout(repo, snapshot.reading);
+    const base = snapshot.reading?.suggestedBase ?? undefined;
     const work = async (): Promise<Outcome<Published>> => {
-      const proposal = await source.generate(session, { includeChanges: !clean });
+      const proposal = await source.generate(session, {
+        ...(base && { base }),
+        includeChanges: !clean,
+      });
       if (!proposal.ok && proposal.failure.code !== errorCode.unsupported) return proposal;
+      if (!base && !proposal.ok)
+        return { ok: false, failure: { message: "Choose a base branch in Publish." } };
       const { title, body } = proposal.ok ? proposal.value : { title: message, body: "" };
       return publishChanges({
+        expected,
+        base: base ?? (proposal.ok ? proposal.value.base : undefined),
         title: title.split("\n")[0]!,
         body,
         draft: false,
@@ -847,7 +866,23 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     canRefreshPullRequest: () => !!snapshot.reading?.pullRequest && source.connection() !== null,
     openPublish() {
       if (memory.formState !== "closed" || !canPublish() || !snapshot.reading) return;
-      memory.draft ??= { ...initialDraft(snapshot.reading), edits: {} };
+      const repo = repository();
+      if (!repo?.branch) return;
+      const previous = memory.draft?.expected?.branch;
+      if (previous !== repo.branch) {
+        if (previous && memory.draft) memory.otherDrafts.set(previous, memory.draft);
+        memory.draft = memory.otherDrafts.get(repo.branch) ?? null;
+        memory.otherDrafts.delete(repo.branch);
+      }
+      memory.draft = {
+        ...(memory.draft ?? {
+          ...initialDraft(snapshot.reading),
+          fallback: snapshot.reading.suggestedBase ?? undefined,
+          edits: {},
+        }),
+        expected: reviewedCheckout(repo, snapshot.reading),
+        reused: undefined,
+      };
       memory.formState = "open";
       save();
       set({ form: memory.draft });
@@ -964,7 +999,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     switchBranch: async (branch) => {
       const outcome = await write(
         "switchBranch",
-        source.canSwitch() && writable() && !branch.inUse,
+        source.canSwitch() &&
+          writable() &&
+          ("create" in branch ? source.canCreateBranch() : !branch.inUse),
         () => source.switchBranch(session, branch),
         () => null,
       );

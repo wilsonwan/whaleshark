@@ -9,11 +9,14 @@ export const onlyToolsMode = "dontAsk";
 
 /**
  * Claude Code asks the `PreToolUse` hook before every call, its own tools and those of subagents
- * included, and blocks the call when the hook does not answer. Its own tools stay listed, so that a
- * copied conversation still matches the prompt that the model's provider has cached.
+ * included, and blocks the call when the hook does not answer. Side chats and quick replies
+ * keep the built-ins listed to match the prompt cached by the model provider.
  */
 export function onlyToolsOptions(names: readonly string[]) {
-  const allowed = new Set(["ToolSearch", ...names.map((name) => prefix + name)]);
+  const allowed = new Set([
+    ...(names.length ? ["ToolSearch"] : []),
+    ...names.map((name) => prefix + name),
+  ]);
   return {
     options: {
       permissionMode: onlyToolsMode,

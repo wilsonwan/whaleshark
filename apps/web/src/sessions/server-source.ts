@@ -34,6 +34,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   changedSettingsFeature,
+  queueActionRevisionsFeature,
   changedVariablesFeature,
   replaceSideChatFeature,
   replaceVariableFeature,
@@ -57,6 +58,7 @@ import {
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
+  quickRepliesFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -134,6 +136,7 @@ export const modelCallTimeoutMs = 60_000;
 
 /** The wait before subscribing again after a subscription that failed on a live connection. */
 export const subscribeRetryMs = 5000;
+const searchRetryMs = 2000;
 
 export const unknownAgentRetryMs = 10_000;
 
@@ -313,6 +316,7 @@ function cutQuery(text: string): string {
 }
 
 interface Follow {
+  replies: Map<string, EventData<"quickReplies.changed">>;
   release?: () => void;
   listeners: Set<TimelineListener>;
   cursor: Cursor | undefined;
@@ -658,6 +662,7 @@ export function createServerSource(
           snoozeUntilLimit,
           agentPreferences,
           onlyModels,
+          quickReplies,
           promptSuggestions,
           archiveAfterMerge,
           keepAwake,
@@ -692,6 +697,7 @@ export function createServerSource(
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
+          ...(quickReplies && announces(quickRepliesFeature) && { quickReplies }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(archiveAfterMerge !== undefined &&
             announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
@@ -827,6 +833,11 @@ export function createServerSource(
   function followTimeline(session: string, follow: Follow) {
     clearTimeout(follow.retryTimer);
     if (connection === undefined || closed) return;
+    for (const [message, reply] of follow.replies) {
+      follow.replies.delete(message);
+      for (const listener of follow.listeners)
+        listener.quickReply?.({ ...reply, text: "", complete: true });
+    }
     const generation = ++follow.generation;
     const on = connection;
     follow.state = "subscribing";
@@ -1295,9 +1306,18 @@ export function createServerSource(
     let stopped = false;
     answer({ ...whose, state: "searching" });
     const sentOn = cursor?.epoch;
-    void ask("sessions.search", { query }).then((outcome) => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    function retrySoon() {
+      if (!stopped) retry = setTimeout(() => void search(true), searchRetryMs);
+    }
+    async function search(refresh: boolean) {
       if (stopped || closed) return;
-      if (outcome.outcome !== "result") return answer({ ...whose, state: "failed" });
+      const outcome = await ask("sessions.search", { query });
+      if (stopped || closed) return;
+      if (outcome.outcome !== "result") {
+        if (refresh) return retrySoon();
+        return answer({ ...whose, state: "failed" });
+      }
       const { epoch, places, sessions: entities, complete } = outcome.result;
       if (epoch !== cursor?.epoch) {
         staleReply(epoch, sentOn);
@@ -1314,9 +1334,12 @@ export function createServerSource(
           return session ? [{ session, seq, time, line }] : [];
         }),
       });
-    });
+      if (!complete) retrySoon();
+    }
+    void search(false);
     return () => {
       stopped = true;
+      clearTimeout(retry);
     };
   };
 
@@ -1378,6 +1401,15 @@ export function createServerSource(
     if (event.kind === "event" && event.name === "timeline.changed") {
       const follow = follows.get(event.data.session);
       if (follow) judgeTimeline(event.data.session, follow, event.data);
+      return;
+    }
+    if (event.kind === "event" && event.name === "quickReplies.changed") {
+      const follow = follows.get(event.data.session);
+      if (follow) {
+        if (event.data.text) follow.replies.set(event.data.message, event.data);
+        else follow.replies.delete(event.data.message);
+        for (const listener of follow.listeners) listener.quickReply?.(event.data);
+      }
       return;
     }
     if (event.kind === "event" && event.name === "sideChats.changed") {
@@ -1444,6 +1476,14 @@ export function createServerSource(
     status.source === "server" &&
     status.state.state === "connected" &&
     status.state.features.includes(feature);
+
+  function queueAction(session: string, entry: string, revision?: number) {
+    return {
+      session,
+      entry,
+      ...(announces(queueActionRevisionsFeature) && revision !== undefined && { revision }),
+    };
+  }
 
   function addedProject({ project }: Result<"projects.add">): Project {
     const { id, name, path, trust } = project;
@@ -1629,6 +1669,8 @@ export function createServerSource(
         session,
         text,
         ...(delivery !== "start" && { delivery }),
+        ...(delivery === "steer" &&
+          hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
         ...(attachments?.length && { attachments }),
         ...(again && { again }),
         ...(key && { key }),
@@ -2002,7 +2044,9 @@ export function createServerSource(
     send,
     queue: (session) =>
       call("sessions.queue", { session }, ({ entries }) =>
-        entries.map(({ id, kind, text, at, attachments, from, revision }) => ({
+        entries.map(({ id, kind, text, at, attachments, from, revision, held, reused }) => ({
+          ...(reused && { reused }),
+          ...(held && { held }),
           ...(revision !== undefined && { revision }),
           id,
           kind: kind === "steer" || kind === "follow-up" ? kind : "unknown",
@@ -2012,8 +2056,10 @@ export function createServerSource(
           ...(attachments && { attachments }),
         })),
       ),
-    unqueue: async (session, entry) =>
-      leftQueue(await call("sessions.unqueue", { session, entry }, () => undefined)),
+    unqueue: async (session, entry, revision) =>
+      leftQueue(
+        await call("sessions.unqueue", queueAction(session, entry, revision), () => undefined),
+      ),
     editQueued: async (session, entry, text, attachments, revision) => {
       const params = {
         session,
@@ -2027,8 +2073,17 @@ export function createServerSource(
     },
     moveQueued: async (session, entry, before) =>
       leftQueue(await call("sessions.moveQueued", { session, entry, before }, () => undefined)),
-    sendQueued: async (session, entry) =>
-      leftQueue(await call("sessions.sendQueued", { session, entry }, () => undefined)),
+    sendQueued: async (session, entry, revision) =>
+      leftQueue(
+        await call(
+          "sessions.sendQueued",
+          {
+            ...queueAction(session, entry, revision),
+            ...(hasFeature(status, quickRepliesFeature) && { quickReply: true as const }),
+          },
+          () => undefined,
+        ),
+      ),
     restoreQueued: (session, entry) =>
       call("sessions.restoreQueued", { session, entry }, () => undefined),
     listModels: (agent, refresh) =>
@@ -2289,6 +2344,7 @@ export function createServerSource(
         const items = new FollowedItems();
         if (before) items.start(before.page);
         follow = {
+          replies: new Map(),
           listeners: new Set([entry]),
           cursor: before?.cursor,
           items,
@@ -2310,6 +2366,8 @@ export function createServerSource(
         followTimeline(session, follow);
       }
       const followed = follow;
+      if (listener.quickReply)
+        for (const reply of follow.replies.values()) listener.quickReply(reply);
       if (followed.cursor) listener.held?.(followed.items.page());
       return () => {
         if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;

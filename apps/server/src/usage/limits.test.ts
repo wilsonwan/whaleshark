@@ -289,6 +289,7 @@ test("spend checks support and availability, and a second spend cannot race or c
   const first = cache.spend("fake");
   await expect(cache.spend("fake")).rejects.toMatchObject({ code: "session_busy" });
   clock.advance(29999);
+  cache.forget("fake");
   expect(signal?.aborted).toBe(false);
   await expect(cache.spend("fake")).rejects.toMatchObject({ code: "session_busy" });
   clock.advance(1);
@@ -589,4 +590,212 @@ test("an agent reads its limits with its variables over the inherited ones, and 
   const [read, failed] = (await cache.list()).agents;
   expect(read?.limits?.plan).toBe("/empty [secret]");
   expect(failed).toMatchObject({ state: "failed", message: "The token [secret] has no plan" });
+});
+
+test("an allowed Claude turn after a reset needs a new percentage immediately", async () => {
+  let reads = 0;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({
+      ...limits,
+      windows: [
+        { ...window, resetsAt: clock.now() + minute, percentUsed: ++reads === 1 ? 100 : 2 },
+      ],
+    }),
+  });
+  await cache.list();
+  clock.advance(minute);
+  const claude = new ClaudeLimits(
+    clock,
+    (event) => cache.merge("fake", event),
+    () => cache.latest("fake"),
+  );
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      rateLimitType: "five_hour",
+      status: "allowed",
+      resetsAt: (clock.now() + minute) / 1000,
+    },
+  });
+  expect(cache.latest("fake")?.windows[0]?.percentUsed).toBeNull();
+  expect((await cache.list(true)).agents[0]?.limits?.windows[0]?.percentUsed).toBe(2);
+  claude.close();
+});
+
+test("a Claude turn after sign-in still lets Usage read the new account", async () => {
+  const { cache, clock } = setup({ ...fakeAdapterWith({}), readLimits: async () => limits });
+  cache.forget("fake");
+  const claude = new ClaudeLimits(
+    clock,
+    (event) => cache.merge("fake", event),
+    () => cache.latest("fake"),
+  );
+  claude.message({
+    type: "rate_limit_event",
+    rate_limit_info: {
+      rateLimitType: "five_hour",
+      status: "allowed",
+      resetsAt: (clock.now() + minute) / 1000,
+    },
+  });
+  expect((await cache.list(true)).agents[0]?.limits).toEqual(limits);
+  claude.close();
+});
+
+test.each([false, true])(
+  "one reading authorizes one reset across clients, lost answer %s",
+  async (lost) => {
+    const key = "b".repeat(64);
+    let spends = 0;
+    let reads = 0;
+    const { cache } = setup({
+      ...fakeAdapterWith({}),
+      async readLimits() {
+        reads++;
+        return { ...limits, account: { key } };
+      },
+      async spendReset() {
+        spends++;
+        if (lost) throw new Error("Answer lost");
+      },
+    });
+    const read = async () => (await cache.list()).agents[0]!.resetId;
+    const id = await read();
+    expect(id).toBeTruthy();
+    expect(await read()).toBe(id);
+    const spend = () => cache.spend("fake", key, undefined, id);
+    const first = spend();
+    await expect(spend()).rejects.toMatchObject({ code: "session_busy" });
+    if (lost) await expect(first).rejects.toThrow("Answer lost");
+    else await expect(first).resolves.toMatchObject({ state: "ok" });
+    expect(reads).toBe(3);
+    expect(await read()).not.toBe(id);
+    await expect(spend()).rejects.toThrow("balance changed");
+    expect(spends).toBe(1);
+  },
+);
+
+test("a reset cannot use an expired handle or a reading from another server", async () => {
+  const account = { key: "a".repeat(64) };
+  const handle = "h".repeat(32);
+  let spends = 0;
+  const adapter = {
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      return {
+        ...limits,
+        account,
+        credits: [{ kind: "weekly" as const, count: 1, handle, expiresAt: 1 }],
+      };
+    },
+    async spendReset() {
+      spends++;
+    },
+  };
+  const { cache, clock } = setup(adapter);
+  const id = (await cache.list()).agents[0]!.resetId!;
+  const other = setup(adapter).cache;
+  await other.list();
+  await expect(other.spend("fake", account.key, undefined, id)).rejects.toThrow("balance changed");
+  clock.advance(2);
+  await expect(cache.spend("fake", account.key, handle, id)).rejects.toThrow("balance changed");
+  expect(spends).toBe(0);
+});
+
+test("a second server checks the shared balance before spending, even with a local confirmation", async () => {
+  const account = { key: "a".repeat(64) };
+  let banked = 5;
+  const adapter = {
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      return { ...limits, account, banked };
+    },
+    async spendReset() {
+      banked--;
+    },
+  };
+  const first = setup(adapter).cache;
+  const second = setup(adapter).cache;
+  const a = (await first.list()).agents[0]!.resetId!;
+  const b = (await second.list()).agents[0]!.resetId!;
+  await first.spend("fake", account.key, undefined, a);
+  await expect(second.spend("fake", account.key, undefined, b)).rejects.toThrow("balance changed");
+  expect(banked).toBe(4);
+  expect(second.latest("fake")?.banked).toBe(4);
+});
+
+test("a refresh keeps an unchanged offer and a legacy client must see the next balance", async () => {
+  const account = { key: "e".repeat(64) };
+  let banked = 5;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      return { ...limits, account, banked };
+    },
+    async spendReset() {
+      banked--;
+    },
+  });
+  const legacy = {};
+  const id = (await cache.list()).agents[0]!.resetId!;
+  clock.advance(31000);
+  expect((await cache.list(true, legacy)).agents[0]?.resetId).toBe(id);
+  await cache.spend("fake", account.key, undefined, id);
+  await expect(cache.spend("fake", account.key, undefined, undefined, legacy)).rejects.toThrow(
+    "balance changed",
+  );
+  expect(banked).toBe(4);
+  await cache.list(false, legacy);
+  await cache.spend("fake", account.key, undefined, undefined, legacy);
+  expect(banked).toBe(3);
+});
+
+test("readers see a pending reset until the updated balance arrives", async () => {
+  const account = { key: "c".repeat(64) };
+  let banked = 5;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { cache } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      return { ...limits, account, banked };
+    },
+    async spendReset() {
+      await gate;
+      banked--;
+    },
+  });
+  const id = (await cache.list()).agents[0]!.resetId!;
+  const spend = cache.spend("fake", account.key, undefined, id);
+  await tick();
+  expect((await cache.list(true)).agents[0]).toMatchObject({ state: "waiting", spendReset: false });
+  release();
+  await spend;
+  expect((await cache.list(true)).agents[0]).toMatchObject({
+    state: "ok",
+    spendReset: true,
+    limits: { banked: 4 },
+  });
+});
+
+test("independent servers give the provider the same request ID for the same balance", async () => {
+  const account = { key: "f".repeat(64) };
+  const requests = new Set<string>();
+  for (const banked of [5, 5, 4]) {
+    const { cache } = setup({
+      ...fakeAdapterWith({}),
+      async readLimits() {
+        return { ...limits, account, banked };
+      },
+      async spendReset(_options, _account, _handle, id) {
+        requests.add(id!);
+      },
+    });
+    const id = (await cache.list()).agents[0]!.resetId!;
+    await cache.spend("fake", account.key, undefined, id);
+    expect(requests.size).toBe(6 - banked);
+  }
 });

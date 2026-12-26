@@ -115,7 +115,7 @@ function setup(real = false) {
     sessionClock: clock,
     forwardSocket: real ? undefined : factory,
   });
-  function connect() {
+  function connect(legacy = false) {
     const events: KnownEvent[] = [];
     const app = { name: "test-peer", version: "1" };
     const client: ClientConnection = new ClientConnection({
@@ -143,6 +143,8 @@ function setup(real = false) {
         destroy: () => client.streamClosed(),
       },
     });
+    if (legacy)
+      client.hello.features = client.hello.features.filter((name) => name !== "portForwardFamily");
     server.open();
     client.open();
     cleanup.push(() => client.close());
@@ -176,6 +178,8 @@ test("only a valid new open for a local unarchived session can dial", async () =
   await client.call("sessions.archive", { session, archived: false });
   for (const [i, change] of [
     { host: "localhost" },
+    { family: "4" },
+    { family: 5 },
     { path: "x" },
     { machine: "x" },
     { command: "x" },
@@ -410,8 +414,40 @@ test.each([true, false])(
   },
 );
 
+test("an IPv6 link reaches only the IPv6 program when both share a port", async () => {
+  const { client, start, connect } = setup(true);
+  const session = await start();
+  const four = createServer((socket) => socket.resume().end("four"));
+  const six = createServer((socket) => socket.resume().end("six"));
+  cleanup.push(
+    () => four.close(),
+    () => six.close(),
+  );
+  four.listen(0, "127.0.0.1");
+  await once(four, "listening");
+  const address = four.address();
+  if (!address || typeof address === "string") throw new Error("Missing test listener");
+  six.listen(address.port, "::1");
+  await once(six, "listening");
+  const older = connect(true);
+  const automatic = older.open(session, address.port, endpoint(Buffer.of(1)));
+  expect(await automatic.result).toBe("ok");
+  await automatic.closed;
+  expect(Buffer.concat(automatic.received).toString()).toBe("four");
+  const source = endpoint(Buffer.of(1));
+  const handle = client.openPortForward(session, address.port, source.io, 6);
+  expect(await handle.result).toBe("ok");
+  await source.closed;
+  expect(Buffer.concat(source.received).toString()).toBe("six");
+  six.close();
+  await once(six, "close");
+  expect(await client.openPortForward(session, address.port, endpoint().io, 6).result).toBe(
+    "connect_failed",
+  );
+});
+
 test("a stream reaches a program that listens on ::1 only, and is refused where none listens", async () => {
-  const { open, start } = setup(true);
+  const { client, open, start } = setup(true);
   const session = await start();
   const service = createServer((socket) => socket.resume().end("hello"));
   cleanup.push(() => service.close());
@@ -423,6 +459,8 @@ test("a stream reaches a program that listens on ::1 only, and is refused where 
   expect(await stream.result).toBe("ok");
   await stream.closed;
   expect(Buffer.concat(stream.received).toString()).toBe("hello");
+  const ipv4 = client.openPortForward(session, address.port, endpoint().io, 4);
+  expect(await ipv4.result).toBe("connect_failed");
   service.close();
   await once(service, "close");
   expect(await open(session, address.port).result).toBe("connect_failed");

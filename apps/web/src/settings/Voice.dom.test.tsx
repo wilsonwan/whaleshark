@@ -41,7 +41,7 @@ describe("Dictation page", () => {
   async function openPage(dictation: MockDictationSource = mockDictation().dictation) {
     const rendered = renderApp({ dictation });
     act(() => openSettings("dictation"));
-    const page = await screen.findByRole("dialog", { name: "Dictation" });
+    const page = await screen.findByRole("group", { name: "Dictation" });
     return { ...rendered, page };
   }
 
@@ -54,7 +54,7 @@ describe("Dictation page", () => {
   const action = (name: string) => screen.getByRole("button", { name });
   const disabled = (button: HTMLElement) => button.getAttribute("aria-disabled") === "true";
   const newsRegion = () =>
-    screen.getByRole("dialog", { name: "Dictation" }).querySelector('[aria-live="polite"]')!;
+    screen.getByRole("group", { name: "Dictation" }).querySelector('[aria-live="polite"]')!;
   const news = () => newsRegion().textContent;
   const pressed = (group: string) =>
     within(screen.getByRole("group", { name: group }))
@@ -245,10 +245,11 @@ describe("Dictation page", () => {
       expect(
         within(dialog).getByText("It will be downloaded again the next time you use it."),
       ).toBeTruthy();
-      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await user.keyboard("{Escape}");
       await waitFor(() =>
         expect(screen.queryByRole("dialog", { name: `Delete ${nano}?` })).toBeNull(),
       );
+      expect(screen.getByRole("group", { name: "Dictation" })).toBeTruthy();
       expect(within(row(nano)).getByText(/· Downloaded$/)).toBeTruthy();
       await waitFor(() => expect(document.activeElement).toBe(button));
       await user.click(button);
@@ -321,9 +322,9 @@ describe("Dictation page", () => {
       expect(toggle().getAttribute("aria-checked")).toBe("true");
       expect(readSavedSetting("dictation.sendRecordings")).toBe(true);
       act(() => closeSettings());
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("group", { name: "Dictation" })).toBeNull());
       act(() => openSettings("dictation"));
-      await screen.findByRole("dialog", { name: "Dictation" });
+      await screen.findByRole("group", { name: "Dictation" });
       expect(pressed("Shortcut mode")).toBe("Hold");
       expect(toggle().getAttribute("aria-checked")).toBe("true");
       await user.click(toggle());
@@ -415,7 +416,7 @@ describe("Dictation page", () => {
       workspace.tools.get(build)!.dictation = there;
       workspace.tools.get("000000000002")!.dictation = voice(false);
       act(() => openSettings("dictation"));
-      await screen.findByRole("dialog", { name: "Dictation" });
+      await screen.findByRole("group", { name: "Dictation" });
       return { user, here, there };
     }
 
@@ -569,7 +570,7 @@ describe("Cloud transcription", () => {
     writeSavedSetting("dictation.with", "cloud");
     const { user } = renderApp({ dictation });
     act(() => openSettings("dictation"));
-    await dialog("Dictation");
+    await screen.findByRole("group", { name: "Dictation" });
     return user;
   }
   async function shown(provider: CloudProvider = "openai", consented = provider !== "custom") {
@@ -853,7 +854,7 @@ describe("Word list page", () => {
     const source = createMockSource({ projects: [project("p", "Example")], sessions: [] });
     const { user } = renderApp({ source, dictation });
     act(() => openSettings("word-list"));
-    await screen.findByRole("dialog", { name: "Word list" });
+    await screen.findByRole("group", { name: "Word list" });
     return { source, dictation, user };
   }
 
@@ -955,7 +956,7 @@ describe("Word list page", () => {
     const read = vi.spyOn(workspace.tools.get(machine)!.dictation, "wordList");
     const local = vi.spyOn(workspace.tools.get("local")!.dictation, "wordList");
     act(() => openSettings("projects"));
-    await screen.findByRole("dialog", { name: "Folders" });
+    await screen.findByRole("group", { name: "Folders" });
     const row = document.querySelector<HTMLElement>(`[data-project-id*="${machine}/"]`)!;
     await user.click(within(row).getByRole("button", { name: /build-linux/ }));
     await user.click(within(row).getByRole("button", { name: /^Actions for .* on build-linux$/ }));

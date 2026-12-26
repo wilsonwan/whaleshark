@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.setup
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -18,6 +19,7 @@ private const val OTHER = "abcdefabcdef"
 class ServerUpdateTest : SetupFixture() {
     private val scripts = Scripts()
     @Volatile private var serverBusy = false
+    @Volatile private var midStep = false
     private lateinit var connections: MachineConnections
     private lateinit var setup: MachineSetup
     private lateinit var update: ServerUpdate
@@ -56,7 +58,9 @@ class ServerUpdateTest : SetupFixture() {
             Reply.Success(
                 it.id,
                 Json.parseToJsonElement(
-                        if (it.method == "server.activity") """{"busy":$serverBusy}""" else entities
+                        if (it.method == "server.activity")
+                            """{"busy":$serverBusy,"midStep":$midStep}"""
+                        else entities
                     )
                     .jsonObject,
             )
@@ -85,6 +89,49 @@ class ServerUpdateTest : SetupFixture() {
     private fun handed() = scripts.calls.filter { it.startsWith("handOver") }
 
     @Test
+    fun aPressOnTheEarlierUpdateCannotChangeAReplacementAfterTheCheck() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        val shown = stage<UpdateStage.Waiting>()
+        assertEquals(true, update.busy())
+        scripts.told("$OTHER person wait 1.2.3")
+        val check = setup.probe()
+        assertTrue(check is Outcome.Checked)
+        assertEquals(OTHER, (check as Outcome.Checked).facts.update?.id)
+        stage<UpdateStage.Waiting> { it.updateId == OTHER }
+        update.updateNow(setOf("s"), shown.updateId)
+        update.cancel(shown.updateId)
+        assertFalse("hurry" in scripts.calls || "cancel" in scripts.calls)
+    }
+
+    @Test fun updateNowCannotHurryAReplacement() = replacement(true)
+
+    @Test fun cancelCannotStopAReplacement() = replacement(false)
+
+    private fun replacement(hurry: Boolean) = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        stage<UpdateStage.Waiting>()
+        val pause = LaunchPause()
+        scripts.before = { command, _ -> if (command == "probe") pause.pause() }
+        val check = async { setup.look() }
+        pause.entered.await()
+        val press =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                if (hurry) update.updateNow(setOf("s")) else update.cancel()
+            }
+        scripts.told("$OTHER person wait 1.2.3")
+        pause.resume.complete(Unit)
+        check.await()
+        press.await()
+        assertFalse("hurry" in scripts.calls || "cancel" in scripts.calls)
+    }
+
+    @Test
     fun onePressIsEnoughAndTheNewServerEndsIt() = loopback {
         computer()
         open()
@@ -93,7 +140,10 @@ class ServerUpdateTest : SetupFixture() {
         scripts.taken = "install"
         update.update()
         assertEquals(listOf("handOver person no none"), handed())
-        assertEquals(UpdateStage.Updating(keepOpen = false), stage<UpdateStage.Updating>())
+        assertEquals(
+            UpdateStage.Updating(keepOpen = false),
+            stage<UpdateStage.Updating> { it.phase == UpdateStage.Phase.INSTALLING },
+        )
         computer("1.2.3")
         scripts.told(result = "done 1.2.3 ")
         machine.retryAfterChange(machine.currentAttach)
@@ -102,25 +152,50 @@ class ServerUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun downloadWaitInstallAndRestartHaveDistinctStages() = loopback {
+        computer(state = "working")
+        scripts.told(update = "$OTHER person download 1.2.3")
+        open()
+        stage<UpdateStage.Updating> { it.phase == UpdateStage.Phase.PREPARING }
+        scripts.state("wait")
+        setup.look()
+        stage<UpdateStage.Waiting>()
+        scripts.state("install")
+        setup.look()
+        stage<UpdateStage.Updating> { it.phase == UpdateStage.Phase.INSTALLING }
+        scripts.state("check")
+        setup.look()
+        stage<UpdateStage.Updating> { it.phase == UpdateStage.Phase.RESTARTING }
+    }
+
+    @Test
     fun aBusyComputerWaitsUntilUpdateNow() = loopback {
         computer(state = "working")
         open()
         looked()
         update.update()
-        assertEquals(UpdateStage.Waiting(true, keepOpen = false), stage<UpdateStage.Waiting>())
+        val waiting = stage<UpdateStage.Waiting>()
+        assertEquals(
+            UpdateStage.Waiting(true, false, updateId = checkNotNull(waiting.updateId)),
+            waiting,
+        )
         update.updateNow(interrupt = setOf("s"))
         assertEquals("hurry", scripts.calls.last { it != "probe" })
         stage<UpdateStage.Updating>()
     }
 
     @Test
-    fun anAgentAtWorkDoesNotCountWhereTheServerLetsItGoOn() = loopback {
+    fun aResumableTurnStillHoldsTheUpdate() = loopback {
         computer(state = "working", features = listOf(SESSIONS_GO_ON))
         open()
         looked()
         update.update()
-        assertEquals(UpdateStage.Waiting(false, keepOpen = false), stage<UpdateStage.Waiting>())
-        assertEquals(false, update.busy())
+        val waiting = stage<UpdateStage.Waiting>()
+        assertEquals(
+            UpdateStage.Waiting(true, false, updateId = checkNotNull(waiting.updateId)),
+            waiting,
+        )
+        assertEquals(true, update.busy())
     }
 
     @Test
@@ -168,10 +243,21 @@ class ServerUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun automaticUpdateWaitsForTheTerminalBeforeCountingQuietTime() = loopback {
+        computer(allowed = true, busy = true)
+        open()
+        stage<UpdateStage.Waiting> { it.automatic && it.busy }
+        serverBusy = false
+        stage<UpdateStage.Waiting> { it.automatic && !it.busy }
+        serverBusy = true
+        stage<UpdateStage.Waiting> { it.automatic && it.busy }
+    }
+
+    @Test
     fun updatesByItselfWhereTheServerSaysSo() = loopback {
         computer(allowed = true)
         open()
-        stage<UpdateStage.Waiting>()
+        assertTrue(stage<UpdateStage.Waiting>().automatic)
         assertEquals(listOf("handOver itself no none"), handed())
         assertNull(setup.progress.value.result as? Outcome.Failure)
     }
@@ -189,6 +275,7 @@ class ServerUpdateTest : SetupFixture() {
         setup.setupState.first { it is SetupState.Ready }
         delay(300)
         assertTrue(handed().isEmpty())
+        if (result != null) assertEquals(1, scripts.calls.count { it == "probe" })
         update.update()
         assertEquals(listOf("handOver person no none"), handed())
     }
@@ -210,7 +297,7 @@ class ServerUpdateTest : SetupFixture() {
         computer(allowed = true)
         scripts.told(result = "failed 1.1.0 It broke.")
         open()
-        stage<UpdateStage.Waiting>()
+        assertTrue(stage<UpdateStage.Waiting>().automatic)
         assertEquals(listOf("handOver itself no none"), handed())
     }
 
@@ -299,13 +386,32 @@ class ServerUpdateTest : SetupFixture() {
         open()
         looked()
         scripts.failure = "handOver" to UPDATE_NOT_TAKEN
-        val during = async { stage<UpdateStage.Updating> { it.keepOpen } }
+        val during = async {
+            stage<UpdateStage.Updating> { it.keepOpen && it.phase == UpdateStage.Phase.PREPARING }
+            stage<UpdateStage.Updating> { it.keepOpen && it.phase == UpdateStage.Phase.INSTALLING }
+            stage<UpdateStage.Updating> { it.keepOpen && it.phase == UpdateStage.Phase.RESTARTING }
+        }
         update.update()
         during.await()
         assertEquals(
             listOf("stage", "install"),
             scripts.calls.filter { it in listOf("stage", "install") },
         )
+    }
+
+    @Test
+    fun aStepInProgressHoldsTheInstallUntilTheNextIdleReply() = loopback {
+        computer()
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        midStep = true
+        update.update()
+        stage<UpdateStage.Waiting> { it.keepOpen }
+        assertEquals(true, update.busy())
+        assertFalse("install" in scripts.calls)
+        midStep = false
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
     }
 
     @Test

@@ -33,8 +33,8 @@ test("collapsed rows count descendants across sections and expose only the reque
   const a = row("a");
   expect(row("e")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^Session d,/ })).toBeNull();
-  expect(within(a).getByText("A subagent needs you: Approval")).toBeTruthy();
-  expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
+  expect(button("A subagent needs you: Approval")).toBeTruthy();
+  expect(row("a").textContent).toContain("2 subagents running");
   expect(screen.queryByRole("button", { name: /^Session b,/ })).toBeNull();
   expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
   act(() => a.focus());
@@ -102,7 +102,7 @@ test("a done parent shows one state while a subagent needs the person, and stays
   };
   oneState();
   expect(button("Show subagents of Session a").getAttribute("aria-expanded")).toBe("false");
-  expect(screen.getByLabelText("2 subagents running")).toBeTruthy();
+  expect(row("a").textContent).toContain("2 subagents running");
   fireEvent.click(button("Show subagents of Session a"));
   oneState();
   expect(row("b").querySelector('[data-mark="asks"]')).toBeTruthy();
@@ -201,7 +201,7 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
   expect(isRefused(option)).toBe(true);
   expect(option.getAttribute("aria-description")).toBe(tooHigh);
   act(() => option.focus());
-  expect(await screen.findByText(tooHigh)).toBeTruthy();
+  expect(within(option).getByText(tooHigh)).toBeTruthy();
   await user.click(option);
   expect(change).not.toHaveBeenCalled();
   await user.click(modes.find((b) => b.ariaLabel!.startsWith("Ask for everything"))!);
@@ -601,11 +601,11 @@ describe("where a session comes from", () => {
     expect(action(1, "Edit")).toBeTruthy();
     expect(action(0, "Open session Session c")).toBeTruthy();
     await user.click(action(1, "Remove"));
-    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f");
+    expect(source.unqueue).toHaveBeenLastCalledWith("a", "f", 0);
     act(() => source.setQueue("a", [{ ...held, id: "next" }]));
     await waitFor(() => expect(rows().map((row) => row.textContent)).toContain("Removed·Undo"));
     await user.click(screen.getByRole("button", { name: "Send now" }));
-    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "next");
+    expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "next", 0);
   });
 
   const question = questionRequest();
@@ -643,4 +643,51 @@ describe("where a session comes from", () => {
     expect(lookup).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /Open session / })).toBeNull();
   });
+});
+
+test("the oldest nested request has its own button, leaving the parent and its own request available", async () => {
+  const { user } = startApp({
+    sessions: [
+      needing("a", "approval", T0, { line: { kind: "request", text: "Push the branch?" } }),
+      child,
+      needing("later", "approval", T0, {
+        parent: "a",
+        line: { kind: "request", text: "Run tests?" },
+      }),
+      needing("first", "question", T0 - minute, {
+        parent: "b",
+        line: { kind: "request", text: "Which branch?" },
+      }),
+    ],
+  });
+  const request = button("A subagent needs you: Which branch? · 1 more");
+  expect(request.textContent).toBe("Which branch?+1");
+  expect(row("a").querySelector("[data-sentence]")?.textContent).toBe("Push the branch?");
+  expect(row("a").getAttribute("aria-label")).toContain("Needs you: Approval");
+  await user.click(request);
+  expect(row("first").getAttribute("aria-current")).toBe("page");
+  await user.click(row("a"));
+  expect(row("a").getAttribute("aria-current")).toBe("page");
+});
+
+test("a secret below a folded parent uses only the safe label and opens by keyboard", async () => {
+  const { user } = startApp({
+    sessions: [
+      session("a"),
+      needing("b", "secret", T0, {
+        parent: "a",
+        line: { kind: "request", text: "Private prompt" },
+      }),
+    ],
+  });
+  const request = button("A subagent needs you: Secret");
+  expect(request.textContent).toBe("Secret");
+  expect(row("a").closest("li")!.textContent).not.toContain("Private prompt");
+  act(() => row("a").focus());
+  await user.tab();
+  expect(document.activeElement).toBe(request);
+  await user.keyboard("{Enter}");
+  expect(row("b").getAttribute("aria-current")).toBe("page");
+  expect(row("b").textContent).not.toContain("Private prompt");
+  expect(row("b").querySelector("[data-sentence]")?.textContent).toBe("Needs you: Secret");
 });

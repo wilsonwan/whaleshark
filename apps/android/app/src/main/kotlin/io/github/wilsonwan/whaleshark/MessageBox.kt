@@ -3,20 +3,18 @@ package io.github.wilsonwan.whaleshark
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,15 +44,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -67,19 +65,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
-import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 
 internal val boxShape = RoundedCornerShape(28.dp)
-private const val GROW_TIME = 260
-private const val SHRINK_TIME = 160
 private const val DISABLED_ALPHA = 0.38f
 private val messageControlPadding = 4.dp
 
@@ -129,16 +123,18 @@ internal fun MessageBox(
     textOnly: Boolean = false,
     unattachable: String? = null,
     onReturn: (() -> Unit)? = null,
-    middle: @Composable RowScope.() -> Unit = {},
+    expand: () -> Unit = {},
+    share: Float = messageMotion(open || owner.dictating, open && owner.input.focused).value,
+    middle: @Composable (Float) -> Unit = {},
     actions: @Composable RowScope.() -> Unit,
 ) {
     val input = owner.input
     val recording = owner.dictating
-    val grown = open || recording
+    val closing = !open && !recording && enabled && !busy && share > 0f
+    val travel = share * share * share * share
     val colors = MaterialTheme.colorScheme
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
-    val growth = rememberGrowth(grown, if (grown) GROW_TIME else SHRINK_TIME)
     Surface(
         modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         shape = boxShape,
@@ -157,8 +153,16 @@ internal fun MessageBox(
                 Layout({
                     DraftField(
                         input,
-                        Modifier.heightIn(max = minOf(limit, room * PANE_SHARE))
-                            .then(if (grown) Modifier else Modifier.widen(12.dp)),
+                        Modifier.heightIn(max = minOf(limit, room * PANE_SHARE)).pointerInput(
+                            closing,
+                            focus,
+                        ) {
+                            if (closing)
+                                awaitEachGesture {
+                                    awaitFirstDown(false, PointerEventPass.Initial)
+                                    focus.requestFocus()
+                                }
+                        },
                         enabled,
                         if (recording) owner.listening() else placeholder,
                         recording ||
@@ -178,10 +182,13 @@ internal fun MessageBox(
                                 input,
                                 attachable,
                                 busy,
-                                activate.takeIf { launcher },
+                                expand,
                                 unattachable,
                                 focus,
                             )
+                    }
+                    Box(Modifier.zIndex(1f)) {
+                        if (!recording) middle(share)
                     }
                     Row(
                         Modifier.padding(messageControlPadding).zIndex(1f),
@@ -189,43 +196,38 @@ internal fun MessageBox(
                         Alignment.CenterVertically,
                     ) {
                         if (recording) RecordingLevel(owner, Modifier.weight(1f))
-                        else if (grown)
-                            Row(
-                                Modifier.weight(1f).graphicsLayer { alpha = growth.share },
-                                verticalAlignment = Alignment.CenterVertically,
-                                content = middle,
-                            )
                         if (dictate != null) Dictate(owner, dictate, activate)
                         actions()
                     }
-                }) { (field, start, end), constraints ->
+                }) { (field, start, model, end), constraints ->
                     val width = constraints.maxWidth
-                    val loose = Constraints(maxWidth = width)
-                    val lead = start.measure(loose)
-                    if (grown) {
-                        val text = field.measure(Constraints.fixedWidth(width))
-                        val rest = end.measure(Constraints.fixedWidth(width - lead.width))
-                        val row = maxOf(lead.height, rest.height)
-                        val height = growth.height(text.height + row)
-                        layout(width, height) {
-                            text.placeRelative((lead.width * (1f - growth.share)).roundToInt(), 0)
-                            lead.placeRelative(0, height - row)
-                            rest.placeRelative(lead.width, height - row)
+                    val lead = start.measure(Constraints(maxWidth = width))
+                    val rest = end.measure(Constraints(maxWidth = width - lead.width))
+                    val space = width - lead.width - rest.width
+                    val choice = model.measure(Constraints(maxWidth = space))
+                    val compact = minOf(choice.width, touchTarget.roundToPx())
+                    val left = lerp(lead.width + compact, 0, travel)
+                    val right = lerp(rest.width, 0, travel)
+                    val extra = (12.dp * (1f - travel)).roundToPx()
+                    val text =
+                        field.measure(Constraints.fixedWidth(width - left - right + 2 * extra))
+                    val row = maxOf(lead.height, choice.height, rest.height)
+                    val height =
+                        when (share) {
+                            0f -> maxOf(row, text.height)
+                            1f -> text.height + row
+                            else -> {
+                                val narrow = space - compact + 2 * 12.dp.roundToPx()
+                                val small = maxOf(row, field.minIntrinsicHeight(narrow))
+                                val large = field.minIntrinsicHeight(width) + row
+                                lerp(small, large, share)
+                            }
                         }
-                    } else {
-                        val rest = end.measure(loose)
-                        val text =
-                            field.measure(
-                                Constraints.fixedWidth(
-                                    (width - lead.width - rest.width).coerceAtLeast(0)
-                                )
-                            )
-                        val height = growth.height(maxOf(text.height, lead.height, rest.height))
-                        layout(width, height) {
-                            lead.placeRelative(0, height - lead.height)
-                            text.placeRelative((lead.width * growth.share).roundToInt(), 0)
-                            rest.placeRelative(lead.width + text.width, height - rest.height)
-                        }
+                    layout(width, height) {
+                        text.placeRelative(left - extra, 0)
+                        lead.placeRelative(0, height - row)
+                        choice.placeRelative(lead.width, height - row + (row - choice.height) / 2)
+                        rest.placeRelative(width - rest.width, height - row)
                     }
                 }
             }
@@ -238,16 +240,16 @@ private fun Plus(
     input: MessageInput,
     attachable: Boolean,
     busy: Boolean,
-    activate: (() -> Unit)?,
+    expand: () -> Unit,
     unattachable: String?,
     focus: FocusRequester,
 ) {
-    var requested by remember(input) { mutableStateOf(false) }
     var open by remember(input) { mutableStateOf(false) }
     var kept by remember(input) { mutableStateOf(false) }
     var prompts by remember(input) { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     fun write(act: MessageInput.() -> Unit) {
+        expand()
         input.act()
         focus.requestFocus()
         keyboard?.show()
@@ -256,7 +258,8 @@ private fun Plus(
         if (input.listsFiles)
             PlusRow("A file from the folder", "add-project-file", LineIcons.atSign) {
                 open = false
-                write { begin('@') }
+                expand()
+                input.browseFiles()
             }
         if (input.listsSkills)
             PlusRow("Skills", "add-skill", LineIcons.wandSparkles) {
@@ -268,7 +271,8 @@ private fun Plus(
             if (draft.text.isNotEmpty() || draft.chips.isNotEmpty() || draft.excerpts.isNotEmpty())
                 PlusRow("Keep for later", "keep-message", LineIcons.clock) {
                     open = false
-                    write { exchange() }
+                    expand()
+                    input.exchange()
                 }
             if (input.kept.isNotEmpty() || input.removedKept.isNotEmpty())
                 PlusRow("Kept messages (${input.kept.size})", "kept-messages", LineIcons.archive) {
@@ -281,18 +285,10 @@ private fun Plus(
             prompts = true
         }
     }
+    val connection = input.machine.connection
+    val loading = connection != null && input.machine.agents.current(connection) == null
     val target = input.attachmentTarget()
-    if (requested && activate == null)
-        LaunchedEffect(Unit) {
-            requested = false
-            open = true
-        }
     if (busy) PlusButton("attach-off", enabled = false) {}
-    else if (activate != null)
-        PlusButton("attach") {
-            requested = true
-            activate()
-        }
     else if (target != null)
         AttachButton(
             target.agent.images,
@@ -304,6 +300,7 @@ private fun Plus(
             rows,
         ) { files, errors ->
             input.attach(target, files, errors)
+            if (files.isNotEmpty()) expand()
         }
     else {
         val refuse = {
@@ -314,9 +311,14 @@ private fun Plus(
         val sources =
             if (unattachable == null || !attachable) emptyList()
             else fileSources(true, refuse, refuse, refuse)
-        PlusMenu(open, { open = it }, sources = sources, rows = rows)
+        BackHandler(open && loading) { open = false }
+        PlusMenu(open && !loading, { open = it }, sources = sources, rows = rows)
     }
-    if (kept) KeptSheet(input, { kept = false }) { write { exchange(it) } }
+    if (kept)
+        KeptSheet(input, { kept = false }) {
+            expand()
+            input.exchange(it)
+        }
     if (prompts)
         PromptSheet(input.draft.text, { prompts = false }) { text -> write { putIn(text) } }
 }
@@ -342,38 +344,17 @@ internal fun QuietDisc(content: @Composable () -> Unit) =
         content()
     }
 
-/** Lets the fixed inner padding of a text field reach under what stands beside it. */
-private fun Modifier.widen(by: Dp) = layout { measurable, constraints ->
-    val extra = by.roundToPx()
-    val field =
-        measurable.measure(
-            constraints.copy(
-                minWidth = constraints.maxWidth + 2 * extra,
-                maxWidth = constraints.maxWidth + 2 * extra,
-            )
-        )
-    layout(constraints.maxWidth, field.height) { field.place(-extra, 0) }
-}
-
-/** Folding the phone also takes the keyboard away, shortly before it starts the activity anew. */
-private const val FOLD_PAUSE = 250L
-
-/** Calls [act] when the person puts the keyboard away, and not when something covers it. */
 @Composable
 private fun KeyboardAway(act: () -> Unit) {
     val window = LocalWindowInfo.current
-    val insets by rememberUpdatedState(WindowInsets.ime.getBottom(LocalDensity.current) > 0)
+    val visible by rememberUpdatedState(typing())
     val current by rememberUpdatedState(act)
     LaunchedEffect(window) {
         var shown = false
-        snapshotFlow { insets }
-            .collectLatest { visible ->
-                val closed = shown && !visible
-                shown = visible
-                if (closed) {
-                    delay(FOLD_PAUSE)
-                    if (window.isWindowFocused) current()
-                }
+        snapshotFlow { visible }
+            .collect {
+                if (shown && !it && window.isWindowFocused) current()
+                shown = it
             }
     }
 }
@@ -393,12 +374,17 @@ internal fun DraftField(
     onReturn: (() -> Unit)? = null,
 ) {
     val focus = LocalFocusManager.current
-    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val window = LocalWindowInfo.current
     var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val shown by rememberUpdatedState(prediction)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val typing = retain(input) { mutableStateOf(false) }
-    LaunchedEffect(typing, requester) { if (typing.value) requester.requestFocus() }
+    LaunchedEffect(typing, requester) {
+        val hidden = input.hiddenAtSize
+        input.hiddenAtSize = null
+        if (typing.value || hidden != null && hidden != window.containerSize)
+            requester.requestFocus()
+    }
     DisposableEffect(input) { onDispose { input.focus(false) } }
     val prompts by LocalSharers.current.settings.prompts.all.collectAsState()
     SideEffect {
@@ -406,7 +392,10 @@ internal fun DraftField(
         input.validate()
     }
     KeyboardAway {
-        if (input.focused && !readOnly) left?.invoke() ?: focus.clearFocus()
+        if (input.focused && !readOnly && lifecycle.currentState == Lifecycle.State.RESUMED) {
+            input.hiddenAtSize = window.containerSize
+            left?.invoke() ?: focus.clearFocus()
+        }
     }
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
@@ -417,7 +406,7 @@ internal fun DraftField(
             modifier =
                 modifier
                     .onGloballyPositioned { placed = it }
-                    .predictionSwipes(windowWidth, { placed }) { shown }
+                    .predictionSwipes(window.containerSize.width, { placed }) { shown }
                     .testTag(if (launcher) "new-session" else "message")
                     .semantics { if (launcher) contentDescription = placeholder }
                     .focusRequester(requester)

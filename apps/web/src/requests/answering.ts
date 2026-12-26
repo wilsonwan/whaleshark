@@ -42,6 +42,7 @@ type Placed = Pick<RequestSummary, "id" | "seq">;
 /** What a person has done with a request, or with several shown as one. It never holds a secret. */
 export class Answering {
   #state = untouched;
+  readonly machine: string;
   #listeners = new Set<() => void>();
   #fields: Draft[] = [];
   #instead: Draft | undefined;
@@ -50,7 +51,13 @@ export class Answering {
   #messageBox: () => Draft | undefined;
   #closed = false;
 
-  constructor(request: Placed, messageBox: () => Draft | undefined, touched: () => void) {
+  constructor(
+    machine: string,
+    request: Placed,
+    messageBox: () => Draft | undefined,
+    touched: () => void,
+  ) {
+    this.machine = machine;
     this.#touched = touched;
     this.#messageBox = messageBox;
     this.add([request]);
@@ -68,6 +75,13 @@ export class Answering {
     const { busy, taken } = this.#state;
     if (busy) return waiting.filter(({ request: id, seq }) => this.isAbout({ id, seq }));
     return waiting.filter(({ request }) => !taken.has(request));
+  }
+
+  get hasUnsentWriting() {
+    return (
+      !this.#state.wordsTaken &&
+      (this.#instead?.occupied || this.#fields.some((field) => field.occupied))
+    );
   }
 
   read = () => this.#state;
@@ -163,6 +177,17 @@ export class Answering {
 
 const kept = new WeakMap<SessionSource, Map<string, Answering>>();
 
+export function unsentAnswerCount(source: SessionSource, machine: string) {
+  const own = source.forMachine?.(machine);
+  let count = 0;
+  for (const view of new Set([source, own])) {
+    if (!view) continue;
+    for (const answer of kept.get(view)?.values() ?? [])
+      if (answer.machine === machine && answer.hasUnsentWriting) count++;
+  }
+  return count;
+}
+
 /**
   The answering of what a session waits with, whose oldest request is `request`. Once touched it is
   kept until the last request it is about closes, also while its session is not shown and while the
@@ -184,7 +209,7 @@ export function answeringOf(
     source.getState()?.sessions.some(({ id }) => id === session)
       ? draftFor(session, machine)
       : undefined;
-  const answering = new Answering(request, messageBox, () => {
+  const answering = new Answering(machine, request, messageBox, () => {
     if (tracked) return;
     tracked = true;
     bySession.set(place, answering);

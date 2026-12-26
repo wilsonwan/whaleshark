@@ -95,6 +95,7 @@ export class ImportConversation {
   #options: MovePackingOptions;
   #move: IncomingMove;
   #dir: string;
+  #choices = new Map<string, IncomingMove["chosen"]>();
   #ids = new Map<string, string>();
   readonly files = new Set<string>();
   readonly session = randomUUID();
@@ -117,7 +118,14 @@ export class ImportConversation {
   }
 
   async stage(reader: Reader, signal: AbortSignal) {
-    for (const part of this.#read(reader, false)) {
+    const header = start.parse(reader.record());
+    for (const m of header.members) {
+      if (!m.parent || !m.choice?.model) continue;
+      signal.throwIfAborted();
+      const chosen = await this.#options.choose({ agent: m.agent, mode: m.mode, ...m.choice });
+      if (chosen) this.#choices.set(m.id, chosen);
+    }
+    for (const part of this.#read(reader, false, header)) {
       signal.throwIfAborted();
       const file = join(this.#dir, "media", part.path);
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -142,13 +150,13 @@ export class ImportConversation {
     }
   }
 
-  *#read(reader: Reader, commit: boolean) {
+  *#read(reader: Reader, commit: boolean, header = start.parse(reader.record())) {
     const { db, now } = this.#options;
     const move = this.#move;
     const store = new SessionStore(db);
     const links = new LinkStore(db);
     const attachments = new AttachmentStore(db);
-    const { members, version: format } = start.parse(reader.record());
+    const { members, version: format } = header;
     if (format === 1 && members.some((member) => member.queue))
       throw new MoveProblem(
         "Update the sending computer before moving a session with queued messages so their senders are kept.",
@@ -186,14 +194,15 @@ export class ImportConversation {
           )
         ];
       check(mode);
+      const selected = m === root ? choice : this.#choices.get(m.id);
       const record: SessionRecord = {
         id,
         parent,
         agent: m === root ? choice.agent : m.agent,
         project: move.project,
         mode,
-        model: m === root ? choice.model : null,
-        thinkingLevel: m === root ? choice.thinkingLevel : null,
+        model: selected?.model ?? null,
+        thinkingLevel: selected?.thinkingLevel ?? null,
         title: m.title,
         titleByUser: m.titleByUser,
         created: m.created,

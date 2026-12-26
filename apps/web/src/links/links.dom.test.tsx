@@ -59,12 +59,17 @@ test("several pull requests show as a list, with the top of a stack first and it
   expect(screen.queryByRole("button", { name: "Watch pull request #91" })).toBeNull();
 });
 
-test("the session list shows the count and says it with the state in words", async () => {
+test("several pull requests share one icon with the count and state in its description", async () => {
   await start();
   const words = "4 pull requests, failed checks or conflicts";
   expect(screen.queryByRole("button", { name: "Show " + words })).toBeNull();
   const mark = within(screen.getByRole("list", { name: "Sessions" })).getByTitle(words);
-  expect(mark.textContent).toBe("4");
+  expect(mark.textContent).toBe("");
+  expect(mark.querySelectorAll("[data-icon]")).toHaveLength(1);
+  const entry = mark.closest("button")!;
+  expect(document.getElementById(entry.getAttribute("aria-describedby")!)?.textContent).toContain(
+    words,
+  );
   expect(mark.className).toContain("text-github-closed");
 });
 

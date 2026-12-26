@@ -531,3 +531,38 @@ test("a device that is let in is told of once, with its name and the app that le
   world.phones.answer({ pairing, letIn: true, by }, app);
   expect(world.notices[1]).toMatchObject({ title: "Pixel was let in", by });
 });
+
+test("a hub admission writes an ordinary restricted line removable without the hub", async () => {
+  let marked: string | undefined;
+  const result = world.phones.letIn({ key: phoneKey(8), name: "Pixel" }, (id) => {
+    marked = id;
+  });
+  expect(result).toEqual({ state: "let-in", id: marked });
+  expect(world.keys()).toContain(phoneLineText(marked!, Buffer.alloc(32, 8)));
+  const restarted = world.restart();
+  expect(restarted.list().phones).toMatchObject([{ id: marked, key: phoneKey(8) }]);
+  await restarted.remove({ id: marked! });
+  expect(world.keys().trim()).toBe(mine);
+});
+
+test("removal by key clears duplicate device lines and leaves a handwritten line alone", async () => {
+  const key = Buffer.alloc(32, 9);
+  const ids = ["a".repeat(32), "b".repeat(32)];
+  const hand = `ssh-ed25519 ${encodedKey(key)} mine\n`;
+  world.write(hand + ids.map((id) => phoneLineText(id, key) + "\n").join(""));
+  const ended: string[] = [];
+  for (const id of ids) world.phones.connected(id, () => ended.push(id));
+  expect(await world.phones.removeKeys([phoneKey(9)])).toEqual([phoneKey(9)]);
+  expect(ended.sort()).toEqual(ids);
+  expect(world.keys()).toBe(hand);
+  expect(await world.phones.removeKeys([phoneKey(9)])).toEqual([phoneKey(9)]);
+});
+
+test("a pairing code cannot readmit a device removed by the hub", async () => {
+  world.phones.removedByHub = (key) => key === phoneKey(2);
+  const code = await world.code(app);
+  expect(ask()).toEqual({ state: "waiting" });
+  world.phones.answer({ pairing: code.pairing, letIn: true }, app);
+  expect(phone.answers).toEqual(["failed"]);
+  expect(world.phones.list().phones).toEqual([]);
+});

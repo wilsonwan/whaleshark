@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,8 +13,340 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 class UsageScreenTest : ShellFixture() {
+    @Config(
+        qualifiers = "w400dp-h900dp-notnight-mdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    @Test
+    fun usageLight() = pictures("light")
+
+    @Config(
+        qualifiers = "w400dp-h900dp-night-mdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    @Test
+    fun usageDark() = pictures("dark")
+
+    private fun pictures(theme: String) = runTest {
+        val fake = usage {
+            features = listOf(RESET_ID)
+            usage.report = {
+                usage.report(
+                    usage.figures(input = 21000, cost = 3500000),
+                    listOf(
+                        "codex" to List(7) { 2000L to 100000L * (it + 1) },
+                        "claudecode" to List(7) { 1000L to 100000L },
+                    ),
+                    emptyList(),
+                )
+            }
+            usage.limits = buildJsonObject {
+                putJsonArray("agents") {
+                    add(
+                        usage
+                            .agentLimits(
+                                "codex",
+                                "pro",
+                                usage.window(
+                                    "five",
+                                    "5h",
+                                    18000000,
+                                    64.0,
+                                    7200000,
+                                    System.currentTimeMillis(),
+                                ),
+                                usage.window(
+                                    "week",
+                                    "Weekly",
+                                    604800000,
+                                    92.0,
+                                    180000000,
+                                    System.currentTimeMillis(),
+                                ),
+                                banked = 3,
+                            )
+                            .changed {
+                                put("spendReset", true)
+                                put("resetId", "r".repeat(32))
+                            }
+                    )
+                }
+            }
+        }
+        fun capture(page: String, node: SemanticsNodeInteraction = compose.onRoot()) {
+            val bitmap = node.captureToImage().asAndroidBitmap()
+            val out = java.io.File("build/usage").apply { mkdirs() }
+            out.resolve("after-$page-$theme.png").outputStream().use {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        awaitTag("usage-total")
+        capture("cost")
+        fun above(first: String, second: String) {
+            fun top(name: String) = compose.onNodeWithText(name).getBoundsInRoot().top
+            assertTrue(top(first) < top(second))
+        }
+        above("Codex", "Claude Code")
+        tap("usage-day-0")
+        above("Claude Code", "Codex")
+        tap("usage-tokens")
+        settle()
+        above("Codex", "Claude Code")
+        tap("usage-limits")
+        settle()
+        awaitTag("usage-plan-codex")
+        tap("usage-plan-codex")
+        settle()
+        capture("limits", compose.onNode(isDialog()))
+        tap("usage-reset-full")
+        text("account aaaaaaaaaa (office)").assertExists()
+        text("5h and Weekly").assertExists()
+        text("2 left after this reset").assertExists()
+        capture("confirm", compose.onNode(hasAnyDescendant(hasTestTag("confirm")) and isDialog()))
+        tap("confirm")
+        settle()
+        assertFalse("handle" in fake.params(reset).single())
+        tag("usage-reset-full").assertDoesNotExist()
+        dismissSheet("Codex limits")
+        fake.scoped()
+        tap("usage-refresh")
+        settle()
+        tap("usage-plan-claudecode")
+        settle()
+        capture("credits", compose.onNode(isDialog()))
+    }
+
+    private val reset = "usage.spendReset"
+
+    private fun FakeMachine.scoped(
+        id: String = "r".repeat(32),
+        enabled: Boolean = true,
+        handles: Boolean = true,
+    ) {
+        features = listOf(RESET_ID)
+        val entry =
+            usage.agentLimits(
+                "claudecode",
+                "Ultra",
+                usage.window("five", "5h", 18_000_000, 40.0, null),
+            )
+        val later = System.currentTimeMillis() + 86_400_000
+        usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    entry.changed {
+                        put("resetId", id)
+                        put("spendReset", enabled)
+                        put(
+                            "limits",
+                            entry.getValue("limits").jsonObject.changed {
+                                putJsonObject("account") {
+                                    put("key", "a".repeat(64))
+                                    put("label", "sam@example.test")
+                                }
+                                putJsonArray("credits") {
+                                    fun batch(
+                                        kind: String,
+                                        count: Long,
+                                        expires: Long?,
+                                        handle: String,
+                                    ) = addJsonObject {
+                                        put("kind", kind)
+                                        put("count", count)
+                                        put("expiresAt", expires)
+                                        if (handles) put("handle", handle.repeat(32))
+                                    }
+                                    batch("weekly", 1, null, "w")
+                                    batch("fable", 2, later + 172_800_000, "f")
+                                    batch("fable", 1, later, "e")
+                                    batch("fable", 1, later, "b")
+                                    batch("session", 1, 1, "s")
+                                }
+                            },
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    private fun TestScope.openAccount() {
+        tap("usage-limits")
+        settle()
+        tap("usage-plan-claudecode")
+        settle()
+    }
+
+    @Test
+    fun confirmOnceForTheEarliestLiveBatchEvenAcrossRotation() = runTest {
+        val fake = usage { scoped() }
+        openAccount()
+        assertEquals(
+            JsonPrimitive(true),
+            fake.params("usage.limits").last()["includeScopedCredits"],
+        )
+        text("Reset time unknown").assertExists()
+        text("No expiry reported").assertExists()
+        assertEquals(
+            2,
+            compose
+                .onAllNodesWithText("2 × Expires in", substring = true)
+                .fetchSemanticsNodes()
+                .size,
+        )
+        tag("usage-reset-session").assertDoesNotExist()
+        tap("usage-reset-weekly")
+        tap("cancel")
+        assertTrue(fake.params(reset).isEmpty())
+        tap("usage-reset-fable")
+        text("Reset Fable limits for Claude Code on sam@example.test (office)?").assertExists()
+        text("3 left after this reset").assertExists()
+        val held = fake.hold(reset)
+        tap("confirm")
+        settle()
+        text("Using reset…").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        settle()
+        text("Using reset…").assertExists()
+        assertEquals(
+            buildJsonObject {
+                put("agent", "claudecode")
+                put("accountKey", "a".repeat(64))
+                put("resetId", "r".repeat(32))
+                put("handle", "e".repeat(32))
+            },
+            fake.params(reset).single(),
+        )
+        fake.scoped("n".repeat(32))
+        held.complete(Unit)
+        settle()
+        text("Reset used.").assertExists()
+        tag("usage-reset-weekly").assertExists()
+        assertEquals(1, fake.params(reset).size)
+    }
+
+    @Test
+    fun lostReplyNeedsANewBalanceAndNeverRepeatsTheSpend() = runTest {
+        val fake = usage { scoped() }
+        openAccount()
+        val held = fake.hold(reset)
+        tap("usage-reset-weekly")
+        tap("confirm")
+        settle()
+        fake.drop()
+        settle()
+        text("Reset answer lost").assertExists()
+        text("Not connected").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        held.complete(Unit)
+        val refresh = fake.hold("usage.limits")
+        fake.scoped("n".repeat(32))
+        fake.connect()
+        settle()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        assertEquals(JsonPrimitive(true), fake.params("usage.limits").last()["refresh"])
+        refresh.complete(Unit)
+        settle()
+        tag("usage-reset-weekly").assertExists()
+        assertEquals(1, fake.params(reset).size)
+    }
+
+    @Test
+    fun aSilentConnectionTimesOutAndWaitsForTheFinishedBalance() = runTest {
+        val fake = usage { scoped() }
+        openAccount()
+        val held = fake.hold(reset)
+        tap("usage-reset-weekly")
+        tap("confirm")
+        settle()
+        val entry = fake.usage.limits.getValue("agents").jsonArray.first().jsonObject
+        fake.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    entry.changed {
+                        put("state", "waiting")
+                        put("spendReset", false)
+                    }
+                )
+            }
+        }
+        kotlinx.coroutines.delay(120_001)
+        settle()
+        text("Reset answer lost").assertExists()
+        text("Updating limits").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        fake.scoped("n".repeat(32))
+        kotlinx.coroutines.delay(2000)
+        settle()
+        tag("usage-reset-weekly").assertExists()
+        held.complete(Unit)
+        settle()
+        assertEquals(1, fake.params(reset).size)
+    }
+
+    @Test
+    fun aFailedBalanceCheckDoesNotUnlockAnotherReset() = runTest {
+        val fake = usage { scoped() }
+        openAccount()
+        fake.failNext(reset, "timed_out", "Timed out")
+        fake.failNext("usage.limits", "failed", "Try later")
+        tap("usage-reset-weekly")
+        tap("confirm")
+        settle()
+        text("Reset answer lost").assertExists()
+        text("Refresh limits to use a reset").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        assertEquals(1, fake.params(reset).size)
+    }
+
+    @Test
+    fun anOfflineAccountStillOpensAndCannotSpend() = runTest {
+        val fake = usage { scoped() }
+        tap("usage-limits")
+        settle()
+        fake.drop()
+        settle()
+        tap("usage-plan-claudecode")
+        text("Not connected").assertExists()
+        text("No expiry reported").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        assertTrue(fake.params(reset).isEmpty())
+    }
+
+    @Test
+    fun olderServersKeepCreditsReadableWithoutResetActions() = runTest {
+        usage {
+            scoped()
+            features = emptyList()
+        }
+        openAccount()
+        text("Update the server").assertExists()
+        text("No expiry reported").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+    }
+
+    @Test
+    fun scopedCreditsWithoutHandlesAreReadOnly() = runTest {
+        usage { scoped(handles = false) }
+        openAccount()
+        text("No usable reset reported").assertExists()
+        tag("usage-reset-weekly").assertDoesNotExist()
+        tag("usage-reset-full").assertDoesNotExist()
+    }
+
+    @Test
+    fun unsupportedAgentsShowWhyResetIsUnavailable() = runTest {
+        usage { scoped(enabled = false) }
+        openAccount()
+        text("Resets unavailable for this agent").assertExists()
+        tag("usage-reset-fable").assertDoesNotExist()
+    }
+
     private suspend fun TestScope.usage(prepare: FakeMachine.() -> Unit = {}): FakeMachine {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))

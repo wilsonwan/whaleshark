@@ -25,6 +25,7 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
@@ -99,6 +100,7 @@ import io.github.wilsonwan.whaleshark.protocol.setProjectSecret
 import io.github.wilsonwan.whaleshark.protocol.setProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.setTitleKey
 import io.github.wilsonwan.whaleshark.protocol.snoozeSession
+import io.github.wilsonwan.whaleshark.protocol.spendReset as resetCall
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
@@ -413,7 +415,22 @@ class SessionActions(
         }
 
     suspend fun usageLimits(connection: Connected, refresh: Boolean) =
-        withContext(dispatcher) { client.call(limitsCall(refresh), writeOn = connection) }
+        withContext(dispatcher) {
+            client.call(limitsCall(refresh, scoped = true), writeOn = connection)
+        }
+
+    suspend fun spendReset(
+        connection: Connected,
+        agent: String,
+        accountKey: String,
+        resetId: String,
+        handle: String?,
+    ) =
+        withContext(dispatcher) {
+            kotlinx.coroutines.withTimeoutOrNull(120.seconds) {
+                client.call(resetCall(agent, accountKey, resetId, handle), writeOn = connection)
+            } ?: Failure("The reset answer was lost.", replyLost = true)
+        }
 
     suspend fun readComputerUse(connection: Connected) =
         withContext(dispatcher) { client.call(computerUse(), writeOn = connection) }
@@ -748,14 +765,24 @@ class SessionActions(
             )
         }
 
-        suspend fun unqueue(session: String, entry: String) =
-            client.call(unqueueMessage(session, entry), writeOn = connection)
+        private fun expectedRevision(revision: Long?) = revision.takeIf {
+            QUEUE_ACTION_REVISIONS in connection.features
+        }
+
+        suspend fun unqueue(session: String, entry: String, revision: Long? = null) =
+            client.call(
+                unqueueMessage(session, entry, expectedRevision(revision)),
+                writeOn = connection,
+            )
 
         suspend fun moveQueued(session: String, entry: String, before: String?) =
             client.call(moveQueuedMessage(session, entry, before), writeOn = connection)
 
-        suspend fun sendQueued(session: String, entry: String) =
-            client.call(sendQueuedMessage(session, entry), writeOn = connection)
+        suspend fun sendQueued(session: String, entry: String, revision: Long? = null) =
+            client.call(
+                sendQueuedMessage(session, entry, expectedRevision(revision)),
+                writeOn = connection,
+            )
 
         suspend fun restoreQueued(session: String, entry: String) =
             client.call(restoreQueuedMessage(session, entry), writeOn = connection)

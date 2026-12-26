@@ -2,6 +2,10 @@ import { serverReleaseFileName, type ServerRelease } from "@whaleshark/server-re
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { methodExamples, terminalsCreateResultSchema } from "@whaleshark/protocol";
+import { FakeSocket } from "../fake-socket";
+import * as carrier from "../ssh/carrier";
+import type { OpenCarrier } from "../server-connection";
 import { platformFor } from "../platform";
 import { killRunningSsh } from "../ssh/carrier";
 import { MachineRegistry } from "../ssh/machines";
@@ -41,7 +45,7 @@ const both = systems(ids.ubuntu, [
   { id: ids.debian, name: "Debian & more" },
 ]);
 
-function fixture(readFree?: ReadFree) {
+function fixture(readFree?: ReadFree, stayAwake?: () => () => void) {
   const windows = standInWindows(root);
   const linux = new LinuxHere({
     platform: platformFor("win32"),
@@ -52,6 +56,7 @@ function fixture(readFree?: ReadFree) {
     spawn: windows.spawn,
     backoff: fastBackoff,
     readFree,
+    stayAwake,
   });
   const machines = new MachineRegistry({
     local: linux.connection,
@@ -91,6 +96,114 @@ function installServer() {
   );
   chmodSync(join(folder, "node"), 0o755);
 }
+
+const { terminal: job } = terminalsCreateResultSchema.parse(
+  methodExamples["terminals.create"].result[3],
+);
+
+async function sleepFixture(initial: "running" | "removed" | "older" | "empty" = "empty") {
+  let socket!: FakeSocket;
+  const open: OpenCarrier = (events) => {
+    socket = new FakeSocket(events);
+    return {
+      write: (bytes) => socket.write(bytes),
+      unsentBytes: () => 0,
+      close: () => socket.end(),
+    };
+  };
+  const mock = vi
+    .spyOn(carrier, "carrierFor")
+    .mockReturnValue(Object.assign(open, { setup: vi.fn(), forgetSignIn: vi.fn() }));
+  const sleep = vi.fn();
+  const wake = vi.fn(() => sleep);
+  const { linux, machines } = fixture(undefined, wake);
+  mock.mockRestore();
+  machines.start();
+  socket.hello();
+  await vi.waitFor(() =>
+    expect(socket.requests().some((r) => r.method === "directory.subscribe")).toBe(true),
+  );
+  let seq = 1;
+  const entity = (state: string, background: object[] = []) => ({
+    kind: "session",
+    id: "s",
+    seq,
+    data: {
+      state,
+      background,
+      project: "p",
+      agent: "fake",
+      title: "",
+      created: 1,
+      lastActivity: 1,
+    },
+  });
+  expect(socket.requests().filter((r) => r.method === "terminals.list")).toHaveLength(1);
+  for (const { id, method, params } of socket.requests()) {
+    if (method === "terminals.list") {
+      expect(params).toEqual({ watch: true });
+      if (initial === "older") {
+        socket.send({ type: "reply", id, error: { code: "unknown_method", message: "too old" } });
+        continue;
+      }
+      if (initial === "removed")
+        socket.send({ type: "event", name: "terminals.removed", data: { terminal: job.id } });
+    }
+    const result =
+      method === "directory.subscribe"
+        ? { epoch: "e", seq, reset: true, entities: [entity("working")] }
+        : { terminals: initial === "empty" ? [] : [job] };
+    socket.send({ type: "reply", id, result });
+  }
+  await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce());
+  const change = (state: string, background: object[] = []) => {
+    const previous = seq++;
+    socket.send({
+      type: "event",
+      name: "directory.changed",
+      data: { epoch: "e", seq, previous, entities: [entity(state, background)] },
+    });
+  };
+  return { socket, change, wake, sleep, directory: linux.connection.directory };
+}
+
+test("Windows can sleep during approval unless a background command still runs", async () => {
+  const { change, wake, sleep, directory } = await sleepFixture("older");
+  change("needs-you");
+  expect(directory.activity).toBe("busy");
+  expect(sleep).toHaveBeenCalledOnce();
+  change("needs-you", [{ id: "b", kind: "command", text: "build", since: 1, canStop: true }]);
+  expect(wake).toHaveBeenCalledTimes(2);
+  change("needs-you");
+  expect(sleep).toHaveBeenCalledTimes(2);
+});
+
+test("a named terminal job keeps Windows awake after the turn until it closes", async () => {
+  const { socket, change, sleep } = await sleepFixture();
+  socket.send({ type: "event", name: "terminals.changed", data: { terminal: job } });
+  change("done");
+  expect(sleep).not.toHaveBeenCalled();
+  socket.send({ type: "event", name: "terminals.removed", data: { terminal: job.id } });
+  expect(sleep).toHaveBeenCalledOnce();
+});
+
+test("Windows stays awake for an existing job until it exits", async () => {
+  const { socket, change, sleep } = await sleepFixture("running");
+  change("done");
+  expect(sleep).not.toHaveBeenCalled();
+  socket.send({
+    type: "event",
+    name: "terminals.changed",
+    data: { terminal: { ...job, state: "exited", exit: { code: 0, signal: null } } },
+  });
+  expect(sleep).toHaveBeenCalledOnce();
+});
+
+test("a job removed during the first listing does not keep Windows awake", async () => {
+  const { change, sleep } = await sleepFixture("removed");
+  change("done");
+  expect(sleep).toHaveBeenCalledOnce();
+});
 
 test("says when Windows has no Linux system", async () => {
   const { machines, state, linux } = fixture();
@@ -334,8 +447,8 @@ test("the holder is one program for each system, and hears that the app is done"
   writeFileSync(join(folder, "node"), "#!/bin/sh\ncat > /dev/null\n");
   chmodSync(join(folder, "node"), 0o755);
   const holder = new Holder({ SystemRoot: "C:\\Windows" }, spawn);
-  holder.hold("Ubuntu");
-  holder.hold("Ubuntu");
+  holder.hold("Ubuntu", "1.0.0");
+  holder.hold("Ubuntu", "1.0.0");
   expect(calls).toEqual([
     [
       "cmd.exe",
@@ -346,8 +459,13 @@ test("the holder is one program for each system, and hears that the app is done"
     ],
   ]);
   const ended = new Promise((resolve) => spawned[0]!.once("exit", resolve));
+  holder.hold("Ubuntu", "2.0.0");
+  const upgraded = spawned[1];
+  const closed = upgraded && new Promise((resolve) => upgraded.once("exit", resolve));
   holder.release();
+  expect(calls).toHaveLength(2);
+  expect(await closed).toBe(0);
   expect(await ended).toBe(0);
-  holder.hold("a & calc");
-  expect(calls).toHaveLength(1);
+  holder.hold("a & calc", "2.0.0");
+  expect(calls).toHaveLength(2);
 });

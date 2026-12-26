@@ -72,8 +72,8 @@ export class PortForwards {
   open(open: StreamOpen, request: ForwardRequest): void {
     if (open.type !== "open" && open.type !== "open-phones")
       return request.refuse("invalid_params");
-    const { session, port } =
-      open.type === "open" ? open : { session: undefined, port: phoneSshPort };
+    const { session, port, family } =
+      open.type === "open" ? open : { session: undefined, port: phoneSshPort, family: 4 };
     const { clock } = this.#options;
     const deadline = clock.now() + connectMs;
     const refusal = this.#refusal(session);
@@ -88,10 +88,9 @@ export class PortForwards {
     const slot = { session, request };
     this.#slots.add(slot);
     connectStream(request, {
-      target:
-        session === undefined
-          ? { host: "127.0.0.1", port, family: 4, autoSelectFamily: false }
-          : { host: "localhost", port, lookup: loopback, autoSelectFamily: true },
+      target: family
+        ? { host: family === 6 ? "::1" : "127.0.0.1", port, family, autoSelectFamily: false }
+        : { host: "localhost", port, lookup: loopback, autoSelectFamily: true },
       clock,
       deadline,
       readSize: reservedStreamBytes,

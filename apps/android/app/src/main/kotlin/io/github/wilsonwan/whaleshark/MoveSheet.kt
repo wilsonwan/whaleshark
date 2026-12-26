@@ -31,6 +31,7 @@ private data class MoveDestination(
     val machine: Machine,
     val connection: Connected?,
     val folders: List<Project>,
+    val manual: Boolean,
     val obstacle: String?,
     val link: Boolean,
 )
@@ -41,11 +42,19 @@ private fun destination(
     source: String,
     folder: EntityData.Project,
     links: LinkedPicture,
+    compareHistory: Boolean,
 ): MoveDestination {
     val connection = machine.state() as? Connected
     val id = machine.serverId
     val directory = machine.directory()
-    val folders = directory.projects().filter { folder.matchesMove(it.data) }
+    val projects = directory.projects().filterNot { it.data.withoutFolder }
+    val matches = projects.filter { folder.matchesMove(it.data) }
+    val manual =
+        matches.isEmpty() &&
+            compareHistory &&
+            connection != null &&
+            SESSION_MOVE_HISTORY in connection.features
+    val folders = if (manual) projects else matches
     val issue = id?.let { links.moveObstacle(source, it) }
     val obstacle =
         when {
@@ -61,6 +70,7 @@ private fun destination(
         machine,
         connection,
         folders,
+        manual,
         obstacle,
         issue != null &&
             obstacle == issue &&
@@ -96,9 +106,25 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
         return
     }
     val picture = LocalHub.current?.linked?.picture?.collectAsState()?.value ?: LinkedPicture()
+    var retry by remember { mutableIntStateOf(0) }
+    val holder = rememberSaveableStateHolder()
+    val inspection by
+        key(source, connection, row.id, row.session, retry) {
+            produceState<SessionResult<MoveInspection>?>(null) {
+                value = source.moving.ask(connection, SessionMoves.inspect(row.id))
+            }
+        }
+    val result = inspection
+    val preview = (result as? SessionResult.Success)?.value
+    val compareHistory =
+        preview is MovePreview &&
+            preview.repository != null &&
+            SESSION_MOVE_HISTORY in connection.features
     val others =
         machines.otherMachines(source).map {
-            key(it.entry.id) { destination(it, id, folder, picture) }
+            key(it.entry.id) {
+                destination(it, id, folder, picture, compareHistory)
+            }
         }
     val settings = LocalOpenSettings.current
     val doors = LocalProjectDoors.current
@@ -134,16 +160,6 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
                 }
         }
     }
-    var retry by remember { mutableIntStateOf(0) }
-    val holder = rememberSaveableStateHolder()
-    val inspection by
-        key(source, connection, row.id, row.session, retry) {
-            produceState<SessionResult<MoveInspection>?>(null) {
-                value = source.moving.ask(connection, SessionMoves.inspect(row.id))
-            }
-        }
-    val result = inspection
-    val preview = (result as? SessionResult.Success)?.value
     when {
         result == null -> Text("Checking the session…")
         result is SessionResult.Failure -> MoveProblem(result.displayMessage()) { retry++ }
@@ -187,11 +203,14 @@ private fun MoveOptions(
     val remote = machine.sessions ?: return
     val connection = place.connection ?: return
     val previous = target.machine.moving.previous(row.id)?.takeIf { it.computer == there }
-    var folder by rememberSaveable {
-        mutableStateOf(previous?.folder ?: place.folders.singleOrNull()?.id)
-    }
+    var folder by
+        rememberSaveable(place.manual) {
+            val onlyMatch = if (place.manual) null else place.folders.singleOrNull()?.id
+            mutableStateOf(previous?.folder ?: onlyMatch)
+        }
     val project = place.folders.find { it.id == folder }
-    if (place.folders.size > 1 || project == null) {
+    if (place.manual) Text("We’ll compare Git histories first.")
+    if (place.manual || place.folders.size > 1 || project == null) {
         Text("Choose the folder on ${machine.name}")
         SheetGroup(Modifier.selectableGroup()) {
             for (item in place.folders) SheetRow(
@@ -219,6 +238,15 @@ private fun MoveOptions(
             )
         }
     if (repo != null && !code) Text("Code stays here.")
+    val draft = target.machine.drafts[DraftKey(target.machine.machineId, row.id)]
+    val unsent =
+        listOfNotNull(
+                "Waiting messages move on hold.".takeIf { (row.session.queue?.count ?: 0) > 0 },
+                "Draft text follows on this phone. Attachments stay here."
+                    .takeUnless { draft.empty },
+            )
+            .joinToString(" ")
+    if (unsent.isNotEmpty()) Text(unsent)
     MoveDetails("Staying here", preview.leftBehind())
     if (preview.bytes > MAX_SESSION_MOVE_BYTES) {
         Text("The conversation is too large to move. The limit is 1 GB.")
@@ -227,7 +255,10 @@ private fun MoveOptions(
     if (estimate > MAX_SESSION_MOVE_BYTES)
         Text("The estimate is over 1 GB. The computers will check the actual size before sending.")
     val bytes = preview.bytes
-    val agents = remote.agents.listed(connection)
+    val agents =
+        remote.agents.listed(connection)?.let {
+            offeredAgents(it, remote.agentPreferences.current, null)
+        }
     val ready = agents.orEmpty().filter { it.state == AgentState.READY }
     var chosen by rememberSaveable { mutableStateOf(previous?.agent) }
     var refused by remember { mutableStateOf<String?>(null) }
@@ -237,7 +268,31 @@ private fun MoveOptions(
     val agent = current ?: ready.find { it.id == chosen && it.id != refused }
     if (current == null) {
         if (ready.isEmpty()) {
-            Text(if (agents == null) "Checking agents…" else "Set up an agent on ${machine.name}.")
+            val blocked =
+                agents?.find { it.state == AgentState.SIGNED_OUT }
+                    ?: agents?.find { it.id == row.session.agent }
+                    ?: agents?.firstOrNull()
+            val open = LocalOpenAgent.current
+            when {
+                agents == null -> Text("Checking agents…")
+                blocked == null -> Text("Set up an agent on ${machine.name}.")
+                else -> {
+                    val name = blocked.displayName.marked()
+                    val status = blocked.state.status().words.lowercase()
+                    Text(
+                        when (blocked.state) {
+                            AgentState.OUTDATED -> "$name $status"
+                            AgentState.UNKNOWN -> blocked.message?.oneLine() ?: "$name · Unknown"
+                            else -> "$name is $status"
+                        }
+                    )
+                    if (open != null)
+                        Action("Open Agents", "move-open-agent") {
+                            dismiss()
+                            open(machine.entry.id, blocked.id)
+                        }
+                }
+            }
             Action("Try again", "move-agents") { remote.agents.refresh(connection) }
             return
         }
@@ -341,6 +396,7 @@ private fun MoveOptions(
                                 row.id,
                                 MoveSelection(there, project.id, agent.id, code),
                                 reply,
+                                place.manual,
                             )
                             dismiss()
                         } else retry()

@@ -14,6 +14,8 @@ on all your computers, so that you set one up only once.
 A hub can also lead your devices to a computer that they cannot reach directly. That is off until you
 [switch it on](#reach-a-computer-through-the-hub).
 
+You can also [approve a device once](#approve-a-device-once) for computers you choose.
+
 It can also bring your computers together, so that
 [one may work on another](#let-your-computers-work-for-each-other). That is off as well. Once they are
 linked, you can [move a session to another computer](move-a-session.md).
@@ -118,6 +120,40 @@ says where it can be reached now, on your network and in Tailscale, and the comp
 uses such an address only when the hub shows one of the host keys there that it had when the computer
 joined.
 
+## Approve a device once
+
+This needs a version of the app and servers that supports devices of the hub. Until the app offers
+the switch, let each device in separately as before.
+
+1. Connect to each computer you want to include. Once it has joined, switch on **Let in the devices
+   of my hub** there. It starts off on every computer. You can leave it off on any of them.
+2. On a device that Whaleshark let in on the hub, connect to the hub and approve the new phone or
+   desktop app for the hub. Check the device first. Pairing it or adding a key by hand alone does
+   not put it on this list.
+3. Connect the new device to the hub. It can now find the computers you included and sign in with
+   its own key. If a computer's host key differs from one it already knows, stop and check the
+   computer. A computer that is away picks up the change next time it reaches the hub.
+
+The hub can have 32 devices. Each computer also has room for 32, including ones you let in there
+yourself. If it is full, remove a device you no longer use.
+
+### Take a device away
+
+On the phone or in the desktop app, connect to the hub and remove the device from the hub's list.
+Use another device if you are removing the one in your hand. This ends its connections and takes
+away access on the hub and each computer with the switch on, even where you let it in separately
+before. **Still to do on moon** means moon has yet to confirm. Until it does, the device may still
+get in there. Only approving it again at the hub brings it back on the list.
+
+If a computer reports the same key on a line you wrote yourself, remove that line yourself from
+`~/.ssh/authorized_keys` there. Check computers you left out separately. This switch and removal
+do not change the rules of Tailscale SSH.
+
+Switch off, remove a computer, change hubs or turn off the hub, and the lines that came from the
+hub go away. Review which devices would lose access first, especially the one you are using.
+Choose the ones to keep on that computer. They become devices you let in there yourself. Lines
+that were already there stay. A new hub needs its own approval on each computer.
+
 ## Reach a computer through the hub
 
 Your laptop or phone is away from home, and a computer there has no address that it can reach. When
@@ -142,7 +178,7 @@ switch it off there.
 - The computer needs an SSH server. One without it, such as a Windows computer that only runs the app,
   cannot be reached like this.
 - The hub leads to a computer only when this app has been connected to it before, or another of your
-  devices let it in, because the app must know the host key.
+  devices let it in, or it got its first host key from the hub as an approved device.
 - The SSH server of the computer sees these connections as coming from the computer itself
   (127.0.0.1), so its rules by address do not see the real device.
 - Another of your devices does not use this before you say so there, on its **Hub** page.
@@ -239,33 +275,37 @@ can reach further than that computer. This counts most for the hub itself.
 - When it leads to your computers, it sees which device reaches which computer, when, and how much
   goes through. It does not see what that is: the app and the computer speak SSH with each other
   through it, and the app checks the host key of the computer as always.
-- It has no key to your other computers. It cannot open them, read your code there or answer for you.
+- With **Let in the devices of my hub** on, whoever controls the hub, or one approved device,
+  can let further devices in on these computers. The hub knows the devices' public keys and names,
+  who approved them and when, and the addresses and host keys of the computers that opt in.
+  Trust the hub and each device you approve as much as those computers.
+- With this switch off, being the hub gives it no key to that computer and no way to open it.
 - When MCP servers run on it, the hub also sees what the agents on your computers send to these servers,
   and what the servers return. It keeps their keys and sign-ins. It keeps nothing of the calls, only
   which computer last used which server, and when.
-- A computer that has joined can do four things on the hub, and only in its own name: hand over notices,
+- A computer that has joined can hand over its own notices, ask for the device list,
   use the MCP servers that you allow it, let the hub lead your devices to it, and be led to another
-  computer that has joined. It cannot open the
-  hub, read the notices of others, change the list of servers or read their keys.
+  computer that has joined. Its membership key cannot open the hub, read the notices of others,
+  change the list of servers or read their keys.
 - When you [link your computers](#let-your-computers-work-for-each-other), the hub can lead one to
   another. It sees which computer reaches which, when, and how much goes through, and not what that is.
-  Each of the two computers knows the key of the other from your app and not from the hub. So the hub
-  cannot take the place of one of them, and cannot start, read or change anything there. That is
+  Each of the two computers knows the key of the other from your app and not from the hub. With device
+  approval off, leading a connection alone gives the hub no access to either computer. That is
   different when you let the agents of the hub itself use your other computers: whoever controls the hub
   can then do the same.
 - To lead them, the hub lets a computer that has joined knock at the SSH server of another one that has
   **Reach my computers through the hub** on. It gets no further than the sign-in there without a key.
 
 So someone who takes over your hub can read these notices, hold them back, or invent some. They can also
-read and change what goes to and from the MCP servers there, and use the keys of these servers. The hub
-itself cannot open your other computers. While it leads to them, it can knock at the SSH server of each,
-as anyone on the same network can, and cut or delay these connections. Agents read what the MCP servers
+read and change what goes to and from the MCP servers there, and use the keys of these servers.
+While the hub leads to other computers, it can knock at the SSH server of each, as anyone on the
+same network can, and cut or delay these connections. Agents read what the MCP servers
 return, so a false answer can mislead an agent there. The question before an agent uses a tool still
 comes from the computer where the session runs. When a notice surprises you, open the session: the app
 shows what the computer itself says.
 
 Each computer makes a key of its own for this and never sends the private half. The hub keeps the
-public half in `~/.ssh/authorized_keys`, on a line that allows nothing but these four things. A
+public half in `~/.ssh/authorized_keys`, on a line that allows only these tasks. A
 computer that takes work keeps one such line for each computer that may use it. That line runs one
 program of Whaleshark and nothing else: no terminal, no files and no other connections.
 [Tailscale SSH](#when-the-hub-uses-tailscale-ssh) does not read this file and goes by the rules of your

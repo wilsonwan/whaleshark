@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  decodeDesktopInput,
   decodeDeviceAnswer,
   decodeDeviceInput,
   errorCode,
@@ -19,6 +20,8 @@ import { BuildOpens } from "./build-opens.ts";
 import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceUses } from "./device-use.ts";
 import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
+import { Desktops, desktopId, type DesktopOptions } from "./desktops.ts";
+import { DesktopView } from "./desktop-view.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
 import { PhoneCare } from "./phone-care.ts";
@@ -36,6 +39,7 @@ const maxServerViews = 16;
 const slowForMs = 5 * 60_000;
 
 export interface DevicesOptions {
+  desktops?: DesktopOptions;
   platform: DevicePlatform;
   clock: SessionClock;
   log(line: string): void;
@@ -58,6 +62,8 @@ interface View {
   /** Called after it was removed. */
   ended(reason: DeviceEnding): void;
   video?: SharedVideo;
+  desktop?: DesktopView;
+  leave?: () => void;
 }
 
 /** Gets the video of a device in the server itself, and never single images. */
@@ -78,6 +84,10 @@ export class Devices {
   readonly #views = new Set<View>();
   readonly #videos = new Map<string, SharedVideo>();
   readonly #slowUntil = new Map<string, number>();
+  readonly desktops: Desktops | undefined;
+  readonly #closing = new Set<Promise<void>>();
+  readonly #desktopWatchers = new Set<(list: DeviceList) => void>();
+  #desktopList: DeviceList | undefined;
   readonly uses: DeviceUses;
   readonly starts: EmulatorStarts;
   readonly opens: BuildOpens;
@@ -93,9 +103,20 @@ export class Devices {
       clock: options.clock,
       isWorking: options.isWorking,
       isHeld: (device) =>
-        [...this.#views].some((view) => view.device === device && view.fingers.areDown),
+        [...this.#views].some(
+          (view) => view.device === device && (view.fingers.areDown || view.desktop?.held),
+        ),
       changed: () => this.#tell(),
     });
+    if (options.desktops)
+      this.desktops = new Desktops({
+        ...options.desktops,
+        clock: options.clock,
+        uses: this.uses,
+        memory: options.memory,
+        log: (line) => options.log(line),
+        changed: () => this.#tell(),
+      });
     const isViewed = (device: string) => [...this.#views].some((view) => view.device === device);
     const isUsedByAgent = (device: string) => this.uses.of(device) !== undefined;
     this.starts = new EmulatorStarts({
@@ -132,12 +153,14 @@ export class Devices {
    * Follows the devices until `stop`. `list` resolves once they are known, and `changed` gets each
    * later list.
    */
-  follow(changed: (list: DeviceList) => void = () => {}): Following {
+  follow(changed: (list: DeviceList) => void = () => {}, desktop = false): Following {
+    const watchers = desktop ? this.#desktopWatchers : this.#watchers;
+    const latest = () => (desktop ? this.#desktopList : this.#list);
     let isKnown = false;
     let known: (list: DeviceList) => void = () => {};
     const first = new Promise<DeviceList>((resolve) => (known = resolve));
     const watcher = (list: DeviceList) => (isKnown ? changed(list) : known(list));
-    this.#watchers.add(watcher);
+    watchers.add(watcher);
     this.#stopFollowing ??= this.#options.platform.watch((tools, devices, emulators, setup) => {
       this.#found = {
         tools,
@@ -147,14 +170,16 @@ export class Devices {
       };
       this.#tell();
     });
-    if (this.#list) known(this.#list);
+    const current = latest();
+    if (current) known(current);
     const list = first.then((value) => {
       isKnown = true;
-      return this.#list ?? value;
+      return latest() ?? value;
     });
     const stop = () => {
       known({ tools: "ready", devices: [] });
-      if (this.#watchers.delete(watcher) && this.#watchers.size === 0) this.#unfollow();
+      if (watchers.delete(watcher) && !this.#watchers.size && !this.#desktopWatchers.size)
+        this.#unfollow();
     };
     return { list, stop };
   }
@@ -177,10 +202,14 @@ export class Devices {
         };
       }),
     });
-    if (isDeepStrictEqual(next, this.#list)) return;
+    const all = this.desktops?.shown(next) ?? next;
+    const changed = !isDeepStrictEqual(next, this.#list);
+    if (!changed && isDeepStrictEqual(all, this.#desktopList)) return;
     this.#list = next;
-    this.#endGone(next.devices);
-    for (const each of this.#watchers) each(next);
+    this.#desktopList = all;
+    this.#endGone([...next.devices, ...all.devices.filter((d) => d.kind === "desktop")]);
+    if (changed) for (const each of this.#watchers) each(next);
+    for (const each of this.#desktopWatchers) each(all);
   }
 
   async list(): Promise<DeviceList> {
@@ -219,7 +248,10 @@ export class Devices {
   ): Promise<void> {
     const { list, stop } = this.follow();
     try {
-      const device = (await list).devices.find(({ id }) => id === params.device);
+      const known = await list;
+      const device = (
+        desktopId(params.device) ? (this.desktops?.rows() ?? []) : known.devices
+      ).find(({ id }) => id === params.device);
       if (!device) throw new MethodError(errorCode.notFound, "This device is not there any more.");
       if (device.state !== "ready")
         throw new MethodError(errorCode.failed, "This device does not show its screen yet.");
@@ -265,6 +297,7 @@ export class Devices {
   }
 
   #begin(view: View): void {
+    if (!this.#views.has(view)) return;
     const isSlow = (this.#slowUntil.get(view.device) ?? 0) > this.#options.clock.now();
     this.#show(view, isSlow && view.quality === "high" ? "low" : view.quality);
   }
@@ -276,13 +309,16 @@ export class Devices {
   ): View {
     const line = new PictureLine({
       write: (data) => transfers.write(transfer, data),
-      renew: (waitMs) => view.video?.renew(waitMs),
+      renew: (waitMs) => {
+        if (view.desktop) view.desktop.renew();
+        else view.video?.renew(waitMs);
+      },
       slow: () => this.#showSmaller(view),
     });
     const view: View = {
       device,
       client: { transfers, transfer },
-      quality: this.#options.platform.video ? quality : "still",
+      quality: desktopId(device) || this.#options.platform.video ? quality : "still",
       below: (failed) => (failed === "still" ? undefined : "still"),
       line,
       fingers: new Fingers(),
@@ -294,10 +330,25 @@ export class Devices {
     };
     const received = (data: Uint8Array) => {
       const answer = decodeDeviceAnswer(data);
-      if (answer?.type === "confirm") line.confirm(answer.received);
+      if (answer?.type === "confirm") {
+        const busy = !line.isIdle;
+        line.confirm(answer.received);
+        if (busy && line.isIdle) view.desktop?.confirm();
+      }
       if (answer?.type === "renew") line.restart();
       const input = answer ? undefined : decodeDeviceInput(data);
-      if (input) this.#act(view, input);
+      if (view.desktop) {
+        const action = input ?? decodeDesktopInput(data);
+        if (
+          !action ||
+          action.type === "rotate" ||
+          (action.type === "key" && ["home", "back", "recents"].includes(action.key)) ||
+          (action.type === "touch" && (action.finger !== 0 || !view.fingers.touch(action)))
+        )
+          return;
+        view.desktop.act(action);
+        this.uses.touched(device);
+      } else if (input) this.#act(view, input);
     };
     if (!transfers.open(transfer, () => this.#remove(view), received))
       throw new MethodError(
@@ -323,11 +374,14 @@ export class Devices {
     this.opens.stop();
     const { setup } = this.#options.platform;
     const closed = [
+      ...this.#closing,
+      this.desktops?.close() ?? Promise.resolve(),
       this.starts.close(),
       this.#care?.stop() ?? Promise.resolve(),
       setup?.close() ?? Promise.resolve(),
     ];
     this.#watchers.clear();
+    this.#desktopWatchers.clear();
     this.#unfollow();
     await Promise.all(closed);
   }
@@ -337,12 +391,25 @@ export class Devices {
     this.#stopFollowing = undefined;
     this.#found = undefined;
     this.#list = undefined;
+    this.#desktopList = undefined;
   }
 
   #show(view: View, quality: DeviceQuality): void {
     if (!this.#views.has(view)) return;
-    this.#leave(view);
     view.quality = quality;
+    if (view.desktop) {
+      view.desktop.lower();
+      return;
+    }
+    this.#leave(view);
+    if (desktopId(view.device) && this.desktops && view.line instanceof PictureLine) {
+      const { path, leave, keepClipboard } = this.desktops.watch(view.device);
+      view.leave = leave;
+      view.desktop = new DesktopView(path, quality, view.line, keepClipboard, () =>
+        this.#end(view, "failed"),
+      );
+      return;
+    }
     const key = `${quality} ${view.device}`;
     view.video = this.#videos.get(key) ?? this.#video(view.device, quality);
     this.#videos.set(key, view.video);
@@ -358,6 +425,13 @@ export class Devices {
   }
 
   #leave(view: View): void {
+    if (view.desktop) {
+      const closed = view.desktop.stop();
+      this.#closing.add(closed);
+      void closed.then(() => this.#closing.delete(closed));
+      view.leave?.();
+      delete view.desktop;
+    }
     const { video, fingers } = view;
     if (!video) return;
     for (const touch of fingers.lift()) video.act(touch);

@@ -1,5 +1,6 @@
 import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions";
+import { checkoutChanged } from "./publish";
 import { commit, push, type MockRepository } from "./mock-repository";
 import type { LinkedPullRequest, Published, PublishFields, PullRequestReading } from "./source";
 
@@ -80,6 +81,8 @@ export function publishSample(
   fields: PublishFields,
   number: number,
 ): Outcome<Published> {
+  if (checkoutChanged(repo, fields.expected))
+    return failed("The checkout changed.", errorCode.gitFailed);
   const base = fields.base ?? repo.suggestedBase ?? "develop";
   if (base === repo.branch)
     return failed("The base and head branches are the same.", errorCode.sameBranch);

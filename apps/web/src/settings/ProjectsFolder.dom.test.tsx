@@ -12,7 +12,7 @@ test("the folder for new projects can be changed and put back", async () => {
   const source = createMockSource({ projects: [], sessions: [], folders: tree() });
   const { user } = renderApp({ source });
   act(() => openSettings("projects"));
-  const page = within(await screen.findByRole("dialog", { name: "Folders" }));
+  const page = within(await screen.findByRole("group", { name: "Folders" }));
   const says = (path: string) => page.findByText(`New folders and clones go into ${path}`);
   expect(await says("~/projects")).toBeTruthy();
   expect(page.queryByRole("button", { name: "Use default" })).toBeNull();
@@ -33,6 +33,6 @@ test("a server that does not know the setting shows no row", async () => {
   }).getState()!.settings!;
   renderApp({ source: createMockSource({ projects: [], sessions: [], settings }) });
   act(() => openSettings("projects"));
-  await screen.findByRole("dialog", { name: "Folders" });
+  await screen.findByRole("group", { name: "Folders" });
   expect(screen.queryByText(/^New folders and clones go into/)).toBeNull();
 });

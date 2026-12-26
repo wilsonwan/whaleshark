@@ -613,6 +613,15 @@ test("ready bytes and pending reads each reserve space exactly once while the ca
   client.close();
 });
 
+test("an older server never receives an IPv6 open", () => {
+  const { client, connect, written } = setup();
+  connect();
+  expect(() => client.openPortForward("s", 80, source().endpoint, 6)).toThrow();
+  expect(written).toEqual([]);
+  client.openPortForward("s", 80, source().endpoint);
+  expect(raw(written[0]!)).toEqual({ type: "open", session: "s", port: 80, stream: 1 });
+});
+
 test("a stream for phones needs both sides to know it", () => {
   const { client, connect, written, send } = setup();
   connect(["portForwardStreams", "phoneDoor"]);

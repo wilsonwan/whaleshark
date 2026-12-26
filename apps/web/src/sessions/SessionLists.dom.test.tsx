@@ -48,7 +48,7 @@ function mark(title: string) {
 }
 
 const headings = () =>
-  within(sidebar())
+  within(list("Sessions"))
     .getAllByRole("heading")
     .map((heading) => heading.textContent);
 
@@ -69,9 +69,11 @@ describe("rows", () => {
     ]);
     const fix = row("Fix the build");
     expect(fix.textContent).toContain("Fix the build");
-    expect(fix.textContent).toContain("5m");
+    const time = document.getElementById(fix.getAttribute("aria-details")!)!;
+    expect(time.textContent).toBe("5m");
+    expect(time.classList.contains("sr-only")).toBe(true);
     expect(sentence("Fix the build").textContent).toBe("Idle");
-    expect(fix.querySelector('[data-project-icon="tile"]')).toBeTruthy();
+    expect(fix.querySelector("[data-project-icon]")).toBeTruthy();
     expect(fix.getAttribute("aria-label")).toBe("Fix the build, api-gateway, Sample agent, Idle");
     expect(row("Both").getAttribute("aria-label")).toBe(
       "Both, whaleshark, Sample agent, Idle, unread, pinned",
@@ -213,7 +215,7 @@ describe("rows", () => {
     }
   });
 
-  test("only a new session and one that needs the person is bold, and the agents before stand behind", () => {
+  test("only new and waiting sessions are bold and earlier agents move into the description", () => {
     start([
       session("a", { title: "Read" }),
       session("b", { title: "New", unread: true }),
@@ -231,7 +233,8 @@ describe("rows", () => {
     const agents = [
       ...row("Handed").querySelectorAll<HTMLElement>("[data-earlier-agent],[data-agent]"),
     ].map(({ dataset }) => dataset.earlierAgent ?? dataset.agent);
-    expect(agents).toEqual(["grok", "opencode", "codex", "claudecode"]);
+    expect(agents).toEqual([]);
+    expect(row("Handed").textContent).toContain("Before: codex, opencode, grok, pi");
   });
 
   test("show the time since last activity, which updates every minute", () => {
@@ -721,12 +724,13 @@ describe("session cards", () => {
     },
   );
 
-  test("the groups follow the setting, and a row leaves out the project its heading names", () => {
+  test("the groups follow the setting, and a row shows its folder's icon where no heading names the folder", () => {
     startCards();
     expect(headings()).toEqual(["Needs you", "Recent"]);
     expect(titles("Sessions")).toEqual(["Review", "Pinned work", "Restore"]);
     const icon = (title: string) => card(title).querySelector("[data-project-icon]");
-    expect(card("Pinned work").querySelector("[data-pinned]")).toBeTruthy();
+    expect(card("Pinned work").querySelector("[data-pinned]")).toBeNull();
+    expect(card("Pinned work").getAttribute("aria-label")).toContain("pinned");
     expect(card("Pinned work").querySelector('[data-icon="merged"]')).toBeTruthy();
     expect(icon("Pinned work")).toBeTruthy();
     act(() => writeSavedSetting("sidebar.grouping", "project"));
@@ -1415,4 +1419,69 @@ describe("row actions", () => {
       expect(pick("b")).toBeTruthy();
     });
   });
+});
+
+test("working shows active sessions including folded descendants and background work, and resets at zero", async () => {
+  const { user, source } = start([
+    session("a", { state: "working" }),
+    session("b", { parent: "a", state: "working" }),
+    session("c", { hold: { reason: "Building", until: T0 + hour } }),
+    session("d"),
+    needing("e", "approval", T0),
+    session("f", { state: "working", snoozedUntil: T0 + hour }),
+  ]);
+  const count = () => screen.getByRole("button", { name: "3 working" });
+  expect(within(sidebar()).getByRole("heading", { name: "Sessions" })).toBeTruthy();
+  expect(titles("Sessions")).not.toContain("Session b");
+  await user.click(count());
+  expect(count().getAttribute("aria-pressed")).toBe("true");
+  expect(titles("Sessions").sort()).toEqual(["Session a", "Session b", "Session c"]);
+  await user.click(count());
+  expect(titles("Sessions")).toContain("Session d");
+  expect(titles("Sessions")).not.toContain("Session b");
+  await user.click(count());
+  act(() => source.put({ sessions: [session("a"), session("b", { parent: "a" }), session("c")] }));
+  expect(screen.queryByRole("button", { name: /^\d+ working$/ })).toBeNull();
+  expect(titles("Sessions")).toContain("Session d");
+  act(() => source.put({ sessions: [session("d", { state: "working" })] }));
+  expect(screen.getByRole("button", { name: "1 working" }).getAttribute("aria-pressed")).toBe(
+    "false",
+  );
+});
+
+test("a working session that finishes keeps its rename field until the edit ends", async () => {
+  const { user, source } = start([
+    session("a", { state: "working" }),
+    session("b", { state: "working" }),
+  ]);
+  await user.click(screen.getByRole("button", { name: "2 working" }));
+  act(() => row("Session a").focus());
+  await user.keyboard("{F2}Revised");
+  const input = screen.getByRole("textbox", { name: "Session title" });
+  act(() => source.put({ sessions: [session("a", { state: "done" })] }));
+  expect(document.activeElement).toBe(input);
+  await user.keyboard("{Enter}");
+  await user.click(screen.getByRole("button", { name: "1 working" }));
+  expect(row("Revised")).toBeTruthy();
+});
+
+test("the working view expands a parent that starts after its child", async () => {
+  const { user, source } = start([session("a"), session("b", { state: "working", parent: "a" })]);
+  await user.click(screen.getByRole("button", { name: "1 working" }));
+  expect(titles("Sessions")).toEqual(["Session b"]);
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  expect(screen.getByRole("button", { name: "2 working" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  expect(titles("Sessions")).toEqual(["Session a", "Session b"]);
+  await user.click(screen.getByRole("button", { name: "Hide subagents of Session a" }));
+  expect(titles("Sessions")).toEqual(["Session a"]);
+});
+
+test("expanding a parent with only snoozed children explains where they are", async () => {
+  const { user } = start([session("a"), session("b", { parent: "a", snoozedUntil: T0 + hour })]);
+  await user.click(screen.getByRole("button", { name: "Show subagents of Session a" }));
+  expect(within(row("Session a")).getByText("In other lists").closest(".sr-only")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Hide subagents of Session a" }));
+  expect(within(row("Session a")).queryByText("In other lists")).toBeNull();
 });

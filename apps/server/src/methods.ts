@@ -6,9 +6,12 @@ import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
+  runningJob,
   fileViewsFeature,
   answerAttachmentsFeature,
   grownItemsFeature,
+  quickRepliesFeature,
+  quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
   maxTimelineSubscriptions,
@@ -102,6 +105,7 @@ import { FolderFiles } from "./going-back/folder-files.ts";
 import { PointStore } from "./going-back/store.ts";
 import { workingTrees } from "./going-back/working-tree.ts";
 import { Reading } from "./side-chats/reading.ts";
+import { Catalogue } from "./tools/catalogue.ts";
 import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
@@ -121,7 +125,7 @@ import { genAi } from "./record/genai.ts";
 import { known, record, type Attributes } from "./record/index.ts";
 import { recordHandlers } from "./record/handlers.ts";
 import { RecordReceiver } from "./record/receiver.ts";
-import { activeSender, maxQueued, Sessions } from "./sessions.ts";
+import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
@@ -558,11 +562,12 @@ function serverHandlers(
   function recheck(agent: string) {
     checks.forget(agent);
     models.forget(agent);
+    limits.forget(agent);
     setups.modelsChanged(agent);
   }
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
-      throw new MethodError(errorCode.agentUnavailable, turnedOffText);
+      throw new ActionError(errorCode.agentUnavailable, turnedOffText);
   }
   const attachments = new Attachments({
     db: parts.db,
@@ -620,6 +625,7 @@ function serverHandlers(
     limits,
     limitSettings: () => settings.values,
     computerName: () => parts.machine.shown.name,
+    linkedName: (id) => linkedWork.computers.nameOf?.(id),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
@@ -686,6 +692,8 @@ function serverHandlers(
     modeChanged: (id) => browser.withdrawControl(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
+    quickReplies: () => sideChats?.quick,
+    quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
     closeTerminals: async (id, removal) => {
       await Promise.all([
@@ -791,6 +799,7 @@ function serverHandlers(
   });
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
+    forges,
     dataDir: parts.dataDir,
     runGit,
     clock: sessionClock,
@@ -870,6 +879,11 @@ function serverHandlers(
     adapters: options.adapters,
     source: (session) => sessions.sideChatSource(session),
     usage: sessions.usage,
+    emptyTools: parts.tools.serve({
+      catalogue: new Catalogue([]),
+      sessions: () => sessions,
+      clock: sessionClock,
+    }),
     tools: parts.tools.serve({
       catalogue: sideChatCatalogue,
       sessions: () => sessions,
@@ -940,6 +954,9 @@ function serverHandlers(
   });
   const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
+    ...(process.platform === "linux" && {
+      desktops: { dataDir: parts.dataDir, directory: parts.directory },
+    }),
     notes,
     memory:
       options.memory ??
@@ -1014,7 +1031,7 @@ function serverHandlers(
     refuseTurnedOff(adapter.id);
     const check = await checks.get(adapter);
     activeSender(params);
-    if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+    if (check.state !== "ready") throw new ActionError(errorCode.agentUnavailable, check.message);
     if (params.model !== undefined) {
       await models.checkChoice(adapter, params.model, params.thinkingLevel ?? null, params.fast);
       activeSender(params);
@@ -1051,9 +1068,17 @@ function serverHandlers(
       );
     return sessions.start(params);
   }
-  function send(params: ParsedParams<"sessions.send">) {
+  function send(params: ParsedParams<"sessions.send">, call?: Call) {
     if (missions.toldInstead(params)) return {};
-    const deliver = () => sessions.send(params).pending ?? {};
+    const deliver = sessions.beforeStop(
+      params.session,
+      () =>
+        sessions.send(
+          params.quickReply && call?.features?.includes(quickRepliesFeature)
+            ? { ...params, [quickMessage]: true }
+            : params,
+        ).pending ?? {},
+    );
     const validate = scheduled(params)?.validateFolder;
     return sessions.inWorktree(
       params.session,
@@ -1148,7 +1173,17 @@ function serverHandlers(
   projectVariables.prune();
   sessions.load();
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
+  const choose: MovePackingOptions["choose"] = async (wanted) => {
+    try {
+      refuseTurnedOff(wanted.agent);
+      return await sessions.moveChoice(wanted, checks);
+    } catch (error) {
+      if (error instanceof MethodError) return;
+      throw error;
+    }
+  };
   const packing = options.movePacking?.({
+    choose,
     agentName: (id) => options.adapters.find((adapter) => adapter.id === id)?.name,
     log: parts.log,
     git: pointsGit,
@@ -1185,15 +1220,7 @@ function serverHandlers(
           return false;
         }
       },
-      choose: async (wanted) => {
-        try {
-          refuseTurnedOff(wanted.agent);
-          return await sessions.moveChoice(wanted, checks);
-        } catch (error) {
-          if (error instanceof MethodError) return;
-          throw error;
-        }
-      },
+      choose,
     });
   watches.load();
   sessions.useSchedules(schedules);
@@ -1206,8 +1233,7 @@ function serverHandlers(
     fail: parts.fail,
   });
   if (awake) {
-    const countJobs = () =>
-      awake.setJobs(terminals.list().some(({ job, state }) => job && state === "running"));
+    const countJobs = () => awake.setJobs(terminals.list().some(runningJob));
     terminals.watch(countJobs);
     countJobs();
   }
@@ -1268,6 +1294,7 @@ function serverHandlers(
     adapters: options.adapters,
     enabled: () => settings.values.updateAgents === true,
     signInEnvironment,
+    limits,
     models,
     dataDir: parts.dataDir,
     checks,
@@ -1329,6 +1356,7 @@ function serverHandlers(
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
+  const deviceHandlers = hub.useDevices(phones.phones, () => others.current());
   hub.tellAddresses(() => others.addresses());
   others.onChanged(
     hub.serveReach({
@@ -1519,6 +1547,7 @@ function serverHandlers(
     ...phones.handlers,
     ...others.handlers,
     ...hub.handlers,
+    ...deviceHandlers,
     ...computerLinks.handlers,
     ...(transfers?.handlers ?? noMoves),
     offersSessionMoves: () => transfers !== undefined,
@@ -1620,8 +1649,18 @@ function serverHandlers(
     "sessions.unqueue": (params) => sessions.unqueue(params),
     "sessions.editQueued": (params) => sessions.editQueued(params),
     "sessions.moveQueued": (params) => sessions.moveQueued(params),
-    "sessions.sendQueued": (params) =>
-      sessions.inWorktree(params.session, () => sessions.sendQueued(params).pending ?? {}),
+    "sessions.sendQueued": (params, call) =>
+      sessions.inWorktree(
+        params.session,
+        sessions.beforeStop(
+          params.session,
+          () =>
+            sessions.sendQueued(
+              params,
+              params.quickReply && call?.features?.includes(quickRepliesFeature),
+            ).pending ?? {},
+        ),
+      ),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params),
@@ -1660,15 +1699,21 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
-    "usage.limits": async (params) => {
-      const { agents } = await limits.list(params.refresh);
+    "usage.limits": async (params, call) => {
+      const { agents } = await limits.list(params.refresh, call.transfers);
       return {
         agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
       };
     },
-    "usage.spendReset": async (params) =>
+    "usage.spendReset": async (params, call) =>
       planForClient(
-        await limits.spend(params.agent, params.accountKey, params.handle),
+        await limits.spend(
+          params.agent,
+          params.accountKey,
+          params.handle,
+          params.resetId,
+          call.transfers,
+        ),
         params.handle !== undefined,
       ),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
@@ -1756,7 +1801,16 @@ function serverHandlers(
             takesGrown,
           )
         : sessions.subscribe(params, sendItems, takesGrown);
-      call.subscribe(stream, subscription.unsubscribe);
+      const stop =
+        !ofSideChat && call.features?.includes(quickRepliesFeature)
+          ? chats.quick.subscribe(params.session, (data) =>
+              call.sendEvent("quickReplies.changed", data),
+            )
+          : undefined;
+      call.subscribe(stream, () => {
+        stop?.();
+        subscription.unsubscribe();
+      });
       return subscription.result;
     },
     "timeline.unsubscribe": (params, call) => {
@@ -1801,6 +1855,7 @@ function serverHandlers(
     },
     "git.writeMessage": (params) => commitTexts.write(params),
     "git.branches": (params) => gitWriter.branches(params),
+    "git.createBranch": (params) => gitWriter.switchBranch(params, sessions),
     "git.switchBranch": (params) => gitWriter.switchBranch(params, sessions),
     "git.startBranch": (params) => gitWriter.startBranch(params),
     "links.list": (params) => pullRequests.list(params),

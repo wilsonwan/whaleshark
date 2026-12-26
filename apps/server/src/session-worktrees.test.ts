@@ -1521,6 +1521,36 @@ describe("messages sent one after the other", () => {
 });
 
 describe("what happens while a presence check runs", () => {
+  test.each(["queue", "steer", "send now"] as const)(
+    "Stop wins over %s waiting for the worktree",
+    async (delivery) => {
+      const presence = heldPresence();
+      const scene = await open({ presenceFiles: presence.files, clock: presence.clock });
+      const session = await scene.start({ hint: "Stopping" });
+      await scene.call("sessions.send", { session, text: "first" });
+      await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+      await scene.call("sessions.send", { session, text: "queued", delivery: "queue" });
+      const entry = (await scene.call("sessions.queue", { session })).entries[0]!.id;
+      presence.hold(true);
+      const sending =
+        delivery === "send now"
+          ? scene.call("sessions.sendQueued", { session, entry })
+          : scene.call("sessions.send", { session, text: "later", delivery });
+      await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+      const stopping = scene.call("sessions.stop", { session });
+      scene.agent.report({ type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      presence.hold(false);
+      presence.release();
+      await expect(sending).rejects.toMatchObject({ code: errorCode.conflict });
+      expect((await scene.data(session)).state).toBe("stopped");
+      expect(scene.agent.last().turns).toEqual(["first"]);
+      expect((await scene.call("sessions.queue", { session })).entries).toMatchObject([
+        { id: entry },
+      ]);
+    },
+  );
+
   async function queuedScene(environment?: GitEnvironment) {
     const presence = heldPresence();
     const scene = await open({

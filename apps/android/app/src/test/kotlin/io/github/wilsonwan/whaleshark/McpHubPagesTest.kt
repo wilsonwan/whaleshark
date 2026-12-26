@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -9,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMcp
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -16,6 +19,8 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 private const val SHELF = "11111111-1111-4111-8111-111111111111"
 private const val DESK = "22222222-2222-4222-8222-222222222222"
@@ -121,6 +126,29 @@ private class HubComputer(val scope: CoroutineScope, val name: String, val id: S
 }
 
 class McpHubPagesTest : ShellFixture() {
+    @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
+    fun pictureOfServers() = runTest {
+        home()
+        shared("tickets")
+        desk.servers.has("notes")
+        open()
+        val out = File("build/mcp-screens").apply { mkdirs() }
+        fun shot(name: String) {
+            val image = compose.onRoot().captureToImage().asAndroidBitmap()
+            out.resolve("$name.png").outputStream().use {
+                assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+        shot("list")
+        press("mcp-add")
+        shot("add")
+        tag("mcp-only-desk").assertDoesNotExist()
+        press("mcp-more")
+        tag("mcp-on-hub").assertIsSelected()
+        shot("more")
+    }
+
     private lateinit var shelf: HubComputer
     private lateinit var desk: HubComputer
 
@@ -153,8 +181,9 @@ class McpHubPagesTest : ShellFixture() {
         return id
     }
 
-    private suspend fun TestScope.open(on: String = "desk", hubConnected: Boolean = true) {
-        val all = mapOf("desk" to desk, "shelf" to shelf)
+    private suspend fun TestScope.open(hubConnected: Boolean = true, lamp: HubComputer? = null) {
+        val all = mutableMapOf("desk" to desk, "shelf" to shelf)
+        if (lamp != null) all["lamp"] = lamp
         for (one in all.values) {
             one.fake.mcpServers(one.servers)
             one.fake.connect()
@@ -189,9 +218,7 @@ class McpHubPagesTest : ShellFixture() {
         }
         openSettings("mcp")
         flush()
-        tap("choose-connection")
-        tap("connection-$on")
-        flush()
+        tag("choose-connection").assertDoesNotExist()
     }
 
     private fun text(value: String) = compose.onNodeWithText(value, substring = true)
@@ -219,9 +246,10 @@ class McpHubPagesTest : ShellFixture() {
         val id = shared("tickets", used = System.currentTimeMillis() - 5 * 60_000)
         desk.servers.has("notes")
         open()
-        text("Run on Shelf").assertExists()
-        text("Only on Desk").assertExists()
-        tag("mcp-m0").assertTextContains("notes")
+        text("They run on Shelf, for all your computers.").assertExists()
+        text("Only on one computer").assertExists()
+        text("notes").assertExists()
+        press("mcp-use-desk")
         tag("mcp-hub-$id")
             .assertTextContains("hub-tickets")
             .assertTextContains("Last used here 5m ago")
@@ -240,6 +268,7 @@ class McpHubPagesTest : ShellFixture() {
         home()
         val id = shared("tickets")
         open()
+        press("mcp-use-desk")
         press("mcp-hub-$id")
         text("Not yet").assertExists()
         press("mcp-hub-agent-fake")
@@ -274,14 +303,16 @@ class McpHubPagesTest : ShellFixture() {
         home()
         open()
         press("mcp-add")
+        tag("mcp-on-hub").assertDoesNotExist()
+        press("mcp-more")
         tag("mcp-on-hub").assertIsSelected()
+        press("mcp-how")
         text("The hub, Shelf, sees what agents send").assertExists()
         press("mcp-kind-program")
-        tag("mcp-only-here").assertIsSelected()
+        tag("mcp-on-hub").assertIsSelected()
         press("mcp-kind-web")
         type("mcp-name", "a".repeat(29))
         type("mcp-url", "https://tickets.example/mcp")
-        press("mcp-more")
         press("mcp-access-key")
         tag("mcp-new-on").assertDoesNotExist()
         press("mcp-save")
@@ -300,7 +331,7 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-key-save")
         assertEquals(1, shelf.asked("mcp.setSecret").size)
         assertEquals(0, desk.asked("mcp.setSecret").size)
-        text("hub-tickets").assertExists()
+        text("tickets").assertExists()
     }
 
     @Test
@@ -311,10 +342,11 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-kind-program")
         type("mcp-name", "notes")
         type("mcp-program", "notes-mcp")
-        text("with the rights of your account there").assertDoesNotExist()
-        press("mcp-on-hub")
+        press("mcp-more")
+        press("mcp-how")
         text("The program runs on Shelf with the rights of your account there.").assertExists()
-        press("mcp-only-here")
+        press("mcp-only-desk")
+        text("with the rights of your account there").assertDoesNotExist()
         press("mcp-save")
         assertEquals(1, desk.asked("mcp.add").size)
         assertEquals(0, shelf.asked("hub.mcpAdd").size)
@@ -353,6 +385,36 @@ class McpHubPagesTest : ShellFixture() {
     }
 
     @Test
+    fun movingFromTheListWarnsWhenTheOriginalDidNotHear() = runTest {
+        home()
+        val id = desk.servers.has("docs")
+        open()
+        press("mcp-move-desk-$id")
+        desk.fake.failNext("hub.mcpMove", "failed", "The disk is full.")
+        press("mcp-to-hub-save")
+        tag("mcp").assertExists()
+        text("Switch docs off there yourself.").assertExists()
+        assertEquals(1, shelf.list().size)
+        assertEquals(1, desk.list().size)
+    }
+
+    @Test
+    fun aFullHubStillAllowsAddingOnlyOnDesk() = runTest {
+        home()
+        repeat(50) { shared("docs$it") }
+        open()
+        press("mcp-add")
+        tag("mcp-save").assertIsNotEnabled()
+        press("mcp-more")
+        press("mcp-only-desk")
+        type("mcp-name", "notes")
+        type("mcp-url", "https://notes.example/mcp")
+        press("mcp-save")
+        assertEquals(1, desk.asked("mcp.add").size)
+        assertTrue(shelf.asked("hub.mcpAdd").isEmpty())
+    }
+
+    @Test
     fun aMoveThatItsComputerDidNotHearOfSaysWhatToDo() = runTest {
         home()
         val id = desk.servers.has("docs")
@@ -361,7 +423,7 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-move")
         desk.fake.failNext("hub.mcpMove", "failed", "The disk is full.")
         press("mcp-to-hub-save")
-        text("Added on the hub, but Desk did not hear of it. Switch docs off here yourself.")
+        text("Added on the hub, but Desk did not hear of it. Switch docs off there yourself.")
             .assertExists()
     }
 
@@ -369,7 +431,7 @@ class McpHubPagesTest : ShellFixture() {
     fun theHubLetsOthersUseItsOwnServerAndTakesItBack() = runTest {
         home()
         val id = shelf.servers.has("wiki")
-        open(on = "shelf")
+        open()
         text("On the hub").assertDoesNotExist()
         press("mcp-$id")
         press("mcp-hub-share")
@@ -400,17 +462,26 @@ class McpHubPagesTest : ShellFixture() {
         text("a server of Desk itself has or had the name hub-tickets").assertExists()
         press("mcp-hub-on-t1")
         assertEquals(1, desk.asked("hub.mcpLeaveOut").size)
-        press("mcp-add")
-        tag("mcp-on-hub").assertDoesNotExist()
+        tag("mcp-add").assertDoesNotExist()
+        tag("mcp-import").assertDoesNotExist()
     }
 
     @Test
     fun aHubOfAnEarlierVersionAsksForAnUpdate() = runTest {
         home()
+        val id = shelf.servers.has("wiki")
         shelf.fake.features = listOf(Hub.FEATURE)
         shelf.state = JsonObject(shelf.state - "mcp")
         open()
+        tag("mcp-add").assertDoesNotExist()
         text("The server on Shelf is too old to run MCP servers on the hub.").assertExists()
+        press("mcp-on-$id")
+        assertEquals(1, shelf.asked("mcp.update").size)
+        press("mcp-$id")
+        tag("mcp-edit").assertIsEnabled()
+        press("mcp-remove")
+        press("mcp-confirm-remove")
+        assertEquals(1, shelf.asked("mcp.remove").size)
     }
 
     @Test
@@ -464,6 +535,92 @@ class McpHubPagesTest : ShellFixture() {
         tap("session-s-desk")
         flush()
         text("The MCP server hub-tickets runs on the hub, Shelf.").assertExists()
+    }
+
+    @Test
+    fun allMovesNeedConfirmationAndLeaveTheOriginals() = runTest {
+        home()
+        desk.servers.has("notes")
+        val lamp = HubComputer(backgroundScope, "Lamp", LAMP)
+        lamp.state = desk.state
+        lamp.servers.has("wiki")
+        open(lamp = lamp)
+        press("mcp-all")
+        text("notes · Desk").assertExists()
+        text("wiki · Lamp").assertExists()
+        press("mcp-all-cancel")
+        assertTrue(shelf.asked("hub.mcpAdd").isEmpty())
+        press("mcp-all")
+        press("mcp-all-confirm")
+        assertEquals(2, shelf.asked("hub.mcpAdd").size)
+        assertEquals(1, desk.asked("hub.mcpMove").size)
+        assertEquals(1, lamp.asked("hub.mcpMove").size)
+        assertTrue(desk.asked("mcp.remove").isEmpty())
+        tag("mcp-all").assertDoesNotExist()
+        tag("mcp-move-desk-m0").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRefusedMoveStopsTheBatch() = runTest {
+        home()
+        desk.servers.has("notes")
+        desk.servers.has("wiki")
+        open()
+        press("mcp-all")
+        shelf.fake.failNext("hub.mcpAdd", "failed", "The disk is full.")
+        press("mcp-all-confirm")
+        text("The disk is full.").assertExists()
+        assertEquals(1, shelf.asked("hub.mcpAdd").size)
+        assertTrue(desk.asked("hub.mcpMove").isEmpty())
+    }
+
+    private suspend fun TestScope.chooseImport() {
+        home()
+        shelf.servers.found =
+            listOf(
+                ScriptedMcp.offer("issues", ScriptedMcp.remote())
+                    .with(
+                        "id" to JsonPrimitive("f1"),
+                        "agent" to JsonPrimitive("fake"),
+                        "file" to JsonPrimitive("settings.json"),
+                    )
+            )
+        open()
+        text("Only on one computer").assertDoesNotExist()
+        press("mcp-import")
+        loaded("mcp-found-f1")
+        press("mcp-found-f1")
+    }
+
+    @Test
+    fun aRefusedShareLeavesAnImportOnTheHubAndSaysSo() = runTest {
+        chooseImport()
+        shelf.fake.failNext("hub.mcpShare", "failed", "Try again.")
+        press("mcp-import-chosen")
+        loaded("mcp-found-f1")
+        tag("mcp-found-f1").assertTextContains("Imported, but only on the hub", substring = true)
+        assertEquals(1, shelf.list().size)
+        assertTrue(desk.list().isEmpty())
+    }
+
+    @Test
+    fun anEmptyHubImportsFromItsOwnAgents() = runTest {
+        chooseImport()
+        press("mcp-import-chosen")
+        assertEquals(1, shelf.asked("mcp.importServers").size)
+        assertEquals(1, shelf.asked("hub.mcpShare").size)
+        assertTrue(desk.asked("mcp.scanImports").isEmpty())
+    }
+
+    @Test
+    fun losingTheHubWhileAddingDoesNotChangeTheDestination() = runTest {
+        home()
+        open()
+        press("mcp-add")
+        shelf.fake.drop()
+        flush()
+        tag("mcp-save").assertIsNotEnabled()
+        assertTrue(desk.asked("mcp.add").isEmpty())
     }
 
     @Test

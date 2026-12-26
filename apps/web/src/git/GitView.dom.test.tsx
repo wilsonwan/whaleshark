@@ -83,6 +83,78 @@ test.each(["push", "publish"] as const)(
   },
 );
 
+test("offers creation last, validates as you type and creates with Enter", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
+  const trigger = screen.getByRole("combobox", { name: "Switch branch" });
+  await user.click(trigger);
+  await screen.findByRole("option", { name: "search" });
+  const input = screen.getByPlaceholderText("Search branches…");
+  const newBranch = () => screen.queryByRole("option", { name: /^New branch/ });
+  expect(newBranch()).toBeNull();
+  await user.type(input, "sea");
+  expect(screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"))).toEqual([
+    "search",
+    "New branch sea",
+  ]);
+  await user.type(input, "rch");
+  expect(newBranch()).toBeNull();
+  await user.type(input, "..");
+  expect(screen.getByRole("alert").textContent).toContain("Invalid branch name");
+  expect(newBranch()).toBeNull();
+  await user.clear(input);
+  await user.type(input, "fix/login");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("option", { name: "New branch fix/login" })).toBeTruthy();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(trigger.textContent).toBe("fix/login"));
+  expect(git.calls).toContainEqual({
+    action: "switchBranch",
+    session: "s1",
+    params: { create: "fix/login" },
+  });
+});
+
+test("only local branches block parent and child names", async () => {
+  const { user } = await startOpen({
+    repositories: { s1: repositoryOf({ branch: "feature/login" }) },
+  });
+  await loaded();
+  await user.click(screen.getByRole("combobox", { name: "Switch branch" }));
+  await screen.findByRole("option", { name: "feature/login Current" });
+  const input = screen.getByPlaceholderText("Search branches…");
+  for (const name of ["feature", "main/test"]) {
+    await user.type(input, name);
+    expect(screen.getByRole("alert").textContent).toBe("Name conflicts with a local branch");
+    expect(screen.queryByRole("option", { name: /^New branch/ })).toBeNull();
+    await user.clear(input);
+  }
+  await user.type(input, "origin");
+  expect(screen.getByRole("option", { name: "New branch origin" })).toBeTruthy();
+});
+
+test("Down and Enter select creation after a partial match", async () => {
+  const { user } = await startOpen();
+  await loaded();
+  const trigger = screen.getByRole("combobox", { name: "Switch branch" });
+  await user.click(trigger);
+  await screen.findByRole("option", { name: "search" });
+  await user.type(screen.getByPlaceholderText("Search branches…"), "sea");
+  await user.keyboard("{ArrowDown}{Enter}");
+  await waitFor(() => expect(trigger.textContent).toBe("sea"));
+});
+
+test("a switch-only server keeps the original empty result", async () => {
+  const { git, user } = await startOpen();
+  git.canCreateBranch = () => false;
+  await loaded();
+  await user.click(screen.getByRole("combobox", { name: "Switch branch" }));
+  await screen.findByRole("option", { name: "search" });
+  await user.type(screen.getByPlaceholderText("Search branches…"), "fix/login");
+  expect(await screen.findByText("No matching branches")).toBeTruthy();
+  expect(screen.queryByRole("option")).toBeNull();
+});
+
 test("switching a clean folder reads the new branch comparison and stays quiet", async () => {
   const { git, user } = await startOpen({ repositories: { s1: repositoryOf({ files: [] }) } });
   await loaded();

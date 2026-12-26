@@ -4,3 +4,4 @@ export { type Account, type GitSource, type GitStatus, useGitSource } from "./so
 export { useSessionFolderStatus, useSessionGitStatus } from "./folder-status";
 export { BranchSearch } from "./BranchSearch";
 export { StartGit, firstCommit, insideRepository } from "./StartGit";
+export { createQueue, type Queue } from "./queue";

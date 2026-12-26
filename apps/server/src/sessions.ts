@@ -33,6 +33,7 @@ import {
   maxNoticeLength,
   maxMessageAttachmentBytes,
   maxMessageAttachments,
+  startsWithCommand,
   maxMessageLength,
   subagentLimits,
   maxQueryWords,
@@ -139,6 +140,8 @@ import {
   type Unread,
 } from "./session-store.ts";
 import { cutString, fitContent } from "./item-size.ts";
+import { hasSideChats } from "./side-chats/agent.ts";
+import { quickNote, type QuickReplies } from "./side-chats/quick-replies.ts";
 import { boundedPlan } from "./plan.ts";
 import {
   closed,
@@ -149,7 +152,7 @@ import {
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
 import { filesLine, requestFiles } from "./files-together.ts";
-import { askWords, type RequestContext } from "./request-words.ts";
+import { askWords, startApproval, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
@@ -318,6 +321,7 @@ export interface SideChatSource {
 export interface SessionsProjects {
   get(id: string):
     | {
+        name?: string;
         path: string;
         trust: ProjectTrust;
         choices?: { startMode?: PermissionMode; commands?: FolderCommand[] };
@@ -338,6 +342,7 @@ export interface SessionsOptions {
   limitSettings?: () => LimitSettings;
   /** The name of this computer that people see. */
   computerName?: () => string | undefined;
+  linkedName?: (id: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
   titleApi?: TitleService;
@@ -405,6 +410,8 @@ export interface SessionsOptions {
   modeChanged?: (id: string) => void;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
+  quickReplies?: () => QuickReplies | undefined;
+  quickEnabled?: (agent: string) => boolean;
   sideChatWorking?: (session: string) => boolean;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
@@ -427,6 +434,7 @@ export interface AwayWork {
   modeChanged(id: string): void;
 }
 
+export const quickMessage = Symbol("quick message");
 const deferredDenial = Symbol("deferred denial");
 
 interface TurnStart {
@@ -1552,6 +1560,7 @@ export class Sessions implements ToolSessions {
       [jobDelivery]?: JobDelivery;
       [watchDelivery]?: WatchDelivery;
       [cutting]?: () => Cut;
+      [quickMessage]?: true;
       [deferredDenial]?: true;
     },
   ): TurnStart {
@@ -1743,8 +1752,11 @@ export class Sessions implements ToolSessions {
     );
     if (source)
       source.delivery = { delivery: kind === "steer" ? "steered" : "queued", entry: entry.id };
-    if (kind === "steer" && live.turn)
+    if (kind === "steer" && live.turn) {
+      if (params[quickMessage] && !source && !schedule && !job && !watch && !told)
+        (live.turn.quickMessages ??= new Set()).add(entry.id);
       this.#handSteer(live, live.turn, entry.id, text, attachments);
+    }
     return {};
   }
 
@@ -1752,7 +1764,6 @@ export class Sessions implements ToolSessions {
   #hasMessage(live: Live, key: string): boolean {
     return (
       live.queue.some(({ id }) => id === key) ||
-      this.#removed.get(live.record.id)?.has(key) ||
       this.#store.itemKind(live.record.id, key) !== undefined ||
       this.#points.hasLeft(live.record.id, key)
     );
@@ -1765,18 +1776,30 @@ export class Sessions implements ToolSessions {
       entries: this.#store
         .queueWithTexts(live.record.id)
         .map(({ id, kind, text, at, origin, revision }): QueueEntry => {
-          const attachments = attached.get(id)?.map(publicAttachment) ?? [];
+          const files = attached.get(id) ?? [];
+          const attachments = files.map(publicAttachment);
+          const reused = ids(files.filter((file) => file.reused));
           return {
             id,
             kind: kind === "pending" ? "steer" : kind === "held" ? "follow-up" : kind,
             text,
             at,
+            ...(kind === "held" && { held: true }),
+            ...(reused.length && { reused }),
             ...(revision && { revision }),
             ...(origin && { from: { session: origin.session } }),
             ...(attachments.length > 0 && { attachments }),
           };
         }),
     };
+  }
+
+  #removeQueuedEntry(live: Live, entry: QueuedEntry, now: number) {
+    this.#points.discardQueued(live.record.id, entry.id);
+    const links = this.#store.removeEntry(live.record.id, entry.id);
+    if (entry.watch) this.#releaseWatch(live, entry.id);
+    const reused = this.#options.attachments.returnEntry(live.record.id, entry.id, now);
+    return { quotes: links, reused };
   }
 
   unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
@@ -1787,19 +1810,17 @@ export class Sessions implements ToolSessions {
     if (source && entry.origin?.session !== source.session)
       throw new ActionError(errorCode.notAllowed, "You may remove only messages you queued");
     this.#refuseHanded(entry, "removed from the queue");
+    this.#checkRevision(entry, params.revision);
     const now = this.#clock.now();
     const removed = {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
     };
-    const quotes = inTransaction(this.#options.db, () => {
-      const links = this.#store.removeEntry(live.record.id, entry.id);
-      if (entry.watch) this.#releaseWatch(live, entry.id);
-      this.#options.attachments.returnEntry(live.record.id, entry.id, now);
-      return links;
-    });
+    const { quotes, reused } = inTransaction(this.#options.db, () =>
+      this.#removeQueuedEntry(live, entry, now),
+    );
     const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
-    removals.add({ ...removed, quotes }, live.queue, now);
+    removals.add({ ...removed, quotes, reused }, live.queue, now);
     this.#removed.set(params.session, removals);
     this.#changeQueue(live);
     this.#put(live);
@@ -1815,18 +1836,23 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
     this.#refuseHanded(entry, "changed");
     const revision = entry.revision ?? 0;
-    if ((params.revision ?? 0) !== revision)
-      throw new MethodError(errorCode.conflict, "This message changed while you were editing it.");
+    this.#checkRevision(entry, params.revision ?? 0);
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
     const now = this.#clock.now();
     inTransaction(this.#options.db, () => {
-      attachments.returnEntry(live.record.id, entry.id, now);
-      const kept = attachments.check(params.attachments ?? [], adapter.id, takenKinds(adapter));
+      const reused = attachments.returnEntry(live.record.id, entry.id, now);
+      const kept = attachments.check(
+        params.attachments ?? [],
+        adapter.id,
+        takenKinds(adapter),
+        reused,
+      );
       attachments.queue(ids(kept), live.record.id, entry.id, now);
       this.#store.editEntry(live.record.id, entry.id, params.text, revision + 1, params.quotes);
       if (entry.watch) this.#releaseWatch(live, entry.id);
     });
+    this.#options.quickReplies?.()?.edited(live.record.id, entry.id);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Changed the queued message ${entry.id} in session ${live.record.id}`);
@@ -1863,7 +1889,13 @@ export class Sessions implements ToolSessions {
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
     inTransaction(this.#options.db, () => {
-      const kept = attachments.check(removed.attachments, adapter.id, takenKinds(adapter));
+      const kept = attachments.check(
+        removed.attachments,
+        adapter.id,
+        takenKinds(adapter),
+        removed.reused,
+      );
+      this.#points.restoreQueued(live.record.id, entry.id);
       this.#store.restoreEntry(live.record.id, entry, removed.order);
       if (removed.quotes) this.#store.saveQueueLinks(live.record.id, entry.id, removed.quotes);
       attachments.queue(ids(kept), live.record.id, entry.id, now);
@@ -1877,12 +1909,13 @@ export class Sessions implements ToolSessions {
   }
 
   /** The person's own order to send an entry now makes it the person's message. */
-  sendQueued(params: ParsedParams<"sessions.sendQueued">): TurnStart {
+  sendQueued(params: ParsedParams<"sessions.sendQueued">, quick = false): TurnStart {
     this.#refuseClaim(params.session);
     const live = this.#get(params.session);
     this.#refuseSource(live);
     const entry = this.#queued(live, params.entry);
     this.#refuseHanded(entry, "sent again");
+    this.#checkRevision(entry, params.revision);
     this.#refuseArchivedQueue(live);
     const { turn } = live;
     if (!turn && this.#stopping.has(params.session))
@@ -1932,6 +1965,7 @@ export class Sessions implements ToolSessions {
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
     this.#put(live);
+    if (quick && !entry.origin) (turn.quickMessages ??= new Set()).add(entry.id);
     this.#handSteer(live, turn, entry.id, text, attachments);
     return {};
   }
@@ -1949,6 +1983,11 @@ export class Sessions implements ToolSessions {
         `The session has no queued message with the id ${quote(id, 64)}`,
       );
     return entry;
+  }
+
+  #checkRevision(entry: QueuedEntry, expected: number | undefined) {
+    if (expected !== undefined && expected !== (entry.revision ?? 0))
+      throw new MethodError(errorCode.conflict, "This queued message has changed.");
   }
 
   #refuseHanded(entry: QueuedEntry, change: string): void {
@@ -2112,9 +2151,11 @@ export class Sessions implements ToolSessions {
     if (!archived) this.#options.restoreFolder?.(root.record.project);
     const group = archived ? randomUUID() : root.record.archiveGroup;
     const affected: Live[] = [];
+    const transferred: Live[] = [];
     for (const id of this.#tree(params.session)) {
       if (!moved) this.#refuseClaim(id);
       const live = this.#get(id);
+      if (moved && live.queue.length) transferred.push(live);
       if (
         archived
           ? live.record.archivedAt !== null
@@ -2139,6 +2180,8 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const save = () => {
       if (moved) root.timeline.addNow(group!, moved, this.#clock.now());
+      for (const live of transferred)
+        for (const entry of live.queue) this.#removeQueuedEntry(live, entry, this.#clock.now());
       for (const live of affected)
         this.#store.updateSession({
           ...live.record,
@@ -2157,6 +2200,12 @@ export class Sessions implements ToolSessions {
       root.timeline.commit(() => {
         publish = save();
       });
+      for (const live of transferred) {
+        this.#queuedEverywhere -= live.queue.length;
+        live.record.queueVersion += live.queue.length;
+        live.queue = [];
+        if (live.record.archivedAt !== null) this.#put(live);
+      }
       root.record.seq = root.timeline.seq;
       const { name, computer, session } = moved;
       this.#computerMoves.set(params.session, { name, computer, session, step: "done" });
@@ -2529,6 +2578,7 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer };
+      this.#options.quickReplies?.()?.end(live.record.id);
       try {
         live.adapter?.interrupt();
       } catch (error) {
@@ -3342,6 +3392,7 @@ export class Sessions implements ToolSessions {
       this.#store.insertSession(next);
       this.#points.copy(session, id, all.turns[index + 1]?.turn ?? record.seq + 1);
       this.proofs.copy(session, id);
+      this.#options.quickReplies?.()?.copy(session, id);
       this.#store.updateSession({ ...next, state: this.#points.restingState(id) });
       this.#points.setHead(next, false);
       this.#store.endWorktreeTurn(this.#store.session(id)!, now);
@@ -3666,6 +3717,7 @@ export class Sessions implements ToolSessions {
   }
 
   async #goOn(id: string): Promise<void> {
+    let resumed = false;
     try {
       while (!this.#closed) {
         const claim = this.#claims.get(id);
@@ -3674,14 +3726,16 @@ export class Sessions implements ToolSessions {
           continue;
         }
         if (!this.#goesOn(this.#sessions.get(id)?.record)) return;
-        const retry = await this.inWorktree(id, () => {
+        const retry = await this.inWorktree(id, async () => {
           if (this.#closed) return false;
           if (this.#claims.has(id)) return true;
           if (!this.#goesOn(this.#sessions.get(id)?.record)) return false;
           const instead = this.#cutOff.instead(id);
           if (instead !== undefined) {
             const { pending } = this.send({ session: id, text: instead, [deferredDenial]: true });
-            return pending ? pending.then(() => false) : false;
+            if (pending) await pending;
+            resumed = true;
+            return false;
           }
           const left = this.#leftOff(id);
           if (!left) return false;
@@ -3710,7 +3764,12 @@ export class Sessions implements ToolSessions {
       this.#options.log(`Session ${id} did not go on after the restart: ${error.code}`);
     } finally {
       const child = this.#sessions.get(id);
-      if (!this.#closed && child?.record.parent && this.#cutOff.instead(id) !== undefined) {
+      if (
+        !resumed &&
+        !this.#closed &&
+        child?.record.parent &&
+        this.#cutOff.instead(id) !== undefined
+      ) {
         const parent = this.#get(child.record.parent);
         const line = `Subagent "${this.#childTitle(child, parent)}" (${id}) could not resume after the restart. Its instructions are still waiting.`;
         this.#push(id, parent, { text: line, notice: line });
@@ -5326,16 +5385,24 @@ export class Sessions implements ToolSessions {
 
   #asked(live: Live, details: RequestDetails, context?: RequestContext): RequestDetails {
     if (details.kind !== "approval") return details;
-    const asks = live.secrets.scrub(askWords(details, context));
+    const start = context?.more
+      ? undefined
+      : startApproval(details.subject, {
+          project: live.record.project,
+          projectName: (id) => this.#options.projects.get(id)?.name,
+          computerName: (id) => this.#options.linkedName?.(id),
+        });
+    const asks = live.secrets.scrub(start?.asks ?? askWords(details, context));
     const { kind, title, ...rest } = details;
     const files = filesOnly(details, this.#folder(live), context);
     const hidden = files.reads !== undefined && live.secrets.scrub(files.reads) !== files.reads;
     return {
       kind,
       title,
-      asks,
       ...(context?.more && { more: context.more }),
       ...rest,
+      ...(start && { subject: start.subject }),
+      asks,
       ...(!hidden && files),
     };
   }
@@ -5514,6 +5581,7 @@ export class Sessions implements ToolSessions {
     live.referenceReported = true;
     if (reference === live.record.reference) return;
     this.#changeReference(live, reference);
+    this.#options.quickReplies?.()?.referenced(live.record.id);
     this.#options.log(`Stored the agent's reference for session ${live.record.id}`);
   }
 
@@ -5896,6 +5964,7 @@ export class Sessions implements ToolSessions {
     if (live.usageTurn) live.usageTurn.at = now;
     for (const resume of turn.copyWaiters ?? []) resume();
     live.turn = undefined;
+    this.#options.quickReplies?.()?.end(live.record.id);
     live.restsAfterOwnTurn = turn.own;
     if (!turn.own) live.restedAt = now;
     this.#files?.turnEnded(live.record.id);
@@ -6161,7 +6230,7 @@ export class Sessions implements ToolSessions {
           if (lost) recoveryPrefix = { text: cutOff.text, attachments: ids(cutOff.attachments) };
         }
       }
-      if (replacing) this.#cutOff.clearInstead(next.id);
+      if (replacing) this.#cutOff.consumeInstead(next.id);
       this.#cutOff.turnBegins(next.id, {
         goesOn,
         told: !!told || replacing,
@@ -6482,7 +6551,39 @@ export class Sessions implements ToolSessions {
     this.#options.attachments.hold(turn, ids(attachments));
     try {
       const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);
-      turn.startedIn.steer(id, prompt, this.#handed(attachments));
+      const session = live.record.id;
+      const adapter = this.adapter(live.record.agent);
+      const canReply = () =>
+        live.turn === turn && !turn.stop && !turn.requests.size && !live.beside?.requests.size;
+      const quick =
+        turn.quickMessages?.delete(id) &&
+        !entry.origin &&
+        !entry.schedule &&
+        !entry.job &&
+        !entry.watch &&
+        canReply() &&
+        !startsWithCommand(text) &&
+        (text.trim() || attachments.length) &&
+        hasSideChats(adapter) &&
+        adapter.capabilities.steer &&
+        this.#options.quickEnabled?.(adapter.id) &&
+        characters(quickNote + prompt) <= maxMessageLength
+          ? this.#options.quickReplies?.()
+          : undefined;
+      const files = this.#handed(attachments);
+      turn.startedIn.steer(id, quick ? quickNote + prompt : prompt, files);
+      if (quick && canReply())
+        quick.ask(session, {
+          message: id,
+          text,
+          files,
+          canReply,
+          progress: () => ({
+            step: live.record.plan?.find((step) => step.state === "doing")?.text,
+            tool: live.timeline.runningTool()?.slice(0, 500),
+            last: this.#store.lastAgentMessage(session)?.text.slice(-1000),
+          }),
+        });
       this.#options.log(
         `Handed the queued message ${id} of session ${live.record.id} to its agent`,
       );
@@ -7032,6 +7133,19 @@ export class Sessions implements ToolSessions {
         this.#markPresence(this.#get(stored.session), present);
       }
     }
+  }
+
+  beforeStop<T>(session: string, deliver: () => T): () => T {
+    const live = this.#get(session);
+    const version = live.stopVersion;
+    return () => {
+      if (live.stopVersion !== version)
+        throw new MethodError(
+          errorCode.conflict,
+          "The session was stopped before the message could be sent.",
+        );
+      return deliver();
+    };
   }
 
   /**

@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.sessionsGoOn
 import io.github.wilsonwan.whaleshark.protocol.BackgroundKind
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -26,7 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private const val MOST_NAMES = 3
-internal const val QUIET_WORDS = "Waits for a quiet moment"
 
 /** The update of the server of one computer, the same wherever the app shows it. */
 internal interface ServerUpdates {
@@ -35,9 +33,12 @@ internal interface ServerUpdates {
     /** The one press. With [now] it does not wait until nothing runs there. */
     fun update(now: Boolean = false)
 
-    fun updateNow(interrupt: Set<String> = emptySet())
+    fun updateNow(
+        interrupt: Set<String> = emptySet(),
+        updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId,
+    )
 
-    fun cancel()
+    fun cancel(updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId)
 
     /** Whether something runs there that an update stops, or null when nobody can tell. */
     suspend fun busy(): Boolean?
@@ -48,9 +49,9 @@ internal object NoServerUpdates : ServerUpdates {
 
     override fun update(now: Boolean) = Unit
 
-    override fun updateNow(interrupt: Set<String>) = Unit
+    override fun updateNow(interrupt: Set<String>, updateId: String?) = Unit
 
-    override fun cancel() = Unit
+    override fun cancel(updateId: String?) = Unit
 
     override suspend fun busy(): Boolean? = null
 }
@@ -65,12 +66,12 @@ internal class MachineServerUpdates(
         scope.launch { update.update(now) }
     }
 
-    override fun updateNow(interrupt: Set<String>) {
-        scope.launch { update.updateNow(interrupt) }
+    override fun updateNow(interrupt: Set<String>, updateId: String?) {
+        scope.launch { update.updateNow(interrupt, updateId) }
     }
 
-    override fun cancel() {
-        scope.launch { update.cancel() }
+    override fun cancel(updateId: String?) {
+        scope.launch { update.cancel(updateId) }
     }
 
     override suspend fun busy() = update.busy()
@@ -84,24 +85,33 @@ private val Machine.updates
 @Composable internal fun Machine.updateStage() = key(this) { updates.stage.collectAsState().value }
 
 @Composable
-internal fun Machine.updateWords() =
-    when (updateStage()) {
+internal fun Machine.updateWords(stage: UpdateStage = updateStage()) =
+    when (stage) {
         UpdateStage.None -> null
         is UpdateStage.Older -> "The server is older"
-        is UpdateStage.Waiting ->
-            if (state().sessionsGoOn) QUIET_WORDS else waitingWords(directory().working().values)
-        is UpdateStage.Updating -> "Updating the server…"
+        is UpdateStage.Waiting -> {
+            val working = directory().working().values
+            if (stage.automatic && !stage.busy && working.isEmpty()) "Waits for a quiet moment"
+            else waitingWords(working)
+        }
+        is UpdateStage.Updating ->
+            when (stage.phase) {
+                UpdateStage.Phase.PREPARING -> "Getting ready…"
+                UpdateStage.Phase.INSTALLING -> "Installing…"
+                UpdateStage.Phase.RESTARTING -> "Starting again…"
+            }
         is UpdateStage.Failed -> "The update did not work"
     }
 
 internal fun waitingWords(working: Collection<EntityData.Session>): String {
     val needYou = working.filter { it.state == SessionState.NEEDS_YOU }
+    val agents = working.count { it.state == SessionState.WORKING }
     return when {
-        needYou.size == 1 ->
-            "Updates when its work is done. “${needYou.single().title.oneLine()}” needs you"
-        needYou.size > 1 -> "Updates when its work is done. ${needYou.size} sessions need you"
-        working.isEmpty() || working.any { it.state == SessionState.WORKING } ->
-            "Updates when its work is done"
+        needYou.size == 1 -> "“${needYou.single().title.oneLine()}” needs you"
+        needYou.size > 1 -> "${needYou.size} sessions need you"
+        agents == 1 -> "Waits for 1 agent to finish"
+        agents > 1 -> "Waits for $agents agents to finish"
+        working.isEmpty() -> "Waits for work to finish"
         working.size == 1 -> "Waits for ${working.single().inBackground()}"
         else -> "Waits for background work in ${working.size} sessions"
     }
@@ -165,25 +175,26 @@ internal fun UpdateDetails(machine: Machine) {
         KeepAwake()
         Text("Keep the app open.", style = MaterialTheme.typography.bodyMedium)
     }
-    if (stage is UpdateStage.Waiting) WaitingUpdate(machine)
+    if (stage is UpdateStage.Waiting) key(stage.updateId) { WaitingUpdate(machine, stage.updateId) }
 }
 
 @Composable
-private fun WaitingUpdate(machine: Machine) {
+private fun WaitingUpdate(machine: Machine, updateId: String?) {
     val updates = machine.updates
     val scope = rememberCoroutineScope()
     var asking by remember(updates) { mutableStateOf<Map<String, EntityData.Session>?>(null) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Action("Update now", "server-now-${machine.entry.id}") {
             scope.launch {
-                if (updates.busy() == false) updates.updateNow() else asking = machine.working()
+                if (updates.busy() == false) updates.updateNow(updateId = updateId)
+                else asking = machine.working()
             }
         }
-        Action("Cancel", "server-cancel-${machine.entry.id}") { updates.cancel() }
+        Action("Cancel", "server-cancel-${machine.entry.id}") { updates.cancel(updateId) }
     }
     asking?.let { working ->
         AskToStop(whatStops(machine.name, working.values.toList()), { asking = null }) {
-            updates.updateNow(interrupt = working.keys)
+            updates.updateNow(working.keys, updateId)
         }
     }
 }
@@ -191,7 +202,6 @@ private fun WaitingUpdate(machine: Machine) {
 /** The sessions there that an update stops. */
 private fun Machine.working(): Map<String, EntityData.Session> {
     val link = sessions?.link ?: return emptyMap()
-    if (link.state.value.sessionsGoOn) return emptyMap()
     return link.directory.snapshot.value.working()
 }
 
@@ -311,14 +321,30 @@ internal fun NeedsNewerServer(
     }
 
 @Composable
-internal fun UpdateAll(machines: List<Machine>) {
+internal fun UpdateAll(machines: List<Machine>, inReport: Boolean = false) {
     val older = machines.filter { machine ->
         key(machine.entry.id) { machine.updateStage() }
             .let {
-                it is UpdateStage.Older && !it.asks || it is UpdateStage.Failed && !it.asks
+                it is UpdateStage.Older && !it.asks ||
+                    !inReport && it is UpdateStage.Failed && !it.asks
             }
     }
-    if (older.size < 2) return
+    if (inReport)
+        for (machine in machines) {
+            if (older.size >= 2 && machine in older) continue
+            key(machine.entry.id) { UpdateHere({ it.entry.id == machine.entry.id }) }
+        }
+    if (older.size < 2) {
+        if (!inReport && machines.size >= 2) Spacer(Modifier.height(touchTarget + 20.dp))
+        return
+    }
+    val label =
+        if (inReport && older.size != machines.size) "Update ${older.size} servers"
+        else "Update all"
+    if (inReport) {
+        UpdateTogether(older, label)
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
         Arrangement.spacedBy(12.dp),
@@ -329,8 +355,13 @@ internal fun UpdateAll(machines: List<Machine>) {
             Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
         )
-        Action("Update all", "server-update-all", look = Look.FILLED) {
-            older.forEach { it.updates.update() }
-        }
+        UpdateTogether(older, label)
+    }
+}
+
+@Composable
+private fun UpdateTogether(older: List<Machine>, label: String) {
+    Action(label, "server-update-all", look = Look.FILLED) {
+        older.forEach { it.updates.update() }
     }
 }

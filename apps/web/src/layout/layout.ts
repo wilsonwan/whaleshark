@@ -1,7 +1,7 @@
 import { savedSettings, type SavedSettingName } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
-import { clamp } from "../ui/size";
+import { clamp, columnWidth } from "../ui/size";
 
 const limitsOf = ({ initial, min }: { initial: number; min: number }) => ({
   default: initial,
@@ -119,7 +119,8 @@ export interface PaneSizes {
 /** The sizes on screen: the stored sizes clamped to their limits for the window. */
 export function paneSizes(state: LayoutState, window: WindowSize, tools = state.tools): PaneSizes {
   const sidebar = sidebarLimits(tools, window);
-  const sidebarWidth = clamp(state.sidebarWidth, sidebar.min, sidebar.max);
+  const preferred = columnWidth(state.sidebarWidth, sidebarWidths.default, 420, window.width);
+  const sidebarWidth = clamp(preferred, sidebar.min, sidebar.max);
   const beside = sidebarShown(state, window, tools) && !sidebarOverlay(window);
   const left = beside ? sidebarWidth : 0;
   const pane = toolsLimits(state, left, window);

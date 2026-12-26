@@ -110,6 +110,44 @@ describe("switching branches", () => {
     return { dir, run };
   }
 
+  test("refuses a new branch while a merge is in progress", async () => {
+    const { dir, run } = setup();
+    const target = { project: await projectAt(dir) };
+    writeFileSync(join(dir, ".git", "MERGE_HEAD"), run("rev-parse", "HEAD"));
+    expect(
+      await refusal(client.client.call("git.createBranch", { target, name: "fresh" })),
+    ).toMatchObject({ code: errorCode.operationInProgress });
+    expect(run("branch", "--list", "fresh")).toBe("");
+  });
+
+  test("creates the exact name at HEAD with staged, unstaged and untracked work intact", async () => {
+    const { dir, run } = setup();
+    write(dir, "tracked", "second");
+    commitAll(env, dir, "second");
+    const head = run("rev-parse", "HEAD");
+    write(dir, "tracked", "staged");
+    run("add", "tracked");
+    write(dir, "tracked", "unstaged");
+    write(dir, "new", "untracked");
+    const target = { project: await projectAt(dir) };
+    const create = (name: string) => client.client.call("git.createBranch", { target, name });
+    for (const name of ["bad..name", "--force", "@{-1}"])
+      expect(await refusal(create(name))).toMatchObject({ code: errorCode.invalidBranch });
+    await client.client.call("git.branches", { target });
+    run("branch", "taken", "zebra");
+    expect(await refusal(create("taken"))).toMatchObject({ code: errorCode.gitFailed });
+    expect(run("branch", "--show-current").trim()).toBe("main");
+    expect(run("rev-parse", "taken")).toBe(run("rev-parse", "zebra"));
+    expect((await create("topic/One")).status?.repository).toMatchObject({
+      branch: "topic/One",
+      upstream: null,
+    });
+    expect(run("rev-parse", "HEAD")).toBe(head);
+    expect(run("show", ":tracked").trim()).toBe("staged");
+    expect(readFileSync(join(dir, "tracked"), "utf8")).toBe("unstaged");
+    expect(readFileSync(join(dir, "new"), "utf8")).toBe("untracked");
+  });
+
   test("lists by last checkout, flags other worktrees and tracks remote-only branches", async () => {
     const { dir, run } = setup();
     run("remote", "add", "origin", dir);
@@ -287,6 +325,9 @@ describe("switching branches", () => {
         await refusal(
           client.client.call("git.switchBranch", { target, name: "zebra", remote: null }),
         ),
+      ).toMatchObject({ code: errorCode.sessionBusy });
+      expect(
+        await refusal(client.client.call("git.createBranch", { target, name: "fresh" })),
       ).toMatchObject({ code: errorCode.sessionBusy });
     } finally {
       await client.client.call("sessions.stop", { session });
@@ -569,6 +610,9 @@ describe("Git writes on the server", () => {
         },
         { timeout: 30_000 },
       );
+      expect(
+        await refusal(client.client.call("git.createBranch", { target, name: "fresh" })),
+      ).toMatchObject({ code: errorCode.gitBusy });
     } finally {
       writeFileSync(hookGate, "");
     }

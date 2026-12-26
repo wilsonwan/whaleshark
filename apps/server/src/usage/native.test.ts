@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { usageReportResultSchema } from "@whaleshark/protocol";
 import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
@@ -217,6 +217,28 @@ test("reads local database and session summaries without counting cache hits twi
       ]),
     );
   } finally {
+    clear();
+  }
+});
+
+test("a snapshot finds new Claude sessions after the clock is corrected backwards", async () => {
+  const { native, file, clear } = fixture();
+  const now = vi.spyOn(Date, "now").mockReturnValue(at + 86400000);
+  try {
+    await native.refresh();
+    now.mockReturnValue(at + 10000);
+    writeFileSync(
+      file(".claude/projects/x/log.jsonl"),
+      line({
+        type: "assistant",
+        sessionId: "outside",
+        cwd: "/example",
+        message: { id: "new", model: "m", usage: { input_tokens: 7, output_tokens: 2 } },
+      }),
+    );
+    expect((await native.snapshot()).rows).toHaveLength(1);
+  } finally {
+    now.mockRestore();
     clear();
   }
 });

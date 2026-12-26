@@ -39,6 +39,7 @@ import {
   useGitConnection,
   useGitSource,
   type BranchChoice,
+  type BranchTarget,
   type GitRepository,
   type GitStatus,
 } from "./source";
@@ -54,6 +55,7 @@ function SwitchBranch({
   repository: GitRepository;
   disabled: boolean;
 }) {
+  const source = useGitSource();
   const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<BranchChoice[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -80,8 +82,7 @@ function SwitchBranch({
       note: inUse ? "In another worktree" : undefined,
     };
   });
-  async function choose(key: string) {
-    const choice = choices?.[Number(key)];
+  async function choose(choice: BranchTarget | undefined) {
     if (!choice || disabled) return;
     setFailure(null);
     const result = await store.switchBranch(choice);
@@ -96,6 +97,9 @@ function SwitchBranch({
       disabled={!open && disabled}
       switching={{
         label: branchLine(repository).name,
+        canCreate: choices !== null && source.canCreateBranch(),
+        disabled,
+        create: (name) => void choose({ create: name }),
         open,
         loading: !choices && !failure,
         toggle: (next) => {
@@ -104,7 +108,7 @@ function SwitchBranch({
           setOpen(next);
         },
       }}
-      choose={(key) => void choose(key)}
+      choose={(key) => void choose(choices?.[Number(key)])}
       notice={
         failure && (
           <p

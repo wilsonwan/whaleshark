@@ -373,11 +373,11 @@ test("the focus starts in the field, and closing leads back to the button that o
     expect(document.activeElement).toBe(sidebar.getByRole("button", { name: "Add folder" })),
   );
   act(() => openSettings("projects"));
-  const projects = await screen.findByRole("dialog", { name: "Folders" });
+  const projects = await screen.findByRole("group", { name: "Folders" });
   await user.click(within(projects).getByRole("button", { name: "Add folder…" }));
   await screen.findByRole("dialog", { name: "Add folder" });
   await user.keyboard("{Escape}");
-  await screen.findByRole("dialog", { name: "Folders" });
+  await screen.findByRole("group", { name: "Folders" });
   await waitFor(() =>
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add folder…" })),
   );

@@ -112,6 +112,32 @@ class PlusSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun compactSheetOnlyFocusesForWriting() = runTest {
+        prompts.save("Review", "Check this", "review")
+        open(1) { capabilities("commands") }
+        settle()
+        tap("attach")
+        tap("add-prompt")
+        tap("close-sheet")
+        tag("compact-model").assertIsDisplayed()
+        tag("message").assertIsNotFocused()
+        tap("attach")
+        tap("add-project-file")
+        tag("message").assertIsNotFocused().assertTextContains("@")
+        tag("model").assertIsDisplayed()
+        tap("attach")
+        tap("add-skill")
+        tag("message").assertIsFocused()
+        assertTrue(box.endsWith("/"))
+        compose.runOnIdle { focusManager.clearFocus() }
+        tap("attach")
+        tap("add-prompt")
+        tap("prompt-review")
+        tag("message").assertIsFocused()
+        assertTrue(box.endsWith("Check this"))
+    }
+
+    @Test
     fun theSheetHasLargeButtonsForFilesAndRowsForTheRest() = runTest {
         open(1) { capabilities("images", "files", "commands") }
         settle()

@@ -138,7 +138,10 @@ test("a project without an address is taken only from a folder that is here", as
     sharedKey: "folder:notes",
   });
   for (const name of ["atlas", "absent"])
-    expect(await refusal(bring(client, { folder: name }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(bring(client, { folder: name }))).toMatchObject({
+      code: "not_found",
+      message: expect.stringMatching(/no address to copy it from.*push.*Git host.*bring.*folder/i),
+    });
 });
 
 test("an address from another computer is refused unless it is a plain HTTPS or SSH one", async () => {

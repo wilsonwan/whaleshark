@@ -1,4 +1,11 @@
-import { queueActionsFeature, queueEditsFeature } from "@whaleshark/protocol";
+import { QuickReply } from "../sessions";
+import { WaitingProgress } from "./WaitingProgress";
+import {
+  startsWithCommand,
+  quickReplyDefault,
+  queueActionsFeature,
+  queueEditsFeature,
+} from "@whaleshark/protocol";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import {
   agentRunning,
@@ -10,6 +17,7 @@ import {
   ready,
   useConnection,
   useSource,
+  useSourceState,
   type AgentCapabilities,
   type Outcome,
   type QueueEntry,
@@ -20,6 +28,7 @@ import { Revealed } from "../ui/Revealed";
 import { useLeaving } from "./leaving";
 import { tooLong } from "./length";
 import {
+  backAgain,
   changeLeftText,
   keepEdit,
   machineOf,
@@ -75,6 +84,12 @@ export function WaitingMessages({
   const canAct = hasFeature(connection, queueActionsFeature);
   const { entries, failure, expect, reread } = queue;
   const running = agentRunning(session);
+  const quick = useSourceState()?.settings?.quickReplies;
+  const enabled =
+    capabilities.sideChat &&
+    capabilities.steer &&
+    quick &&
+    (quick[session.agent] ?? quickReplyDefault(session.agent));
   const { removals, add, drop } = useRemovals();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [editing, setEditing] = useState<{ entry: QueueEntry; draft: Draft }>();
@@ -165,19 +180,21 @@ export function WaitingMessages({
   const sendNow = (entry: QueueEntry) => {
     if (!canAct) return taking.take(entry, "send");
     onSent();
-    void run(entry, () => source.sendQueued(session.id, entry.id)).then((outcome) => {
-      if (!outcome.ok) return;
-      expect((all) =>
-        running
-          ? all.map((other) => (other.id === entry.id ? { ...other, kind: "steer" } : other))
-          : all.filter(({ id }) => id !== entry.id),
-      );
-    });
+    void run(entry, () => source.sendQueued(session.id, entry.id, entry.revision ?? 0)).then(
+      (outcome) => {
+        if (!outcome.ok) return;
+        expect((all) =>
+          running
+            ? all.map((other) => (other.id === entry.id ? { ...other, kind: "steer" } : other))
+            : all.filter(({ id }) => id !== entry.id),
+        );
+      },
+    );
     onDone();
   };
 
   const remove = (entry: QueueEntry) => {
-    const removal = run(entry, () => source.unqueue(session.id, entry.id));
+    const removal = run(entry, () => source.unqueue(session.id, entry.id, entry.revision ?? 0));
     if (canAct) add(rows, entry, removal);
     else
       void removal.then(({ ok }) => {
@@ -194,7 +211,7 @@ export function WaitingMessages({
       const { text, chips } = draft.read();
       draft.update({
         text: [text, entry.text].filter(Boolean).join("\n"),
-        chips: [...chips, ...uploaded(entry.attachments)],
+        chips: [...chips, ...backAgain(uploaded(entry.attachments), entry.reused)],
         failure,
       });
     };
@@ -297,6 +314,17 @@ export function WaitingMessages({
               />
             ) : (
               <WaitingRow
+                below={
+                  running &&
+                  entry.kind !== "unknown" &&
+                  !entry.from &&
+                  !startsWithCommand(entry.text) && (
+                    <QuickReply
+                      message={entry.id}
+                      fallback={!enabled && <WaitingProgress session={session} entry={entry} />}
+                    />
+                  )
+                }
                 key={entry.id}
                 entry={entry}
                 busy={busy.has(entry.id) || taking.pending.has(entry.id)}

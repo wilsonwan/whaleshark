@@ -330,6 +330,38 @@ describe("the Android devices of a computer", () => {
     await until(() => fake.openSockets === 0, "every connection to end");
   });
 
+  test("sends no bytes when cancelled while connecting to install", async () => {
+    let received = 0;
+    fake.set(
+      emulator("Pixel_9\n17\n1\n", {
+        feed(command, socket) {
+          if (!command.startsWith("cmd package install")) return false;
+          socket.on("data", (bytes: Buffer) => {
+            received += bytes.length;
+            socket.end("Success\n");
+          });
+          socket.resume();
+          return true;
+        },
+      }),
+    );
+    const platform = android();
+    const { told, stop } = watching(platform);
+    await until(() => told.length > 0, "the first list");
+    const end = new AbortController();
+    const waiting = platform.install(
+      "emulator-5554",
+      Readable.from([Buffer.alloc(2048)]),
+      2048,
+      end.signal,
+    );
+    end.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    stop();
+    await until(() => fake.openSockets === 0, "every connection to end");
+    expect(received).toBe(0);
+  });
+
   test("installs an app from its bytes, and stops when it is told to", async () => {
     const got: Buffer[] = [];
     let answers = true;

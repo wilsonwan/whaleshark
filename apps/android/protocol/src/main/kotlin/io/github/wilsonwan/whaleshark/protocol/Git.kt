@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -11,6 +12,7 @@ const val GIT_STATUS_PAGES = "git-status-pages"
 const val GIT_INIT = "git-init"
 const val GIT_PUSH_EXPECTED = "git-push-expected"
 const val GIT_COMMITS = "git-commits"
+const val PULL_PUBLISH_EXPECTED = "pull-publish-expected"
 const val GIT_AUTO_STAGE = "git-auto-stage"
 const val PUT_ON_GITHUB = "put-on-github"
 
@@ -274,6 +276,7 @@ fun gitDiff(
 private fun Fields.statusAfter() = orNull("status") { _, _ -> readGitStatus(fields("status")) }
 
 const val GIT_SWITCH = "git-switch"
+const val GIT_CREATE_BRANCH = "git-create-branch"
 
 data class GitBranch(val name: String, val remote: String?, val inUse: Boolean) {
     val label
@@ -290,6 +293,15 @@ fun gitSwitchBranch(target: FileTarget, name: String, remote: String?) =
             fileTarget(target)
             put("name", name)
             put("remote", remote)
+        },
+    )
+
+fun gitCreateBranch(target: FileTarget, name: String) =
+    SessionCall(
+        GitWrites.createBranch,
+        buildJsonObject {
+            fileTarget(target)
+            put("name", name)
         },
     )
 
@@ -315,6 +327,7 @@ object GitWrites {
             }
         }
     val switchBranch = SessionMethod("git.switchBranch", ::written)
+    val createBranch = SessionMethod("git.createBranch", ::written)
     val putOnGitHub = SessionMethod("git.putOnGitHub", ::written)
     val owners =
         SessionMethod("git.repositoryOwners") { f ->
@@ -338,25 +351,41 @@ private const val MAX_WRITTEN_MESSAGE = 200
 
 const val MAX_COMMIT_MESSAGE = 20_000
 
+internal fun JsonObjectBuilder.gitPaths(paths: List<String>) {
+    require(paths.size in 1..MAX_STAGED_PATHS && paths.all(::validFilePath))
+    putJsonArray("paths") { for (path in paths.distinct()) add(path) }
+}
+
 /** Without [paths] it takes every change of the repository. */
-private fun staging(method: SessionMethod<GitWritten>, target: FileTarget, paths: List<String>?) =
+private fun staging(
+    method: SessionMethod<GitWritten>,
+    target: FileTarget,
+    paths: List<String>?,
+    expected: GitRepository?,
+    destination: ForgeRepository?,
+) =
     SessionCall(
         method,
         buildJsonObject {
             fileTarget(target)
-            if (paths == null) put("all", true)
-            else {
-                require(paths.size in 1..MAX_STAGED_PATHS && paths.all(::validFilePath))
-                putJsonArray("paths") { for (path in paths.distinct()) add(path) }
-            }
+            expectedCheckout(expected, destination)
+            if (paths == null) put("all", true) else gitPaths(paths)
         },
     )
 
-fun gitStage(target: FileTarget, paths: List<String>? = null) =
-    staging(GitWrites.stage, target, paths)
+fun gitStage(
+    target: FileTarget,
+    paths: List<String>? = null,
+    expected: GitRepository? = null,
+    destination: ForgeRepository? = null,
+) = staging(GitWrites.stage, target, paths, expected, destination)
 
-fun gitUnstage(target: FileTarget, paths: List<String>? = null) =
-    staging(GitWrites.unstage, target, paths)
+fun gitUnstage(
+    target: FileTarget,
+    paths: List<String>? = null,
+    expected: GitRepository? = null,
+    destination: ForgeRepository? = null,
+) = staging(GitWrites.unstage, target, paths, expected, destination)
 
 fun validCommitMessage(text: String) =
     text.trim().let { it.codePointCount(0, it.length) in 1..MAX_COMMIT_MESSAGE }
@@ -388,18 +417,32 @@ fun gitFetch(target: FileTarget, run: String? = null) = remote(GitWrites.fetch, 
 
 fun gitPull(target: FileTarget, run: String? = null) = remote(GitWrites.pull, target, run)
 
+internal fun JsonObjectBuilder.expectedCheckout(
+    expected: GitRepository?,
+    repository: ForgeRepository? = null,
+) {
+    if (expected == null) return
+    putJsonObject("expected") {
+        put("root", expected.root)
+        put("branch", requireNotNull(expected.branch))
+        put("head", expected.head)
+        if (repository != null)
+            putJsonObject("repository") {
+                put("forge", repository.forge)
+                put("owner", repository.owner)
+                put("name", repository.name)
+            }
+    }
+}
+
 fun gitPush(target: FileTarget, run: String? = null, expected: GitRepository? = null) =
     SessionCall(
         GitWrites.push,
         buildJsonObject {
             fileTarget(target)
             if (run != null) put("run", run)
-            if (expected != null)
-                putJsonObject("expected") {
-                    put("root", expected.root)
-                    put("branch", requireNotNull(expected.branch))
-                    put("head", requireNotNull(expected.head))
-                }
+            if (expected != null) requireNotNull(expected.head)
+            expectedCheckout(expected)
         },
     )
 
@@ -420,10 +463,7 @@ fun gitWriteMessage(session: String, paths: List<String>? = null, staged: Boolea
         buildJsonObject {
             put("session", entityId(session))
             put("staged", staged)
-            if (paths != null) {
-                require(paths.size in 1..MAX_STAGED_PATHS && paths.all(::validFilePath))
-                putJsonArray("paths") { for (path in paths.distinct()) add(path) }
-            }
+            if (paths != null) gitPaths(paths)
         },
     )
 

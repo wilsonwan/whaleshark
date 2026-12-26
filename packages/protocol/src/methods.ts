@@ -129,6 +129,7 @@ import {
   gitStatusResultSchema,
   gitBranchesResultSchema,
   gitSwitchBranchParamsSchema,
+  gitCreateBranchParamsSchema,
   gitStartBranchParamsSchema,
   gitStartBranchResultSchema,
   gitTargetParamsSchema,
@@ -490,6 +491,7 @@ export const methods = {
   "git.writeMessage": { params: gitWriteMessageParamsSchema, result: gitWriteMessageResultSchema },
   "git.branches": { params: gitTargetParamsSchema, result: gitBranchesResultSchema },
   "git.switchBranch": { params: gitSwitchBranchParamsSchema, result: gitWriteResultSchema },
+  "git.createBranch": { params: gitCreateBranchParamsSchema, result: gitWriteResultSchema },
   /** Makes a branch where the HEAD is and moves to it, with the changes. */
   "git.startBranch": { params: gitStartBranchParamsSchema, result: gitStartBranchResultSchema },
   ...pullRequestMethods,

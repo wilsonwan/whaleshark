@@ -154,7 +154,7 @@ class SessionMovingTest {
     }
 
     @Test
-    fun quotesGoEvenWithoutTextAndFilesStayWithANote() {
+    fun quotesGoEvenWithoutTextAndFilesStayWithANote() = runTest {
         val from = DraftKey("old", "s")
         val to = DraftKey("new", "s")
         val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2))
@@ -172,7 +172,7 @@ class SessionMovingTest {
     }
 
     @Test
-    fun movesOnlyTheDraftWordsAndOnlyOnce() {
+    fun movesOnlyTheDraftWordsAndOnlyOnce() = runTest {
         val drafts = Drafts()
         val from = DraftKey("old", "one")
         val to = DraftKey("other", "two")

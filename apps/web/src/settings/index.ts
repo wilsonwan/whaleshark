@@ -1,3 +1,4 @@
+export { InStepText } from "./InStepLine";
 export { InUseNow } from "./InUseNow";
 export { defaultPermissionMode, keepRecord, newSessionAgent } from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";
@@ -12,6 +13,6 @@ export {
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
 export { SwitchSetting } from "./SettingRows";
 export { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
-export { listNames, type Setting, useSetting } from "./setting";
+export { listNames, type Setting, useSetting, useTargetSetting } from "./setting";
 export { PixelSetting, ZoomSetting } from "./SizeSettings";
 export { updateAgents } from "./machine-settings";

@@ -5,6 +5,7 @@ import {
   maxMessageLength,
   sessionsAnswerParamsSchema,
   sessionsSendParamsSchema,
+  sessionsSendQueuedParamsSchema,
   timelineFetchResultSchema,
 } from "./sessions.ts";
 import {
@@ -164,6 +165,13 @@ describe("params", () => {
     for (const agent of ["", "Fake", "2fa", "fake-agent", "fake agent", "é", "a".repeat(65), 7]) {
       expect(agentIdSchema.safeParse(agent).success, String(agent)).toBe(false);
     }
+  });
+
+  test("both ways to send now preserve an explicit request for a quick reply", () => {
+    const direct = { session: id, delivery: "steer", text: "Why?", quickReply: true };
+    const queued = { session: id, entry: "q1", quickReply: true };
+    expect(sessionsSendParamsSchema.parse(direct)).toEqual(direct);
+    expect(sessionsSendQueuedParamsSchema.parse(queued)).toEqual(queued);
   });
 
   test("sessions.send takes 1 to 100,000 characters that are not only white space", () => {

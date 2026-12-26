@@ -45,10 +45,17 @@ function fill() {
     change("Commit message", " Save\nfiles ");
 }
 
+const expected = {
+  root: "/home/dev/code/whaleshark",
+  branch: "main",
+  head,
+  repository: { forge: "github", owner: "sample", name: "whaleshark" },
+};
+
 test.each<[MockRepositoryInit, string, boolean | null]>([
   [
     { files: untracked },
-    "Commits the 1 changed file, pushes main and opens a pull request into the repository's default branch.",
+    "Commits the 1 changed file, pushes main and opens a pull request into develop.",
     true,
   ],
   [
@@ -75,8 +82,7 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
   ]);
   expect(screen.queryByRole("region", { name: "Files" })).toBeNull();
   expect(field("Base").value).toBe(repo.suggestedBase ?? "");
-  if (!repo.suggestedBase)
-    expect(field("Base").placeholder).toBe("The repository's default branch");
+  if (!repo.suggestedBase) await waitFor(() => expect(field("Base").placeholder).toBe("develop"));
   expect(form().getByText(plan)).toBeTruthy();
   expect(!!form().queryByRole("textbox", { name: "Commit message" })).toBe(all !== null);
   fill();
@@ -95,7 +101,8 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
         title: " My title ",
         body: "\nFull details.\n",
         draft: true,
-        ...(repo.suggestedBase ? { base: "dev" } : {}),
+        expected,
+        base: repo.suggestedBase ?? "develop",
         ...(all === null ? {} : { commit: { all, message: " Save\nfiles " } }),
       },
     },
@@ -151,7 +158,7 @@ test("the plan follows the repository, and field limits count trimmed code point
     repo.upstream = null;
   });
   await refresh();
-  plan("Pushes main and opens a pull request into the repository's default branch.");
+  plan("Pushes main and opens a pull request into dev.");
 });
 
 test("Cancel returns focus and retains fields separately from the commit box", async () => {
@@ -173,7 +180,7 @@ test("Cancel returns focus and retains fields separately from the commit box", a
 });
 
 test("Ctrl+Enter from any field ignores composition, and the pending form locks and sends once while generation is still pending", async () => {
-  const { git } = await open({}, { hold: ["generate", "publish"] });
+  const { git } = await open({ suggestedBase: "dev" }, { hold: ["generate", "publish"] });
   fill();
   const items = [
     ...["Title", "Description", "Base", "Commit message"].map(field),
@@ -210,6 +217,8 @@ test("Ctrl+Enter from any field ignores composition, and the pending form locks 
         title: " My title ",
         body: "\nFull details.\n",
         draft: false,
+        expected,
+        base: "dev",
         commit: { message: " Save\nfiles ", all: false },
       },
     },
@@ -232,6 +241,9 @@ test("a failed push after commit keeps the form, rereads status and shows a reco
   expect(form().queryByRole("textbox", { name: "Commit message" })).toBeNull();
   expect(form().getByText(/^Pushes 2 commits on main/)).toBeTruthy();
   expect(calls(git, "status")).toHaveLength(3);
+  expect(disabled()).toBe(true);
+  fireEvent.click(form().getByRole("button", { name: "Cancel" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })));
   const link = sampleLink(12, head);
   git.edit("s1", (repo) => {
     repo.pullRequest = link;
@@ -247,6 +259,8 @@ test("a failed push after commit keeps the form, rereads status and shows a reco
     title: " My title ",
     body: "\nFull details.\n",
     draft: false,
+    expected: { ...expected, head: expect.any(String) },
+    base: "develop",
   });
 });
 
@@ -280,6 +294,7 @@ test("connection, account, remote and write changes gate a filled form", async (
 test("a failed Publish and status read leave the failure, with its line breaks and hidden controls shown, the draft on screen, and ignore a late suggestion", async () => {
   const { git } = await open({}, { hold: ["generate"] });
   change("Title", " My title ");
+  change("Base", "dev");
   change("Commit message", " Save\nfiles ");
   git.fail({
     action: "publish",
@@ -480,6 +495,8 @@ test("unsupported leaves a manual form with a polite explanation until cancelled
     expect(field("Commit message").value).toBe(" Save\nfiles ");
     expect(disabled()).toBe(false);
   };
+  expect(disabled()).toBe(true);
+  change("Base", "develop");
   manual();
   expect(calls(git, "generate")).toHaveLength(1);
   fireEvent.click(form().getByRole("button", { name: "Cancel" }));
@@ -554,6 +571,7 @@ test("manual publication ends an unsupported opening, and the next draft asks on
   const { git } = await open({}, { failures: [unsupportedOnce] });
   await form().findByText("This agent cannot suggest pull request text.");
   fill();
+  change("Base", "develop");
   await act(async () => fireEvent.click(publish()));
   git.edit("s1", (repo) => {
     repo.pullRequest = null;
@@ -572,3 +590,25 @@ test("manual publication ends an unsupported opening, and the next draft asks on
 
 const hiddenNotice =
   "The suggested text contains hidden characters. They have been kept unchanged.";
+
+test("clearing a worktree base shows and sends the suggested branch", async () => {
+  const { git } = await open({ suggestedBase: "release" });
+  fill();
+  change("Base", "");
+  expect(form().getByText(/into release\./)).toBeTruthy();
+  fireEvent.click(publish());
+  await screen.findByText("Opened #100.");
+  expect(calls(git, "publish")[0]?.params).toMatchObject({ base: "release" });
+});
+
+test("an existing pull request leaves unused words available to copy", async () => {
+  const { git } = await open({});
+  fill();
+  git.edit("s1", (repo) => {
+    repo.pullRequest = sampleLink(12, head);
+  });
+  fireEvent.click(publish());
+  await screen.findByText("Pushed to #12.");
+  expect(field("Title").value).toBe(" My title ");
+  expect(field("Description").value).toBe("\nFull details.\n");
+});

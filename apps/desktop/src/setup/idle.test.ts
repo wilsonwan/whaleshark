@@ -18,6 +18,7 @@ import { LeftVersion } from "./left-version";
 const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 async function fixture() {
   const { path: home, remove } = await temporaryFolder();
+  const activity = { busy: false };
   const sockets: FakeSocket[] = [];
   const remote: FakeSocket[] = [];
   const store = new MachineStore(home);
@@ -43,7 +44,7 @@ async function fixture() {
     const request = server.request.bind(server);
     vi.spyOn(server, "request").mockImplementation((method, ...args) =>
       method === "server.activity"
-        ? Promise.resolve({ outcome: "result", machine, connection: 1, result: { busy: false } })
+        ? Promise.resolve({ outcome: "result", machine, connection: 1, result: activity })
         : request(method, ...args),
     );
     return server;
@@ -112,6 +113,7 @@ async function fixture() {
   };
   return {
     registry,
+    activity,
     remote,
     home,
     local,
@@ -166,32 +168,30 @@ test.each(["needs-you", "working", "background"])(
     expect(f.install).not.toHaveBeenCalled();
   },
 );
-test("sessions that go on after an update neither refuse nor delay it, but hold a rollback", async () => {
+test("even a resumable turn holds the update until it ends", async () => {
   f.socket().end();
   await advance(1000);
   f.socket().hello(undefined, "1.0.0", [sessionsGoOnFeature]);
   await advance();
   await f.watch();
   f.changed(1, "working");
-  expect(f.local.directory.activity).toBe("busy");
+  expect((await f.update("now")).ok).toBe(false);
   const later = f.update("idle");
-  await advance(30_000);
-  f.changed(2, "needs-you");
-  await advance(30_000);
-  await f.reply(3, "working");
-  expect((await later).ok).toBe(true);
-  const now = f.update("now");
+  await advance(90000);
+  expect(f.requests()).toHaveLength(1);
+  f.changed(2, "done");
   await advance();
-  f.changed(3, "needs-you");
-  await f.reply(4, "working");
-  expect((await now).ok).toBe(true);
-  expect(f.install).toHaveBeenCalledTimes(2);
+  expect(f.requests()).toHaveLength(2);
+  await f.reply(3, "done");
+  expect((await later).ok).toBe(true);
+  expect(f.install).toHaveBeenCalledOnce();
 });
 
-test("an idle wait stays with the original machine, resets on activity and rechecks after 60 seconds", async () => {
+test("an idle wait stays with the original machine and rechecks immediately", async () => {
   await f.watch();
+  f.activity.busy = true;
   const update = f.update("idle");
-  await advance(59999);
+  await advance();
   expect(f.requests()).toHaveLength(1);
   f.registry.choose(entry.id);
   expect(await f.registry.server.request("ping", {}, undefined, "local", 1, 1)).toMatchObject({
@@ -199,16 +199,15 @@ test("an idle wait stays with the original machine, resets on activity and reche
   });
   f.changed(1, "background");
   await advance(60000);
+  f.activity.busy = false;
   f.changed(2, "done");
-  await advance(59999);
-  expect(f.requests()).toHaveLength(1);
-  await advance(1);
+  await advance();
   expect(f.requests()).toHaveLength(2);
   f.changed(3, "working");
   await f.reply(3);
   expect(f.install).not.toHaveBeenCalled();
   f.changed(4, "done");
-  await advance(60000);
+  await advance();
   expect(f.requests()).toHaveLength(3);
   await f.reply(5);
   expect(await update).toMatchObject({ ok: true, message: "Skipped menu entry" });
@@ -216,24 +215,22 @@ test("an idle wait stays with the original machine, resets on activity and reche
   expect(f.sent).toHaveBeenCalledTimes(4);
   expect(f.registry.machines.chosen()).toBe(entry.id);
 });
-test("a gap and a dropped connection each discard elapsed idle time", async () => {
+test("a gap and a dropped connection each require a fresh reading", async () => {
   await f.watch();
   const update = f.update("idle");
-  await advance(50000);
+  await advance();
   f.changed(2, "idle");
   expect(f.local.directory.activity).toBe("unknown");
   await advance(5000);
   await f.reply(3);
-  await advance(55000);
-  expect(f.requests()).toHaveLength(2);
+  expect(f.install).not.toHaveBeenCalled();
   f.socket().end();
   expect(f.local.directory.activity).toBe("unknown");
   await advance(90000);
   f.socket().hello(undefined, "1.0.0");
   await advance();
   await f.reply();
-  await advance(59999);
-  expect(f.requests()).toHaveLength(1);
+  expect(f.requests()).toHaveLength(2);
   expect(f.install).not.toHaveBeenCalled();
   await advance(1);
   await f.reply();
@@ -241,6 +238,7 @@ test("a gap and a dropped connection each discard elapsed idle time", async () =
 });
 test.each(["cancel", "quit", "now"])("%s ends the wait", async (why) => {
   await f.watch();
+  f.activity.busy = true;
   const update = f.update("idle");
   await advance();
   expect(await f.setup.invoke("rollbackPreview", "local")).toMatchObject({
@@ -321,7 +319,7 @@ test("no setup for an instance without a local bundle, no install through the up
 test("Cancel still stops the update while the final directory check is outstanding", async () => {
   await f.watch();
   const update = f.update("idle");
-  await advance(60000);
+  await advance();
   expect(f.requests()).toHaveLength(2);
   expect(await f.setup.invoke("cancelUpdate", "local")).toEqual({ ok: true });
   expect(await update).toEqual({ ok: true, report: expect.anything() });
@@ -415,52 +413,70 @@ async function remoteSetup(windows = false, stopped: boolean | "unavailable" = f
   if (!stopped) await reply();
   await finish(facts);
   expect((await probe).ok).toBe(true);
-  return { setup, spawned, remote, reply, finish, facts, deps, prompts, listener: listener! };
+  const change = (seq: number, state: string) =>
+    remote.send({
+      type: "event",
+      name: "directory.changed",
+      data: {
+        epoch: "e",
+        previous: seq - 1,
+        seq,
+        entities: [
+          {
+            kind: "session",
+            id: "s",
+            seq,
+            data: {
+              agent: "fake",
+              project: "p",
+              title: "s",
+              state,
+              created: 1,
+              lastActivity: 1,
+            },
+          },
+        ],
+      },
+    });
+  return {
+    setup,
+    spawned,
+    remote,
+    change,
+    reply,
+    finish,
+    facts,
+    deps,
+    prompts,
+    listener: listener!,
+  };
 }
 test.each(["idle", "busy", "lost"] as const)(
   "the live setup client stages for the unchosen directory and handles %s",
   async (kind) => {
-    const { setup, spawned, remote, reply, finish, facts } = await remoteSetup();
+    const { setup, spawned, remote, change, reply, finish, facts } = await remoteSetup();
     f.registry.machines.choose("local");
     const update = setup.invoke("update", entry.id, kind === "idle" ? "idle" : "now");
     await advance();
     await finish(facts);
     const stage = spawned.at(-1)!.child.written[0]!.toString();
     expect(stage).toContain("STEP download");
-    if (kind === "busy")
-      remote.send({
-        type: "event",
-        name: "directory.changed",
-        data: {
-          epoch: "e",
-          previous: 1,
-          seq: 2,
-          entities: [
-            {
-              kind: "session",
-              id: "s",
-              seq: 2,
-              data: {
-                agent: "fake",
-                project: "p",
-                title: "s",
-                state: "working",
-                created: 1,
-                lastActivity: 1,
-              },
-            },
-          ],
-        },
-      });
+    expect(setup.updating(entry.id)).toBe("preparing");
+    if (kind === "busy") change(2, "working");
     await finish("STEP download\nSTAGED /hostile-path\n", kind === "lost" ? 255 : 0);
-    if (kind === "idle") {
-      await advance(59999);
+    if (kind !== "lost") {
+      if (kind === "busy") {
+        expect(setup.updating(entry.id)).toBe("waiting");
+        expect(spawned.at(-1)!.child.written[0]!.toString()).toBe(stage);
+        change(3, "done");
+      }
+      await advance();
       expect(remote.requests()).toHaveLength(1);
-      await advance(1);
       expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("current=none");
       await finish(facts);
       expect(remote.requests()).toHaveLength(2);
-      await reply();
+      await reply(kind === "busy" ? 3 : 1);
+      expect(setup.updating(entry.id)).toBe("installing");
       const install = spawned.at(-1)!;
       expect(install.args).toContain("ControlMaster=no");
       expect(install.args).toContain("BatchMode=yes");
@@ -477,6 +493,7 @@ test.each(["idle", "busy", "lost"] as const)(
         starting: true,
       });
       await finish("STEP install\nSTEP cleanup\n");
+      expect(setup.updating(entry.id)).toBe("restarting");
       f.remote.at(-1)!.events.failed({ message: "", outcome: { state: "not-running" } });
       expect(f.registry.target(entry.id)!.connection.state).toMatchObject({
         state: "connecting",
@@ -485,10 +502,10 @@ test.each(["idle", "busy", "lost"] as const)(
       await finish(facts.replace("1.0.0", "2.0.0"));
       expect(await update).toMatchObject({ ok: true, report: { current: "2.0.0" } });
     } else {
-      if (kind === "lost") await finish(facts);
+      await finish(facts);
       expect(await update).toMatchObject({
         ok: false,
-        message: expect.stringContaining(kind === "busy" ? "working" : "Nothing was installed"),
+        message: expect.stringContaining("Nothing was installed"),
       });
       expect(spawned.some((c) => c.child.written[0]?.toString().includes("STEP install"))).toBe(
         false,
@@ -526,18 +543,16 @@ test("a rollback rechecks the target, reports an interrupted change and probes w
 });
 
 test.each(["held gap", "jump", "brief work"])(
-  "a fresh snapshot covering a %s restarts the interval",
+  "a fresh snapshot covering a %s requires a second check",
   async (kind) => {
     await f.watch();
     const update = f.update("idle");
-    await advance(60000);
+    await advance();
     if (kind === "brief work") f.changed(1, "working");
     if (kind !== "jump") f.changed(2, "done");
     await f.reply(3);
     expect(f.install).not.toHaveBeenCalled();
-    await advance(59999);
-    expect(f.requests()).toHaveLength(2);
-    await advance(1);
+    await advance();
     expect(f.requests()).toHaveLength(3);
     await f.reply(3);
     expect((await update).ok).toBe(true);
@@ -558,13 +573,13 @@ test.each(["2.0.0", "3.0.0"])(
   async (version) => {
     await f.watch();
     const update = f.update("idle");
-    await advance(1000);
+    await advance();
     f.socket().end();
     await advance(10000);
     f.socket().hello(undefined, version);
     await advance();
     await f.reply();
-    await advance(60000);
+    await advance();
     if (f.requests().length > 1) await f.reply();
     expect(f.install).not.toHaveBeenCalled();
     expect(await update).toEqual({ ok: true, report: expect.anything() });
@@ -577,14 +592,14 @@ test.each(
 )(
   "$kind at the SSH gate before scheduled install with windows=$windows",
   async ({ kind, windows }) => {
-    const { setup, spawned, remote, reply, finish, facts, deps } = await remoteSetup(windows);
+    const { setup, spawned, change, reply, finish, facts, deps } = await remoteSetup(windows);
     const progress = vi.fn();
     setup.progress = progress;
     const update = setup.invoke("update", entry.id, "idle");
     await advance();
     await finish(facts);
     await finish("STAGED /temporary\n");
-    await advance(60000);
+    await advance();
     expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("current=none");
     await finish(facts);
     let release!: () => void;
@@ -599,38 +614,21 @@ test.each(
     if (kind === "cancel") {
       expect(await setup.invoke("cancelUpdate", entry.id)).toEqual({ ok: true });
     } else {
-      const change = (seq: number, state: string) =>
-        remote.send({
-          type: "event",
-          name: "directory.changed",
-          data: {
-            epoch: "e",
-            previous: seq - 1,
-            seq,
-            entities: [
-              {
-                kind: "session",
-                id: "s",
-                seq,
-                data: {
-                  agent: "fake",
-                  project: "p",
-                  title: "s",
-                  state,
-                  created: 1,
-                  lastActivity: 1,
-                },
-              },
-            ],
-          },
-        });
       change(2, "working");
       if (kind === "brief work") change(3, "done");
     }
     expect(openssh).toHaveBeenCalledOnce();
     release();
     await advance();
-    expect(spawned).toHaveLength(count);
+    if (kind === "brief work") {
+      expect(spawned).toHaveLength(count + 1);
+      expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("current=none");
+    } else expect(spawned).toHaveLength(count);
+    expect(
+      spawned
+        .slice(count)
+        .some(({ child }) => child.written[0]?.toString().includes("STEP install")),
+    ).toBe(false);
     if (kind !== "cancel") {
       expect(progress.mock.lastCall?.[0].waiting).toBe(true);
       expect(await setup.invoke("cancelUpdate", entry.id)).toEqual({ ok: true });
@@ -686,7 +684,7 @@ test("a new page joins and cancels the original job", async () => {
   await f.watch();
   const original = f.update("idle");
   await advance();
-  expect(f.setup.updating("local")).toEqual({ waiting: true });
+  expect(f.setup.updating("local")).toBe("waiting");
   const resumed = f.setup.invoke("resume", "local");
   await f.setup.invoke("cancelUpdate", "local");
   expect(await resumed).toEqual(await original);
@@ -699,7 +697,7 @@ test("a staged update also reads the installed version on the live link before l
   await advance();
   await finish(facts);
   await finish("STAGED /temporary\n");
-  await advance(60000);
+  await advance();
   expect(spawned.at(-1)!.args).toContain("BatchMode=yes");
   expect(spawned.at(-1)!.args).toContain("ControlMaster=no");
   await finish(facts.replace("1.0.0", "2.0.0+other"));
@@ -727,6 +725,7 @@ test("repeated snapshots behind the last observed change cannot authorize an upd
 test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s", async (mode) => {
   const { setup, spawned, reply, finish, facts, prompts } = await remoteSetup(true);
   const fresh = mode === "fresh";
+  f.activity.busy = mode === "wake";
   const task = setup.invoke("update", entry.id, fresh ? "now" : "idle");
   await advance();
   const last = () => spawned.at(-1)!;
@@ -745,7 +744,7 @@ test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s"
   await finish("STAGED /temporary\n");
   if (!fresh) {
     const wake = mode === "wake" ? setup.invoke("update", entry.id, "now") : undefined;
-    await advance(mode === "wake" ? 0 : 60000);
+    await advance();
     check(false);
     if (mode === "wake") {
       last().child.err("Permission denied");
@@ -778,7 +777,10 @@ test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s"
   else
     expect(await task).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/cut off.*Check again/),
+      message:
+        mode === "wake"
+          ? "The check was cut off before it finished. SSH needs you to sign in or check the host key."
+          : expect.stringMatching(/cut off.*Check again/),
     });
   expect(f.registry.target(entry.id)?.connection.state.state).toBe("connected");
   expect(spawned[0]!.child.signals).toEqual([]);

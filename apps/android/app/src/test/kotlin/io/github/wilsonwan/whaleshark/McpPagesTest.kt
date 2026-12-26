@@ -149,6 +149,7 @@ class McpPagesTest : ShellFixture() {
     fun anEmptyListSaysWhatTheseAreForAndAddsOneWithANameAndAnAddress() = runTest {
         val fake = open()
         text("MCP servers give agents extra tools").assertExists()
+        text("A hub can hold MCP servers for all your computers.").assertExists()
         tap("mcp-first")
         tap("mcp-save")
         text("Use 1 to").assertExists()

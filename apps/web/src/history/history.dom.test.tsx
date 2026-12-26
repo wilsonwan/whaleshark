@@ -2,6 +2,8 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { newSessionView, renderApp } from "../test/app";
+import { blockViewChange } from "./history";
+import { openPlaceKey } from "./return";
 import { minute, project, session } from "../test/sessions";
 
 function start() {
@@ -30,6 +32,76 @@ function shown() {
 }
 
 describe("back and forward", () => {
+  test("Escape returns focus to the session message field", async () => {
+    const { user } = start();
+    await user.click(row("Alpha"));
+    const message = () => screen.getByRole("textbox", { name: /message/i });
+    await user.click(message());
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("group", { name: "General" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(message()));
+  });
+
+  test("Escape clears the word filter before leaving settings", async () => {
+    const { user } = start();
+    await user.keyboard("{Control>},{/Control}");
+    await user.click(await screen.findByRole("button", { name: "Word list" }));
+    const words = await screen.findByPlaceholderText("Search 12 words");
+    await user.type(words, "partly{Escape}");
+    expect(screen.getByRole("searchbox", { name: "Search words" })).toHaveProperty("value", "");
+    await user.keyboard("{Escape}");
+    expect(newSessionView()).toBeTruthy();
+  });
+
+  test("a direct shortcut in another desktop window waits for permission to leave the current view", async () => {
+    const { user } = renderApp({ desktop: { instance: { kind: "other", label: "dev-1" } } });
+    const ask = vi.fn<(proceed: () => void) => void>();
+    const remove = blockViewChange(ask);
+    try {
+      await user.keyboard("{Control>}{Shift>}m{/Shift}{/Control}");
+      expect(newSessionView()).toBeTruthy();
+      expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
+      act(() => ask.mock.calls[0]![0]());
+      expect(within(main()).getByRole("group", { name: "Connections" })).toBeTruthy();
+    } finally {
+      remove();
+    }
+  });
+
+  test("settings is one stop with the sidebar, draft and scroll position intact", async () => {
+    const { user } = start();
+    await user.click(row("Alpha"));
+    const stored = sessionStorage.getItem(openPlaceKey);
+    const settings = () => screen.getByRole("button", { name: "Settings" });
+    await user.click(settings());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sessionStorage.getItem(openPlaceKey)).toBe(stored);
+    const pages = within(main()).getByRole("navigation", { name: "Settings pages" });
+    await user.click(within(pages).getByRole("button", { name: "Word list" }));
+    const words = await screen.findByPlaceholderText("Search 12 words");
+    await user.type(words, "partly");
+    const scroller = main().querySelector(".overflow-y-auto.flex-1")!;
+    scroller.scrollTop = 123;
+    await user.click(row("Beta"));
+    expect(shown()).toBe("Beta");
+    expect(screen.queryByRole("searchbox", { name: "Search words" })).toBeNull();
+    await user.click(back());
+    expect(screen.getByRole("searchbox", { name: "Search words" })).toHaveProperty(
+      "value",
+      "partly",
+    );
+    expect(main().querySelector(".overflow-y-auto.flex-1")?.scrollTop).toBe(123);
+    await user.click(back());
+    expect(shown()).toBe("Alpha");
+    await user.click(settings());
+    expect(screen.getByRole("searchbox", { name: "Search words" })).toHaveProperty(
+      "value",
+      "partly",
+    );
+    expect(main().querySelector(".overflow-y-auto.flex-1")?.scrollTop).toBe(123);
+  });
+
   test("opening views adds them, the buttons move through them without adding, and opening a view after going back drops the views ahead", async () => {
     const { user } = start();
     const length = window.history.length;
@@ -77,7 +149,30 @@ describe("back and forward", () => {
     expect(shown()).toBe("Beta");
   });
 
-  test("nothing moves while the palette or the settings window is open, and the palette offers Go back", async () => {
+  test.each(["dialog", "alertdialog"])("history waits for a %s to start closing", async (role) => {
+    const { user } = start();
+    await user.click(row("Alpha"));
+    await user.click(row("Beta"));
+    await user.click(back());
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", role);
+    main().append(dialog);
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      expect(fireEvent.keyDown(dialog, { key, altKey: true })).toBe(false);
+      expect(shown()).toBe("Alpha");
+    }
+    for (const button of [3, 4]) {
+      expect(fireEvent.mouseUp(dialog, { button })).toBe(false);
+      expect(shown()).toBe("Alpha");
+    }
+    dialog.setAttribute("data-ending-style", "");
+    fireEvent.mouseUp(dialog, { button: 4 });
+    expect(shown()).toBe("Beta");
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    expect(shown()).toBe("Alpha");
+  });
+
+  test("the palette blocks history, and the palette offers Go back", async () => {
     const { user } = start();
     await user.click(row("Alpha"));
     await user.keyboard("{Control>}k{/Control}");
@@ -88,11 +183,12 @@ describe("back and forward", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(shown()).toBe("Alpha");
     await user.keyboard("{Control>},{/Control}");
-    await screen.findByRole("dialog", { name: "General" });
+    await screen.findByRole("group", { name: "General" });
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
-    fireEvent.mouseUp(document.body, { button: 3 });
+    expect(shown()).toBe("Alpha");
+    fireEvent.mouseUp(document.body, { button: 4 });
+    expect(shown()).toBe("Settings");
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(shown()).toBe("Alpha");
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("dialog", { name: "Command palette" });

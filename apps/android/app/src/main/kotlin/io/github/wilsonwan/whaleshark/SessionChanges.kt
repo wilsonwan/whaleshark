@@ -238,26 +238,42 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
 
     fun retryHistory() = browse(selected, more = retryMore)
 
+    private fun refreshCount(before: BranchCommits?, next: BranchCommits): Int {
+        if (before == null || !next.more || before.base != next.base) return 0
+        val old = before.commits
+        val overlap = next.commits.indexOfFirst { it.id == old.firstOrNull()?.id }
+        if (overlap < 0) return 0
+        val shared = next.commits.size - overlap
+        if (
+            shared > old.size ||
+                (0 until shared).any { next.commits[overlap + it].id != old[it].id }
+        )
+            return 0
+        return old.size + overlap
+    }
+
     private suspend fun readCommits(connection: Connected, more: Boolean) {
         retryMore = more
-        val before = page
-        val old = before?.commits.orEmpty()
-        when (
-            val result = machine.actions.commits(connection, session, if (more) old.size else 0)
-        ) {
-            is SessionResult.Failure -> historyFailure = result.displayMessage()
-            is SessionResult.Success -> {
-                historyFailure = null
-                val next = result.value
-                val overlap = next.commits.indexOfFirst { it.id == old.firstOrNull()?.id }
-                page =
-                    when {
-                        more -> next.copy(commits = (old + next.commits).distinctBy { it.id })
-                        before == null || overlap < 0 -> next
-                        else -> before.copy(commits = next.commits.take(overlap) + old)
+        var current = if (more) page else null
+        var target = 0
+        do {
+            val old = current?.commits.orEmpty()
+            val next =
+                when (val result = machine.actions.commits(connection, session, old.size)) {
+                    is SessionResult.Failure -> {
+                        historyFailure = result.displayMessage()
+                        return
                     }
-            }
-        }
+                    is SessionResult.Success -> result.value
+                }
+            if (current == null) target = refreshCount(page, next)
+            current =
+                if (old.isEmpty()) next
+                else next.copy(commits = (old + next.commits).distinctBy { it.id })
+            if (current.commits.size == old.size) break
+        } while (current.more && current.commits.size < target)
+        historyFailure = null
+        page = current
     }
 
     /** Whether every file is read on its own, instead of when its heading shows. */

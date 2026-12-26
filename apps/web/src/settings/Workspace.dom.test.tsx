@@ -23,12 +23,12 @@ describe("Projects page", () => {
     await waitFor(() => expect(document.activeElement).toBe(within(palette).getByRole("combobox")));
     await user.paste("folder settings");
     await user.keyboard("{Enter}");
-    return screen.findByRole("dialog", { name: "Folders" });
+    return screen.findByRole("group", { name: "Folders" });
   }
 
   async function showProjects() {
     act(() => openSettings("projects"));
-    return screen.findByRole("dialog", { name: "Folders" });
+    return screen.findByRole("group", { name: "Folders" });
   }
 
   const rowOf = (dialog: HTMLElement, name: string) =>
@@ -154,7 +154,7 @@ describe("Projects page", () => {
       expect(within(dialog).queryByRole("group", { name: "Worktrees" })).toBeNull();
     });
 
-    test("Commands adds, edits and removes a line in this folder only", async () => {
+    async function openCommands() {
       const { user, source, dialog, open } = await openAlpha();
       const save = vi.spyOn(source, "setProjectChoices");
       await open();
@@ -162,6 +162,54 @@ describe("Projects page", () => {
       const panel = within(await within(dialog).findByRole("region", { name: "Commands" }));
       expect(save).not.toHaveBeenCalled();
       const press = async (name: string) => user.click(await panel.findByRole("button", { name }));
+      return { source, user, panel, press, save };
+    }
+
+    test("a command being added survives losing the connection", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      const connection = vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        state: { state: "connecting", ...onLocal },
+        machine: "Computer",
+        live: false,
+        tooOld: false,
+      });
+      const refresh = () => act(() => source.put({ projects: [project("a", "Alpha")] }));
+      refresh();
+      expect(screen.queryByRole("region", { name: "Commands" })).toBeNull();
+      connection.mockRestore();
+      refresh();
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", { commands: [{ name: "Build", line: "make" }] });
+    });
+
+    test("saving an edit keeps the command that replaced the original elsewhere", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const change = (name: string, line: string) =>
+        act(() =>
+          source.put({ projects: [{ ...project("a", "Alpha"), commands: [{ name, line }] }] }),
+        );
+      change("Build", "make");
+      await press("Edit Build");
+      await user.type(panel.getByLabelText("Command"), " all");
+      change("Build", "other build");
+      await press("Save");
+      expect(save).not.toHaveBeenCalled();
+      change("Test", "make test");
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", {
+        commands: [
+          { name: "Test", line: "make test" },
+          { name: "Build", line: "make all" },
+        ],
+      });
+    });
+
+    test("Commands adds, edits and removes a line in this folder only", async () => {
+      const { user, panel, press, save } = await openCommands();
       await press("Add command");
       await user.type(panel.getByLabelText("Name"), "Build");
       await user.type(panel.getByLabelText("Command"), "make");
@@ -405,7 +453,7 @@ describe("Projects page", () => {
       await user.keyboard("{Escape}");
       expect(within(dialog).queryByRole("textbox", { name: "Folder name" })).toBeNull();
       expect(within(dialog).getByText("Alpha")).toBeTruthy();
-      expect(screen.getByRole("dialog", { name: "Folders" })).toBe(dialog);
+      expect(screen.getByRole("group", { name: "Folders" })).toBe(dialog);
       await waitFor(() => expect(document.activeElement).toBe(menu()));
 
       await user.clear(await chooseRename(user, row));
@@ -497,7 +545,7 @@ describe("Worktrees", () => {
   const input = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
   const open = async (page: "projects" | "worktrees") => {
     act(() => openSettings(page));
-    await screen.findByRole("dialog", { name: page === "projects" ? "Folders" : "Worktrees" });
+    await screen.findByRole("group", { name: page === "projects" ? "Folders" : "Worktrees" });
   };
 
   describe("a project's worktree settings", () => {
@@ -524,7 +572,7 @@ describe("Worktrees", () => {
       const { user } = renderApp({ source });
       await open("projects");
       await toggleWorktrees(user);
-      await within(screen.getByRole("dialog", { name: "Folders" })).findByText(
+      await within(screen.getByRole("group", { name: "Folders" })).findByText(
         "This folder does not use Git. Sessions work in the folder itself.",
       );
       expect(screen.queryByText("Start Git here")).toBeNull();
@@ -806,7 +854,7 @@ describe("Windows page", () => {
       const { source, fake } = await liveSource({ entities: [setting()] });
       const { user } = renderApp({ source, desktop: { platform: "windows" } });
       act(() => openSettings("windows"));
-      await screen.findByRole("dialog", { name: "Windows" });
+      await screen.findByRole("group", { name: "Windows" });
       expect(toggle().hasAttribute("data-disabled")).toBe(true);
       await user.click(toggle());
       expect((await source.updateSettings({ allowPortForwardStreams: true })).ok).toBe(false);

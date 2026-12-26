@@ -35,8 +35,6 @@ export const visitorTools = [
 export const maxStartsPerHour = 60;
 const hourMs = 60 * 60_000;
 const maxKnownCallers = 1000;
-/** The most sessions that a computer hears of when it comes back. */
-const maxTold = 200;
 
 const lowestMode = permissionModes[0];
 const highestMode = permissionModes.at(-1)!;
@@ -305,15 +303,12 @@ export class Visitors {
   }
 
   /** Every session that a computer started and that is not archived, the latest first. */
-  all(computer: string): { news: News[]; isWhole: boolean } {
-    const rows = this.#options
+  all(computer: string): News[] {
+    return this.#options
       .conversation()
       .active()
-      .filter(({ data }) => readAwaySession(data.startedBy ?? "")?.computer === computer);
-    return {
-      news: rows.slice(0, maxTold).flatMap(({ id }) => this.#news(id) ?? []),
-      isWhole: rows.length <= maxTold,
-    };
+      .filter(({ data }) => readAwaySession(data.startedBy ?? "")?.computer === computer)
+      .flatMap(({ id }) => this.#news(id) ?? []);
   }
 
   #news(id: string): News | undefined {

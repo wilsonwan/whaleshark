@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.RunOutcome
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.Schedule
 import io.github.wilsonwan.whaleshark.protocol.ScheduleRun
@@ -242,6 +243,23 @@ internal class AutomationBook(private val machine: MachineSessions) {
         read(id, directory.sequence(id) ?: return, connection)
     }
 
+    private suspend fun readLastSession(id: String, connection: Connected) {
+        val snapshot = directory
+        val automation = find(snapshot, id) ?: return
+        val last = automation.data.lastRun ?: return
+        if (last.outcome != RunOutcome.STARTED || automation.lastSession(snapshot) != null) return
+        val page = machine.actions.schedules(connection, listScheduleRuns(id, limit = 1))
+        val run = (page as? SessionResult.Success)?.value?.runs?.firstOrNull() ?: return
+        val session = run.session ?: return
+        if (run.schedule != id || run.startedAt != last.at || run.outcome != last.outcome) return
+        val result = machine.actions.get(connection, listOf(session))
+        if (result is SessionResult.Success && connection === machine.connection) {
+            val reply = result.value
+            if (reply.sessions.singleOrNull()?.id == session)
+                machine.link.directory.mergeSessions(reply.epoch, snapshot.reset, reply.sessions)
+        }
+    }
+
     private fun read(id: String, sequence: Long, connection: Connected) {
         if (read[id]?.sequence == sequence || id in failures || !reading.add(id)) return
         machine.scope.launch {
@@ -250,7 +268,10 @@ internal class AutomationBook(private val machine: MachineSessions) {
             }
             reading.remove(id)
             when (result) {
-                is SessionResult.Success -> read[id] = Read(sequence, result.value)
+                is SessionResult.Success -> {
+                    read[id] = Read(sequence, result.value)
+                    permits.withPermit { readLastSession(id, connection) }
+                }
                 is SessionResult.Failure ->
                     if (machine.connection === connection && result.code != "not_found")
                         failures[id] = result.automationMessage()

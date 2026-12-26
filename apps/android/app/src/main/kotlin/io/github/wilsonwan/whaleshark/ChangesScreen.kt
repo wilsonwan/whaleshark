@@ -122,7 +122,7 @@ internal fun ChangesPage(
                 )
         },
         bottom =
-            if (comments.open != null || history && selected == null) null
+            if (comments.open != null || history && selected == null && !comments.unsaved) null
             else
                 ({ room ->
                     Column {

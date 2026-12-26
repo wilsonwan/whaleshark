@@ -1,3 +1,14 @@
+import {
+  currentView,
+  getHistory,
+  goBack,
+  canGoBack,
+  replaceView,
+  showView,
+  subscribeHistory,
+  type View,
+} from "../history";
+import { noteReturnedFocus } from "../ui/returned-focus";
 import type { CleanupTarget } from "../worktrees/cleanup";
 import type { FirstTalk } from "../first-talk";
 import type { SessionSource } from "../sessions";
@@ -46,7 +57,7 @@ export interface Overlays {
   revealSource?: SessionSource;
   palette: boolean;
   fileMode: boolean;
-  /** The settings page shown, or null when the settings window is closed. */
+  lastSettings: SettingsPage | null;
   settings: SettingsPage | null;
   /**
     A single setting the page brings into view, focuses and highlights. `at` tells repeated finds
@@ -73,6 +84,7 @@ const closed: Overlays = {
   cleanup: null,
   palette: false,
   fileMode: false,
+  lastSettings: null,
   settings: null,
   addProject: null,
   ready: null,
@@ -92,7 +104,13 @@ let focusNext: (() => HTMLElement | null) | null = null;
 const listeners = new Set<() => void>();
 
 function publish(next: Overlays) {
-  current = next;
+  const lastSettings = next.settings ?? current.lastSettings;
+  current = {
+    ...next,
+    lastSettings,
+    wordList: next.settings ? next.wordList : current.wordList,
+    settings: inSettings() ? lastSettings : null,
+  };
   for (const listener of listeners) listener();
 }
 
@@ -120,7 +138,6 @@ export function overlayOpen() {
   return (
     current.cleanup !== null ||
     current.palette ||
-    current.settings !== null ||
     current.addProject !== null ||
     current.ready !== null ||
     current.firstTalk !== null
@@ -179,23 +196,65 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
   publish({ ...current, palette: false });
 }
 
-/** Opens settings on a page. Opened from the palette, it closes the palette first. */
-export function openSettings(page: SettingsPage, setting?: string, because?: string) {
-  if (!overlayOpen()) {
-    returnFocus = focused();
-    focusNext = null;
+let settingsInvoker: HTMLElement | null = null;
+/** A page that opened by itself, and the page that Settings returns to the next time. */
+let passing: { page: SettingsPage; before: SettingsPage | null } | null = null;
+const inSettings = () => currentView(getHistory()).kind === "settings";
+const requests = new WeakMap<View, Overlays>();
+
+subscribeHistory(() => {
+  const view = currentView(getHistory());
+  if (view.kind === "settings" && !current.settings) {
+    const request = requests.get(view);
+    requests.delete(view);
+    publish(
+      request ?? {
+        ...closed,
+        settings: current.lastSettings ?? "general",
+        wordList: current.wordList,
+      },
+    );
+  } else if (view.kind !== "settings" && current.settings) {
+    if (passing && current.settings === passing.page)
+      current = { ...current, settings: null, lastSettings: passing.before };
+    passing = null;
+    publish(closed);
   }
-  publish({
+});
+
+function visitSettings(next: Overlays) {
+  focusNext = () => null;
+  if (inSettings()) {
+    publish(next);
+    return;
+  }
+  settingsInvoker = overlayOpen() ? returnFocus : focused();
+  const view: View = { kind: "settings" };
+  requests.set(view, next);
+  showView(view);
+}
+
+/** Without a target, returns to the last page in this window. */
+export function openSettings(page?: SettingsPage, setting?: string, because?: string) {
+  visitSettings({
     ...closed,
-    settings: page,
+    settings: page ?? current.lastSettings ?? "general",
+    ...(!page && { wordList: current.wordList }),
     ...(setting !== undefined && {
       setting: { name: setting, at: ++finds, ...(because !== undefined && { because }) },
     }),
   });
 }
 
+/** Opens a page that the person did not choose, so Settings does not return to it. */
+export function openSettingsOnce(page: SettingsPage) {
+  const before = passing ? passing.before : current.lastSettings;
+  openSettings(page);
+  passing = { page, before };
+}
+
 export function openWordList(machine: string, project: string | null, route: string | undefined) {
-  publish({ ...closed, settings: "word-list", wordList: { machine, project, route } });
+  visitSettings({ ...closed, settings: "word-list", wordList: { machine, project, route } });
 }
 
 export function showSettingsPage(page: SettingsPage) {
@@ -204,7 +263,13 @@ export function showSettingsPage(page: SettingsPage) {
 }
 
 export function closeSettings() {
-  if (current.settings !== null) publish(closed);
+  if (!inSettings()) return;
+  if (canGoBack()) goBack();
+  else replaceView({ kind: "new" });
+  if (!inSettings() && settingsInvoker?.isConnected) {
+    noteReturnedFocus(settingsInvoker);
+    settingsInvoker.focus();
+  }
 }
 
 /**
@@ -235,7 +300,7 @@ export function closeAddProject() {
   if (current.addProject === null) return;
   const { addProject, addMachine } = current;
   if (addProject === "projects")
-    publish({ ...closed, settings: "projects", focusAddProject: true, addMachine });
+    visitSettings({ ...closed, settings: "projects", focusAddProject: true, addMachine });
   else publish({ ...closed, ready: addProject === "ready" ? (addMachine ?? null) : null });
 }
 
@@ -254,11 +319,7 @@ export function closeComputerReady() {
 
 /** Opens the Projects page of the settings and brings the project's row into view. */
 export function openProjectSettings(id: string, source: SessionSource) {
-  if (!overlayOpen()) {
-    returnFocus = focused();
-    focusNext = null;
-  }
-  publish({ ...closed, settings: "projects", reveal: id, revealSource: source });
+  visitSettings({ ...closed, settings: "projects", reveal: id, revealSource: source });
 }
 
 export function revealed() {
@@ -276,6 +337,8 @@ export function focusAfterClose(): HTMLElement | boolean {
 }
 
 export function resetOverlays() {
+  current = closed;
+  settingsInvoker = null;
   returnFocus = null;
   focusNext = null;
   publish(closed);

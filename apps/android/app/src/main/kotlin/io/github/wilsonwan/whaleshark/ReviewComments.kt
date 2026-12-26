@@ -80,6 +80,11 @@ internal class ReviewComments(
     val waiting
         get() = kept.on(machine.machineId, session)
 
+    val unsaved
+        get() = kept.unsaved(machine.machineId, session)
+
+    fun retrySave() = kept.keep(machine.machineId, session, waiting)
+
     var open by
         mutableStateOf(
             before?.run {

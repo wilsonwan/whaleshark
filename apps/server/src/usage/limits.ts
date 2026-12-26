@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { createHash, randomUUID } from "node:crypto";
 import {
   errorCode,
   limitWindowSchema,
@@ -81,6 +83,19 @@ export function nextLimitObservation() {
   return ++observation;
 }
 
+export function startsNewWindow(
+  previous: LimitWindow | undefined,
+  current: LimitWindow,
+  now: number,
+) {
+  return (
+    previous?.resetsAt != null &&
+    previous.resetsAt <= now &&
+    current.resetsAt !== null &&
+    current.resetsAt > now
+  );
+}
+
 interface Reading {
   lastRead: number;
   updates: Map<string, number>;
@@ -88,13 +103,33 @@ interface Reading {
   pending?: Promise<void>;
   failedAt: number;
   delay: number;
-  spending: boolean;
+  needsRead: boolean;
+}
+
+const spendingAccounts = new Set<string>();
+
+function providerRequestId(limits: Limits) {
+  const credits = limits.credits
+    ?.map(({ kind, expiresAt, count }) => JSON.stringify([kind, expiresAt, count]))
+    .sort();
+  const periods = limits.windows.map((w) => w.resetsAt).sort((a, b) => (a ?? 0) - (b ?? 0));
+  const balance = JSON.stringify([limits.account?.key, limits.banked, credits, periods]);
+  const id = createHash("sha256").update(balance).digest("hex");
+  return [
+    id.slice(0, 8),
+    id.slice(8, 12),
+    "8" + id.slice(13, 16),
+    "8" + id.slice(17, 20),
+    id.slice(20, 32),
+  ].join("-");
 }
 
 export class PlanLimits {
+  #offers = new WeakMap<object, Map<string, string>>();
   #options: AgentModelsOptions;
   #agents: readonly AgentAdapter[];
   #readings = new Map<string, Reading>();
+  #spending = new Set<string>();
   #active = 0;
   #queue: (() => void)[] = [];
   #stop = new Set<() => void>();
@@ -104,23 +139,30 @@ export class PlanLimits {
   constructor(options: AgentModelsOptions & { adapters: readonly AgentAdapter[] }) {
     this.#options = options;
     this.#agents = options.adapters.slice(0, maxAgents);
-    for (const adapter of this.#agents) {
-      this.#readings.set(adapter.id, {
-        lastRead: 0,
-        updates: new Map(),
-        failedAt: 0,
-        delay: 0,
-        spending: false,
-        value: {
-          agent: adapter.id,
-          state: adapter.capabilities.limits ? "waiting" : "missing",
-          limits: null,
-          readAt: null,
-          message: null,
-          spendReset: adapter.capabilities.spendReset,
-        },
-      });
-    }
+    for (const adapter of this.#agents) this.#reset(adapter);
+  }
+
+  forget(agent: string) {
+    const adapter = this.#agents.find((item) => item.id === agent);
+    if (adapter) this.#reset(adapter, true);
+  }
+
+  #reset(adapter: AgentAdapter, needsRead = false) {
+    this.#readings.set(adapter.id, {
+      needsRead,
+      lastRead: 0,
+      updates: new Map(),
+      failedAt: 0,
+      delay: 0,
+      value: {
+        agent: adapter.id,
+        state: adapter.capabilities.limits ? "waiting" : "missing",
+        limits: null,
+        readAt: null,
+        message: null,
+        spendReset: adapter.capabilities.spendReset,
+      },
+    });
   }
 
   async close() {
@@ -145,11 +187,18 @@ export class PlanLimits {
       const order = event.observations?.get(window.id) ?? nextLimitObservation();
       if (order <= (reading.updates.get(window.id) ?? reading.lastRead)) continue;
       if (windows.size >= maxLimitWindows && !windows.has(window.id)) continue;
+      if (
+        window.percentUsed === null &&
+        startsNewWindow(windows.get(window.id), window, this.#options.clock.now())
+      )
+        reading.needsRead = true;
       reading.updates.set(window.id, order);
       windows.set(window.id, window);
       changed = true;
     }
     if (!changed && incoming.plan === null && incoming.banked === null) return;
+    if (incoming.banked !== null && incoming.banked !== old?.banked)
+      reading.value = { ...reading.value, resetId: undefined };
     this.#accept(reading, {
       ...old,
       plan: incoming.plan ?? old?.plan ?? null,
@@ -169,7 +218,7 @@ export class PlanLimits {
     };
   }
 
-  async list(refresh = false) {
+  async list(refresh = false, client: object = this) {
     const { clock } = this.#options;
     const work = this.#agents.map((adapter) =>
       this.#request(adapter, refresh ? 30_000 : 5 * minute),
@@ -182,7 +231,16 @@ export class PlanLimits {
     const timer = clock.setTimeout(finish, 10_000);
     try {
       await Promise.race([Promise.all(work), done]);
-      return { agents: [...this.#readings.values()].map(({ value }) => value) };
+      const agents = [...this.#readings.values()].map(({ value }): AgentLimits =>
+        this.#spending.has(value.agent)
+          ? { ...value, state: "waiting", spendReset: false, resetId: undefined }
+          : value,
+      );
+      const offers = new Map<string, string>();
+      for (const entry of agents)
+        if (entry.resetId && entry.state === "ok") offers.set(entry.agent, entry.resetId);
+      this.#offers.set(client, offers);
+      return { agents };
     } finally {
       this.#stop.delete(finish);
       clock.clearTimeout(timer);
@@ -205,10 +263,15 @@ export class PlanLimits {
       maxAge !== undefined &&
       (reading.delay
         ? isWithin(clock, reading.failedAt, reading.delay)
-        : readAt !== null && readAt <= now && now - readAt <= maxAge && !reset)
+        : readAt !== null &&
+          readAt <= now &&
+          now - readAt <= maxAge &&
+          !reset &&
+          !reading.needsRead)
     )
       return;
     reading.value = { ...reading.value, state: "waiting", message: null };
+    reading.needsRead = false;
     reading.pending = this.#read(adapter, reading).finally(() => {
       reading.pending = undefined;
     });
@@ -244,7 +307,17 @@ export class PlanLimits {
         updates.set(window.id, order);
       }
       reading.updates = updates;
+      const previous = reading.value.limits;
       this.#accept(reading, { ...limits, windows: [...windows.values()] });
+      if (
+        reading.value.spendReset &&
+        limits.account &&
+        (!reading.value.resetId ||
+          previous?.account?.key !== limits.account.key ||
+          previous.banked !== limits.banked ||
+          !isDeepStrictEqual(previous.credits, limits.credits))
+      )
+        reading.value = { ...reading.value, resetId: randomUUID() };
     } catch (error) {
       reading.delay = Math.min(60 * minute, reading.delay * 2 || 5 * minute);
       reading.failedAt = this.#options.clock.now();
@@ -252,41 +325,87 @@ export class PlanLimits {
     }
   }
 
-  async spend(agent: string, accountKey?: string, handle?: string) {
+  async spend(
+    agent: string,
+    accountKey?: string,
+    handle?: string,
+    resetId?: string,
+    client: object = this,
+  ) {
     const adapter = this.#agents.find((candidate) => candidate.id === agent);
     const reading = this.#readings.get(agent);
     const log = (outcome: string) =>
       this.#options.log(`Spending a banked reset for ${agent}: ${outcome}`);
     let claimed = false;
+    let account: string | undefined;
     try {
       if (!adapter || !reading)
         throw new MethodError(errorCode.unknownAgent, "This agent is unknown");
       if (!adapter.capabilities.spendReset || !adapter.spendReset)
         throw new MethodError(errorCode.unsupported, "This agent cannot spend a banked reset");
-      if (reading.spending)
+      if (this.#spending.has(agent))
         throw new MethodError(errorCode.sessionBusy, "A reset is already being spent");
       const limits = reading.value.state === "ok" ? reading.value.limits : null;
+      const offer = resetId ?? this.#offers.get(client)?.get(agent);
+      const changed = () =>
+        new MethodError(errorCode.failed, "The account or reset balance changed. Refresh usage.");
       if (
-        (handle && !limits?.credits?.some((credit) => credit.handle === handle)) ||
+        (resetId && !accountKey) ||
+        ((reading.value.limits?.account || offer) &&
+          (!limits?.account || !offer || offer !== reading.value.resetId)) ||
+        (handle &&
+          !limits?.credits?.some(
+            (credit) =>
+              credit.handle === handle &&
+              (credit.expiresAt === null || credit.expiresAt > this.#options.clock.now()),
+          )) ||
         (accountKey && (limits?.account?.key !== accountKey || (!handle && !limits.banked)))
       )
-        throw new MethodError(
-          errorCode.failed,
-          "The account or reset balance changed. Refresh usage.",
+        throw changed();
+      account = limits?.account?.key;
+      if (account && spendingAccounts.has(account))
+        throw new MethodError(errorCode.sessionBusy, "A reset is already being spent");
+      this.#spending.add(agent);
+      claimed = true;
+      if (account) {
+        spendingAccounts.add(account);
+        await reading.pending;
+        await this.#request(adapter);
+        const { value } = this.#readings.get(agent)!;
+        if (
+          value.state !== "ok" ||
+          value.resetId !== offer ||
+          value.limits?.account?.key !== account
+        )
+          throw changed();
+      }
+      const requestId = account && limits ? providerRequestId(limits) : undefined;
+      const latest = this.#readings.get(agent)!;
+      latest.value = { ...latest.value, resetId: undefined };
+      let spent = false;
+      try {
+        await this.#run(adapter, (options) =>
+          adapter.spendReset!(options, accountKey, handle, requestId),
         );
-      reading.spending = claimed = true;
-      await this.#run(adapter, (options) => adapter.spendReset!(options, accountKey, handle));
-      log("spent");
-      await reading.pending;
-      await this.#request(adapter);
-      return reading.value;
+        spent = true;
+        log("spent");
+      } finally {
+        if (spent || account) {
+          await this.#readings.get(agent)!.pending;
+          await this.#request(adapter);
+        }
+      }
+      return this.#readings.get(agent)!.value;
     } catch (error) {
       const failure =
         error instanceof MethodError ? error : new MethodError(errorCode.failed, diagnostic(error));
       log(failure.code);
       throw failure;
     } finally {
-      if (claimed && reading) reading.spending = false;
+      if (claimed) {
+        this.#spending.delete(agent);
+        if (account) spendingAccounts.delete(account);
+      }
     }
   }
 

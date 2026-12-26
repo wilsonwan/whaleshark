@@ -176,6 +176,7 @@ export const sessionsSendParamsSchema = z
     text: attachedMessageTextSchema,
     /** `start` when absent. */
     delivery: z.enum(deliveries).optional(),
+    quickReply: z.literal(true).optional(),
     /** Pending attachments, by their ids, in the order the message carries them. */
     attachments: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
     /** Sends an earlier message again: its attachments may be those already on that message. */
@@ -219,6 +220,8 @@ export const queueEntrySchema = z
   .object({
     /** Unique within the session. */
     id: queueEntryIdSchema,
+    held: z.boolean().optional(),
+    reused: z.array(attachmentIdSchema).max(maxMessageAttachments).optional(),
     revision: safeCount().optional(),
     kind: boundedText(maxQueueEntryKindLength),
     text: attachedMessageTextSchema,
@@ -242,6 +245,7 @@ export const sessionsQueueResultSchema = z.object({
 });
 
 export const sessionsUnqueueParamsSchema = z.object({
+  revision: safeCount().optional(),
   session: entityIdSchema,
   entry: queueEntryIdSchema,
 });
@@ -276,6 +280,8 @@ export const sessionsMoveQueuedResultSchema = z.object({});
  * fails with `unsupported` when the agent cannot be steered, or as a new turn when none runs.
  */
 export const sessionsSendQueuedParamsSchema = z.object({
+  quickReply: z.literal(true).optional(),
+  revision: safeCount().optional(),
   session: entityIdSchema,
   entry: queueEntryIdSchema,
 });

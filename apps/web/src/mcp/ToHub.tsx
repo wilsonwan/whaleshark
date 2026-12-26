@@ -5,8 +5,35 @@ import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { definition } from "./definition";
 import { Failure, HubSees, WhoMayUse } from "./OnHub";
-import { useHubChange, type HubPlace } from "./place";
+import { type HubPlace } from "./place";
 import { Review } from "./Review";
+
+export async function moveServer(
+  change: HubPlace["change"],
+  hub: string,
+  computer: string,
+  server: McpServer,
+  name: string,
+  computers: string[] | null,
+) {
+  if (computer === hub) {
+    const shared = await change(hub, "hub.mcpShare", { server: server.id, computers });
+    return "message" in shared ? { error: shared.message } : { heard: true };
+  }
+  const added = await change(hub, "hub.mcpAdd", {
+    name,
+    enabled: true,
+    transport: definition(server).transport,
+    computers,
+    moved: true,
+  });
+  if ("message" in added) return { error: added.message };
+  const heard = await change(computer, "hub.mcpMove", {
+    server: server.id,
+    to: added.result.server.id,
+  });
+  return { heard: "result" in heard };
+}
 
 /** Lets the other computers use a server: one of the hub's own list, or one that moves there. */
 export function ToHub({
@@ -20,7 +47,8 @@ export function ToHub({
   close: () => void;
   done: (notice: string) => void;
 }) {
-  const { isBusy, failure, send } = useHubChange(place);
+  const [isBusy, wait] = useState(false);
+  const [failure, report] = useState("");
   const { computer, hub, isHub, members } = place;
   const [name, setName] = useState(server.name.slice(0, maxHubMcpName));
   const [computers, setComputers] = useState<string[] | null>(null);
@@ -35,22 +63,19 @@ export function ToHub({
       : []),
   ];
 
-  async function share() {
-    const answer = await send(hub.id, "hub.mcpShare", { server: server.id, computers });
-    if (answer) done("Saved. Your other computers get it with their next session.");
-  }
-
   async function move() {
-    const added = await send(hub.id, "hub.mcpAdd", {
+    wait(true);
+    const { error, heard } = await moveServer(
+      place.change,
+      hub.id,
+      computer.id,
+      server,
       name,
-      enabled: true,
-      transport,
       computers,
-      moved: true,
-    });
-    if (!added) return;
-    const to = added.server.id;
-    const heard = await send(computer.id, "hub.mcpMove", { server: server.id, to });
+    );
+    wait(false);
+    if (error !== undefined) return report(error);
+    if (isHub) return done("Saved. Your other computers get it with their next session.");
     done(
       heard
         ? `Added on the hub. ${server.name} stays on here until the one on the hub works.`
@@ -71,11 +96,7 @@ export function ToHub({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button
-            variant="primary"
-            disabled={isBusy}
-            onClick={() => void (isHub ? share() : move())}
-          >
+          <Button variant="primary" disabled={isBusy} onClick={() => void move()}>
             {isHub ? "Let them use it" : "Move"}
           </Button>
         </>
