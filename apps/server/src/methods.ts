@@ -15,6 +15,7 @@ import {
   quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
+  privateFilesFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
   noFolderFeature,
@@ -62,7 +63,10 @@ import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
   movePrivateFolder,
-  removeEmptyPrivateFolder,
+  privateProject,
+  privateFiles,
+  checkFileDeletion,
+  clearPrivateFolder,
   startWithoutFolder,
   restorePrivateFolder,
   privateRoot,
@@ -1721,7 +1725,11 @@ function serverHandlers(
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
-    "sessions.delete": async ({ session }) => {
+    "sessions.privateFiles": ({ session }) => {
+      const id = sessions.archivedProject(session);
+      return privateFiles(parts.db, privateProject(parts.dataDir, projects.get(id)));
+    },
+    "sessions.delete": async ({ session, deleteFiles }, call) => {
       await terminals.settled();
       await folderFiles?.settled(session);
       if (terminals.opening(session) || terminals.list({ session }).length)
@@ -1729,12 +1737,26 @@ function serverHandlers(
           errorCode.sessionBusy,
           "Close the session’s terminals before deleting it.",
         );
+      if (deleteFiles)
+        checkFileDeletion(
+          parts.db,
+          privateProject(parts.dataDir, projects.get(sessions.archivedProject(session))),
+        );
       const release = folderFiles?.releaseFiles(session);
       const { project, ...deleted } = sessions.deleteArchived(session);
       search.refresh();
       removals.removeFiles(deleted);
       await release?.();
-      if (removeEmptyPrivateFolder(parts.db, projects.get(project))) await removals.remove(project);
+      const place = privateProject(parts.dataDir, projects.get(project));
+      if (place) {
+        if (
+          await sessions.whileClearingFolder(project, () =>
+            clearPrivateFolder(parts.db, place, deleteFiles === true),
+          )
+        )
+          await removals.remove(project, 0);
+        else if (call.features?.includes(privateFilesFeature)) return { keptPath: place.path };
+      }
       return {};
     },
     "sessions.archive": async (params) => {

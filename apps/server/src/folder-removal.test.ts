@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { removeFolderTree } from "./folder-removal.ts";
+import { folderBytes, removeFolderTree } from "./folder-removal.ts";
 
 const beforeLstat = vi.hoisted(() => ({ once: undefined as (() => void) | undefined }));
 
@@ -145,6 +146,36 @@ describe("removing a folder tree", () => {
     expect(await removeFolderTree(folder)).toBe(true);
     expect(await removeFolderTree(folder)).toBe(false);
   });
+});
+
+test("keeping contents refuses even an empty folder reached through a link", async () => {
+  const parent = join(root, "parent");
+  const link = join(root, "link");
+  mkdirSync(join(parent, "empty"), { recursive: true });
+  symlinkSync(parent, link);
+  await expect(removeFolderTree(join(link, "empty"), "keep")).rejects.toThrow();
+  expect(existsSync(join(parent, "empty"))).toBe(true);
+});
+test("a hard link in another directory counts once, but an identical copy counts separately", async () => {
+  const file = join(root, "file");
+  mkdirSync(join(root, "nested"));
+  writeFileSync(file, "same");
+  linkSync(file, join(root, "nested", "link"));
+  writeFileSync(join(root, "copy"), "same");
+  expect(await folderBytes(root)).toBe(8);
+});
+test("counting a missing folder or a file replaced with a link ignores the target", async () => {
+  const tree = join(root, "tree");
+  expect(await folderBytes(tree)).toBe(0);
+  mkdirSync(tree);
+  writeFileSync(join(tree, "file"), "once");
+  writeFileSync(join(root, "outside"), "outside");
+  beforeLstat.once = () => {
+    rmSync(join(tree, "file"));
+    symlinkSync(join(root, "outside"), join(tree, "file"));
+  };
+  expect(await folderBytes(tree)).toBe(0);
+  expect(readFileSync(join(root, "outside"), "utf8")).toBe("outside");
 });
 
 describe("a folder that is not a real folder at its path", () => {

@@ -1571,10 +1571,28 @@ class FakeMachine(
                 change(source.updated { put("id", copy) })
                 return ok(buildJsonObject { put("session", copy) })
             }
+            "sessions.privateFiles" ->
+                return ok(
+                    buildJsonObject {
+                        put(
+                            "folder",
+                            buildJsonObject {
+                                put("path", "/private/work")
+                                put("bytes", 123)
+                                put("shared", false)
+                            },
+                        )
+                    }
+                )
             "sessions.delete" -> {
                 entries.remove(EntityKey("session", id))
                 countArchives(id)
-                return ok()
+                return ok(
+                    buildJsonObject {
+                        if ("delete-session-files" in features && "deleteFiles" !in params)
+                            put("keptPath", "/private/work")
+                    }
+                )
             }
             "sessions.archive" -> {
                 val value = params.getValue("archived").jsonPrimitive.boolean

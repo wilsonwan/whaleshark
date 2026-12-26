@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { smokeGitFile } from "./smoke-page.ts";
 import { checkDisplay, endOfElectron } from "../../../scripts/electron-process.ts";
 import { runSmoke, type SmokeOptions } from "../../../scripts/smoke-server.ts";
 import { desktopTimeoutMs, smokeResult } from "./smoke-timing.ts";
@@ -7,10 +10,11 @@ export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
   const env = options.env ?? process.env;
   const display = checkDisplay(env);
   return runSmoke(
-    ({ dataDir, userData, project }) =>
+    ({ dataDir, userData, project, session }) =>
       withSmokeMachine(
         dataDir,
         async (machineEnv) => {
+          if (!executable) await writeFile(join(session, smokeGitFile), "Change to stage");
           const started = Date.now();
           const end = await endOfElectron(
             [

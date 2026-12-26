@@ -13,7 +13,11 @@ import {
 } from "react";
 import { currentView, useHistory } from "../history/history";
 import { drawers as allDrawers, toggleDrawer, useLayout, type Drawer } from "../layout/layout";
-import { ready } from "./ready";
+import { privateFilesFeature, type Result } from "@whaleshark/protocol";
+import { Checkbox } from "../ui/Checkbox";
+import { fileSize } from "../files";
+import { ok, type Outcome } from "./project-actions";
+import { hasFeature, ready } from "./ready";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
@@ -87,6 +91,83 @@ interface MenuState {
   index: number;
   open: boolean;
   renaming: boolean;
+}
+
+function DeleteSession({
+  target,
+  cancel,
+  confirm,
+}: {
+  target: MenuState;
+  cancel: () => void;
+  confirm: (remove: boolean) => void;
+}) {
+  const [preview, setPreview] = useState<Outcome<Result<"sessions.privateFiles">>>();
+  const [remove, setRemove] = useState(false);
+  const check = hasFeature(target.connection, privateFilesFeature);
+  useEffect(() => {
+    if (!check) return;
+    let current = true;
+    void target.source.privateFiles(target.id).then((result) => {
+      if (current) setPreview(result);
+    });
+    return () => {
+      current = false;
+    };
+  }, [target, check]);
+  const folder = preview?.ok && preview.value.folder;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) cancel();
+      }}
+      title={
+        <span className="block text-balance wrap-anywhere whitespace-normal">
+          Delete “{sessionTitle(target.session)}”?
+        </span>
+      }
+      description={
+        check && !preview
+          ? "Checking the session’s files…"
+          : preview && !preview.ok
+            ? preview.failure.message
+            : folder
+              ? "This cannot be undone. " +
+                (folder.shared
+                  ? "Another session uses this folder. Its files stay."
+                  : folder.bytes === undefined
+                    ? "Files in the folder stay."
+                    : "Files stay here unless you delete them too.")
+              : "This cannot be undone. Files in the folder stay."
+      }
+      footer={
+        <>
+          <Button onClick={cancel}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={check && !preview?.ok}
+            onClick={() => confirm(remove)}
+          >
+            Delete
+          </Button>
+        </>
+      }
+    >
+      {folder && (
+        <>
+          <p>
+            Private folder (
+            {folder.bytes === undefined ? "size unavailable" : fileSize(folder.bytes)})
+          </p>
+          <p className="font-code wrap-anywhere select-text">{folder.path}</p>
+          {!folder.shared && folder.bytes !== undefined && (
+            <Checkbox label="Also delete the files" checked={remove} onCheckedChange={setRemove} />
+          )}
+        </>
+      )}
+    </Dialog>
+  );
 }
 
 interface RenameState {
@@ -575,6 +656,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   });
 
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [kept, setKept] = useState<{ path: string; requested: boolean }>();
   const [deleting, setDeleting] = useState<MenuState | null>(null);
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
@@ -1212,40 +1294,37 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       {makeFolder.dialog}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
       {deleting && (
+        <DeleteSession
+          target={deleting}
+          cancel={() => setDeleting(null)}
+          confirm={(remove) => {
+            setDeleting(null);
+            if (!canDelete(deleting)) return;
+            if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
+            void run(deleting.session, "delete", async () => {
+              const result = await (remove
+                ? deleting.source.deleteSession(deleting.id, true)
+                : deleting.source.deleteSession(deleting.id));
+              if (!result.ok) return result;
+              if (result.value.keptPath)
+                setKept({ path: result.value.keptPath, requested: remove });
+              return ok(undefined);
+            });
+          }}
+        />
+      )}
+      {kept && (
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) setDeleting(null);
+            if (!open) setKept(undefined);
           }}
-          title={
-            <span className="block text-balance wrap-anywhere whitespace-normal">
-              Delete “{sessionTitle(deleting.session)}”?
-            </span>
-          }
-          description={
-            <span className="block text-balance">
-              This cannot be undone. Files in the folder stay.
-            </span>
-          }
-          footer={
-            <>
-              <Button onClick={() => setDeleting(null)}>Cancel</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setDeleting(null);
-                  if (!canDelete(deleting)) return;
-                  if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
-                  void run(deleting.session, "delete", () =>
-                    deleting.source.deleteSession(deleting.id),
-                  );
-                }}
-              >
-                Delete
-              </Button>
-            </>
-          }
-        />
+          title={kept.requested ? "Could not delete all the files" : "Files kept"}
+          description="The session was deleted. You can find the remaining files here."
+          footer={<Button onClick={() => setKept(undefined)}>Close</Button>}
+        >
+          <p className="font-code wrap-anywhere select-text">{kept.path}</p>
+        </Dialog>
       )}
       {archive && confirming && confirming.length > 0 && (
         <Dialog

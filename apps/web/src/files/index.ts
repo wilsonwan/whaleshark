@@ -1,3 +1,4 @@
+export { fileSize } from "./document";
 export { FilesView } from "./FilesView";
 export {
   FilesProvider,

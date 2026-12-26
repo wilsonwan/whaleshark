@@ -1967,7 +1967,9 @@ export function createServerSource(
     startMove: (params) => call("sessions.startMove", params, done),
     stopMove: (session) => call("sessions.stopMove", { session }, done),
     reclaimMove: (session) => call("sessions.reclaimMove", { session }, done),
-    deleteSession: (session) => call("sessions.delete", { session }, done),
+    privateFiles: (session) => call("sessions.privateFiles", { session }, (result) => result),
+    deleteSession: (session, deleteFiles) =>
+      call("sessions.delete", { session, ...(deleteFiles && { deleteFiles }) }, (result) => result),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session) => call("sessions.markRead", { session }, done),
     markUnread: (session) => call("sessions.markUnread", { session }, done),

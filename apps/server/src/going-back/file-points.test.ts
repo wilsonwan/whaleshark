@@ -590,6 +590,55 @@ describe("what other uses of Git see", () => {
     expect(inObjects("a.txt")).toBe(true);
   });
 
+  test.each(["once", "twice", "before mktree", "before updating", "unrelated"])(
+    "Git cleans the holding tree %s",
+    async (when) => {
+      write(work, "a.txt", "one");
+      const held = new Map([["1-before", await points.take(folder())]]);
+      const run = gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock });
+      let attempts = 0;
+      let removals = 0;
+      const keeper = new FilePoints({
+        clock: systemSessionClock,
+        dataDir: root,
+        git: async (command) => {
+          const { args } = command;
+          if (args.includes("mktree")) {
+            attempts++;
+            if (when === "before mktree" && attempts === 1) git(env, work, "prune", "--expire=now");
+          }
+          if (args.includes("update-ref")) {
+            if (args.includes("-d")) removals++;
+            else if (when === "unrelated")
+              return { code: 1, stdout: Buffer.alloc(0), stderr: "ref locked", cut: false };
+            else if (when === "before updating" && attempts === 1) {
+              const id = args.at(-1)!;
+              rmSync(at(join(".git", "objects", id.slice(0, 2), id.slice(2))));
+            }
+          }
+          if (
+            args.includes("cat-file") &&
+            (when === "twice" || (when === "once" && attempts === 1))
+          )
+            return { code: 0, stdout: Buffer.from("missing\n"), stderr: "", cut: false };
+          return run(command);
+        },
+      });
+      const result = keeper.hold(folder(), "s", held);
+      if (when === "twice")
+        await expect(result).rejects.toThrow("Git cleaned the files while they were kept.");
+      else if (when === "before mktree")
+        await expect(result).rejects.toThrow("Git could not mktree");
+      else if (when === "unrelated") await expect(result).rejects.toThrow("ref locked");
+      else await result;
+      expect(attempts).toBe(when === "unrelated" ? 1 : 2);
+      expect(removals).toBe(when === "twice" ? 2 : when === "once" ? 1 : 0);
+      expect(git(env, work, "for-each-ref", "refs/whaleshark").trim() !== "").toBe(
+        when === "once" || when === "before updating",
+      );
+    },
+  );
+
   test("cleaning while files are kept leaves each point whole", async () => {
     for (let count = 0; count < 200; count++) write(work, `many/${count}.txt`, `${count}\n`);
     commitAll(env, work);

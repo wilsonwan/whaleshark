@@ -578,7 +578,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   startMove: (params: Params<"sessions.startMove">) => Promise<Outcome<void>>;
   stopMove: (session: string) => Promise<Outcome<void>>;
   reclaimMove: (session: string) => Promise<Outcome<void>>;
-  deleteSession: (id: string) => Promise<Outcome<void>>;
+  privateFiles: (id: string) => Promise<Outcome<Result<"sessions.privateFiles">>>;
+  deleteSession: (id: string, deleteFiles?: true) => Promise<Outcome<Result<"sessions.delete">>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
   markRead: (id: string) => Promise<Outcome<void>>;

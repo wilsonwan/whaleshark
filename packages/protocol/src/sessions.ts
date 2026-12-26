@@ -1,3 +1,4 @@
+import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
   agentIdSchema,
@@ -550,8 +551,16 @@ export const sessionsMarkReadParamsSchema = z.object({
 
 export const sessionsMarkReadResultSchema = z.object({});
 
-export const sessionsDeleteParamsSchema = oneSessionSchema;
-export const sessionsDeleteResultSchema = z.object({});
+export const privateFilesFeature = "delete-session-files";
+export const privateFilesResultSchema = z.object({
+  folder: z
+    .object({ path: realPathSchema, bytes: safeCount().optional(), shared: z.boolean() })
+    .optional(),
+});
+export const sessionsDeleteParamsSchema = oneSessionSchema.extend({
+  deleteFiles: z.literal(true).optional(),
+});
+export const sessionsDeleteResultSchema = z.object({ keptPath: realPathSchema.optional() });
 
 export const sessionsMarkUnreadParamsSchema = z.object({
   session: entityIdSchema,

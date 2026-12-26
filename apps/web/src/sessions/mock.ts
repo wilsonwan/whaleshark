@@ -2059,13 +2059,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     wake: (id, expected) => snooze(id, null, expected),
     goOn,
     archive: (id) => archive(id, true),
-    deleteSession: (id) =>
-      gated("delete", id, (entry) => {
+    privateFiles: () => Promise.resolve(ok({})),
+    deleteSession: async (id) => {
+      const result = await gated("delete", id, (entry) => {
         if (entry.archivedAt === null)
           return refusal("Archive the session before deleting it.", errorCode.notAllowed);
         publish({ removedSessions: [id], deletedSessions: [id] });
         return done;
-      }),
+      });
+      return result.ok ? ok({}) : result;
+    },
     unarchive: (id) => archive(id, false),
     markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
     markUnread,

@@ -14,8 +14,23 @@ const val SUGGEST_NAME = "suggest-name"
 const val ARCHIVE_AFTER_MERGE = "archive-after-merge"
 const val DELETE_SESSION = "delete-session"
 
-fun deleteSession(session: String) =
-    SessionCall(SessionMethods.delete, buildJsonObject { put("session", entityId(session)) })
+const val PRIVATE_FILES = "delete-session-files"
+
+data class PrivateFiles(val path: String, val bytes: Long?, val shared: Boolean)
+
+data class DeleteResult(val keptPath: String?)
+
+fun privateFiles(session: String) =
+    SessionCall(SessionMethods.privateFiles, buildJsonObject { put("session", entityId(session)) })
+
+fun deleteSession(session: String, deleteFiles: Boolean = false) =
+    SessionCall(
+        SessionMethods.delete,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (deleteFiles) put("deleteFiles", true)
+        },
+    )
 
 const val KEEP_RUNS = "keep-runs"
 

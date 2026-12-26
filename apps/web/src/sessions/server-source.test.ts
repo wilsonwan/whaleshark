@@ -71,6 +71,23 @@ async function connected(features: string[] = []) {
   return { fake, source };
 }
 
+test("private file checks and deletion use the session id and only send an explicit choice", async () => {
+  const { source, fake } = await connected(["delete-session", "delete-session-files"]);
+  const folder = { path: "/data/without-folder/work", bytes: 4, shared: false };
+  const check = source.privateFiles("one");
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "one" });
+  fake.replyTo("sessions.privateFiles", resultOf({ folder }));
+  expect(await check).toEqual({ ok: true, value: { folder } });
+  const keep = source.deleteSession("one");
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "one" });
+  fake.replyTo("sessions.delete", resultOf({ keptPath: folder.path }));
+  expect(await keep).toEqual({ ok: true, value: { keptPath: folder.path } });
+  const remove = source.deleteSession("two", true);
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "two", deleteFiles: true });
+  fake.replyTo("sessions.delete", resultOf({}));
+  expect(await remove).toEqual({ ok: true, value: {} });
+});
+
 const directoryRequests = (fake: FakeServer) =>
   fake.requests.filter((request) => request.method !== "agents.list");
 

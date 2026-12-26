@@ -3,7 +3,7 @@ import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { maxTitleLength, untilWoken, manualWakeFeature } from "@whaleshark/protocol";
+import { maxTitleLength, untilWoken, manualWakeFeature, type Result } from "@whaleshark/protocol";
 import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
@@ -1147,23 +1147,75 @@ describe("row actions", () => {
       }
     });
 
-    async function openDelete() {
+    test.each([
+      { remove: false, notice: "Files kept" },
+      { remove: true, notice: null },
+      { remove: true, notice: "Could not delete all the files" },
+    ])("private file deletion and remaining files %o", async ({ remove, notice }) => {
+      const path = "/data/without-folder/project";
+      const { user, remove: send } = await openDelete({
+        folder: { path, bytes: 123, shared: false },
+      });
+      send.mockResolvedValue({ ok: true, value: notice ? { keptPath: path } : {} });
+      const choice = await screen.findByRole("checkbox", { name: "Also delete the files" });
+      expect(choice.getAttribute("aria-checked")).toBe("false");
+      expect(screen.getByText("Private folder (123 bytes)")).toBeTruthy();
+      expect(screen.getByText(path)).toBeTruthy();
+      if (remove) await user.click(choice);
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect(send.mock.calls).toEqual([remove ? ["a", true] : ["a"]]);
+      if (notice)
+        expect((await screen.findByRole("dialog", { name: notice })).textContent).toContain(path);
+      else expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    test.each([true, false])(
+      "no file deletion for shared or unmeasurable private folders (shared %s)",
+      async (shared) => {
+        const { dialog } = await openDelete({
+          folder: { path: "/data/without-folder/shared", shared, ...(shared && { bytes: 450 }) },
+        });
+        expect(dialog.textContent).toContain(
+          shared ? "Another session uses this folder" : "size unavailable",
+        );
+        expect(within(dialog).queryByRole("checkbox")).toBeNull();
+        expect(
+          within(dialog).getByRole("button", { name: "Delete" }).hasAttribute("disabled"),
+        ).toBe(false);
+      },
+    );
+
+    async function openDelete(preview: Result<"sessions.privateFiles"> | "legacy" = {}) {
       const { user, source } = start([session("a", { title: "Old work", archivedAt: T0 - hour })]);
       const remove = vi.spyOn(source, "deleteSession");
+      const check = vi.spyOn(source, "privateFiles");
+      if (preview !== "legacy") check.mockResolvedValue({ ok: true, value: preview });
+      else
+        vi.spyOn(source, "getConnection").mockReturnValue({
+          source: "server",
+          state: connectedState(1, "0.0.0", ["delete-session"]),
+          machine: "studio",
+          live: true,
+          tooOld: false,
+        });
       await user.click(screen.getByRole("button", { name: /^Archived/ }));
       await openMenu("Old work");
       await user.click(screen.getByRole("menuitem", { name: "Delete" }));
       const dialog = await screen.findByRole("dialog", { name: "Delete “Old work”?" });
-      return { user, source, dialog, remove };
+      return { user, source, dialog, remove, check };
     }
 
     test.each([
       { title: "New title", archivedAt: T0 - hour },
       { title: "Old work", archivedAt: T0 },
     ])("Delete closes when the archived row changes to %o", async (change) => {
-      const { source } = await openDelete();
+      const { source, user, remove } = await openDelete({
+        folder: { path: "/data/without-folder/project", bytes: 123, shared: false },
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Also delete the files" }));
       act(() => source.put({ sessions: [session("a", change)] }));
       expect(screen.queryByRole("dialog")).toBeNull();
+      expect(remove).not.toHaveBeenCalled();
     });
 
     test("restoring a session permanently closes Delete", async () => {
@@ -1190,13 +1242,14 @@ describe("row actions", () => {
     });
 
     test("deleting from the archive names the session and waits for confirmation", async () => {
-      const { user, remove, dialog } = await openDelete();
+      const { user, remove, dialog, check } = await openDelete("legacy");
       expect(dialog.textContent).toContain("This cannot be undone. Files in the folder stay.");
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
       expect(remove).not.toHaveBeenCalled();
       await openMenu("Old work");
       await user.click(screen.getByRole("menuitem", { name: "Delete" }));
       await user.click(await screen.findByRole("button", { name: "Delete" }));
+      expect(check).not.toHaveBeenCalled();
       expect(remove).toHaveBeenCalledExactlyOnceWith("a");
       expect(screen.queryByText("Old work")).toBeNull();
     });

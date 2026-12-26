@@ -183,7 +183,6 @@ function Row({
         />
       ) : null}
       <IconButton
-        className="row-action"
         label={`${verb} ${plainText(row.path)}`}
         icon={staged ? <Minus /> : <Plus />}
         tabIndex={-1}
@@ -316,7 +315,7 @@ export function FileLists({
   );
 
   return (
-    <div ref={root}>
+    <div ref={root} className="[contain:inline-size]">
       {listNames.map((list) =>
         lists[list].length === 0 && !listHasFiles(repository, list) ? null : (
           <FileList
