@@ -2,8 +2,10 @@ import type { DatabaseSync } from "node:sqlite";
 import type { KnownItem, TimelineItem } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
+import { goOnAfterMs } from "./cut-off.ts";
+import { defaultSubagentSettings } from "./settings.ts";
 import { MethodError } from "./method-error.ts";
-import { idleCloseMs, Sessions } from "./sessions.ts";
+import { idleCloseMs, sender, Sessions } from "./sessions.ts";
 import {
   setup,
   runningCommand,
@@ -403,7 +405,7 @@ describe("requests", () => {
   ] as const)(
     "what to do instead of a denial that ends the turn waits for that end: $ended",
     async ({ ended, turns }) => {
-      const { id, sessions, report, last, answer, requestId } = await asking({});
+      const { db, id, sessions, report, last, answer, requestId } = await asking({});
       report({ type: "request", key: "r", details: approval(), denyStops: true });
       const instead = "Use the packages we have";
       answer(requestId(), { kind: "approval", choice: "no", instead });
@@ -414,8 +416,137 @@ describe("requests", () => {
       report({ type: "turn-ended", outcome: "interrupted" });
       await tick();
       expect(last().turns).toEqual(turns);
+      if (ended === "stopped") {
+        const next = setup({ db });
+        next.sessions.goOnAfterRestart();
+        next.clock.advance(goOnAfterMs);
+        await tick();
+        expect(next.opened).toHaveLength(0);
+      }
     },
   );
+
+  const replacement = "Use the packages we have";
+
+  async function restartAfterDenial(child?: "available" | "at limit") {
+    const first = setup({ copies: true });
+    const parent = child ? await first.running() : undefined;
+    if (parent) first.report({ type: "reference", reference: "parent" });
+    const start = {
+      project: projectId,
+      agent: "test",
+      ...(parent && {
+        [sender]: { session: parent, signal: new AbortController().signal, childStart: { parent } },
+      }),
+    };
+    const { id } = first.sessions.start(start).session;
+    first.sessions.send({ session: id, text: "go" });
+    await tick();
+    first.report({ type: "reference", reference: "conversation" });
+    first.report({ type: "request", key: "r", details: approval(), denyStops: true });
+    first.sessions.answer({
+      session: id,
+      request: first.directory.get("session", id)!.data.request!.id,
+      answer: { kind: "approval", choice: "no", instead: replacement },
+    });
+    await tick();
+    const next = setup({ db: first.db, copies: true });
+    if (parent && child === "at limit") {
+      for (let i = 0; i < defaultSubagentSettings.subagentsRunning; i++)
+        next.sessions.conversation().reserveChild(parent, new AbortController().signal);
+    }
+    next.sessions.goOnAfterRestart();
+    return { ...next, id, parent };
+  }
+
+  test("a restart delivers a denial's instructions to the child that asked", async () => {
+    const next = await restartAfterDenial("available");
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    expect(next.opened.find((agent) => agent.options.sessionId === next.id)?.turns).toEqual([
+      replacement,
+    ]);
+    const parent = next.opened.find((agent) => agent.options.sessionId === next.parent);
+    expect(parent?.turns).toHaveLength(1);
+    expect(parent!.turns[0]).not.toContain(next.id);
+  });
+
+  test("the parent hears when the child cannot resume at the running limit", async () => {
+    const next = await restartAfterDenial("at limit");
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    expect(next.opened.some((agent) => agent.options.sessionId === next.id)).toBe(false);
+    expect(next.sessions.queue({ session: next.parent! }).entries).toMatchObject([
+      { text: expect.stringContaining(next.id) },
+    ]);
+  });
+
+  test("send now cannot overtake a denial during restart", async () => {
+    const next = await restartAfterDenial();
+    const session = next.id;
+    next.sessions.send({ session, text: "Then run tests" });
+    const entry = next.sessions.queue({ session }).entries[0]!.id;
+    expect(refusalOf(() => next.sessions.sendQueued({ session, entry })).code).toBe("session_busy");
+    expect(next.sessions.queue({ session }).entries).toMatchObject([{ id: entry }]);
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    expect(next.last().turns).toEqual([replacement]);
+  });
+
+  test("a message during restart waits behind the denial's own message", async () => {
+    const next = await restartAfterDenial();
+    const session = next.id;
+    next.sessions.send({ session, text: "Then run tests" });
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    expect(next.last().turns).toEqual([replacement]);
+    expect(next.sessions.queue({ session }).entries).toMatchObject([{ text: "Then run tests" }]);
+    next.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(next.last().turns).toEqual([replacement, "Then run tests"]);
+    expect(next.items(session).filter((item) => item.kind === "user")).toMatchObject([
+      { text: "go" },
+      { text: replacement },
+      { text: "Then run tests" },
+    ]);
+  });
+
+  test("a message that replaces the denied turn during restart drops what to do instead", async () => {
+    const next = await restartAfterDenial();
+    const session = next.id;
+    const replaces = next.items(session).find((item) => item.kind === "user")!.id;
+    await next.sessions.send({ session, text: "Start over", replaces }).pending;
+    await tick();
+    expect(next.last().turns).toEqual([expect.stringMatching(/Start over$/)]);
+    expect(next.last().turns[0]).not.toContain(replacement);
+    next.clock.advance(goOnAfterMs);
+    next.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(next.last().turns).toHaveLength(1);
+    expect(next.items(session).filter((item) => item.kind === "user")).toMatchObject([
+      { text: "Start over" },
+    ]);
+  });
+
+  test("a restart after a denial delivers what to do instead once", async () => {
+    const next = await restartAfterDenial();
+    const { db, id } = next;
+    next.clock.advance(goOnAfterMs);
+    await tick();
+    expect(next.last().turns).toEqual([replacement]);
+    next.report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(next.last().turns).toEqual([replacement]);
+    const again = setup({ db });
+    again.sessions.goOnAfterRestart();
+    again.clock.advance(goOnAfterMs);
+    await tick();
+    expect(again.opened).toHaveLength(0);
+    expect(again.items(id).filter((item) => item.kind === "user")).toMatchObject([
+      { text: "go" },
+      { text: replacement },
+    ]);
+  });
 
   describe("requests the server drops", () => {
     test.each([

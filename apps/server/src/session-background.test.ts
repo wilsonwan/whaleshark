@@ -55,12 +55,12 @@ function addPicture(db: DatabaseSync, since: number) {
   return id;
 }
 
-function setup(db = memoryDatabase()) {
+function setup(db = memoryDatabase(), folder?: { holds: boolean }) {
   db.prepare("INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)").run(
     projectId,
     "Payments API",
     "/srv/api",
-    "trusted",
+    folder ? "ask" : "trusted",
   );
   const clock = new TestClock();
   const directory = new Directory();
@@ -81,6 +81,7 @@ function setup(db = memoryDatabase()) {
     projects,
     modes: new AgentModes([agent.adapter], log),
     defaultMode: () => "full-access",
+    holdsSomethingToTrust: async () => folder?.holds ?? true,
     log,
     rawLog: { write: log },
     environment: () => Promise.resolve({}),
@@ -683,6 +684,34 @@ test("a turn goes on after each stop that the server was told to make, and once 
   }
   for (const state of ["working", "working", "stopped"])
     expect((await restart(db)).data(id).state).toBe(state);
+});
+
+test("a restart while waiting for folder trust keeps the next message and its file", async () => {
+  const folder = { holds: false };
+  const first = setup(memoryDatabase(), folder);
+  const id = await first.running();
+  first.report({ type: "reference", reference: "conversation" });
+  first.done();
+  folder.holds = true;
+  const picture = addPicture(first.db, first.clock.now());
+  first.sessions.send({ session: id, text: "Paint it like this", attachments: [picture] });
+  await tick();
+  expect(first.data(id).request?.kind).toBe("trust");
+  const next = await restart(first.db);
+  const request = next.data(id).request;
+  expect(request?.kind).toBe("trust");
+  next.sessions.answer({
+    session: id,
+    request: request!.id,
+    answer: { kind: "trust", trusted: true },
+  });
+  await tick();
+  expect(next.agent.last().options.reference).toBe("conversation");
+  expect(next.agent.last().turns).toEqual([
+    expect.stringMatching(/may not have reached you:\n\nPaint it like this$/),
+  ]);
+  expect(next.agent.last().turnAttachments).toMatchObject([[{ name: "fence.png" }]]);
+  expect(next.notices(id).join(" ")).not.toContain("without an answer");
 });
 
 test("an agent that had not named its conversation starts again with the same message and its attachments", async () => {
