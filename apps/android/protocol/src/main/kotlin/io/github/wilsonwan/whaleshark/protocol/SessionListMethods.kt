@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -8,7 +10,17 @@ const val START_ANEW = "start-anew"
 const val MANUAL_WAKE = "manual-wake"
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val SUGGEST_NAME = "suggest-name"
+const val ARCHIVE_AFTER_MERGE = "archive-after-merge"
 const val KEEP_RUNS = "keep-runs"
+
+fun unsentSessions(device: String, sessions: List<String>) =
+    SessionCall(
+        SessionMethods.unsent,
+        buildJsonObject {
+            put("device", entityId(device))
+            put("sessions", JsonArray(sessions.map { JsonPrimitive(entityId(it)) }))
+        },
+    )
 
 fun fitsTitleInput(input: String) =
     input.length <= 2 * Limits.MAX_TITLE_INPUT_LENGTH &&

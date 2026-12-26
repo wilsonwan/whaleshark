@@ -1,6 +1,11 @@
 import { ready } from "../sessions";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
-import { savedSettingsFeature, settingsEntityId, type Entity } from "@whaleshark/protocol";
+import {
+  archiveAfterMergeFeature,
+  savedSettingsFeature,
+  settingsEntityId,
+  type Entity,
+} from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
@@ -733,6 +738,18 @@ describe("Applies to, with two connections", () => {
     act(() => a.setState({ state: "connecting", ...onLocal }));
     await page("sessions", "Sessions");
     expect(await screen.findByText(/^This computer and harbor are not connected/)).toBeTruthy();
+  });
+
+  test("only the chosen remote computer offers archiving after merge", async () => {
+    const { user, a, b } = await start({ features: [archiveAfterMergeFeature] });
+    await page("sessions", "Sessions");
+    const name = "Archive a session after its pull request was merged";
+    await choose(user, "desk");
+    expect(screen.queryByText(name)).toBeNull();
+    await choose(user, "harbor");
+    await user.click(screen.getByRole("combobox", { name }));
+    await user.click(await screen.findByRole("option", { name: "After a day" }));
+    expect([updates(a), updates(b)]).toEqual([[], [{ archiveAfterMerge: "day" }]]);
   });
 
   test("a shared setting changes everywhere, but not where a connection has its own", async () => {

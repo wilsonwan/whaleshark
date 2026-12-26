@@ -321,6 +321,7 @@ export const sampleSettings: MachineSettings = {
   agentPreferences: {},
   onlyModels: {},
   promptSuggestions: true,
+  archiveAfterMerge: "off",
   keepAwake: true,
   keepRecord: true,
   onlyHere: [],

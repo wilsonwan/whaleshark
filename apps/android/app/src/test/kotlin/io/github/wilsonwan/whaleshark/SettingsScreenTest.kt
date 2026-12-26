@@ -280,6 +280,20 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun archiveAfterMergeChangesOnTheComputer() = runTest {
+        val fake = connected(FakeMachine.settings())
+        openSettings("new-sessions")
+        settle()
+        tag("archive-after-merge").assertTextContains("Off")
+        for (choice in listOf("now", "day", "week", "off")) {
+            tap("archive-after-merge")
+            tap("archive-after-merge-$choice")
+            settle()
+            assertEquals(JsonPrimitive(choice), fake.lastChange()["archiveAfterMerge"])
+        }
+    }
+
+    @Test
     fun keepingAwakeIsAServerSwitch() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")
@@ -294,12 +308,17 @@ class SettingsScreenTest : ShellFixture() {
     @Test
     fun anOlderServerHasNoSuggestionSwitch() = runTest {
         val current = FakeMachine.settings()
-        val older = current.getValue("data").jsonObject - "promptSuggestions" - "keepAwake"
+        val older =
+            current.getValue("data").jsonObject -
+                "promptSuggestions" -
+                "keepAwake" -
+                "archiveAfterMerge"
         connected(JsonObject(current + ("data" to JsonObject(older))))
         openSettings("new-sessions")
         settle()
         tag("default-mode").assertExists()
         tag("prompt-suggestions").assertDoesNotExist()
+        tag("archive-after-merge").assertDoesNotExist()
         tag("keep-awake").assertDoesNotExist()
     }
 

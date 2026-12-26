@@ -260,6 +260,7 @@ object SessionMethods {
     val suggestName =
         SessionMethod("sessions.suggestName") { it.text("title", Limits.MAX_TITLE_LENGTH) }
     val rename = SessionMethod("sessions.rename") { Unit }
+    val unsent = SessionMethod("sessions.unsent") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
     val archive = SessionMethod("sessions.archive") { Unit }
@@ -470,6 +471,7 @@ object SessionMethods {
                 suggestName,
                 rename,
                 pin,
+                unsent,
                 keep,
                 archive,
                 archived,

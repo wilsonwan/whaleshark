@@ -3023,6 +3023,7 @@ const settingsUpdate = {
     { displayName: "Studio", displayIcon: "laptop" },
     { displayIcon: "" },
     { continueAfterLimit: true, snoozeUntilLimit: true },
+    { archiveAfterMerge: "week" },
     { worktreeSweep: true, worktreeIdleDays: 30 },
     { promptSuggestions: false },
     { keepAwake: false },
@@ -3072,6 +3073,13 @@ const sessionsRename = {
   result: [{}],
 };
 
+const sessionsUnsent = {
+  params: [
+    { device: "phone", sessions: [sessionId] },
+    { device: "phone", sessions: [] },
+  ],
+  result: [{}],
+};
 const sessionsPin = {
   params: [
     { session: sessionId, pinned: true },
@@ -6912,6 +6920,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.restoreQueued", 817, sessionsRestoreQueued.params),
     ...requests("sessions.suggestName", 1005, sessionsSuggestName.params),
     ...requests("sessions.rename", 1000, sessionsRename.params),
+    ...requests("sessions.unsent", 19010, sessionsUnsent.params),
     ...requests("sessions.pin", 1010, sessionsPin.params),
     ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
@@ -7123,6 +7132,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(812, sessionsEditQueued.result),
     ...replies(1005, sessionsSuggestName.result),
     ...replies(1000, sessionsRename.result),
+    ...replies(19010, sessionsUnsent.result),
     ...replies(1010, sessionsPin.result),
     ...replies(1015, sessionsKeep.result),
     ...replies(1020, sessionsSnooze.result),
@@ -8301,6 +8311,7 @@ export const methodExamples: Record<
   "sessions.restoreQueued": sessionsRestoreQueued,
   "sessions.suggestName": sessionsSuggestName,
   "sessions.rename": sessionsRename,
+  "sessions.unsent": sessionsUnsent,
   "sessions.pin": sessionsPin,
   "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,

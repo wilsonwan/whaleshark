@@ -28,6 +28,7 @@ internal val announcedFeatures =
         "start-anew",
         "computer-use",
         "agent-updates",
+        "archive-after-merge",
         "guests",
         "guest-notices",
         "guest-loans",

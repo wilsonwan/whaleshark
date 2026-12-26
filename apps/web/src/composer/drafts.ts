@@ -36,6 +36,8 @@ import { tooLong } from "./length";
 import { joinExcerpts, type Excerpt } from "./excerpts";
 import { unsentPlaces, writeUnsent } from "./unsent-store";
 
+export const sideChatPrefix = "side-chat:";
+
 /** The key the New session composer registers under, which no session's id can equal. */
 export const newSessionKey = "";
 
@@ -374,6 +376,7 @@ export class Draft {
   follow() {
     if (!this.#place) return;
     const { raw, saved } = readDraft(this.#place);
+    const hadUnsent = this.hasUnsent;
     const mine = this.#state;
     if (!this.#changed({ raw, saved }) || hideKeys(mine.text) !== mine.text) return;
     this.#stored = raw;
@@ -396,10 +399,20 @@ export class Draft {
       ...(saved?.hidden && { failure: hiddenKeyText }),
     };
     this.#saved = JSON.stringify(toSave(this.#state, this.#project));
+    this.#notify(hadUnsent);
+  }
+
+  #notify(hadUnsent: boolean) {
+    if (this.#place && hadUnsent !== this.hasUnsent)
+      for (const report of unsentReporters) report(this.#place.machine);
     for (const listener of this.#listeners) listener();
   }
 
   read = () => this.#state;
+
+  get hasUnsent() {
+    return this.occupied || this.#state.kept.length > 0;
+  }
 
   get occupied() {
     const kind = this.#state.dictation?.kind;
@@ -422,6 +435,7 @@ export class Draft {
   };
 
   update(change: Partial<DraftState>) {
+    const hadUnsent = this.hasUnsent;
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
@@ -439,7 +453,7 @@ export class Draft {
         ...this.#state,
         note: "There is not enough space to keep all pasted text after you close the app.",
       };
-    for (const listener of this.#listeners) listener();
+    this.#notify(hadUnsent);
   }
 
   exchange(pick?: SavedMessage) {
@@ -562,11 +576,31 @@ export class Draft {
   }
 }
 
+export const unsentReporters = new Set<(machine: string) => void>();
+
+export function draftSessions(machine: string) {
+  const sessions = new Set(savedOn(machine).map((place) => place.session));
+  for (const [session, draft] of drafts.get(machine) ?? []) {
+    if (draft.hasUnsent) sessions.add(session);
+    else sessions.delete(session);
+  }
+  sessions.delete(newSessionKey);
+  return new Set(
+    [...sessions].map((key) =>
+      key.startsWith(sideChatPrefix) ? key.slice(sideChatPrefix.length) : key,
+    ),
+  );
+}
+
 const drafts = new Map<string, Map<string, Draft>>();
 
 /** Keeps the open drafts in step with the other windows of the app. */
 export function followDrafts() {
-  return watchDrafts(({ machine, session }) => drafts.get(machine)?.get(session)?.follow());
+  return watchDrafts(({ machine, session }) => {
+    const draft = drafts.get(machine)?.get(session);
+    if (draft) draft.follow();
+    else for (const report of unsentReporters) report(machine);
+  });
 }
 
 export function machineOf(status: ConnectionStatus) {

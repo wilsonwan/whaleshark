@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  archiveAfterMergeSchema,
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   agentPreferencesSchema,
@@ -72,6 +73,7 @@ export const defaultSettings: SettingsValues = {
   promptSuggestions: true,
   keepAwake: true,
   keepRecord: true,
+  archiveAfterMerge: "off",
   updateByItself: true,
   updateAgents: false,
 };
@@ -96,6 +98,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   priceOverrides: priceOverridesSchema,
   ...subagentSettings,
   continueAfterLimit: z.boolean(),
+  archiveAfterMerge: archiveAfterMergeSchema,
   snoozeUntilLimit: z.boolean(),
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
@@ -150,6 +153,7 @@ const settingAccess: Record<Name, Rule> = {
   projectsFolder: { access: "person", confirm: false },
   worktreeSweep: { access: "agent", confirm: true },
   continueAfterLimit: { access: "agent", confirm: true },
+  archiveAfterMerge: { access: "person", confirm: false },
   snoozeUntilLimit: { access: "agent", confirm: true },
   defaultPermissionMode: { access: "widenable", confirm: true },
   defaultProjectTrust: { access: "widenable", confirm: true },

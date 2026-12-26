@@ -16,6 +16,7 @@ import { noErrorGiven, unexpectedExit } from "../failure-words.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import type { RawLogWriter } from "../raw-log.ts";
+import { archiveActivity } from "../merge-archive.ts";
 import { idleCloseMs, stopTimeoutMs, type SideChatSource } from "../sessions.ts";
 import { settlement, type TurnOutcome } from "../turn-outcome.ts";
 import { closed, Timeline, type SessionClock } from "../timeline.ts";
@@ -111,6 +112,12 @@ export class SideChats {
   constructor(options: SideChatsOptions) {
     this.#options = options;
     this.#forgetDeleted(options.clock.now());
+  }
+
+  working(session: string) {
+    for (const live of this.#live.values())
+      if (live.record.session === session && live.turn) return true;
+    return false;
   }
 
   /** The session a chat belongs to. */
@@ -359,6 +366,7 @@ export class SideChats {
         timeline.rewrite({ id, seq, time }, closed(itemContentSchema.parse(item), null), now);
       }
       timeline.settle(now, { kind: "turn-end", outcome: "interrupted" });
+      archiveActivity(store.db, chat.session, now);
       store.update({ ...chat, working: false, seq: timeline.seq });
     });
     return { ...chat, working: false, seq: timeline.seq };
@@ -667,6 +675,7 @@ export class SideChats {
     live.timeline.commit(() => {
       live.timeline.settle(clock.now(), settlement(outcome).turnEnd);
       store.update({ ...record, seq: live.timeline.seq });
+      archiveActivity(store.db, record.session, clock.now());
     });
     live.record = { ...record, seq: live.timeline.seq };
     live.turn = undefined;

@@ -1,10 +1,12 @@
 import {
   errorCode,
+  archiveAfterMergeFeature,
   guardedEditsFeature,
   newerMessagesText,
   messageKeysFeature,
   quotePlacesFeature,
 } from "@whaleshark/protocol";
+import { ownKept } from "../saved-settings";
 import { useSyncExternalStore } from "react";
 import {
   agentRunning,
@@ -22,7 +24,16 @@ import {
   type SessionSource,
 } from "../sessions";
 import type { Place } from "./draft-store";
-import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
+import {
+  backAgain,
+  draftFor,
+  draftSessions,
+  unsentReporters,
+  hiddenKeyText,
+  machineOf,
+  newSessionKey,
+  uploaded,
+} from "./drafts";
 import { joinExcerpts, quoteLinks, withNotes } from "./excerpts";
 import { tooLong } from "./length";
 import {
@@ -117,6 +128,7 @@ class Unsent {
   #raw: string | null;
   #listeners = new Set<() => void>();
   #settled = new Map<string, { settled: Settled; accepted?: () => void }>();
+  #reported = false;
   #sending = false;
   #beforeSend?: (session: Session) => UnsentMessage["attempt"];
   #editing = new Set<string>();
@@ -128,8 +140,13 @@ class Unsent {
     const { raw, messages } = readUnsent(place);
     this.#raw = raw;
     this.#messages = messages;
+    this.#reported = this.waiting;
     this.#shown = messages;
     this.#waited = new Set(messages.map(({ key }) => key));
+  }
+
+  get waiting() {
+    return this.#messages.length > 0;
   }
 
   read = () => this.#shown;
@@ -149,7 +166,12 @@ class Unsent {
   };
 
   #notify() {
+    const waiting = this.waiting;
     this.#shown = [...this.#sent, ...this.#messages];
+    if (waiting !== this.#reported) {
+      this.#reported = waiting;
+      for (const report of unsentReporters) report(this.place.machine);
+    }
     for (const listener of this.#listeners) listener();
   }
 
@@ -514,6 +536,16 @@ export function keepTried(
 
 /** Sends what waits for each computer as soon as it can be reached. */
 export function sendUnsent(source: SessionSource) {
+  const report = (machine: string) => {
+    const own = source.forMachine ? source.forMachine(machine) : source;
+    if (!own?.reportUnsent || !hasFeature(own.getConnection(), archiveAfterMergeFeature)) return;
+    const sessions = draftSessions(machine);
+    for (const row of machines.get(machine)?.values() ?? [])
+      if (row.waiting) sessions.add(row.place.session);
+    return own.reportUnsent(ownKept.app(), [...sessions]);
+  };
+  const changed = (machine: string) => void report(machine);
+  unsentReporters.add(changed);
   const connections = new Map<string, number>();
   const connectionOf = (status: ConnectionStatus) =>
     status.source === "server" && status.state.state === "connected" ? status.state.connection : 0;
@@ -535,16 +567,23 @@ export function sendUnsent(source: SessionSource) {
     if (!back.size) return;
     for (const { machine, session } of unsentPlaces())
       if (back.has(machine)) unsentFor(session, machine);
-    for (const [machine, own] of back)
-      for (const unsent of machines.get(machine)?.values() ?? []) void unsent.send(own);
+    for (const [machine, own] of back) {
+      const sendWaiting = () => {
+        for (const unsent of machines.get(machine)?.values() ?? []) void unsent.send(own);
+      };
+      const reported = report(machine);
+      if (reported) void reported.then(sendWaiting);
+      else sendWaiting();
+    }
   };
   send();
   const stops = [
     source.subscribe(send),
     source.subscribeConnection(send),
-    watchUnsent(({ machine, session }) => machines.get(machine)?.get(session)?.follow()),
+    watchUnsent(({ machine, session }) => unsentFor(session, machine).follow()),
   ];
   return () => {
+    unsentReporters.delete(changed);
     for (const stop of stops) stop();
   };
 }

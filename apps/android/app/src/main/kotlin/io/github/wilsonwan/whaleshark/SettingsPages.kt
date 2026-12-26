@@ -362,6 +362,23 @@ internal fun NewSessionsPage(
                 phone.waitForEnd(it == "queue")
             }
         }
+        if (!all)
+            settings.archiveAfterMerge?.let { choice ->
+                Group("Archive")
+                PickRow(
+                    "Archive a session after its pull request was merged",
+                    "archive-after-merge",
+                    listOf(
+                        PickEntry("off", "Off"),
+                        PickEntry("now", "At once"),
+                        PickEntry("day", "After a day"),
+                        PickEntry("week", "After a week"),
+                    ),
+                    choice,
+                ) {
+                    if (enabled) targets.save(SettingsChange(archiveAfterMerge = it))
+                }
+            }
         if (settings.continueAfterLimit != null || settings.snoozeUntilLimit != null) {
             Group("When a limit stops an agent")
             settings.continueAfterLimit?.let {

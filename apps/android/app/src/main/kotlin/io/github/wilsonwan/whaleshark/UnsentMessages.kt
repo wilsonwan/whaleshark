@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.runtime.snapshotFlow
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -27,14 +28,33 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     /** Sends as soon as the computer can be reached, also while the app is not on screen. */
     fun follow() {
         machine.scope.launch {
+            var reported: Pair<Connected, List<String>>? = null
             combine(
                     machine.link.state,
                     machine.link.directory.snapshot,
                     machine.link.directory.activity,
                     machine.selected,
-                ) { _, _, _, _ ->
+                    snapshotFlow {
+                        outbox.places(machine.machineId) to
+                            machine.drafts.waitingSessions(machine.machineId)
+                    },
+                ) { _, _, _, _, _ ->
                 }
-                .collect { sendAll() }
+                .collect {
+                    val connection = machine.connection
+                    if (connection != null && ARCHIVE_AFTER_MERGE in connection.features) {
+                        val sessions = machine.drafts.waitingSessions(machine.machineId)
+                        val current = connection to sessions
+                        if (current != reported) {
+                            val result =
+                                machine.actions.write(connection) {
+                                    send(unsentSessions(machine.machineId, sessions))
+                                }
+                            if (result is Success) reported = current
+                        }
+                    } else reported = null
+                    sendAll()
+                }
         }
     }
 

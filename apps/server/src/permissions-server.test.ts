@@ -99,6 +99,7 @@ const defaultSettings = {
   subagentFailures: 3,
   continueAfterLimit: false,
   snoozeUntilLimit: false,
+  archiveAfterMerge: "off",
   worktreeSweep: false,
   worktreeIdleDays: 14,
   allowPortForwardStreams: true,
@@ -335,8 +336,13 @@ describe("on a server of its own", () => {
     expect(await entityData(one, "settings", "machine")).toEqual(defaultSettings);
     const fromOne = one.events.length;
     const fromTwo = two.events.length;
-    expect(await one.client.call("settings.update", { defaultPermissionMode: "ask" })).toEqual({});
-    const changed = { ...defaultSettings, defaultPermissionMode: "ask" };
+    expect(
+      await one.client.call("settings.update", {
+        defaultPermissionMode: "ask",
+        archiveAfterMerge: "week",
+      }),
+    ).toEqual({});
+    const changed = { ...defaultSettings, defaultPermissionMode: "ask", archiveAfterMerge: "week" };
     for (const [client, from] of [
       [one, fromOne],
       [two, fromTwo],

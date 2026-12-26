@@ -4,6 +4,8 @@ import { useDeliveryChoice, useScope } from "./scope";
 import { appScope } from "./MachineCaption";
 import { useModifiedReturn } from "../composer";
 import {
+  archiveAfterMerge,
+  archiveTimes,
   continueAfterLimit,
   keepAwake,
   promptSuggestions,
@@ -12,7 +14,8 @@ import {
 } from "./machine-settings";
 import { DefaultPermissionMode } from "./MachineSetting";
 import { NewSessionAgentSetting } from "./NewSessionAgent";
-import { SwitchSetting } from "./SettingRows";
+import { useSetting } from "./setting";
+import { SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { TitleWriterSetting } from "./TitleWriter";
 
@@ -25,6 +28,7 @@ const deliveries = [
 
 export function SessionsPage() {
   const [wait, setWait] = useSavedSetting("sessions.waitForEnd");
+  const archive = useSetting(archiveAfterMerge);
   const supported = useDeliveryChoice();
   const { chosen } = useScope();
   const [returnKey, setReturnKey] = useSavedSetting("composer.returnKey");
@@ -80,6 +84,25 @@ export function SessionsPage() {
           )}
         />
       </SettingsGroup>
+      {archive.known && (
+        <SettingsGroup title="Archive">
+          <SettingRow
+            name="Archive a session after its pull request was merged"
+            state={archive}
+            control={(id) => (
+              <Select
+                aria-labelledby={id}
+                className="w-48"
+                items={archiveTimes}
+                value={archive.mixed ? null : archive.value}
+                placeholder="Mixed"
+                disabled={archive.disabled}
+                onValueChange={(value) => void archive.write(value)}
+              />
+            )}
+          />
+        </SettingsGroup>
+      )}
       <SettingsGroup title="When a limit stops an agent">
         <SwitchSetting
           setting={continueAfterLimit}

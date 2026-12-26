@@ -52,6 +52,7 @@ import {
   maxArchivedQueryLength,
   maxGetSessions,
   sessionsStopSubagentParamsSchema,
+  archiveAfterMergeFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -646,6 +647,7 @@ export function createServerSource(
           agentPreferences,
           onlyModels,
           promptSuggestions,
+          archiveAfterMerge,
           keepAwake,
           keepRecord,
           onlyHere,
@@ -679,6 +681,8 @@ export function createServerSource(
           ...(onlyModels !== undefined && { onlyModels }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
+          ...(archiveAfterMerge !== undefined &&
+            announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
           ...(keepAwake !== undefined && { keepAwake }),
           ...(keepRecord !== undefined && { keepRecord }),
           ...(onlyHere !== undefined && { onlyHere }),
@@ -1822,6 +1826,7 @@ export function createServerSource(
       else server.retry();
     },
     keep: (session, kept) => call("sessions.keep", { session, kept }, done),
+    reportUnsent: (device, sessions) => call("sessions.unsent", { device, sessions }, done),
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
     canWriteTitles: (id) => {
