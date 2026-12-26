@@ -33,7 +33,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { waitingTogether } from "../requests";
-import { useConnection, useShownPlace, useSource, type Session } from "../sessions";
+import { connectionId, useConnection, useShownPlace, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
@@ -356,18 +356,25 @@ export function Timeline({
     anchor.current = first ? { seq: Number(first.dataset.seq), offset: topOf(first) - top } : null;
   }, [topOf]);
 
+  const connected = connectionId(connection);
+  const askedFrom = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    askedFrom.current = null;
+  }, [connected, feed, view.reloads]);
   const loadIfNearTop = useCallback(() => {
     const element = scroller.current;
     const oldest = entryFrom(firstRow(content.current));
-    if (!element || fold) return;
-    if (!oldest) {
-      if (items.length) loadOlder();
-      return;
-    }
-    const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    const ahead = following.current ? 1 : screensAhead;
-    if (fromTop > -element.clientHeight * ahead) loadOlder();
-  }, [loadOlder, items.length, fold]);
+    if (!element || fold || connected === null || !feed) return;
+    const { timeline, loadingOlder } = feed.getView();
+    if (loadingOlder || !timeline.hasOlder || askedFrom.current === timeline.from) return;
+    if (oldest) {
+      const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
+      const ahead = following.current ? 1 : screensAhead;
+      if (fromTop <= -element.clientHeight * ahead) return;
+    } else if (!items.length) return;
+    askedFrom.current = timeline.from;
+    loadOlder();
+  }, [connected, feed, loadOlder, items.length, fold]);
 
   /** `scrolled` is how far the view scrolled since the anchor was taken. */
   const restoreAnchor = useCallback(
@@ -473,6 +480,9 @@ export function Timeline({
     if (!element) return;
     const intend = () => (intentUntil.current = performance.now() + intentWindow);
     const away = () => {
+      const retry = askedFrom.current !== null;
+      askedFrom.current = null;
+      if (retry) loadIfNearTop();
       if (element.scrollTop > 0) follow({ kind: "user-away" });
     };
     let touchY = 0;

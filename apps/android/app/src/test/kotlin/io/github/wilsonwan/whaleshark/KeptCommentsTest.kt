@@ -1,5 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +51,25 @@ class KeptCommentsTest {
     }
 
     @Test
+    fun aFailedWriteCanBeRetriedBeforeReopening() = runTest {
+        val phone = CommentStorage(app)
+        val comments = KeptComments(backgroundScope, phone, StandardTestDispatcher(testScheduler))
+        val first = comment("First")
+        comments.keep("m", "s", listOf(first))
+        testScheduler.runCurrent()
+        phone.full = true
+        val both = listOf(first, comment("Second").copy(id = 2))
+        comments.keep("m", "s", both)
+        testScheduler.runCurrent()
+        assertTrue(comments.unsaved("m", "s"))
+        phone.full = false
+        comments.keep("m", "s", comments.on("m", "s"))
+        testScheduler.runCurrent()
+        assertFalse(comments.unsaved("m", "s"))
+        assertEquals(both, KeptComments(backgroundScope, app).also { it.load() }.on("m", "s"))
+    }
+
+    @Test
     fun noneMakesRoomForAnother() = runTest {
         val comments = KeptComments(backgroundScope, app)
         repeat(60) { comments.keep("m", "s$it", listOf(comment("$it"))) }
@@ -55,5 +77,25 @@ class KeptCommentsTest {
         val again = KeptComments(backgroundScope, app).also { it.load() }
         repeat(60) { assertEquals("$it", again.on("m", "s$it").single().text) }
         assertEquals(60, store.all.size)
+    }
+}
+
+internal class CommentStorage(app: ScriptedApp) : ContextWrapper(app) {
+    var full = false
+
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+        val file = super.getSharedPreferences(name, mode)
+        return object : SharedPreferences by file {
+            override fun edit(): SharedPreferences.Editor {
+                val editor = file.edit()
+                return object : SharedPreferences.Editor by editor {
+                    override fun apply() {
+                        if (!full) editor.apply()
+                    }
+
+                    override fun commit() = !full && editor.commit()
+                }
+            }
+        }
     }
 }

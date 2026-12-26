@@ -74,6 +74,41 @@ class SessionChangesTest : ShellFixture() {
         return fake
     }
 
+    private suspend fun TestScope.finishTurn(fake: FakeMachine) {
+        fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })
+        repeat(3) { settle() }
+        fake.change(FakeMachine.session("s1"))
+        repeat(3) { settle() }
+    }
+
+    @Test fun refreshingDropsCommitsThatReachedTheBase() = runTest { refreshCommits(false) }
+
+    @Test fun refreshingDropsOlderPagesWhenTheOverlapChanged() = runTest { refreshCommits(true) }
+
+    private suspend fun TestScope.refreshCommits(more: Boolean) {
+        val fake = withCommits()
+        fake.files.commits = { params ->
+            if (params.getValue("offset").jsonPrimitive.int == 0)
+                commitPage(more, "c" to "Latest", "b" to "Previous", "a" to "First")
+            else commitPage(false, "f" to "Oldest")
+        }
+        menu("changes-commits")
+        awaitNode(hasText("First"))
+        if (more) {
+            awaitNode(hasTestTag("more-commits")).performClick()
+            awaitNode(hasText("Oldest"))
+        }
+        fake.files.commits = {
+            if (more) commitPage(true, "c" to "Latest", "d" to "Other", "e" to "Earlier")
+            else commitPage(false, "c" to "Latest")
+        }
+        finishTurn(fake)
+        compose.onNodeWithText("Latest").assertExists()
+        compose.onNodeWithText("Previous").assertDoesNotExist()
+        compose.onNodeWithText("First").assertDoesNotExist()
+        compose.onNodeWithText("Oldest").assertDoesNotExist()
+    }
+
     @Test
     fun aStagedCopyRequestsOnlyItsDestination() = runTest {
         val fake = openList()
@@ -95,30 +130,73 @@ class SessionChangesTest : ShellFixture() {
     @Test
     fun aFinishedTurnRefreshesTheListButNotAnOpenCommit() = runTest {
         val fake = withCommits()
-        suspend fun finishTurn() {
-            fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })
-            repeat(3) { settle() }
-            fake.change(FakeMachine.session("s1"))
-            repeat(3) { settle() }
-        }
         menu("changes-commits")
         awaitNode(hasTestTag("more-commits")).performClick()
         awaitNode(hasText("Previous"))
-        fake.files.commits = { commitPage(true, "e" to "Extra", "b" to "Latest") }
-        finishTurn()
+        fake.files.commits = { params ->
+            if (params.getValue("offset").jsonPrimitive.int == 0)
+                commitPage(true, "e" to "Extra", "b" to "Latest")
+            else commitPage(false, "a" to "Previous")
+        }
+        finishTurn(fake)
         awaitNode(hasText("Extra"))
         compose.onNodeWithText("Previous").assertExists()
         tag("more-commits").assertDoesNotExist()
         fake.files.commits = { commitPage(true, "c" to "Changed") }
-        finishTurn()
+        finishTurn(fake)
         awaitNode(hasText("Changed"))
         compose.onNodeWithText("Previous").assertDoesNotExist()
         compose.onNodeWithText("Changed").performClick()
         awaitNode(line("Line 1, added: saved"))
         val calls = fake.params("git.commits").size
-        finishTurn()
+        finishTurn(fake)
         assertEquals(calls, fake.params("git.commits").size)
         compose.onNode(line("Line 1, added: saved")).assertExists()
+    }
+
+    @Test
+    fun returningToTheCommitListShowsAFailedCommentSave() = runTest {
+        val phone = CommentStorage(app)
+        commentStore = KeptComments(backgroundScope, phone, StandardTestDispatcher(testScheduler))
+        withCommits()
+        menu("changes-commits")
+        awaitNode(hasText("Latest")).performClick()
+        awaitNode(line("Line 1, added: saved")).performClick()
+        settle()
+        phone.full = true
+        tag("comment-field").performTextInput("Check this.")
+        systemBack()
+        settle()
+        compose.onNodeWithText("Latest").assertExists()
+        compose.onNodeWithText("Could not save comment changes on this device.").assertExists()
+        phone.full = false
+        tap("comments-retry")
+        settle()
+        tag("comments-retry").assertDoesNotExist()
+        val reopened = KeptComments(backgroundScope, app).also { it.load() }
+        assertEquals("Check this.", reopened.on("m", "s1").single().text)
+    }
+
+    @Test
+    fun refreshingRechecksTheSecondPageWhenTheFirstStillMatches() = runTest {
+        val fake = withCommits()
+        var merged = false
+        fake.files.commits = { params ->
+            when {
+                params.getValue("offset").jsonPrimitive.int == 0 ->
+                    commitPage(true, "d" to "Latest", "c" to "Second")
+                merged -> commitPage(false, "b" to "Third")
+                else -> commitPage(false, "b" to "Third", "a" to "Merged")
+            }
+        }
+        menu("changes-commits")
+        awaitNode(hasTestTag("more-commits")).performClick()
+        awaitNode(hasText("Merged"))
+        merged = true
+        finishTurn(fake)
+        compose.onNodeWithText("Third").assertExists()
+        compose.onNodeWithText("Merged").assertDoesNotExist()
+        tag("more-commits").assertDoesNotExist()
     }
 
     @Test

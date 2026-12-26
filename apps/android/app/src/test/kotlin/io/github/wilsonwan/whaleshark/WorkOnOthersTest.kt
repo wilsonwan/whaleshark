@@ -213,8 +213,7 @@ class WorkOnOthersTest : ComputersFixture() {
     fun moveShowsTheReasonAndOpensTheAgentOnTheDestination() = runTest {
         val (_, destination) =
             moveMenu(
-                lampAgents =
-                    catalogue(agentEntry("codex", "signed-out", name = "Codex"), capable())
+                lampAgents = catalogue(agentEntry("codex", "signed-out", name = "Codex"), capable())
             ) { _, remote ->
                 val off = buildJsonObject { putJsonObject("fake") { put("off", true) } }
                 remote.change(FakeMachine.settings("agentPreferences" to off))

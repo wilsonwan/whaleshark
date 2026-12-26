@@ -172,6 +172,66 @@ test("Commits pages back, shows the chosen diff and keeps the list", async () =>
   await waitFor(() => expect(seen().getAttribute("aria-pressed")).toBe("true"));
   resetSeenFiles();
 });
+test.each([false, true])("refresh drops commits that reached the base (more %s)", async (more) => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const commit = (subject: string) => ({ subject, id: subject[0]!.repeat(40), at: Date.now() });
+  let commits = [commit("alpha"), commit("beta"), commit("charlie")];
+  const pages = vi.spyOn(git, "commits").mockImplementation(async (_, offset) => ({
+    ok: true as const,
+    value: {
+      base: "origin/main",
+      commits: offset ? [commit("first")] : commits,
+      more: more && !offset,
+    },
+  }));
+  await chooseRange(user, panel, "Commits");
+  await within(panel).findByText("beta");
+  if (more) {
+    await user.click(within(panel).getByText("Show more"));
+    await within(panel).findByText("first");
+  }
+  pages.mockClear();
+  commits = more ? [commit("alpha"), commit("delta"), commit("echo")] : [commit("alpha")];
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => expect(pages).toHaveBeenCalledTimes(1));
+  expect(within(panel).queryByText("first")).toBeNull();
+  expect(within(panel).queryByText("beta")).toBeNull();
+  expect(within(panel).queryByText("charlie")).toBeNull();
+  within(panel).getByText("alpha");
+  if (more) within(panel).getByText("delta");
+});
+
+test("refresh rechecks the older commits when the first 50 still match", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const commits = Array.from({ length: 60 }, (_, index) => ({
+    id: index.toString(16).padStart(40, "0"),
+    subject: "Commit " + (index + 1),
+    at: Date.now(),
+  }));
+  vi.spyOn(git, "commits").mockImplementation(async (_, offset = 0) => ({
+    ok: true as const,
+    value: {
+      base: "origin/main",
+      commits: commits.slice(offset, offset + 50),
+      more: commits.length > offset + 50,
+    },
+  }));
+  await chooseRange(user, panel, "Commits");
+  await user.click(await within(panel).findByText("Show more"));
+  await within(panel).findByText("Commit 60");
+  commits.splice(55);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  within(panel).getByText("Commit 55");
+  expect(within(panel).queryByText("Commit 56")).toBeNull();
+  expect(within(panel).queryByText("Show more")).toBeNull();
+});
+
 test("a finished turn refreshes the list but leaves an open commit alone", async () => {
   const { user, git, source } = start();
   const panel = await showChanges();

@@ -156,3 +156,46 @@ test("Find keeps focus when it opens a file with an unfinished comment", async (
   );
   expect(within(panel).queryByRole("button", { name: "Send 1 comment" })).toBeNull();
 });
+
+test("removing a comment during editing sends only the remaining comment", async () => {
+  const { user, send, show } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Drop this{Enter}");
+  await user.click(within(file).getByRole("button", { name: "Comment on removed line 1" }));
+  await user.keyboard("Keep this{Enter}");
+  await user.click(within(file).getByRole("button", { name: "Change the comment: Drop this" }));
+  await user.click(within(panel).getByRole("button", { name: "Show the comments" }));
+  const list = await screen.findByRole("dialog", { name: "Comments" });
+  await user.click(within(list).getAllByRole("button", { name: "Remove the comment" })[0]!);
+  await user.keyboard("{Escape}");
+  await user.click(within(panel).getByRole("button", { name: "Send 1 comment" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "s1",
+    "src/a.ts, removed line 1\n> old one\n\nKeep this",
+    "start",
+  );
+});
+
+test("a warning lets the writer save waiting comments again before reopening", async () => {
+  const { user, show, leave } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("First{Enter}");
+  const setItem = localStorage.setItem.bind(localStorage);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (key === "whaleshark.comments") throw new Error("full");
+    setItem(key, value);
+  });
+  await user.click(within(file).getByRole("button", { name: "Comment on removed line 1" }));
+  await user.keyboard("Second{Enter}");
+  write.mockRestore();
+  expect(within(panel).queryByText(/Could not save comment changes/)).toBeTruthy();
+  await user.click(within(panel).getByRole("button", { name: "Retry saving" }));
+  expect(within(panel).queryByText(/Could not save comment changes/)).toBeNull();
+  resetComments();
+  await leave();
+  const again = await show();
+  within(again.file).getByText("First");
+  within(again.file).getByText("Second");
+});

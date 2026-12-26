@@ -407,6 +407,13 @@ export class Visuals {
     const visual = this.#visuals.get(item.page);
     if (visual) this.#update(visual, item, snapshot);
   }
+  resume() {
+    for (const visual of this.#visuals.values()) {
+      if (visual.status.state !== "offline") continue;
+      this.#reset(visual);
+      this.#rankSoon();
+    }
+  }
   attach(source: SessionSource) {
     this.#attached = true;
     this.#source = source;

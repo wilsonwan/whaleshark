@@ -149,7 +149,7 @@ internal fun LostComments(comments: ReviewComments, lost: List<LineComment>) {
 internal fun CommentPanel(comments: ReviewComments, sent: () -> Unit) {
     val count = comments.waiting.size
     val removed = comments.removed != null
-    if (count == 0 && !removed) return
+    if (count == 0 && !removed && !comments.unsaved) return
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         Arrangement.spacedBy(8.dp),
@@ -165,6 +165,10 @@ internal fun CommentPanel(comments: ReviewComments, sent: () -> Unit) {
                 )
                 QuietAction("Undo", "comment-undo", comments::undo)
             }
+        if (comments.unsaved) {
+            MessageLine("Could not save comment changes on this device.")
+            QuietAction("Retry saving", "comments-retry", comments::retrySave)
+        }
         comments.failure?.let { MessageLine(it) }
         if (count > 0)
             Action(
