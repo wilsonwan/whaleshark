@@ -1023,6 +1023,7 @@ class CodexSession implements AdapterSession {
         (method, params) => this.#request(method, params),
         thread,
         this.#onlyTools,
+        agent,
       );
       if (problem) throw new OnlyToolsProblem(problem);
     }
