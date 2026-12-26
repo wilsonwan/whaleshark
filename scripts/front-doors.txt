@@ -747,7 +747,6 @@ sessions/current.ts <- git/GitView.tsx
 sessions/current.ts <- git/holder.ts
 sessions/current.ts <- machines/workspace.dom.test.tsx
 sessions/current.ts <- palette/CommandPalette.tsx
-sessions/current.ts <- palette/automations.ts
 sessions/current.ts <- requests/navigation.ts
 sessions/current.ts <- subagents/list.ts
 sessions/current.ts <- terminals/context.tsx

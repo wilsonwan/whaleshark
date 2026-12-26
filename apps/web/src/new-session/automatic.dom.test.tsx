@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
 import { deferred } from "../test/agents";
+import { chooseMode, closePicker, shownMode } from "../test/composer-picker";
 import type { Computer } from "../test/hub";
 import { openApp } from "../test/hub-app";
 import { agent, flush, machine, sessionEntity } from "../test/server";
@@ -38,7 +39,17 @@ async function start(shares = true) {
         });
       Object.assign(one.answers, {
         "directory.subscribe": () => ({ epoch: "e", seq: 1, reset: true, entities }),
-        "agents.list": () => ({ agents: [agent("fake", "Fake")] }),
+        "agents.list": () => ({
+          agents: [
+            {
+              ...agent("fake", "Fake"),
+              permissionModes: [
+                { mode: "ask", enforcedBy: "agent" },
+                { mode: "full-access", enforcedBy: "agent" },
+              ],
+            },
+          ],
+        }),
         "worktrees.bases": () => ({
           current: { branch: "main", commit: null },
           local: [],
@@ -114,6 +125,31 @@ test("it says that it waits in line, goes on by itself, and can be stopped", asy
     .map((one) => (one as { ticket: string }).ticket);
   expect(tickets[0]).toBe(tickets[1]);
   expect(tickets[2]).not.toBe(tickets[0]);
+});
+
+test("changing permissions cancels Automatic until the person sends again", async () => {
+  const h = await start();
+  const choice = deferred<Choice>();
+  h.answers(() => choice.promise);
+  await chooseMode(h.user, "Full access");
+  await closePicker(h.user);
+  await h.send("Build it");
+  expect(h.kiln.of("computerLinks.choose")).toHaveLength(1);
+  await chooseMode(h.user, "Ask for everything");
+  expect(shownMode()).toBe("Ask for everything");
+  await closePicker(h.user);
+  await act(async () => {
+    choice.resolve({ state: "chosen", computer: h.lamp.id });
+    await flush();
+  });
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" }).value).toBe(
+    "Build it",
+  );
+  await h.user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect(h.lamp.of("sessions.start")).toEqual([expect.objectContaining({ mode: "ask" })]),
+  );
 });
 
 test("changing folders stops the wait and keeps the replacement message", async () => {

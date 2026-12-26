@@ -276,7 +276,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     retryInputs: typeof retryInputs;
   } | null>(null);
   if (retry && retryInputs !== retry.retryInputs) setRetry(null);
-  const automatic = useAutomatic(source, state, project);
+  const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
   const isSeeking = !!automatic?.isSeeking;
   const dictating = !!activeRecording(inputs);
