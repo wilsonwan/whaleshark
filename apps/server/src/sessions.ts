@@ -2402,7 +2402,10 @@ export class Sessions implements ToolSessions {
       const record = this.#find(session)?.record ?? this.#store.session(session);
       const saved = record && this.#options.projects.get(record.project)?.choices?.commands;
       if (!saved?.some((c) => c.name === command.name && c.line === command.line))
-        throw new MethodError(errorCode.notFound, "This command has changed or was removed.");
+        throw new MethodError(
+          errorCode.notFound,
+          "This command changed or was removed, so it didn’t run. Check the folder’s saved commands and choose one again.",
+        );
     }
     if ((job || command) && this.isArchived(session))
       throw new MethodError(errorCode.sessionArchived, "The session is archived");

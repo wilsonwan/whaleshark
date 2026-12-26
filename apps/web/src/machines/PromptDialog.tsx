@@ -176,8 +176,8 @@ function Question({
       ) : null}
       {invalid ? (
         <p role="alert" className="text-error">
-          Use one line of at most 1,022 bytes, without a NUL character. The encoded reply must fit
-          in 4 KiB.
+          Enter the answer again on one line. If you pasted it, check for hidden characters. Use at
+          most 1,022 bytes and no null characters. The encoded reply must fit in 4 KiB.
         </p>
       ) : null}
     </Dialog>

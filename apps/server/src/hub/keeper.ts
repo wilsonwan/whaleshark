@@ -205,7 +205,7 @@ export class Keeper {
       if (!(error instanceof KeysFileError)) throw error;
       throw new MethodError(
         errorCode.notAllowed,
-        `The hub takes nothing more from ${name}, but its key is still there. ${error.message} Remove the line that ends in ${line} by hand.`,
+        `The hub stopped accepting notices from ${name}, but could not remove its key. ${error.message} On the hub, open ~/.ssh/authorized_keys and remove only the line that ends in ${line}.`,
       );
     }
     log(`Removed the computer ${computer} from the hub`);

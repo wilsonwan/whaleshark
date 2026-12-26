@@ -373,7 +373,9 @@ test("Changes never offers Git inside a Git directory", async () => {
   });
   const panel = await showChanges();
   await chooseRange(user, panel, "Not committed");
-  await screen.findByText("This folder holds Git data.");
+  await screen.findByText(
+    "This is Git’s own folder. Choose the folder that contains your project files.",
+  );
   expect(screen.queryByText("Start Git here")).toBeNull();
 });
 

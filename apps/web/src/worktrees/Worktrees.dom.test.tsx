@@ -71,6 +71,9 @@ describe("moving a session to a worktree", () => {
     const pending = deferred<Outcome<MoveResult>>();
     move.mockReturnValueOnce(pending.promise);
     await start();
+    expect(dialog().textContent).toContain(
+      "Whaleshark checks the changes in the new worktree before removing them",
+    );
     const branch = "🐋".repeat(50);
     fireEvent.change(field(), { target: { value: branch + "x" } });
     expect(field().value).toBe(branch + "x");
@@ -298,7 +301,9 @@ describe("a session's worktree", () => {
       "Message one",
     );
     await user.type(message(), "hello{Enter}{Alt>}{Enter}{/Alt}");
-    expect(button("Send").getAttribute("aria-description")).toContain(state);
+    expect(button("Send").getAttribute("aria-description")).toContain(
+      "Whaleshark can’t find this session’s worktree. Check its folder or start a new session.",
+    );
     fireEvent.click(button("Send"));
     act(() =>
       source.put({ sessions: [session("a", { state: "working", worktree: { branch, state } })] }),

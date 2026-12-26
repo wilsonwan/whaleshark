@@ -153,7 +153,10 @@ export async function usageReport(
   const { db } = history;
   function check() {
     if (now() >= deadline)
-      throw new MethodError(errorCode.timedOut, "The usage report took 5 seconds.");
+      throw new MethodError(
+        errorCode.timedOut,
+        "The usage report didn’t finish within 5 seconds. Try a shorter period.",
+      );
   }
   const { since, until, agent, project, by, offset } = params;
   if (project && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {

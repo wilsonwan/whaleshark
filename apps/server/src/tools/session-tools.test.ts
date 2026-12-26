@@ -381,7 +381,8 @@ describe("starting through the caller's token", () => {
     expect(child).toMatchObject({
       sent: false,
       code: "worktree_missing",
-      message: "The worktree is missing",
+      message:
+        "Whaleshark can’t find this session’s worktree. Check its folder or start a new session.",
     });
     expect(data(child.session.id)).toMatchObject({ title: "Keep me", state: "idle" });
   });

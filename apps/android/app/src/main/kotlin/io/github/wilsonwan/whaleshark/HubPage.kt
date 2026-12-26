@@ -254,7 +254,7 @@ internal fun HubPage(
                 else "The titles and short texts of notices, and which computer sent them."
             )
             HubWords(
-                "When MCP servers run on it: also what the agents on your computers send to these servers, and what the servers return."
+                "If you run MCP servers on the hub, the hub can see what your agents send to those servers and what the servers send back."
             )
             HubWords(
                 "When it leads to your computers: which device reaches which computer, when, and how much goes through. Never what it is, because only the two of them can read it."

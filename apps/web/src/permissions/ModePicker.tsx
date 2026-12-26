@@ -55,7 +55,7 @@ export function useSessionMode(session: Session) {
   const refusal = (next: PermissionMode) => {
     if (permissionModes.indexOf(next) <= limit) return undefined;
     return limit < 0
-      ? "The permission mode of the session that started this subagent is not known"
+      ? "Whaleshark can’t check the permissions of the session that started this subagent, so you can’t change the subagent’s permissions yet."
       : "A subagent cannot have a higher permission mode than the session that started it";
   };
   const choose = (next: string) => {

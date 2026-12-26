@@ -122,6 +122,8 @@ test("a saved command survives restart, runs once per session and can run again 
   await a.client.call("projects.setChoices", { project, commands: [] });
   expect(await refusal(b.client.call("terminals.create", params))).toMatchObject({
     code: "not_found",
+    message:
+      "This command changed or was removed, so it didn’t run. Check the folder’s saved commands and choose one again.",
   });
 }, 60000);
 

@@ -207,7 +207,10 @@ function MemoryFile({
         setProblem("");
       },
       (error: unknown) => {
-        if (!left) setProblem(error instanceof MissionError ? error.message : "Could not read it.");
+        if (left) return;
+        const retry =
+          "Could not open this project’s memory file. Close and reopen the project to try again.";
+        setProblem(error instanceof MissionError ? `${retry} ${error.message}` : retry);
       },
     );
     return () => {

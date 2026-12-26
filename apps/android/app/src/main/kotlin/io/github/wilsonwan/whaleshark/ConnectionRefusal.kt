@@ -129,5 +129,7 @@ internal fun ChangedHostKeys(state: MachineState?) {
 
 @Composable
 private fun Fingerprints(change: NeedsPersonReason.HostKeyChanged) {
-    Quieter("${change.address}\nStored: ${change.stored}\nOffered: ${change.offered}")
+    Quieter(
+        "${change.address}\nPrevious fingerprint: ${change.stored}\nFingerprint from the computer answering now: ${change.offered}"
+    )
 }

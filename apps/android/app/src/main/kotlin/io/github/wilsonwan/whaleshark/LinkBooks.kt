@@ -398,7 +398,7 @@ internal class LinkBook(private val machine: MachineSessions, val session: Strin
                         }
                     is SessionResult.Failure ->
                         notice =
-                            "Could not change watching for #${link.number}. ${result.watchMessage()}"
+                            "Could not change whether you watch #${link.number}. ${result.watchMessage()}"
                 }
             } finally {
                 watching.remove(link.key)

@@ -973,6 +973,17 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByRole("option", { name: "p2" }));
     await waitFor(() => expect(place().textContent).toBe("In the folder"));
   });
+  test("a worktree can start at the current commit without a branch", async () => {
+    const commit = "a".repeat(40);
+    const source = setup({
+      ...enabled(),
+      current: { branch: null, commit },
+      default: { kind: "current" },
+    });
+    renderApp({ source });
+    const base = await screen.findByRole("combobox", { name: "Base" });
+    expect(base.textContent).toContain(`No branch · ${commit}`);
+  });
   test("a new repository starts in the folder until the first commit", async () => {
     const source = setup({
       ...sampleBases(),

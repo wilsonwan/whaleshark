@@ -27,7 +27,10 @@ internal fun MachineSessions.messageWay(session: String, what: String): MessageW
     val action = row.sendAction(agent)
     return when {
         row.archivedAt != null -> MessageWay.Closed("This session is archived.")
-        row.worktree == WorktreeState.MISSING -> MessageWay.Closed("The worktree is missing.")
+        row.worktree == WorktreeState.MISSING ->
+            MessageWay.Closed(
+                "Whaleshark can’t find this session’s worktree. Check its folder or start a new session."
+            )
         action == null -> MessageWay.Closed("The agent is busy. Send the $what when it is done.")
         else -> MessageWay.Open(connection, agent, action.delivery)
     }

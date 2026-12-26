@@ -194,7 +194,7 @@ class LinkBooksTest {
         book.undo()
         runCurrent()
         assertNull(book.pullLink(216).watch)
-        assertEquals("Could not change watching for #216. The store is busy.", book.notice)
+        assertEquals("Could not change whether you watch #216. The store is busy.", book.notice)
     }
 
     @Test
@@ -296,7 +296,7 @@ class LinkBooksTest {
         fake.failNext("pullRequests.watch", "pull_request_closed", "It is closed.")
         book.watch(book.pullLink(215), false)
         runCurrent()
-        assertEquals("Could not change watching for #215. It is closed.", book.notice)
+        assertEquals("Could not change whether you watch #215. It is closed.", book.notice)
         assertTrue(book.pullLink(215).watch?.on == true)
     }
 

@@ -201,6 +201,20 @@ test.each(["Rules", "Memory"])("saving %s keeps later typing", async (name) => {
     );
 });
 
+test("a failed memory read keeps the server’s reason and explains how to retry", async () => {
+  const { mission } = friends();
+  const source = friendsSource({ missions: [mission] });
+  const app = await open({ source });
+  await screen.findByText("14 of 19 parts done");
+  delete mission.files!["index.md"];
+  await tab(app, /^Rules/);
+  expect(
+    await screen.findByText(
+      "Could not open this project’s memory file. Close and reopen the project to try again. No such project",
+    ),
+  ).toBeTruthy();
+});
+
 test("the rules and the memory can be read and changed", async () => {
   const app = await open();
   const { user, source } = app;

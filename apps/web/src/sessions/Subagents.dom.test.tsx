@@ -188,7 +188,8 @@ test("a child follows the lowest known mode ceiling and keeps the reported mode 
   };
   const modes = await openModes(user);
   expect(modes.length).toBeGreaterThan(1);
-  const unknown = "The permission mode of the session that started this subagent is not known";
+  const unknown =
+    "Whaleshark can’t check the permissions of the session that started this subagent, so you can’t change the subagent’s permissions yet.";
   const refused = (reason: string) =>
     modes.every(
       (option) => isRefused(option) && option.getAttribute("aria-description") === reason,

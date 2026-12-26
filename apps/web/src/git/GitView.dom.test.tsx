@@ -321,7 +321,7 @@ test("the header tells the branch, its upstream and that there are no commits", 
   const app = await startOpen();
   await loaded();
   const cases: [MockRepositoryInit, string, string][] = [
-    [{ branch: null }, `Detached at ${"1".repeat(7)}`, "origin/main, 1 ahead"],
+    [{ branch: null }, `No branch · ${"1".repeat(7)}`, "origin/main, 1 ahead"],
     [{ head: null, files: [] }, "main", "origin/main, 1 ahead"],
     [{ upstream: null }, "main", "No upstream"],
     [

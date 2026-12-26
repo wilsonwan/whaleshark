@@ -368,7 +368,7 @@ class PullWatchActionsTest {
             testScheduler.advanceTimeBy(351)
             active = true
             val error = actions.failure!!
-            assertTrue(error.startsWith("Could not change watching for #42. bad"))
+            assertTrue(error.startsWith("Could not change whether you watch #42. bad"))
             assertFalse(error.contains('\n'))
             assertEquals(code == "unknown_method", actions.old)
             assertEquals(

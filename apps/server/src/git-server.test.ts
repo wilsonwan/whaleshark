@@ -165,7 +165,11 @@ describe("switching branches", () => {
     ]);
     const change = (name: string, remote: string | null = null) =>
       client.client.call("git.switchBranch", { target, name, remote });
-    expect(await refusal(change("alpha"))).toMatchObject({ code: errorCode.gitBusy });
+    expect(await refusal(change("alpha"))).toMatchObject({
+      code: errorCode.gitBusy,
+      message:
+        "Another worktree is using this branch. Open that worktree or choose a different branch.",
+    });
     expect(await refusal(change("--discard-changes"))).toMatchObject({
       code: errorCode.invalidBranch,
     });

@@ -206,7 +206,7 @@ export interface BranchLine {
 export function branchLine(repository: GitRepository): BranchLine {
   if (repository.branch === null) {
     return {
-      name: repository.head === null ? "Detached HEAD" : `Detached at ${shortId(repository.head)}`,
+      name: repository.head === null ? "Detached HEAD" : `No branch · ${shortId(repository.head)}`,
       note: null,
     };
   }

@@ -812,7 +812,11 @@ const isAnswered = (chosen: readonly number[] | undefined, field: Draft) =>
 
 function checkSecret(value: string, notice = "") {
   if (value.includes("\0"))
-    return { ready: false, message: "The secret cannot hold a NUL character" };
+    return {
+      ready: false,
+      message:
+        "The secret contains a hidden null character. Clear the field and type the secret again.",
+    };
   if (value.length > maxSecretBytes || new TextEncoder().encode(value).length > maxSecretBytes)
     return { ready: false, message: "The secret is too long" };
   const ready = Array.from(value).length >= minSecretLength;

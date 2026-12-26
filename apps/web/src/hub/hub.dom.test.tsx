@@ -131,7 +131,9 @@ test("offers only the switch while this app shares no settings", async () => {
 
 test("says what a hub with MCP servers sees, and names an earlier one that ran some", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
-  expect(page.getByText(/^When MCP servers run on it: also what the agents/)).toBeTruthy();
+  expect(
+    page.getByText(/^If you run MCP servers on the hub, the hub can see what your agents/),
+  ).toBeTruthy();
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
   await row("Desk").findByText("Reaches the hub");
   await act(async () => computers[1]!.tell({ mcpBefore: ["n1", "n2"] }));

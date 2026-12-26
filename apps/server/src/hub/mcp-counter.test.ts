@@ -556,8 +556,8 @@ test("names and moved addresses that would mislead are refused", async () => {
       { name: "local", enabled: true, transport: http({ url }), computers: null, moved: true },
       noCall,
     );
-  refuse(() => moved("http://127.0.0.1:3000/mcp"), /would lead to the hub itself/);
-  refuse(() => moved("https://[::ffff:127.0.0.1]/mcp"), /would lead to the hub itself/);
+  refuse(() => moved("http://127.0.0.1:3000/mcp"), /hub would try to reach itself/);
+  refuse(() => moved("https://[::ffff:127.0.0.1]/mcp"), /hub would try to reach itself/);
   expect(moved("https://tickets.example.com/mcp")).toMatchObject({ server: { name: "local" } });
 
   const server = add("tickets", http());

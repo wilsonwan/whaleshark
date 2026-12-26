@@ -429,7 +429,9 @@ describe("SSH questions", () => {
       await app.user.click(screen.getByRole("button", { name: "Continue" }));
       expect(app.answer).not.toHaveBeenCalled();
       expect(input.value).toBe("");
-      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Enter the answer again on one line.",
+      );
     }
     await app.user.type(input, "retry{Enter}");
     expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "retry");

@@ -736,7 +736,11 @@ function GitChanges({
     wasPlain.current = plain;
   }, [plain, last, showUncommitted]);
   if (last?.gitDirectory)
-    return <p className="px-3 py-2 text-muted">This folder holds Git data.</p>;
+    return (
+      <p className="px-3 py-2 text-muted">
+        This is Git’s own folder. Choose the folder that contains your project files.
+      </p>
+    );
   if (plain)
     return (
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-muted">
