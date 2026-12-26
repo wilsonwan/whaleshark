@@ -230,7 +230,15 @@ internal fun SessionItem(
             val until = row.session.snoozedUntil.takeIf { section == Section.SNOOZED }
             val wake = "Until you wake it".takeIf { until == UNTIL_WOKEN }
             val wakeDescription = wake ?: until?.let { "Until ${rememberTimeWords().day(it, now)}" }
+            val move =
+                (if (machine == null) row.session.move
+                    else machine.moving.visible(row.id, row.session.move))
+                    ?.listWords()
+                    ?: machine?.moving?.failure(row.id)?.let {
+                        if (it.replyLost) "Not sure it arrived" else "Move failed"
+                    }
             val label = buildString {
+                if (move != null) append("$move, ")
                 if (wakeDescription != null) append("$wakeDescription, ")
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
@@ -276,6 +284,7 @@ internal fun SessionItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
+                    if (move != null) Text(move, style = MaterialTheme.typography.bodyMedium)
                     Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(

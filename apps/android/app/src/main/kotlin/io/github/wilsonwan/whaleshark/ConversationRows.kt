@@ -83,7 +83,6 @@ internal fun conversationRows(
         val item = items[index]
         val body = item.content
         when {
-            body is ItemContent.SessionMove -> index++
             body is ItemContent.Agent -> {
                 val parts = following {
                     it is ItemContent.Agent && it.author == body.author && it.model == body.model

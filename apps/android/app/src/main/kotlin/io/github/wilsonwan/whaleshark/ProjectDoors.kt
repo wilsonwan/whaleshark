@@ -7,6 +7,7 @@ internal class ProjectDoors(
     val project: (connection: String, project: String) -> Unit,
     val session: (connection: String, session: String) -> Unit,
     val place: (connection: String, session: SessionRow, place: SessionView) -> Unit,
+    val addFolder: (connection: String) -> Unit = {},
 )
 
 internal val LocalProjectDoors = staticCompositionLocalOf<ProjectDoors?> { null }
