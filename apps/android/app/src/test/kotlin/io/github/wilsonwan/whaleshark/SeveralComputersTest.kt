@@ -45,7 +45,7 @@ class SeveralComputersTest : ComputersFixture() {
         tag("project-folder-a").assertExists()
         laptop.drop()
         settle()
-        tag("project-send").assertDoesNotExist()
+        tag("project-send").assertIsNotEnabled()
         compose.onNodeWithText("Not connected").assertExists()
         laptop.connect()
         settle()

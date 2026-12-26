@@ -10,7 +10,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,7 +54,7 @@ private fun CloudProvider.missingWords(name: String, machine: String, fallback: 
 @Composable
 internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (() -> Unit)?) {
     val voice = LocalVoice.current
-    val sessionId = machine?.let { rememberSaveable { it.entry.id } }
+    val sessionId = machine?.let { retain { it.entry.id } }
     val states = machines.map { it.state() }
     val able = machines.filterIndexed { index, _ ->
         (states[index] as? Connected)?.features?.contains("dictation") == true
