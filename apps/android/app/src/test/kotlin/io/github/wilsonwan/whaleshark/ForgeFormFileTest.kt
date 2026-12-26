@@ -58,6 +58,24 @@ class ForgeFormFileTest {
     }
 
     @Test
+    fun retriesAfterStorageRecoversWithoutAnotherEdit() = runTest {
+        startApp { drafts, store ->
+            val form = store.state.value.form!!
+            store.update(form, form.copy(body = "Unsent"))
+            assertTrue(file.mkdir())
+            runBlocking {
+                val files = ForgeFormFile { phone.root }
+                val saving = launch { files.keep(drafts.forge) }
+                withTimeout(5000) { while (!files.background.failed) delay(5) }
+                assertTrue(file.delete())
+                withTimeout(5000) { while (files.background.failed) delay(5) }
+                saving.cancelAndJoin()
+            }
+        }
+        startApp { _, store -> assertEquals("Unsent", store.state.value.form!!.body) }
+    }
+
+    @Test
     fun whatWasWrittenIsThereAfterTheAppWasEnded() = runTest {
         startApp { drafts, store ->
             val form = store.state.value.form!!

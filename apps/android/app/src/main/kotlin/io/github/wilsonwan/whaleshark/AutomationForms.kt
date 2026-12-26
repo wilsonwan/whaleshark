@@ -12,8 +12,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
@@ -21,7 +19,6 @@ import kotlinx.serialization.json.*
 internal data class AutomationKey(val machine: String, val id: String?)
 
 private const val MOST_FORMS = 20
-private const val SAVE_PAUSE = 300L
 
 /**
  * What the person typed in the forms of automations and has not saved. There is one form of a new
@@ -85,19 +82,15 @@ internal class AutomationForms(private val files: AutomationFormFile? = null) {
         entries = known + entries
     }
 
+    val background = DraftSaving()
+
     /** Saves each change from here on, shortly after it was made. Call it after [load]. */
     suspend fun keep() {
         val files = files ?: return
-        snapshotFlow { entries }
-            .conflate()
-            .collect { next ->
-                withContext(Dispatchers.IO) {
-                    try {
-                        files.write(next)
-                    } catch (_: IOException) {}
-                }
-                delay(SAVE_PAUSE)
-            }
+        background.keep(snapshotFlow { entries }) {
+            val next = entries
+            withContext(Dispatchers.IO) { files.write(next) }
+        }
     }
 }
 

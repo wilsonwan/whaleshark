@@ -6,8 +6,10 @@ import {
   attachmentSchema,
 } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { createMachinesStore } from "../machines";
 import { ok, type Outcome } from "../sessions";
 import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
+import { fakeMachines, forgeId, sshSummary } from "../test/machines";
 import { session } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
 import { readUnsent, writeUnsent, fullText } from "./unsent-store";
@@ -48,6 +50,63 @@ function fromAnotherWindow(id: string, change: (draft: Draft) => void) {
     );
 }
 
+test("an untouched message survives restart once storage accepts writes again", () => {
+  vi.useFakeTimers();
+  onTestFinished(restoreRealTimers);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  a().update({ text: "Unsent" });
+  vi.advanceTimersByTime(2500);
+  expect(a().savingFailed).toBe(true);
+  write.mockRestore();
+  vi.advanceTimersByTime(5000);
+  expect(a().savingFailed).toBe(false);
+  reload();
+  expect(a().read().text).toBe("Unsent");
+});
+
+test("discarding a message stops its pending save", () => {
+  vi.useFakeTimers();
+  onTestFinished(restoreRealTimers);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  a().update({ text: "Unsent" });
+  write.mockRestore();
+  a().update({ text: "" });
+  expect(a().savingFailed).toBe(false);
+  vi.advanceTimersByTime(5000);
+  expect(localStorage.getItem(storageKey())).toBeNull();
+});
+
+test.each(["count", "characters"])(
+  "a retry waits for room under the draft limit for %s",
+  (limit) => {
+    vi.useFakeTimers();
+    onTestFinished(restoreRealTimers);
+    const count = limit === "count" ? mostSavedDrafts : 2;
+    for (let i = 0; i < count; i++) {
+      const text =
+        limit === "characters" && i === 1 ? "x".repeat(mostSavedCharacters - 100) : "old";
+      localStorage.setItem(storageKey(String(i)), JSON.stringify({ at: i, text }));
+    }
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new Error("Full");
+    });
+    const text = "y".repeat(200);
+    a().update({ text });
+    write.mockRestore();
+    vi.advanceTimersByTime(5000);
+    expect(localStorage.getItem(storageKey("0"))).not.toBeNull();
+    expect(localStorage.getItem(storageKey())).toBeNull();
+    localStorage.removeItem(storageKey("1"));
+    vi.advanceTimersByTime(5000);
+    reload();
+    expect(a().read().text).toBe(text);
+  },
+);
+
 describe("paste recovery", () => {
   const paste = (text: string) => ({ id: "paste", text, lines: 1, start: 0, end: 0, into: "" });
   const quote = { kind: "quote", source: "You", text: "a quote" } as const;
@@ -70,6 +129,59 @@ describe("paste recovery", () => {
       expect(back?.paste?.text).toBe(text);
     },
   );
+
+  function omitPaste() {
+    vi.useFakeTimers();
+    onTestFinished(restoreRealTimers);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new Error("Full");
+    });
+    a().update({
+      text: "Explain",
+      chips: [{ state: "ready", file, since: Date.now(), paste: paste("Original") }],
+    });
+    write.mockRestore();
+    expect(a().read().note).toContain("not enough space");
+  }
+
+  test.each([true, false])(
+    "paste recovery stops after a remote discard with notification %s",
+    (notify) => {
+      onTestFinished(followDrafts());
+      omitPaste();
+      const discarded = fromAnotherWindow("a", (other) => other.update({ text: "", chips: [] }));
+      if (notify) discarded();
+      vi.advanceTimersByTime(5000);
+      expect(localStorage.getItem(storageKey())).toBeNull();
+      expect(a().occupied).toBe(false);
+      expect(a().read().note).toBeUndefined();
+    },
+  );
+
+  test("when the whole draft fails after an omitted paste the warning covers the words", () => {
+    omitPaste();
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    a().update({ text: "New words" });
+    write.mockRestore();
+    expect(a().savingFailed).toBe(true);
+    expect(a().pasteOmitted).toBe(false);
+    expect(a().read().note).toBeUndefined();
+    vi.advanceTimersByTime(5000);
+    reload();
+    expect(a().read().text).toBe("New words");
+    expect(a().read().chips[0]?.paste?.text).toBe("Original");
+  });
+
+  test("an omitted paste returns when space is available without another edit", () => {
+    omitPaste();
+    vi.advanceTimersByTime(5000);
+    const note = a().read().note;
+    reload();
+    expect(a().read().chips[0]?.paste?.text).toBe("Original");
+    expect(note).toBeUndefined();
+  });
 
   test("making room does not restore a paste removed in the open draft", () => {
     a().update({
@@ -610,6 +722,21 @@ describe("two windows", () => {
     return () => stop();
   });
 
+  test("a pending retry keeps both windows’ words", () => {
+    vi.useFakeTimers();
+    onTestFinished(restoreRealTimers);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    a().update({ text: "Here" });
+    write.mockRestore();
+    fromAnotherWindow("a", (other) => other.update({ text: "There" }))();
+    vi.advanceTimersByTime(5000);
+    reload();
+    expect(a().read().text).toContain("Here");
+    expect(a().read().text).toContain("There");
+  });
+
   test("one shows what the other wrote and cleared", () => {
     a().update({ text: "Hello" });
     fromAnotherWindow("a", (other) => other.update({ text: "Hello there" }))();
@@ -986,3 +1113,34 @@ test("earlier readers get the note as comments in drafts and pending messages", 
   expect(restored).toMatchObject({ excerpts: [], files: [image] });
   expect(fullText(restored!)).toBe(fullText(pending));
 });
+
+test.each(["reconnect", "delete", "replace"])(
+  "a pending save across disconnect and %s",
+  (action) => {
+    vi.useFakeTimers();
+    onTestFinished(restoreRealTimers);
+    const summary = (serverId: string, route: number) => ({
+      ...sshSummary(forgeId, "Forge", undefined, { serverId }),
+      route,
+    });
+    const connected = summary("11111111-1111-4111-8111-111111111111", 1);
+    const machines = fakeMachines([connected]);
+    createMachinesStore(machines.part).start();
+    machines.set([connected]);
+    const reconnect = { ...connected, route: 2 };
+    const draft = () => draftFor("a", forgeId);
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    draft().update({ text: "Unsent" });
+    machines.set([{ ...reconnect, active: false }]);
+    if (action === "delete") machines.set([]);
+    if (action === "replace")
+      machines.set([{ ...reconnect, serverId: "22222222-2222-4222-8222-222222222222" }]);
+    write.mockRestore();
+    vi.advanceTimersByTime(5000);
+    if (action === "reconnect") machines.set([reconnect]);
+    resetDrafts();
+    expect(draft().read().text).toBe(action === "reconnect" ? "Unsent" : "");
+  },
+);

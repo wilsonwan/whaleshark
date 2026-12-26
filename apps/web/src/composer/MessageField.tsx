@@ -493,6 +493,11 @@ export function MessageField({
             <Revealed text={warning} />
           </p>
         ) : null}
+        {draft.savingFailed && !draft.pasteOmitted && (
+          <p className="px-3 text-small text-error">
+            Draft changes are only in memory. Trying to save again.
+          </p>
+        )}
         {note && <p className="px-3 text-small text-muted">{note}</p>}
       </div>
     </div>

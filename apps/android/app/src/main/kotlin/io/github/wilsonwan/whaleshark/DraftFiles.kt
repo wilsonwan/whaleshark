@@ -142,7 +142,7 @@ internal class DraftFiles(folder: () -> File) {
     }
 
     fun delete(key: DraftKey) {
-        file(key).delete()
+        Files.deleteIfExists(file(key).toPath())
     }
 
     private fun encode(draft: SavedDraft) = buildJsonObject {

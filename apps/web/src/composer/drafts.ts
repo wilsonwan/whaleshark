@@ -258,6 +258,8 @@ function bothChips(mine: readonly Chip[], theirs: readonly Chip[]) {
   return [...mine, ...theirs.filter((chip) => !keys.has(chipKey(chip)))];
 }
 
+const omittedPaste = "There is not enough space to keep all pasted text after you close the app.";
+
 /** What a person writes in one place, saved at each change. Without a place it is never saved. */
 export class Draft {
   #state: DraftState = {
@@ -276,10 +278,29 @@ export class Draft {
   /** What this window last read or wrote in the store. */
   #stored: string | null = null;
   #removed = new WeakMap<SavedMessage, { before: string; after: string | null }>();
-  #saved = "null";
+  #saved: string | undefined = "null";
+  #revision: object = {};
   #omitted = false;
   #project: string | undefined;
   #dropped = false;
+  #retry?: ReturnType<typeof setTimeout>;
+
+  get revision() {
+    return this.#revision;
+  }
+
+  get pasteOmitted() {
+    return this.#omitted;
+  }
+
+  get savingFailed() {
+    return this.#retry !== undefined;
+  }
+
+  #stopRetry() {
+    clearTimeout(this.#retry);
+    this.#retry = undefined;
+  }
 
   constructor(place?: Place) {
     this.#place = place;
@@ -299,6 +320,7 @@ export class Draft {
 
   /** Saves nothing from here on. */
   detach() {
+    this.#stopRetry();
     this.#place = undefined;
     this.#dropped = true;
   }
@@ -323,7 +345,7 @@ export class Draft {
     const before = this.#state;
     const excerpts = joinExcerpts(before.excerpts, [excerpt]);
     this.#state = { ...before, excerpts, failure: null, note: undefined };
-    if (!this.#save(true)) {
+    if (!this.#save("force")) {
       this.#state = before;
       return false;
     }
@@ -335,18 +357,40 @@ export class Draft {
     return raw !== this.#stored && (!saved || !onlyPasteCopiesChanged(this.#stored, saved));
   }
 
-  #save(force = false) {
+  #recordSave(next: ReturnType<typeof toSave>, written: ReturnType<typeof writeDraft>) {
+    this.#stopRetry();
+    if (written.raw !== undefined) {
+      this.#stored = written.raw;
+      this.#omitted = written.omitted;
+      this.#saved = JSON.stringify(next);
+      if (!written.omitted) return;
+    } else if (this.#omitted && this.#saved !== JSON.stringify(next)) {
+      this.#omitted = false;
+      this.#saved = undefined;
+    }
+    this.#retry = setTimeout(() => this.#publish(true), 2000);
+  }
+
+  /** Whether the draft is in the store now. */
+  #save(how?: "retry" | "force") {
     if (!this.#place) return false;
-    if (!force && JSON.stringify(toSave(this.#state, this.#project)) === this.#saved) return true;
+    if (!how && JSON.stringify(toSave(this.#state, this.#project)) === this.#saved) {
+      if (!this.#omitted) this.#stopRetry();
+      return true;
+    }
     const current = readDraft(this.#place);
-    if (this.#changed(current)) this.#join(current.saved);
+    if (how === "retry" && this.#omitted && current.raw === null && !current.unavailable) {
+      this.#discardPasteDraft();
+      return true;
+    }
+    if (!current.unavailable && this.#changed(current)) {
+      this.#join(current.saved);
+      this.#stored = current.raw;
+    }
     const next = toSave(this.#state, this.#project);
-    const written = writeDraft(this.#place, next);
-    this.#omitted = written.omitted;
-    if (written.raw === undefined) return false;
-    this.#stored = written.raw;
-    this.#saved = JSON.stringify(next);
-    return true;
+    const written = writeDraft(this.#place, next, how === "retry" ? "retry" : undefined);
+    this.#recordSave(next, written);
+    return written.raw !== undefined;
   }
 
   #join(saved: SavedDraft | null) {
@@ -369,14 +413,35 @@ export class Draft {
     };
   }
 
+  #discardPasteDraft() {
+    this.#stopRetry();
+    this.#stored = null;
+    this.#saved = "null";
+    this.#omitted = false;
+    this.#state = {
+      ...this.#state,
+      ...reopened(null),
+      kept: [],
+      spans: [],
+      insertion: undefined,
+      note: undefined,
+    };
+  }
+
   /**
    * Takes over what another window saved. A text with a key in it stays, as the saved one lacks
    * the key.
    */
   follow() {
-    if (!this.#place) return;
-    const { raw, saved } = readDraft(this.#place);
+    if (!this.#place || (this.savingFailed && !this.#omitted)) return;
     const hadUnsent = this.hasUnsent;
+    const { raw, saved, unavailable } = readDraft(this.#place);
+    if (unavailable) return;
+    if (this.#omitted) {
+      if (raw !== null) return;
+      this.#discardPasteDraft();
+      return this.#publish(false, hadUnsent);
+    }
     const mine = this.#state;
     if (!this.#changed({ raw, saved }) || hideKeys(mine.text) !== mine.text) return;
     this.#stored = raw;
@@ -399,6 +464,7 @@ export class Draft {
       ...(saved?.hidden && { failure: hiddenKeyText }),
     };
     this.#saved = JSON.stringify(toSave(this.#state, this.#project));
+    this.#revision = {};
     this.#notify(hadUnsent);
   }
 
@@ -447,12 +513,17 @@ export class Draft {
       ...(change.failure !== undefined && { note: undefined }),
       ...change,
     };
-    this.#save();
-    if (this.#omitted)
-      this.#state = {
-        ...this.#state,
-        note: "There is not enough space to keep all pasted text after you close the app.",
-      };
+    this.#publish(false, hadUnsent);
+  }
+
+  #publish(retry: boolean, hadUnsent = this.hasUnsent) {
+    const before = this.#state;
+    this.#save(retry ? "retry" : undefined);
+    if (!retry || this.#state !== before) this.#revision = {};
+    else if (this.savingFailed) return;
+    if (this.#omitted) this.#state = { ...this.#state, note: omittedPaste };
+    else if (this.#state.note === omittedPaste) this.#state = { ...this.#state, note: undefined };
+    else if (retry) this.#state = { ...this.#state };
     this.#notify(hadUnsent);
   }
 
@@ -519,14 +590,12 @@ export class Draft {
       return false;
     }
     const next = toSave({ ...this.#state, ...change, kept }, this.#project);
-    const { raw, omitted } = writeDraft(place, next, undo && this.#removed.get(undo));
-    if (raw === undefined) {
+    const written = writeDraft(place, next, undo && this.#removed.get(undo));
+    if (written.raw === undefined) {
       this.update({ failure: "Could not save kept messages on this device." });
       return false;
     }
-    this.#stored = raw;
-    this.#omitted = omitted;
-    this.#saved = JSON.stringify(next);
+    this.#recordSave(next, written);
     this.update({ ...change, kept });
     return true;
   }
@@ -661,12 +730,17 @@ export function keepWords(draft: Draft, words: string, why: KeptWhy) {
   draft.update({ text: [text, words].filter(Boolean).join("\n"), failure: null, ...why });
 }
 
-export function draftFor(session: string, machine: string) {
+function machineDrafts(machine: string) {
   let sessions = drafts.get(machine);
   if (!sessions) {
     sessions = new Map();
     drafts.set(machine, sessions);
   }
+  return sessions;
+}
+
+export function draftFor(session: string, machine: string) {
+  const sessions = machineDrafts(machine);
   let draft = sessions.get(session);
   if (!draft) {
     draft = new Draft({ machine, session });
@@ -748,13 +822,19 @@ export function dropMachineUploads(machine: string) {
 }
 
 /** Lets go of a connection's drafts, which come back from the store when it is used again. */
-export function closeMachineDrafts(machine: string, keepInterrupted = false) {
+export function closeMachineDrafts(machine: string, keepUnstored = false) {
   dropMachineUploads(machine);
   const previous = drafts.get(machine);
   drafts.delete(machine);
   forgetCorrections(machine);
-  if (!keepInterrupted || !previous) return;
+  if (!previous) return;
   for (const [session, draft] of previous) {
+    if (draft.savingFailed) {
+      if (keepUnstored) machineDrafts(machine).set(session, draft);
+      else draft.detach();
+      continue;
+    }
+    if (!keepUnstored) continue;
     const interrupted = draft
       .read()
       .chips.filter((chip) => chip.state === "failed" && (chip.clip || chip.paste));
@@ -783,7 +863,10 @@ export function lastNewSession(machines: ReadonlySet<string>) {
 }
 
 export function resetDrafts() {
-  for (const machine of drafts.keys()) dropMachineUploads(machine);
+  for (const [machine, open] of drafts) {
+    dropMachineUploads(machine);
+    for (const draft of open.values()) draft.detach();
+  }
   drafts.clear();
   forgetCorrections();
 }

@@ -220,12 +220,12 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
   };
 }
 
-export function readDraft(place: Place): { raw: string | null; saved: SavedDraft | null } {
+export function readDraft(place: Place) {
   let raw: string | null;
   try {
     raw = drafts.read(place);
   } catch {
-    raw = null;
+    return { raw: null, saved: null, unavailable: true };
   }
   return { raw, saved: raw === null ? null : parse(raw) };
 }
@@ -376,7 +376,7 @@ function savedSize(keys: string[], replaced?: string) {
 export function writeDraft(
   place: Place,
   draft: Omit<SavedDraft, "at"> | null,
-  undo?: { before: string; after: string | null },
+  mode?: { before: string; after: string | null } | "retry",
 ) {
   const key = drafts.keyOf(place);
   try {
@@ -386,15 +386,23 @@ export function writeDraft(
       return { raw: null, omitted: false };
     }
     const previous = localStorage.getItem(key);
-    if (undo && previous === undo.after) {
-      localStorage.setItem(key, undo.before);
-      return { raw: undo.before, omitted: false };
+    if (mode && mode !== "retry" && previous === mode.after) {
+      localStorage.setItem(key, mode.before);
+      return { raw: mode.before, omitted: false };
     }
     const saved = {
       ...masked({ ...draft, at: Date.now() }),
       kept: draft.kept?.map(masked),
     };
     let raw = JSON.stringify(saved);
+    if (mode === "retry") {
+      const others = drafts.keys().filter((other) => other !== key);
+      if (others.length >= mostSavedDrafts || raw.length + savedSize(others) > mostSavedCharacters)
+        return { raw: undefined, omitted: false };
+      localStorage.setItem(key, raw);
+      checkedLengths.set(key, raw.length);
+      return { raw, omitted: false };
+    }
     if (previous && previous.length > mostSavedCharacters && raw.length <= previous.length) {
       localStorage.setItem(key, raw);
       return { raw, omitted: false };
