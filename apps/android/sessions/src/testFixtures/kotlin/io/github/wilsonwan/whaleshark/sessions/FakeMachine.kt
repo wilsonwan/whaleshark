@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.Upload
 import io.github.wilsonwan.whaleshark.connection.UploadQueue
+import io.github.wilsonwan.whaleshark.connection.phoneFeatures
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
@@ -558,7 +559,7 @@ class FakeMachine(
                     }
                 },
                 "1",
-                features,
+                phoneFeatures(),
             )
         client.addEventMessageListener { delivered += it }
         client.addOutputListener { received += it }
@@ -571,7 +572,7 @@ class FakeMachine(
         mutableState.value =
             MachineState.Connected(
                 app,
-                features,
+                (client.state.value as ConnectionState.Open).features,
                 emptyList(),
                 nextConnection++,
                 throughHub = throughHub,
