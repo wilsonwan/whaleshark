@@ -161,6 +161,13 @@ test("several Linux systems are offered, with the one Windows starts chosen", as
   expect(linux.choose).toHaveBeenCalledExactlyOnceWith(debian.id);
 });
 
+test("keeps Try again while waiting for the connection to notice Linux is gone", async () => {
+  setup(missing("no-systemd"), { systems: [] });
+  const here = within(await step());
+  expect(here.queryByRole("button", { name: "Turn it on" })).toBeNull();
+  expect(here.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
 test("systemd is turned on only after the warning that Linux restarts", async () => {
   const { user, linux, api } = setup(missing("no-systemd"));
   linux.enableSystemd.mockResolvedValueOnce({ ok: false, message: "Choose another one." });
@@ -170,7 +177,7 @@ test("systemd is turned on only after the warning that Linux restarts", async ()
   expect(dialog.getByText(/Everything that runs in it now stops/)).toBeTruthy();
   expect(linux.enableSystemd).not.toHaveBeenCalled();
   await user.click(dialog.getByRole("button", { name: "Turn on and restart Ubuntu" }));
-  expect(linux.enableSystemd).toHaveBeenCalledOnce();
+  expect(linux.enableSystemd).toHaveBeenCalledExactlyOnceWith(ubuntu.id);
   expect((await here.findByRole("alert")).textContent).toBe("Choose another one.");
   expect(api.probe).not.toHaveBeenCalled();
 });
@@ -316,7 +323,7 @@ test("the reader takes only well formed answers", async () => {
   expect(await linux.folder()).toHaveProperty("message");
   raw.folder.mockResolvedValueOnce(undefined);
   expect(await linux.folder()).toBeUndefined();
-  expect(await linux.enableSystemd()).toMatchObject({ ok: false });
+  expect(await linux.enableSystemd(ubuntu.id)).toMatchObject({ ok: false });
   expect(await linux.restartWindows()).toBe(false);
   expect(readDesktop({ linux: { ...raw, choose: undefined } }).linux).toBeUndefined();
 });

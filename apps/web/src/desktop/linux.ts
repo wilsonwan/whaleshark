@@ -26,7 +26,7 @@ export interface DesktopLinux {
   /** Asks for a Windows folder, and gives the path it has in Linux. Undefined when cancelled. */
   folder(): Promise<LinuxFolder | undefined>;
   /** Restarts that Linux system. */
-  enableSystemd(): Promise<LinuxReply>;
+  enableSystemd(id: string): Promise<LinuxReply>;
   /** Puts Linux on this computer. Windows then asks for permission. */
   setUp(): void;
   /** Whether Windows restarts. */
@@ -114,8 +114,8 @@ export function readLinux(value: unknown): DesktopLinux | undefined {
     },
     choose: (id) => void choose(id),
     folder: async () => readFolder(await answer(() => folder())),
-    enableSystemd: async () => {
-      const { ok, message } = record(await answer(() => enableSystemd())) ?? {};
+    enableSystemd: async (id) => {
+      const { ok, message } = record(await answer(() => enableSystemd(id))) ?? {};
       return ok === true ? { ok } : { ok: false, message: text(message) ? message : unreadable };
     },
     setUp: () => void setUp(),

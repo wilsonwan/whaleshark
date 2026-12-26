@@ -385,11 +385,12 @@ test("a server in Linux on Windows brings the choice of a system and no carried 
     expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(linuxChannels.folder, unc);
     linux.choose!("{id}");
     expect(ipcRenderer.send).toHaveBeenLastCalledWith(linuxChannels.choose, "{id}");
-    await linux.enableSystemd!();
+    await linux.enableSystemd!("{id}");
     expect(ipcRenderer.invoke).toHaveBeenLastCalledWith(
       setupChannels.action,
       "enableSystemd",
       "local",
+      "{id}",
     );
   } finally {
     process.argv.pop();

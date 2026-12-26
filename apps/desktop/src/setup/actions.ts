@@ -87,7 +87,7 @@ interface Options extends Local {
   /** `folder` holds the release itself. */
   local?: { version: string; folder?: string; install: () => Promise<InstallResult> };
   /** The server of this computer runs in a Linux system of Windows. */
-  linux?: Pick<LinuxHere, "restart" | "forget" | "drive">;
+  linux?: Pick<LinuxHere, "restart" | "forget" | "drive" | "state">;
   left?: Pick<LeftVersion, "leave">;
   localScript?: typeof localScript;
 }
@@ -119,6 +119,7 @@ type Request = {
 type Seen = Pick<Facts, "update" | "result" | "current">;
 type Waiting = "cancel" | "now" | "elapsed";
 interface Job {
+  linuxSystem?: string;
   target: Target;
   request: Request;
   result: Promise<Reply>;
@@ -182,6 +183,11 @@ export async function serverIdle(connection: ServerConnection) {
   const reply = await connection.request("server.activity", {});
   if (reply.outcome === "error") return reply.code === "unknown_method";
   return reply.outcome === "result" && (reply.result as { busy: boolean }).busy === false;
+}
+
+function needsSystemd({ connection }: Target) {
+  const { state } = connection;
+  return state.state === "not-installed" && state.reason === "no-systemd";
 }
 
 function checkUpdateProbe(job: Job) {
@@ -295,12 +301,22 @@ export class Setup {
       return this.#start(target, { action, kind: "person", replace: true });
     if (action === "install" && id !== "local" && args.length === 1 && when === "again")
       return this.#start(target, { action, kind: "background" });
+    if (action === "enableSystemd") {
+      const [system] = args;
+      if (
+        args.length !== 1 ||
+        typeof system !== "string" ||
+        system !== this.#linux(id)?.state.chosen ||
+        !needsSystemd(target)
+      )
+        return invalid;
+      return this.#start(target, { action, kind: "person" }, system);
+    }
     if (
       args.length ||
       (action !== "probe" &&
         action !== "install" &&
         action !== "enableLinger" &&
-        action !== "enableSystemd" &&
         action !== "rollbackPreview" &&
         action !== "rollback" &&
         action !== "cancelUpdate" &&
@@ -308,7 +324,6 @@ export class Setup {
     )
       return invalid;
     if (this.#carried(id) && (action === "install" || action === "enableLinger")) return invalid;
-    if (action === "enableSystemd" && !this.#linux(id)) return invalid;
     return this.#start(target, { action, kind: "person" });
   }
   /** The app carries this computer's server, and installs it without a download. */
@@ -362,7 +377,11 @@ export class Setup {
     if (!target || !this.#options.local) return Promise.resolve(fail(gone));
     return this.#start(target, { action: "localInstall", kind: "person" });
   }
-  async #start(target: Target, request: Request): Promise<Reply> {
+  async #start(
+    target: Target,
+    request: Request,
+    linuxSystem = this.#linux(target.id)?.state.chosen ?? undefined,
+  ): Promise<Reply> {
     const { id, signal, connection, name } = target;
     const { action } = request;
     let job = this.#jobs.get(id);
@@ -404,6 +423,7 @@ export class Setup {
           : (action as Step);
     const stop = action === "install" && id !== "local" ? new AbortController() : undefined;
     const current: Job = {
+      linuxSystem,
       target,
       request,
       progress: stop
@@ -479,6 +499,7 @@ export class Setup {
       if (options.action === "probe") checkUpdateProbe(job);
       return runRemote(deps, connected, {
         ...options,
+        linuxSystem: job.linuxSystem,
         liveOnly: options.liveOnly || live,
         signInSignal: job.target.signInSignal,
         signal,
@@ -708,15 +729,23 @@ export class Setup {
   async #systemd(job: Job): Promise<Reply> {
     const { id } = job.target;
     const linux = this.#linux(id)!;
-    const run = (script: string, root = false) =>
-      this.#remote(job, { action: "enableSystemd", kind: "person", script, root });
-    const { code, output } = await run(enableSystemdScript, true);
+    const action = "enableSystemd";
+    const { code, output } = await this.#remote(job, {
+      action,
+      kind: "person",
+      script: enableSystemdScript,
+      root: true,
+      guard: () => {
+        if (!needsSystemd(job.target))
+          throw new SetupError("The server state changed. Check again.");
+      },
+    });
     if (code === noSystemd)
       return fail("This Linux system has no systemd at all. Choose another one, such as Ubuntu.");
     if (code) throw output.failure(code, "Could not turn on systemd.");
-    const restarted = await linux.restart();
+    const restarted = await linux.restart(job.linuxSystem!);
     if (!restarted) return fail("Systemd is on, but Linux did not restart. Restart Windows.");
-    const runs = await run(systemdRunsScript);
+    const runs = await this.#remote(job, { action, kind: "person", script: systemdRunsScript });
     await this.#options.registry.retry(id, "person");
     return runs.code
       ? fail(

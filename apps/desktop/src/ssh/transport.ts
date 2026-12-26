@@ -38,6 +38,7 @@ export interface OpenOptions {
   shared: boolean;
   /** Runs the command as the administrator there, where the program can do that unasked. */
   root?: boolean;
+  linuxSystem?: string;
   /** Lets the hub lead to the computer, which did not answer at its address. */
   throughHub?: boolean;
   /** Goes to an address that the server told, and lets the person be asked nothing there. */

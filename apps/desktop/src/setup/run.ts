@@ -47,6 +47,7 @@ export type RemoteRun = Run & {
   script: string;
   kind: AttemptKind;
   root?: boolean;
+  linuxSystem?: string;
   signInSignal?: AbortSignal;
   liveOnly?: boolean;
 };
@@ -319,6 +320,7 @@ export async function runRemote(deps: CarrierDeps, live: boolean, run: RemoteRun
     person,
     shared: client,
     root: run.root,
+    linuxSystem: run.linuxSystem,
   });
   if (!opened.ok)
     throw new SetupError("message" in opened.outcome ? opened.outcome.message : unavailable);

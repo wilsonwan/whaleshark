@@ -58,6 +58,7 @@ export class LinuxHere {
   #holder: Holder;
   #systems: LinuxSystem[] = [];
   #chosen?: string;
+  #suggested?: string;
   #served: boolean;
   /** Why the last attempt found no server to talk to, so a later one need not start Linux. */
   #without?: FailureOutcome;
@@ -77,7 +78,7 @@ export class LinuxHere {
       platform: options.platform,
       env: options.env,
       spawn: this.#spawn,
-      system: () => this.#system(),
+      system: (id) => this.#system(id),
       known: () => this.#without,
     });
     const openCarrier = carrierFor({
@@ -176,7 +177,11 @@ export class LinuxHere {
   }
 
   #current(): LinuxSystem | undefined {
-    return this.#systems.find((system) => system.id === this.#chosen) ?? this.#systems[0];
+    return (
+      this.#systems.find((system) => system.id === this.#chosen) ??
+      this.#systems.find((system) => system.id === this.#suggested) ??
+      this.#systems[0]
+    );
   }
 
   async #read(): Promise<boolean> {
@@ -186,13 +191,23 @@ export class LinuxHere {
     const usable = found.some((system) => !system.unopened);
     const systems =
       this.setup && !usable ? found.filter((system) => system.name !== newSystem) : found;
-    const before = JSON.stringify(this.state);
+    const before = this.state;
     this.#systems = systems;
-    if (JSON.stringify(this.state) !== before) this.#tell();
+    this.#suggested = this.#current()?.id;
+    const { state } = this.connection;
+    if (
+      before.chosen !== this.#suggested &&
+      state.state === "not-installed" &&
+      state.reason === "no-systemd"
+    ) {
+      this.forget();
+      this.connection.restart(state.socket, "person");
+    }
+    if (JSON.stringify(this.state) !== JSON.stringify(before)) this.#tell();
     return true;
   }
 
-  async #system(): ReturnType<Parameters<typeof wslTransport>[0]["system"]> {
+  async #system(id?: string): ReturnType<Parameters<typeof wslTransport>[0]["system"]> {
     if (!(await this.#read()))
       return {
         ok: false,
@@ -201,7 +216,8 @@ export class LinuxHere {
           message: "Windows did not say which Linux systems it has.",
         },
       };
-    const system = this.#current();
+    const system =
+      id === undefined ? this.#current() : this.#systems.find((item) => item.id === id);
     if (!system) return { ok: false, outcome: noSystem };
     if (system.unopened)
       return {
@@ -270,8 +286,8 @@ export class LinuxHere {
   }
 
   /** Stops the chosen system and nothing else. Windows starts it again for the next command. */
-  async restart(): Promise<boolean> {
-    const chosen = await this.#system();
+  async restart(id: string): Promise<boolean> {
+    const chosen = await this.#system(id);
     if (!chosen.ok) return false;
     this.#holder.release();
     const run = await this.#wsl(["--terminate", chosen.system.name], terminateMs);
