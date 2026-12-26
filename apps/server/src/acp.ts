@@ -834,6 +834,15 @@ class AcpSession implements AdapterSession {
     }
     const fresh = this.#open.reference === undefined;
     this.#models.observe(answer, fresh);
+    if (this.#open.modelDefaultsFile && this.#sessionId) {
+      try {
+        this.#models.conversationDefaults(this.#open.modelDefaultsFile, this.#sessionId, fresh);
+      } catch {
+        this.#open.log(
+          `Cannot ${fresh ? "save" : "read"} model defaults for session ${this.#open.sessionId}`,
+        );
+      }
+    }
     if (!fresh && this.#open.thinkingLevel === null) this.#models.keepLevel();
     const mode = this.#modes.mode;
     const result =

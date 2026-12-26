@@ -1,3 +1,4 @@
+import { readJsonFile, writeJsonFile } from "./dictation/json-file.ts";
 import { RequestError } from "@agentclientprotocol/sdk";
 import {
   agentModelSchema,
@@ -136,7 +137,11 @@ export class AcpModels {
   }
 
   get resetOnResume() {
-    return !this.#hooks.sessionModelDefaults || this.#catalog?.some((row) => row.default);
+    return (
+      !this.#hooks.sessionModelDefaults ||
+      this.#catalog?.some((row) => row.default) ||
+      this.#initial !== undefined
+    );
   }
 
   get selection() {
@@ -158,6 +163,18 @@ export class AcpModels {
     const model = state?.current;
     this.#show(model?.id, model?.name);
     this.#check?.(state, answer);
+  }
+
+  conversationDefaults(path: string, reference: string, fresh: boolean) {
+    if (fresh) {
+      writeJsonFile(path, { reference, initial: this.#initial });
+      return;
+    }
+    const saved = readJsonFile(path);
+    if (!isObject(saved) || saved.reference !== reference || !isObject(saved.initial)) return;
+    const model = modelIdSchema.safeParse(saved.initial.model);
+    const level = thinkingLevelIdSchema.nullable().safeParse(saved.initial.level);
+    if (model.success && level.success) this.#initial = { model: model.data, level: level.data };
   }
 
   async change(

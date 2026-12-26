@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, newsOf } from "./missions/link.ts";
-import { existsSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
 import { PatientDatabase } from "./full-disk.ts";
 import { isInside } from "./folders.ts";
@@ -2467,6 +2468,10 @@ export class Sessions implements ToolSessions {
     for (const id of ids) this.#stopping.delete(id);
   }
 
+  #modelDefaultsFile(id: string) {
+    return join(this.#options.pages.dataDir, "model-defaults", encodeURIComponent(id) + ".json");
+  }
+
   /** Forgets the sessions of a removed project, which the caller deleted from the database. */
   forgetProject(project: string, deleted: { sessions: readonly string[]; archived: number }) {
     for (const id of deleted.sessions) {
@@ -2482,6 +2487,11 @@ export class Sessions implements ToolSessions {
       this.#heldArchived.delete(id);
       this.#removed.get(id)?.dispose();
       this.#removed.delete(id);
+      try {
+        rmSync(this.#modelDefaultsFile(id), { force: true });
+      } catch (error) {
+        this.#options.log(`Cannot remove model defaults for session ${id}: ${osReason(error)}`);
+      }
       this.#options.archived?.(id);
     }
     const gone = new Set(deleted.sessions);
@@ -4416,6 +4426,7 @@ export class Sessions implements ToolSessions {
               sessionId: id,
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               usageSoFar: this.usage.soFar(id),
+              ...(adapter.id === "copilot" && { modelDefaultsFile: this.#modelDefaultsFile(id) }),
               latestLimits: () => this.#options.limits?.latest(adapter.id),
               folder: worktree?.sessionFolder ?? project.path,
               mode: live.record.mode,

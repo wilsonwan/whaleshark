@@ -1371,9 +1371,102 @@ test("passwords in approval reasons and form text never reach a client or the lo
   await session.close();
 });
 
+test.each(["interrupted", "succeeded", "history", "acknowledged"])(
+  "delivery saves one prompt point before the HTTP reply (%s)",
+  async (finish) => {
+    const reply = pendingReply();
+    const { session, begin, id, send, events, points, reconnect } = transport({
+      prompt: () => reply.promise,
+      page: (id) =>
+        Response.json({
+          data: [
+            { type: "idle", outcome: "succeeded" },
+            { type: "user", id },
+          ],
+        }),
+    });
+    const pending = session.startTurn("test");
+    await waitFor(() => expect(id()).not.toBe(""));
+    begin();
+    if (finish === "history") await reconnect();
+    else {
+      send("session.inbox.delivered", { inboxID: id() });
+      send("session.text.delta", { ...livePart, delta: "working" });
+      await waitFor(() => expect(events.at(-1)?.type).toBe("text-appended"));
+      if (finish === "interrupted") {
+        session.interrupt();
+        send("session.execution.interrupted", { reason: "user" });
+      } else if (finish === "succeeded") send("session.execution.succeeded");
+    }
+    const ended = () =>
+      waitFor(() =>
+        expect(events.at(-1)).toMatchObject({
+          outcome: finish === "interrupted" ? "interrupted" : "done",
+        }),
+      );
+    if (finish !== "acknowledged") await ended();
+    const expected = [{ type: "point", point: { before: id() } }];
+    expect(points).toEqual(expected);
+    reply.resolve(Response.json({ data: { type: "user", id: id(), sessionID: "ses_a" } }));
+    await pending;
+    if (finish === "acknowledged") {
+      send("session.execution.succeeded");
+      await ended();
+    }
+    expect(points).toEqual(expected);
+    await session.close();
+  },
+);
+
+test.each(["delivery", "history", "lookup"])(
+  "manual compaction preserves the preceding answer's copy point before the HTTP reply (%s)",
+  async (source) => {
+    const reply = pendingReply();
+    const item = {
+      type: "compaction",
+      id: "",
+      sessionID: "ses_a",
+      reason: "manual",
+      status: "completed",
+    };
+    const { session, send, events, points, reconnect } = transport({
+      route(path, init) {
+        if (path.endsWith("/compact")) {
+          item.id = JSON.parse(init.body as string).id;
+          return reply.promise;
+        }
+        if (source === "lookup" && path === `/session/ses_a/message/${item.id}`)
+          return Response.json({ data: item });
+      },
+      page: () => Response.json({ data: [{ type: "idle", outcome: "succeeded" }, item] }),
+    });
+    const pending = session.startTurn(undefined);
+    await waitFor(() => expect(item.id).not.toBe(""));
+    send("session.inbox.enqueued", { inboxID: item.id });
+    send("session.execution.started");
+    if (source === "history") await reconnect();
+    else {
+      if (source === "delivery") send("session.inbox.delivered", { inboxID: item.id });
+      send("session.compaction.ended", { reason: "manual", inputID: item.id, text: "Summary" });
+      send("session.execution.succeeded");
+    }
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    expect(points).toEqual([{ type: "point", point: { before: item.id } }]);
+    reply.resolve(Response.json({ data: item }));
+    await pending;
+    await session.close();
+  },
+);
+
 test("stop interrupts execution while its HTTP acknowledgement is pending", async () => {
   const reply = pendingReply();
-  const { session, begin, id, paths, send, events } = transport({ prompt: () => reply.promise });
+  const { session, begin, id, paths, send, events, points } = transport({
+    prompt: () => reply.promise,
+    route: (path) =>
+      path === `/session/ses_a/message/${id()}`
+        ? Response.json({ data: { type: "user", id: id(), sessionID: "ses_a" } })
+        : undefined,
+  });
   const pending = session.startTurn("test");
   await waitFor(() => expect(id()).not.toBe(""));
   begin();
@@ -1383,6 +1476,7 @@ test("stop interrupts execution while its HTTP acknowledgement is pending", asyn
   expect(paths.at(-1)).toContain("interrupt?resume=false");
   send("session.execution.interrupted", { reason: "user" });
   await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+  expect(points).toEqual([{ type: "point", point: { before: id() } }]);
   reply.resolve(Response.json({ data: { type: "user", id: id(), sessionID: "ses_a" } }));
   await pending;
   await session.close();

@@ -216,6 +216,7 @@ type Turn = {
   recoverRequests?: boolean;
   manual: boolean;
   pendingCommand?: boolean;
+  pointRecorded?: boolean;
   images?: boolean;
   steering?: OpenCodeSteering;
   settling?: boolean;
@@ -646,16 +647,19 @@ export class OpenCodeSession {
       if (!turn.stopping) event = { type: "turn-ended", outcome: "failed", error: lostTouch };
     }
     if (this.#turn !== turn) return;
-    if (!this.#closed && turn.pendingCommand && turn.phase !== "submitted") {
+    if (
+      !this.#closed &&
+      !turn.pointRecorded &&
+      (turn.phase === "enqueued" || turn.phase === "running")
+    ) {
       const reply = await this.#server.http
         .get(`/session/${this.#id}/message/${turn.id}`)
         .catch(() => undefined);
       if (this.#turn !== turn) return;
       if (
-        turn.pendingCommand &&
         fields(reply) &&
         fields(reply.data) &&
-        reply.data.type === "user" &&
+        reply.data.type === (turn.manual ? "compaction" : "user") &&
         reply.data.id === turn.id &&
         (reply.data.sessionID === undefined || reply.data.sessionID === this.#id)
       )
@@ -669,6 +673,8 @@ export class OpenCodeSession {
   }
 
   #recordPoint(turn: Turn): void {
+    if (turn.pointRecorded) return;
+    turn.pointRecorded = true;
     turn.pendingCommand = false;
     this.#open.report({ type: "point", point: { before: turn.id } });
   }
@@ -967,7 +973,7 @@ export class OpenCodeSession {
             if (interrupted) turn.mapping.end({ outcome: "interrupted" });
             return;
           }
-          if (turn.pendingCommand) this.#recordPoint(turn);
+          if (!turn.manual || message.type === "compaction") this.#recordPoint(turn);
           this.#advance(turn, "running", fields(message.time) ? message.time.created : undefined);
           if (turn.manual) messages.push(message);
           messages.reverse();
@@ -1147,8 +1153,7 @@ export class OpenCodeSession {
       value.created < turn.enqueuedAt
     )
       return;
-    if (turn.pendingCommand && type === "session.inbox.delivered" && data.inboxID === turn.id)
-      this.#recordPoint(turn);
+    if (type === "session.inbox.delivered" && data.inboxID === turn.id) this.#recordPoint(turn);
     if (turn.phase === "submitted" || turn.phase === "enqueued") {
       if (
         turn.phase === "submitted" &&

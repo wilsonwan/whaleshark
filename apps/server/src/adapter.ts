@@ -185,6 +185,7 @@ export type UsageEvent = Usage<number> & {
 };
 
 export interface AdapterOpenOptions {
+  modelDefaultsFile?: string;
   readForWrite?: (path: string) => Promise<string | undefined>;
   fast?: boolean;
   /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
