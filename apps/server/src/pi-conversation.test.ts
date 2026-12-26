@@ -590,15 +590,56 @@ test("at most twenty steers wait, and stopping before a receipt closes the proce
   expect(closed()).toBe(1);
 });
 
+test.each([true, false])(
+  "paths and ordinary steers pass while command discovery is unavailable (pending: %s)",
+  (pending) => {
+    const { pi, reply, commands, events } = fixture(undefined, true);
+    pi.start("first");
+    reply(0);
+    reply(2, { disposition: "started" });
+    reply(3);
+    const path = "/project/src/main.ts is the right file";
+    if (!pending) pi.steer("cmd", "/review", []);
+    pi.steer("path", path, []);
+    pi.steer("stop", "Stop editing that file", []);
+    if (!pending) reply(1, {}, { success: false, error: "Unavailable" });
+    expect(commands[4]).toMatchObject({ type: "steer", message: path });
+    reply(4, { disposition: "handled" });
+    expect(commands[5]).toMatchObject({ type: "steer", message: "Stop editing that file" });
+    reply(5, { disposition: "handled" });
+    expect(events.filter((e) => e.type === "message-taken")).toEqual([
+      { type: "message-taken", key: "path" },
+      { type: "message-taken", key: "stop" },
+    ]);
+  },
+);
+
+test("a failed refresh leaves unresolved commands untaken without holding ordinary steers", () => {
+  const { pi, reply, commands, settle } = fixture(undefined, true);
+  pi.start("first");
+  reply(0);
+  reply(1, { commands: [] });
+  reply(2, { disposition: "started" });
+  reply(3);
+  settle();
+  reply(4, {}, { success: false, error: "Unavailable" });
+  pi.start("again");
+  reply(5, { disposition: "started" });
+  pi.steer("cmd", "/review", []);
+  pi.steer("stop", "Stop", []);
+  expect(commands.at(-1)).toMatchObject({ type: "steer", message: "Stop" });
+});
+
 test("commands survive settlement, ignore invalid or unchanged lists, and leave extension steers untaken", () => {
   const { pi, reply, events, settle, commands, send } = fixture(undefined, true);
   pi.start("first");
   reply(0);
-  const list = { commands: [{ name: "start", source: "extension" }] };
+  const names = ["start", "git:commit/all"];
+  const list = { commands: names.map((name) => ({ name, source: "extension" })) };
   reply(1, list);
   reply(2, { disposition: "started" });
   reply(3);
-  pi.steer("a", "/start args", []);
+  for (const name of names) pi.steer(name, "/" + name + " args", []);
   expect(commands).toHaveLength(4);
   settle();
   expect(commands[4]?.type).toBe("get_commands");
@@ -611,7 +652,7 @@ test("commands survive settlement, ignore invalid or unchanged lists, and leave 
     reply(commands.length - 1, data);
   }
   expect(events.filter((e) => e.type === "commands")).toEqual([
-    { type: "commands", commands: [{ name: "start", description: null, hint: null }] },
+    { type: "commands", commands: names.map((name) => ({ name, description: null, hint: null })) },
     { type: "commands", commands: [] },
   ]);
 });

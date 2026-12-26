@@ -245,6 +245,20 @@ export class OpenCodeTurn {
     this.#sink.report({ type: known ? "item-changed" : "item-added", key, content });
   }
 
+  continuesText(type: string, data: Fields): boolean {
+    const group = type.startsWith("session.text.")
+      ? "text"
+      : type.startsWith("session.reasoning.")
+        ? "reasoning"
+        : undefined;
+    if (!group) return false;
+    try {
+      return this.#open.has(textKey(messageID(data.assistantMessageID), group, data.ordinal));
+    } catch {
+      return false;
+    }
+  }
+
   #fragment(group: Group, type: string, data: Fields, buffered: boolean): void {
     const message = messageID(data.assistantMessageID);
     const key = textKey(message, group, data.ordinal);

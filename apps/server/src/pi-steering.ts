@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { maxSessionQueue } from "@whaleshark/protocol";
+import { maxSessionQueue, startsWithCommand } from "@whaleshark/protocol";
 import type { AdapterAttachment, AdapterOpenOptions } from "./adapter.ts";
 import { piInput } from "./pi-input.ts";
 import { fields, type Fields, type PiRpc } from "./pi-rpc.ts";
@@ -51,13 +51,13 @@ export class PiSteering {
   #rpc: PiRpc;
   #output: Pick<AdapterOpenOptions, "report" | "log" | "clean">;
   #images: () => boolean | undefined;
-  #extension: (name: string) => boolean | undefined;
+  #extension: (name: string, command: boolean) => boolean | undefined;
   #resume: () => void;
   constructor(
     rpc: PiRpc,
     output: Pick<AdapterOpenOptions, "report" | "log" | "clean">,
     images: () => boolean | undefined,
-    extension: (name: string) => boolean | undefined,
+    extension: (name: string, command: boolean) => boolean | undefined,
     resume: () => void,
   ) {
     this.#rpc = rpc;
@@ -101,7 +101,10 @@ export class PiSteering {
     while (this.#waiting.length) {
       const { key, text, attachments } = this.#waiting[0]!;
       const images = this.#images();
-      const extension = text.startsWith("/") && this.#extension(text.slice(1).split(/\s/, 1)[0]!);
+      const trimmed = text.trimStart();
+      const extension =
+        trimmed.startsWith("/") &&
+        this.#extension(trimmed.slice(1).split(/\s/, 1)[0]!, startsWithCommand(text));
       if (images === undefined || extension === undefined) return;
       this.#waiting.shift();
       if (extension) continue;

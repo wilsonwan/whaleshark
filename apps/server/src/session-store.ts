@@ -270,12 +270,13 @@ const sessionAndWorktreeColumns = `${sessionColumns
     "went_back",
   )
   .map((column) => `s.${column}`)
-  .join(", ")}, CASE WHEN s.state = 'error' THEN
+  .join(", ")}, choices.fast, choices.ultracode, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
-const sessionsAndWorktrees = "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id";
+const sessionsAndWorktrees =
+  "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -337,6 +338,8 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     }),
     mode: storedMode(row.mode),
     queueVersion: Number(row.queue_version),
+    ...(row.fast === 1 && { fast: true }),
+    ...(row.ultracode === 1 && { ultracode: true }),
     model: typeof row.model === "string" ? row.model : null,
     thinkingLevel:
       typeof row.model === "string" && typeof row.thinking_level === "string"
@@ -470,6 +473,11 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.links = new LinkStore(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS session_model_choices (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      fast INTEGER NOT NULL,
+      ultracode INTEGER NOT NULL
+    ) STRICT`);
     this.#insertSession = db.prepare(
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, started_away, started_away_depth, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
@@ -713,6 +721,7 @@ export class SessionStore {
       session.parent ?? null,
       session.schedule ?? null,
     );
+    if (session.fast || session.ultracode) this.#setChoices(session.id, session);
   }
 
   hasForgeItem(session: string): boolean {
@@ -860,8 +869,21 @@ export class SessionStore {
     this.#setMode.run(mode, sessionId);
   }
 
-  setModel(sessionId: string, model: string | null, thinkingLevel: string | null): void {
-    this.#setModel.run(model, thinkingLevel, sessionId);
+  #setChoices(id: string, { fast, ultracode }: Pick<SessionRecord, "fast" | "ultracode">) {
+    if (!fast && !ultracode) {
+      this.db.prepare("DELETE FROM session_model_choices WHERE session_id = ?").run(id);
+      return;
+    }
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO session_model_choices (session_id, fast, ultracode) VALUES (?, ?, ?)",
+      )
+      .run(id, Number(!!fast), Number(!!ultracode));
+  }
+
+  setModel(record: SessionRecord): void {
+    this.#setModel.run(record.model, record.thinkingLevel, record.id);
+    this.#setChoices(record.id, record);
   }
 
   setPlan(sessionId: string, plan: readonly PlanStep[]): void {
@@ -1160,15 +1182,26 @@ export class SessionStore {
       earlierAgents,
       model,
       thinkingLevel,
+      fast,
+      ultracode,
       pendingHandover,
       mode,
       seq,
     }: Pick<
       SessionRecord,
-      "agent" | "earlierAgents" | "model" | "thinkingLevel" | "pendingHandover" | "mode" | "seq"
+      | "agent"
+      | "earlierAgents"
+      | "model"
+      | "thinkingLevel"
+      | "fast"
+      | "ultracode"
+      | "pendingHandover"
+      | "mode"
+      | "seq"
     >,
   ) {
     this.#retainUsageReference.run(session);
+    this.#setChoices(session, { fast, ultracode });
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = ?, thinking_level = ?, context_used = NULL,
