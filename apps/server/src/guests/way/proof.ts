@@ -48,6 +48,7 @@ export const askOutside: AskOutside = async (origin, { ask, word }) => {
 };
 
 export interface ProverOptions {
+  hooks?: boolean;
   clock: SessionClock;
   send: (order: WayOrder) => void;
   /** Tells the page for guests what to answer. */
@@ -112,7 +113,7 @@ export class Prover {
     this.#secret = newSecret();
     this.#options.expect(this.#secret);
     const { host } = new URL(originOf(this.#choice));
-    const text = `GET /here/${this.#secret.ask} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`;
+    const text = `${this.#options.hooks ? "POST /hook" : "GET /here"}/${this.#secret.ask} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`;
     this.#wait(answerMs, () => this.#end(false));
     const ask = Buffer.from(text).toString("base64");
     this.#options.send({ kind: "visit", n: ++this.#n, ask });

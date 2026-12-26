@@ -16,6 +16,7 @@ export const programFiles: Readonly<Record<string, string>> = {
   "socket.mjs": "program/socket.ts",
   "links.mjs": "program/links.ts",
   "known.mjs": "program/known.ts",
+  "hooks.mjs": "program/hooks.ts",
   "web.mjs": "program/web.ts",
   "page.mjs": "page/page.ts",
   "markdown.mjs": "page/markdown.ts",

@@ -283,7 +283,8 @@ func TestVisitorsAreGoneBeforeTailscaleAnswers(t *testing.T) {
 		visitors: v, end: func(reason why) { ended = reason },
 		tailscale: &local.Client{OmitAuth: true, Dial: unreachable},
 	}
-	w.gate = &gate{listener: slow{closing: func() {
+	w.guests.way, w.hooks.way = w, w
+	w.guests.gate = &gate{listener: slow{closing: func() {
 		if len(v.all) != 0 || !strings.Contains(said.String(), `"close"`) {
 			t.Error("a visitor is still there")
 		}

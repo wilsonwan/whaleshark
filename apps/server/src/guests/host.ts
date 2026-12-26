@@ -1,6 +1,7 @@
+import { maxWebhookBodyBytes, maxWebhookHeaderBytes, webhookTimeoutMs } from "@whaleshark/protocol";
 import type { SessionClock } from "../timeline.ts";
 import { answerSchema } from "./answers.ts";
-import { Allowance } from "./bounds.ts";
+import { Allowance, ofOne } from "./bounds.ts";
 import type { Audience } from "./addresses.ts";
 import { Door, Violation, type Entrance } from "./door.ts";
 import { LocalWay, localOrigin } from "./local-way.ts";
@@ -60,7 +61,14 @@ export type GuestAnswer = Extract<
   { kind: "opened" | "watching" | "suggestion" | "refused" }
 >;
 
+export interface Delivery {
+  hook: string;
+  body: Buffer;
+  headers: Record<string, string>;
+  at: number;
+}
 export interface HostOptions {
+  receive?: (delivery: Delivery) => Promise<{ status: number }>;
   launcher: Launcher;
   clock: SessionClock;
   log: (line: string) => void;
@@ -101,7 +109,12 @@ export class Host {
 
   constructor(options: HostOptions) {
     this.#options = options;
-    this.#door = new Door(options.clock);
+    this.#door = new Door(
+      options.clock,
+      options.receive
+        ? { ...ofOne, bytesIn: { ...ofOne.bytesIn, aSecond: maxWebhookBodyBytes } }
+        : ofOne,
+    );
     this.#way = new LocalWay(this.#door.entrance("here"));
   }
 
@@ -204,6 +217,7 @@ export class Host {
         this.#options.changed();
       },
       answered: this.#options.answered,
+      receive: this.#options.receive,
       proved: this.#options.proved,
       origins: () => this.#origins,
       failed: (why, words, lasted) => {
@@ -265,6 +279,7 @@ interface RunOptions {
   home: string;
   up: () => void;
   answered: (answer: GuestAnswer) => void;
+  receive: HostOptions["receive"];
   proved: HostOptions["proved"];
   origins: () => string[];
   /** `words` are of the start alone: what the program says after a guest reached it is unread. */
@@ -303,7 +318,9 @@ class Run {
           this.#options.door.data(connection, bytes);
         },
       },
-      maxAnswerBytes,
+      this.#options.receive
+        ? 4 * Math.ceil(maxWebhookBodyBytes / 3) + 6 * maxWebhookHeaderBytes + 1024
+        : maxAnswerBytes,
     );
     started.stdout.on("data", (chunk: Buffer) => {
       if (this.#over) return;
@@ -413,7 +430,17 @@ class Run {
       const open = unproven(answer.proof, true);
       if (open.length) return this.#fail(unprovenText, `last: ${open.join(", ")}`);
       this.phase = "beginning";
-      this.send({ kind: "begin", origins: this.#options.origins() });
+      this.send({
+        kind: "begin",
+        origins: this.#options.origins(),
+        ...(this.#options.receive && {
+          hooks: {
+            body: maxWebhookBodyBytes,
+            headers: maxWebhookHeaderBytes,
+            timeout: webhookTimeoutMs,
+          },
+        }),
+      });
     } else if (this.phase === "beginning" && answer.kind === "up") {
       clock.clearTimeout(this.#timer);
       this.phase = "up";
@@ -435,8 +462,32 @@ class Run {
     }, pingMs);
   }
 
+  async #deliver(
+    { connection, hook, headers, body }: Extract<Answer, { kind: "delivery" }>,
+    receive: NonNullable<HostOptions["receive"]>,
+  ): Promise<void> {
+    let status = 503;
+    try {
+      const result = await receive({
+        hook,
+        headers,
+        body: Buffer.from(body, "base64"),
+        at: this.#options.clock.now(),
+      });
+      if ([202, 401, 413, 429, 503].includes(result.status)) status = result.status;
+    } catch {
+      status = 503;
+    }
+    this.send({ kind: "result", connection, status });
+  }
+
   #serve(answer: Answer): void {
     switch (answer.kind) {
+      case "delivery":
+        if (!this.#options.receive) throw new Violation("a delivery to the guest page");
+        this.#options.door.delivery(answer.connection);
+        void this.#deliver(answer, this.#options.receive);
+        return;
       case "opened":
       case "watching":
       case "suggestion":

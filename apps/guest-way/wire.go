@@ -35,7 +35,8 @@ const (
 
 // order is what the server may say. None of its fields says where to connect to.
 type order struct {
-	Kind string `json:"kind"`
+	Hooks bool   `json:"hooks,omitempty"`
+	Kind  string `json:"kind"`
 	// Home is a folder outside of the cage that "prove" tries to use.
 	Home string `json:"home,omitempty"`
 	// To and Name belong to "open": who may come, and the public name that a person confirmed. N is
@@ -50,6 +51,9 @@ type order struct {
 }
 
 func (o order) valid() bool {
+	if o.Hooks && o.Kind != "open" && o.Kind != "look" && o.Kind != "shut" && o.Kind != "visit" {
+		return false
+	}
 	rest := o
 	rest.Kind = ""
 	switch o.Kind {
@@ -123,20 +127,23 @@ type stateAnswer struct {
 
 // certificateAnswer says that the certificate is being asked for, after so many failed tries.
 type certificateAnswer struct {
+	Hooks  bool   `json:"hooks,omitempty"`
 	Kind   string `json:"kind"`
 	Failed int    `json:"failed"`
 }
 
 type openedAnswer struct {
-	Kind string   `json:"kind"`
-	N    uint32   `json:"n"`
-	To   audience `json:"to"`
-	Name string   `json:"name"`
-	Port uint16   `json:"port"`
+	Hooks bool     `json:"hooks,omitempty"`
+	Kind  string   `json:"kind"`
+	N     uint32   `json:"n"`
+	To    audience `json:"to"`
+	Name  string   `json:"name"`
+	Port  uint16   `json:"port"`
 }
 
 type shutAnswer struct {
-	Kind string `json:"kind"`
+	Hooks bool   `json:"hooks,omitempty"`
+	Kind  string `json:"kind"`
 	// N is the number of the last "open", or 0 before the first.
 	N    uint32 `json:"n"`
 	Why  why    `json:"why"`
@@ -145,21 +152,24 @@ type shutAnswer struct {
 
 // pageAnswer names a better page than the "shut" before it did.
 type pageAnswer struct {
-	Kind string `json:"kind"`
-	N    uint32 `json:"n"`
-	Link string `json:"link"`
+	Hooks bool   `json:"hooks,omitempty"`
+	Kind  string `json:"kind"`
+	N     uint32 `json:"n"`
+	Link  string `json:"link"`
 }
 
 type servesAnswer struct {
-	Kind string   `json:"kind"`
-	N    uint32   `json:"n"`
-	To   audience `json:"to"`
-	Port uint16   `json:"port"`
+	Hooks bool     `json:"hooks,omitempty"`
+	Kind  string   `json:"kind"`
+	N     uint32   `json:"n"`
+	To    audience `json:"to"`
+	Port  uint16   `json:"port"`
 	// Exact says that the device serves this one port to these people, and nothing else.
 	Exact bool `json:"exact"`
 }
 
 type visitedAnswer struct {
+	Hooks   bool   `json:"hooks,omitempty"`
 	Kind    string `json:"kind"`
 	N       uint32 `json:"n"`
 	Got     []byte `json:"got,omitempty"`
@@ -167,6 +177,7 @@ type visitedAnswer struct {
 }
 
 type connectionAnswer struct {
+	Hooks      bool   `json:"hooks,omitempty"`
 	Kind       string `json:"kind"`
 	Connection uint32 `json:"connection"`
 	Address    string `json:"address"`
