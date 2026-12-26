@@ -71,6 +71,7 @@ export interface Connecting {
 export interface AskingOptions {
   links: Links;
   desktop: Pick<DesktopMachines, "device" | "join" | "cancelJoin">;
+  compareFirst?: boolean;
   joined: (machine: string, computer: ListedComputer) => void;
 }
 
@@ -80,7 +81,7 @@ export interface AskingOptions {
  */
 export function connectTo(
   computers: readonly ListedComputer[],
-  { links, desktop, joined }: AskingOptions,
+  { links, desktop, joined, compareFirst }: AskingOptions,
 ): Connecting {
   const listeners = new Set<() => void>();
   let state: ConnectState = {
@@ -147,7 +148,7 @@ export function connectTo(
   }
 
   async function begin() {
-    const more = await join(left, "try");
+    const more = compareFirst ? {} : await join(left, "try");
     if (isClosed) return;
     if (!left.length) return end(more);
     show({ step: "asking" }, more);

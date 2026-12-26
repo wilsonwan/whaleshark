@@ -1,5 +1,6 @@
 import { act, screen, within } from "@testing-library/react";
 import { onTestFinished } from "vite-plus/test";
+import type { DesktopMachines } from "../machines";
 import { ownKept } from "../saved-settings";
 import type { SessionSource } from "../sessions";
 import type { SettingsPage } from "../shell";
@@ -27,6 +28,7 @@ export function openApp(
   names: readonly string[],
   prepare: (computers: Computer[]) => void = () => {},
   source?: SessionSource,
+  device?: Pick<DesktopMachines, "device" | "join" | "cancelJoin">,
 ) {
   const computers = names.map((name, index) => testComputer(index + 1, name));
   prepare(computers);
@@ -34,6 +36,7 @@ export function openApp(
   const list = () => machines.set(computers.map((one) => one.summary()));
   const part = {
     ...machines.part,
+    ...device,
     server: (id: string) => computers.find(({ connection }) => connection === id)!.server,
     trustedWay: async (id: string) =>
       wayTo(computers.findIndex(({ connection }) => connection === id) + 1),

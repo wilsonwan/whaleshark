@@ -1,5 +1,6 @@
 import {
   hubFeature,
+  hubDevicesFeature,
   hubMcpFeature,
   hubMethods,
   hubReachFeature,
@@ -12,9 +13,10 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop";
-import type { HubWay, MachineSummary, TrustedWay } from "../machines";
+import type { DesktopMachines, HubWay, MachineSummary, TrustedWay } from "../machines";
 import { ownKept } from "../saved-settings";
 import { askOver, type JoinProblem } from "./ask";
+import { createHubDevices } from "./devices";
 import type { HubChoice, NamedComputer } from "./choice";
 
 /** The hub tries its own SSH server with the new key before it answers. */
@@ -45,6 +47,7 @@ interface Followed {
   isOld: boolean;
   hasMcp: boolean;
   hasReach: boolean;
+  hasDevices: boolean;
 }
 
 interface Talking extends Followed {
@@ -58,6 +61,8 @@ export type McpAnswer<M extends McpChange> = { result: Result<M> } | { message: 
 
 export interface HubComputersOptions {
   choice: HubChoice;
+  desktop?: Pick<DesktopMachines, "device">;
+  discover?: (computers: ListedComputer[]) => void;
   machines: () => readonly MachineSummary[];
   onMachines: (listener: () => void) => () => void;
   /** How this computer gets to a saved connection, with host keys it accepts there already. */
@@ -92,6 +97,8 @@ export function distinct<T>(items: readonly T[], max: number): T[] {
 /** Joins the computers this app is connected to with the hub that is used in this app. */
 export function createHubComputers({
   choice,
+  desktop,
+  discover = () => {},
   machines,
   onMachines,
   trustedWay,
@@ -99,6 +106,7 @@ export function createHubComputers({
   settings,
   setHubWay,
 }: HubComputersOptions) {
+  const devices = createHubDevices(desktop, discover, talking);
   const followed = new Map<string, Followed>();
   const listeners = new Set<() => void>();
   const joining = new Set<string>();
@@ -182,6 +190,7 @@ export function createHubComputers({
     if (used === null) forgetTries();
     else if (hub) joinAll(used, hub, open);
     reachAll(open);
+    devices.follow(used, open);
     publish();
   }
 
@@ -339,7 +348,14 @@ export function createHubComputers({
   }
 
   function follow(machine: string, server: DesktopServer): () => void {
-    const one: Followed = { machine, server, isOld: false, hasMcp: false, hasReach: false };
+    const one: Followed = {
+      machine,
+      server,
+      isOld: false,
+      hasMcp: false,
+      hasReach: false,
+      hasDevices: false,
+    };
     let isStateSeen = false;
     followed.set(machine, one);
 
@@ -360,6 +376,7 @@ export function createHubComputers({
       const knowsHub = state.state === "connected" && state.features.includes(hubFeature);
       one.isOld = next !== undefined && !knowsHub;
       one.hasMcp = state.state === "connected" && state.features.includes(hubMcpFeature);
+      one.hasDevices = state.state === "connected" && state.features.includes(hubDevicesFeature);
       one.hasReach = state.state === "connected" && state.features.includes(hubReachFeature);
       if (knowsHub) void subscribe();
       look();
@@ -396,6 +413,7 @@ export function createHubComputers({
 
   return {
     choice,
+    devices,
     known,
     nameOf,
     follow,
@@ -418,6 +436,7 @@ export function createHubComputers({
     async remove(computer: NamedComputer): Promise<boolean> {
       const { used } = choice.state();
       const hub = used === null ? undefined : talking().get(used);
+      if (hub && !(await devices.leave(computer.computer))) return false;
       return !!hub && "result" in (await ask(hub, "hub.remove", computer));
     },
 
@@ -445,6 +464,7 @@ export function createHubComputers({
      */
     async choose(computer: string | null) {
       const { computer: before } = choice.state();
+      if (before && before !== computer && !(await devices.leave())) return;
       const next = computer === null || computer === before ? undefined : talking().get(computer);
       if (next)
         for (const gone of choice.removed())
@@ -467,6 +487,7 @@ export function createHubComputers({
     close() {
       for (const stop of stops) stop();
       forgetTries();
+      devices.close();
       choice.close();
     },
   };

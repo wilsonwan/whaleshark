@@ -13,6 +13,8 @@ function inStepText(inStep: InStep, now: number): string {
       return "Settings are not shared, because the server there is too old";
     case "clock":
       return "Settings are not all shared, because the clocks here and there are more than a day apart. Set the right time on both, then connect again.";
+    case "hub-change":
+      return inStep.message + " Open Hub to choose which devices to keep.";
     case "refused":
       return `The server there has no room for ${inStep.settings} of your settings`;
     case "failed":

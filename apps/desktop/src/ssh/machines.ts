@@ -98,8 +98,9 @@ export type JoinResult =
 /**
  * `try`: only where this app knows a host key of the computer. `let-in`: the person compared the
  * number of a request, and the device that let the app's own key in confirmed the host keys.
+ * `hub`: only the app’s own key, and the hub supplies host keys only on first contact.
  */
-const joinWays = ["try", "let-in"] as const;
+const joinWays = ["try", "let-in", "hub"] as const;
 type JoinWay = (typeof joinWays)[number];
 
 export type MachineResult =
@@ -669,6 +670,15 @@ export class MachineRegistry {
     const there = () =>
       [...this.#links.values()].find((link) => this.#serverId(link) === listed.id);
     const before = there();
+    const fromHub = how === "hub";
+    if (fromHub && !listed.hostKeys.length) return { state: "no-access" };
+    if (before && fromHub) {
+      const entry = before.entry;
+      const pins = entry?.hostKeys ?? (entry && (await this.#options.knownKeys?.(entry)));
+      if (pins?.length && !pins.some((key) => listed.hostKeys.some((one) => sameHostKey(one, key))))
+        return { state: "other-key" };
+      return { state: "joined", id: before.id };
+    }
     if (before) {
       if (before.entry && !hasServer(before.connection.state)) {
         before.entry = { ...before.entry, adding: true };
@@ -679,18 +689,19 @@ export class MachineRegistry {
     }
     await this.#options.gate.refresh();
     if (this.#closed || cancelled()) return { state: "unreachable" };
-    const hostKeys = how === "let-in" ? listed.hostKeys : await this.#pins(listed);
+    const hostKeys = how === "let-in" ? listed.hostKeys : await this.#pins(listed, fromHub);
     if (this.#closed || cancelled()) return { state: "unreachable" };
-    if (!hostKeys.length) return { state: "no-access" };
+    if (!hostKeys.length) return { state: fromHub ? "other-key" : "no-access" };
     const pinned = { ...listed, hostKeys };
     const own = this.#known.get(listed.id)?.letIn;
     const found = (await this.#options.findWay?.(
       pinned,
-      how === "let-in" ? ["own"] : own ? ["person", "own"] : ["person"],
+      how !== "try" ? ["own"] : own ? ["person", "own"] : ["person"],
     )) ?? { state: "unreachable" as const };
     if (this.#closed || cancelled()) return { state: "unreachable" };
-    if (how === "let-in") {
-      this.#remember(listed.id, { letIn: true, hostKeys: listed.hostKeys });
+    if (fromHub && there()) return { state: "unreachable" };
+    if (how === "let-in" || (fromHub && found.state === "access")) {
+      this.#remember(listed.id, { letIn: true, hostKeys });
       this.#persist(this.#entries(), this.#current?.id);
     }
     if (found.state === "no-access") return { state: "no-access" };
@@ -722,11 +733,10 @@ export class MachineRegistry {
   }
 
   /**
-   * The host keys to accept for a computer of the list. What the list says is only a claim, so these
-   * are keys that this app knows already for that computer or its addresses, and for no other
-   * computer. Empty when it knows none that the list names.
+   * Only keys known for this computer or its addresses, excluding those of other computers.
+   * An approved device can take its first keys from the hub.
    */
-  async #pins(listed: ListedComputer): Promise<HostKey[]> {
+  async #pins(listed: ListedComputer, fromHub: boolean): Promise<HostKey[]> {
     const { knownKeys = async () => [] } = this.#options;
     const known = this.#known.get(listed.id);
     const among = (keys: readonly HostKey[]) => (key: HostKey) =>
@@ -734,11 +744,17 @@ export class MachineRegistry {
     if (known?.hostKeys) return known.hostKeys.some(among(listed.hostKeys)) ? known.hostKeys : [];
     const keysAt = async (places: readonly HostTarget[]) =>
       (await Promise.all(places.map((place) => knownKeys(place)))).flat();
-    const mine = await keysAt([
-      ...(known?.at ? [known.at] : []),
-      ...listed.addresses.map(({ address, port }) => ({ host: entryHost(address), port })),
-    ]);
-    const claimed = listed.hostKeys.filter(among(mine));
+    const previous = known?.at ? await knownKeys(known.at) : [];
+    const mine =
+      fromHub && previous.length
+        ? previous
+        : [
+            ...previous,
+            ...(await keysAt(
+              listed.addresses.map(({ address, port }) => ({ host: entryHost(address), port })),
+            )),
+          ];
+    const claimed = fromHub && !mine.length ? listed.hostKeys : listed.hostKeys.filter(among(mine));
     if (!claimed.length) return [];
     const others = [
       ...this.#entries().filter(({ serverId }) => serverId !== listed.id),

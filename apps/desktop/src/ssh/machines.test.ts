@@ -1475,7 +1475,7 @@ describe("joining a computer of the list", () => {
     return joined.id;
   }
 
-  test.each(["try", "let-in"])(
+  test.each(["try", "let-in", "hub"])(
     "cancelling while checking an address (%s) neither saves nor starts the connection",
     async (way) => {
       const { registry, findWay, store, attempts } = joining(access(false));
@@ -1547,6 +1547,50 @@ describe("joining a computer of the list", () => {
     t.registry.remove(mine.id);
     await join(t, "try");
     expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["person"]);
+  });
+
+  test("a first hub connection uses only this app’s key and saves the checked pins", async () => {
+    const t = joining(access(true), {});
+    const id = await join(t, "hub");
+    expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["own"]);
+    expect(t.store.read().data.machines).toMatchObject([
+      { id, ownKey: true, hostKeys: kiln.hostKeys },
+    ]);
+    expect(t.attempts).toEqual(["background"]);
+    t.registry.remove(id);
+    expect(await t.registry.join({ ...kiln, hostKeys: falseKeys }, "hub")).toEqual({
+      state: "other-key",
+    });
+    expect(t.findWay).toHaveBeenCalledOnce();
+    expect(t.store.read().data.known).toMatchObject([{ hostKeys: kiln.hostKeys }]);
+    await join(t, "hub", { ...kiln, hostKeys: [...falseKeys, ...kiln.hostKeys] });
+    expect(t.findWay).toHaveBeenLastCalledWith(kiln, ["own"]);
+  });
+
+  test("the hub cannot change a key known at an address or connect without one", async () => {
+    const t = joining(access(true), { [at.host]: falseKeys });
+    expect(await t.registry.join(kiln, "hub")).toEqual({ state: "other-key" });
+    expect(await t.registry.join({ ...kiln, hostKeys: [] }, "hub")).toEqual({ state: "no-access" });
+    expect(t.findWay).not.toHaveBeenCalled();
+    expect(t.store.read().data.machines).toEqual([]);
+  });
+
+  test("a saved connection with another pin stays disconnected", async () => {
+    const entry = machine(1, { serverId: kiln.id, hostKeys: falseKeys });
+    const t = joining(access(true), {}, [entry]);
+    t.registry.disconnect(entry.id);
+    const before = [...t.attempts];
+    expect(await t.registry.join(kiln, "hub")).toEqual({ state: "other-key" });
+    expect(t.attempts).toEqual(before);
+    expect(t.findWay).not.toHaveBeenCalled();
+  });
+
+  test("a different key presented over SSH never becomes a hub connection", async () => {
+    const t = joining({ state: "other-key" }, {});
+    const before = t.store.read().data;
+    expect(await t.registry.join(kiln, "hub")).toEqual({ state: "other-key" });
+    expect(t.store.read().data).toEqual(before);
+    expect(t.attempts).toEqual([]);
   });
 
   test("a compared request pins the keys, and only another one changes them", async () => {

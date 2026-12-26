@@ -16,6 +16,7 @@ export {
 } from "./store";
 export type { InStep } from "./sync";
 
+export const retryHub = ownSync.retryHub;
 export const followSettings = ownSync.follow;
 export const leaveAllComputers = ownSync.reset;
 

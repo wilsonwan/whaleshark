@@ -30,7 +30,7 @@ export function ConnectDialog({
 }: {
   computers: readonly ListedComputer[];
   /** The person wants to sign in by hand to the one computer. */
-  onPassword: (computer: ListedComputer) => void;
+  onPassword?: ((computer: ListedComputer) => void) | undefined;
   onClose: () => void;
 }) {
   const others = useOtherComputers();
@@ -71,7 +71,7 @@ function Steps({
   connecting: Connecting;
   computers: readonly ListedComputer[];
   onAgain: (computers: readonly ListedComputer[]) => void;
-  onPassword: (computer: ListedComputer) => void;
+  onPassword?: ((computer: ListedComputer) => void) | undefined;
   onClose: () => void;
 }) {
   const state = useSyncExternalStore(connecting.subscribe, connecting.state);
@@ -84,7 +84,8 @@ function Steps({
   const only = computers.length === 1 ? computers[0] : undefined;
   if (isDone) return null;
   const isOther = state.problems.some(({ problem }) => problem === "other-key");
-  const canUsePassword = only && !isOther && (state.step === "asking" || state.step === "ended");
+  const canUsePassword =
+    onPassword && only && !isOther && (state.step === "asking" || state.step === "ended");
   return (
     <Dialog
       open
