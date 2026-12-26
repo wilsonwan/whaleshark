@@ -59,6 +59,7 @@ internal val announcedFeatures =
         "suggest-name",
         "delete-session",
         "session-move",
+        "session-move-history",
         "agent-fields",
         "changed-settings",
         "github-sign-in",

@@ -1794,6 +1794,14 @@ export class Sessions implements ToolSessions {
     };
   }
 
+  #removeQueuedEntry(live: Live, entry: QueuedEntry, now: number) {
+    this.#points.discardQueued(live.record.id, entry.id);
+    const links = this.#store.removeEntry(live.record.id, entry.id);
+    if (entry.watch) this.#releaseWatch(live, entry.id);
+    const reused = this.#options.attachments.returnEntry(live.record.id, entry.id, now);
+    return { quotes: links, reused };
+  }
+
   unqueue(params: ParsedParams<"sessions.unqueue">): Result<"sessions.unqueue"> {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
@@ -1808,13 +1816,9 @@ export class Sessions implements ToolSessions {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
     };
-    const { quotes, reused } = inTransaction(this.#options.db, () => {
-      this.#points.discardQueued(live.record.id, entry.id);
-      const links = this.#store.removeEntry(live.record.id, entry.id);
-      if (entry.watch) this.#releaseWatch(live, entry.id);
-      const reused = this.#options.attachments.returnEntry(live.record.id, entry.id, now);
-      return { quotes: links, reused };
-    });
+    const { quotes, reused } = inTransaction(this.#options.db, () =>
+      this.#removeQueuedEntry(live, entry, now),
+    );
     const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
     removals.add({ ...removed, quotes, reused }, live.queue, now);
     this.#removed.set(params.session, removals);
@@ -2147,9 +2151,11 @@ export class Sessions implements ToolSessions {
     if (!archived) this.#options.restoreFolder?.(root.record.project);
     const group = archived ? randomUUID() : root.record.archiveGroup;
     const affected: Live[] = [];
+    const transferred: Live[] = [];
     for (const id of this.#tree(params.session)) {
       if (!moved) this.#refuseClaim(id);
       const live = this.#get(id);
+      if (moved && live.queue.length) transferred.push(live);
       if (
         archived
           ? live.record.archivedAt !== null
@@ -2174,6 +2180,8 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const save = () => {
       if (moved) root.timeline.addNow(group!, moved, this.#clock.now());
+      for (const live of transferred)
+        for (const entry of live.queue) this.#removeQueuedEntry(live, entry, this.#clock.now());
       for (const live of affected)
         this.#store.updateSession({
           ...live.record,
@@ -2192,6 +2200,12 @@ export class Sessions implements ToolSessions {
       root.timeline.commit(() => {
         publish = save();
       });
+      for (const live of transferred) {
+        this.#queuedEverywhere -= live.queue.length;
+        live.record.queueVersion += live.queue.length;
+        live.queue = [];
+        if (live.record.archivedAt !== null) this.#put(live);
+      }
       root.record.seq = root.timeline.seq;
       const { name, computer, session } = moved;
       this.#computerMoves.set(params.session, { name, computer, session, step: "done" });

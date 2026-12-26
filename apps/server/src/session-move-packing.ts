@@ -28,7 +28,13 @@ import {
   type Checkout,
 } from "./session-move-checkout.ts";
 import { conversation, family, refused, stays } from "./session-move-conversation.ts";
-import { haveCommits, locate, lookCode, packCode } from "./session-move-git.ts";
+import {
+  haveCommits,
+  locate,
+  lookCode,
+  packCode,
+  requireCurrentHistory,
+} from "./session-move-git.ts";
 import { ImportConversation } from "./session-move-import.ts";
 import type {
   IncomingMove,
@@ -37,7 +43,7 @@ import type {
   MovePackingOptions,
 } from "./session-move-pack.ts";
 import { check, digestBytes, limit, Reader, spool, Writer } from "./session-move-stream.ts";
-import { MoveProblem } from "./session-move-pack.ts";
+import { MoveProblem, moveFailure, packingFailure } from "./session-move-pack.ts";
 import { WorktreeTurns } from "./worktree-turns.ts";
 import { systemSessionClock } from "./timeline.ts";
 import { inTransaction, SessionStore } from "./session-store.ts";
@@ -53,12 +59,6 @@ interface Pending {
   controller: AbortController;
   receiving: Promise<void>;
   finishing?: Promise<string>;
-}
-
-function failure(error: unknown) {
-  return error instanceof MoveProblem
-    ? error
-    : new Error("The move failed. Check the folder and try again.");
 }
 
 export class SessionMovePacking implements MovePacking {
@@ -126,7 +126,7 @@ export class SessionMovePacking implements MovePacking {
       this.#options,
       root.worktree?.sessionFolder ?? this.#options.projectFolder(root.project),
     );
-    const repository = place ? await lookCode(place, this.#options.dataDir) : null;
+    const repository = place ? await lookCode(place, this.#options.dataDir, root.worktree) : null;
     return {
       state: "ready",
       bytes: writer.bytes,
@@ -136,9 +136,23 @@ export class SessionMovePacking implements MovePacking {
     };
   }
 
+  async #destination(project: string, signal?: AbortSignal) {
+    const folder = this.#options.projectFolder(project);
+    try {
+      return await locate(this.#options, folder, signal);
+    } catch (error) {
+      throw moveFailure(error, "repository");
+    }
+  }
+
   async have(project: string) {
-    const place = await locate(this.#options, this.#options.projectFolder(project));
-    return place ? haveCommits(place) : [];
+    const place = await this.#destination(project);
+    if (!place) return [];
+    try {
+      return await haveCommits(place);
+    } catch (error) {
+      throw moveFailure(error, "repository");
+    }
   }
 
   async pack(id: string, code: boolean, have: readonly string[], signal?: AbortSignal) {
@@ -162,14 +176,16 @@ export class SessionMovePacking implements MovePacking {
       try {
         const { root, records } = found;
         await conversation(this.#options, records, writer);
-        if (code) {
+        if (code || have.length) {
           const place = await locate(
             this.#options,
             root.worktree?.sessionFolder ?? this.#options.projectFolder(root.project),
             signal,
           );
-          check(place);
-          await packCode(place, this.#options.dataDir, dir, have, writer, signal);
+          if (!place) throw new MoveProblem("This folder is not a Git repository.");
+          if (code)
+            await packCode(place, this.#options.dataDir, root.worktree, dir, have, writer, signal);
+          else await requireCurrentHistory(place.git, have);
         }
         writer.seal();
       } finally {
@@ -185,15 +201,14 @@ export class SessionMovePacking implements MovePacking {
       return { bytes: writer.bytes, stream: stream(), close };
     } catch (error) {
       await close();
-      throw failure(error);
+      throw packingFailure(error, code);
     }
   }
 
   async space(project: string, bytes: number, code: boolean) {
     limit(bytes);
     moveBytesSchema.parse(bytes);
-    const folder = this.#options.projectFolder(project);
-    const place = await locate(this.#options, folder);
+    const place = await this.#destination(project);
     if (code && !place)
       throw new MoveProblem(
         "The folder there is not a Git repository. Choose another folder or leave the code behind.",
@@ -250,7 +265,7 @@ export class SessionMovePacking implements MovePacking {
     pending.receiving = this.#receive(checked, pending, stream, stop).catch(
       async (error: unknown) => {
         await this.#remove(id, pending);
-        throw failure(error);
+        throw moveFailure(error, "unpack");
       },
     );
     return pending.receiving;
@@ -263,7 +278,10 @@ export class SessionMovePacking implements MovePacking {
     signal: AbortSignal,
   ) {
     if (!(await this.space(move.project, move.bytes, move.code)))
-      throw new MoveProblem("There is too little free space there. Free some space and try again.");
+      throw new MoveProblem(
+        "There is too little free space there. Free some space and try again.",
+        "space",
+      );
     const { dir, transfer, journal } = pending;
     await mkdir(dir, { mode: 0o700 });
     const path = join(dir, "stream");
@@ -271,7 +289,7 @@ export class SessionMovePacking implements MovePacking {
     const reader = new Reader(path);
     try {
       await transfer.stage(reader, signal);
-      const place = await locate(this.#options, this.#options.projectFolder(move.project), signal);
+      const place = await this.#destination(move.project, signal);
       if (place)
         journal.checkout = await prepareCheckout(this.#options, place, move, reader, dir, signal);
       else check(!move.code);
@@ -305,7 +323,7 @@ export class SessionMovePacking implements MovePacking {
         ? await this.#turns.take(
             checkout.plan.repository,
             systemSessionClock.now() + 300_000,
-            () => failure(undefined),
+            () => moveFailure(undefined, "unpack"),
             publish,
             pending.controller.signal,
           )
@@ -349,7 +367,7 @@ export class SessionMovePacking implements MovePacking {
       return transfer.session;
     } catch (error) {
       await this.#undo(id, journal);
-      throw failure(error);
+      throw moveFailure(error, "unpack");
     }
   }
 

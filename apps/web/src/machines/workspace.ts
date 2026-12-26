@@ -1,5 +1,6 @@
 import {
   sessionMoveFeature,
+  moveHistoryFeature,
   fileViewsFeature,
   gitFoldersFeature,
   gitCommitsFeature,
@@ -88,6 +89,7 @@ function sampleConnection(id: string, name: string): MachineState {
       suggestNameFeature,
       deleteSessionFeature,
       sessionMoveFeature,
+      moveHistoryFeature,
       sayInsteadFeature,
       newFolderFeature,
       noFolderFeature,

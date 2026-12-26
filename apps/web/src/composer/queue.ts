@@ -45,5 +45,9 @@ export function useQueue(session: Session) {
     [],
   );
   const reread = useCallback(() => setReads((count) => count + 1), []);
-  return { ...(session.queue.count > 0 ? queue : nothing), expect, reread };
+  return {
+    ...(session.queue.count > 0 && session.move?.step !== "done" ? queue : nothing),
+    expect,
+    reread,
+  };
 }

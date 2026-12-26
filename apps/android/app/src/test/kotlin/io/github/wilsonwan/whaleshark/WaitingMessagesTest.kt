@@ -34,6 +34,31 @@ class WaitingMessagesTest : ConversationFixture() {
     }
 
     @Test
+    fun anOldServersWaitingMessagesDisappearAfterAMove() = runTest {
+        val fake = openRunning(queued("a", "later"))
+        tag("stop").performClick()
+        settle()
+        tag("edit-a").assertExists()
+        fake.change(
+            FakeMachine.session("s").sessionData {
+                put("archivedAt", 100)
+                putJsonObject("queue") {
+                    put("count", 1)
+                    put("version", 1)
+                }
+                putJsonObject("move") {
+                    put("computer", "22222222-2222-4222-8222-222222222222")
+                    put("name", "Home")
+                    put("session", "there")
+                    put("step", "done")
+                }
+            }
+        )
+        settle()
+        tag("waiting").assertDoesNotExist()
+    }
+
+    @Test
     fun waitingMessagesShowWhenAnotherSessionSentThem() = runTest {
         val away = "away-from:3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b:other"
         openRunning(

@@ -91,6 +91,7 @@ export const steps = [
   "worktree_presence",
   "open_agent",
   "send_message",
+  "session_move",
 ] as const;
 
 export const appNames = [
@@ -130,6 +131,22 @@ const systemErrors = [
 ] as const;
 
 const ownErrors = [
+  "move_pack",
+  "move_send",
+  "move_unpack",
+  "move_history",
+  "move_repository",
+  "move_default_branch",
+  "move_space",
+  "move_connection",
+  "move_failed",
+  "move_ticket",
+  "move_agent",
+  "move_project",
+  "move_link",
+  "move_busy",
+  "move_stopped",
+  "move_size",
   "agent_exited",
   "agent_failed",
   "agent_not_started",

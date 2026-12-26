@@ -21,6 +21,7 @@ const steps: Record<Step, string> = {
   environment: "Reading the folder's environment",
   worktree_presence: "Finding the worktree",
   open_agent: "Starting the agent",
+  session_move: "Moving a session",
   send_message: "Handing the message to the agent",
 };
 
@@ -150,6 +151,14 @@ export const slowerTitle = (subject: Subject, part: "usual" | "slow_end", factor
     : `${thingWord(subject)} now and then takes ${timesAsLong(factor)} times as long`;
 
 const causes: Readonly<Record<string, string>> = {
+  move_pack: "The session could not be packed",
+  move_unpack: "The session could not be unpacked",
+  move_send: "The session could not be sent",
+  move_default_branch: "The default branch was unknown",
+  move_repository: "The other repository could not be read",
+  move_space: "There was too little space",
+  move_history: "The projects had no commit in common",
+  move_connection: "The connection was lost",
   timeout: "It took too long",
   ETIMEDOUT: "It took too long",
   ENOSPC: "The disk is full",

@@ -184,6 +184,7 @@ describe("client connection", () => {
           "suggest-name",
           "delete-session",
           "session-move",
+          "session-move-history",
           "missions",
           "mission-edits",
           "start-anew",

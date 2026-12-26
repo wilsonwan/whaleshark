@@ -1173,7 +1173,17 @@ function serverHandlers(
   projectVariables.prune();
   sessions.load();
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
+  const choose: MovePackingOptions["choose"] = async (wanted) => {
+    try {
+      refuseTurnedOff(wanted.agent);
+      return await sessions.moveChoice(wanted, checks);
+    } catch (error) {
+      if (error instanceof MethodError) return;
+      throw error;
+    }
+  };
   const packing = options.movePacking?.({
+    choose,
     agentName: (id) => options.adapters.find((adapter) => adapter.id === id)?.name,
     log: parts.log,
     git: pointsGit,
@@ -1210,15 +1220,7 @@ function serverHandlers(
           return false;
         }
       },
-      choose: async (wanted) => {
-        try {
-          refuseTurnedOff(wanted.agent);
-          return await sessions.moveChoice(wanted, checks);
-        } catch (error) {
-          if (error instanceof MethodError) return;
-          throw error;
-        }
-      },
+      choose,
     });
   watches.load();
   sessions.useSchedules(schedules);

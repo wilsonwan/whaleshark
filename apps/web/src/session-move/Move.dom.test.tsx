@@ -587,3 +587,28 @@ test.each([
   expect(panel.getByText(words)).toBeTruthy();
   expect(button("Move").hasAttribute("disabled")).toBe(true);
 });
+
+test("one unmatched clone still needs a choice and a history check", async () => {
+  const { source, user, dialog, start } = await setup();
+  const local = source.forMachine!("local");
+  const state = local.getState()!;
+  vi.spyOn(local, "getState").mockReturnValue({
+    ...state,
+    projects: state.projects.map((p) =>
+      p.machine === "local" ? p : { ...p, sharedKey: "folder:other" },
+    ),
+  });
+  const panel = await dialog();
+  expect(panel.getByText("We’ll compare Git histories first.")).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(panel.getByRole("combobox", { name: "Folder" }));
+  await user.click(
+    await screen.findByRole("option", {
+      name: state.projects.find((p) => p.id === "000000000001/api-gateway")!.path,
+    }),
+  );
+  await user.click(button("Move"));
+  await waitFor(() =>
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ compareHistory: true })),
+  );
+});

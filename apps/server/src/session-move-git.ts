@@ -2,13 +2,17 @@ import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { z } from "zod";
 import { errorCode, isBranchName, isGitPath, maxBranchNameBytes } from "@whaleshark/protocol";
+import { gitDiskFull } from "./git-run.ts";
+import { storageFull } from "./full-disk.ts";
 import { MethodError } from "./method-error.ts";
 import { isInside } from "./folders.ts";
 import { MoveFiles, same, type BlobEntry, type Change, maxMovePaths } from "./git-move-files.ts";
 import { MoveGit, inspect } from "./git-move-trees.ts";
 import { GitTargets, outputLines, type Run } from "./git-target.ts";
-import { MoveProblem, type MovePackingOptions } from "./session-move-pack.ts";
+import { MoveProblem, noHistory, type MovePackingOptions } from "./session-move-pack.ts";
 import { check, digestBytes, limit, type Writer } from "./session-move-stream.ts";
+import type { SessionWorktree } from "./session-store.ts";
+import { linkedRecord } from "./worktree-presence.ts";
 import type { Located } from "./worktrees.ts";
 
 const maxObjects = 200_000;
@@ -25,8 +29,8 @@ export const trees = z.strictObject({
 export type Trees = z.infer<typeof trees>;
 
 export function moveRun(options: MovePackingOptions, signal?: AbortSignal): Run {
-  return (command) =>
-    options.git({
+  return async (command) => {
+    const result = await options.git({
       ...command,
       signal: signal ?? command.signal,
       localOnly: true,
@@ -49,6 +53,9 @@ export function moveRun(options: MovePackingOptions, signal?: AbortSignal): Run 
         ...command.args,
       ],
     });
+    if (result.code !== 0 && gitDiskFull(result.stderr)) throw storageFull();
+    return result;
+  };
 }
 
 export async function locate(options: MovePackingOptions, folder: string, signal?: AbortSignal) {
@@ -146,6 +153,14 @@ async function roots(git: MoveGit, revision: string) {
     .filter(Boolean);
 }
 
+export async function requireCurrentHistory(git: MoveGit, have: readonly string[]) {
+  const head = await git.head().catch((error: unknown) => {
+    if (error instanceof MethodError && error.code === errorCode.notFound) throw noHistory();
+    throw error;
+  });
+  await requireHistory(git, head.commit, have);
+}
+
 export async function requireHistory(
   git: MoveGit,
   head: string,
@@ -154,8 +169,15 @@ export async function requireHistory(
   const known = destination instanceof MoveGit ? await roots(destination, "--all") : destination;
   if (!known.length) return;
   const ids = new Set(known);
-  if (!(await roots(git, head)).some((id) => ids.has(id)))
-    throw new MoveProblem("The folder there is another repository.");
+  if (ids.has(head) || (await roots(git, head)).some((id) => ids.has(id))) return;
+  const history = await git.command(["rev-list", head], undefined, undefined, true);
+  if (
+    !history
+      .toString()
+      .split("\n")
+      .some((id) => ids.has(id))
+  )
+    throw noHistory();
 }
 
 export async function haveCommits({ git }: Place) {
@@ -215,8 +237,22 @@ export async function batch(git: MoveGit, ids: string[], write: (chunk: Buffer) 
   check(output.code === 0 && !output.cut);
 }
 
-async function validateSource(place: Place, dataDir: string) {
+async function validateSource(place: Place, dataDir: string, tree: SessionWorktree | null) {
   const { git, source } = place;
+  dataDir = await realpath(dataDir);
+  const internal = isInside(source.root, dataDir);
+  if (
+    internal &&
+    (!tree ||
+      tree.state !== "ready" ||
+      tree.folder !== source.root ||
+      tree.repository !== source.common ||
+      (await realpath(tree.sessionFolder)) !== tree.sessionFolder ||
+      (await linkedRecord(tree)) !== source.gitDir)
+  )
+    throw new MoveProblem(
+      "This folder is inside the server’s data folder. Choose another project.",
+    );
   if (isInside(dataDir, source.root))
     throw new MoveProblem("The server stores its data inside this folder.");
   if ((await git.command(["rev-parse", "--is-shallow-repository"])).toString().trim() !== "false")
@@ -242,14 +278,14 @@ async function validateSource(place: Place, dataDir: string) {
     checkNames(entries);
     await checkLfs(git, entries);
   }
-  return { head, branch, base, index };
+  return { head, branch, base, index, protectedFolder: internal ? null : dataDir };
 }
 
-export async function lookCode(place: Place, dataDir: string) {
+export async function lookCode(place: Place, dataDir: string, tree: SessionWorktree | null) {
   const { git } = place;
   const info = { commits: 0, changed: 0, untracked: 0, bytes: 0, ignored: null as number | null };
   try {
-    const { head, base, index } = await validateSource(place, dataDir);
+    const { head, base, index } = await validateSource(place, dataDir, tree);
     const untracked = await git.records(["ls-files", "--others", "--exclude-standard", "-z"]);
     info.untracked = untracked.length;
     const changed = new Set(
@@ -257,9 +293,14 @@ export async function lookCode(place: Place, dataDir: string) {
     );
     for (const path of new Set([...base.keys(), ...index.keys()]))
       if (!same(base.get(path) ?? null, index.get(path) ?? null)) changed.add(path);
+    const files = new MoveFiles(head.commit, () => {});
+    for (const path of changed) {
+      const staged = index.get(path) ?? null;
+      if (same(base.get(path) ?? null, staged) && same(staged, await files.read(git.cwd, path)))
+        changed.delete(path);
+    }
     info.changed = changed.size;
     check(changed.size + untracked.length <= maxMovePaths);
-    const files = new MoveFiles(head.commit, () => {});
     const work = new Map(index);
     for (const path of [...changed, ...untracked]) {
       check(isGitPath(path));
@@ -330,6 +371,7 @@ export async function lookCode(place: Place, dataDir: string) {
 export async function packCode(
   place: Place,
   dataDir: string,
+  tree: SessionWorktree | null,
   dir: string,
   have: readonly string[],
   writer: Writer,
@@ -337,7 +379,7 @@ export async function packCode(
 ) {
   const { git, source } = place;
   check(have.length <= maxHave);
-  const { head, branch } = await validateSource(place, dataDir);
+  const { head, branch, protectedFolder } = await validateSource(place, dataDir, tree);
   await requireHistory(git, head.commit, have);
   const files = new MoveFiles(head.commit, () => signal?.throwIfAborted());
   const others = await git.records(["ls-files", "--others", "--exclude-standard", "-z"]);
@@ -352,7 +394,7 @@ export async function packCode(
     git,
     { ...source, sessionPath: "" },
     head.commit,
-    dataDir,
+    protectedFolder,
     files,
   );
   check(changes.length <= maxMovePaths);

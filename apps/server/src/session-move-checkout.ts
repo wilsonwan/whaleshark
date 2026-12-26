@@ -38,7 +38,12 @@ import {
   type Place,
   type Trees,
 } from "./session-move-git.ts";
-import { MoveProblem, type IncomingMove, type MovePackingOptions } from "./session-move-pack.ts";
+import {
+  moveFailure,
+  MoveProblem,
+  type IncomingMove,
+  type MovePackingOptions,
+} from "./session-move-pack.ts";
 import { check, limit, type Reader } from "./session-move-stream.ts";
 import { heldWorktreeNames, type StoredWorktree } from "./session-store.ts";
 import { createPartial, writeBytes } from "./stored-files.ts";
@@ -190,6 +195,7 @@ async function defaultBase(
   if (!branch || !isBranchName(branch))
     throw new MoveProblem(
       "The default branch is unknown. Check the remote on the other computer and try again.",
+      "default_branch",
     );
   const head = await git.oid([
     "rev-parse",
@@ -223,7 +229,24 @@ async function prepareFiles(place: Place, reader: Reader, dir: string, signal: A
       (code.head.length === 40 ? "sha1" : "sha256"),
   );
   const temp = await scratch(place, dir, code.head.length);
-  await unpackObjects(reader, temp, code, signal);
+  const shallow = join(source.common, "shallow");
+  if ((await statAt(shallow))?.isFile())
+    await copyFile(shallow, join(temp.cwd, "shallow"), constants.COPYFILE_EXCL);
+  try {
+    await unpackObjects(reader, temp, code, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!(error instanceof MoveProblem)) {
+      const result = await git.run({
+        cwd: git.cwd,
+        args: ["fsck", "--full", "--no-dangling"],
+        maxStdout: 0,
+        overflow: "drop",
+      });
+      if (result.code !== 0) throw moveFailure(error, "repository");
+    }
+    throw error;
+  }
   await requireHistory(temp, code.head, git);
   const work = await temp.entries("", code.work);
   for (const entries of [
@@ -438,6 +461,7 @@ export async function installCheckout(
       constants.COPYFILE_EXCL,
     );
     await installFiles(await incoming.entries("", files.work), files.staged, folder, signal);
+    await new MoveGit(git.run, folder).command(["update-index", "-q", "--refresh"]);
   } else check((await realpath(plan.sessionFolder)) === plan.sessionFolder);
   if (!orphan) {
     const ref = "refs/heads/" + branch;

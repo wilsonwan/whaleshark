@@ -15,6 +15,7 @@ import {
   type SessionMove,
 } from "@whaleshark/protocol";
 import { z } from "zod";
+import { record, type Span } from "./record/index.ts";
 import { cutString } from "./item-size.ts";
 import { MoveSizeError } from "./session-move-stream.ts";
 import { osReason } from "./exit.ts";
@@ -27,6 +28,11 @@ import { MethodError } from "./method-error.ts";
 import type { Handlers } from "./methods.ts";
 import {
   MoveProblem,
+  moveProblems,
+  moveFailure,
+  packingFailure,
+  noHistory,
+  type MoveCause,
   type IncomingMove,
   type MoveOffer,
   type MovePacking,
@@ -42,6 +48,7 @@ type Target = Pick<Start, "computer" | "session" | "code"> & { name: string };
 type Sent = Target & { id: string };
 type Claim = ReturnType<Sessions["claimComputerMove"]>;
 interface Outgoing extends Target, Claim {
+  span: Span;
   stop: AbortController;
   sent?: Sent;
   uncertain?: boolean;
@@ -91,7 +98,11 @@ const answer = z.union([
   }),
   z.object({ reason: z.enum(["ticket", "agent", "busy", "link", "project", "space"]) }),
 ]);
-const problem = z.object({ problem: moveMessageSchema, bytes: z.int().nonnegative().optional() });
+const problem = z.object({
+  problem: moveMessageSchema,
+  kind: z.enum(moveProblems).optional(),
+  bytes: z.int().nonnegative().optional(),
+});
 function sentence(error: MoveProblem) {
   return cutString(error.message, 1000) || problems.failed;
 }
@@ -100,7 +111,7 @@ async function response<T>(stream: MoveStream, schema: z.ZodType<T>): Promise<T>
   const failure = problem.safeParse(value);
   if (failure.success) {
     if (failure.data.bytes !== undefined) throw new MoveSizeError(failure.data.bytes);
-    throw new MoveProblem(failure.data.problem);
+    throw new MoveProblem(failure.data.problem, failure.data.kind ?? "unpack");
   }
   return schema.parse(value);
 }
@@ -112,15 +123,21 @@ const problems = {
   link: "The computers are no longer linked. Link them again.",
   busy: "Two moves are already in progress. Wait for one to finish.",
   space: "There is too little space. Free some space or leave the code here.",
-  failed: "The move did not finish. Check the connection and try again.",
+  failed: "The move did not finish. Try again.",
   stopped: "The move stopped. You can try again.",
   size: "The move exceeds 1 GB. Leave the code here or reduce the size.",
 };
 class Refused extends Error {
   readonly reason: keyof typeof problems;
   readonly bytes: number | undefined;
-  constructor(reason: keyof typeof problems, bytes?: number) {
+  readonly detail: keyof typeof problems | MoveCause;
+  constructor(
+    reason: keyof typeof problems,
+    bytes?: number,
+    detail: keyof typeof problems | MoveCause = reason,
+  ) {
     super(problems[reason]);
+    this.detail = detail;
     this.reason = reason;
     this.bytes = bytes;
   }
@@ -140,6 +157,7 @@ const unavailable = () =>
     errorCode.unsupported,
     "This computer cannot move sessions yet. Update Whaleshark.",
   );
+const moveSpan = () => record.start("step", { "whaleshark.step": "session_move" }, { root: true });
 const destination = ({ computer, name }: Target) => ({ computer, name });
 
 export class ComputerMoves {
@@ -175,7 +193,14 @@ export class ComputerMoves {
     for (const row of db.prepare("SELECT details FROM outgoing_moves").all()) {
       const sent = JSON.parse(String(row.details)) as Sent;
       const claim = sessions.claimComputerMove(sent.session);
-      const out = { ...sent, ...claim, sent, uncertain: true, stop: new AbortController() };
+      const out = {
+        ...sent,
+        ...claim,
+        span: moveSpan(),
+        sent,
+        uncertain: true,
+        stop: new AbortController(),
+      };
       this.#out.set(sent.session, out);
       sessions.showMove(sent.session, { ...destination(sent), step: "unknown" });
     }
@@ -288,7 +313,7 @@ export class ComputerMoves {
       return {
         state: "refused",
         reason: "project",
-        message: error instanceof MoveProblem ? sentence(error) : problems.failed,
+        message: sentence(moveFailure(error, "failed")),
       };
     }
     const chosen = await choose({
@@ -388,10 +413,19 @@ export class ComputerMoves {
       const chosen = await choose({ ...wanted, mode: lower(ceiling, ticket.chosen.mode) });
       if (!chosen) return await stream.send({ reason: "agent" });
       move.chosen = chosen;
-      const have = move.code ? await packing.have(move.project) : [];
+      const have =
+        move.code || asked.compareHistory
+          ? await packing.have(move.project).catch((error: unknown) => {
+              throw moveFailure(error, "repository", "The repository there could not be read.");
+            })
+          : [];
       await stream.send(answer.parse({ id, have: have.slice(0, maxHave) }));
       move.bytes = await stream.read(moveBytesSchema);
-      if (!(await packing.space(move.project, move.bytes, move.code)))
+      if (
+        !(await packing.space(move.project, move.bytes, move.code).catch((error: unknown) => {
+          throw moveFailure(error, "unpack", "The other computer could not check the folder.");
+        }))
+      )
         return await stream.send("space");
       await stream.send("send");
       let read = 0;
@@ -401,7 +435,10 @@ export class ComputerMoves {
           yield bytes;
         }
       }
-      await packing.receive(move, body(), signal);
+      await packing.receive(move, body(), signal).catch((error: unknown) => {
+        signal.throwIfAborted();
+        throw moveFailure(error, "unpack");
+      });
       if (read !== move.bytes) return;
       await stream.send("staged");
       await stream.read(z.literal("finish"));
@@ -414,16 +451,20 @@ export class ComputerMoves {
       )
         return;
       this.#tickets.delete(asked.ticket);
-      inTransaction(db, () => {
-        requireDurableWrite(db);
-        db.prepare("INSERT INTO incoming_moves(id,computer) VALUES (?,?)").run(id, computer);
-      });
+      try {
+        inTransaction(db, () => {
+          requireDurableWrite(db);
+          db.prepare("INSERT INTO incoming_moves(id,computer) VALUES (?,?)").run(id, computer);
+        });
+      } catch (error) {
+        throw moveFailure(error, "unpack", "The other computer could not save the move.");
+      }
       let session: string;
       try {
         session = await packing.finish(id);
       } catch (error) {
         const finished = packing.finished(id);
-        if (!finished) throw error;
+        if (!finished) throw moveFailure(error, "unpack");
         session = finished;
       }
       sessions.publishMove(session);
@@ -436,7 +477,7 @@ export class ComputerMoves {
       await stream.send(
         error instanceof MoveSizeError
           ? { problem: problems.size, bytes: error.bytes }
-          : { problem: sentence(error) },
+          : { problem: sentence(error), kind: error.kind },
       );
       await pause(waitForProblemReaderMs, undefined, { signal: stream.signal }).catch(() => {});
     } finally {
@@ -468,6 +509,7 @@ export class ComputerMoves {
       code,
       name: peer.name,
       ...sessions.claimComputerMove(session),
+      span: moveSpan(),
       stop: new AbortController(),
     };
     this.#out.set(session, out);
@@ -481,6 +523,7 @@ export class ComputerMoves {
     const { signal } = out.stop;
     let failure = new Refused("failed");
     for (const delay of transferDelays) {
+      let connection = true;
       try {
         if (delay) await pause(delay, undefined, { signal });
         signal.throwIfAborted();
@@ -492,15 +535,26 @@ export class ComputerMoves {
           break;
         }
         if (peer.supported !== true) throw new Error("Waiting for the link.");
-        await peer.transfer(signal, (stream) => this.#write(out, params.ticket, attempt, stream));
+        await peer.transfer(signal, async (stream) => {
+          try {
+            await this.#write(out, params, attempt, stream);
+          } catch (error) {
+            connection = stream.signal.aborted && !(error instanceof z.ZodError);
+            throw error;
+          }
+        });
         return;
       } catch (error) {
         if (this.#closed) return;
+        if (signal.aborted && !out.sent) {
+          failure = new Refused("stopped");
+          break;
+        }
         if (error instanceof MoveProblem) {
           failure =
             error instanceof MoveSizeError
               ? new Refused("size", error.bytes)
-              : new Refused("failed");
+              : new Refused(error.kind === "space" ? "space" : "failed", undefined, error.kind);
           if (!(error instanceof MoveSizeError)) failure.message = sentence(error);
           break;
         }
@@ -511,29 +565,39 @@ export class ComputerMoves {
           this.#check(out);
           return;
         }
-        if (signal.aborted) {
-          failure = new Refused("stopped");
-          break;
-        }
         if (error instanceof Refused) {
           failure = error;
           if (error.reason !== "busy") break;
-        }
+        } else if (connection) {
+          failure = new Refused("failed", undefined, "connection");
+          failure.message = "The connection was lost. Try again.";
+        } else failure = new Refused("failed");
       }
     }
     if (!this.#closed) this.#fail(out, failure);
   }
 
-  async #write(out: Outgoing, ticket: string, attempt: string, stream: MoveStream) {
+  async #write(
+    out: Outgoing,
+    { ticket, compareHistory }: Start,
+    attempt: string,
+    stream: MoveStream,
+  ) {
     const { db, sessions, packing } = this.#options;
     const { computer, name, session, code, mode } = out;
-    await stream.send({ ticket, attempt, session, code, mode });
+    await stream.send({ ticket, attempt, session, code, mode, compareHistory });
     const accepted = await response(stream, answer);
     if ("reason" in accepted) throw new Refused(accepted.reason);
     const { id, have } = accepted;
     const target = { computer, name };
     sessions.showMove(session, { ...target, step: "packing", bytes: 0, total: 0 });
-    const packed = await packing.pack(session, code, have, stream.signal);
+    if (compareHistory && !have.length) throw noHistory();
+    const packed = await packing
+      .pack(session, code, have, stream.signal)
+      .catch((error: unknown) => {
+        stream.signal.throwIfAborted();
+        throw packingFailure(error, code);
+      });
     const total = packed.bytes;
     let rejected: MoveProblem | undefined;
     try {
@@ -562,17 +626,25 @@ export class ComputerMoves {
       sessions.showMove(session, { ...target, step: "unpacking", bytes: total, total });
       await staged;
     } catch (error) {
-      throw rejected ?? error;
+      if (rejected) throw rejected;
+      if (stream.signal.aborted || error instanceof Refused) throw error;
+      throw moveFailure(error, "send");
     } finally {
-      await packed.close();
+      await packed.close().catch((error: unknown) => {
+        throw moveFailure(error, "send");
+      });
     }
 
     stream.signal.throwIfAborted();
     const sent = { computer, name, session, id, code };
-    inTransaction(db, () => {
-      requireDurableWrite(db);
-      db.prepare("INSERT INTO outgoing_moves VALUES (?,?)").run(session, JSON.stringify(sent));
-    });
+    try {
+      inTransaction(db, () => {
+        requireDurableWrite(db);
+        db.prepare("INSERT INTO outgoing_moves VALUES (?,?)").run(session, JSON.stringify(sent));
+      });
+    } catch (error) {
+      throw moveFailure(error, "send", "This computer could not save the move.");
+    }
     out.sent = sent;
     await stream.send("finish");
     await this.#receipt(out, stream);
@@ -628,6 +700,7 @@ export class ComputerMoves {
       { ...target, kind: "session-move", direction: "to", session, code: out.code },
     );
     this.#out.delete(out.session);
+    out.span.end();
     out.release();
   }
 
@@ -649,6 +722,7 @@ export class ComputerMoves {
       message: error.message,
       ...(error.bytes !== undefined && { bytes: error.bytes }),
     };
+    out.span.end({ "error.type": `move_${error.detail}` });
     sessions.showMove(out.session, failed);
   }
 
