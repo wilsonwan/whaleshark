@@ -304,7 +304,7 @@ internal class MessageInput(
     fun edit(text: String, puttingBack: Boolean = false, replaced: TextRange? = null) {
         if (!editable()) return
         invalidatePicker()
-        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack)
+        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced)
         machine.drafts.replace(key, next, replaced?.takeIf { next.text == text })
     }
 

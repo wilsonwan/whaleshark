@@ -678,7 +678,7 @@ private fun rememberJumpArrival(): State<Float> {
 }
 
 @Composable
-private fun JumpButton(
+internal fun JumpButton(
     fresh: Long,
     enabled: Boolean,
     jump: () -> Unit,

@@ -164,6 +164,7 @@ interface DraftState {
   /** What the worktree of the new session starts from. */
   base?: SavedDraft["base"];
   replaces?: Replaced;
+  restored?: Pick<Replaced, "text" | "restoration">;
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
@@ -203,7 +204,7 @@ function pendingPaste(text: string, id?: string): Chip {
   };
 }
 
-function reopened(saved: SavedDraft | null): SavedPart {
+function reopened(saved: SavedDraft | null): SavedPart & { restored: undefined } {
   const { text = "", excerpts = [], issue, from, base, replaces, files = [] } = saved ?? {};
   const oldest = Date.now() - pendingAttachmentKeepMs;
   const chips = files.map(({ file, since, again, pasted, pasteId }): Chip => {
@@ -215,8 +216,21 @@ function reopened(saved: SavedDraft | null): SavedPart {
   });
   for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
   const uncertainRemoval = saved?.uncertainRemoval;
-  return { text, excerpts, issue, from, base, replaces, chips, uncertainRemoval };
+  return {
+    text,
+    excerpts,
+    issue,
+    from,
+    base,
+    replaces,
+    chips,
+    uncertainRemoval,
+    restored: undefined,
+  };
 }
+
+export const hasOriginal = (text: string, original: string) =>
+  text === original || text.startsWith(original + "\n");
 
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
 
@@ -567,12 +581,23 @@ export class Draft {
     };
   };
 
-  update(change: Partial<DraftState>) {
+  update(change: Partial<DraftState>, start = Infinity) {
+    const { restored, replaces } = this.#state;
+    const changed = (words: string) =>
+      change.text !== undefined &&
+      words !== "" &&
+      (start < words.length || !hasOriginal(change.text, words));
     const hadUnsent = this.hasUnsent;
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
         ...(!change.text && { issue: undefined, from: undefined, base: undefined }),
+        ...(restored && !change.replaces && changed(restored.text) && { restored: undefined }),
+        ...(replaces &&
+          !replaces.changed &&
+          changed(replaces.text) && {
+            replaces: { ...replaces, changed: true as const },
+          }),
         insertion: undefined,
         uncertainRemoval: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),

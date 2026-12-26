@@ -113,37 +113,39 @@ export function SideChatView({ session }: { session: Session }) {
           </Menu>
         </div>
       )}
-      {open ? (
+      {chat ? (
         <SideConversation
-          key={open.id}
-          chat={open.id}
-          working={open.working}
+          key={chat.id}
+          chat={chat.id}
+          working={chat.working}
           session={session}
           ask={addExcerpt}
         >
-          {open.empty && (
+          {chat.deleted ? (
             <Quiet>
-              <p>{purpose}</p>
-              {open.costsMore && !open.working && (
-                <p className="text-small">
-                  The first answer reads this long conversation again, so it costs more.
-                </p>
-              )}
+              <p role="status">Side chat deleted</p>
+              <div className="flex gap-1.5">
+                <Button disabled={!online} onClick={() => void side.restore(chat.id)}>
+                  Undo
+                </Button>
+                <Button disabled={!online} onClick={() => void side.open()}>
+                  New side chat
+                </Button>
+              </div>
             </Quiet>
+          ) : (
+            chat.empty && (
+              <Quiet>
+                <p>{purpose}</p>
+                {chat.costsMore && !chat.working && (
+                  <p className="text-small">
+                    The first answer reads this long conversation again, so it costs more.
+                  </p>
+                )}
+              </Quiet>
+            )
           )}
         </SideConversation>
-      ) : chat ? (
-        <Quiet>
-          <p role="status">Side chat deleted</p>
-          <div className="flex gap-1.5">
-            <Button disabled={!online} onClick={() => void side.restore(chat.id)}>
-              Undo
-            </Button>
-            <Button disabled={!online} onClick={() => void side.open()}>
-              New side chat
-            </Button>
-          </div>
-        </Quiet>
       ) : (
         <Quiet>
           <p>{purpose}</p>

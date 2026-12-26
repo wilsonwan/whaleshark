@@ -517,3 +517,38 @@ test("a plan keeps the usual Ask action when this agent has no side chat", async
   expect(screen.getByRole("button", { name: "Ask about this" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
 });
+
+test("loading the first visible question from an earlier page keeps the reading position", async () => {
+  const { source, user } = await start();
+  const chat = await source.openSideChat("a");
+  if (!chat.ok) throw new Error(chat.failure.message);
+  const { id } = chat.value;
+  await source.askSideChat(id, "Earlier question");
+  await source.stopSideChat(id);
+  for (let i = 0; i < 60; i++) source.write(id, { ...reply, id: "part" + i, text: "Part " + i });
+  await shortcut();
+  const side = await panel();
+  const list = await within(side).findByRole("region", { name: "Side chat messages" });
+  list.scrollTop = -300;
+  await user.click(await within(list).findByText("Show earlier messages"));
+  await within(list).findByText("Earlier question");
+  expect(list.scrollTop).toBe(-300);
+});
+
+test("a side chat restored on another device reappears while the panel stays open", async () => {
+  const { source, user } = await start();
+  await shortcut();
+  const side = await panel();
+  await user.type(await box(), "Why?{Enter}");
+  await within(side).findByText(sideReply);
+  const chat = await source.openSideChat("a");
+  if (!chat.ok) throw new Error(chat.failure.message);
+  await act(async () => {
+    await source.deleteSideChat(chat.value.id);
+  });
+  await within(side).findByText("Side chat deleted");
+  await act(async () => {
+    await source.restoreSideChat(chat.value.id);
+  });
+  expect(await within(side).findByText(sideReply)).toBeTruthy();
+});

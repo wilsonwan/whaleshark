@@ -71,7 +71,7 @@ export function MessageField({
   capabilities: AgentCapabilities;
   target: GitTarget | null;
   value: string;
-  onChange: (next: string, chips?: readonly Chip[]) => void;
+  onChange: (next: string, chips?: readonly Chip[], start?: number) => void;
   /** Called for the send shortcut, or for Alt+Enter with `alt`. Not called for a key held down. */
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
@@ -115,7 +115,7 @@ export function MessageField({
   const suggestions = useSuggestions(
     field,
     value,
-    onChange,
+    paste.input,
     readOnly || offline ? null : target,
     agent,
     capabilities.commands,
@@ -144,7 +144,7 @@ export function MessageField({
     const { start, end } = pastedKey;
     setPastedKey(null);
     caret.current = start + text.length;
-    onChange(value.slice(0, start) + text + value.slice(end));
+    onChange(value.slice(0, start) + text + value.slice(end), undefined, start);
   };
   const putIn = (text: string) => {
     const element = field.current!;
@@ -152,7 +152,7 @@ export function MessageField({
     const after = value.slice(element.selectionEnd);
     const start = before + (/\S$/u.test(before) ? "\n" : "") + text;
     caret.current = start.length;
-    onChange(start + (/^\S/u.test(after) ? "\n" : "") + after);
+    onChange(start + (/^\S/u.test(after) ? "\n" : "") + after, undefined, element.selectionStart);
   };
   const add = (files: FileList | null) => {
     if (!files?.length || readOnly || taking !== null) return;

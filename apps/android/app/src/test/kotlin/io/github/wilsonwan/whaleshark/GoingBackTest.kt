@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -471,6 +472,18 @@ class GoingBackTest : ConversationFixture() {
         box.performTextReplacement("message 4")
         choose("undo-went-back")
         assertEquals("message 4", controls.draft.text)
+    }
+
+    @Test
+    fun undoKeepsAPasteThatReplacedTheReturnedParagraph() = runTest {
+        show()
+        hold("message 4")
+        choose("message-go-back")
+        box.performTextInputSelection(TextRange(0, "message 4".length))
+        box.performTextInput("Only run tests\n\nmessage 4")
+        assertEquals("Only run tests\n\nmessage 4", controls.draft.text)
+        choose("undo-went-back")
+        assertEquals("Only run tests\n\nmessage 4", controls.draft.text)
     }
 
     @Test

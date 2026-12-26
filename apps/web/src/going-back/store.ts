@@ -30,7 +30,6 @@ interface Going {
 
 const still: Going = { busy: false };
 const states = new WeakMap<SessionSource, Map<string, Going>>();
-const restored = new WeakMap<SessionSource, Map<string, ReturnType<typeof putBack>>>();
 const listeners = new Set<() => void>();
 
 const read = (source: SessionSource, session: string) => states.get(source)?.get(session) ?? still;
@@ -76,7 +75,12 @@ async function run(
 }
 
 /** Takes a message and all after it out of the conversation, and puts its words into the box. */
-export const goBack = (source: SessionSource, session: string, message: Message) =>
+export const goBack = (
+  source: SessionSource,
+  session: string,
+  message: Message,
+  items: readonly string[],
+) =>
   run(
     source,
     session,
@@ -84,10 +88,11 @@ export const goBack = (source: SessionSource, session: string, message: Message)
     (files) => source.goBack(session, message.id, files),
     () => {
       const draft = sessionDraft(source, session);
-      const earlier = restored.get(source)?.get(session);
-      if (earlier !== undefined) takeOut(draft, earlier);
-      const of = restored.get(source) ?? new Map<string, ReturnType<typeof putBack>>();
-      restored.set(source, of.set(session, putBack(draft, message)));
+      const { restored, replaces } = draft.read();
+      if (replaces && items.slice(items.indexOf(message.id)).includes(replaces.item))
+        draft.update({ replaces: undefined });
+      if (restored) takeOut(draft, restored);
+      putBack(draft, message);
       focusComposer(session, "end");
     },
   );
@@ -99,9 +104,12 @@ export const undoGoBack = (source: SessionSource, session: string) =>
     "undo",
     (files) => source.undoGoBack(session, files),
     () => {
-      const put = restored.get(source)?.get(session);
-      restored.get(source)?.delete(session);
-      if (put !== undefined) takeOut(sessionDraft(source, session), put);
+      const draft = sessionDraft(source, session);
+      const { restored } = draft.read();
+      if (restored) {
+        takeOut(draft, restored);
+        draft.update({ restored: undefined });
+      }
       focusComposer(session);
     },
   );
