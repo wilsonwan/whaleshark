@@ -26,7 +26,7 @@ export function GroupHeading({
   return (
     <li
       {...drag}
-      className="group/heading flex h-8 min-w-0 items-center gap-1.75 ps-(--sidebar-pad) pt-1 text-small text-muted not-first:mt-1.5 [&_svg]:shrink-0"
+      className="group/heading flex h-8 min-w-0 items-center gap-1.75 ps-(--sidebar-pad) pt-1 text-small text-muted not-first:mt-1.5 [@media(max-height:780px)]:h-7 [@media(max-height:780px)]:pt-0 [@media(max-height:780px)]:not-first:mt-0 [&_svg]:shrink-0"
     >
       {icon}
       <span role="heading" aria-level={2} className="min-w-0 flex-1 truncate">

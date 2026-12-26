@@ -202,21 +202,8 @@
 
 .session-item {
   content-visibility: auto;
-  contain-intrinsic-size: auto calc(var(--spacing) * 13.5);
+  contain-intrinsic-size: auto calc(var(--spacing) * 11.5);
   overflow-clip-margin: 6px;
-  anchor-scope: --session-title;
-}
-
-.session-title {
-  anchor-name: --session-title;
-}
-
-.after-session-title {
-  inset-inline-end: calc(var(--spacing) * 20);
-
-  @supports (anchor-name: --a) {
-    inset-inline: anchor(--session-title end) auto;
-  }
 }
 
 @container (height < 340px) {
@@ -238,10 +225,10 @@
 .session-card:has(.quick-actions):is(:hover, :has(:focus-visible), [data-actions]) {
   .quick-actions {
     display: flex;
+    z-index: 1;
   }
   .row-marks {
     visibility: hidden;
-    min-width: calc(var(--spacing) * 19);
   }
 }
 

@@ -56,7 +56,7 @@ export function SessionActions({
       {enabled && mounted && (
         <div
           className={
-            "quick-actions absolute top-1.25 right-1 hidden h-6 items-center rounded-row text-muted [&_svg]:size-3.5 " +
+            "quick-actions absolute top-0 right-6 hidden h-6 items-center rounded-row text-muted [&_svg]:size-3.5 " +
             (active ? "bg-chosen" : "bg-hover")
           }
         >

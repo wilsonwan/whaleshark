@@ -127,7 +127,7 @@ test("the sidebar groups the sessions of both computers under one heading, and n
   act(() => writeSavedSetting("sidebar.grouping", "project"));
   const sidebar = screen.getByRole("complementary", { name: "Sidebar", hidden: true });
   const headings = within(sidebar).getAllByRole("heading", { hidden: true });
-  expect(headings.map((heading) => heading.textContent)).toEqual(["atlas"]);
+  expect(headings.map((heading) => heading.textContent)).toEqual(["Sessions", "atlas"]);
   expect(within(sidebar).getAllByText(/^Work p[12]$/)).toHaveLength(2);
   expect(sidebar.querySelectorAll("[data-project-icon]")).toHaveLength(1);
 });

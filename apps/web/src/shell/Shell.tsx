@@ -390,7 +390,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <TopBar
         desktop={desktop}
         className={cx(
-          "box-content pt-2",
+          "box-content pt-2 [@media(max-height:780px)]:h-10 [@media(max-height:780px)]:pt-1",
           nightly &&
             "flex-nowrap @max-[19em]/sidebar:gap-0 @max-[19em]/sidebar:px-1 @max-[19em]/sidebar:[--icon-button-size:24px]",
         )}
@@ -416,7 +416,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         <div className="min-w-0 flex-1" />
         <HistoryButtons />
       </TopBar>
-      <div className="mx-(--sidebar-inset) mb-1.5 flex shrink-0 items-center gap-1">
+      <div className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 flex-wrap items-center gap-1">
         <Button
           aria-label={newSession.title}
           title={
@@ -424,33 +424,39 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
           }
           onClick={() => runCommand(newSession)}
           className={cx(
-            "@container flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-line bg-control px-2.5",
+            "@container flex h-9 min-w-[7.5em] flex-1 items-center gap-1.5 rounded-full border border-line bg-control px-1.5",
             "text-left text-ui font-medium text-primary transition-colors hover:bg-control-hover",
             "[&_svg]:size-(--sidebar-icon) [&_svg]:shrink-0",
           )}
         >
-          <Plus />
-          <span className="min-w-0 truncate">{newSession.title}</span>
-          {newSession.shortcut && (
-            <KeyHint className="ml-auto bg-transparent px-0 @max-[9.75rem]:hidden">
-              {newSession.shortcut}
-            </KeyHint>
-          )}
+          <Plus className="@max-[8em]:hidden" />
+          <span className="flex h-full min-w-0 flex-1 flex-wrap items-center gap-x-1.5 overflow-hidden">
+            <span className="flex h-full shrink-0 items-center whitespace-nowrap">
+              {newSession.title}
+            </span>
+            {newSession.shortcut && (
+              <KeyHint className="ml-auto h-full bg-transparent px-0">
+                {newSession.shortcut}
+              </KeyHint>
+            )}
+          </span>
         </Button>
-        <IconButton
-          label="Add folder"
-          icon={<FolderPlus />}
-          onClick={() => runCommand(addProject)}
-        />
-        <IconButton
-          ref={search}
-          label="Search"
-          aria-haspopup="dialog"
-          icon={<Search />}
-          shortcut={palette.shortcut}
-          onClick={() => runCommand(palette)}
-        />
-        <SortFilterButton />
+        <div className="ml-auto flex items-center gap-1">
+          <IconButton
+            label="Add folder"
+            icon={<FolderPlus />}
+            onClick={() => runCommand(addProject)}
+          />
+          <IconButton
+            ref={search}
+            label="Search"
+            aria-haspopup="dialog"
+            icon={<Search />}
+            shortcut={palette.shortcut}
+            onClick={() => runCommand(palette)}
+          />
+          <SortFilterButton />
+        </div>
       </div>
       <SidebarNavigation view={view} />
       <SidebarMissions view={view} />
@@ -460,7 +466,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </div>
       <JoinedNotice />
       <MetNotice />
-      <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset)">
+      <div className="flex h-11 shrink-0 items-center gap-1 px-(--bar-inset) [@media(max-height:780px)]:h-9">
         <IconButton
           label={update ? `Settings, ${update.words}` : "Settings"}
           icon={

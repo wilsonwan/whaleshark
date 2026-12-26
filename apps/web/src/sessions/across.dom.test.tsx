@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { renderApp } from "../test/app";
@@ -124,7 +125,7 @@ const row = (title: string) => {
 
 test("the row names the other computer, and the line in the conversation opens it", async () => {
   start();
-  expect(within(row("Plan it")).getByText("A subagent needs you: Approval")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "A subagent needs you: Approval" })).toBeTruthy();
   await act(async () => fireEvent.click(row("Plan it")));
   expect(within(row("Build the app")).getByText("Desk")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "1 running" }));
@@ -142,4 +143,25 @@ test("a computer that is away says so in both places, without a way to stop ther
   expect(within(row("Build the app")).getByTitle("Desk is not connected")).toBeTruthy();
   expect(await screen.findByText("Desk is away")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stop Build the app" })).toBeNull();
+});
+
+test("only duplicate titles on different computers need the computer outside machine groups", () => {
+  const { source } = start();
+  act(() =>
+    source.put({
+      sessions: [
+        session("one", { machine: lamp, title: "Build" }),
+        session("two", { machine: desk, title: "Build" }),
+        session("three", { machine: lamp, title: "Read" }),
+        session("four", { machine: lamp, title: "Read" }),
+      ],
+    }),
+  );
+  const labels = () =>
+    [...document.querySelectorAll('[data-computer="connected"]')]
+      .map((node) => node.textContent)
+      .sort();
+  expect(labels()).toEqual(["Desk", "Lamp"]);
+  act(() => writeSavedSetting("sidebar.grouping", "machine"));
+  expect(labels()).toEqual([]);
 });

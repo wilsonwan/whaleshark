@@ -161,9 +161,9 @@ test("the head of a session lists its guests, and takes a link back at once", as
 test("the row and the head say when somebody watches now", async () => {
   const { hub, open } = await openSessions();
   await open(0);
-  expect(screen.queryByRole("img", { name: "A guest watches now" })).toBeNull();
+  expect(screen.queryByRole("button", { description: /A guest watches now/ })).toBeNull();
   await act(async () => hub.tell({ links: [hub.linkOf(plain, "Maren", { watching: 1 })] }));
-  expect(screen.getByRole("img", { name: "A guest watches now" })).toBeTruthy();
+  expect(screen.getByRole("button", { description: /A guest watches now/ })).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "1 guest can look in, watching now" }).dataset["watched"],
   ).toBe("true");

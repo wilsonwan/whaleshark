@@ -10,8 +10,11 @@ import { HoverCard, HoverFact } from "../ui/HoverCard";
 import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useIssueLink } from "./issue-link";
-import { sentenceOf, TitleText } from "./look";
-import type { Session, SummaryKind } from "./model";
+import { rowSentence, TitleText } from "./look";
+import { WatchedMark } from "../guests";
+import { PinMark, waitingText } from "./SessionRow";
+import type { waitingBelow } from "./arrangement";
+import type { Session } from "./model";
 import { useOrigin } from "./Origin";
 import { pullRequestLook } from "./pull-request-look";
 import { linkedItemIcons, type LinkedItem } from "./linked-items";
@@ -55,7 +58,9 @@ export interface SessionCardProps {
   facts: SessionFacts | undefined;
   worktree: Session["worktree"];
   subagents: number;
-  waiting: SummaryKind | undefined;
+  time: string;
+  running: number;
+  waiting: ReturnType<typeof waitingBelow>;
 }
 
 function CardContent({
@@ -65,11 +70,13 @@ function CardContent({
   facts,
   worktree,
   subagents,
+  time,
+  running,
   waiting,
 }: SessionCardProps) {
   const launcher = useOrigin(session.startedBy, session.project);
   const own = useOwnLinks(session);
-  const { text, tone } = sentenceOf(session, waiting);
+  const { text, tone } = rowSentence(session);
   const branch = worktree?.branch ?? facts?.branch;
   const model = facts?.model ?? session.model;
   const links = facts?.links;
@@ -78,7 +85,10 @@ function CardContent({
   return (
     <>
       <span className="text-ui font-semibold wrap-anywhere">
-        <TitleText title={session.title} />
+        <span>
+          <TitleText title={session.title} />
+        </span>{" "}
+        <span className="text-meta font-normal text-muted">{time}</span>
       </span>
       <span
         className={cx(
@@ -90,6 +100,15 @@ function CardContent({
           <Revealed text={text} />
         </bdi>
       </span>
+      {waiting && (
+        <HoverFact icon={<Bot aria-hidden />}>
+          <span className="text-appr-badge-fg">
+            <Revealed text={waitingText(waiting)} />
+          </span>
+        </HoverFact>
+      )}
+      {session.pinnedAt !== null && <HoverFact icon={<PinMark />}>Pinned</HoverFact>}
+      <WatchedMark session={session.id} />
       <HoverFact icon={<ProjectIcon project={session.project} name={project} size="size-3.5" />}>
         <Revealed text={project} />
       </HoverFact>
@@ -135,10 +154,12 @@ function CardContent({
       {subagents > 0 && (
         <HoverFact icon={<Bot aria-hidden />}>
           {subagents} {subagents === 1 ? "subagent" : "subagents"}
+          {running > 0 && `, ${running} running`}
         </HoverFact>
       )}
       {(links?.length || own.length > 0) && (
         <span className="mt-1 flex flex-col gap-1.5 border-t border-line pt-2">
+          {links?.length && session.links && session.links.pulls > 1 ? own : null}
           {links?.length
             ? links
                 .slice(0, maxLinks)

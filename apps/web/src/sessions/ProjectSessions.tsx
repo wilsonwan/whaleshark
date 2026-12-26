@@ -46,7 +46,6 @@ export function ProjectSessions({ entry }: { entry: JoinedProject }) {
               worktree={session.worktree}
               machine={state?.machines.find(({ id }) => id === session.machine)}
               now={now}
-              grouped
               current={false}
               tabbable
               onOpen={() => openSession(source, session)}
