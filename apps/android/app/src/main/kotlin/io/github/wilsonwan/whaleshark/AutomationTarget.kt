@@ -37,17 +37,14 @@ private class FormPlace(
         get() = target.worktree ?: bases?.worktreeByDefault ?: false
 
     override val base
-        get() = if (worktree) target.base ?: bases?.default else null
+        get() = if (worktree) target.base ?: bases?.default?.let(::initialBase) else null
 
     override fun choose(worktree: Boolean) = change(target.copy(worktree = worktree))
 
-    override fun choose(base: Base) =
-        change(
-            target.copy(
-                worktree = true,
-                base = if (base is Base.Remote) base.copy(fetch = fetch()) else base,
-            )
-        )
+    private fun initialBase(base: Base) =
+        if (base is Base.Remote) base.copy(fetch = fetch()) else base
+
+    override fun choose(base: Base) = change(target.copy(worktree = true, base = initialBase(base)))
 
     override fun retry() = offers.retry()
 }

@@ -52,6 +52,14 @@ describe("what the conversation reads", () => {
     ]);
   });
 
+  test("inline code keeps comparisons and signs and omits addresses", () => {
+    const reply =
+      "Retry when `count <= -5` or `count >= 10`. Open `https://example.com/report` and retry.";
+    expect(answerUnits(reply, "full").map((unit) => unit.text)).toEqual([
+      "Retry when count <= -5 or count >= 10. Open and retry.",
+    ]);
+  });
+
   test("the first part stops after enough words and says the rest is on screen", () => {
     const long = Array.from(
       { length: 8 },

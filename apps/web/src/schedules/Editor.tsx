@@ -10,6 +10,7 @@ import { memoryFor, newMachine, pickedIn } from "../new-session/memory";
 import { useModelsOf, usePreset } from "../new-session/starting";
 import { offered } from "../new-session/WorktreeChoice";
 import { modeItems, modeName, isPermissionMode, type PermissionMode } from "../permissions";
+import { useSavedSetting } from "../saved-settings";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   useSource,
@@ -222,7 +223,10 @@ export function Editor({
   );
   const needsCommit = bases !== null && needsFirstCommit(bases);
   const worktree = place.worktree ?? (!needsCommit && bases?.defaults.worktreeByDefault) ?? false;
-  const base = place.base ?? bases?.default;
+  const [fetchFirst] = useSavedSetting("newSession.fetchFirst");
+  const initialBase = (value: Base | undefined) =>
+    value?.kind === "remote" ? { ...value, fetch: fetchFirst } : value;
+  const base = place.base ?? initialBase(bases?.default);
   const script = own.script ?? original?.check?.script ?? draft?.script ?? "";
   const useScript = own.useScript ?? (!!original?.check || !!draft?.script);
   const text = useScript ? preserve(script, original?.check?.script) : undefined;
@@ -255,8 +259,6 @@ export function Editor({
         return fail("agent", "Choose an available model and thinking level.");
       if (worktree && (!bases || !base || !offered(bases, base)))
         return fail("worktree", "Choose an available worktree base.");
-      const selectedBase =
-        base?.kind === "remote" && !place.base ? { ...base, fetch: base.fetch !== false } : base;
       target = {
         kind,
         project: raw(project),
@@ -265,8 +267,7 @@ export function Editor({
         ...(sentModel && { model: sentModel }),
         ...(level && { thinkingLevel: level }),
         ...(fast && { fast }),
-        ...(worktree &&
-          selectedBase && { worktree: { base: selectedBase, ...(hint && { hint }) } }),
+        ...(worktree && base && { worktree: { base, ...(hint && { hint }) } }),
       };
     }
     const value: Definition = {
@@ -425,7 +426,7 @@ export function Editor({
                         bases={bases}
                         value={base}
                         disabled={false}
-                        onChange={(value) => aim({ base: value ?? undefined })}
+                        onChange={(value) => aim({ base: initialBase(value ?? undefined) })}
                       />
                       {base.kind === "remote" && (
                         <Checkbox
