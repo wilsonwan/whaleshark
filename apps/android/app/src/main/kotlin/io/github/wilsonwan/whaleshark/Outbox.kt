@@ -42,6 +42,7 @@ internal data class UnsentMessage(
     val sentWithKey: Boolean = false,
     val replaceThrough: Long? = null,
     val returnToNew: Boolean? = null,
+    val agent: String? = null,
 ) {
     val text
         get() = content.excerpts.with(content.text)
@@ -201,6 +202,7 @@ internal class OutboxFiles(folder: () -> File) {
                 put("delivery", message.delivery?.name)
                 put("state", message.state.name)
                 put("project", message.project)
+                put("agent", message.agent)
                 put("archived", message.archived)
                 put("hidden", message.hidden || masked != message.content)
                 put("replaces", message.replaces)
@@ -230,6 +232,7 @@ internal class OutboxFiles(folder: () -> File) {
                     message.text("sentWithKey") == "true",
                     message.text("replaceThrough")?.toLongOrNull(),
                     message.text("returnToNew")?.toBooleanStrictOrNull(),
+                    message.text("agent"),
                 )
             }
 }

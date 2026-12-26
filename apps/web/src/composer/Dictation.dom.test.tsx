@@ -8,7 +8,7 @@ import { createMachinesStore } from "../machines";
 import { fakeMachines, sshSummary } from "../test/machines";
 import { createWorkspace } from "../machines/workspace";
 import { createMockSource } from "../sessions/mock";
-import { failed, ok, type Outcome } from "../sessions";
+import { expiredAttachmentText, failed, ok, type Outcome } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { createAgentSource, deferred, openSession } from "../test/agents";
 import {
@@ -21,7 +21,7 @@ import {
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { userItem } from "../test/timeline";
-import { draftFor, setDraft, uploaded } from "./drafts";
+import { Draft, draftFor, setDraft, uploaded } from "./drafts";
 import { hush, voice } from "../test/sound";
 import { restoreRealTimers } from "../test/timers";
 
@@ -1227,7 +1227,11 @@ describe("away from its box", () => {
 describe("sending a recording as it is", () => {
   const chip = () => screen.getByRole("group", { name: /^Recording\.wav/ });
 
-  async function setupRecording(model: string | null, pieces = ["Hello", "world"]) {
+  async function setupRecording(
+    model: string | null,
+    pieces = ["Hello", "world"],
+    desktop?: NonNullable<Parameters<typeof renderApp>[0]>["desktop"],
+  ) {
     const source = createMockSource({
       projects: [project("p1")],
       sessions: [session("a", { model })],
@@ -1248,7 +1252,7 @@ describe("sending a recording as it is", () => {
     });
     const send = vi.spyOn(source, "send");
     const upload = vi.spyOn(source, "uploadRecording");
-    renderApp({ source, dictation });
+    renderApp({ source, dictation, desktop });
     await openSession("a");
     await screen.findByRole("button", { name: /^(Record|Dictate)$/ });
     const tick = async () =>
@@ -1276,6 +1280,68 @@ describe("sending a recording as it is", () => {
       chunk: () => chunk(new Int16Array(16_000)),
     };
   }
+
+  test("closing asks before discarding a failed recording", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const desktop = fakeDesktopWindow().window;
+    const { chunk, upload } = await setupRecording("sample-ear", undefined, { window: desktop });
+    upload.mockResolvedValueOnce(failed("Interrupted"));
+    await click("Record");
+    await act(async () => chunk());
+    await click("Stop recording");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const event = new Event("beforeunload", { cancelable: true });
+    await act(async () => {
+      window.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(desktop.close).not.toHaveBeenCalled();
+  });
+
+  test.each([true, false])(
+    "closing waits for the recording to reach the saved draft with timeout=%s",
+    async (timeout) => {
+      writeSavedSetting("dictation.sendRecordings", true);
+      const desktop = fakeDesktopWindow().window;
+      const { source, chunk, upload } = await setupRecording("sample-ear", undefined, {
+        window: desktop,
+      });
+      const pending = deferred<Awaited<ReturnType<typeof source.uploadRecording>>>();
+      upload.mockReturnValueOnce(pending.promise);
+      await click("Record");
+      await act(async () => chunk());
+      vi.useFakeTimers();
+      onTestFinished(restoreRealTimers);
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      await act(async () => {
+        window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(upload).toHaveBeenCalledOnce();
+      expect(desktop.close).not.toHaveBeenCalled();
+      if (timeout) {
+        await act(() => vi.advanceTimersByTimeAsync(5000));
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(desktop.close).not.toHaveBeenCalled();
+      }
+      await act(async () => {
+        pending.resolve(
+          ok({
+            id: "recording",
+            name: "Recording.wav",
+            kind: "audio",
+            mediaType: "audio/wav",
+            size: 32044,
+            durationMs: 1000,
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(desktop.close).toHaveBeenCalledTimes(timeout ? 0 : 1);
+      expect(new Draft({ session: "a", machine: "local" }).read().chips[0]?.state).toBe("ready");
+    },
+  );
 
   function fillAttachments(count = 10, size = 1) {
     const chips = uploaded(
@@ -1337,6 +1403,23 @@ describe("sending a recording as it is", () => {
     await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
   });
 
+  test("Undo restores a retryable recording when conversion finishes before upload", async () => {
+    const { source, tick, pending } = await recoverWhileUploading();
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    await click("Turn into text");
+    await waitFor(() => writing());
+    await tick();
+    expect(field().value).toBe("Hello");
+    fireEvent.keyDown(field(), { key: "z", metaKey: true });
+    await act(async () => pending.resolve(failed("Interrupted")));
+    expect(field().value).toBe("");
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
+    await retry();
+    await waitFor(() => expect(chip().getAttribute("aria-label")).toMatch(/recording, ready$/));
+  });
+
   test("a recovered recording that finishes uploading during conversion is replaced by its words", async () => {
     const { source, tick, pending } = await recoverWhileUploading();
     await act(async () => {
@@ -1360,6 +1443,17 @@ describe("sending a recording as it is", () => {
     await tick();
     expect(field().value).toBe("Hello");
     expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+  });
+
+  test("an expired recording can be uploaded again after Send", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { send, upload, record } = await setupRecording("sample-ear");
+    await record();
+    send.mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
+    await click("Send");
+    expect(chip().getAttribute("aria-label")).toMatch(/recording, failed$/);
+    await retry();
+    expect(upload.mock.calls[1]?.[1]).toBe(upload.mock.calls[0]?.[1]);
   });
 
   test("Try again checks the limit and uploads only after room is made", async () => {
@@ -1386,7 +1480,7 @@ describe("sending a recording as it is", () => {
     const { source } = await setup();
     const upload = vi.spyOn(source, "uploadRecording");
     const wav = encodeWav([new Int16Array(16_000)]);
-    const clip = { wav, durationMs: 1000, levels: [1] };
+    const clip = { id: "recording", wav, durationMs: 1000, levels: [1] };
     const file = { name: "Recording.wav", size: wav.length, kind: "audio" } as const;
     const draft = draftFor("a", "local");
     act(() => {
@@ -1465,6 +1559,63 @@ describe("sending a recording as it is", () => {
     await goTo("a");
     expect(chip()).toBeTruthy();
     expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("a recording removed while loading never starts playing", async () => {
+    const { source } = await setupRecording("sample-ear");
+    const pending = deferred<Outcome<Uint8Array>>();
+    const read = vi.spyOn(source, "readRecording").mockReturnValue(pending.promise);
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }),
+    );
+    act(() =>
+      draftFor("a", "local").update({
+        chips: uploaded([
+          {
+            id: "one",
+            name: "Recording.wav",
+            kind: "audio",
+            durationMs: 1000,
+            size: 10,
+            mediaType: "audio/wav",
+          },
+        ]),
+      }),
+    );
+    await click("Play the recording, 0:01");
+    expect(read).toHaveBeenCalledOnce();
+    await click("Remove Recording.wav");
+    await act(async () => pending.resolve(ok(new Uint8Array(10))));
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  test("removing the first recording releases its player before playing the second", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { record, chunk } = await setupRecording("sample-ear");
+    await record();
+    await click("Record");
+    await act(async () => chunk());
+    await click("Stop recording");
+    const create = vi.fn(() => "blob:x");
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    await act(async () =>
+      fireEvent.click(screen.getAllByRole("button", { name: "Play the recording, 0:01" })[0]!),
+    );
+    const audio = play.mock.instances[0];
+    if (!(audio instanceof HTMLMediaElement)) throw new Error("Missing player");
+    fireEvent.ended(audio);
+    await act(async () =>
+      fireEvent.click(screen.getAllByRole("button", { name: "Remove Recording.wav" })[0]!),
+    );
+    await click("Play the recording, 0:01");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(revoke).toHaveBeenCalledOnce();
+    await click("Remove Recording.wav");
   });
 
   test("with the setting on and a model that hears, stopping attaches the recording, which can be removed, goes only with Send and plays from the conversation", async () => {
@@ -1606,6 +1757,7 @@ describe("sending a recording as it is", () => {
   test("a model changed to one that cannot hear says so, holds Send, and turns the recording into text", async () => {
     writeSavedSetting("dictation.sendRecordings", true);
     const { source, send, tick, record } = await setupRecording("sample-ear");
+    fillAttachments(1);
     await record();
     await act(async () => {
       await source.setModel("a", null, null);
@@ -1628,6 +1780,9 @@ describe("sending a recording as it is", () => {
       expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
     });
     expect(screen.queryByText(/cannot hear recordings/)).toBeNull();
+    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(field().value).toBe("Note");
+    expect(draftFor("a", "local").read().chips[1]?.clip).toBeDefined();
   });
 });
 

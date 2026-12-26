@@ -9,7 +9,7 @@ import {
   setToolsWide,
   subscribeOverlays,
 } from "../shell";
-import { newSessionKey, type Draft } from "./drafts";
+import { hasUnsavedRecording, newSessionKey, type Draft } from "./drafts";
 
 /** The most the window waits for the last words before it closes. */
 export const closingLimitMs = 5_000;
@@ -248,21 +248,33 @@ export const useAway = () =>
     () => away,
   );
 
-/**
- * Holds a closing window until the last words are in their box, and then closes it. A second
- * attempt goes through. Without a `window`, the browser asks the person.
- */
+const recordingAtRisk = () =>
+  entries.some((entry) => !entry.dictation && !entry.over) || hasUnsavedRecording();
+
+/** A second close can skip waiting for words. Discarding unsaved audio requires confirmation. */
 export function useFinishBeforeClosing(window: { close(): void } | undefined) {
   useEffect(() => {
-    let asked = false;
+    let waiting = false;
+    let closing = false;
     const hold = (event: BeforeUnloadEvent) => {
-      const finished = asked ? undefined : finishOngoing();
-      if (!finished) return;
+      if (closing) return;
+      if (waiting) {
+        if (recordingAtRisk()) event.preventDefault();
+        return;
+      }
+      const finished = finishOngoing();
+      if (!finished && !recordingAtRisk()) return;
       event.preventDefault();
       if (!window) return;
-      asked = true;
+      waiting = true;
       const limit = new Promise<void>((resolve) => setTimeout(resolve, closingLimitMs));
-      void Promise.race([finished, limit]).then(() => setTimeout(() => window.close()));
+      void Promise.race([finished, limit]).then(() => {
+        waiting = false;
+        if (recordingAtRisk() && !globalThis.confirm("The recording is not saved. Close anyway?"))
+          return;
+        closing = true;
+        setTimeout(() => window.close());
+      });
     };
     globalThis.addEventListener("beforeunload", hold);
     return () => globalThis.removeEventListener("beforeunload", hold);

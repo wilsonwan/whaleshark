@@ -231,10 +231,11 @@ export function Composer({
       replaces,
       again,
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
-    spans?: readonly Span[],
+    originalSpans?: readonly Span[],
     next = false,
   ) => {
     const at = Date.now();
+    const recordings = draft.read().chips.filter((chip) => chip.clip);
     const saved = unsent.add(
       {
         key: newKey(),
@@ -245,11 +246,13 @@ export function Composer({
         files,
         state: "waiting",
         project: session.project,
+        agent: session.agent,
         ...(archived && { archived }),
         ...(replaces && { replaces, replaceThrough: source.timelinePosition(id, "visible") ?? 0 }),
         ...(again?.length && { again }),
       },
-      (outcome) => {
+      (outcome, { text, files, originalKey }) => {
+        const spans = originalKey ? undefined : originalSpans;
         const draft = draftFor(id, machine);
         if (outcome.ok) {
           if (!spans?.length) return;
@@ -279,7 +282,10 @@ export function Composer({
               end: span.end + shift,
             })),
           ].slice(-spanLimit),
-          chips: [...backAgain(uploaded(files, outcome.failure), again), ...current.chips],
+          chips: [
+            ...backAgain(uploaded(files, outcome.failure, recordings), again),
+            ...current.chips,
+          ],
           ...(replaces && !current.replaces && { replaces }),
           failure: outcome.failure.message,
         });
@@ -289,16 +295,16 @@ export function Composer({
             if (field.current) openAfterSend(session);
           }
         : undefined,
-      !spans,
+      !originalSpans,
     );
     if (!saved) {
       draft.update({
-        ...(!spans && { text, chips: backAgain(uploaded(files), again), taking: null }),
+        ...(!originalSpans && { text, chips: backAgain(uploaded(files), again), taking: null }),
         failure: "The message could not be saved for sending. Free some space and try again.",
       });
       return;
     }
-    if (spans) {
+    if (originalSpans) {
       draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
       field.current?.focus();
     }

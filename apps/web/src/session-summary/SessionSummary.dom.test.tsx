@@ -2,7 +2,13 @@ import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { commandById } from "../commands";
-import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
+import {
+  agentWith,
+  allCapabilities,
+  sampleModels,
+  createAgentSource,
+  deferred,
+} from "../test/agents";
 import {
   createMockGitSource,
   createMockSource,
@@ -195,10 +201,15 @@ test("the button hides the card for every session, warns while the context is ne
   expect(newSessionView()).toBeNull();
 });
 
-function showLimits(percentUsed: number | null, resetsAt: number | null, delay?: Promise<void>) {
+function showLimits(
+  percentUsed: number | null,
+  resetsAt: number | null,
+  delay?: Promise<void>,
+  model: string | null = null,
+) {
   const source = createMockSource({
     projects: [project("p1")],
-    sessions: [session("s1", { agent: "claudecode" })],
+    sessions: [session("s1", { agent: "claudecode", model })],
   });
   vi.spyOn(source, "listAgents").mockResolvedValue(
     ok([agentWith("claudecode", { ...allCapabilities, limits: true })]),
@@ -474,3 +485,17 @@ test("the current step quotes the plan in the message the agent gets", async () 
   await user.type(screen.getByLabelText("Message"), "When?{Enter}");
   expect(send).toHaveBeenCalledWith("s1", "From the plan:\n\n> Map the route\n\nWhen?", "start");
 });
+
+test.each([null, "default"])(
+  "the meter counts the default model allowance with model %s",
+  async (model) => {
+    useFakeClock();
+    const { source } = showLimits(5, T0 + hour, undefined, model);
+    vi.spyOn(source, "listModels").mockResolvedValue(
+      ok([{ ...sampleModels[1]!, id: "claude-fable" }]),
+    );
+    await openSession("s1");
+    await within(card()!).findByRole("button", { name: /% left/ });
+    expect(card()!.textContent).toContain("Other 0% left");
+  },
+);

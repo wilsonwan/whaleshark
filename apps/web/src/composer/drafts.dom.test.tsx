@@ -26,6 +26,7 @@ import {
 } from "./draft-store";
 import {
   Draft,
+  unsentReporters,
   draftFor,
   dropMissingDrafts,
   followDrafts,
@@ -114,6 +115,57 @@ test.each(["count", "characters"])(
 describe("paste recovery", () => {
   const paste = (text: string) => ({ id: "paste", text, lines: 1, start: 0, end: 0, into: "" });
   const quote = { kind: "quote", source: "You", text: "a quote" } as const;
+  test.each(["follow", "merge", "finish", "masked"])(
+    "a removed pending paste stays removed with %s",
+    (action) => {
+      vi.useFakeTimers();
+      onTestFinished(restoreRealTimers);
+      const chip = {
+        state: "uploading",
+        file: { name: file.name, kind: file.kind, size: 5001 },
+        controller: new AbortController(),
+        paste: paste("a".repeat(5001)),
+      } as const;
+      const local = { state: "uploading", file, controller: new AbortController() } as const;
+      a().update({
+        text: action === "masked" ? "ghp_" + "a1B2".repeat(9) : "",
+        chips: [chip, local],
+      });
+      const other = new Draft({ machine, session: "a" });
+      other.remove(other.read().chips[0]!);
+      if (action === "follow") a().follow();
+      if (action === "merge") a().update({ text: "Keep" });
+      a().finish(chip, { state: "ready", file });
+      other.follow();
+      expect(other.read().chips).toEqual([]);
+      expect(chip.controller.signal.aborted).toBe(true);
+      expect(a().read().chips).toEqual([local]);
+    },
+  );
+
+  test("after storage cleanup and a second window edit only the removed paste stops", () => {
+    const upload = (id: string, size: number) =>
+      ({
+        state: "uploading",
+        file: { name: file.name, kind: file.kind, size },
+        controller: new AbortController(),
+        paste: { ...paste("x".repeat(size)), id },
+      }) as const;
+    const removed = upload("removed", 5001);
+    const kept = upload("kept", mostSavedCharacters - 6000);
+    a().update({ text: "Explain", chips: [removed, kept] });
+    draftFor("c", machine).update({ text: "y".repeat(2000) });
+    const other = new Draft({ machine, session: "a" });
+    expect(other.read().chips.map((chip) => chip.paste?.id)).toEqual(["removed"]);
+    other.update({ text: "Explain this" });
+    other.remove(other.read().chips[0]!);
+    a().follow();
+    expect(kept.controller.signal.aborted).toBe(false);
+    expect(removed.controller.signal.aborted).toBe(true);
+    a().finish(kept, { state: "ready", file });
+    expect(a().read().chips).toMatchObject([{ state: "ready", paste: { id: "kept" } }]);
+  });
+
   test.each(["uploading", "failed"] as const)(
     "a paste survives restart when its upload state is %s",
     (state) => {
@@ -1225,3 +1277,13 @@ test.each(["count", "size"])(
     expect(blockedBy(a().read().chips)).toBeUndefined();
   },
 );
+
+test("comments alone tell the server the draft has unsent work", () => {
+  const report = vi.fn();
+  unsentReporters.add(report);
+  onTestFinished(() => {
+    unsentReporters.delete(report);
+  });
+  expect(a().saveExcerpt({ kind: "comments", source: "review", text: "Keep this" })).toBe(true);
+  expect(report).toHaveBeenCalledExactlyOnceWith(machine);
+});

@@ -190,7 +190,12 @@ export function AttachmentChips({
     >
       {chips.map((chip, index) => (
         <AttachmentChip
-          key={chip.paste?.id ?? index}
+          key={
+            chip.clip?.id ??
+            (chip.file.kind === "audio" && "id" in chip.file
+              ? chip.file.id
+              : (chip.paste?.id ?? index))
+          }
           chip={chip}
           putIn={putIn}
           remove={remove}
