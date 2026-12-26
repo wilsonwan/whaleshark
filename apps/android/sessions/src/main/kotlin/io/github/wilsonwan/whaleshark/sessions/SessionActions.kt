@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
+import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
@@ -735,6 +736,8 @@ class SessionActions(
                         replaces,
                         replaceThrough,
                         places(quotes),
+                        quickReply =
+                            delivery == Delivery.STEER && QUICK_REPLIES in connection.features,
                     ),
                     writeOn = connection,
                     work = sending,
@@ -780,7 +783,12 @@ class SessionActions(
 
         suspend fun sendQueued(session: String, entry: String, revision: Long? = null) =
             client.call(
-                sendQueuedMessage(session, entry, expectedRevision(revision)),
+                sendQueuedMessage(
+                    session,
+                    entry,
+                    expectedRevision(revision),
+                    quickReply = QUICK_REPLIES in connection.features,
+                ),
                 writeOn = connection,
             )
 

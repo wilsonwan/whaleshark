@@ -1,12 +1,31 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SideChatsTest {
+    @Test
+    fun quickRepliesCarryTheMessageTheyAnswer() {
+        val name = "quickReplies.changed"
+        val raw = ExportedExamples.table("events").objects(name).first()
+        assertEquals(
+            QuickReply(
+                raw.str("session"),
+                raw.str("message"),
+                raw.str("text"),
+                raw.flag("complete"),
+            ),
+            readQuickReply(Event(name, raw)),
+        )
+        assertNull(readQuickReply(Event(name, JsonObject(emptyMap()))))
+        val oversized = JsonObject(raw + ("text" to JsonPrimitive("x".repeat(8193))))
+        assertNull(readQuickReply(Event(name, oversized)))
+    }
+
     private fun assertSame(raw: JsonObject, chat: SideChat) =
         assertEquals(
             SideChat(

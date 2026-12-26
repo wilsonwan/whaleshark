@@ -15,6 +15,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ModelPreferencesTest {
+    @Test
+    fun quickRepliesDefaultToClaudeCodeAndOpenCodeUnlessChanged() {
+        for (agent in listOf("claudecode", "opencode", "codex", "pi", "other")) {
+            assertEquals(
+                agent in listOf("claudecode", "opencode"),
+                quickRepliesEnabled(agent, emptyMap()),
+            )
+            for (enabled in listOf(true, false)) assertEquals(
+                enabled,
+                quickRepliesEnabled(agent, mapOf(agent to enabled)),
+            )
+        }
+    }
+
     private fun model(id: String, provider: String? = null, added: Boolean = false) =
         AgentModel(id, "Name $id", null, false, emptyList(), null, provider, added = added)
 
@@ -138,6 +152,75 @@ class ModelPreferencesTest {
 }
 
 class AgentPageTest : ShellFixture() {
+    private val withReplies =
+        FakeMachine.settings("quickReplies" to buildJsonObject { put("pi", false) })
+
+    @Test
+    fun quickRepliesChangeOnlyThisAgent() = runTest {
+        val fake =
+            connected(
+                withReplies,
+                listOf("quick-replies"),
+                capable("fake", "steer", "sideChat"),
+            )
+        tag("quick-replies")
+            .assertIsOff()
+            .assertTextContains("Quick replies while it works")
+            .assertTextContains(
+                "Codex and Pi read the whole conversation again for each quick reply, which can cost much more."
+            )
+            .performClick()
+        settle()
+        tag("quick-replies").assertIsOn()
+        assertEquals(
+            """{"quickReplies":{"pi":false,"fake":true}}""",
+            fake.params("settings.update").single().toString(),
+        )
+    }
+
+    @Test
+    fun rejectedQuickReplyChangeExplainsWhyAndAllowsRetry() = runTest {
+        val fake =
+            connected(withReplies, listOf("quick-replies"), capable("fake", "steer", "sideChat"))
+        fake.failNext("settings.update", "permission_denied", "Cannot change quick replies")
+        tag("quick-replies").performClick()
+        settle()
+        tag("quick-replies").assertIsOff()
+        compose.onNodeWithText("Cannot change quick replies").assertIsDisplayed()
+        tag("quick-replies").performClick()
+        settle()
+        tag("quick-replies").assertIsOn()
+        compose.onNodeWithText("Cannot change quick replies").assertDoesNotExist()
+    }
+
+    @Test
+    fun olderServersOfferNoQuickReplies() = runTest {
+        connected(withReplies, agent = capable("fake", "steer", "sideChat"))
+        tag("quick-replies").assertDoesNotExist()
+    }
+
+    @Test
+    fun serversWithoutTheSettingOfferNoSwitch() = runTest {
+        connected(
+            FakeMachine.settings(),
+            listOf("quick-replies"),
+            capable("fake", "steer", "sideChat"),
+        )
+        tag("quick-replies").assertDoesNotExist()
+    }
+
+    @Test
+    fun quickRepliesNeedSteering() = runTest {
+        connected(withReplies, listOf("quick-replies"), capable("fake", "sideChat"))
+        tag("quick-replies").assertDoesNotExist()
+    }
+
+    @Test
+    fun quickRepliesNeedSideChat() = runTest {
+        connected(withReplies, listOf("quick-replies"), capable("fake", "steer"))
+        tag("quick-replies").assertDoesNotExist()
+    }
+
     @Test
     fun theAgentPageAndItsTypedModelStayWhileTheAgentsAreReadAgain() = runTest {
         val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
@@ -160,6 +243,7 @@ class AgentPageTest : ShellFixture() {
     private suspend fun TestScope.connected(
         settings: JsonObject,
         features: List<String> = emptyList(),
+        agent: JsonObject = capable("fake", "models"),
     ): FakeMachine {
         val fake =
             FakeMachine(
@@ -167,7 +251,7 @@ class AgentPageTest : ShellFixture() {
                 listOf(FakeMachine.project(), FakeMachine.session("s"), settings),
             )
         fake.features += features
-        fake.agents = catalogue(capable("fake", "models"))
+        fake.agents = catalogue(agent)
         fake.models["fake"] = listing(model("a", default = true), model("b"), model("c"))
         fake.connect()
         supply(fake)

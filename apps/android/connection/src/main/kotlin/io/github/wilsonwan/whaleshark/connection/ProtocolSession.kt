@@ -87,6 +87,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
+import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
@@ -207,6 +208,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         ANSWER_ATTACHMENTS,
         SAY_INSTEAD,
         SIDE_CHATS,
+        QUICK_REPLIES,
         REPLACE_SIDE_CHAT,
         FILE_NAMES,
         FILE_VIEWS,
