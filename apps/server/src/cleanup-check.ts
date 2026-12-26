@@ -172,10 +172,11 @@ export class CleanupChecks {
     window: CleanupWindow,
   ): Promise<Skip | undefined> {
     const blocked = blocker(check);
-    if (blocked) return blocked;
+    if (blocked && blocked.reason !== "check_failed") return blocked;
     const cwd = record.folder;
     const run = this.#run(window, 60_000);
     if (!(await directBranch(run, record.repository, record.branch))) return offBranch;
+    if (blocked) return blocked;
     if (!check.present) {
       try {
         await lstat(cwd);
