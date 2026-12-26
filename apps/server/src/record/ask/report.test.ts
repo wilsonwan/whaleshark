@@ -147,6 +147,18 @@ test("a day on which the clock changed is one column", async () => {
   ]);
 });
 
+test("the update range begins when the server rolls back", async () => {
+  work("server_run", {}, minute);
+  await record.close();
+  open("0.0.2");
+  work("server_run", {}, minute);
+  await record.close();
+  const rollback = now;
+  open("0.0.1");
+  work("server_run", {}, minute);
+  expect((await report()).update.from).toBe(rollback);
+});
+
 test("what check finds is told in plain words, and nothing else is called slower", async () => {
   for (let index = 0; index < 12; index++) {
     work("start_session", {}, 1300);

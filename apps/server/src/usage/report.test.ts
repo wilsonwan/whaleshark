@@ -219,6 +219,7 @@ test("one session can cross a page boundary with different agents and their own 
   const bySession = { ...params, by: "session" as const };
   const rates = [{ ...rate, agent: "agent201", input: 2 }, rate];
   const first = await usageReport(history, bySession, rates);
+  expect(first.sessions).toBe(1);
   expect(first.rows).toHaveLength(200);
   expect(first.rows[0]).toMatchObject({
     title: "First",
@@ -229,6 +230,7 @@ test("one session can cross a page boundary with different agents and their own 
   });
   expect(first.next).toBe(200);
   const last = await usageReport(history, { ...bySession, offset: 200 }, rates);
+  expect(last.sessions).toBe(1);
   expect(last.rows).toMatchObject([{ session: "s", title: "First", agent: "agent1", turns: 1 }]);
   expect(last.totals).toEqual(first.totals);
   expect(last.next).toBeNull();
