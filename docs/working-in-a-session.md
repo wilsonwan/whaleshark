@@ -348,6 +348,12 @@ it, update Whaleshark on the computer.
 The menu also opens another terminal, makes the text larger or smaller, and closes the terminal. If
 the connection is lost, the terminal goes on when it is back.
 
+## Find words on a page
+
+On the desktop, click the page in **Browser** or its address bar and press Ctrl+F (Command+F on a Mac
+keyboard). Type the words, press Return for the next match or Shift+Return for the one before, and
+press Escape to go back to the page.
+
 ## See a page on the phone
 
 When the agent builds a web page, you can look at it on the phone while its program runs on the

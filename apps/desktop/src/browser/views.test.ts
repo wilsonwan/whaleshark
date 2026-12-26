@@ -34,6 +34,8 @@ class Guest extends EventEmitter {
     this.url = url;
   });
   reload = vi.fn();
+  findInPage = vi.fn((): number => this.findInPage.mock.calls.length);
+  stopFindInPage = vi.fn();
   executeJavaScriptInIsolatedWorld = vi.fn(async (): Promise<unknown> => false);
   stop = vi.fn();
   close = vi.fn(() => {
@@ -1265,3 +1267,81 @@ test.each(["off", "dismiss", "disconnect", "route", "crash", "quit"])(
     if (reason === "off") expect(b.last().filming).toBeUndefined();
   },
 );
+
+test("find releases the focused page for Control or Command F only", async () => {
+  const b = setup();
+  await b.request({
+    action: "bindings",
+    bindings: [
+      {
+        key: "f",
+        code: "KeyF",
+        ctrl: true,
+        shift: false,
+        alt: false,
+        release: true,
+        commandF: true,
+      },
+    ],
+  });
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  await b.command("place", { rect });
+  const press = (control: boolean, meta: boolean, shift = false) => {
+    const preventDefault = vi.fn();
+    wc.emit(
+      "before-input-event",
+      { preventDefault },
+      { type: "keyDown", key: "f", code: "KeyF", control, meta, shift, alt: false },
+    );
+    return preventDefault;
+  };
+  expect(press(true, false)).not.toHaveBeenCalled();
+  for (const meta of [true, false]) {
+    await b.command("focus");
+    expect(press(!meta, meta, true)).not.toHaveBeenCalled();
+    expect(press(!meta, meta)).toHaveBeenCalledOnce();
+    expect(b.last().shortcut).toBe(0);
+  }
+  expect(b.win.webContents.focus).toHaveBeenCalledTimes(2);
+});
+
+test("find reports only the latest page result and stops on clearing or navigation", async () => {
+  const b = setup();
+  await b.request(load);
+  await tick();
+  const wc = contents[0]!;
+  wc.finish();
+  expect(b.last().find).toBe(true);
+  const start = { text: "walk", direction: "start" };
+  for (const patch of [
+    { view: 0 },
+    { load: 0 },
+    { direction: "other" },
+    { text: 1 },
+    { text: "x".repeat(4097) },
+  ])
+    await b.command("find", { ...start, ...patch });
+  expect(wc.findInPage).not.toHaveBeenCalled();
+  const first = b.command("find", start);
+  expect(wc.findInPage).toHaveBeenLastCalledWith("walk", { findNext: true, forward: true });
+  const next = b.command("find", { ...start, direction: "next" });
+  expect(wc.findInPage).toHaveBeenLastCalledWith("walk", { findNext: false, forward: true });
+  await expect(first).resolves.toBeUndefined();
+  const result = { requestId: 2, finalUpdate: true, activeMatchOrdinal: 2, matches: 3 };
+  wc.emit("found-in-page", {}, { ...result, requestId: 1, matches: 8 });
+  wc.emit("found-in-page", {}, { ...result, finalUpdate: false, matches: 7 });
+  wc.emit("found-in-page", {}, result);
+  await expect(next).resolves.toEqual({ current: 2, total: 3 });
+  const previous = b.command("find", { ...start, direction: "previous" });
+  expect(wc.findInPage).toHaveBeenLastCalledWith("walk", { findNext: false, forward: false });
+  await b.command("find", { ...start, text: "" });
+  await expect(previous).resolves.toBeUndefined();
+  expect(wc.stopFindInPage).toHaveBeenCalledWith("clearSelection");
+  const pending = b.command("find", start);
+  await b.command("reload");
+  await expect(pending).resolves.toBeUndefined();
+  expect(wc.stopFindInPage).toHaveBeenCalledTimes(2);
+});

@@ -206,6 +206,7 @@ export interface View extends Target {
   address: string;
   back: boolean;
   forward: boolean;
+  find?: true;
   shortcut?: number | "escape";
   actions?: true;
   sharing?: "starting" | "shared" | "stopped" | "failed";
@@ -214,7 +215,13 @@ export interface View extends Target {
 }
 type Control = "stopFilm" | "focus" | "dismiss" | "reload" | "back" | "forward";
 type Rect = Pick<DOMRect, "x" | "y" | "width" | "height">;
+export type Direction = "start" | "next" | "previous";
+export interface Hits {
+  current: number;
+  total: number;
+}
 interface Pane {
+  find?: (view: View, text: string, direction: Direction) => Promise<Hits | undefined>;
   share(view: View, agent: string | null, actions?: boolean): void;
   watch(
     target: Target,
@@ -246,6 +253,7 @@ function isView(value: unknown, target: Target): value is View {
     typeof v.title === "string" &&
     v.title.length <= 240 &&
     Array.from(v.title).length <= 120 &&
+    (v.find === undefined || v.find === true) &&
     (v.actions === undefined || v.actions === true) &&
     (v.filming === undefined || v.filming === true) &&
     (v.sharing === undefined || ["starting", "shared", "failed", "stopped"].includes(v.sharing)) &&
@@ -281,6 +289,26 @@ function readPane(
   const subscribers = new Set<(value: unknown) => void>();
   let off: unknown;
   return {
+    async find(v, text, direction) {
+      const target = scope(v);
+      if (!target || !isView(v, target) || !v.find || text.length > 4096) return;
+      const result = await send({
+        ...target,
+        view: v.view,
+        load: v.load,
+        action: "find",
+        text,
+        direction,
+      });
+      if (!result || typeof result !== "object") return;
+      const { current, total } = result as Hits;
+      if (
+        (current === 0 || positive(current)) &&
+        (total === 0 || positive(total)) &&
+        current <= total
+      )
+        return { current, total };
+    },
     share(v, agent, actions) {
       const target = scope(v);
       if (
