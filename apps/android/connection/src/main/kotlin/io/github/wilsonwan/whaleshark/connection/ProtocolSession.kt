@@ -116,6 +116,7 @@ import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.Webhooks
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.io.IOException
@@ -207,6 +208,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         Guests.FEATURE,
         GUEST_NOTICES,
         Guests.LOANS,
+        Webhooks.FEATURE,
         CHANGE_NOTICES,
         CONVERSATION_SEARCH,
         SESSION_SEARCH,

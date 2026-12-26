@@ -1022,6 +1022,9 @@ internal fun ShellScreen(shell: Shell) {
                                         editing = "${key.machine}/${key.id}"
                                     },
                                     ::makeAutomation,
+                                    { connection, id ->
+                                        machineOf(connection)?.let { openSession(it, id) }
+                                    },
                                 ) {
                                     creating = it
                                 }

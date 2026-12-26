@@ -194,6 +194,12 @@ class SessionActions(
             } ?: Failure("The server did not answer in time.", replyLost = true)
         }
 
+    suspend fun <T> webhooks(connection: Connected, call: SessionCall<T>) =
+        withContext(dispatcher) {
+            require(call.method.name.startsWith("webhooks."))
+            client.call(call, writeOn = connection)
+        }
+
     suspend fun <T> schedules(connection: Connected, call: SessionCall<T>) =
         withContext(dispatcher) {
             require(call.method.name.startsWith("schedules."))

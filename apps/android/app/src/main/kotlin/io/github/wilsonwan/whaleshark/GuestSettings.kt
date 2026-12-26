@@ -64,7 +64,16 @@ internal fun GuestSettings(owner: HubOwner, name: String, machines: List<Machine
         }
         acts.problem?.let { Said(it, MaterialTheme.colorScheme.error, "guests-problem") }
         if (state.on) {
-            state.outside?.let { Audience(it, name, picture.guests.isNotEmpty(), acts) }
+            state.outside?.let {
+                Audience(
+                    it,
+                    name,
+                    guests = picture.guests.isNotEmpty(),
+                    retry = { acts.act(SETTINGS) { lookAgain() } },
+                ) { to, confirm ->
+                    acts.act(SETTINGS) { letIn(to, confirm) }
+                }
+            }
             if (picture.guests.isNotEmpty())
                 Column(Modifier.padding(horizontal = edge, vertical = 8.dp)) {
                     GuestRows(picture.guests, rows) { guest ->
@@ -99,7 +108,15 @@ internal fun GuestSettings(owner: HubOwner, name: String, machines: List<Machine
 }
 
 @Composable
-private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts: GuestActs) {
+internal fun Audience(
+    outside: GuestsOutside,
+    name: String,
+    guests: Boolean = false,
+    webhooks: Boolean = false,
+    enabled: Boolean = true,
+    retry: () -> Unit,
+    select: (GuestAudience, String?) -> Unit,
+) {
     var asked by rememberSaveable { mutableStateOf<GuestAudience?>(null) }
     val joined = outside.signedIn || outside.name != null || outside.to != GuestAudience.HERE
     fun choose(to: GuestAudience) {
@@ -108,17 +125,19 @@ private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts
             return
         }
         asked = null
-        if (to != outside.to) acts.act(SETTINGS) { letIn(to) }
+        if (to != outside.to) select(to, null)
     }
-    Group("Who can open them")
+    Group(if (webhooks) "Who can send deliveries" else "Who can open them")
     Column(Modifier.selectableGroup()) {
         for (to in GuestAudience.entries) Option(
             when (to) {
                 GuestAudience.HERE -> "On $name"
                 GuestAudience.NETWORK -> "My Tailscale network"
-                GuestAudience.ANYONE -> "Anyone with the link"
+                GuestAudience.ANYONE ->
+                    if (webhooks) "Anyone with the address" else "Anyone with the link"
             },
             "guests-to-${to.wire}",
+            enabled = enabled,
             selected = to == (asked ?: outside.to),
         ) {
             choose(to)
@@ -127,7 +146,7 @@ private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts
     val wanted = asked
     if (wanted == null) {
         if (guests) HubWords("Another choice ends the links below.")
-        Way(outside, acts)
+        Way(outside, enabled, retry, select)
         return
     }
     val shown = remember { BringIntoViewRequester() }
@@ -137,20 +156,24 @@ private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts
     }
     Column(Modifier.bringIntoViewRequester(shown)) {
         HubWords(
-            "A small program of about 7 MB is then fetched to $name. It joins your own Tailscale network as a device of its own, and is open only while a guest link lives." +
-                if (wanted == GuestAudience.ANYONE)
-                    " Strangers can then reach the door of the page, but they see nothing without a link."
-                else "",
+            if (webhooks)
+                "A small program joins your Tailscale network on $name. It listens only while webhooks and at least one webhook are on."
+            else
+                "A small program of about 7 MB is then fetched to $name. It joins your own Tailscale network as a device of its own, and is open only while a guest link lives." +
+                    if (wanted == GuestAudience.ANYONE)
+                        " Strangers can then reach the door of the page, but they see nothing without a link."
+                    else "",
             "guests-first",
         )
         Action(
             "Go on",
             "guests-go-on",
             Modifier.padding(horizontal = edge, vertical = 4.dp),
+            enabled = enabled,
             look = Look.FILLED,
         ) {
             asked = null
-            acts.act(SETTINGS) { letIn(wanted) }
+            select(wanted, null)
         }
     }
 }
@@ -168,7 +191,12 @@ private fun Said(text: String, color: Color, tag: String) =
 
 /** How the way in from outside stands, with the one thing that the person can do for it. */
 @Composable
-private fun Way(outside: GuestsOutside, acts: GuestActs) {
+private fun Way(
+    outside: GuestsOutside,
+    enabled: Boolean,
+    retry: () -> Unit,
+    select: (GuestAudience, String?) -> Unit,
+) {
     val context = LocalContext.current
     val colors = LocalWhalesharkColors.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -198,22 +226,22 @@ private fun Way(outside: GuestsOutside, acts: GuestActs) {
             Modifier.padding(horizontal = edge, vertical = 4.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            Action("Use this name", "guests-use-name", look = Look.FILLED) {
-                acts.act(SETTINGS) { letIn(outside.to, confirm) }
+            Action("Use this name", "guests-use-name", enabled = enabled, look = Look.FILLED) {
+                select(outside.to, confirm)
             }
-            Action("Not now", "guests-not-now") {
-                acts.act(SETTINGS) { letIn(GuestAudience.HERE) }
+            Action("Not now", "guests-not-now", enabled = enabled) {
+                select(GuestAudience.HERE, null)
             }
         }
     }
     val below = Modifier.padding(horizontal = edge, vertical = 4.dp)
     if (way == GuestWay.STEP)
         outside.link?.let {
-            Action("Open Tailscale", "guests-step", below, look = Look.FILLED) {
+            Action("Open Tailscale", "guests-step", below, enabled, look = Look.FILLED) {
                 context.openPage(it)
             }
         }
     if (way == GuestWay.STOPPED)
-        Action("Try again", "guests-again", below) { acts.act(SETTINGS) { lookAgain() } }
+        Action("Try again", "guests-again", below, enabled, onClick = retry)
     for (note in outside.notes) Said(note.text, if (note.act) amber else quiet, "guests-note")
 }

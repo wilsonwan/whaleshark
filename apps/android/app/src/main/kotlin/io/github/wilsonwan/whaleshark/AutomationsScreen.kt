@@ -143,8 +143,14 @@ internal fun AutomationsScreen(
     edit: (AutomationKey) -> Unit,
     /** Opens the form with these values, or as it was left when they are null. */
     form: (AutomationDraft?) -> Unit,
+    openSession: (String, String) -> Unit,
     make: (AutomationStart) -> Unit,
 ) {
+    var webhooks by rememberSaveable { mutableStateOf(false) }
+    if (webhooks) {
+        WebhooksScreen(sources, openSession) { webhooks = false }
+        return
+    }
     val forms = sources.firstNotNullOfOrNull { it.sessions }?.drafts?.automations
     val kept = forms?.fresh?.let(forms::get)?.takeIf { it.typed }
     var replacing by remember { mutableStateOf<AutomationDraft?>(null) }
@@ -221,6 +227,9 @@ internal fun AutomationsScreen(
             state = rememberLazyListState(),
             contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
         ) {
+            item("webhooks") {
+                NavRow("Webhooks", "webhooks") { webhooks = true }
+            }
             fun group(title: String, rows: List<AutomationRow>) {
                 if (rows.isEmpty()) return
                 item(key = title, contentType = "section") { SectionHeading(title) }

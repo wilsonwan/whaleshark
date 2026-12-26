@@ -249,7 +249,7 @@ internal enum class AutomationField {
 
 internal data class AutomationProblem(val field: AutomationField, val message: String)
 
-private fun String.within(max: Int) = codePointCount(0, length) in 1..max
+internal fun String.within(max: Int) = codePointCount(0, length) in 1..max
 
 private fun String.scalar() = indices.none { i ->
     when {
