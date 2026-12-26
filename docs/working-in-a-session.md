@@ -263,6 +263,8 @@ table, with the first row kept in sight.
 
 ## Commit, push and open a pull request
 
+If the folder has no remote, press **Put on GitHub** and choose an owner and a name. The repository is private unless you choose **Public**, which lets everyone read all the files and their history.
+
 On the desktop, open **Git** in the tools pane. The message is written for you when you open it. Change
 it if you like: what you typed stays. The button with the wand writes it again, and **Undo** brings your
 own text back.

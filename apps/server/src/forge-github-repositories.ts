@@ -133,3 +133,51 @@ export class GitHubRepositories {
     );
   }
 }
+
+const ownersQuery = `query RepositoryOwners($after: String) {
+  viewer {
+    login
+    organizations(first: 100, after: $after) {
+      nodes { login viewerCanCreateRepositories }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`;
+
+function ownerLogin(value: unknown) {
+  const { login } = record(value);
+  if (typeof login !== "string" || !validOwner(login)) throw unreadable();
+  return login;
+}
+
+export async function repositoryOwners(runner: GhRunner, request: ForgeRequest) {
+  const owners: { login: string }[] = [];
+  let after: string | null = null;
+  do {
+    const result: unknown = await runner.api(
+      request,
+      "repositoryOwners",
+      "graphql",
+      (json) => json,
+      {
+        query: ownersQuery,
+        variables: { after },
+      },
+    );
+    const viewer = record(record(record(result).data).viewer);
+    const login = ownerLogin(viewer);
+    if (!owners.length) owners.push({ login });
+    if (owners[0]?.login !== login) throw unreadable();
+    const { nodes, pageInfo } = record(viewer.organizations);
+    if (!Array.isArray(nodes)) throw unreadable();
+    for (const node of nodes) {
+      if (record(node).viewerCanCreateRepositories === true)
+        owners.push({ login: ownerLogin(node) });
+    }
+    const { hasNextPage, endCursor } = record(pageInfo);
+    if (hasNextPage === false) break;
+    if (typeof endCursor !== "string" || !endCursor || endCursor === after) throw unreadable();
+    after = endCursor;
+  } while (after);
+  return { owners };
+}

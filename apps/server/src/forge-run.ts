@@ -144,6 +144,8 @@ type Operation =
   | "createPullRequest"
   | "defaultBranch"
   | "listRepositories"
+  | "repositoryOwners"
+  | "createRepository"
   | "readRepository"
   | "gitProtocol"
   | "checks"
@@ -157,6 +159,17 @@ export interface GhOptions {
   log: (line: string) => void;
   onSignedOut?: (reason: MethodError) => void;
   onRateLimit?: (reason: MethodError) => void;
+}
+
+export function tokenVariable(env: AgentEnvironment) {
+  return ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => env[name]);
+}
+
+export function grantScope(env: AgentEnvironment, scope: string) {
+  const variable = tokenVariable(env);
+  return variable
+    ? `Renew ${variable} with ${scope} permission on the computer with the folder.`
+    : `Run gh auth refresh -h github.com -s ${scope} on the computer with the folder.`;
 }
 
 function environment(base: AgentEnvironment) {
@@ -813,7 +826,11 @@ function apiReply(
     );
   }
   if (operation === "readItems" && graphError && http === "200") return json;
-  if (http === "403" || hasGraphError("FORBIDDEN")) {
+  if (
+    http === "403" ||
+    hasGraphError("FORBIDDEN") ||
+    (operation === "repositoryOwners" && hasGraphError("INSUFFICIENT_SCOPES"))
+  ) {
     const fallback = "This GitHub sign-in may not do that in this repository.";
     throw new MethodError(
       errorCode.forgeNoPermission,

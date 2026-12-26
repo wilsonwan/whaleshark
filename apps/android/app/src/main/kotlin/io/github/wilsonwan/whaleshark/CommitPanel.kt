@@ -90,6 +90,7 @@ internal fun StepButton(step: GitStep, work: GitWork, modifier: Modifier, act: (
             work.canStop -> "Stop"
             running != null -> running.doing
             step == GitStep.COMMIT -> commitWords(work)
+            step == GitStep.PUSH && work.offersGitHub -> "Put on GitHub"
             step == GitStep.PUSH -> work.mainBranch?.let { "Push to $it" } ?: step.label
             else -> step.label
         },

@@ -70,6 +70,7 @@ export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
+export const putOnGitHubFeature = "put-on-github";
 export const gitFoldersFeature = "git-folders";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
@@ -121,6 +122,7 @@ export const supportedFeatures: readonly string[] = [
   "git-auto-stage",
   gitInitFeature,
   gitStatusPagesFeature,
+  putOnGitHubFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -347,6 +349,7 @@ export const serverFeatures: readonly string[] = [
   "git-auto-stage",
   gitInitFeature,
   gitStatusPagesFeature,
+  putOnGitHubFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,

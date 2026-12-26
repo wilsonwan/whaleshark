@@ -8338,6 +8338,14 @@ export const methodExamples: Record<
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
+  "git.repositoryOwners": {
+    params: [{ target: gitSessionTarget }],
+    result: [{ owners: [{ login: "sam" }, { login: "team" }] }],
+  },
+  "git.putOnGitHub": {
+    params: [{ target: gitSessionTarget, owner: "sam", name: "garden", private: true }],
+    result: gitPush.result,
+  },
   "git.writeMessage": gitWriteMessage,
   "git.branches": {
     params: [{ target: gitSessionTarget }],

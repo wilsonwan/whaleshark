@@ -121,6 +121,7 @@ export const gitUpstreamSchema = z
 
 export const gitRepositorySchema = z.object({
   root: realPathSchema,
+  noRemote: z.boolean().optional(),
   /** Null when the HEAD is detached. */
   branch: boundedText(maxPathLength).nullable(),
   /** Null on a branch with no commit yet. */

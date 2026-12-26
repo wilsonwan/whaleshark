@@ -62,6 +62,7 @@ import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.PROOFS
+import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
@@ -165,6 +166,7 @@ internal class ProtocolSession(
             "git-stop",
             GIT_INIT,
             GIT_STATUS_PAGES,
+            PUT_ON_GITHUB,
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,

@@ -17,6 +17,8 @@ import {
 import type { Outcome } from "../sessions";
 
 export type BranchChoice = Result<"git.branches">["branches"][number];
+export type RepositoryFields = Omit<Params<"git.putOnGitHub">, "target">;
+export type RepositoryOwners = Result<"git.repositoryOwners">;
 export type Account = Result<"forge.account">;
 export type PullRequestReading = Result<"pullRequests.get"> & {
   /** Whether a new pull request joins the session's others instead of replacing one. */
@@ -113,6 +115,9 @@ export interface GitSource {
   fetch: (session: string, run?: string) => Promise<Outcome<WriteResult>>;
   pull: (session: string, run?: string) => Promise<Outcome<PullResult>>;
   push: (session: string, run?: string) => Promise<Outcome<PushResult>>;
+  supportsGitHubCreation: () => boolean;
+  owners: (session: string) => Promise<Outcome<RepositoryOwners>>;
+  putOnGitHub: (session: string, fields: RepositoryFields) => Promise<Outcome<PushResult>>;
 }
 
 const GitContext = createContext<GitSource | null>(null);

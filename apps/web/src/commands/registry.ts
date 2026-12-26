@@ -39,6 +39,7 @@ import {
   gitCommandAvailable,
   pullGit,
   pushGit,
+  pushTitle,
   refreshGit,
   showGitCommit,
   showGitFiles,
@@ -552,7 +553,9 @@ const definitions: readonly Command[] = [
   },
   {
     id: "git.push",
-    title: "Git: Push",
+    get title() {
+      return pushTitle();
+    },
     words: ["remote", "upload", "origin"],
     available: gitCommandAvailable,
     run: pushGit,

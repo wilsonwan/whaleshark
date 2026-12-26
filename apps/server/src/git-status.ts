@@ -72,9 +72,16 @@ export async function readStatus(
   const left = new Set(secrets.map(String));
   for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
   const operation = await readOperation(run, repository.root, folders);
+  const remotes = await run({
+    cwd: repository.root,
+    args: ["remote"],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "cut",
+  });
+  const noRemote = remotes.code === 0 && !remotes.cut && !remotes.stdout.length;
   return {
     folder,
-    repository: { root: repository.root, operation, ...status },
+    repository: { root: repository.root, operation, ...status, ...(noRemote ? { noRemote } : {}) },
     ...(next && { next }),
   };
 }

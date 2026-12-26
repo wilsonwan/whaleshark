@@ -498,6 +498,8 @@ object SessionMethods {
                 GitWrites.push,
                 GitWrites.branches,
                 GitWrites.switchBranch,
+                GitWrites.owners,
+                GitWrites.putOnGitHub,
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
                 worktreeFolder,

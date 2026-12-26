@@ -10,7 +10,7 @@ const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
  * Lets Git ask GitHub's tool for the sign-in, for one command only. The empty value drops the
  * person's own helpers for it, so that none of them saves what the tool gives.
  */
-function signInOptions(command: string) {
+export function signInOptions(command: string) {
   const helper = "credential.https://github.com.helper=";
   return ["-c", helper, "-c", `${helper}!${quoted(command)} auth git-credential`];
 }

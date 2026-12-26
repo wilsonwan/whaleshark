@@ -1006,4 +1006,53 @@ class SessionCommitTest : ShellFixture() {
         assertFalse(exists("git-publish"))
         tag("git-fetch").assertExists()
     }
+
+    @Test
+    fun pushChangesToPutOnGitHubWhenTheServerStartsOfferingIt() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(noRemote = true)
+        openChanges()
+        openMenu()
+        tag("git-push").assertExists()
+        tag("git-github").assertDoesNotExist()
+        press("git-refresh")
+        fake.features = fake.features + "put-on-github"
+        fake.restart()
+        settle()
+        openMenu()
+        tag("git-push").assertDoesNotExist()
+        tag("git-github").assertExists()
+    }
+
+    @Test
+    fun putFolderOnGitHub() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "put-on-github"
+        openList(fake)
+        fake.files.status = fake.files.status(noRemote = true)
+        fake.answers("git.repositoryOwners") {
+            buildJsonObject {
+                putJsonArray("owners") {
+                    addJsonObject { put("login", "sam") }
+                    addJsonObject { put("login", "team") }
+                }
+            }
+        }
+        openChanges()
+        openMenu()
+        press("git-github")
+        tag("github-name").assertTextContains("app")
+        tag("github-public").assertIsOff()
+        press("github-owner-team")
+        tag("github-public").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithText("Everyone can read all files and their history.").assertExists()
+        tag("github-put").performScrollTo().performClick()
+        settle()
+        val sent = fake.params("git.putOnGitHub").single()
+        assertEquals("team", sent.getValue("owner").jsonPrimitive.content)
+        assertEquals("app", sent.getValue("name").jsonPrimitive.content)
+        assertFalse(sent.getValue("private").jsonPrimitive.boolean)
+    }
 }

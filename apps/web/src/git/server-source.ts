@@ -1,4 +1,10 @@
-import { errorCode, gitSwitchFeature, type Params, type Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  gitSwitchFeature,
+  type Params,
+  type Result,
+  putOnGitHubFeature,
+} from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type {
@@ -52,6 +58,8 @@ type GitMethod =
   | "git.stop"
   | "git.fetch"
   | "git.pull"
+  | "git.repositoryOwners"
+  | "git.putOnGitHub"
   | "git.push";
 
 export function createGitServerSource(server: DesktopServer): GitServerSource {
@@ -59,6 +67,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let connection: number | null = null;
   let stateSeen = false;
   let switching = false;
+  let creation = false;
   let several = false;
   let stops = false;
   let autoStage = false;
@@ -69,6 +78,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     autoStage = state.state === "connected" && state.features.includes("git-auto-stage");
     stops = state.state === "connected" && state.features.includes("git-stop");
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
+    creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
     several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
     machine = state.machine ?? "";
@@ -175,6 +185,10 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.pull", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     push: (session, run): Promise<Outcome<PushResult>> =>
       call("git.push", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
+    supportsGitHubCreation: () => creation,
+    owners: (session) => call("git.repositoryOwners", { target: { session } }),
+    putOnGitHub: (session, fields) =>
+      call("git.putOnGitHub", { target: { session }, ...fields }, gitWriteTimeoutsMs.remote),
     close: stopStates,
   };
 }

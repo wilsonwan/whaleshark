@@ -1352,6 +1352,7 @@ class FakeMachine(
             "git.pull",
             "git.push",
             "git.switchBranch",
+            "git.putOnGitHub",
             "git.startBranch" -> return ok(files.write(call.method))
             "git.writeMessage" ->
                 return ok(

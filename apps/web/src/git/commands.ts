@@ -36,6 +36,13 @@ function runGitAction(act: (store: GitStore) => Promise<void>) {
 
 export const fetchGit = () => runGitAction((store) => store.fetch());
 export const pullGit = () => runGitAction((store) => store.pull());
+export function pushTitle() {
+  const store = openedGit()?.store;
+  const status = store?.getSnapshot().status;
+  const repo = status?.kind === "shown" && status.status.repository;
+  return repo && store?.offersGitHub(repo) ? "Git: Put on GitHub" : "Git: Push";
+}
+
 export const pushGit = () => runGitAction((store) => store.push());
 
 export const publishTarget = () => focusTarget("publish");

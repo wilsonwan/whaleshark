@@ -874,6 +874,14 @@ class SessionExamplesTest {
             "git.branches" -> gitBranches(target())
             "git.switchBranch" ->
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
+            "git.repositoryOwners" -> repositoryOwners(target())
+            "git.putOnGitHub" ->
+                putOnGitHub(
+                    target(),
+                    p.str("owner"),
+                    p.str("name"),
+                    p.getValue("private").jsonPrimitive.boolean,
+                )
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
                 gitWriteMessage(
@@ -1225,6 +1233,8 @@ class SessionExamplesTest {
                 "git.push",
                 "git.branches",
                 "git.switchBranch",
+                "git.repositoryOwners",
+                "git.putOnGitHub",
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
@@ -1568,6 +1578,10 @@ class SessionExamplesTest {
                     is List<*> -> {
                         if (method == GitWrites.branches) {
                             compareFields(raw["branches"], result)
+                            continue
+                        }
+                        if (method == GitWrites.owners) {
+                            assertEquals(raw.objects("owners").map { it.str("login") }, result)
                             continue
                         }
                         if (name == "clones.subscribe") {

@@ -1,3 +1,4 @@
+import { gitTargetParamsSchema, gitPushResultSchema } from "./git.ts";
 import { z } from "zod";
 import { cloneAddress } from "./clones.ts";
 import { entityIdSchema } from "./directory.ts";
@@ -33,6 +34,14 @@ const projectRepositorySchema = z.object({ project: entityIdSchema, owner, name 
 export type ProjectRepository = z.output<typeof projectRepositorySchema>;
 
 export const gitHubRepositoryMethods = {
+  "git.repositoryOwners": {
+    params: gitTargetParamsSchema,
+    result: z.object({ owners: z.array(z.object({ login: owner })).min(1) }),
+  },
+  "git.putOnGitHub": {
+    params: gitTargetParamsSchema.extend({ owner, name, private: z.boolean() }),
+    result: gitPushResultSchema,
+  },
   /**
     The repositories the GitHub account of the server's computer owns or works on, last pushed to
     first. With `query`, those whose owner, name or description hold each of its words, also ones
