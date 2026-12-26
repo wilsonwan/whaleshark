@@ -174,14 +174,13 @@ const modes: { mode: Mode; title: string; Icon: typeof Sun }[] = [
 ];
 
 export function snoozeChoiceList(source: SessionSource | undefined): Choice[] {
-  const now = Date.now();
   return snoozeChoices(source).map((choice) => ({
     key: "snooze:" + choice.label,
     title: choice.label,
     icon: <Clock aria-hidden className={iconClass} strokeWidth={1.75} />,
     run: () => {
       closePalette();
-      actOnOpenSession("snooze", choice.until(now));
+      actOnOpenSession("snooze", choice.until(Date.now()));
     },
   }));
 }

@@ -1,5 +1,5 @@
 import { writeSavedSetting } from "../saved-settings";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -491,6 +491,21 @@ describe("session commands", () => {
     act(() => source.put({ sessions: [session("a", { title: "Finished task", state: "idle" })] }));
     await waitFor(() => expect(titles()).not.toContain("Compact the conversation"));
     expect(screen.getByRole("dialog", { name: "Command palette" })).toBe(dialog);
+  });
+
+  test("snoozing until Monday uses the day the choice is made", async () => {
+    const { user, snooze } = startWith([session("a", { title: "Finished task" })]);
+    await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
+    await openPalette(user);
+    await user.paste("snooze this");
+    vi.setSystemTime(new Date(2026, 11, 27, 23, 59));
+    await user.keyboard("{Enter}");
+    const monday = await screen.findByRole("option", { name: /Until Monday/ });
+    vi.setSystemTime(new Date(2026, 11, 28, 0, 1));
+    fireEvent.click(monday);
+    await waitFor(() =>
+      expect(snooze).toHaveBeenCalledWith("a", new Date(2027, 0, 4, 9).getTime()),
+    );
   });
 
   test("the command menu archives the open session, never preselected, with Undo in the sidebar, and snoozes it for a chosen time, with Undo", async () => {

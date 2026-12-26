@@ -1,4 +1,5 @@
 export {
+  blockViewChange,
   canGoBack,
   replaceView,
   resetHistory,

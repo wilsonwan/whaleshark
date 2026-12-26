@@ -291,7 +291,7 @@ export function FindProject({
   }
 
   function onFieldKey(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    if (event.defaultPrevented || event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (typed !== "") rowButtons(results.current)[0]?.click();
   }

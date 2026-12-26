@@ -1,3 +1,4 @@
+import { matchesShortcut } from "../commands";
 import { ChevronDown, Clock, GitBranch, WandSparkles } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "../ui/Button";
@@ -45,7 +46,7 @@ function MessageField({ store, snapshot }: Pick<CommitBoxProps, "store" | "snaps
   }, []);
   const { writing, writes, replaced } = snapshot;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || !event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.defaultPrevented || !matchesShortcut(event, "Ctrl+Enter")) return;
     // While an input method composes text, Enter belongs to it.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();

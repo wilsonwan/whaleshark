@@ -669,6 +669,7 @@ export function ComposerPicker({
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                         onKeyDown={(event) => {
+                          if (event.defaultPrevented) return;
                           const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
                           const inUse = rows.current?.querySelector<HTMLButtonElement>(
                             `${navigable}[aria-pressed=true]`,
