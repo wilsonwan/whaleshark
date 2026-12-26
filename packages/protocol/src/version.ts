@@ -321,6 +321,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
@@ -437,6 +438,7 @@ export const serverFeatures: readonly string[] = [
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  sessionMoveFeature,
   deleteSessionFeature,
   missionsFeature,
   startAnewFeature,

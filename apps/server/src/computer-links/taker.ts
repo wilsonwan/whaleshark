@@ -1,3 +1,4 @@
+import { MoveStream, moveGreeting } from "./move-stream.ts";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import type { ListedComputer } from "@whaleshark/protocol";
@@ -26,6 +27,8 @@ export const maxLinesPerMinute = 600;
 const maxUnsentBytes = 1024 * 1024;
 
 export interface TakerOptions {
+  ready?: () => boolean;
+  move?: (computer: string, stream: MoveStream) => Promise<void>;
   dataDir: string;
   clock: SessionClock;
   log: (line: string) => void;
@@ -46,6 +49,7 @@ export interface TakerOptions {
 /** Where the computers arrive whose agents may use this one. */
 export class Taker {
   readonly #options: TakerOptions;
+  readonly #pending = new Map<Socket, string>();
   readonly #door: MemberDoor;
   readonly #lines = new Map<string, TakenLine>();
 
@@ -62,12 +66,14 @@ export class Taker {
   }
 
   open(isOpen: boolean): Promise<void> {
+    if (!isOpen) for (const socket of this.#pending.keys()) socket.destroy();
     if (!isOpen) for (const line of this.#lines.values()) line.end();
     return this.#door.open(isOpen);
   }
 
   /** Ends the line of a computer that may not use this one any more, and tells it why. */
   remove(computer: string): void {
+    for (const [socket, id] of this.#pending) if (id === computer) socket.destroy();
     this.#lines.get(computer)?.leave();
   }
 
@@ -80,11 +86,39 @@ export class Taker {
     return this.#lines.has(computer);
   }
 
-  #accept({ socket, computer, line, rest }: Caller): void {
+  #accept(caller: Caller) {
+    const { socket, computer, rest, line } = caller;
+    const { clock, move, computerOf } = this.#options;
+    this.#pending.set(socket, computer);
+    const late = clock.setTimeout(() => socket.destroy(), greetingMs);
+    socket.once("close", () => {
+      clock.clearTimeout(late);
+      this.#pending.delete(socket);
+    });
+    const first = (bytes: Buffer) => {
+      clock.clearTimeout(late);
+      if (socket.destroyed || computerOf(line) !== computer) return void socket.destroy();
+      if (bytes[0] !== moveGreeting.charCodeAt(0)) {
+        this.#pending.delete(socket);
+        return this.#work({ ...caller, rest: bytes });
+      }
+      socket.pause();
+      if (!move) return void socket.destroy();
+      const stream = new MoveStream(socket, socket, bytes.subarray(1));
+      void move(computer, stream)
+        .catch(() => {})
+        .finally(() => stream.close());
+    };
+    if (rest.length) first(rest);
+    else socket.once("data", first);
+  }
+
+  #work({ socket, computer, line, rest }: Caller): void {
     const { clock, log, seen, ended, computerOf, addresses, run, modes, all } = this.#options;
     this.#lines.get(computer)?.end();
     const taken = new TakenLine({
       socket,
+      moves: () => !!this.#options.ready?.(),
       clock,
       isAllowed: () => computerOf(line) === computer,
       left: () => ended(computer),
@@ -106,6 +140,7 @@ export class Taker {
 }
 
 interface TakenLineOptions extends Pick<TakerOptions, "addresses"> {
+  moves: () => boolean;
   socket: Socket;
   clock: SessionClock;
   isAllowed: () => boolean;
@@ -174,7 +209,7 @@ class TakenLine {
     if (!asked) return this.end("a word that is not known");
     switch (asked.do) {
       case "here":
-        this.#send({ is: "here" });
+        this.#send({ is: "here", ...(this.#options.moves() && { moves: true as const }) });
         return void this.#tellAddresses();
       case "ask":
         return this.#ask(asked);
@@ -196,7 +231,11 @@ class TakenLine {
   #greet(version: number | undefined): void {
     if (version === undefined) return this.end("something else than its first line");
     this.#version = Math.min(version, linkVersion);
-    this.#send({ is: "open", link: this.#version });
+    this.#send({
+      is: "open",
+      link: this.#version,
+      ...(this.#options.moves() && { moves: true as const }),
+    });
     void this.#tellAddresses();
     if (this.#version < toolsVersion) return;
     const { news, isWhole } = this.#options.all();

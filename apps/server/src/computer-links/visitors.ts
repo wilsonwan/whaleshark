@@ -42,7 +42,7 @@ const lowestMode = permissionModes[0];
 const highestMode = permissionModes.at(-1)!;
 /** How long a session may be busy with something else before it is tried again. */
 export const lowerAgainMs = 2000;
-const lower = (one: PermissionMode, other: PermissionMode) =>
+export const lower = (one: PermissionMode, other: PermissionMode) =>
   permissionModes.indexOf(one) < permissionModes.indexOf(other) ? one : other;
 export const isHigher = (one: PermissionMode, other: PermissionMode) =>
   permissionModes.indexOf(one) > permissionModes.indexOf(other);

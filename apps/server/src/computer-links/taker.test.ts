@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
@@ -14,6 +15,7 @@ let folder: string;
 let clock: TestClock;
 let taker: Taker;
 let isAllowed: boolean;
+let moves: boolean;
 let left: string[];
 let told: [string, unknown[]][];
 let addresses: { address: string; port: number }[];
@@ -22,11 +24,18 @@ beforeEach(async () => {
   folder = mkdtempSync(join(tmpdir(), "links-"));
   clock = new TestClock();
   isAllowed = true;
+  moves = false;
   left = [];
   told = [];
   addresses = [];
   taker = new Taker({
     dataDir: folder,
+    ready: () => moves,
+    move: async (computer, stream) => {
+      await stream.read(z.literal("start"));
+      for await (const bytes of stream.blocks(4)) await stream.write(bytes);
+      await stream.send(computer);
+    },
     clock,
     log: () => {},
     computerOf: (line) => (isAllowed && line === lineId ? "lamp" : undefined),
@@ -147,4 +156,23 @@ test("a computer hears where this one can be reached, and again only once that c
   addresses = [{ address: "192.0.2.9", port: 22 }];
   lamp.say('{"do":"here"}\n');
   await expect.poll(lamp.got).toContain(at("192.0.2.9"));
+});
+
+test("a separate move connection leaves the work connection open", async () => {
+  moves = true;
+  const work = await call();
+  work.say('{"link":3}\n');
+  await expect.poll(work.got).toContain('"moves":true');
+  const move = await call();
+  move.say('M"start"\n4\na\nbc');
+  await expect.poll(move.got).toBe('a\nbc"lamp"\n');
+  await move.closes();
+  work.say('{"do":"here"}\n');
+  await expect.poll(work.got).toContain('"here","moves":true');
+  const second = await call();
+  second.say('M"start"\n4\na');
+  await expect.poll(second.got).toBe("a");
+  taker.remove("lamp");
+  await second.closes();
+  await work.closes();
 });

@@ -58,7 +58,7 @@ interface Pending {
 function failure(error: unknown) {
   return error instanceof MoveProblem
     ? error
-    : new Error("The move failed. This session is still here. Check the folder and try again.");
+    : new Error("The move failed. Check the folder and try again.");
 }
 
 export class SessionMovePacking implements MovePacking {
@@ -196,7 +196,7 @@ export class SessionMovePacking implements MovePacking {
     const place = await locate(this.#options, folder);
     if (code && !place)
       throw new MoveProblem(
-        "The folder there is not a Git repository. This session is still here. Choose another folder or leave the code behind.",
+        "The folder there is not a Git repository. Choose another folder or leave the code behind.",
       );
     if (freeSpace(this.#options.dataDir) < fullBelow + bytes * (place ? 3 : 2)) return false;
     if (!place) return true;
@@ -263,9 +263,7 @@ export class SessionMovePacking implements MovePacking {
     signal: AbortSignal,
   ) {
     if (!(await this.space(move.project, move.bytes, move.code)))
-      throw new MoveProblem(
-        "There is too little free space there. This session is still here. Free some space and try again.",
-      );
+      throw new MoveProblem("There is too little free space there. Free some space and try again.");
     const { dir, transfer, journal } = pending;
     await mkdir(dir, { mode: 0o700 });
     const path = join(dir, "stream");

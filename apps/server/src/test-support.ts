@@ -1,3 +1,4 @@
+import { sessionMoveFeature } from "@whaleshark/protocol";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
@@ -22,7 +23,7 @@ import {
   preamble,
   protocolMajor,
   type CallOptions,
-  type RequestMethodName,
+  type MethodName,
   type Params,
   type ClientOptions,
   type Hello,
@@ -586,15 +587,12 @@ export async function connectProtocolClient(
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
   socket.once("close", () => client.streamClosed());
   socket.on("drain", () => client.drained());
+  client.hello.features.push(sessionMoveFeature);
   client.open();
   await client.ready.catch((error: unknown) => describeClosure(server, error));
   if (server) {
     const call = client.call.bind(client);
-    client.call = <M extends RequestMethodName>(
-      method: M,
-      params?: Params<M>,
-      options?: CallOptions,
-    ) =>
+    client.call = <M extends MethodName>(method: M, params?: Params<M>, options?: CallOptions) =>
       call(method, params, options).catch((error: unknown) => {
         if (!(error instanceof CallError) || options?.signal?.reason === error) throw error;
         return describeClosure(server, error);

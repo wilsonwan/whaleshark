@@ -1,3 +1,5 @@
+import { ComputerMoves, noMoves } from "./session-moves.ts";
+import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
 import { folderMissing, relocate } from "./project-relocation.ts";
 import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
@@ -200,6 +202,7 @@ export interface Call {
 }
 
 export type Handlers = {
+  offersSessionMoves?: () => boolean;
   offersFolderCommands?: () => boolean;
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
@@ -246,6 +249,7 @@ export interface ServerParts {
 }
 
 export interface HandlerOptions {
+  movePacking?: (options: MovePackingOptions) => MovePacking;
   forwardSocket?: ForwardSocketFactory;
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
@@ -1140,6 +1144,54 @@ function serverHandlers(
   shared.start();
   projectVariables.prune();
   sessions.load();
+  const guest = (id: string) => guests?.hearsGuests(id) ?? false;
+  const packing = options.movePacking?.({
+    agentName: (id) => options.adapters.find((adapter) => adapter.id === id)?.name,
+    log: parts.log,
+    git: pointsGit,
+    db: parts.db,
+    dataDir: parts.dataDir,
+    worktreeFolder: () => worktreeFolder(settings.values.worktreeFolder, parts.dataDir),
+    projectFolder: (id) => sessions.checkProject(id).path,
+    now: () => sessionClock.now(),
+    live: (id) => ({
+      ...sessions.moveLive(id, true),
+      terminals: terminals.list({ session: id }).length,
+      previews: forwards.count(id),
+      guestCanWrite: guest(id),
+    }),
+  });
+  const transfers: ComputerMoves | undefined =
+    packing &&
+    new ComputerMoves({
+      log: parts.log,
+      db: parts.db,
+      clock: sessionClock,
+      packing,
+      sessions,
+      guest,
+      links: {
+        source: (id) => computerLinks.source(id),
+        destination: (id) => computerLinks.destination(id),
+      },
+      project: (id) => {
+        try {
+          sessions.checkProject(id);
+          return !folderMissing(projects, id);
+        } catch {
+          return false;
+        }
+      },
+      choose: async (wanted) => {
+        try {
+          refuseTurnedOff(wanted.agent);
+          return await sessions.moveChoice(wanted, checks);
+        } catch (error) {
+          if (error instanceof MethodError) return;
+          throw error;
+        }
+      },
+    });
   watches.load();
   sessions.useSchedules(schedules);
   hub.start();
@@ -1168,6 +1220,7 @@ function serverHandlers(
   sessions.goOnAfterRestart();
   missions.start();
   parts.onStop(async () => {
+    if (transfers) await transfers.close();
     awake?.stop();
     browser.close();
     forwards.cancel();
@@ -1295,7 +1348,8 @@ function serverHandlers(
     },
     observe: (changed) => parts.directory.observeSessions({ changed, log: parts.log }),
   };
-  const computerLinks = new ComputerLinks({
+  const computerLinks: ComputerLinks = new ComputerLinks({
+    ...(transfers && { moves: transfers }),
     id: readServerId(parts.db),
     dataDir: parts.dataDir,
     uid: parts.uid,
@@ -1322,6 +1376,7 @@ function serverHandlers(
     { clock: sessionClock, ...options.readAloud },
   );
   const guestLinks = new Guests({
+    checkComputerMove: (id) => sessions.checkComputerMove(id),
     db: parts.db,
     directory: parts.directory,
     sessions,
@@ -1442,6 +1497,8 @@ function serverHandlers(
     ...others.handlers,
     ...hub.handlers,
     ...computerLinks.handlers,
+    ...(transfers?.handlers ?? noMoves),
+    offersSessionMoves: () => transfers?.ready() ?? false,
     ...guestLinks.handlers,
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
@@ -1462,6 +1519,7 @@ function serverHandlers(
           readAloud.readAloud,
           schedules,
           underway,
+          ...(transfers ? [transfers] : []),
         ].some(({ busy }) => busy) || (await terminals.busy()),
       midStep: sessions.midStep,
     }),
@@ -1626,8 +1684,10 @@ function serverHandlers(
       return {};
     },
     "projects.removal": ({ id }) => removals.preview(id),
-    "projects.remove": ({ id, sessions }) =>
-      removals.remove(id, sessions).finally(() => search.refresh()),
+    "projects.remove": ({ id, sessions }) => {
+      transfers?.removeProject(id);
+      return removals.remove(id, sessions).finally(() => search.refresh());
+    },
     ...saved.handlers,
     "favorites.add": (params) => {
       favorites.add(params);

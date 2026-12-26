@@ -1,4 +1,4 @@
-import type { Entity, RequestMethodName, Params, SessionEntity } from "@whaleshark/protocol";
+import type { Entity, MethodName, Params, SessionEntity } from "@whaleshark/protocol";
 import { vi } from "vite-plus/test";
 import type {
   DesktopServer,
@@ -61,7 +61,7 @@ export const archivedEntity = (id: string, seq: number, at: number, data: object
   sessionEntity(id, seq, { state: "done", archivedAt: at, ...data });
 
 interface PendingRequest {
-  method: RequestMethodName;
+  method: MethodName;
   params: unknown;
   options?: RequestOptions;
   resolve: (outcome: RequestOutcome) => void;
@@ -83,11 +83,7 @@ export function fakeServer(
     upload,
     sendData,
     getState: async () => state,
-    request: <M extends RequestMethodName>(
-      method: M,
-      params: Params<M>,
-      options?: RequestOptions,
-    ) =>
+    request: <M extends MethodName>(method: M, params: Params<M>, options?: RequestOptions) =>
       new Promise<RequestOutcome<M>>((resolve) => {
         if (!controlClones && method === "clones.subscribe" && state.state === "connected") {
           resolve(result({ clones: [] }, state.connection));
@@ -151,7 +147,7 @@ export function fakeServer(
       request.resolve(outcome);
     },
     /** Replies to the oldest request still waiting for the method. */
-    replyTo<M extends RequestMethodName>(method: M, outcome: RequestOutcome<M>) {
+    replyTo<M extends MethodName>(method: M, outcome: RequestOutcome<M>) {
       const index = requests.findIndex((request) => request.method === method);
       if (index === -1) throw new Error(`No ${method} request is waiting`);
       const [request] = requests.splice(index, 1);

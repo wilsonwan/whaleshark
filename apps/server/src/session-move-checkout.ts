@@ -345,7 +345,7 @@ async function installFiles(
       ["EEXIST", "EINVAL", "ENAMETOOLONG", "EOPNOTSUPP", "EPERM"].includes(error.code ?? "")
     )
       throw new MoveProblem(
-        "The folder there cannot store all the file names or links. This session is still here. Choose another folder or leave the code behind.",
+        "The folder there cannot store all the file names or links. Choose another folder or leave the code behind.",
       );
     throw error;
   }
