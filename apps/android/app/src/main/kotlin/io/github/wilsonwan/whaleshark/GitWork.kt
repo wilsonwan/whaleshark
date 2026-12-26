@@ -504,9 +504,7 @@ internal class GitWork(
     private fun writeText(asked: Boolean) {
         val connection = machine.connection ?: return
         if (writingMessage || !writesMessage || chosen.isEmpty() || typed && !asked) return
-        val paths =
-            if (allChosen) null
-            else chosen.withRenameSources()
+        val paths = if (allChosen) null else chosen.withRenameSources()
         if (paths != null && paths.size > MAX_STAGED_PATHS) return
         val staged = usesIndex
         val before = edits
@@ -630,11 +628,14 @@ internal class GitWork(
         if (running != null || refusal(GitStep.PUSH) != null || owners?.contains(owner) != true)
             return
         val before = creationCheckout ?: return
-        run(GitStep.PUSH, {
-            pushChecked(before) { checkout ->
-                send(putOnGitHub(target, owner, name, private, checkout))
-            }
-        }) {
+        run(
+            GitStep.PUSH,
+            {
+                pushChecked(before) { checkout ->
+                    send(putOnGitHub(target, owner, name, private, checkout))
+                }
+            },
+        ) {
             closeGitHub()
             changes.take(it.status)
             readPull()
@@ -845,10 +846,10 @@ internal class GitWork(
             interrupted = code == "git_interrupted",
         )
 
-    private fun List<GitEntry>.withRenameSources() =
-        flatMap { file ->
-            listOfNotNull(file.path, file.oldPath.takeIf { file.staged == "renamed" })
-        }.distinct()
+    private fun List<GitEntry>.withRenameSources() = flatMap { file ->
+        listOfNotNull(file.path, file.oldPath.takeIf { file.staged == "renamed" })
+    }
+        .distinct()
 
     private class Selection(val all: Boolean, val files: List<GitEntry>)
 
@@ -860,21 +861,25 @@ internal class GitWork(
         destination: ForgeRepository? = null,
     ): SessionResult<GitWritten> {
         var last: SessionResult<GitWritten> =
-            if (selection.all) send(gitStage(target, expected = expected, destination = destination))
+            if (selection.all)
+                send(gitStage(target, expected = expected, destination = destination))
             else {
                 val status =
                     when (val latest = checkedStatus(expected ?: repository)) {
                         is SessionResult.Failure -> return latest
                         is SessionResult.Success -> latest.value
                     }
-                val repo = status.repository ?: return SessionResult.Failure("Refresh and try again.")
+                val repo =
+                    status.repository ?: return SessionResult.Failure("Refresh and try again.")
                 val selected = selection.files.map { it.path }.toSet()
                 val staged = repo.entries.filter { it.staged != null }
                 if (!repo.complete || staged.size.toLong() != repo.counts.staged)
                     return SessionResult.Failure("Cannot check all staged files.")
                 val excluded = staged.filter { it.path !in selected }
                 if (excluded.any { it.unstaged != null || it.submodule })
-                    return SessionResult.Failure("Excluded files have staged changes that differ from disk.")
+                    return SessionResult.Failure(
+                        "Excluded files have staged changes that differ from disk."
+                    )
                 for (part in excluded.withRenameSources().chunked(MAX_STAGED_PATHS)) {
                     val reset = send(gitUnstage(target, part, expected, destination))
                     if (reset is SessionResult.Failure) return reset
@@ -882,7 +887,8 @@ internal class GitWork(
                 SessionResult.Success(GitWritten(status))
             }
         val named = if (selection.all) selection.files.filter { it.leftOut } else selection.files
-        val paths = named.filterNot { it.staged == "deleted" && it.unstaged == null }.map { it.path }
+        val paths =
+            named.filterNot { it.staged == "deleted" && it.unstaged == null }.map { it.path }
         for (part in paths.distinct().chunked(MAX_STAGED_PATHS)) {
             if (last is SessionResult.Failure) return last
             last = send(gitStage(target, part, expected, destination))
