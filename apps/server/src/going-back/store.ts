@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { timelineItemSchema, type SessionState, type TimelineItem } from "@whaleshark/protocol";
 import type { ConversationPoint } from "../adapter.ts";
+import type { Builds } from "../builds/builds.ts";
+import type { Proofs } from "../proofs/proofs.ts";
 import type { SessionRecord } from "../session-store.ts";
 import type { Folder } from "./file-points.ts";
 
@@ -262,7 +264,27 @@ export class PointStore {
   }
 
   /** Brings back what left, in place of what came after `at`. */
-  comeBack(session: string, at: number): void {
+  comeBack(
+    session: string,
+    at: number,
+    files: { builds: Pick<Builds, "keptIds">; proofs: Pick<Proofs, "missing"> },
+  ): void {
+    const cards = this.db
+      .prepare(`SELECT seq, body, json_extract(body, '$.kind') AS kind
+        FROM left_items WHERE session_id = ? AND kind IN ('proof', 'build') AND json_extract(body, '$.state') = 'ready'`)
+      .all(session);
+    const builds = cards.some((row) => row.kind === "build") ? files.builds.keptIds() : undefined;
+    for (const row of cards) {
+      const item = timelineItemSchema.safeParse(JSON.parse(String(row.body))).data;
+      if (item?.kind === "build") {
+        if (builds?.has(item.build) !== false) continue;
+      } else if (item?.kind !== "proof" || !files.proofs.missing(session, item.id, item.shows))
+        continue;
+      this.db
+        .prepare(`UPDATE left_items SET body = json_set(body, '$.state', 'gone')
+        WHERE session_id = ? AND seq = ?`)
+        .run(session, Number(row.seq));
+    }
     this.drop(session, at);
     this.db
       .prepare(`INSERT INTO timeline_items (${itemColumns})

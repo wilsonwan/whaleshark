@@ -1,9 +1,20 @@
-import { existsSync, readFileSync, renameSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { LostFiles, SessionPoint } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { testApk } from "../builds/test-apk.ts";
+import { SessionStore } from "../session-store.ts";
+import { systemSessionClock, Timeline } from "../timeline.ts";
 import { backgroundEndedText } from "../claude-code-stand-in-scripts.ts";
 import { claudeCodeId } from "../claude-code.ts";
 import { git, testGitEnvironment, type GitEnvironment } from "../git-test-support.ts";
@@ -234,6 +245,97 @@ describe("going back to a message", () => {
     expect(await words(again, session)).toEqual(all);
     expect(read("app.ts")).toBe("three\n");
   });
+
+  test.each([false, true])(
+    "undo restores a video proof and a build after a restart (missing: %s)",
+    async (missing) => {
+      const { server, client, session } = await begin("remember one", "remember two");
+      client.close();
+      await stop(server);
+      const proof = randomUUID();
+      const build = randomUUID();
+      const video = Buffer.from("recorded video");
+      const apk = testApk();
+      const folder = join(dataDir, "proofs", session, proof);
+      const builds = join(dataDir, "builds", session);
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      mkdirSync(builds, { recursive: true, mode: 0o700 });
+      writeFileSync(join(folder, "video"), video);
+      writeFileSync(join(folder, "picture"), "last frame");
+      writeFileSync(join(builds, build + ".apk"), apk);
+      const db = new DatabaseSync(join(dataDir, "server.db"));
+      const store = new SessionStore(db);
+      const history = new Timeline({
+        sessionId: session,
+        store,
+        clock: systemSessionClock,
+        seq: store.session(session)!.seq,
+        save: (seq) => db.prepare("UPDATE sessions SET seq = ? WHERE id = ?").run(seq, session),
+        fail: (error) => {
+          throw error;
+        },
+      });
+      history.commit(() => {
+        history.addNow(
+          proof,
+          {
+            kind: "proof",
+            proof,
+            title: "Pantry",
+            advice: "Try it.",
+            state: "ready",
+            shows: {
+              kind: "video",
+              width: 576,
+              height: 1280,
+              size: video.length,
+              duration: 4000,
+              sentences: [],
+            },
+          },
+          Date.now(),
+        );
+        history.addNow(
+          build,
+          {
+            kind: "build",
+            build,
+            name: "Pantry",
+            about: "Quick add",
+            platform: "android",
+            app: "com.example.pantry",
+            size: apk.length,
+            state: "ready",
+          },
+          Date.now(),
+        );
+      });
+      db.close();
+      const next = await start("sessions");
+      const connected = await connect();
+      await goBack(connected, session, "remember two");
+      connected.close();
+      await stop(next);
+      if (missing) {
+        rmSync(folder, { recursive: true });
+        rmSync(join(builds, build + ".apk"));
+      }
+      await start("sessions");
+      const again = await connect();
+      await again.client.call("sessions.undoGoBack", { session });
+      const state = missing ? "gone" : "ready";
+      expect(known(await timeline(again, session))).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ proof, state }),
+          expect.objectContaining({ build, state }),
+        ]),
+      );
+      if (missing) return;
+      expect(readFileSync(join(folder, "video"))).toEqual(video);
+      expect(readFileSync(join(folder, "picture"), "utf8")).toBe("last frame");
+      expect(readFileSync(join(builds, build + ".apk"))).toEqual(apk);
+    },
+  );
 
   test("does not take the agent's own changes for others', also after the files stayed", async () => {
     const { client, session } = await begin("write app.ts two", "write app.ts three", "remember");
