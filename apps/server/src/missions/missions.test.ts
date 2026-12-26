@@ -57,9 +57,12 @@ function setup(options: Parameters<typeof sessionSetup>[0] = {}) {
     h.peer.request(id, method, params);
     await settle();
     await meanwhile?.();
-    const reply = h.peer.sent.find((message) => message.type === "reply" && message.id === id) as
-      | { result?: Result<M>; error?: { code: string; message: string } }
-      | undefined;
+    const answer = () =>
+      h.peer.sent.find((message) => message.type === "reply" && message.id === id) as
+        | { result?: Result<M>; error?: { code: string; message: string } }
+        | undefined;
+    for (let i = 0; i < 100 && !answer(); i++) await settle();
+    const reply = answer();
     if (!reply) throw new Error(`No reply to ${method}`);
     return reply;
   };

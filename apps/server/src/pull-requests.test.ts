@@ -317,7 +317,8 @@ test("an open link follows its original repository until merged on a different b
     checkedAt: clock.now(),
   });
   expect((await refresh(false, other)).pullRequest).toEqual(first.pullRequest);
-  expect(directory.seq).toBe(before + 2);
+  // Each session tells its link and its branch.
+  expect(directory.seq).toBe(before + 4);
   run("remote", "set-url", "origin", "git@github.com:different/widget.git");
   clock.advance(15000);
   gh.answer(none, { [pulls + "/42"]: { json: { ...pull, title: "New title" } } });
@@ -325,7 +326,8 @@ test("an open link follows its original repository until merged on a different b
     title: "New title",
     checkedAt: clock.now(),
   });
-  expect(directory.seq).toBe(before + 2);
+  // The title, which search uses.
+  expect(directory.seq).toBe(before + 5);
   expect(
     db.prepare("SELECT linked_at FROM session_pull_requests WHERE session_id=?").get(session)
       ?.linked_at,
@@ -339,12 +341,13 @@ test("an open link follows its original repository until merged on a different b
   run("switch", "-c", "next");
   gh.answer({ json: [] }, { [pulls + "/42"]: { json: ended } });
   expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);
-  expect(directory.seq).toBe(before + 3);
+  // The end of the pull request and the new branch.
+  expect(directory.seq).toBe(before + 7);
   gh.answer(none, {
     [open("next")]: { json: [{ ...pull, number: 43, head: { ...pull.head, ref: "next" } }] },
   });
   expect((await refresh(true)).pullRequest).toMatchObject({ number: 43, linkedBy: "branch" });
-  expect(directory.seq).toBe(before + 4);
+  expect(directory.seq).toBe(before + 8);
   run("remote", "remove", "origin");
   expect(await get()).toMatchObject({ repository: null, pullRequest: { number: 43 } });
 });
