@@ -26,7 +26,7 @@ data class MessagePoint(
     val copy: Boolean,
 )
 
-/** Files that would change although the agent did not change them itself. */
+/** Files that would lose changes the server cannot attribute to the agent. */
 data class LostFiles(
     val paths: List<String>,
     /** How many more there are. */

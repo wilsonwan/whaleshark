@@ -626,7 +626,12 @@ async function reportAnswer(player: StandInPlayer, answer: ClientAnswer) {
   await finish(player);
 }
 
-async function commandRequest(player: StandInPlayer, command: string, script: string) {
+async function commandRequest(
+  player: StandInPlayer,
+  command: string,
+  script: string,
+  run?: () => Promise<void>,
+) {
   const id = player.itemId();
   await item(player, "started", commandItem(player, id, command, undefined));
   let decision: unknown = "accept";
@@ -651,6 +656,7 @@ async function commandRequest(player: StandInPlayer, command: string, script: st
     decision = "result" in answer ? (answer.result as Fields).decision : "error";
   }
   const accepted = decision === "accept" || decision === "acceptForSession";
+  if (accepted) await run?.();
   await item(
     player,
     "completed",
@@ -1393,6 +1399,30 @@ export const standInScripts: Record<string, StandInScript> = {
       }),
     );
   },
+  async "shell-lines"(player) {
+    await begin(player, "shell-lines");
+    await player.waitForFile("step-" + (player.priorTurns + 1));
+    const first = player.priorTurns === 0;
+    if (describeInput(player.params) === "shell-lines mixed") {
+      await writeFile(join(player.folder, "notes.md"), "edited\n");
+      await change(
+        player,
+        "notes.md",
+        { type: "update", move_path: null },
+        "@@ -1 +1 @@\n-one\n+edited\n",
+        true,
+      );
+    }
+    const command = first ? "echo one > notes.md" : "echo two >> notes.md";
+    const decision = await commandRequest(player, command, "ask", () =>
+      writeFile(join(player.folder, "notes.md"), first ? "one\n" : "two\n", {
+        flag: first ? "wx" : "a",
+      }),
+    );
+    await say(player, [decision], true);
+    await finish(player);
+  },
+
   async approval(player) {
     await begin(player, "approval");
     const id = player.itemId();

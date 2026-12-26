@@ -1,4 +1,5 @@
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -10,7 +11,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { LostFiles, SessionPoint } from "@whaleshark/protocol";
+import { encodeMessage, type LostFiles, type SessionPoint } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { testApk } from "../builds/test-apk.ts";
 import { SessionStore } from "../session-store.ts";
@@ -28,16 +29,19 @@ import {
   known,
   refusal,
   root,
+  socketPath,
   start,
   startSession,
   stop,
   timeline,
   turn,
   useSessionServers,
+  waitForOpenRequests,
   waitForState,
   waitForEmptyQueue,
 } from "../test-session-server.ts";
-import type { ProtocolClient } from "../test-support.ts";
+import { codexId } from "../codex.ts";
+import { RawClient, type ProtocolClient } from "../test-support.ts";
 
 vi.setConfig({ testTimeout: 90_000 });
 
@@ -95,6 +99,20 @@ async function goBack(
 ): Promise<LostFiles | undefined> {
   const { item } = await pointOf(client, session, text);
   return (await client.client.call("sessions.goBack", { session, item, ...more })).lost;
+}
+
+async function olderApp(
+  method: "sessions.goBack" | "sessions.undoGoBack",
+  params: { session: string; item?: string; confirmed?: string; keepFiles?: true },
+) {
+  const older = await RawClient.connect(socketPath);
+  try {
+    older.hello();
+    older.write(encodeMessage({ type: "request", id: 1, method, params }));
+    return await older.reply(1);
+  } finally {
+    older.socket.end();
+  }
 }
 
 /** Runs a turn whose agent writes only once the files are kept as they were before it. */
@@ -456,6 +474,69 @@ describe("going back to a message", () => {
     await goBack(client, session, "write app.ts two");
     await client.client.call("sessions.switchAgent", { session, agent: "fake" });
     await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+  });
+
+  test.each([false, true])(
+    "two approved Codex commands require confirmation (personal line after an edit tool: %s)",
+    async (mixed) => {
+      const text = mixed ? "shell-lines mixed" : "shell-lines 2";
+      await start("codex", { GIT_CONFIG_NOSYSTEM: "1" });
+      const client = await connect();
+      const session = await startSession(client, codexId, undefined, "ask");
+      const standIn = join(home, ".codex-stand-in");
+      mkdirSync(standIn, { recursive: true });
+      for (const step of [1, 2]) {
+        const from = client.events.length;
+        await client.client.call("sessions.send", {
+          session,
+          text: step === 1 ? "shell-lines 1" : text,
+        });
+        await vi.waitFor(() => expect(kept()).toHaveLength(step * 2 - 1), 20_000);
+        writeFileSync(join(standIn, `step-${step}`), "");
+        const [prompt] = await waitForOpenRequests(client, session);
+        if (mixed && step === 2) {
+          expect(read("notes.md")).toBe("edited\n");
+          appendFileSync(file("notes.md"), "mine\n");
+        }
+        await client.client.call("sessions.answer", {
+          session,
+          request: prompt!.request,
+          answer: { kind: "approval", choice: "allow-once" },
+        });
+        await waitForState(client, session, "done", from);
+        await vi.waitFor(() => expect(kept()).toHaveLength(step * 2), 20_000);
+      }
+      const { item } = await pointOf(client, session, text);
+      const lost = await goBack(client, session, text);
+      expect(lost?.paths).toEqual(["notes.md"]);
+      const contents = mixed ? "edited\nmine\ntwo\n" : "one\ntwo\n";
+      expect(read("notes.md")).toBe(contents);
+      expect(await olderApp("sessions.goBack", { session, item })).toMatchObject({
+        result: { lost },
+      });
+      expect(
+        await olderApp("sessions.goBack", { session, item, confirmed: lost!.token }),
+      ).toMatchObject({ result: {} });
+      expect(read("notes.md")).toBe("one\n");
+      await client.client.call("sessions.undoGoBack", { session });
+      expect(read("notes.md")).toBe(contents);
+    },
+  );
+
+  test("an older app can keep files before Undo would lose changes", async () => {
+    const { client, session } = await begin("write app.ts two");
+    const { item } = await pointOf(client, session, "write app.ts two");
+    expect(await olderApp("sessions.goBack", { session, item })).toMatchObject({ result: {} });
+    expect(read("app.ts")).toBe("one\n");
+    write("app.ts", "mine\n");
+    expect(await olderApp("sessions.undoGoBack", { session })).toMatchObject({
+      result: { lost: { paths: ["app.ts"], token: expect.any(String) } },
+    });
+    expect(await olderApp("sessions.undoGoBack", { session, keepFiles: true })).toMatchObject({
+      result: {},
+    });
+    expect(read("app.ts")).toBe("mine\n");
+    expect(await words(client, session)).toContain("write app.ts two");
   });
 
   test.each([false, true])(

@@ -14,7 +14,7 @@ export interface Message extends SentWords {
   id: string;
 }
 
-/** Files that the agent did not change, which the person decides on. */
+/** Files with changes of uncertain origin that the person decides on. */
 export interface Question {
   kind: "back" | "undo";
   lost: LostFiles;

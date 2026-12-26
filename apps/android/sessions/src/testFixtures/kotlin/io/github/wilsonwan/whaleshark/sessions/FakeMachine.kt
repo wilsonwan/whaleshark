@@ -1554,10 +1554,12 @@ class FakeMachine(
                 return ok()
             }
         }
-        if (id == null ||
-            EntityKey("session", id) !in entries &&
-                !(call.method == "timeline.fetch" && sideChats[id] != null)
-        ) return refused("not_found")
+        if (
+            id == null ||
+                EntityKey("session", id) !in entries &&
+                    !(call.method == "timeline.fetch" && sideChats[id] != null)
+        )
+            return refused("not_found")
         when (call.method) {
             "sessions.goBack",
             "sessions.undoGoBack" ->

@@ -45,7 +45,7 @@ function LostFiles({ question, onClose }: { question: Question; onClose: () => v
   return (
     <Dialog
       open
-      title="Some changes are not from the agent"
+      title="Whaleshark cannot tell who made these changes"
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
