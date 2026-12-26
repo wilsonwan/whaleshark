@@ -429,7 +429,7 @@ internal class ForgeOverview(
             when (tab) {
                 ForgeTab.PULLS -> listOf(ASKED, "Yours", "Other open", "Other")
                 ForgeTab.ISSUES -> listOf("Assigned to you", "Yours", "Other open", "Other")
-                ForgeTab.RUNS -> listOf("Running", "Failed", "Earlier")
+                ForgeTab.RUNS -> listOf("Waits for your yes", "Running", "Failed", "Earlier")
             }
 
         fun group(row: ForgeRow, read: ForgeRead): String {
@@ -452,7 +452,8 @@ internal class ForgeOverview(
                 is ForgeRun ->
                     when {
                         row.status != "completed" -> "Running"
-                        row.result in setOf("failed", "timed-out", "needs-action") -> "Failed"
+                        row.result == "needs-action" -> "Waits for your yes"
+                        row.result in setOf("failed", "timed-out") -> "Failed"
                         else -> "Earlier"
                     }
                 else -> "Other"

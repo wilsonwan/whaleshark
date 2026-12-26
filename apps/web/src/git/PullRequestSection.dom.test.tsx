@@ -199,6 +199,20 @@ test("an account failure and a change of remote leave the stored link visible, a
   expect(publish()).toBeNull();
 });
 
+test("the Git panel names a held check and its summary", async () => {
+  const pullRequest = linked({
+    checks: {
+      summary: "failed",
+      held: 1,
+      counts: { passed: 0, failed: 1, pending: 0, skipped: 0 },
+      items: [{ name: "Build", state: "failed", result: "needs-action", url: null }],
+      truncated: false,
+    },
+  });
+  await start({ pullRequest });
+  expect(section().getAllByText("Waits for your yes")).toHaveLength(2);
+  expect(section().getByRole("listitem", { name: "Build, Waits for your yes" })).toBeTruthy();
+});
 test("a failed check opens the list, failures come first and only absolute HTTPS addresses link", async () => {
   const url = "https://example.com/check/1";
   const items: LinkedPullRequest["checks"]["items"] = Array.from({ length: 99 }, (_, i) => ({

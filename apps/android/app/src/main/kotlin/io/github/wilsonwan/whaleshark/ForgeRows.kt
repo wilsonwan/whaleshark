@@ -52,7 +52,8 @@ internal fun ForgePull.ready(asked: Boolean = false) =
 /** What still speaks against merging, though the forge allows it. [asked] is for your review. */
 internal fun ForgePull.mergeCaveats(asked: Boolean = false) =
     listOfNotNull(
-        "Checks failed".takeIf { checks.summary == "failed" },
+        "Waits for your yes".takeIf { checks.waitsForApproval },
+        "Checks failed".takeIf { checks.summary == "failed" && !checks.waitsForApproval },
         "Checks are running".takeIf { checks.summary == "pending" },
         "Changes asked for".takeIf { review == "changes-requested" },
         "Your review is asked for".takeIf { asked },
@@ -83,6 +84,7 @@ internal fun ForgePull.forgeState(asked: Boolean = false): ForgeState =
         state == "merged" || state == "closed" || ready(asked) -> pullState(asked)
         mergeable == "conflicting" ->
             ForgeState(LineIcons.triangleAlert, "Conflicts", ColorTokens.statusError)
+        checks.waitsForApproval -> taskState("completed", "needs-action")
         checks.summary == "failed" ->
             ForgeState(LineIcons.circleAlert, "Checks failed", ColorTokens.statusError)
         review == "changes-requested" ->
@@ -221,7 +223,9 @@ internal fun ForgeItem(
 private fun ForgePull.extraBadges(): List<ForgeState> = buildList {
     when (checks.summary) {
         "passed" -> add(ForgeState(LineIcons.circleCheck, "Checks passed", ColorTokens.statusDone))
-        "failed" -> add(ForgeState(LineIcons.circleAlert, "Checks failed", ColorTokens.statusError))
+        "failed" ->
+            if (checks.waitsForApproval) add(taskState("completed", "needs-action"))
+            else add(ForgeState(LineIcons.circleAlert, "Checks failed", ColorTokens.statusError))
         "pending" -> add(ForgeState(LineIcons.clock, "Checks running", null))
     }
     when (review) {

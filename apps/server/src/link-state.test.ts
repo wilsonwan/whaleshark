@@ -40,6 +40,7 @@ function layered(pulls: readonly PullPlace[]) {
 
 test("the urgency follows the state, checks, conflicts and reviews", () => {
   const cases: [string, Partial<PullPlace>][] = [
+    ["attention", { checks: "failed", waiting: true }],
     ["failed", { checks: "failed", details: { mergeable: "clean" } }],
     ["failed", { checks: "pending", details: { mergeable: "conflicting" } }],
     ["attention", { checks: "passed", details: { mergeable: "clean" } }],

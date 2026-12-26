@@ -73,6 +73,7 @@ const requests = {
   addSubIssue: { ...item, child: 3 },
   removeSubIssue: { ...item, child: 7 },
   rerunRun: { ...destination, run: "1002", failedOnly: true },
+  approveRun: { ...destination, run: "1005", headCommit: "a".repeat(40) },
   cancelRun: { ...destination, run: "1003" },
   account: { refresh: true },
   issues: { filter: { query: "is:private" }, limit: 30 },

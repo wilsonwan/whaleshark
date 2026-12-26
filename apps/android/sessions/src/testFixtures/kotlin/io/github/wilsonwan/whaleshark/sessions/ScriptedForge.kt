@@ -169,14 +169,14 @@ class ScriptedForge {
 
     private fun write(method: String, p: JsonObject): JsonObject {
         fun text(key: String) = p.getValue(key).jsonPrimitive.content
-        if (method == "rerunRun" || method == "cancelRun") {
+        if (method in setOf("rerunRun", "cancelRun", "approveRun")) {
             val id = text("run")
             val run =
                 example("run").getValue("run").jsonObject.patch {
                     put("id", id)
-                    put("canCancel", method == "rerunRun")
+                    put("canCancel", method != "cancelRun")
                     put("canRerun", false)
-                    put("status", if (method == "rerunRun") "queued" else "completed")
+                    put("status", if (method != "cancelRun") "queued" else "completed")
                     put("result", if (method == "cancelRun") "cancelled" else null)
                 }
             runs[id] = run

@@ -6389,6 +6389,10 @@ const forgeWriteExamples = {
     params: [{ ...destination, run: "1001", failedOnly: true }],
     result: [{ run: runSummary }],
   },
+  "forge.approveRun": {
+    params: [{ ...destination, run: "1001", headCommit: runSummary.headCommit }],
+    result: [{ run: runSummary }],
+  },
   "forge.cancelRun": {
     params: [{ ...destination, run: "1001", expectedAttempt: runSummary.attempt }],
     result: [{ run: runSummary }],

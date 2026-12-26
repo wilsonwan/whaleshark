@@ -146,6 +146,9 @@ const ForgeRow = memo(function ForgeRow({
           <span className="min-w-0 flex-1 truncate">
             <Revealed controls text={secondLine(row, project.name)} />
           </span>
+          {"status" in row && row.result === "needs-action" && (
+            <span className="shrink-0 text-appr-badge-fg">Waits for your yes</span>
+          )}
           <Marks marks={rowMarks(row, asked)} />
         </span>
       </span>

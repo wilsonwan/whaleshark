@@ -29,6 +29,7 @@ enum class ForgeOperation(
     REMOVE("Remove sub-issue", true, false),
     ALL("Rerun all jobs", draft = false),
     FAILED("Rerun failed jobs", draft = false),
+    APPROVE_RUN("Let it run", true, false),
     CANCEL("Cancel run", true, false),
     ASK("Ask for a review"),
     AGAIN("Ask again", draft = false),
@@ -247,6 +248,8 @@ data class ForgeForm(
                     ForgeOperation.ALL,
                     ForgeOperation.FAILED ->
                         rerun(checkNotNull(place.item), action == ForgeOperation.FAILED)
+                    ForgeOperation.APPROVE_RUN ->
+                        approveRun(checkNotNull(place.item), checkNotNull(commit))
                     ForgeOperation.CANCEL ->
                         cancel(
                             checkNotNull(place.item),
@@ -494,6 +497,7 @@ fun Browser.offers(action: ForgeOperation): Boolean {
         return when (action) {
             ForgeOperation.ALL -> run.canRerun
             ForgeOperation.FAILED -> run.canRerun && run.summary.result == "failed"
+            ForgeOperation.APPROVE_RUN -> run.approval != null
             ForgeOperation.CANCEL -> run.canCancel
             else -> false
         }

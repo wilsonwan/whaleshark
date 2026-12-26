@@ -13,11 +13,23 @@ export const pullRequestIcons = {
   closed: GitPullRequestClosed,
 };
 
-export function pullRequestDescription({ number, state, checks, failed, pending, watch }: Summary) {
+export function pullRequestDescription({
+  number,
+  state,
+  checks,
+  failed: unsuccessful,
+  held = 0,
+  pending,
+  watch,
+}: Summary) {
+  const failed = unsuccessful - held;
   const status = {
     none: "no checks",
     pending: `${pending} ${pending === 1 ? "check" : "checks"} pending`,
-    failed: `${failed} ${failed === 1 ? "check" : "checks"} failed`,
+    failed:
+      held && !failed
+        ? "Waits for your yes"
+        : `${failed} ${failed === 1 ? "check" : "checks"} failed`,
     passed: "checks passed",
   };
   const suffix =
@@ -38,7 +50,10 @@ export function linkedPullColor(
 /** The colour of a session's pull requests in a list: only what ended, waits, fails or is ready stands out. */
 function markColor({ pullRequest: pr, links }: Pick<Session, "pullRequest" | "links">) {
   const { state, ready } = links ?? {};
-  if (state === "failed" || (pr?.checks === "failed" && pr.state === "open"))
+  if (
+    state === "failed" ||
+    (pr?.checks === "failed" && pr.state === "open" && pr.failed !== pr.held)
+  )
     return linkColors.closed;
   if (ready) return linkColors.open;
   if (state === "attention") return attentionColor;
@@ -82,7 +97,7 @@ export function pullRequestLook({
     icon: pr.state,
     text: "#" + pr.number,
     color: markColor({ pullRequest: pr, links }),
-    dot: checkColors[pr.checks],
+    dot: pr.held && pr.held === pr.failed ? "bg-appr-badge-fg" : checkColors[pr.checks],
     description:
       pullRequestDescription(pr) +
       (ready

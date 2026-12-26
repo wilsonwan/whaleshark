@@ -1,5 +1,5 @@
 import { errorCode, forgeFilePathSchema } from "@whaleshark/protocol";
-import type { ForgeRepository, ForgeRequest } from "./forge.ts";
+import type { Check, ForgeRepository, ForgeRequest } from "./forge.ts";
 import { hasFooter } from "./forge-bodies.ts";
 import { address, pathOf, record } from "./forge-github-fields.ts";
 import { detailFields, pullDetails } from "./forge-github-items.ts";
@@ -18,10 +18,10 @@ import {
   sameRepository,
   time,
 } from "./forge-github-map.ts";
-import { checkJob } from "./forge-github-runs-map.ts";
+import { checkLink } from "./forge-github-runs-map.ts";
 import { type GhRunner, redact } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
-import { fresh, type Cursor, type Comment, type Reading } from "./watch-state.ts";
+import { failedCheck, fresh, type Cursor, type Comment, type Reading } from "./watch-state.ts";
 import { cutString } from "./item-size.ts";
 
 const contexts = `contexts(first:100,after:$after){
@@ -57,7 +57,11 @@ const kinds = {
   review: "PullRequestReview",
   line: "PullRequestReviewComment",
 };
-const priority = { failed: 0, pending: 1, passed: 2, skipped: 2 };
+function priority(check: Check) {
+  if (failedCheck(check)) return 0;
+  if (check.result === "needs-action") return 1;
+  return check.state === "pending" ? 2 : 3;
+}
 type Node = Record<string, unknown>;
 export async function readWatch(
   runner: GhRunner,
@@ -101,6 +105,7 @@ export async function readWatch(
   if (fields.url && clean(fields.url) !== fields.url) fields.url = null;
   const rollup = checkCounts(data);
   const { counts } = rollup;
+  const failures = counts.failed - (rollup.held ?? 0);
   const checks: Reading["checks"] = [];
   let commit = record(nodes(data.commits, 1)[0]?.commit);
   const total = counts.failed + counts.pending + counts.passed + counts.skipped;
@@ -122,12 +127,14 @@ export async function readWatch(
           : node.status
         : node.state;
       if (typeof status !== "string") invalid();
-      const pair = run
-        ? checkJob(
+      const held = status === "ACTION_REQUIRED";
+      const link = run
+        ? checkLink(
             path,
             node.checkSuite ? record(node.checkSuite).app : null,
             node.url,
             node.detailsUrl,
+            held,
           )
         : undefined;
       const url = address(run ? node.url : node.targetUrl);
@@ -146,7 +153,8 @@ export async function readWatch(
         state: bucket,
         url: url && clean(url) === url ? url : null,
         at: bucket === "pending" && timestamp == null ? 0 : time(timestamp),
-        ...(pair && clean(pair.job) === pair.job && clean(pair.run) === pair.run && pair),
+        ...(held && { result: "needs-action" as const }),
+        ...(link && Object.values(link).every((id) => clean(id) === id) && link),
       });
     }
     const after = next(connection);
@@ -154,6 +162,7 @@ export async function readWatch(
     if (!after || page === 9) break;
     if (
       counts.failed + counts.pending > 0 &&
+      checks.filter(failedCheck).length >= Math.min(100, failures) &&
       seen.failed >= Math.min(100, counts.failed) &&
       seen.failed + seen.pending >= Math.min(100, counts.failed + counts.pending)
     )
@@ -163,13 +172,13 @@ export async function readWatch(
     );
   }
   if (new Set(checks.map((c) => c.id)).size !== checks.length) invalid();
-  checks.sort((a, b) => priority[a.state] - priority[b.state]);
+  checks.sort((a, b) => priority(a) - priority(b));
   const kept = checks.slice(0, 100);
   const pull = {
     ...fields,
     checks: {
       ...rollup,
-      items: kept.map(({ name, url, state, job, run }) => ({ name, url, state, job, run })),
+      items: kept.map(({ id: _id, at: _at, ...check }) => check),
       truncated: total > kept.length,
     },
   };
@@ -251,7 +260,7 @@ export async function readWatch(
     comments,
     more,
     incompleteChecks: checks.length < total,
-    missing: counts.failed > kept.filter((c) => c.state === "failed").length,
+    missing: failures > kept.filter(failedCheck).length,
   };
   if (Buffer.byteLength(JSON.stringify(result)) > 4 * 1024 * 1024)
     throw new MethodError(errorCode.tooLarge, "The forge reply is too large.");

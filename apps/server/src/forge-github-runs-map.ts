@@ -22,23 +22,31 @@ export function runOrJobId(value: unknown): string {
   return validRunId(value) ? value : invalid();
 }
 
-export function checkJob(path: string, app: unknown, html: unknown, details: unknown) {
+export function checkLink(
+  path: string,
+  app: unknown,
+  html: unknown,
+  details: unknown,
+  held: boolean,
+) {
   if (nullable(app, record)?.slug !== "github-actions") return;
-  let link: { run: string; job: string } | undefined;
+  let link: { run: string; job?: string } | undefined;
   for (const value of [html, details]) {
     const url = address(value);
     if (!url) continue;
     const match =
-      /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9._-]+)\/actions\/runs\/([1-9][0-9]{0,39})\/job\/([1-9][0-9]{0,39})\/?(?:[?#].*)?$/i.exec(
+      /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9._-]+)\/actions\/runs\/([1-9][0-9]{0,39})(?:\/job\/([1-9][0-9]{0,39}))?\/?(?:[?#].*)?$/i.exec(
         url,
       );
     if (!match) continue;
     const [, repo, run, job] = match;
+    if (!job && !held) continue;
     if (("repos/" + repo).toLowerCase() !== path.toLowerCase()) return;
-    if (link && (link.run !== run || link.job !== job)) return;
+    if (link && (link.run !== run || (!held && link.job !== job))) return;
     link = { run, job };
   }
-  return link;
+  if (link?.job && !held) return { run: link.run, job: link.job };
+  if (link && held) return { approvalRun: link.run };
 }
 
 export function runStatus(value: unknown): ForgeRunSummary["status"] {

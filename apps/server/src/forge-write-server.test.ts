@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { account, author, date, label } from "./forge-read-test-support.ts";
+import { detail, path, run as workflow, runPath } from "./forge-runs-test-support.ts";
 import { token } from "./forge-test-support.ts";
 import {
   answers,
@@ -48,6 +49,49 @@ async function setup() {
     params: { ...destination, number: 42 },
   };
 }
+
+test("a second client can approve the shown fork run of a session only while its head is current", async () => {
+  const { gh, peer, destination, server } = await setup();
+  const session = await startSession(peer, "fake", destination.target.project);
+  const { client } = await connect();
+  const fork = { full_name: "bay/widget" };
+  const held = { ...workflow, conclusion: "action_required", head_repository: fork };
+  const approve = runPath + "/approve";
+  function serve(sha: string) {
+    gh.answer(
+      {},
+      {
+        ...answers,
+        ...detail,
+        [runPath]: { json: held },
+        [path + "/pulls/42"]: {
+          json: {
+            number: 42,
+            state: "open",
+            user: { login: "bay" },
+            head: { repo: fork, sha },
+            changed_files: 0,
+          },
+        },
+        ["POST " + approve]: { status: 201, json: {} },
+      },
+    );
+  }
+  serve(workflow.head_sha);
+  const params = { target: { session }, run: "97" };
+  const { run } = await client.call("forge.run", params);
+  expect(run.approval).toEqual({ login: "bay", fork: "bay/widget", number: 42, files: [] });
+  const input = { ...destination, ...params, headCommit: run.headCommit };
+  serve("0".repeat(40));
+  expect(await refusal(client.call("forge.approveRun", input))).toMatchObject({
+    code: "forge_conflict",
+  });
+  expect(gh.api().some((call) => call.args[1] === approve)).toBe(false);
+  serve(workflow.head_sha);
+  await client.call("forge.approveRun", input);
+  expect(gh.api().filter((call) => call.args[1] === approve)).toHaveLength(1);
+  await stop(server);
+});
 
 test("issue actions use the detached session's push repository, send only selected fields and keep credentials out of a refusal", async () => {
   const { gh, server, peer, client, run, destination, params } = await setup();

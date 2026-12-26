@@ -21,6 +21,7 @@ import {
   threads,
   account,
 } from "../forge-read-test-support.ts";
+import { run, runPath, path, detail as runDetail } from "../forge-runs-test-support.ts";
 import { token } from "../forge-test-support.ts";
 import { prepare, none, sha, pulls, pull as linked, open } from "../pull-request-test-support.ts";
 import {
@@ -148,6 +149,54 @@ describe("on one server", () => {
     });
     return h;
   }
+
+  test("a full access agent cannot approve the held run a person can start", async () => {
+    const { gh, peer, replies, session, send, finish, result } = await scene();
+    const fork = { full_name: "bay/widget" };
+    const approve = runPath + "/approve";
+    gh.answer(none, {
+      ...replies,
+      ...runDetail,
+      [open()]: { json: [linked] },
+      [path + "/commits/" + sha + "/check-runs?per_page=100&page=1"]: {
+        json: {
+          total_count: 1,
+          check_runs: [{ name: "Build", status: "completed", conclusion: "action_required" }],
+        },
+      },
+      [runPath]: { json: { ...run, conclusion: "action_required", head_repository: fork } },
+      [pulls + "/42"]: {
+        json: {
+          ...linked,
+          user: { login: "bay" },
+          head: { ...linked.head, repo: fork },
+          changed_files: 0,
+        },
+      },
+      ["POST " + approve]: { status: 201, json: {} },
+    });
+    const { client } = peer;
+    await client.call("pullRequests.refresh", { session });
+    await send("approval");
+    await finish();
+    expect(result("ci_logs")).toContain("needs-action");
+    expect(result("ci_approve")).toMatch(/^(failed|tool error):/);
+    expect(changes(gh)).toEqual([]);
+    const params = { target: { session }, run: "97" };
+    const shown = await client.call("forge.run", params);
+    expect(shown.run.approval?.fork).toBe("bay/widget");
+    await client.call("forge.approveRun", {
+      ...params,
+      repository,
+      login,
+      headCommit: shown.run.headCommit,
+    });
+    expect(changes(gh)).toEqual([{ method: "POST", endpoint: approve, body: null }]);
+    expect((await client.call("links.list", { session })).pulls[0]).toMatchObject({
+      checks: { held: 1 },
+      urgency: "attention",
+    });
+  });
 
   test("the full access watch tool requires a person", async () => {
     const { gh, peer, replies, session, send, finish } = await scene();

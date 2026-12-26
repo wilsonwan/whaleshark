@@ -29,6 +29,7 @@ const check = z
     url: address,
     run: forgeRunIdSchema.optional(),
     job: forgeJobIdSchema.optional(),
+    approvalRun: forgeRunIdSchema.optional(),
     result: forgeResultSchema.nullable().optional(),
     startedAt: safeCount().nullable().optional(),
     completedAt: safeCount().nullable().optional(),
@@ -45,6 +46,7 @@ export const pullRequestSchema = z.object({
   headCommit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i),
   checks: z.object({
     summary: checks,
+    held: safeCount().optional(),
     counts: z.object({
       passed: safeCount(),
       failed: safeCount(),

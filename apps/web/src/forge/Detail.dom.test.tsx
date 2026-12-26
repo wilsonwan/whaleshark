@@ -164,7 +164,7 @@ describe("item detail", () => {
     expect(content().indexOf("commit 1")).toBeLessThan(content().indexOf("commit 100"));
     expect(marks()).toHaveLength(200);
   });
-  async function failedChecks() {
+  async function failedChecks(held = false) {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));
     const p = data.pullRequest;
@@ -181,9 +181,9 @@ describe("item detail", () => {
         {
           name: "build" + hidden,
           state: "failed",
+          result: held ? "needs-action" : "failed",
           url: "https://ci.example/ignore",
-          run: runId,
-          job,
+          ...(held ? { approvalRun: runId } : { run: runId, job }),
         },
       ],
     };
@@ -196,6 +196,15 @@ describe("item detail", () => {
     await open();
     return { runId, job, run, log, files };
   }
+  test("a held check opens its run without offering fixes or reading a log", async () => {
+    const { run, log, runId } = await failedChecks(true);
+    expect(content()).toContain("Waits for your yes");
+    expect(content()).not.toContain("Fix with an agent");
+    expect(content()).not.toContain("Rerun failed");
+    await click(button("Open run"));
+    expect(run).toHaveBeenCalledWith({ run: runId });
+    expect(log).not.toHaveBeenCalled();
+  });
   test("checks show the failed ones first, with safe links, and read no log unasked", async () => {
     const { run, log, files } = await failedChecks();
     expect(marks()).toHaveLength(1);

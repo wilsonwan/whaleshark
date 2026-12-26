@@ -52,6 +52,7 @@ export type Write =
   | "addSubIssue"
   | "removeSubIssue"
   | "rerunRun"
+  | "approveRun"
   | "cancelRun";
 type Routed<P> = P extends unknown ? Omit<P, "target" | "forge"> : never;
 export type Request<K extends Read | Write> = Routed<Params<`forge.${K}`>>;
@@ -128,6 +129,7 @@ export function routeForge(
     addSubIssue: (p) => send("addSubIssue", p),
     removeSubIssue: (p) => send("removeSubIssue", p),
     rerunRun: (p) => send("rerunRun", p),
+    approveRun: (p) => send("approveRun", p),
     cancelRun: (p) => send("cancelRun", p),
 
     account: (p) => send("account", p),

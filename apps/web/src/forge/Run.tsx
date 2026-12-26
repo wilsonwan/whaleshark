@@ -125,7 +125,7 @@ export function Run({
   selectJob: (id: string | undefined) => void;
   revision: number;
 }) {
-  const jobs = run.jobs;
+  const { jobs, approval } = run;
   const selected = jobs.find((j) => j.id === job);
   const log = job && (
     <Log
@@ -139,6 +139,22 @@ export function Run({
     <ItemColumns
       main={
         <>
+          {approval && (
+            <>
+              <DetailSection title={"PR #" + approval.number}>
+                <p>
+                  <Revealed controls text={"@" + approval.login + " · " + approval.fork} />
+                </p>
+              </DetailSection>
+              <DetailSection title="Changes in .github" empty={!approval.files.length}>
+                {approval.files.map((file) => (
+                  <code key={file} className="text-small wrap-anywhere">
+                    <Revealed controls text={file} />
+                  </code>
+                ))}
+              </DetailSection>
+            </>
+          )}
           {run.jobsMore > 0 && <p>{run.jobsMore} more jobs omitted.</p>}
           <ul aria-label="Jobs" className="flex flex-col gap-1">
             {jobs.map((j) => (

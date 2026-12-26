@@ -43,6 +43,14 @@ const run = (fields: object = {}) =>
     actor: { login: "ada" },
     ...fields,
   }) as unknown as Row;
+test("held checks and runs ask for a yes in amber", () => {
+  const row = pull({ checks: { summary: "failed", counts: { ...counts, failed: 1 }, held: 1 } });
+  expect(rowMarks(row)).toMatchObject([
+    { words: "Waits for your yes", color: "text-appr-badge-fg" },
+  ]);
+  expect(stateWords(run({ result: "needs-action" }))).toBe("Waits for your yes");
+});
+
 const name = (row: Row, asked = false, unread = false) =>
   rowName(row, { project: "shop", asked, unread });
 const words = (row: Row, asked = false) => rowMarks(row, asked).map((mark) => mark.words);
@@ -93,6 +101,9 @@ test("the description adds the people, labels and sessions", () => {
 test("a blocked pull request names what GitHub may wait for", () => {
   const blockers = (fields: object) => mergeBlockers(pull(fields) as never);
   expect(blockers({})).toEqual([]);
+  expect(
+    blockers({ checks: { summary: "failed", held: 1, counts: { ...counts, failed: 1 } } }),
+  ).toEqual(["Waits for your yes"]);
   expect(blockers({ review: "required", checks: { summary: "failed", counts } })).toEqual([
     "Checks failed",
     "It needs an approval",

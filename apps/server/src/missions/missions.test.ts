@@ -1083,7 +1083,7 @@ test("a pull request, and what waits, stands in the short state of the project",
   const [one] = await addParts(h, chief, "One", "Two");
   const session = await launchPart(h, chief, one!);
   await h.end(chief);
-  const pull = (state: "open" | "merged") =>
+  const pull = (state: "open" | "merged", failed = 0, held = 0) =>
     h.sessions.saveLinks(
       session,
       {
@@ -1100,8 +1100,9 @@ test("a pull request, and what waits, stands in the short state of the project",
               head: "basket",
               base: "main",
               checks: {
-                summary: "passed",
-                counts: { failed: 0, passed: 1, pending: 0, skipped: 0 },
+                summary: failed ? "failed" : "pending",
+                held,
+                counts: { failed, passed: 0, pending: failed ? 0 : 1, skipped: 0 },
                 items: [],
                 truncated: false,
               },
@@ -1120,7 +1121,15 @@ test("a pull request, and what waits, stands in the short state of the project",
   expect(opened.parts[0]?.pullRequests).toEqual([{ number: 7, state: "open" }]);
   expect(opened.mission.updatedAt).toBeGreaterThan(before);
   expect(short()?.updatedAt).toBe(opened.mission.updatedAt);
-  const linked = opened.mission.updatedAt;
+  const turns = h.agentOf(chief).turns.length;
+  pull("open", 1, 1);
+  await h.wake();
+  expect(h.agentOf(chief).turns).toHaveLength(turns);
+  pull("open", 2, 1);
+  await h.wake();
+  expect(h.agentOf(chief).turns.at(-1)).toContain("has a pull request with failed checks");
+  await h.end(chief);
+  const linked = short()!.updatedAt;
   pull("merged");
   expect(short()?.updatedAt).toBeGreaterThan(linked);
   await h.wake();

@@ -83,7 +83,11 @@ export function listedLinks(
         head,
         base,
         urgency: urgencyOf(pull),
-        checks: { summary: checks.summary, counts: checks.counts },
+        checks: {
+          summary: checks.summary,
+          counts: checks.counts,
+          ...(checks.held && { held: checks.held }),
+        },
         conflict: mergeable === "unknown" ? null : mergeable === "conflicting",
         review: details.review ?? null,
         reviewRequested: details.reviewRequested ?? false,

@@ -97,6 +97,7 @@ object ForgeWrites {
     val addSubIssue = SessionMethod("forge.addSubIssue", ::children)
     val removeSubIssue = SessionMethod("forge.removeSubIssue", ::children)
     val rerunRun = SessionMethod("forge.rerunRun", ::accepted)
+    val approveRun = SessionMethod("forge.approveRun", ::accepted)
     val cancelRun = SessionMethod("forge.cancelRun", ::accepted)
     val methods: Set<SessionMethod<*>> =
         setOf(
@@ -110,6 +111,7 @@ object ForgeWrites {
             addSubIssue,
             removeSubIssue,
             rerunRun,
+            approveRun,
             cancelRun,
         ) + PullWrites.methods
 }
@@ -255,6 +257,14 @@ data class ForgeDestination(
             require(forgeReadId(run))
             put("run", run)
             put("failedOnly", failedOnly)
+        }
+
+    fun approveRun(run: String, headCommit: String) =
+        call(ForgeWrites.approveRun) {
+            require(forgeReadId(run))
+            require(headCommit.matches(Regex("(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})")))
+            put("run", run)
+            put("headCommit", headCommit)
         }
 
     fun cancel(run: String, attempt: Long) =

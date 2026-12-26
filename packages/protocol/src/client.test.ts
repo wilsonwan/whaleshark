@@ -102,6 +102,7 @@ describe("client connection", () => {
           "git-commits",
           "review-requests",
           "github-repositories",
+          "github-run-approval",
           "hub",
           "hub-mcp",
           "computer-links",

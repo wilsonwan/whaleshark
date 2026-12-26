@@ -340,6 +340,7 @@ object SessionMethods {
                 ForgeWrites.addSubIssue,
                 ForgeWrites.removeSubIssue,
                 ForgeWrites.rerunRun,
+                ForgeWrites.approveRun,
                 ForgeWrites.cancelRun,
                 Forge.account,
                 Forge.issues,

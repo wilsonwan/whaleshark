@@ -139,6 +139,10 @@ export function updateHead(w: Watch, head: string) {
   w.missing = false;
   w.events = w.events.filter((e) => e.kind !== "failure");
 }
+export function failedCheck(check: Check) {
+  return check.state === "failed" && check.result !== "needs-action";
+}
+
 export function observe(w: Watch, read: Reading, ended: boolean) {
   const { pull, checks, comments } = read;
   const head = pull.headCommit;
@@ -164,7 +168,7 @@ export function observe(w: Watch, read: Reading, ended: boolean) {
     }
   }
   updateHead(w, head);
-  const failures = checks.filter((c) => c.state === "failed" && !w.failed.includes(c.id));
+  const failures = checks.filter((c) => failedCheck(c) && !w.failed.includes(c.id));
   if (w.overflow || w.failed.length + failures.length > 1000) return "overflow";
   for (const { id, at, name, run, job } of failures) {
     w.failed.push(id);

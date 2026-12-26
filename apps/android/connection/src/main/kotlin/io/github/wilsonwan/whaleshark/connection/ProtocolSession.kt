@@ -183,6 +183,7 @@ internal class ProtocolSession(
             NEW_FOLDER,
             "review-requests",
             GITHUB_REPOSITORIES,
+            "github-run-approval",
             SHARED_PROJECTS,
             PROJECT_PLACES,
             PROJECT_CHOICES,

@@ -51,6 +51,28 @@ test("several show their count in the colour of the state, and an unknown state 
   expect(shown("constructor")).toEqual(["3", linkColors.draft, "3 pull requests"]);
 });
 
+test("a linked session with only held checks needs attention", () => {
+  const look = pullRequestLook({
+    pullRequest: { ...pullRequest, checks: "failed", failed: 1, held: 1 },
+    links: { pulls: 1, issues: 0, state: "attention" },
+  });
+  expect(look?.description).toContain("Waits for your yes");
+  expect(look?.color).toBe(attentionColor);
+});
+test("held checks need attention and do not inflate failures", () => {
+  const [pull] = sampleLinks(0).pulls;
+  const checks = {
+    summary: "failed" as const,
+    held: 1,
+    counts: { failed: 1, pending: 0, passed: 0, skipped: 0 },
+  };
+  const row = { ...pull!, state: "open" as const, checks };
+  const held = { text: "Waits for your yes", tone: "attention" };
+  expect(pullState(row)).toEqual(held);
+  expect(pullFacts(row)).toContainEqual(held);
+  checks.counts.failed++;
+  expect(pullFacts(row)).toContainEqual({ text: "1 check failed", tone: "failed" });
+});
 test("issues alone have no icon", () => {
   const links = { pulls: 0, issues: 2, state: null };
   expect(pullRequestLook({ pullRequest: null, links })).toBeNull();

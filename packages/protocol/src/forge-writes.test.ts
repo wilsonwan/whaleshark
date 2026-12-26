@@ -162,12 +162,20 @@ test("comments reserve two line feeds and the footer before normalisation", () =
 });
 
 test("run actions take only canonical ids and reruns require a boolean", () => {
-  for (const op of ["forge.rerunRun", "forge.cancelRun"] as const) {
+  for (const op of ["forge.rerunRun", "forge.approveRun", "forge.cancelRun"] as const) {
     const params = methods[op].params;
-    const valid = { ...destination, failedOnly: false, run: "9".repeat(40) };
+    const valid = {
+      ...destination,
+      headCommit: "a".repeat(40),
+      failedOnly: false,
+      run: "9".repeat(40),
+    };
     expect(params.parse(valid).run).toBe(valid.run);
     for (const run of [0, 1, "", "0", "01", "1e3", "1.2", "1\0", "1\n", "9".repeat(41), "-1"])
       expect(params.safeParse({ ...valid, run }).success).toBe(false);
+    if (op === "forge.approveRun")
+      for (const headCommit of [undefined, "", "abc", "z".repeat(40)])
+        expect(params.safeParse({ ...valid, headCommit }).success).toBe(false);
     if (op === "forge.rerunRun")
       for (const failedOnly of [undefined, 0, "true"])
         expect(params.safeParse({ ...valid, failedOnly }).success).toBe(false);
