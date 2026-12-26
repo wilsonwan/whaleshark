@@ -47,6 +47,7 @@ async function setup(installed = true, maxQueued?: number) {
   const db = memoryDatabase();
   const logs: string[] = [];
   const failed: unknown[] = [];
+  mkdirSync(dataDir, { mode: 0o700 });
   const agent = testAdapter();
   const stops: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -110,7 +111,6 @@ async function setup(installed = true, maxQueued?: number) {
 }
 const address = { forge: "github" as const, owner: "acme", name: "widget" };
 async function linked(maxQueued?: number) {
-  mkdirSync(dataDir, { mode: 0o700 });
   const h = await setup(true, maxQueued);
   const { answers, gh, refresh, handlers, call, session } = h;
   const responses = { ...answers, [open()]: { json: [pull] } };

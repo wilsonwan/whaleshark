@@ -1,7 +1,7 @@
 import { reviewOf, resetReviews } from "../proofs";
 import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { createMockSource, project, session, useFakeClock } from "../test/sessions";
 import { showSession } from "../sessions";
@@ -254,10 +254,13 @@ test.each(["Ask about this", "Ask in side chat"])(
     note.words.update({ text: "Bigger digits" });
     const { user } = await open();
     await user.click(await screen.findByRole("button", { name: "Look" }));
-    const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
+    const dialog = await screen.findByRole("dialog", { name: "Pairing a phone" });
+    const review = within(dialog);
+    // The review takes the focus a moment after it opens, which drops marked words.
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     markWords(review.getByText("Bigger digits"));
     await user.click(review.getByRole("button", { name: action }));
-    await waitFor(() => expect(view()).toEqual({ kind: "session", id: "pairing" }));
+    await vi.waitFor(() => expect(view()).toEqual({ kind: "session", id: "pairing" }));
     const target =
       action === "Ask about this"
         ? screen
@@ -265,7 +268,7 @@ test.each(["Ask about this", "Ask in side chat"])(
     expect(
       await target.findByRole("group", { name: "Words from note 1 on “Pairing a phone”" }),
     ).toBeTruthy();
-    await waitFor(() =>
+    await vi.waitFor(() =>
       expect(
         document.activeElement ===
           target.getByLabelText(action === "Ask about this" ? "Message" : "Ask a quick question"),
