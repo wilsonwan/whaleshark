@@ -106,9 +106,11 @@ export interface GitSource {
   writeMessage: (session: string, staged: boolean) => Promise<Outcome<WrittenMessage>>;
   startBranch: (session: string, hint: string) => Promise<Outcome<StartedBranch>>;
   commit: (session: string, message: string) => Promise<Outcome<CommitResult>>;
-  fetch: (session: string) => Promise<Outcome<WriteResult>>;
-  pull: (session: string) => Promise<Outcome<PullResult>>;
-  push: (session: string) => Promise<Outcome<PushResult>>;
+  canStop?: () => boolean;
+  stop?: (run: string) => Promise<Outcome<Result<"git.stop">>>;
+  fetch: (session: string, run?: string) => Promise<Outcome<WriteResult>>;
+  pull: (session: string, run?: string) => Promise<Outcome<PullResult>>;
+  push: (session: string, run?: string) => Promise<Outcome<PushResult>>;
 }
 
 const GitContext = createContext<GitSource | null>(null);

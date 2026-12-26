@@ -227,6 +227,9 @@ On the desktop, open **Git** in the tools pane. The message is written for you w
 it if you like: what you typed stays. The button with the wand writes it again, and **Undo** brings your
 own text back.
 
+On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
+Git shows what the remote took or where the pull left the folder, without undoing anything.
+
 1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.

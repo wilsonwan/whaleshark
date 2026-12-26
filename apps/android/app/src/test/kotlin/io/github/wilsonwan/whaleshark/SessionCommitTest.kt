@@ -88,6 +88,114 @@ class SessionCommitTest : ShellFixture() {
     private fun JsonObject.paths() = getValue("paths").jsonArray.map { it.jsonPrimitive.content }
 
     @Test
+    fun fetchAndPullFromTheMenuCanBeStopped() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        fake.files.status = fake.files.status(upstream = fake.files.upstream(ahead = 0, behind = 1))
+        fake.answers("git.stop") { JsonObject(emptyMap()) }
+        openChanges()
+        for (action in listOf("fetch", "pull")) {
+            val gate = fake.hold("git.$action")
+            fake.failNext("git.$action", "git_interrupted", "Stopped.")
+            openMenu()
+            press("git-$action")
+            tag("git-next").assertTextEquals("Stop")
+            press("git-next")
+            assertEquals(
+                fake.params("git.$action").single().getValue("run"),
+                fake.params("git.stop").last().getValue("run"),
+            )
+            gate.complete(Unit)
+            settle()
+            tag("git-problem").assertTextEquals("Stopped.")
+        }
+    }
+
+    @Test
+    fun onlyAServerWithGitStopGetsAPullRunId() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(upstream = fake.files.upstream(ahead = 0, behind = 1))
+        val gate = fake.hold("git.pull")
+        openChanges()
+        press("git-next")
+        tag("git-next").assertTextEquals("Pulling…").assertIsNotEnabled()
+        assertFalse("run" in fake.params("git.pull").single())
+        gate.complete(Unit)
+        settle()
+
+        fake.features = fake.features + "git-stop"
+        fake.restart()
+        settle()
+        val again = fake.hold("git.pull")
+        press("git-next")
+        tag("git-next").assertTextEquals("Stop").assertIsEnabled()
+        assertTrue("run" in fake.params("git.pull").last())
+        again.complete(Unit)
+        settle()
+    }
+
+    @Test
+    fun aPushCheckedWhileAwayIsShownOnceOnReturn() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        fake.files.status = fake.files.status(upstream = fake.files.upstream(ahead = 1))
+        val gate = fake.hold("git.push")
+        val message = "The remote already has this commit."
+        fake.answers("git.stop") { JsonObject(emptyMap()) }
+        fake.failNext("git.push", "git_interrupted", message)
+        openChanges()
+        press("git-next")
+        tag("git-next").assertTextEquals("Stop")
+        press("git-next")
+        press("back")
+        gate.complete(Unit)
+        settle()
+        tap("menu-New session")
+        press("session-changes")
+        tag("git-problem").assertTextEquals(message)
+        press("back")
+        tap("menu-New session")
+        press("session-changes")
+        assertFalse(exists("git-problem"))
+    }
+
+    @Test
+    fun onlyThePushAfterACommitCanBeStopped() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        files.after["git.commit"] = files.status(upstream = files.upstream(ahead = 1))
+        val commit = fake.hold("git.commit")
+        val push = fake.hold("git.push")
+        fake.answers("git.stop") { JsonObject(emptyMap()) }
+        fake.failNext("git.push", "git_interrupted", "Push stopped.")
+        openChanges()
+        tag("git-message").performTextInput("Change")
+        press("git-next")
+        tag("git-next").assertTextEquals("Committing…").assertIsNotEnabled()
+        commit.complete(Unit)
+        settle()
+        tag("git-next").assertTextEquals("Stop").assertIsEnabled()
+        press("git-next")
+        assertEquals(
+            fake.params("git.push").single().getValue("run"),
+            fake.params("git.stop").single().getValue("run"),
+        )
+        val reads = fake.params("git.status").size
+        push.complete(Unit)
+        settle()
+        tag("git-problem").assertTextEquals("Push stopped.")
+        assertTrue(fake.params("git.status").size > reads)
+    }
+
+    @Test
     fun allFilesAreCommittedThenPushedThenOffered() = runTest {
         val fake = openList()
         val files = fake.files

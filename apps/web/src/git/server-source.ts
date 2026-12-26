@@ -47,6 +47,7 @@ type GitMethod =
   | "git.commit"
   | "git.writeMessage"
   | "git.startBranch"
+  | "git.stop"
   | "git.fetch"
   | "git.pull"
   | "git.push";
@@ -56,10 +57,12 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let connection: number | null = null;
   let stateSeen = false;
   let several = false;
+  let stops = false;
   const listeners = new Set<() => void>();
 
   function applyState(state: ServerState) {
     const next = state.state === "connected" ? state.connection : null;
+    stops = state.state === "connected" && state.features.includes("git-stop");
     several = state.state === "connected" && state.features.includes("session-links");
     if (next === connection && machine === state.machine) return;
     machine = state.machine ?? "";
@@ -109,6 +112,8 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
 
   return {
     sample: false,
+    canStop: () => stops,
+    stop: (run) => call("git.stop", { run }),
     machine: () => machine,
     account: (refresh) =>
       call("forge.account", { forge: "github", ...(refresh ? { refresh: true } : {}) }),
@@ -148,12 +153,12 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
       call("git.startBranch", { target: { session }, hint }, gitWriteTimeoutsMs.stage),
     commit: (session, message): Promise<Outcome<CommitResult>> =>
       call("git.commit", { target: { session }, message }, gitWriteTimeoutsMs.commit),
-    fetch: (session): Promise<Outcome<WriteResult>> =>
-      call("git.fetch", { target: { session } }, gitWriteTimeoutsMs.remote),
-    pull: (session): Promise<Outcome<PullResult>> =>
-      call("git.pull", { target: { session } }, gitWriteTimeoutsMs.remote),
-    push: (session): Promise<Outcome<PushResult>> =>
-      call("git.push", { target: { session } }, gitWriteTimeoutsMs.remote),
+    fetch: (session, run): Promise<Outcome<WriteResult>> =>
+      call("git.fetch", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
+    pull: (session, run): Promise<Outcome<PullResult>> =>
+      call("git.pull", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
+    push: (session, run): Promise<Outcome<PushResult>> =>
+      call("git.push", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     close: stopStates,
   };
 }

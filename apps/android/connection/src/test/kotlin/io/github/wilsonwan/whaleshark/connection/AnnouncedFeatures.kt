@@ -13,6 +13,7 @@ internal val announcedFeatures =
         "project-icons",
         "session-links",
         "git-commits",
+        "git-stop",
         "image-read",
         "session-ports",
         "portForwardStreams",

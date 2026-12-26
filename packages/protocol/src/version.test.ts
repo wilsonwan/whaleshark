@@ -19,6 +19,7 @@ describe("compatibility", () => {
       "read-aloud",
       "automation-notifications",
       "session-links",
+      "git-stop",
       "phones",
       "phone-names",
       "visualChecks",

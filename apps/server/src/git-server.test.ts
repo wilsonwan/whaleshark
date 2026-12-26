@@ -284,6 +284,24 @@ describe("Git writes on the server", () => {
     });
   });
 
+  test("the connection that started a fetch can stop it while Git is still running", async () => {
+    const run = crypto.randomUUID();
+    writeFileSync(holding, "");
+    const result = refusal(call("git.fetch", { target: { project }, run }));
+    try {
+      await vi.waitFor(() => expect(readdirSync(running)).toHaveLength(1), { timeout: 20000 });
+      expect(await client.client.call("git.stop", { run })).toEqual({});
+      expect(await withTimeout(result, 10000, "Stop")).toMatchObject({
+        code: errorCode.gitInterrupted,
+      });
+    } finally {
+      writeFileSync(gate, "");
+      rmSync(holding);
+    }
+    expect(await client.client.call("git.stop", { run })).toEqual({});
+    expect((await status({ project })).repository).not.toBeNull();
+  });
+
   test("two connections commit at once: one commits, the other gets git_busy", async () => {
     const work = join(root, "commits");
     initRepository(env, work);

@@ -125,6 +125,7 @@ import {
   gitStartBranchParamsSchema,
   gitStartBranchResultSchema,
   gitTargetParamsSchema,
+  gitStopParamsSchema,
   gitWriteMessageParamsSchema,
   gitWriteMessageResultSchema,
   gitWriteResultSchema,
@@ -454,6 +455,8 @@ export const methods = {
   "git.unstage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
   /** Commits what is staged with the user's message. */
   "git.commit": { params: gitCommitParamsSchema, result: gitCommitResultSchema },
+  /** Ends the fetch, pull or push that this connection started with the same run. */
+  "git.stop": { params: gitStopParamsSchema, result: z.object({}) },
   /** Fetches from the current branch's remote. */
   "git.fetch": { params: gitTargetParamsSchema, result: gitWriteResultSchema },
   /** Fast-forwards the current branch to its upstream. */

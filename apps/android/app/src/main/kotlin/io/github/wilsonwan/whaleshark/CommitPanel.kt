@@ -87,6 +87,7 @@ internal fun StepButton(step: GitStep, work: GitWork, modifier: Modifier, act: (
     val running = work.running
     Action(
         when {
+            work.canStop -> "Stop"
             running != null -> running.doing
             step == GitStep.COMMIT -> commitWords(work)
             step == GitStep.PUSH -> work.mainBranch?.let { "Push to $it" } ?: step.label
@@ -94,7 +95,7 @@ internal fun StepButton(step: GitStep, work: GitWork, modifier: Modifier, act: (
         },
         "git-next",
         modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        enabled = running == null,
+        enabled = running == null || work.canStop,
         look = Look.FILLED,
         onClick = act,
     )

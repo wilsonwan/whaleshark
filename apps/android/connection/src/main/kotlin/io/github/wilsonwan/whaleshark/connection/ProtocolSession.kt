@@ -141,6 +141,7 @@ internal class ProtocolSession(
             "project-icons",
             SESSION_LINKS,
             GIT_COMMITS,
+            "git-stop",
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,

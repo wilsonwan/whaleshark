@@ -210,6 +210,77 @@ test("Fetch is always on, and Pull, Push and Commit say why they are off for eac
   ]);
 });
 
+test.each(["fetch", "pull", "push"] as const)(
+  "Stop interrupts %s and reads the folder",
+  async (action) => {
+    const { git, user } = await start({}, { hold: [action] });
+    const runs: string[] = [];
+    git.canStop = () => true;
+    git.stop = async (run) => {
+      runs.push(run);
+      git.fail({ action, code: errorCode.gitInterrupted, message: "Transfer stopped." });
+      git.pending()[0]!.release();
+      return { ok: true, value: {} };
+    };
+    await user.click(button(action[0]!.toUpperCase() + action.slice(1)));
+    const reads = () => git.calls.filter((call) => call.action === "status").length;
+    const before = reads();
+    await user.click(button("Stop"));
+    expect(await screen.findByText("Transfer stopped.")).toBeTruthy();
+    expect(runs).toHaveLength(1);
+    expect(reads()).toBeGreaterThan(before);
+  },
+);
+
+test("Stop stays available when a status refresh fails during a push", async () => {
+  const { git, user } = await start({}, { hold: ["push"] });
+  git.canStop = () => true;
+  git.stop = async () => {
+    git.fail({ action: "push", code: errorCode.gitInterrupted, message: "Push stopped." });
+    git.pending()[0]!.release();
+    return { ok: true, value: {} };
+  };
+  await user.click(button("Push"));
+  git.fail({
+    action: "status",
+    code: errorCode.gitFailed,
+    message: "Could not read status.",
+    once: true,
+  });
+  await user.click(button("Refresh"));
+  await screen.findByText("Could not read status.");
+  await user.click(button("Stop"));
+  await screen.findByText("Push stopped.");
+  expect(disabled("Push")).toBe(false);
+});
+
+test("a successful push from the main button ends quietly", async () => {
+  const { git, user } = await start({ files: [] }, { hold: ["push"] });
+  git.canStop = () => true;
+  git.stop = async () => ({ ok: true, value: {} });
+  await user.click(button("Push 1 commit to main"));
+  expect(button("Stop")).toBeTruthy();
+  expect(disabled("Push")).toBe(true);
+  act(() => git.pending()[0]!.release());
+  await screen.findByText("origin/main, up to date");
+  expect(screen.queryByText("Pushed main to origin/main.")).toBeNull();
+});
+
+test("a commit finishes before Stop is offered for its push", async () => {
+  const { git, user } = await start({}, { hold: ["commit", "push"] });
+  git.canStop = () => true;
+  git.stop = async () => ({ ok: true, value: {} });
+  await user.type(field(), "Work");
+  await user.click(button(commitStep));
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(git.pending()[0]?.action).toBe("commit");
+  act(() => git.pending()[0]!.release());
+  await waitFor(() => expect(git.pending()[0]?.action).toBe("push"));
+  expect(button("Stop")).toBeTruthy();
+  act(() => git.pending()[0]!.release());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+});
+
 test("the running action shows that it runs, every action is off meanwhile, and Push then says what it pushed", async () => {
   const { git, user } = await start({}, { hold: ["push"] });
   expect(screen.getByText("origin/main, 1 ahead")).toBeTruthy();

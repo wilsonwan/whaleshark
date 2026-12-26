@@ -245,6 +245,7 @@ object GitWrites {
     val unstage = SessionMethod("git.unstage", ::written)
     val commit =
         SessionMethod("git.commit") { GitWritten(it.statusAfter(), it.match("commit", commitId)) }
+    val stop = SessionMethod("git.stop") { Unit }
     val fetch = SessionMethod("git.fetch", ::written)
     val pull = SessionMethod("git.pull", ::written)
     val push = SessionMethod("git.push", ::written)
@@ -300,14 +301,22 @@ fun gitCommit(target: FileTarget, message: String) =
         },
     )
 
-private fun remote(method: SessionMethod<GitWritten>, target: FileTarget) =
-    SessionCall(method, buildJsonObject { fileTarget(target) })
+fun gitStop(run: String) = SessionCall(GitWrites.stop, buildJsonObject { put("run", run) })
 
-fun gitFetch(target: FileTarget) = remote(GitWrites.fetch, target)
+private fun remote(method: SessionMethod<GitWritten>, target: FileTarget, run: String?) =
+    SessionCall(
+        method,
+        buildJsonObject {
+            fileTarget(target)
+            if (run != null) put("run", run)
+        },
+    )
 
-fun gitPull(target: FileTarget) = remote(GitWrites.pull, target)
+fun gitFetch(target: FileTarget, run: String? = null) = remote(GitWrites.fetch, target, run)
 
-fun gitPush(target: FileTarget) = remote(GitWrites.push, target)
+fun gitPull(target: FileTarget, run: String? = null) = remote(GitWrites.pull, target, run)
+
+fun gitPush(target: FileTarget, run: String? = null) = remote(GitWrites.push, target, run)
 
 /** Moves to a new branch with every change. The server makes its name from the [hint]. */
 fun gitStartBranch(target: FileTarget, hint: String) =

@@ -473,6 +473,7 @@ object SessionMethods {
                 GitWrites.stage,
                 GitWrites.unstage,
                 GitWrites.commit,
+                GitWrites.stop,
                 GitWrites.fetch,
                 GitWrites.pull,
                 GitWrites.push,

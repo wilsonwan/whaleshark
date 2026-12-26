@@ -379,7 +379,10 @@ export const gitStartBranchResultSchema = z.object({
   status: statusAfterWrite,
 });
 
-export const gitTargetParamsSchema = z.object({ target: gitTargetSchema });
+export const gitStopParamsSchema = z.object({ run: z.uuid() });
+export const gitTargetParamsSchema = gitStopParamsSchema
+  .partial()
+  .extend({ target: gitTargetSchema });
 
 export const gitPullResultSchema = z.object({
   /** True when the HEAD moved. */

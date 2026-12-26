@@ -59,6 +59,7 @@ function Actions({
   moment: Moment;
 }) {
   const { running } = snapshot;
+  const stop = moment.connected && !snapshot.stop?.primary ? snapshot.stop?.press : null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-3 pt-2">
       <ActionButton
@@ -67,6 +68,7 @@ function Actions({
         icon={<Download />}
         availability={fetchAvailability(moment)}
         busy={running === "fetch"}
+        stop={stop}
         onClick={() => void store.fetch()}
       />
       <ActionButton
@@ -75,6 +77,7 @@ function Actions({
         icon={<ArrowDown />}
         availability={pullAvailability(repository, moment)}
         busy={running === "pull"}
+        stop={stop}
         onClick={() => void store.pull()}
       />
       <ActionButton
@@ -83,6 +86,7 @@ function Actions({
         icon={<ArrowUp />}
         availability={pushAvailability(repository, moment)}
         busy={running === "push"}
+        stop={stop}
         onClick={() => void store.push()}
       />
       <ActionButton
@@ -216,6 +220,11 @@ function Body({
           Not connected
         </p>
       )}
+      {connected && snapshot.stop && (status.kind !== "shown" || !shown?.repository) ? (
+        <div className="px-3 pt-2">
+          <Button onClick={snapshot.stop.press}>Stop</Button>
+        </div>
+      ) : null}
       {connected && status.kind === "loading" ? (
         <p role="status" className="flex items-center gap-2 px-3 py-2 text-muted">
           <Clock aria-hidden className="size-3.5" />
