@@ -25,6 +25,11 @@ export function isReady({ state, mergeable, checks, review }: PullState, asked =
   return !asked && isReadyToMerge({ state, mergeable, checks: checks.summary, review });
 }
 
+export function waitingFor(pull: ForgePullRequest) {
+  const position = pull.chain?.findIndex((item) => item.number === pull.number) ?? -1;
+  return pull.chain?.findLast((item, index) => index < position && item.state !== "merged");
+}
+
 export function asksYou(
   { requestedReviewers }: Pick<ForgePullRequest, "requestedReviewers">,
   login: string | undefined,

@@ -47,6 +47,7 @@ internal val announcedFeatures =
         "github-revert",
         "new-folder",
         "review-requests",
+        "pull-chains",
         "github-repositories",
         "github-run-approval",
         "shared-projects",

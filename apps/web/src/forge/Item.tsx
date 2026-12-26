@@ -29,7 +29,14 @@ import { IconButton } from "../ui/IconButton";
 import { ArrowLeft, Plus } from "lucide-react";
 import { DetailSection, ItemColumns } from "../ui/ItemColumns";
 import { ItemEdits, ItemSlots, ItemTabs, MoreActions, Slot } from "./ItemFrame";
-import { ClosingDetails, PeopleDetails, RelatedRow, StateWord, useWho } from "./ItemDetails";
+import {
+  ClosingDetails,
+  PeopleDetails,
+  PullChain,
+  RelatedRow,
+  StateWord,
+  useWho,
+} from "./ItemDetails";
 import { useProposal } from "./Start";
 import { Activity, Conversation } from "./Comments";
 import { PullRequest } from "./PullRequest";
@@ -344,6 +351,7 @@ export function Item({
             </MoreActions>
           </div>
         </div>
+        {pull && detail && <PullChain pull={pull} repository={detail.repository} />}
         {extras}
       </header>
       {load.status}

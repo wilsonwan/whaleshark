@@ -10,6 +10,7 @@ enum class PullTab {
 
 data class Selection(
     val redirected: Boolean = false,
+    val outsideList: Boolean = false,
     val pull: PullDetail? = null,
     val section: PullTab = PullTab.Overview,
     val files: ChangedFiles? = null,

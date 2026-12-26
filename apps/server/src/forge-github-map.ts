@@ -148,7 +148,7 @@ export function related(value: unknown) {
   return { number: number(data.number), title: text(data.title, 300), state: state(data.state) };
 }
 
-function pullState(data: Node): "open" | "draft" | "merged" | "closed" {
+export function pullState(data: Node): "open" | "draft" | "merged" | "closed" {
   if (data.state === "MERGED") return "merged";
   return state(data.state) === "closed" ? "closed" : flag(data.isDraft) ? "draft" : "open";
 }

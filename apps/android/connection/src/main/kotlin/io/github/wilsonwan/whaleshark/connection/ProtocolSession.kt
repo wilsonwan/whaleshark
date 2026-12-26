@@ -185,6 +185,7 @@ internal class ProtocolSession(
             GITHUB_REVERT,
             NEW_FOLDER,
             "review-requests",
+            "pull-chains",
             GITHUB_REPOSITORIES,
             "github-run-approval",
             SHARED_PROJECTS,

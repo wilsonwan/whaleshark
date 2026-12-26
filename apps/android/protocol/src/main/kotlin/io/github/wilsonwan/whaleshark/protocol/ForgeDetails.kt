@@ -76,6 +76,7 @@ data class PullDetail(
     val mergeMethods: List<String>,
     val viewer: PullViewer,
     val requestedTeams: List<ForgeTeam> = emptyList(),
+    val chain: List<ForgeRelated> = emptyList(),
 )
 
 data class PullResult(val repository: ForgeRepository, val pull: PullDetail)
@@ -166,6 +167,17 @@ internal fun readPullRequestResult(f: Fields): PullResult {
             ),
             p.optional("requestedTeams") { _, _ ->
                     p.list("requestedTeams", max = 100, read = ::readForgeTeam)
+                }
+                .orEmpty(),
+            p.optional("chain") { _, _ ->
+                    p.list("chain", max = 10) {
+                            ForgeRelated(
+                                it.itemNumber(),
+                                it.bounded("title", 300),
+                                it.word("state", "open", "draft", "merged", "closed"),
+                            )
+                        }
+                        .also { if (it.size < 2) invalid(p.at("chain"), "too short") }
                 }
                 .orEmpty(),
         ),

@@ -7,6 +7,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { ForgeRepository, ForgeRequest, PullRequest, Checks, ForgePage } from "./forge.ts";
+import { pullChain } from "./forge-github-chain.ts";
 import { readWatch } from "./forge-github-watch.ts";
 import { fillBodies } from "./forge-bodies.ts";
 import { pathOf, record } from "./forge-github-fields.ts";
@@ -183,7 +184,7 @@ export abstract class GitHubReads {
 
   async readPullRequestFull(repository: ForgeRepository, number: number, request: ForgeRequest) {
     const variables = { ...location(repository), number };
-    const detail = await this.#query(
+    const { detail, chain } = await this.#query(
       request,
       "readPullRequestFull",
       queries.pull,
@@ -191,8 +192,11 @@ export abstract class GitHubReads {
       (data) => {
         const { repo, value, write } = item(data, number, "PullRequest");
         return {
-          ...pullDetail(value, repo, write, request.scrub),
-          ...closingIssues(value.closingIssuesReferences, repository),
+          chain: pullChain(repo, value, request.scrub),
+          detail: {
+            ...pullDetail(value, repo, write, request.scrub),
+            ...closingIssues(value.closingIssuesReferences, repository),
+          },
         };
       },
     );
@@ -201,12 +205,14 @@ export abstract class GitHubReads {
     const resolved: ForgeThread[] = [];
     let after: string | null = null;
     do {
+      const lookup = chain?.lookup();
       const page: string | null = await this.#query(
         request,
         "readPullRequestFull",
-        queries.threads,
-        { ...variables, after },
+        queries.threads(lookup?.declarations, lookup?.selection),
+        { ...variables, after, ...lookup?.variables },
         (data) => {
+          lookup?.read(record(data.repository));
           const connection = record(record(data.repository).pullRequest).reviewThreads;
           for (const value of nodes(connection, 100)) {
             const group = value.isResolved === true ? resolved : unresolved;
@@ -223,7 +229,17 @@ export abstract class GitHubReads {
       if (page && unresolved.length === 100) detail.threadsMore = true;
       after = page;
     } while (after && unresolved.length < 100);
-    const pull = { ...detail, checks, threads: [...unresolved, ...resolved] };
+    for (let lookup = chain?.lookup(); lookup; lookup = chain?.lookup()) {
+      const data = await this.#query(
+        request,
+        "readPullRequestFull",
+        queries.chain(lookup.declarations, lookup.selection),
+        { ...location(repository), ...lookup.variables },
+        (result) => record(result.repository),
+      );
+      lookup.read(data);
+    }
+    const pull = { ...detail, ...chain?.result(), checks, threads: [...unresolved, ...resolved] };
     await fillBodies(pull, this.#loadBodies(request, "readPullRequestFull"), pull.reviews);
     return {
       ...pull,

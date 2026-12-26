@@ -289,7 +289,8 @@ class SessionExamplesTest {
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
-                                value is PullDetail && it.name == "requestedTeams" ->
+                                value is PullDetail &&
+                                    it.name in listOf("requestedTeams", "chain") ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail && it.name == "checks" ->
                                     fields.obj("checks")["items"]

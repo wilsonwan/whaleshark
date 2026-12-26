@@ -171,10 +171,17 @@ internal fun reviewLine(pull: PullDetail, login: String?): PullStatusLine {
 internal fun PullDetail.asks(login: String?) =
     login != null && requestedReviewers.any { it.login == login }
 
+internal fun PullDetail.waitingFor(): Int? {
+    val index = chain.indexOfFirst { it.number == summary.number }
+    return chain.take(index.coerceAtLeast(0)).lastOrNull { it.state != "merged" }?.number
+}
+
 /** Whether [pull] can be merged, and if not, what stands in the way. */
 internal fun mergeLine(pull: PullDetail, login: String? = null): PullStatusLine {
     val summary = pull.summary
-    val caveats = summary.mergeCaveats(asked = pull.asks(login))
+    val caveats =
+        summary.mergeCaveats(asked = pull.asks(login)) +
+            listOfNotNull(pull.waitingFor()?.let { "Merge #$it first" })
     val base = summary.base
     val blocked = ForgeState(LineIcons.lockKeyhole, "", null)
     return when (summary.state) {
@@ -250,9 +257,13 @@ internal fun mergeLine(pull: PullDetail, login: String? = null): PullStatusLine 
 
 /** The title block of a pull request: title, state, author, age, branches and size. */
 @Composable
-internal fun PullHeader(pull: ForgePull, asked: Boolean, now: Long, modifier: Modifier = Modifier) {
+internal fun PullHeader(
+    pull: ForgePull,
+    state: ForgeState,
+    now: Long,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
-    val state = pull.pullState(asked)
     Column(modifier.padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 4.dp)) {
         Text(
             remember(pull.title) { revealHidden(pull.title.forgePlain()) },

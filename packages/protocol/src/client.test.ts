@@ -108,6 +108,7 @@ describe("client connection", () => {
           "git-folders",
           "git-commits",
           "review-requests",
+          "pull-chains",
           "github-repositories",
           "github-run-approval",
           "hub",

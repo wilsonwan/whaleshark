@@ -189,7 +189,19 @@ test("routes opaque projects and linked ids once, rejecting malformed and retire
     projects: [sampleProject(project), sampleProject("😀".repeat(200))],
     sessions: [],
   });
-  const forge = vi.fn((id: string) => createMockForgeSource(id, "local/a/b"));
+  const remote = createMockForgeSource(project, "local/a/b");
+  const detail = await remote.pullRequest({ number: 100 });
+  if (!detail.ok) throw Error();
+  const chain = [
+    { number: 99, title: "Grid", state: "open" },
+    { number: 100, title: "Layout", state: "draft" },
+  ];
+  const decoded = methods["forge.pullRequest"].result.parse({
+    ...detail.value,
+    pullRequest: { ...detail.value.pullRequest, chain },
+  });
+  vi.spyOn(remote, "pullRequest").mockResolvedValueOnce(ok(decoded));
+  const forge = vi.fn((id: string) => (id === project ? remote : createMockForgeSource(id)));
   source.forge = forge;
   const part = {
     source,
@@ -214,7 +226,7 @@ test("routes opaque projects and linked ids once, rejecting malformed and retire
   const sessions = [machine + "/local/a/b"];
   expect(await view.pullRequests({ limit: 1 })).toMatchObject({ value: { items: [{ sessions }] } });
   expect(await view.pullRequest({ number: 100 })).toMatchObject({
-    value: { pullRequest: { sessions } },
+    value: { pullRequest: { sessions, chain } },
   });
   const pending = view.account({});
   controller.abort();

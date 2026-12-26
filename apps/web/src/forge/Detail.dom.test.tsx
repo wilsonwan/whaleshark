@@ -535,6 +535,59 @@ describe("item detail", () => {
     });
     expect(document.activeElement).toBe(items().at(-1));
   });
+  test.each(["merged", "draft"] as const)(
+    "a chain opens another pull and only waits for an unmerged base (%s)",
+    async (state) => {
+      const { forge } = setup();
+      const data = value(await forge.pullRequest({ number: 100 }));
+      data.pullRequest.chain = [
+        { number: 99, title: "Grid", state },
+        { number: 100, title: "Layout", state: "open" },
+        { number: 101, title: "Colours", state: "draft" },
+      ];
+      vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(ok(data));
+      await open();
+      const line = within(region()).getByRole("navigation", { name: "Pull request chain" });
+      const buttons = within(line).getAllByRole("button");
+      expect(buttons.map((b) => b.textContent)).toEqual([
+        `#99 Grid· ${state}`,
+        "#100 Layout· open · Here",
+        "#101 Colours· draft",
+      ]);
+      expect(buttons[1]!.getAttribute("aria-current")).toBe("page");
+      expect(content().includes("Merge #99 first")).toBe(state === "draft");
+      const name =
+        state === "merged" ? "Merge" : `Merge into ${data.pullRequest.base} · Waits for #99`;
+      expect(within(region()).getByRole("button", { name })).toBeTruthy();
+      await click(buttons[2]!);
+      expect(currentView(getHistory())).toMatchObject({
+        tab: "pullRequests",
+        item: "101",
+        repository: "example/p1",
+      });
+      expect(content()).toContain("Update the sidebar 101");
+      expect(within(region()).queryByRole("navigation", { name: "Pull request chain" })).toBeNull();
+    },
+  );
+  test("the merge action in the menu names the nearest waiting pull and the full branch", async () => {
+    const { forge } = setup();
+    const data = value(await forge.pullRequest({ number: 100 }));
+    const base = "work/" + "a".repeat(80);
+    data.pullRequest.base = base;
+    data.pullRequest.mergeable = "blocked";
+    data.pullRequest.chain = [
+      { number: 98, title: "Grid", state: "open" },
+      { number: 99, title: "Layout", state: "draft" },
+      { number: 100, title: "Colours", state: "open" },
+    ];
+    vi.spyOn(forge, "pullRequest").mockResolvedValueOnce(ok(data));
+    await open();
+    await click(within(region()).getByRole("button", { name: "More actions" }));
+    const merge = within(region()).getByRole("button", {
+      name: `Merge into ${base} · Waits for #99`,
+    });
+    expect(within(merge).getByTitle(base).textContent).toBe(base);
+  });
   test("the details column lists the sessions on an item and what it closes, opening each in Forge", async () => {
     const { forge } = setup();
     const data = value(await forge.pullRequest({ number: 100 }));

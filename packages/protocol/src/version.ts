@@ -109,6 +109,7 @@ export const supportedFeatures: readonly string[] = [
   gitFoldersFeature,
   gitCommitsFeature,
   "review-requests",
+  "pull-chains",
   gitHubRepositoriesFeature,
   "github-run-approval",
   hubFeature,
@@ -191,6 +192,7 @@ export const androidAppName = "whaleshark-android";
  * the variables of agents when a phone without the flag saves `agentPreferences`. `phoneDoor`: with
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
+ * `pull-chains`: pull request details can include the chain of branches.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
@@ -315,6 +317,7 @@ export const serverFeatures: readonly string[] = [
   gitFoldersFeature,
   gitCommitsFeature,
   "review-requests",
+  "pull-chains",
   gitHubRepositoriesFeature,
   "github-run-approval",
   hubFeature,
