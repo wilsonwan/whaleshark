@@ -181,6 +181,29 @@ test("a timed-out control command fails the turn and closes the session", () => 
   ]);
 });
 
+test("an unfamiliar block cannot hide an assistant authentication error", () => {
+  const { running, send, events, settle, pi, reply } = fixture();
+  running();
+  settle();
+  pi.start("next");
+  reply(3, { disposition: "started" });
+  send({ type: "agent_start" });
+  send({
+    type: "message_end",
+    message: {
+      role: "assistant",
+      stopReason: "error",
+      errorMessage: "401 Unauthorized",
+      content: [{ type: "future" }],
+    },
+  });
+  settle();
+  expect(events.filter((event) => event.type === "turn-ended")).toEqual([
+    { type: "turn-ended", outcome: "done" },
+    { type: "turn-ended", outcome: "failed", error: "401 Unauthorized" },
+  ]);
+});
+
 test("only the last assistant error or final retry failure survives, and abort wins", () => {
   const { running, send, events, settle, pi, reply } = fixture();
   running();
