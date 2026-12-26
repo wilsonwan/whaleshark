@@ -986,6 +986,17 @@ test("a row says a recent run in words with the full time on hover", async () =>
   expect(screen.getByText("Done 2h ago").title).toBe(when(now - 2 * 3_600_000));
 });
 
+test("only the empty Automations page centres its header with the templates", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  renderApp({ source, width: 3840 });
+  open();
+  await screen.findByText(/^No automations on .* yet$/);
+  const title = () => document.querySelector("[data-page-title]")!;
+  expect(title().closest(".basis-280")).toBeTruthy();
+  act(() => showView({ kind: "new" }));
+  expect(title().closest(".basis-280")).toBeNull();
+});
+
 test("an empty connection offers the templates, a template can bring a script, and a chosen one is saved switched off", async () => {
   const source = createMockSource({ projects: [project("p1")], sessions: [] });
   const write = vi.spyOn(source.schedules!, "write");

@@ -10,12 +10,14 @@ import {
   getHistory,
   newSessionView,
   renderApp,
+  setWindowSize,
 } from "../test/app";
 import { openSession } from "../test/git";
 import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { toolItem, userItem } from "../test/timeline";
 import { messageTime, type TimelineItem } from "../timeline";
 import { failed, ok } from "../sessions";
+import { writeSavedSetting } from "../saved-settings";
 import { placeFor } from "./SummaryPage";
 
 const todoTool = (todos: { content: string; status: string }[]) =>
@@ -381,8 +383,42 @@ test("without go-on support a reported continuation is read-only and snooze make
   expect(card()!.textContent).not.toContain("goes on");
 });
 
+test("the header tracks the conversation when the summary needs room, including at 125% zoom", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1374);
+  try {
+    const { user } = start();
+    act(() => setWindowSize(2560));
+    await openSession("s1");
+    const text = document.querySelector<HTMLElement>('[data-view="session"]')!
+      .firstElementChild as HTMLElement;
+    const title = document.querySelector("[data-page-title]")!;
+    expect(text.style.marginRight).toBe("296px");
+    expect(title.closest(".mr-74")).toBeTruthy();
+    await user.click(toggle());
+    expect(text.style.marginRight).toBe("");
+    expect(title.closest(".mr-74")).toBeNull();
+    width.mockReturnValue(1650);
+    act(() => writeSavedSetting("interfaceSize", 125));
+    await user.click(toggle());
+    expect(text.style.marginRight).toBe("370px");
+    expect(title.closest(".mr-74")).toBeTruthy();
+    expect(card()!.className).toContain("50%-500px-70*var(--spacing)");
+  } finally {
+    width.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 test("in a page with no room the button opens the same over the page, the menu holds the messages, and the card goes beside the text where it fits", async () => {
-  expect([795, 796, 1591, 1592].map(placeFor)).toEqual([
+  expect([795, 796, 1591, 1592].map((width) => placeFor(width))).toEqual([
     "over",
     "beside, text moved",
     "beside, text moved",

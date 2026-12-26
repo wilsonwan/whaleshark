@@ -1,4 +1,4 @@
-export { PageHeader } from "./PageHeader";
+export { PageHeader, useHeaderLayout } from "./PageHeader";
 export {
   type AddProjectFrom,
   closeAddProject,

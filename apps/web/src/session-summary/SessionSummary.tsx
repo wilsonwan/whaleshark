@@ -384,7 +384,7 @@ export function SessionSummary({
         <aside
           ref={card}
           aria-label={name}
-          className="absolute top-2 right-4 z-10 max-h-[calc(100%-1.5rem)] w-66 overflow-y-auto rounded-card bg-fill p-1.5"
+          className="absolute top-2 right-4 min-[1920px]:right-[max(4*var(--spacing),50%-500px-70*var(--spacing))] z-10 max-h-[calc(100%-1.5rem)] w-66 overflow-y-auto rounded-card bg-fill p-1.5"
         >
           {content}
         </aside>

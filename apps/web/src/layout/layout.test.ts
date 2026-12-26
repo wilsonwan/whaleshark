@@ -19,6 +19,24 @@ function layout(change: Partial<LayoutState>): LayoutState {
 const noPanes = { sidebar: true, tools: false, bottom: false, drawer: null };
 
 describe("pane sizes", () => {
+  test.each([
+    [1280, 296],
+    [1920, 296],
+    [2240, 336],
+    [2560, 376],
+    [3840, 420],
+    [5120, 420],
+  ])("only the default sidebar grows at %i pixels", (width, expected) => {
+    const window = { width, height: 1080 };
+    const sizes = paneSizes(layout({ tools: true }), window);
+    expect(sizes.sidebarWidth).toBe(expected);
+    expect(sizes.toolsWidth).toBe(480);
+    expect(sizes.tools.max).toBe(width - expected - 400);
+    for (const sidebarWidth of [260, 512]) {
+      expect(paneSizes(layout({ sidebarWidth }), window).sidebarWidth).toBe(sidebarWidth);
+    }
+  });
+
   test("the tools pane is at most the width that leaves the centre area 400px", () => {
     const withSidebarShown = paneSizes(layout({ tools: true, toolsWidth: 2000 }), wide);
     expect(withSidebarShown.tools).toEqual({ min: 320, max: 1440 - 296 - 400 });
