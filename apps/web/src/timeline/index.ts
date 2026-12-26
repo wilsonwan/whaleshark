@@ -3,3 +3,4 @@ export type { ProofItem, SubagentItem, TimelineItem, TimelinePage } from "./mode
 export { SideConversation } from "./SideConversation";
 export { StopSubagent } from "./StopSubagent";
 export { useFeed, useSubagentStop } from "./use-feed";
+export { messageTime } from "./time";
