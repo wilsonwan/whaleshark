@@ -364,6 +364,8 @@ export function createWorkspace(desktop: Desktop) {
   const hub = machines
     ? createHubComputers({
         choice: createHubChoice(ownKept),
+        desktop: machines,
+        discover: (listed) => others?.fromHub(listed),
         machines: () => store.get().machines,
         onMachines: (listener) => store.subscribe(listener),
         trustedWay: async (id) => machines.trustedWay?.(id),

@@ -74,6 +74,8 @@ export function createComputerList(kept: Kept, isOn: () => boolean) {
       kept.stamp(name, listedComputerSchema.parse(computer));
     },
 
+    visible: (id: string) => isOn() && !hidden().includes(id) && read(id) !== null,
+
     forget: (id: string) => kept.stamp(computerSettingName(id), null),
 
     hide: (id: string) =>

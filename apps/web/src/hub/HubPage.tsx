@@ -14,6 +14,7 @@ import { IconButton } from "../ui/IconButton";
 import type { NamedComputer } from "./choice";
 import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub, useHub, useHubPicture } from "./context";
+import { HubDevices } from "./HubDevices";
 import { EndsWay } from "./EndsWay";
 import { Linked } from "./Linked";
 import { Reaching } from "./Reaching";
@@ -99,6 +100,11 @@ function Hub({ hub, guests }: { hub: HubComputers; guests: ReactNode }) {
             onChange={isChanging ? undefined : () => setChanging(true)}
           />
           <Computers hub={hub} computer={used} picture={picture} />
+        </>
+      ) : null}
+      <HubDevices />
+      {used !== null ? (
+        <>
           <Reaching hub={hub} computer={used} picture={picture} />
           <Linked hub={hub} computer={used} picture={picture} />
           {guests}

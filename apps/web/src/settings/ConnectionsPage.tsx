@@ -31,6 +31,7 @@ import { Ellipsis, Smartphone } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
+import { HubDevices } from "../hub";
 import { ExpiredSignIn } from "../github";
 import { openSettings } from "../shell";
 import { appVersionLabel } from "../help";
@@ -440,6 +441,7 @@ export function ConnectionsPage() {
           </SettingsGroup>
         ) : null}
         {others.dialogs}
+        <HubDevices withPhones />
         <Phones />
         {dialog?.kind === "check" ? (
           <ConnectionHelp machine={dialog.id} open onOpenChange={() => setDialog(null)} />

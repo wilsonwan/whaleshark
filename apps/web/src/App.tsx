@@ -45,7 +45,7 @@ import { createMachinesStore } from "./machines/store";
 import { Notifications } from "./notifications";
 import { GuestsProvider, ShareDialogs } from "./guests";
 import { HubProvider, LinkedProvider } from "./hub";
-import { AccessCards, OtherComputersProvider } from "./other-computers";
+import { AccessCards, ChangedKey, OtherComputersProvider } from "./other-computers";
 import { PhonesAfterUpdate } from "./phones";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
@@ -333,6 +333,7 @@ function AppContent({
                           </SetupProvider>
                           {notice}
                           <AccessCards />
+                          <ChangedKey />
                           {desktop.notifications && (
                             <Notifications desktop={desktop.notifications} machines={machines} />
                           )}

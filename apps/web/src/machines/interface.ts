@@ -152,8 +152,9 @@ export interface HubWay {
 /**
  * `try`: only where this app knows a host key of the computer already. `let-in`: the person compared
  * the number of a request, and the other device let this app's own key in and confirmed the host keys.
+ * `hub`: only the app’s own key, and the hub supplies host keys only on first contact.
  */
-export type JoinWay = "try" | "let-in";
+export type JoinWay = "try" | "let-in" | "hub";
 
 export type JoinResult =
   | { state: "joined"; id: string }
