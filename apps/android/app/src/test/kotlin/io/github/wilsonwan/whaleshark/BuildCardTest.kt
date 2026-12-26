@@ -101,7 +101,11 @@ class BuildCardTest : ShellFixture() {
         put("state", state)
     }
 
-    private suspend fun TestScope.enter(state: String = "ready", builds: Boolean = true, desktop: Boolean = false) {
+    private suspend fun TestScope.enter(
+        state: String = "ready",
+        builds: Boolean = true,
+        desktop: Boolean = false,
+    ) {
         fake =
             FakeMachine(
                 backgroundScope,

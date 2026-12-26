@@ -49,8 +49,12 @@ internal fun DesktopScreen(
     }
     val awake = if (held != null) Modifier.keepScreenOn() else Modifier
     Column(
-        awake.fillMaxSize().background(Color.Black).safeDrawingPadding()
-            .testTag("device-over-window").semantics { paneTitle = "Desktop of $name" },
+        awake
+            .fillMaxSize()
+            .background(Color.Black)
+            .safeDrawingPadding()
+            .testTag("device-over-window")
+            .semantics { paneTitle = "Desktop of $name" },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         val message =
@@ -62,7 +66,10 @@ internal fun DesktopScreen(
             }
         if (message != null || image == null || size == null) {
             Column(
-                Modifier.weight(1f).widthIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+                Modifier.weight(1f)
+                    .widthIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 Alignment.CenterHorizontally,
             ) {
@@ -74,7 +81,12 @@ internal fun DesktopScreen(
                 )
                 when {
                     obstacle == null && !stopped && shown.failure != null ->
-                        Action("Try again", "retry-device", look = Look.FILLED, onClick = shown::retry)
+                        Action(
+                            "Try again",
+                            "retry-device",
+                            look = Look.FILLED,
+                            onClick = shown::retry,
+                        )
                     obstacle == null && stopped && devices != null ->
                         Action("Devices", "all-devices", look = Look.FILLED, onClick = devices)
                     else -> Action("Back", "leave-device", look = Look.FILLED, onClick = back)
@@ -84,25 +96,30 @@ internal fun DesktopScreen(
         }
         val zoom = remember(size) { PictureZoom() }
         var bar by remember(held, landscape) { mutableStateOf(true) }
-        val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-            3000L, containsText = true, containsControls = true,
-        ) ?: 3000L
+        val timeout =
+            LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+                3000L,
+                containsText = true,
+                containsControls = true,
+            ) ?: 3000L
         LaunchedEffect(bar, landscape, held, timeout) {
             if (bar && landscape && held == null) {
                 delay(timeout)
                 bar = false
             }
         }
-        if (held != null) LaunchedEffect(shown) {
-            while (true) {
-                delay(15000)
-                shown.act(DeviceInputs.arrive())
+        if (held != null)
+            LaunchedEffect(shown) {
+                while (true) {
+                    delay(15000)
+                    shown.act(DeviceInputs.arrive())
+                }
             }
-        }
         @Composable
         fun Controls() {
             Row(
-                Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                Modifier.widthIn(max = 680.dp)
+                    .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.extraLarge)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 Arrangement.spacedBy(8.dp),
@@ -136,30 +153,36 @@ internal fun DesktopScreen(
                 Modifier.testTag("device-screen").semantics {
                     if (!bar) {
                         stateDescription = status
-                        customActions = listOf(CustomAccessibilityAction("Show controls") {
-                            bar = true
-                            true
-                        })
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction("Show controls") {
+                                    bar = true
+                                    true
+                                }
+                            )
                     }
                 },
                 held?.let { Modifier.controlsDesktop(zoom, it.typing) },
-            ) { if (landscape) bar = !bar }
+            ) {
+                if (landscape) bar = !bar
+            }
             if (landscape && held == null && bar) Box(Modifier.padding(8.dp)) { Controls() }
         }
-        if (held != null || !landscape) BoxWithConstraints {
-            Column(
-                Modifier.heightIn(max = maxHeight * 0.6f).verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.padding(8.dp)) { Controls() }
-                if (held != null && keys)
-                    Box(
-                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
-                        Alignment.Center,
-                    ) {
-                        DesktopKeyRow(held.typing)
-                    }
+        if (held != null || !landscape)
+            BoxWithConstraints {
+                Column(
+                    Modifier.heightIn(max = maxHeight * 0.6f).verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.padding(8.dp)) { Controls() }
+                    if (held != null && keys)
+                        Box(
+                            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
+                            Alignment.Center,
+                        ) {
+                            DesktopKeyRow(held.typing)
+                        }
+                }
             }
-        }
     }
 }

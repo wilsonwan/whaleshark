@@ -131,7 +131,9 @@ internal fun DeviceListPage(
                     DesktopChoice(book, connection, session, list, choose)
                 val emulators = list.emulators
                 emulators?.problem?.let { EmulatorsProblem(it, name) }
-                for (device in list.devices.filter { it.kind != DeviceKind.DESKTOP }) key(device.id) {
+                for (device in list.devices.filter { it.kind != DeviceKind.DESKTOP }) key(
+                    device.id
+                ) {
                     val open = { choose(device.id) }.takeIf { device in ready }
                     DeviceRow(book, device, live, session, userOf, open)
                 }
@@ -526,7 +528,9 @@ private fun DesktopChoice(
                 androidx.compose.foundation.text.selection.SelectionContainer { Text(command) }
             }
         }
-        problem?.let { Text(it.marked(), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+        problem?.let {
+            Text(it.marked(), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Action(
             when {
                 starting -> "Starting desktop…"

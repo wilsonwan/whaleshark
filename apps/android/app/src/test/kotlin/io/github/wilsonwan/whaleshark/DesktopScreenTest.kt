@@ -27,9 +27,14 @@ private const val DESKTOP = "desktop/one"
 @Config(shadows = [ShadowNativeHardwareRenderer::class])
 class DesktopScreenTest : ShellFixture() {
     private lateinit var fake: FakeMachine
-    private val devices get() = fake.devices
-    private val transfer get() = devices.attached.keys.single()
-    private val input get() = fake.sentData.map { it.second }.filter { it[0].toInt() >= 3 }
+    private val devices
+        get() = fake.devices
+
+    private val transfer
+        get() = devices.attached.keys.single()
+
+    private val input
+        get() = fake.sentData.map { it.second }.filter { it[0].toInt() >= 3 }
 
     private fun TestScope.settle() {
         repeat(3) {
@@ -48,7 +53,8 @@ class DesktopScreenTest : ShellFixture() {
     }
 
     private suspend fun TestScope.enter(running: Boolean = true, modern: Boolean = true) {
-        fake = FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
         devices.offer()
         if (modern) fake.features = fake.features + AGENT_DESKTOPS
         add("desktop/other", "other")
@@ -59,21 +65,22 @@ class DesktopScreenTest : ShellFixture() {
     }
 
     private suspend fun TestScope.picture() {
-        val png = testPng(1280, 800) { bitmap ->
-            val canvas = Canvas(bitmap)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            paint.color = Color.rgb(32, 38, 48)
-            canvas.drawRect(100f, 96f, 1180f, 704f, paint)
-            paint.color = Color.rgb(61, 69, 80)
-            canvas.drawRect(100f, 96f, 1180f, 146f, paint)
-            paint.color = Color.WHITE
-            paint.textSize = 26f
-            canvas.drawText("Terminal", 586f, 130f, paint)
-            canvas.drawText("$ pnpm test", 128f, 200f, paint)
-            paint.color = Color.rgb(124, 224, 186)
-            canvas.drawText("Tests passed", 128f, 244f, paint)
-            canvas.drawCircle(1150f, 120f, 10f, paint)
-        }
+        val png =
+            testPng(1280, 800) { bitmap ->
+                val canvas = Canvas(bitmap)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                paint.color = Color.rgb(32, 38, 48)
+                canvas.drawRect(100f, 96f, 1180f, 704f, paint)
+                paint.color = Color.rgb(61, 69, 80)
+                canvas.drawRect(100f, 96f, 1180f, 146f, paint)
+                paint.color = Color.WHITE
+                paint.textSize = 26f
+                canvas.drawText("Terminal", 586f, 130f, paint)
+                canvas.drawText("$ pnpm test", 128f, 200f, paint)
+                paint.color = Color.rgb(124, 224, 186)
+                canvas.drawText("Tests passed", 128f, 244f, paint)
+                canvas.drawCircle(1150f, 120f, 10f, paint)
+            }
         devices.size(transfer, 1280, 800)
         devices.picture(transfer, png, full = true, file = true)
         settle()
@@ -291,8 +298,10 @@ class DesktopScreenTest : ShellFixture() {
         tap("device-keyboard")
         settle()
         connectionPicture("desktop-large-held")
-        for (key in listOf("Escape", "Tab", "Control", "Alt", "Left", "Up", "Down", "Right"))
-            tag("key-$key").assertIsDisplayed()
+        for (key in listOf("Escape", "Tab", "Control", "Alt", "Left", "Up", "Down", "Right")) tag(
+                "key-$key"
+            )
+            .assertIsDisplayed()
         tag("give-back").assertIsDisplayed()
     }
 

@@ -215,16 +215,16 @@ private fun DevicePage(
             shown.size != null
     LaunchedEffect(takes) {
         if (!takes && sessions.devices.taken == id) {
-            if (desktop) sessions.devices.giveBack(id, connection)
-            else sessions.devices.letGo(id)
+            if (desktop) sessions.devices.giveBack(id, connection) else sessions.devices.letGo(id)
         }
     }
     val use = device?.use
     val held = takes && sessions.devices.taken == id
     val newest by rememberUpdatedState(connection)
-    val typing = remember(shown, desktop, held) {
-        DeviceTyping(if (desktop) HeldKeys() else null, shown::act)
-    }
+    val typing =
+        remember(shown, desktop, held) {
+            DeviceTyping(if (desktop) HeldKeys() else null, shown::act)
+        }
     val hold =
         if (!takes) null
         else

@@ -85,9 +85,7 @@ internal class DeviceBook(val machine: MachineSessions) {
      */
     val buildDevices = mutableStateMapOf<String, String>()
 
-    /**
-     * The device that the person started in the list of a session, which shows it once it runs.
-     */
+    /** The device that the person started in the list of a session, which shows it once it runs. */
     val awaited = mutableStateMapOf<String, String>()
 
     val emulators = EmulatorDesk(machine, this)

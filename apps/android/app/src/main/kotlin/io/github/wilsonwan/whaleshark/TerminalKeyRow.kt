@@ -72,13 +72,14 @@ private val horizontal =
         NamedKey(TerminalKey.LEFT, "Left", "", LineIcons.arrowLeft),
         NamedKey(TerminalKey.RIGHT, "Right", "", LineIcons.arrowRight),
     )
-private val others = horizontal +
-    listOf(
-        NamedKey(TerminalKey.HOME, "Line start", "Line start"),
-        NamedKey(TerminalKey.END, "Line end", "Line end"),
-        NamedKey(TerminalKey.PAGE_UP, "Page up", "Page up"),
-        NamedKey(TerminalKey.PAGE_DOWN, "Page down", "Page down"),
-    )
+private val others =
+    horizontal +
+        listOf(
+            NamedKey(TerminalKey.HOME, "Line start", "Line start"),
+            NamedKey(TerminalKey.END, "Line end", "Line end"),
+            NamedKey(TerminalKey.PAGE_UP, "Page up", "Page up"),
+            NamedKey(TerminalKey.PAGE_DOWN, "Page down", "Page down"),
+        )
 
 private val stop = CommandKey('c', "Stop")
 private val commands =

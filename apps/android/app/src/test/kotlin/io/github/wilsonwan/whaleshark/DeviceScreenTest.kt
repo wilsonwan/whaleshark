@@ -203,7 +203,11 @@ class DeviceScreenTest : ShellFixture() {
     fun aWorkingEmulatorKeepsItsShortcutBesideTheDesktop() = runTest {
         enter("working", "Pixel", desktop = true)
         devices.add("desktop/one", "Editor", kind = "desktop")
-        devices.has("desktop/one", "session" to JsonPrimitive("s1"), "platform" to JsonPrimitive("linux"))
+        devices.has(
+            "desktop/one",
+            "session" to JsonPrimitive("s1"),
+            "platform" to JsonPrimitive("linux"),
+        )
         devices.used(PIXEL, use("s1"))
         settle()
         tag("watch-desktop").assertIsDisplayed()
