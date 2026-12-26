@@ -56,6 +56,8 @@ export class ClaudeCodeBackground {
   readonly #sink: BackgroundSink;
   readonly #clock: SessionClock;
   #works: Work[] = [];
+  #running = new Set<string>();
+  #noneRuns: (() => void) | undefined;
   #known = new Map<string, Known>();
   #ends = new Map<Work, BackgroundEnd>();
   #lastEnded: Work | undefined;
@@ -67,14 +69,14 @@ export class ClaudeCodeBackground {
   }
 
   get running(): boolean {
-    return this.#works.some((work) => !work.end);
+    return this.#running.size > 0;
   }
 
   /** Whether the agent with this id works in the background, or for one that does. */
   has(agent: string): boolean {
     const seen = new Set<string>();
     for (let id: string | undefined = agent; id !== undefined && !seen.has(id);) {
-      if (this.#runningTask(id)) return true;
+      if (this.#running.has(id)) return true;
       seen.add(id);
       id = this.#known.get(id)?.parent;
     }
@@ -128,7 +130,13 @@ export class ClaudeCodeBackground {
   #replace(tasks: unknown): void {
     if (!Array.isArray(tasks)) return;
     const live = (tasks as unknown[]).filter(isObject).filter((task) => task.ambient !== true);
-    const ids = new Set(live.map((task) => task.task_id));
+    const ids = new Set<string>();
+    for (const task of live) {
+      const id = boundedId(task.task_id);
+      if (id !== undefined) ids.add(id);
+    }
+    this.#running = ids;
+    if (!this.running) this.#noneRuns?.();
     const now = this.#clock.now();
     let changed = false;
     for (const work of this.#works) {
@@ -186,9 +194,18 @@ export class ClaudeCodeBackground {
 
   /** Stops all of it. Resolves to whether nothing of it is left after `ms`. */
   async stopAll(request: (task: string) => Promise<void>, ms: number): Promise<boolean> {
-    const running = this.#works.filter((work) => !work.end);
-    const ended = await Promise.all(running.map((work) => this.#end(work, request, ms)));
-    return ended.every((how) => how !== undefined);
+    if (!this.running) return true;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        this.#clock.clearTimeout(timer);
+        if (this.#noneRuns === finish) this.#noneRuns = undefined;
+        resolve();
+      };
+      const timer = this.#clock.setTimeout(finish, ms);
+      this.#noneRuns = finish;
+      for (const id of this.#running) request(id).catch(() => undefined);
+    });
+    return !this.running;
   }
 
   /** Undefined when Claude Code did not say within `ms` that it ended. */
@@ -210,6 +227,7 @@ export class ClaudeCodeBackground {
 
   /** Lets go of everyone who waits for an end, when no message can come any more. */
   close(): void {
+    this.#noneRuns?.();
     for (const work of this.#works) work.ended?.();
   }
 }
