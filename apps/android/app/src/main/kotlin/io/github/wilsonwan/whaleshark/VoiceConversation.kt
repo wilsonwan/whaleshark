@@ -123,13 +123,28 @@ private const val TIMELINE_MS = 2_000L
 private const val TURN_START_MS = 20_000L
 
 private val fence = Regex("(?m)^ {0,3}(```|~~~)[\\s\\S]*?(^ {0,3}\\1[^\\n]*$|\\z)")
-private val tableRow = Regex("(?m)^\\s*\\|.*$\\n?")
+private val tableRow = Regex("(?m)^[ \t]*\\|.*$\\n?")
 private val image = Regex("!\\[([^\\]]*)]\\([^)]*\\)")
 private val link = Regex("\\[([^\\]]+)]\\([^)]*\\)")
 private val address = Regex("https?://\\S+")
-private val marker = Regex("(?m)^\\s{0,3}(#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d+[.)]\\s+)")
+private val marker = Regex("(?m)^[ \t]{0,3}(?:#{1,6}\\s+|>\\s?|([-*+]|\\d+[.)])\\s+)")
 private val emphasis = Regex("[*_~`]+")
-private val sentence = Regex("(?<=[.!?])\\s+")
+private val lineBreaks = Regex("\n+")
+private val speechBoundary = Regex("(?<=[.!?])\\s|\n")
+
+private fun firstPartEnd(text: String): Int {
+    if (text.length <= FIRST_PART_LENGTH) return text.length
+    val limit = FIRST_PART_LENGTH + 100
+    val window = text.take(limit + 1)
+    speechBoundary.find(window, FIRST_PART_LENGTH)?.let {
+        return it.range.first
+    }
+    if (text.length <= limit) return text.length
+    val space = window.indexOf(' ', FIRST_PART_LENGTH)
+    if (space >= 0) return space
+    return if (text[FIRST_PART_LENGTH].isLowSurrogate()) FIRST_PART_LENGTH - 1
+    else FIRST_PART_LENGTH
+}
 
 /** The words of an answer to read aloud: no code blocks, tables, links or Markdown marks. */
 internal fun spokenAnswer(markdown: String, firstPart: Boolean): String {
@@ -140,20 +155,15 @@ internal fun spokenAnswer(markdown: String, firstPart: Boolean): String {
             .replace(image, "$1")
             .replace(link, "$1")
             .replace(address, "")
-            .replace(marker, "")
+            .replace(marker) { if (it.groups[1] == null) "" else "\n" }
             .replace(emphasis, "")
             .lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-    if (!firstPart || words.length <= FIRST_PART_LENGTH) return words
-    val kept = StringBuilder()
-    for (part in words.split(sentence)) {
-        if (kept.length >= FIRST_PART_LENGTH) break
-        if (kept.isNotEmpty()) kept.append(' ')
-        kept.append(part)
-    }
-    return if (kept.length < words.length) "$kept $REST_ON_SCREEN" else words
+            .joinToString("\n") { it.trim() }
+            .trim()
+            .replace(lineBreaks) { if (it.value.length > 1) "\n" else " " }
+    val end = if (firstPart) firstPartEnd(words) else words.length
+    val spoken = words.take(end).replace('\n', ' ')
+    return if (end < words.length) "$spoken $REST_ON_SCREEN" else spoken
 }
 
 /**

@@ -15,6 +15,55 @@ private fun tone(ms: Int, loud: Short) =
 
 class SpokenAnswerTest {
     @Test
+    fun theFirstPartStopsBetweenParagraphsWithoutPunctuation() {
+        val paragraphs = List(8) { "Paragraph $it " + "word ".repeat(15).trim() }
+        val answer = paragraphs.joinToString("\n\n")
+        assertEquals(
+            paragraphs.take(4).joinToString(" ") + " " + REST_ON_SCREEN,
+            spokenAnswer(answer, firstPart = true),
+        )
+        assertEquals(paragraphs.joinToString(" "), spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun theFirstPartStopsBeforeAListAfterALongParagraph() {
+        val paragraph = "word ".repeat(65) + "Try:"
+        for (gap in listOf("\n\n", "\n")) {
+            val answer = "$paragraph$gap- Check the build"
+            assertEquals("$paragraph $REST_ON_SCREEN", spokenAnswer(answer, firstPart = true))
+            assertEquals("$paragraph Check the build", spokenAnswer(answer, firstPart = false))
+        }
+    }
+
+    @Test
+    fun theFirstPartStopsBetweenConsecutiveListItems() {
+        val item = "word ".repeat(65) + "Try:"
+        val answer = "1. $item\n2. Check the build"
+        assertEquals("$item $REST_ON_SCREEN", spokenAnswer(answer, firstPart = true))
+        assertEquals("$item Check the build", spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun skippingATableKeepsTheParagraphBreakBeforeIt() {
+        val paragraph = "word ".repeat(65) + "Try:"
+        val answer = "$paragraph\n\n| Task |\n| --- |\n| Test |\nCheck the build"
+        assertEquals("$paragraph $REST_ON_SCREEN", spokenAnswer(answer, firstPart = true))
+        assertEquals("$paragraph Check the build", spokenAnswer(answer, firstPart = false))
+    }
+
+    @Test
+    fun theFirstPartFinishesAWordWhenTheSentenceIsTooLong() {
+        val answer = "word ".repeat(100).trim()
+        assertEquals("word ".repeat(61) + REST_ON_SCREEN, spokenAnswer(answer, true))
+    }
+
+    @Test
+    fun theFirstPartBoundsASingleLongWord() {
+        val word = "x".repeat(1000)
+        assertEquals(word.take(FIRST_PART_LENGTH) + " " + REST_ON_SCREEN, spokenAnswer(word, true))
+    }
+
+    @Test
     fun codeTablesLinksAndMarksAreNotRead() {
         val markdown =
             """
