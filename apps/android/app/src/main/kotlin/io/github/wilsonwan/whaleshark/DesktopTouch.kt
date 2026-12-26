@@ -26,24 +26,26 @@ internal fun Modifier.controlsDesktop(zoom: PictureZoom, typing: DeviceTyping) =
             var scroll = false
             var done = false
             try {
-                val tap = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                    while (!done && drag == null && !scroll) {
-                        val event = awaitPointerEvent()
-                        val one = event.changes.first()
-                        if (one.isConsumed) return@withTimeoutOrNull false
-                        when {
-                            event.changes.size > 1 -> scroll = true
-                            !one.pressed -> done = true
-                            (one.position - first.position).getDistance() > viewConfiguration.touchSlop -> {
-                                pointer(start, 1)
-                                drag = zoom.shareAt(one.position)
-                                pointer(checkNotNull(drag), 1)
+                val tap =
+                    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (!done && drag == null && !scroll) {
+                            val event = awaitPointerEvent()
+                            val one = event.changes.first()
+                            if (one.isConsumed) return@withTimeoutOrNull false
+                            when {
+                                event.changes.size > 1 -> scroll = true
+                                !one.pressed -> done = true
+                                (one.position - first.position).getDistance() >
+                                    viewConfiguration.touchSlop -> {
+                                    pointer(start, 1)
+                                    drag = zoom.shareAt(one.position)
+                                    pointer(checkNotNull(drag), 1)
+                                }
                             }
+                            event.changes.forEach { it.consume() }
                         }
-                        event.changes.forEach { it.consume() }
+                        done
                     }
-                    done
-                }
                 if (tap != false) {
                     pointer(start, if (tap == null) 4 else 1)
                     pointer(start, 0)
@@ -61,7 +63,9 @@ internal fun Modifier.controlsDesktop(zoom: PictureZoom, typing: DeviceTyping) =
                         val center = event.calculateCentroid()
                         if (center.isSpecified && pan != Offset.Zero) {
                             val at = zoom.shareAt(center)
-                            typing.act(DeviceInputs.scroll(at.x, at.y, -pan.x / step, -pan.y / step))
+                            typing.act(
+                                DeviceInputs.scroll(at.x, at.y, -pan.x / step, -pan.y / step)
+                            )
                         }
                     } else if (scroll) break
                     else {

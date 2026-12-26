@@ -93,11 +93,13 @@ internal class DeviceTyping(
     /** False for a key that stays with the app: Tab, Back and shortcuts. */
     fun press(event: AndroidKeyEvent): Boolean {
         if (event.isCtrlPressed || event.isMetaPressed) return false
-        val key = when {
-            modifiers != null && event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE -> DeviceKey.ESCAPE
-            modifiers != null && event.keyCode == AndroidKeyEvent.KEYCODE_TAB -> DeviceKey.TAB
-            else -> keys[event.keyCode]
-        }
+        val key =
+            when {
+                modifiers != null && event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ->
+                    DeviceKey.ESCAPE
+                modifiers != null && event.keyCode == AndroidKeyEvent.KEYCODE_TAB -> DeviceKey.TAB
+                else -> keys[event.keyCode]
+            }
         val character = event.unicodeChar.takeIf { it >= ' '.code }
         if (event.action == AndroidKeyEvent.ACTION_DOWN)
             when {

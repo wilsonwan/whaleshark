@@ -210,7 +210,13 @@ private fun WholePicture(
                 }
             is Drawing.Shown -> {
                 val label = remember(picture) { "Picture, ${revealHidden(picture.name).text}" }
-                ZoomablePicture(drawing.image, drawing.size, label, zoom, Modifier.testTag("picture-whole"))
+                ZoomablePicture(
+                    drawing.image,
+                    drawing.size,
+                    label,
+                    zoom,
+                    Modifier.testTag("picture-whole"),
+                )
             }
         }
     }
@@ -237,18 +243,22 @@ internal fun ZoomablePicture(
             zoom.fitted = size * whole
             zoom.change(room.center, Offset.Zero, 1f)
         }
-        val gestures = control ?: Modifier.semantics {
-            stateDescription = if (zoom.zoomed) "Zoomed in" else "Whole picture"
-            onClick(if (zoom.zoomed) "Show the whole picture" else "Zoom in") {
-                scope.launch { zoom.toggle() }
-                true
-            }
-        }.pointerInput(zoom) {
-            detectTapGestures(
-                onDoubleTap = { scope.launch { zoom.toggle(it) } },
-                onTap = { latest?.invoke() },
-            )
-        }.zooms(zoom)
+        val gestures =
+            control
+                ?: Modifier.semantics {
+                        stateDescription = if (zoom.zoomed) "Zoomed in" else "Whole picture"
+                        onClick(if (zoom.zoomed) "Show the whole picture" else "Zoom in") {
+                            scope.launch { zoom.toggle() }
+                            true
+                        }
+                    }
+                    .pointerInput(zoom) {
+                        detectTapGestures(
+                            onDoubleTap = { scope.launch { zoom.toggle(it) } },
+                            onTap = { latest?.invoke() },
+                        )
+                    }
+                    .zooms(zoom)
         Image(
             image,
             label,

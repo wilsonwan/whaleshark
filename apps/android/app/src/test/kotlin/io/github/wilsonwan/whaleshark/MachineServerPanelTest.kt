@@ -426,7 +426,12 @@ class MachineServerPanelTest : ShellFixture() {
                 .jsonObject
         }
         var directory = working(1, "a")
-        peer = PanelPeer { directory }
+        var otherWork = true
+        peer = PanelPeer {
+            if (it.method == "server.activity")
+                Json.parseToJsonElement("""{"busy":$otherWork,"midStep":true}""").jsonObject
+            else directory
+        }
         peer.update = "abcdefabcdef person wait 2.0.0"
         start(attach = true)
         awaitState {
@@ -439,6 +444,11 @@ class MachineServerPanelTest : ShellFixture() {
             UpdateStage.Waiting(true, false, updateId = "abcdefabcdef"),
             panel.updates.stage.value,
         )
+        fun asked() = peer.requests.count { it.method == "server.activity" }
+        val before = asked()
+        compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
+        awaitState { asked() > before && setup.progress.value.result is Outcome.Failure }
+        otherWork = false
         compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
         awaitState { setup.progress.value.result == Outcome.HandedOver }
     }

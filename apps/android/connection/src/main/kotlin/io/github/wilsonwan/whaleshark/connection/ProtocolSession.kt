@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
@@ -29,7 +30,6 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
-import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DIAGNOSTICS_FEATURE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore

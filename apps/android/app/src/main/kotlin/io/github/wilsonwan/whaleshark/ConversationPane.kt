@@ -284,7 +284,9 @@ private fun ConversationBody(
         else links.openAll(row)
     }
     val device = openPage?.let { open ->
-        sessions?.devices?.way(id, connection, row != null && row.session.archivedAt == null) { open(DEVICE) }
+        sessions?.devices?.way(id, connection, row != null && row.session.archivedAt == null) {
+            open(DEVICE)
+        }
     }
     val box: @Composable (Dp) -> Unit = { room ->
         Column {
@@ -417,7 +419,13 @@ private fun ConversationBody(
             }
         }
         if (device?.desktop != null)
-            SlimLine("Desktop", "Watch", "watch-desktop", LineIcons.monitor, onClick = device.desktop)
+            SlimLine(
+                "Desktop",
+                "Watch",
+                "watch-desktop",
+                LineIcons.monitor,
+                onClick = device.desktop,
+            )
         row?.session?.hold?.let {
             val time = rememberTimeWords().clock(it.until)
             Column(
