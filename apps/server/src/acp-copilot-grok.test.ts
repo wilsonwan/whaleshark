@@ -410,6 +410,34 @@ describe("Grok Build", () => {
     expect(await result).toContain("could not confirm");
     expect(sent(run)).not.toContain("session/prompt");
   });
+  test.each(["separate", "model first", "permissions first"])(
+    "keeps the selected model across a permission change (%s)",
+    async (when) => {
+      const run = await openWith(grok, {
+        program: program(["resume", "close", "conversation"]),
+        model: "two",
+        thinkingLevel: "high",
+      });
+      await run.session.startTurn("models", []);
+      await turnEnd(run);
+      const select = () => run.session.setModel("three", "medium");
+      const replace = () => run.session.setMode("full-access");
+      const switched = { outcome: "switched" };
+      if (when === "separate") {
+        expect(await select()).toEqual(switched);
+        expect(await run.session.setModel("missing", null)).toMatchObject({ outcome: "refused" });
+        expect(await replace()).toEqual(switched);
+      } else {
+        const changes = when === "model first" ? [select(), replace()] : [replace(), select()];
+        expect(await Promise.all(changes)).toEqual([switched, switched]);
+      }
+      const since = run.events.length;
+      await run.session.startTurn("models", []);
+      await turnEnd(run, since);
+      expect(agentTexts(run)).toEqual(["two high", "three medium"]);
+    },
+  );
+
   test("replacement waits for process exit and exposes only the final close", async () => {
     const run = await open("start-hold-exit");
     await run.session.startTurn("mode", []);

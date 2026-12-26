@@ -370,6 +370,50 @@ export class PointStore {
       .run(wentBack ? JSON.stringify(wentBack) : null, session);
   }
 
+  recoverCopies() {
+    const copies = this.db
+      .prepare(`SELECT id, agent, copied_from,
+        coalesce(json_extract(copy_of, '$.reference'),
+          json_extract(went_back, '$.session.copyOf.reference')) AS reference
+      FROM sessions WHERE copied_from IS NOT NULL AND
+        ((copy_of IS NOT NULL AND json_extract(copy_of, '$.upTo') IS NULL) OR
+         (json_extract(went_back, '$.session.copyOf.reference') IS NOT NULL AND
+          json_extract(went_back, '$.session.copyOf.upTo') IS NULL))`)
+      .all();
+    const next = this.db.prepare(`WITH RECURSIVE ancestors(id) AS (
+        SELECT ? UNION SELECT s.copied_from FROM sessions s JOIN ancestors a ON s.id = a.id
+        WHERE s.copied_from IS NOT NULL)
+      SELECT json_extract(point, '$.before') AS boundary FROM turn_points
+      WHERE session_id IN ancestors AND agent_reference = ? AND untaken = 0
+        AND json_type(point, '$.before') = 'text'
+        AND turn > (SELECT max(turn) FROM turn_points WHERE session_id = ? AND left_at IS NOT 0)
+      ORDER BY turn LIMIT 1`);
+    for (const { id, agent, copied_from, reference } of copies) {
+      const boundary = next.get(copied_from, reference, id)?.boundary;
+      if (typeof boundary === "string")
+        this.limitCopies(String(agent), String(reference), boundary, String(id));
+    }
+  }
+
+  limitCopies(agent: string, reference: string, before: string, session?: string) {
+    const copyOf = { reference, upTo: { before } };
+    const rows = this.db
+      .prepare(`UPDATE sessions SET copy_of = ?
+        WHERE agent = ? AND (? IS NULL OR id = ?) AND copy_of IS NOT NULL AND json_extract(copy_of, '$.reference') = ?
+          AND json_extract(copy_of, '$.upTo') IS NULL RETURNING id`)
+      .all(JSON.stringify(copyOf), agent, session ?? null, session ?? null, reference);
+    const undo = this.db
+      .prepare(`UPDATE sessions SET went_back = json_set(went_back, '$.session.copyOf', json(?))
+        WHERE agent = ? AND (? IS NULL OR id = ?) AND went_back IS NOT NULL
+          AND json_extract(went_back, '$.session.copyOf.reference') = ?
+          AND json_extract(went_back, '$.session.copyOf.upTo') IS NULL RETURNING id, went_back`)
+      .all(JSON.stringify(copyOf), agent, session ?? null, session ?? null, reference);
+    return [
+      ...rows.map((row) => ({ id: String(row.id), copyOf })),
+      ...undo.map((row) => ({ id: String(row.id), wentBack: json<WentBack>(row.went_back) })),
+    ];
+  }
+
   /** Points the session at another conversation. Every client then loads its timeline anew. */
   setHead(
     { id, seq, reference, copyOf, pendingHandover, context, plan }: SessionRecord,
