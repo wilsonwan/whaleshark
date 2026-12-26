@@ -129,6 +129,31 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun editingAndDictationHideBothKeptMessageActions() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.edit("aside")
+            input.exchange()
+            input.edit("current")
+            assertTrue(input.offersLater)
+            owner.edit("queued", Draft("editing"))
+            assertEquals("editing", input.draft.text)
+            assertEquals(1, input.kept.size)
+            assertFalse(input.offersLater)
+            owner.stopEditing()
+            press()
+            assertTrue(owner.dictating)
+            assertEquals("current", input.draft.text)
+            assertEquals(1, input.kept.size)
+            assertFalse(input.offersLater)
+            press()
+            fake.ended()
+            run()
+        }
+    }
+
+    @Test
     fun dictationKeepsTheAppOpenAndDoesNotStartWhileItCloses() = runTest {
         with(Rig(this)) {
             open()

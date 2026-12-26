@@ -41,6 +41,8 @@ internal data class SavedText(
         )
 }
 
+internal data class KeptMessage(val at: Long, val body: SavedText, val hidden: Boolean = false)
+
 internal data class SavedDraft(
     val key: DraftKey,
     val text: String,
@@ -55,6 +57,7 @@ internal data class SavedDraft(
     val aside: SavedText? = null,
     /** The sent message that this one replaces, or null. */
     val replaces: String? = null,
+    val kept: List<KeptMessage> = emptyList(),
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -99,8 +102,21 @@ internal class DraftFiles(folder: () -> File) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the drafts.")
         val (text, _, excerpts) = SavedText(draft.text, draft.files, draft.excerpts).masked()
         val aside = draft.aside?.masked()
-        val hidden = text != draft.text || excerpts != draft.excerpts || aside != draft.aside
-        val saved = draft.copy(text = text, hidden = hidden, excerpts = excerpts, aside = aside)
+        val hidden =
+            draft.hidden || text != draft.text || excerpts != draft.excerpts || aside != draft.aside
+        val kept =
+            draft.kept.map {
+                val masked = it.body.masked()
+                it.copy(body = masked, hidden = it.hidden || masked != it.body)
+            }
+        val saved =
+            draft.copy(
+                text = text,
+                hidden = hidden,
+                excerpts = excerpts,
+                aside = aside,
+                kept = kept,
+            )
         file(draft.key).writeAtOnce(encode(saved).toString())
     }
 
@@ -125,6 +141,14 @@ internal class DraftFiles(folder: () -> File) {
         }
         put("excerpts", encodeExcerpts(draft.excerpts))
         put("files", encodeFiles(draft.files))
+        if (draft.kept.isNotEmpty())
+            putJsonArray("kept") {
+                for (message in draft.kept) addJsonObject {
+                    put("at", message.at)
+                    put("body", message.body.encode())
+                    put("hidden", message.hidden)
+                }
+            }
         draft.aside?.let { put("aside", it.encode()) }
     }
 
@@ -144,6 +168,14 @@ internal class DraftFiles(folder: () -> File) {
                 excerpts(row),
                 row["aside"]?.jsonObject?.let(::savedText),
                 row["replaces"]?.jsonPrimitive?.contentOrNull,
+                row["kept"]?.jsonArray.orEmpty().map {
+                    val message = it.jsonObject
+                    KeptMessage(
+                        message.needed("at").toLong(),
+                        savedText(message.getValue("body").jsonObject),
+                        message.needed("hidden").toBooleanStrict(),
+                    )
+                },
             )
         return row.needed("at").toLong() to draft
     }

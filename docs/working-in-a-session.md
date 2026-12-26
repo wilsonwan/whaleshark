@@ -10,6 +10,9 @@ should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
 - A message you did not send stays in the box, also after you close the app.
+- Press **+**, then **Keep for later** to put the message and its files aside on this device.
+  In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
+  remove one to make room when you have 20 in this session.
 - When the computer is not connected, "Waiting for connection" stands above the box. You can still
   write and send. The message waits on your device and goes out once by itself when the computer is
   back, also after you close the app. Until then you can change or remove it. Files can be attached

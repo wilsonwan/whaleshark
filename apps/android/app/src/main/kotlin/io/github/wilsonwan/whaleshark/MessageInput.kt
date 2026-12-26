@@ -28,6 +28,33 @@ internal class MessageInput(
     val draft
         get() = machine.drafts[key]
 
+    val offersLater
+        get() = editable() && machine.drafts.offersLater(key)
+
+    val kept
+        get() = machine.drafts.kept(key)
+
+    fun exchange(pick: KeptMessage? = null) {
+        if (!offersLater) return
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val error = machine.drafts.exchange(key, pick)
+            if (error != null) return@launch report(error)
+            dismiss()
+            invalidatePicker()
+            moveCaret(draft.text.length)
+        }
+    }
+
+    fun changeRemoval(row: KeptMessage, undo: Boolean, done: (Boolean) -> Unit) {
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val error =
+                if (undo) machine.drafts.undoRemoval(key, row)
+                else machine.drafts.removeKept(key, row)
+            if (error != null) report(error)
+            done(error == null)
+        }
+    }
+
     private var revision by mutableIntStateOf(0)
     var attachmentErrors by mutableStateOf(emptyList<String>())
         private set
