@@ -34,6 +34,7 @@ describe("compatibility", () => {
       "saved-settings",
       "new-folder",
       "other-computers",
+      "git-switch",
       "git-folders",
       "git-commits",
       "review-requests",

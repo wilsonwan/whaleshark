@@ -238,6 +238,26 @@ fun gitDiff(
 
 private fun Fields.statusAfter() = orNull("status") { _, _ -> readGitStatus(fields("status")) }
 
+const val GIT_SWITCH = "git-switch"
+
+data class GitBranch(val name: String, val remote: String?, val inUse: Boolean) {
+    val label
+        get() = remote?.let { "$it/$name" } ?: name
+}
+
+fun gitBranches(target: FileTarget) =
+    SessionCall(GitWrites.branches, buildJsonObject { fileTarget(target) })
+
+fun gitSwitchBranch(target: FileTarget, name: String, remote: String?) =
+    SessionCall(
+        GitWrites.switchBranch,
+        buildJsonObject {
+            fileTarget(target)
+            put("name", name)
+            put("remote", remote)
+        },
+    )
+
 object GitWrites {
     private fun written(f: Fields) = GitWritten(f.statusAfter())
 
@@ -249,6 +269,17 @@ object GitWrites {
     val fetch = SessionMethod("git.fetch", ::written)
     val pull = SessionMethod("git.pull", ::written)
     val push = SessionMethod("git.push", ::written)
+    val branches =
+        SessionMethod("git.branches") { result ->
+            result.list("branches") {
+                GitBranch(
+                    it.bounded("name", Limits.MAX_PATH_LENGTH),
+                    it.orNull("remote") { _, _ -> it.bounded("remote", Limits.MAX_PATH_LENGTH) },
+                    it.boolean("inUse"),
+                )
+            }
+        }
+    val switchBranch = SessionMethod("git.switchBranch", ::written)
     val startBranch =
         SessionMethod("git.startBranch") {
             it.bounded("branch", Limits.MAX_PATH_LENGTH)

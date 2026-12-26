@@ -142,6 +142,7 @@ export interface GitCommand {
   timeLimitMs: number;
   /** Filters each chunk before the output limit applies. */
   filterStdout?: (chunk: Buffer) => Buffer;
+  onStdout?: (chunk: Buffer) => void;
   /** The most bytes of standard output kept. */
   maxStdout: number;
   /**
@@ -453,6 +454,7 @@ function runGit(
       if (ending !== undefined) return;
       const chunk = command.filterStdout?.(data) ?? data;
       if (!chunk.length) return;
+      command.onStdout?.(chunk);
       const room = command.maxStdout - kept;
       if (chunk.length <= room) {
         chunks.push(chunk);

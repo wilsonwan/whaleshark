@@ -24,6 +24,7 @@ import type {
   DiffRequest,
   BaseFiles,
   GitDiff,
+  BranchChoice,
   GitSource,
   GitStatus,
   PathsChange,
@@ -48,6 +49,8 @@ export type GitAction =
   | "unstage"
   | "commit"
   | "writeMessage"
+  | "branches"
+  | "switchBranch"
   | "startBranch"
   | "fetch"
   | "pull"
@@ -63,7 +66,7 @@ export type GitCall =
   | { action: "generate"; session: string; params: Comparison }
   | { action: "publish"; session: string; params: PublishFields }
   | {
-      action: "status" | "fetch" | "pull" | "push";
+      action: "branches" | "status" | "fetch" | "pull" | "push";
       session: string;
       params: Record<string, never>;
     }
@@ -73,6 +76,7 @@ export type GitCall =
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
   | { action: "commit"; session: string; params: { message: string } }
   | { action: "writeMessage"; session: string; params: { staged: boolean } }
+  | { action: "switchBranch"; session: string; params: BranchChoice }
   | { action: "startBranch"; session: string; params: { hint: string } };
 
 export interface MockFailure {
@@ -324,6 +328,29 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
       run({ action: "writeMessage", session, params: { staged } }, () => {
         const message = options.commitText?.() ?? "";
         return ok({ message, generated: message !== "" });
+      }),
+    canSwitch: () => true,
+    branches: (session) =>
+      run({ action: "branches", session, params: {} }, (repository) => {
+        const names = new Set([repository.branch, "main", "search", "settings"]);
+        const branches: BranchChoice[] = [];
+        for (const name of names)
+          if (name)
+            branches.push({
+              name,
+              remote: null,
+              inUse: name === "settings" && name !== repository.branch,
+            });
+        if (!names.has("mobile")) branches.push({ name: "mobile", remote: "origin", inUse: false });
+        return ok({ branches });
+      }),
+    switchBranch: (session, params) =>
+      run({ action: "switchBranch", session, params }, (repository) => {
+        repository.branch = params.name;
+        repository.upstream = params.remote
+          ? { name: params.remote + "/" + params.name, ahead: 0, behind: 0, gone: false }
+          : null;
+        return ok(withStatus(repository));
       }),
     startBranch: (session, hint) =>
       run({ action: "startBranch", session, params: { hint } }, (repository) => {

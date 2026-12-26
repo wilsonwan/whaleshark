@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
@@ -29,6 +30,7 @@ import io.github.wilsonwan.whaleshark.protocol.gitPush
 import io.github.wilsonwan.whaleshark.protocol.gitStage
 import io.github.wilsonwan.whaleshark.protocol.gitStartBranch
 import io.github.wilsonwan.whaleshark.protocol.gitStop
+import io.github.wilsonwan.whaleshark.protocol.gitSwitchBranch
 import io.github.wilsonwan.whaleshark.protocol.gitUnstage
 import io.github.wilsonwan.whaleshark.protocol.gitWriteMessage
 import io.github.wilsonwan.whaleshark.protocol.proposePullRequest
@@ -48,6 +50,7 @@ internal enum class GitStep(val label: String, val doing: String) {
     PUSH("Push", "Pushing…"),
     PUBLISH("Open a PR", "Opening the PR…"),
     BRANCH("Start a branch", "Starting a branch…"),
+    SWITCH("Switch branch", "Switching branches…"),
 }
 
 /** Why a step was not done, and whether a sign-in to GitHub can mend it. */
@@ -371,6 +374,7 @@ internal class GitWork(
                 !validCommitMessage(message) -> LONG_MESSAGE
                 else -> null
             }
+        if (step == GitStep.SWITCH) return null
         if (repository.branch == null) return "HEAD is detached"
         return when (step) {
             GitStep.PULL -> "This branch has no upstream".takeIf { repository.upstream == null }
@@ -529,6 +533,14 @@ internal class GitWork(
         }
     }
 
+    fun switchBranch(branch: GitBranch, close: () -> Unit) {
+        if (running != null || branch.inUse || refusal(GitStep.SWITCH) != null) return
+        run(GitStep.SWITCH, { send(gitSwitchBranch(target, branch.name, branch.remote)) }) {
+            changes.take(it.status)
+            close()
+        }
+    }
+
     /** Does [step]. A commit can be pushed right after it, with [thenPush]. */
     fun start(step: GitStep, thenPush: Boolean = false) {
         if (running != null) return
@@ -560,6 +572,7 @@ internal class GitWork(
             GitStep.FETCH -> send(gitFetch(target, id))
             GitStep.PULL -> send(gitPull(target, id))
             GitStep.PUSH -> send(gitPush(target, id))
+            GitStep.SWITCH -> error("Choose a branch first")
             GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")
         }

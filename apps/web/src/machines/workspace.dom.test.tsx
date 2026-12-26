@@ -441,6 +441,11 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
     run,
   });
   expect(b.requests.find((r) => r.method === "git.stop")?.params).toEqual({ run });
+  expect(b.requests.findLast((r) => r.method === "git.baseFiles")?.params).toEqual({
+    target: { session: raw },
+  });
+  void git.branches(key);
+  void git.switchBranch(key, { name: "fix", remote: null, inUse: false });
   void git.account();
   void git.getPullRequest(key);
   void files.list(key);
@@ -463,7 +468,8 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
     "files.read",
     "files.search",
     "git.status",
-    "git.baseFiles",
+    "git.branches",
+    "git.switchBranch",
   ]) {
     expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
       target: { session: raw },

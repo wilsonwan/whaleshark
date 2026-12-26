@@ -1599,6 +1599,8 @@ function serverHandlers(
       return result;
     },
     "git.writeMessage": (params) => commitTexts.write(params),
+    "git.branches": (params) => gitWriter.branches(params),
+    "git.switchBranch": (params) => gitWriter.switchBranch(params, sessions),
     "git.startBranch": (params) => gitWriter.startBranch(params),
     "links.list": (params) => pullRequests.list(params),
     "links.refresh": (params) => pullRequests.refreshLinks(params),

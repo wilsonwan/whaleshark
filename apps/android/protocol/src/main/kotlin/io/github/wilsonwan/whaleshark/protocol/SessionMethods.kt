@@ -477,6 +477,8 @@ object SessionMethods {
                 GitWrites.fetch,
                 GitWrites.pull,
                 GitWrites.push,
+                GitWrites.branches,
+                GitWrites.switchBranch,
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
                 worktreeFolder,

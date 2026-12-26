@@ -1,14 +1,19 @@
-import { access, constants } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { existsSync } from "node:fs";
+import { access, constants, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import {
   errorCode,
   gitCommitIdSchema,
+  isBranchName,
+  isGitPath,
   maxGitNameLength,
   type GitRepository,
   type GitTarget,
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
+import { diffCommand, summaryOptions } from "./git.ts";
 import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
 import { chooseRemote, configValue } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
@@ -25,6 +30,7 @@ import { quote } from "./log.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import { maxNameSuffix, suffixed } from "./worktree-names.ts";
 import { MethodError } from "./method-error.ts";
+import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const stageTimeLimitMs = 60_000;
@@ -61,6 +67,8 @@ type WriteMethod =
   | "git.fetch"
   | "git.pull"
   | "git.push"
+  | "git.branches"
+  | "git.switchBranch"
   | "git.startBranch";
 
 const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> = {
@@ -85,6 +93,8 @@ const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> =
     timedOut:
       "The push did not finish within 2 minutes and was stopped. It may have reached the remote: fetch to see where it stands.",
   },
+  "git.branches": { ms: stageTimeLimitMs },
+  "git.switchBranch": { ms: stageTimeLimitMs },
   "git.startBranch": { ms: stageTimeLimitMs },
 };
 
@@ -277,6 +287,74 @@ export class GitWriter {
       const pushed = await pushBranch(scene, remote, branch, before.upstream !== null);
       if (scene.transfer?.push) scene.transfer.push.accepted = true;
       return { ...pushed, status: await statusAfter(scene) };
+    });
+  }
+
+  branches(params: ParsedParams<"git.branches">): Promise<Result<"git.branches">> {
+    return this.#write("git.branches", params.target, async (scene) => ({
+      branches: await branchChoices(scene, true),
+    }));
+  }
+
+  switchBranch(
+    params: ParsedParams<"git.switchBranch">,
+    sessions: Pick<Sessions, "protectSource">,
+  ): Promise<Result<"git.switchBranch">> {
+    return this.#write("git.switchBranch", params.target, async (scene) => {
+      const { root, gitDir } = scene.repository;
+      return sessions.protectSource(
+        root,
+        async (folder) =>
+          (await this.#options.targets.repository(scene.run, folder))?.gitDir === gitDir,
+        async () => {
+          const changed = new Set<string>();
+          const before = await statusBefore(scene, (path) => changed.add(path.toString()));
+          checkNoOperation(before);
+          const { name, remote } = params;
+          const choice = (await branchChoices(scene, false)).find(
+            (branch) => branch.name === name && branch.remote === remote,
+          );
+          if (!choice)
+            throw new MethodError(errorCode.invalidBranch, "This branch is no longer available.");
+          if (choice.inUse)
+            throw new MethodError(errorCode.gitBusy, "This branch is in another worktree.");
+          const ref = remote === null ? `refs/heads/${name}` : `refs/remotes/${remote}/${name}`;
+          const folder = relative(root, await realpath(scene.folder));
+          if (folder) {
+            const tree = await git(scene, ["ls-tree", "-d", "-z", ref, "--", folder]);
+            if (!tree.stdout.length)
+              throw new MethodError(
+                errorCode.invalidBranch,
+                "This branch does not contain the working folder.",
+              );
+          }
+          const output = await scene.run({
+            cwd: root,
+            args: [
+              "switch",
+              "--quiet",
+              "--no-overwrite-ignore",
+              "--no-guess",
+              "--no-recurse-submodules",
+              ...(remote === null ? [name] : ["--track", "--create", name, ref]),
+            ],
+            maxStdout: maxWriteStdoutBytes,
+            overflow: "drop",
+          });
+          if (output.code !== 0) {
+            if (output.stderr.includes("would be overwritten")) {
+              const files = await overwrittenPaths(scene, before.head, ref, changed);
+              if (files.length)
+                throw new MethodError(
+                  errorCode.gitFailed,
+                  "Git would overwrite these files:\n" + files.join("\n"),
+                );
+            }
+            throw failed(scene, output.stderr);
+          }
+          return { status: await statusAfter(scene) };
+        },
+      );
     });
   }
 
@@ -537,6 +615,111 @@ export function checkCommit(before: GitRepository, all: boolean) {
       "Some files are in conflict. Resolve and stage them first.",
     );
   }
+}
+
+async function diffRecords(scene: Scene, args: string[], visit: (record: string) => void) {
+  const decoder = new StringDecoder("utf8");
+  let partial = "";
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: [...diffCommand, ...summaryOptions, "--no-renames", "-z", ...args, "--"],
+    maxStdout: 0,
+    overflow: "drop",
+    onStdout(chunk) {
+      const records = (partial + decoder.write(chunk)).split("\0");
+      partial = records.pop()!;
+      for (const record of records) visit(record);
+    },
+  });
+  if (output.code !== 0) throw failed(scene, output.stderr);
+}
+
+// Git cuts long lists in its switch error, even in the middle of a path.
+async function overwrittenPaths(
+  scene: Scene,
+  head: string | null,
+  ref: string,
+  changed: Set<string>,
+) {
+  const candidates = new Map<string, string>();
+  let status = "";
+  await diffRecords(scene, ["--name-status", "--cached", ref], (record) => {
+    if (!status) {
+      status = record;
+      return;
+    }
+    const added = status === "D";
+    status = "";
+    if (!isGitPath(record)) return;
+    let path = record;
+    while (added && !changed.has(path) && path.includes("/")) {
+      path = path.slice(0, path.lastIndexOf("/"));
+    }
+    if (changed.has(path)) candidates.set(record, path);
+    else if (added && existsSync(join(scene.repository.root, record)))
+      candidates.set(record, record);
+  });
+  const files = new Set<string>();
+  function include(path: string) {
+    const file = candidates.get(path);
+    if (file) files.add(/[\r\n\t]/.test(file) ? JSON.stringify(file) : file);
+  }
+  if (head === null) candidates.forEach((_, path) => include(path));
+  else await diffRecords(scene, ["--name-only", head, ref], include);
+  return [...files];
+}
+
+async function branchChoices(scene: Scene, sorted: boolean) {
+  const refs = await git(scene, [
+    "for-each-ref",
+    "--sort=-committerdate",
+    "--format=%(refname)%00%(symref)%00%(HEAD)%00%(if)%(worktreepath)%(then)yes%(end)",
+    "refs/heads/",
+    "refs/remotes/",
+  ]);
+  const local: Result<"git.branches">["branches"] = [];
+  const remoteRefs: string[] = [];
+  const recent = new Set<string>();
+  for (const line of refs.stdout.toString().split("\n")) {
+    const [ref, symbolic, head, used] = line.split("\0");
+    if (!ref || symbolic || ref.includes("\uFFFD")) continue;
+    if (ref.startsWith("refs/remotes/")) {
+      remoteRefs.push(ref.slice("refs/remotes/".length));
+      continue;
+    }
+    const name = ref.slice("refs/heads/".length);
+    if (!isBranchName(name)) continue;
+    if (head === "*") recent.add(name);
+    local.push({ name, remote: null, inUse: head !== "*" && used === "yes" });
+  }
+  if (sorted && local.length > 1) {
+    const log = await scene.run({
+      cwd: scene.repository.root,
+      args: ["log", "-g", "--format=%gs", "HEAD"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "cut",
+    });
+    for (const line of log.stdout.toString().split("\n")) {
+      const match = /^checkout: moving from (\S+) to (\S+)$/.exec(line);
+      if (match) {
+        recent.add(match[2]!);
+        recent.add(match[1]!);
+      }
+    }
+    const rank = new Map(Array.from(recent, (name, index) => [name, index]));
+    local.sort((a, b) => (rank.get(a.name) ?? rank.size) - (rank.get(b.name) ?? rank.size));
+  }
+  const names = new Set(local.map((branch) => branch.name));
+  const remotes = remoteRefs.length
+    ? (await remoteNames(scene)).sort((a, b) => b.length - a.length)
+    : [];
+  for (const ref of remoteRefs) {
+    const remote = remotes.find((value) => ref.startsWith(value + "/"));
+    if (!remote) continue;
+    const name = ref.slice(remote.length + 1);
+    if (!names.has(name) && isBranchName(name)) local.push({ name, remote, inUse: false });
+  }
+  return local;
 }
 
 async function branchExists(scene: Scene, branch: string) {

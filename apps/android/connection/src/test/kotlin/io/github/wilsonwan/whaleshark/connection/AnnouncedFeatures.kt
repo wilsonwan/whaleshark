@@ -11,6 +11,7 @@ internal val announcedFeatures =
         "phone-names",
         "other-computers",
         "project-icons",
+        "git-switch",
         "session-links",
         "git-commits",
         "git-stop",

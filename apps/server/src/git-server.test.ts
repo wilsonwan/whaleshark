@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { callFailure } from "./test-support.ts";
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -94,6 +95,204 @@ const call = <M extends "git.stage" | "git.commit" | "git.fetch" | "git.pull" | 
   params: Record<string, unknown>,
   by = client,
 ) => by.client.call(method, params as never);
+
+describe("switching branches", () => {
+  function setup() {
+    const dir = join(root, "branches-" + crypto.randomUUID());
+    initRepository(env, dir);
+    const run = (...args: string[]) => git(env, dir, ...args);
+    write(dir, "tracked", "first");
+    commitAll(env, dir, "first");
+    run("branch", "zebra");
+    run("branch", "alpha");
+    run("switch", "zebra");
+    run("switch", "main");
+    return { dir, run };
+  }
+
+  test("lists by last checkout, flags other worktrees and tracks remote-only branches", async () => {
+    const { dir, run } = setup();
+    run("remote", "add", "origin", dir);
+    run("update-ref", "refs/remotes/origin/zebra", "HEAD");
+    run("update-ref", "refs/remotes/origin/topic/one", "HEAD");
+    run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/zebra");
+    run("worktree", "add", join(root, "occupied"), "alpha");
+    const target = { session: await startSession(client, "fake", await projectAt(dir)) };
+    const { branches } = await client.client.call("git.branches", { target });
+    expect(branches).toEqual([
+      { name: "main", remote: null, inUse: false },
+      { name: "zebra", remote: null, inUse: false },
+      { name: "alpha", remote: null, inUse: true },
+      { name: "topic/one", remote: "origin", inUse: false },
+    ]);
+    const change = (name: string, remote: string | null = null) =>
+      client.client.call("git.switchBranch", { target, name, remote });
+    expect(await refusal(change("alpha"))).toMatchObject({ code: errorCode.gitBusy });
+    expect(await refusal(change("--discard-changes"))).toMatchObject({
+      code: errorCode.invalidBranch,
+    });
+    write(dir, "keep", "mine");
+    run("add", "keep");
+    expect((await change("zebra")).status?.repository).toMatchObject({
+      branch: "zebra",
+      counts: { staged: 1 },
+    });
+    expect((await change("topic/one", "origin")).status?.repository).toMatchObject({
+      branch: "topic/one",
+      upstream: { name: "origin/topic/one" },
+    });
+    expect(await refusal(change("topic/one", "origin"))).toMatchObject({
+      code: errorCode.invalidBranch,
+    });
+  });
+
+  test.each(["tracked", "untracked", "ignored"])(
+    "keeps %s edits and reports the path",
+    async (path) => {
+      const { dir, run } = setup();
+      write(dir, path, "other");
+      commitAll(env, dir, "other");
+      run("switch", "zebra");
+      if (path === "ignored") write(dir, ".gitignore", "ignored\n");
+      write(dir, path, "mine");
+      const target = { project: await projectAt(dir) };
+      const failure = await refusal(
+        client.client.call("git.switchBranch", { target, name: "main", remote: null }),
+      );
+      expect(failure.message).toContain("\n" + path);
+      expect(readFileSync(join(dir, path), "utf8")).toBe("mine");
+      expect(run("branch", "--show-current").trim()).toBe("zebra");
+    },
+  );
+
+  test("a blocked remote switch leaves no local branch and keeps the index", async () => {
+    const { dir, run } = setup();
+    write(dir, "tracked", "other");
+    write(dir, "café.txt", "other");
+    commitAll(env, dir, "other");
+    run("remote", "add", "origin", dir);
+    run("update-ref", "refs/remotes/origin/fix", "HEAD");
+    run("switch", "zebra");
+    write(dir, "tracked", "staged");
+    run("add", "tracked");
+    write(dir, "café.txt", "mine");
+    const target = { project: await projectAt(dir) };
+    const failure = await refusal(
+      client.client.call("git.switchBranch", { target, name: "fix", remote: "origin" }),
+    );
+    expect(failure.message).toContain("tracked");
+    expect(failure.message).toContain("café.txt");
+    expect(run("branch", "--list", "fix")).toBe("");
+    expect(run("show", ":tracked")).toBe("staged");
+    expect(run("stash", "list")).toBe("");
+  });
+
+  test("a switch cannot remove the session's folder inside a repository", async () => {
+    const { dir, run } = setup();
+    write(dir, "app/src/file", "first");
+    commitAll(env, dir, "add the session folder");
+    run("branch", "keeps-folder");
+    run("remote", "add", "origin", dir);
+    run("update-ref", "refs/remotes/origin/missing-folder", "zebra");
+    const projectId = await projectAt(join(dir, "app/src"));
+    const target = { session: await startSession(client, "fake", projectId) };
+    const change = (name: string) =>
+      client.client.call("git.switchBranch", { target, name, remote: null });
+    expect((await refusal(change("zebra"))).message).toContain("working folder");
+    const remote = client.client.call("git.switchBranch", {
+      target,
+      name: "missing-folder",
+      remote: "origin",
+    });
+    expect((await refusal(remote)).message).toContain("working folder");
+    expect(run("branch", "--list", "missing-folder")).toBe("");
+    expect((await status(target)).repository?.branch).toBe("main");
+    expect((await change("keeps-folder")).status?.repository?.branch).toBe("keeps-folder");
+  });
+
+  test("switches back while an idle session's subfolder is missing", async () => {
+    const { dir } = setup();
+    write(dir, "nested/file", "first");
+    commitAll(env, dir, "add nested");
+    const target = { session: await startSession(client, "fake", await projectAt(dir)) };
+    const nested = {
+      session: await startSession(client, "fake", await projectAt(join(dir, "nested"))),
+    };
+    const change = (name: string) =>
+      client.client.call("git.switchBranch", { target, name, remote: null });
+    await change("zebra");
+    expect(existsSync(join(dir, "nested"))).toBe(false);
+    await change("main");
+    expect((await status(nested)).repository?.branch).toBe("main");
+  });
+
+  test("names the untracked file blocking a new directory", async () => {
+    const { dir, run } = setup();
+    write(dir, "config/settings.json", "{}");
+    commitAll(env, dir, "add settings");
+    run("switch", "zebra");
+    write(dir, "config", "mine");
+    const target = { project: await projectAt(dir) };
+    const failure = await refusal(
+      client.client.call("git.switchBranch", { target, name: "main", remote: null }),
+    );
+    expect(failure.message.split("\n").slice(1)).toEqual(["config"]);
+    expect(readFileSync(join(dir, "config"), "utf8")).toBe("mine");
+  });
+
+  test("names the blocking edit even when the branch diff lists over a MiB of names", async () => {
+    const { dir, run } = setup();
+    const blob = run("rev-parse", "HEAD:tracked").trim();
+    const input = Array.from(
+      { length: 5000 },
+      (_, i) => "100644 blob " + blob + "\t" + i + "-" + "a".repeat(215) + "\n",
+    ).join("");
+    const tree = execFileSync("git", ["mktree"], { cwd: dir, env, input, encoding: "utf8" }).trim();
+    run("branch", "large", run("commit-tree", tree, "-m", "large").trim());
+    write(dir, "tracked", "mine");
+    const target = { project: await projectAt(dir) };
+    const failure = await refusal(
+      client.client.call("git.switchBranch", { target, name: "large", remote: null }),
+    );
+    expect(failure.message.split("\n").slice(1)).toEqual(["tracked"]);
+  });
+
+  test("a long refusal lists every path in full", async () => {
+    const { dir, run } = setup();
+    const paths = Array.from({ length: 100 }, (_, i) => "file-" + i + "-" + "a".repeat(175));
+    paths.push("nested/".repeat(75) + "last file ");
+    for (const path of paths) write(dir, path, "other");
+    write(dir, "incoming-only", "other");
+    commitAll(env, dir, "other");
+    run("switch", "zebra");
+    for (const path of paths) write(dir, path, "mine");
+    write(dir, "tracked", "unrelated local edit");
+    write(dir, "unrelated", "untracked");
+    const target = { project: await projectAt(dir) };
+    const failure = await refusal(
+      client.client.call("git.switchBranch", { target, name: "main", remote: null }),
+    );
+    expect(failure.message.split("\n").slice(1).sort()).toEqual(paths.sort());
+    expect(run("branch", "--show-current").trim()).toBe("zebra");
+  });
+
+  test("an agent in another session protects the same folder", async () => {
+    const { dir } = setup();
+    const projectId = await projectAt(dir);
+    const session = await startSession(client, "fake", projectId);
+    const target = { session: await startSession(client, "fake", projectId) };
+    await client.client.call("sessions.send", { session, text: "slow" });
+    try {
+      expect(
+        await refusal(
+          client.client.call("git.switchBranch", { target, name: "zebra", remote: null }),
+        ),
+      ).toMatchObject({ code: errorCode.sessionBusy });
+    } finally {
+      await client.client.call("sessions.stop", { session });
+    }
+  });
+});
 
 describe("git.status and git.diff on the server", () => {
   test("read a project's folder and a session's, with the same result", async () => {
