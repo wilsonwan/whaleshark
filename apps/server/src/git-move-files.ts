@@ -249,6 +249,10 @@ export class MoveFiles {
     return parent(root, path, false, (_, folder) => identity(folder));
   }
 
+  stat(root: string, path: string) {
+    return parent(root, path, false, statAt);
+  }
+
   size(root: string, path: string) {
     return parent(root, path, false, async (file) => {
       const stat = await statAt(file);
