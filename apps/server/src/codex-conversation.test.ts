@@ -422,7 +422,7 @@ describe("manual compaction", () => {
     compact("completed");
     compact("completed");
     end("completed", "old");
-    end("bad");
+    end("inProgress");
     sample(20);
     sample(30);
     end("completed");
@@ -438,6 +438,17 @@ describe("manual compaction", () => {
       }),
       { type: "turn-ended", outcome: "done" },
     ]);
+  });
+  test("an unfamiliar terminal status fails the compaction and ends the turn", () => {
+    const { events, compact, end } = manual();
+    compact("started");
+    end("cancelled");
+    const error = "Whaleshark could not tell how the Codex turn ended.";
+    expect(events.at(-2)).toMatchObject({
+      type: "item-changed",
+      content: { kind: "compaction", status: "failed", error },
+    });
+    expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "failed", error });
   });
   test("requires a completion, bounds failure text and leaves nothing to the next turn", () => {
     const { events, mapping, compact, end, sample } = manual();

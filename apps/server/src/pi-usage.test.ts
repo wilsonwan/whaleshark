@@ -476,8 +476,10 @@ test("a copy up to a message is cut there before its first prompt, and says wher
     upTo: { before: "entry3" },
   });
   f.pi.start("aside");
-  expect(f.commands).toMatchObject([{ type: "fork", entryId: "entry3" }, { type: "get_state" }]);
+  f.clock.advance(1000);
+  expect(f.commands).toMatchObject([{ type: "fork", entryId: "entry3" }]);
   f.reply(0, { text: "three", cancelled: false });
+  expect(f.commands[1]).toMatchObject({ type: "get_state" });
   f.reply(1, { sessionId: "copy", model: initial, thinkingLevel: "medium" });
   f.reply(2, { tokens, cost: 0.5 });
   f.reply(3, { disposition: "started" });
@@ -491,6 +493,26 @@ test("a copy up to a message is cut there before its first prompt, and says wher
   expect(f.raw.join()).not.toContain("entry9");
 });
 
+test.each(["missing", "malformed", "cancelled"])(
+  "a %s fork reply cannot open the full copy",
+  (reply) => {
+    const f = fixture(undefined, false, undefined, undefined, {
+      reference: "source",
+      upTo: { before: "entry3" },
+    });
+    f.pi.start("aside");
+    if (reply === "malformed") f.reply(0, undefined, { success: false, error: null });
+    if (reply === "cancelled") f.reply(0, { cancelled: true });
+    if (f.commands[1]?.type === "get_state") f.reply(1, { sessionId: "uncut" });
+    if (f.commands[2]?.type === "get_session_stats") f.reply(2, { tokens, cost: 0.5 });
+    f.clock.advance(31000);
+    expect(f.commands.map((command) => command.type)).toEqual(["fork"]);
+    expect(f.events.some((event) => event.type === "reference")).toBe(false);
+    expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
+    expect(f.closed()).toBe(1);
+  },
+);
+
 test("a copy that Pi cannot cut takes no prompt", () => {
   const f = fixture(undefined, false, undefined, undefined, {
     reference: "source",
@@ -499,7 +521,7 @@ test("a copy that Pi cannot cut takes no prompt", () => {
   f.pi.start("aside");
   f.reply(0, undefined, { success: false, error: "Entry not found" });
   expect(f.events.at(-1)).toMatchObject({ type: "turn-ended", outcome: "failed" });
-  expect(f.commands.map((command) => command.type)).toEqual(["fork", "get_state"]);
+  expect(f.commands.map((command) => command.type)).toEqual(["fork"]);
   expect(f.closed()).toBe(1);
 });
 

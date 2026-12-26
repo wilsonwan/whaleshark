@@ -338,7 +338,7 @@ test("an assistant start recovers a missed end without changing the previous blo
   ]);
 });
 
-test("a malformed final block publishes nothing and preserves the provider failure", () => {
+test("a malformed final block publishes nothing but the stop reason still counts", () => {
   const { turn, events } = fixture();
   const finish = (content: unknown[], stopReason: string) =>
     turn.event({
@@ -348,7 +348,7 @@ test("a malformed final block publishes nothing and preserves the provider failu
   expect(finish([], "error")).toBe(true);
   expect(finish([{ type: "text", text: "hidden" }, null], "stop")).toBe(false);
   expect(events).toEqual([]);
-  expect(turn.end(false)).toEqual({ outcome: "failed", error: "provider" });
+  expect(turn.end(false)).toEqual({ outcome: "done" });
 });
 
 test("aborted and failed compactions never invent figures or disclose summaries", () => {
