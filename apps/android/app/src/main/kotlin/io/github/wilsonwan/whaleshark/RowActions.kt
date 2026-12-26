@@ -139,7 +139,8 @@ internal class JustDone(
     val epoch: String,
     val action: RowAction,
     val inside: Boolean,
-    val suggested: String? = null,
+    val suggested: String?,
+    val snoozed: List<SessionRow>,
 )
 
 /** What takes this action back, for the actions that offer it. */
@@ -202,7 +203,7 @@ internal class RowActions(
             back,
             title = last.row.session.title,
             expected = last.suggested,
-            undoing = true,
+            undoing = last,
         )
     }
 
@@ -212,7 +213,7 @@ internal class RowActions(
         title: String = "",
         until: Long? = null,
         inside: Boolean = false,
-        undoing: Boolean = false,
+        undoing: JustDone? = null,
         expected: String? = null,
         finished: (succeeded: Boolean) -> Unit = {},
     ) {
@@ -251,6 +252,9 @@ internal class RowActions(
         machine.scope.launch {
             var succeeded = false
             try {
+                var attempted = action
+                var affected = target.row
+                var snoozed = emptyList<SessionRow>()
                 val result =
                     machine.actions.write(target.connection) {
                         if (!eligible()) return@write null
@@ -259,30 +263,65 @@ internal class RowActions(
                             RowAction.UNPIN -> pin(id, action == RowAction.PIN)
                             RowAction.KEEP,
                             RowAction.RELEASE -> keep(id, action == RowAction.KEEP)
-                            RowAction.RENAME -> rename(id, title, expected)
+                            RowAction.RENAME ->
+                                rename(
+                                    id,
+                                    title,
+                                    expected ?: sessionTitle(target.row.session.title),
+                                )
                             RowAction.SUGGEST -> suggest(id, target.row.session.title)
                             RowAction.READ -> markRead(id)
                             RowAction.UNREAD -> markUnread(id)
                             RowAction.SNOOZE -> snooze(id, until)
-                            RowAction.ARCHIVE,
-                            RowAction.UNARCHIVE -> archive(id, action == RowAction.ARCHIVE)
+                            RowAction.ARCHIVE -> {
+                                val directory = machine.link.directory.snapshot.value
+                                val root = directory.session(id)?.let(directory::sessionRow)
+                                snoozed =
+                                    (listOfNotNull(root) + directory.subagents(id)).filter {
+                                        it.session.archivedAt == null &&
+                                            it.session.snoozedUntil != null
+                                    }
+                                archive(id, true)
+                            }
+                            RowAction.UNARCHIVE -> {
+                                val restored = archive(id, false)
+                                if (restored !is SessionResult.Success) return@write restored
+                                var failure: SessionResult.Failure? = null
+                                for (row in undoing?.snoozed.orEmpty()) {
+                                    val wake = row.session.snoozedUntil ?: continue
+                                    if (wake <= now()) continue
+                                    val reply = snooze(row.id, wake)
+                                    if (reply is SessionResult.Failure) {
+                                        attempted = RowAction.SNOOZE
+                                        affected = row
+                                        failure = reply
+                                    }
+                                }
+                                failure ?: restored
+                            }
                             RowAction.DELETE -> send(deleteSession(id))
                             RowAction.WAKE -> snooze(id, null)
                         }
                     }
                 if (result is SessionResult.Failure) {
-                    failedAction = action
-                    val verb = if (action == RowAction.WAKE) "wake" else action.label.lowercase()
+                    failedAction = attempted
+                    val verb =
+                        if (attempted == RowAction.WAKE) "wake" else attempted.label.lowercase()
                     failure =
                         if (action == RowAction.SUGGEST) result.displayMessage().oneLine()
                         else
-                            "Could not $verb \"${target.row.isolatedTitle}\". ${result.displayMessage()}"
+                            "Could not $verb \"${affected.isolatedTitle}\". ${result.displayMessage()}"
                 } else if (result is SessionResult.Success) {
                     succeeded = true
                     if (action == RowAction.SUGGEST && action == failedAction) dismissFailure()
                     val suggested = result.value as? String
-                    if (action.undo != null && !undoing && suggested != target.row.session.title)
-                        done = JustDone(target.row, target.epoch, action, inside, suggested)
+                    if (
+                        action.undo != null &&
+                            undoing == null &&
+                            suggested != target.row.session.title
+                    )
+                        done =
+                            JustDone(target.row, target.epoch, action, inside, suggested, snoozed)
                     else if (done?.row?.id == id) done = null
                 }
             } finally {

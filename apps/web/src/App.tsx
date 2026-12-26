@@ -100,6 +100,7 @@ function useAppNotice(
         if (machine && change?.retired?.includes(machine.id))
           setNotice(machine.name + " was disconnected");
       }
+      const previous = before;
       before = state;
       const projects = new Set(
         state?.projects.filter((p) => !change?.retired?.includes(p.machine)).map((p) => p.id),
@@ -116,13 +117,24 @@ function useAppNotice(
               )
             : !view.project || projects.has(view.project),
       );
+      if (!state) return;
       if (source.forMachine) {
-        for (const row of state?.machines ?? [])
+        for (const row of state.machines)
           if (ready(row.connection)) dropMissingDrafts(row.id, ids, projects);
-        dropMissingCommitDrafts((id) => ids.has(id));
+        dropMissingCommitDrafts((id) => {
+          if (ids.has(id)) return true;
+          const machine = splitId(id)?.machine;
+          const row = state.machines.find((row) => row.id === machine);
+          if (!row || change?.deletedSessions?.includes(id)) return false;
+          if (row.connection.source === "sample") return !ready(row.connection);
+          const prior = previous?.machines.find((row) => row.id === machine);
+          if (ready(row.connection) && (!prior || !ready(prior.connection))) {
+            const release = source.showReference(id, () => release());
+          }
+          return true;
+        });
         return;
       }
-      if (!state) return;
       const status = source.getConnection();
       if (status.source === "server" && status.state.machine === null) return;
       sessionsOf.set(machineOf(status), ids);

@@ -1,24 +1,12 @@
 import { renameComputer } from "../saved-settings";
+import { connectionTo, type Reached } from "../sessions";
 
-export interface Reached {
-  id: string;
-  serverId?: string;
-}
+export { connectionTo, type Reached };
 
 /** What saved choices name the computer at a connection by. */
 export const computerOf = ({ id, serverId }: Reached) => serverId ?? id;
 
 export const isConnected = ({ state }: { state: { state: string } }) => state.state === "connected";
-
-/** The connection to the computer a choice names. Of several, one that `isUsable`, else the first. */
-export function connectionTo<Row extends Reached>(
-  computer: string,
-  rows: readonly Row[],
-  isUsable: (row: Row) => boolean,
-): Row | undefined {
-  const found = rows.filter((row) => row.id === computer || row.serverId === computer);
-  return found.find(isUsable) ?? found[0];
-}
 
 /** One connection to each computer. */
 export const oncePerComputer = <Row extends Reached>(

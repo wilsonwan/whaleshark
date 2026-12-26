@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
@@ -44,6 +45,17 @@ class SessionsAcrossTest {
         copy(startedBy = "away-from:$computer:$session")
 
     private fun List<HomeRow>.told() = map { it.key to it.starter }
+
+    @Test
+    fun aStarterVisibleThroughTwoConnectionsUsesTheConnectedOne() {
+        val top = snapshot("top" to session(DONE))
+        val old = HomeSource("old", "Kiln", MachineIcon.SERVER, null, top, computer = KILN)
+        val live = old.copy(id = "live", state = connected)
+        val child = snapshot("child" to session(WORKING).by(KILN, "top"))
+        val lamp = HomeSource("l", "Lamp", MachineIcon.SERVER, connected, child, computer = LAMP)
+        val across = listOf(old, live, lamp).across()
+        assertEquals(listOf(SessionAt("live", "top")), across.above(SessionAt("l", "child")))
+    }
 
     @Test
     fun aRowStandsBelowTheOneThatStartedItOnAnotherComputer() {

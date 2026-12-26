@@ -138,6 +138,19 @@ test("the session menu follows a changed shortcut and leaves out a removed one",
   expect(items()).toContain("Side chat");
 });
 
+test("leaving the header title alone preserves a rename from another device", async () => {
+  const { user, source } = await start();
+  await choose(user, "Rename");
+  await main().findByRole("textbox", { name: "Session title" });
+  await act(async () => {
+    await source.rename("a", "New");
+  });
+  const rename = vi.spyOn(source, "rename");
+  await user.tab();
+  expect(rename).not.toHaveBeenCalled();
+  expect(await main().findByText("New")).toBeTruthy();
+});
+
 test("Rename turns the title in the header into a field, and focus returns to the menu", async () => {
   const { user, source } = await start();
   const rename = vi.spyOn(source, "rename");
@@ -153,7 +166,7 @@ test("Rename turns the title in the header into a field, and focus returns to th
     expect(document.activeElement).toBe(main().getByRole("textbox", { name: "Session title" })),
   );
   await user.keyboard("Repair the build{Enter}");
-  expect(rename).toHaveBeenCalledWith("a", "Repair the build");
+  expect(rename).toHaveBeenCalledWith("a", "Repair the build", "Fix the build");
   expect(await main().findByText("Repair the build")).toBeTruthy();
 });
 

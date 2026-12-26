@@ -1,5 +1,5 @@
 import { maxTitleLength } from "@whaleshark/protocol";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 /** Enter or leaving the field saves, Escape cancels. */
 export function TitleField({
@@ -9,9 +9,10 @@ export function TitleField({
 }: {
   title: string;
   /** `left` says that the person went elsewhere instead of pressing Enter. */
-  onSave: (text: string, left: boolean) => void;
+  onSave: (text: string, expected: string, left: boolean) => void;
   onCancel: () => void;
 }) {
+  const [original] = useState(title);
   const field = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   useLayoutEffect(() => {
@@ -21,14 +22,14 @@ export function TitleField({
   const finish = (save: boolean, left = false) => {
     if (done.current) return;
     done.current = true;
-    if (save) onSave(field.current?.value ?? "", left);
+    if (save) onSave(field.current?.value ?? "", original, left);
     else onCancel();
   };
   return (
     <input
       ref={field}
       aria-label="Session title"
-      defaultValue={title}
+      defaultValue={original}
       onInput={({ currentTarget: input }) => {
         const { value, selectionStart } = input;
         if (value.length <= maxTitleLength) return;

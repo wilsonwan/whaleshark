@@ -221,6 +221,8 @@ export interface SourceChange {
    * reason, such as a lost link or a retired machine.
    */
   removedOnServer?: readonly string[];
+  /** Sessions the server confirmed are gone, excluding archive cache evictions. */
+  deletedSessions?: readonly string[];
   /** Sessions the source no longer holds, or a session it started and can no longer find. */
   removedSessions: readonly string[];
   /** The settings, when they changed. Null when the source no longer has any. */

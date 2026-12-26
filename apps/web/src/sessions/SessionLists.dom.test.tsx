@@ -790,6 +790,27 @@ describe("session cards", () => {
     expect(snoozeChoices(root, [first, other]).at(-1)?.label).toBe("Until I wake it");
   });
 
+  test("leaving an untitled session after another device names it sends no rename", async () => {
+    const fake = fakeServer(connectedState(1));
+    const source = sourceOf(fake);
+    await flush();
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [sessionEntity("s1", 1, { title: "" })],
+    });
+    await flush();
+    const { user } = renderApp({ source });
+    row("New session").focus();
+    await user.keyboard("{F2}Mine");
+    expect(screen.getByDisplayValue("Mine")).toBeTruthy();
+    await act(async () => fake.changed(1, "e", 1, 2, [sessionEntity("s1", 2, { title: "New" })]));
+    await user.tab();
+    expect(fake.requests.filter((r) => r.method === "sessions.rename")).toEqual([]);
+    expect(row("New")).toBeTruthy();
+  });
+
   test.each([false, true])("the server advertises manual wake: %s", async (supported) => {
     const fake = fakeServer(connectedState(1, "1", supported ? [manualWakeFeature] : []));
     const source = sourceOf(fake);
@@ -927,6 +948,26 @@ describe("row actions", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
+
+  test("undoing Archive restores a timed subagent snooze and skips an expired one", async () => {
+    writeSavedSetting("ask.archive", false);
+    const { user, source } = start([
+      session("a", { title: "Parent" }),
+      session("b", { parent: "a", snoozedUntil: T0 + hour }),
+      session("c", { parent: "b", snoozedUntil: T0 + minute }),
+    ]);
+    fireEvent.contextMenu(row("Parent"));
+    await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(
+      source.getState()!.sessions.every((s) => s.archivedAt !== null && s.snoozedUntil === null),
+    ).toBe(true);
+    const snooze = vi.spyOn(source, "snooze");
+    vi.setSystemTime(T0 + minute);
+    await user.click(undo);
+    expect(snooze).toHaveBeenCalledExactlyOnceWith("b", T0 + hour);
+    expect(source.getState()!.sessions.every((s) => s.archivedAt === null)).toBe(true);
+  });
 
   describe("opening a session", () => {
     test("a click or Enter opens the session view and sets aria-current, and only an unread session is marked read", async () => {
@@ -1094,6 +1135,20 @@ describe("row actions", () => {
   });
 
   describe("rename", () => {
+    test.each(["", "Mine"])("another device changes the title while editing '%s'", async (text) => {
+      const { user, source } = start([session("a", { title: "Old" })]);
+      row("Old").focus();
+      await user.keyboard("{F2}" + text);
+      await act(async () => {
+        await source.rename("a", "New");
+      });
+      const rename = vi.spyOn(source, "rename");
+      await user.tab();
+      if (!text) expect(rename).not.toHaveBeenCalled();
+      else expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Mine", "Old");
+      expect(row("New")).toBeTruthy();
+    });
+
     test("repeating the same character cannot extend a full title", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");
@@ -1102,7 +1157,7 @@ describe("row actions", () => {
       const full = "a".repeat(maxTitleLength);
       await user.paste(full);
       await user.keyboard("xx{Enter}");
-      expect(rename).toHaveBeenCalledExactlyOnceWith("a", full);
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", full, "Old name");
     });
 
     test("pasting a title counts each whale as one character", async () => {
@@ -1113,16 +1168,16 @@ describe("row actions", () => {
       const title = "🐋".repeat(60);
       await user.paste(title);
       await user.keyboard("{Enter}");
-      expect(rename).toHaveBeenCalledExactlyOnceWith("a", title);
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", title, "Old name");
       await user.keyboard("{F2}{Home}");
       await user.paste("a".repeat(39) + "🐋extra");
       await user.keyboard("{Enter}");
-      expect(rename).toHaveBeenLastCalledWith("a", "a".repeat(39) + "🐋" + title);
+      expect(rename).toHaveBeenLastCalledWith("a", "a".repeat(39) + "🐋" + title, title);
       await user.keyboard("{F2}");
       const full = "🐋".repeat(maxTitleLength);
       await user.paste(" " + full);
       await user.keyboard("{Enter}");
-      expect(rename).toHaveBeenLastCalledWith("a", full);
+      expect(rename).toHaveBeenLastCalledWith("a", full, "a".repeat(39) + "🐋" + title);
     });
 
     test("the input method can accept and cancel candidates before saving a title", async () => {
@@ -1139,7 +1194,7 @@ describe("row actions", () => {
         }
       }
       await user.keyboard("駅{Enter}");
-      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "東京駅");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "東京駅", "Old name");
     });
 
     test("Escape, empty or unchanged text call no action and the row keeps focus, F2 starts it with the title selected, Enter saves the trimmed text, and moving focus away saves no more than the longest title a session can have", async () => {
@@ -1159,13 +1214,13 @@ describe("row actions", () => {
       expect(field.value).toBe("Old name");
       expect([field.selectionStart, field.selectionEnd]).toEqual([0, 8]);
       await user.keyboard("  New name  {Enter}");
-      expect(rename).toHaveBeenCalledWith("a", "New name");
+      expect(rename).toHaveBeenCalledWith("a", "New name", "Old name");
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
       expect(document.activeElement).toBe(row("New name"));
       await user.keyboard("{F2}");
       await user.paste("x".repeat(maxTitleLength + 20));
       await user.click(screen.getByRole("button", { name: "Search" }));
-      expect(rename).toHaveBeenLastCalledWith("a", "x".repeat(maxTitleLength));
+      expect(rename).toHaveBeenLastCalledWith("a", "x".repeat(maxTitleLength), "New name");
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
     });
   });
@@ -1248,6 +1303,26 @@ describe("row actions", () => {
       fireEvent.keyDown(field, { key: "Enter" });
       await act(async () => {});
     }
+
+    test("Undo restores an indefinite snooze only after unarchive succeeds", async () => {
+      const { user, source } = startGated(
+        [
+          session("a", { title: "Sleeping", snoozedUntil: untilWoken }),
+          session("b", { title: "Resting", snoozedUntil: untilWoken }),
+        ],
+        (action, id) => (action === "unarchive" && id === "a" ? { message: "No" } : undefined),
+      );
+      const snooze = vi.spyOn(source, "snooze");
+      await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+      await choose("Resting", "Archive", user);
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(snooze).toHaveBeenCalledExactlyOnceWith("b", untilWoken);
+      snooze.mockClear();
+      await choose("Sleeping", "Archive", user);
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(notice()?.textContent).toContain("Could not unarchive"));
+      expect(snooze).not.toHaveBeenCalled();
+    });
 
     test("a failed archive of a working session and a failed rename say so", async () => {
       const { user } = startGated(

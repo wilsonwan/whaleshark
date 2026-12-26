@@ -15,12 +15,11 @@ import {
   type Project,
   mayHaveArrived,
   hasFeature,
-  ready,
+  connected,
   splitId,
   translated,
 } from "../sessions";
 
-export const connected = (machine: SourceMachine) => ready(machine.connection);
 export function otherMachines(state: SourceState, session: Session) {
   const here = state.machines.find((m) => m.id === session.machine);
   return oncePerComputer(state.machines, connected).filter(

@@ -82,6 +82,7 @@ export function mergedSource(
   let pending: { part: Part; item: Notification; first: boolean }[] = [];
   const removedProjects = new Set<string>();
   const removedOnServer = new Set<string>();
+  const deleted = new Set<string>();
   const removed = new Set<string>();
   const retired = new Set<string>();
   let frame: number | undefined;
@@ -161,7 +162,7 @@ export function mergedSource(
         oldProjects.delete(project.id);
       }
       for (const row of data.sessions) {
-        const session = withStarter(part.translate.session(row), rows);
+        const session = withStarter(part.translate.session(row), machines);
         sessions.push(session);
         if (oldSessions.get(session.id) !== session) changedSessions.push(session);
         oldSessions.delete(session.id);
@@ -192,6 +193,7 @@ export function mergedSource(
       sessions: changedSessions,
       removedProjects: [...removedProjects],
       ...(removedOnServer.size > 0 && { removedOnServer: [...removedOnServer] }),
+      ...(deleted.size && { deletedSessions: [...deleted] }),
       removedSessions: [...removed],
       ...(settings !== before?.settings && { settings }),
       ...(archivedCount !== before?.archivedCount && { archivedCount }),
@@ -199,6 +201,7 @@ export function mergedSource(
     };
     removedProjects.clear();
     removedOnServer.clear();
+    deleted.clear();
     removed.clear();
     retired.clear();
     for (const listener of listeners) listener(change);
@@ -235,6 +238,7 @@ export function mergedSource(
         removedProjects.add(translate.key(id));
       }
       for (const id of change.removedOnServer ?? []) removedOnServer.add(translate.key(id));
+      for (const id of change.deletedSessions ?? []) deleted.add(translate.key(id));
       for (const id of change.removedSessions) removed.add(translate.key(id));
       schedule();
     });

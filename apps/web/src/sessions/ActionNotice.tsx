@@ -59,6 +59,7 @@ export function useRowActions() {
           current && current.key > key ? current : { key, action, title, message },
         );
       }
+      return outcome.ok;
     },
     [],
   );

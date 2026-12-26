@@ -184,6 +184,13 @@ describe("actions", () => {
       { session: "s1", title: "New" },
       {},
     ],
+    [
+      "rename a session whose old title is too long for the expected field",
+      (s) => s.rename("s1", "New", "x".repeat(101)),
+      "sessions.rename",
+      { session: "s1", title: "New" },
+      { title: "x".repeat(101) },
+    ],
     ["snooze", (s) => s.snooze("s1", 99), "sessions.snooze", { session: "s1", until: 99 }, {}],
     [
       "wake",

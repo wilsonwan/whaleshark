@@ -13,6 +13,7 @@ import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
 import { keepTried } from "../composer";
+import { openPlaceKey } from "../history";
 import { currentView, getHistory, showView } from "../history/history";
 import { appFailures, ok, failed, missingMachine } from "../sessions";
 import { renderApp } from "../test/app";
@@ -27,6 +28,7 @@ import {
 } from "../test/machines";
 import {
   agent,
+  archivedEntity,
   connectedState,
   fakeServer,
   machine,
@@ -399,6 +401,93 @@ test("the session menu uses the writer on the computer that owns the session", a
   ).toEqual([{ session: raw, title: `Title ${raw}` }]);
   await act(async () => b.replyTo(method, result({ title: "After" })));
   expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
+test("a saved archived conversation opens when its computer is discovered after reload", async () => {
+  const id = forgeId + "/old";
+  sessionStorage.setItem(openPlaceKey, JSON.stringify({ kind: "session", id }));
+  const { b } = await desktopApp();
+  expect(b.requests.filter((r) => r.method === "sessions.get").map((r) => r.params)).toEqual([
+    { sessions: ["old"] },
+  ]);
+  await act(async () =>
+    b.replyTo(
+      "sessions.get",
+      result({
+        epoch: "e",
+        sessions: [archivedEntity("old", 1, 1)],
+        missing: [],
+      }),
+    ),
+  );
+  await waitFor(() => expect(view()).toEqual({ kind: "session", id }));
+});
+
+test("a commit message survives disconnect and reconnect until the computer is removed", async () => {
+  const { machines, local, remote, b } = await desktopApp();
+  setCommitDraft(key, "Half written");
+  act(() => machines.set([local, { ...remote, active: false }]));
+  expect(row(key)).toBeNull();
+  act(() => machines.set([local, remote]));
+  await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+  await act(async () =>
+    b.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [sessionEntity(raw, 1)] }),
+  );
+  await waitFor(() => expect(row(key)).toBeTruthy());
+  expect(getCommitDraft(key)).toBe("Half written");
+  act(() => machines.set([local, { ...remote, active: false }]));
+  act(() => machines.set([local]));
+  expect(getCommitDraft(key)).toBe("");
+});
+
+test("an archived session keeps its commit through reconnect and unarchive until deletion", async () => {
+  const { machines, local, remote, b, workspace } = await desktopApp();
+  const gone = forgeId + "/gone";
+  act(() => b.changed(1, "e", 1, 2, [sessionEntity("gone", 2)]));
+  await waitFor(() => expect(row(gone)).toBeTruthy());
+  setCommitDraft(gone, "Deleted while disconnected");
+  setCommitDraft(key, "Half written");
+  act(() => machines.set([local, { ...remote, active: false }]));
+  act(() => machines.set([local, remote]));
+  await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+  await act(async () =>
+    b.subscribed(1, {
+      epoch: "e",
+      seq: 2,
+      reset: true,
+      entities: [
+        { kind: "machine", id: "machine-1", seq: 2, data: { name: "server", archivedSessions: 2 } },
+      ],
+    }),
+  );
+  await machinesConnected(workspace.source, 2);
+  expect(getCommitDraft(key)).toBe("Half written");
+  await act(async () =>
+    b.replyTo(
+      "sessions.get",
+      result({
+        epoch: "e",
+        sessions: [archivedEntity(raw, 2, 1)],
+        missing: ["gone"],
+      }),
+    ),
+  );
+  await waitFor(() => expect(getCommitDraft(gone)).toBe(""));
+  act(() => b.changed(1, "e", 2, 3, [sessionEntity(raw, 3)]));
+  await waitFor(() => expect(row(key)).toBeTruthy());
+  expect(getCommitDraft(key)).toBe("Half written");
+  act(() => b.changed(1, "e", 3, 4, [archivedEntity(raw, 4, 1)]));
+  act(() =>
+    b.changed(1, "e", 4, 5, [
+      {
+        kind: "machine",
+        id: "machine-1",
+        seq: 5,
+        data: { name: "server", archivedSessions: 1, deletedSession: raw },
+      },
+    ]),
+  );
+  await waitFor(() => expect(getCommitDraft(key)).toBe(""));
 });
 
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {

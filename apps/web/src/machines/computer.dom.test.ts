@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { draftFor, mostSavedCharacters } from "../composer";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import { getCommitDraft, setCommitDraft } from "../git";
 import { fakeMachines, forgeId, anvilId, localSummary, sshSummary } from "../test/machines";
 import { computerOf, connectionTo, oncePerComputer } from "./computer";
 import { createMachinesStore } from "./store";
@@ -18,6 +19,14 @@ function follow(...first: ReturnType<typeof local>[]) {
   machines.set(first);
   return machines;
 }
+
+test("an unfinished commit does not follow a saved connection to a different server", () => {
+  const machines = follow(forge(server));
+  const id = forgeId + "/a";
+  setCommitDraft(id, "Work for the original server");
+  machines.set([forge(other)]);
+  expect(getCommitDraft(id)).toBe("");
+});
 
 test("an interrupted recording stays with its draft across disconnect, but not deletion or server replacement", () => {
   const connected = { ...forge(server), route: 1 };

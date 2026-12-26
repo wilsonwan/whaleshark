@@ -512,7 +512,7 @@ export function RenamingRow({
   SessionRowProps,
   "tabbable" | "selected" | "facts" | "worktree" | "onOpen" | "onSelect" | "onContextMenu" | "keys"
 > & {
-  onSave: (text: string) => void;
+  onSave: (text: string, expected: string) => void;
   onCancel: () => void;
 }) {
   const waiting = subagents?.waiting;

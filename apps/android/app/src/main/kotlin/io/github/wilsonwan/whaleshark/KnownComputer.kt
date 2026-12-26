@@ -35,7 +35,10 @@ internal fun knownComputer(on: SubagentPlace): KnownComputer? {
                     )
                 }
             }
-    return same.find { it.hasSession } ?: same.firstOrNull()
+    return same.find { it.canStop }
+        ?: same.find { it.hasSession }
+        ?: same.find { it.connected }
+        ?: same.firstOrNull()
 }
 
 /** The name of the other computer, and that it is away while that matters. */

@@ -7,6 +7,7 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   runningJob,
+  deleteSessionFeature,
   fileViewsFeature,
   answerAttachmentsFeature,
   grownItemsFeature,
@@ -2066,9 +2067,17 @@ export function directoryHandlers(
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
       const checks = call.features?.includes("schedule-checks");
-      const subscription = directory.subscribe(params.cursor, (change) =>
-        call.sendEvent("directory.changed", checks ? change : legacyEvent(change)),
-      );
+      const deletes = call.features?.includes(deleteSessionFeature);
+      const subscription = directory.subscribe(params.cursor, (change) => {
+        const event = checks ? change : legacyEvent(change);
+        if (
+          !deletes &&
+          event.entities.some((entity) => entity.kind === "machine" && entity.data.deletedSession)
+        ) {
+          // Older clients resubscribe on a gap and get a reset from their pre-deletion cursor.
+          call.sendEvent("directory.changed", { ...event, previous: 0 });
+        } else call.sendEvent("directory.changed", event);
+      });
       call.subscribe("directory", subscription.unsubscribe);
       const { result } = subscription;
       return checks ? result : { ...result, entities: result.entities.map(legacyOutcome) };

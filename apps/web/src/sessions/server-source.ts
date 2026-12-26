@@ -33,6 +33,7 @@ import type {
   TimelineChanged,
 } from "@whaleshark/protocol";
 import {
+  isTitle,
   changedSettingsFeature,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -581,6 +582,7 @@ export function createServerSource(
     | "mcp"
     | "removedProjects"
     | "removedOnServer"
+    | "deletedSessions"
     | "removedSessions"
   > {
     schedules.apply(entities);
@@ -718,6 +720,7 @@ export function createServerSource(
       sessions: [...latestSessions.values()].filter((session) => sessions.has(session.id)),
       removedProjects,
       ...(removedProjects.length > 0 && { removedOnServer: removedProjects }),
+      ...(removedSessions.length && { deletedSessions: removedSessions }),
       removedSessions,
       ...(changedSettings && { settings: changedSettings }),
     };
@@ -796,6 +799,7 @@ export function createServerSource(
       full.mcp === undefined &&
       full.settings === undefined &&
       full.removedProjects.length === 0 &&
+      !full.deletedSessions?.length &&
       full.removedSessions.length === 0 &&
       full.archivedCount === undefined &&
       full.archived === undefined;
@@ -1202,7 +1206,13 @@ export function createServerSource(
     );
     for (const id of gone) forget(id);
     awaited = awaited.filter((id) => !gone.includes(id));
-    report({ ...noChange, sessions: changed, removedSessions: gone });
+    const deleted = missing.filter((id) => !sessions.has(id));
+    report({
+      ...noChange,
+      sessions: changed,
+      removedSessions: gone,
+      ...(deleted.length && { deletedSessions: deleted }),
+    });
   }
 
   async function askArchived(params: Params<"sessions.archived">) {
@@ -1892,11 +1902,15 @@ export function createServerSource(
     suggestName: (session, title) =>
       call("sessions.suggestName", { session, title }, (result) => result.title, 135_000),
     rename: (session, title, expected) => {
+      if (expected !== undefined && !isTitle(expected) && sessions.get(session)?.title !== expected)
+        return Promise.resolve(
+          failed<void>("The session name has changed.", errorCode.sessionBusy),
+        );
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return call(
         "sessions.rename",
-        { session, title: checked.title, ...(expected && { expected }) },
+        { session, title: checked.title, ...(expected && isTitle(expected) && { expected }) },
         done,
       );
     },
