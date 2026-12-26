@@ -70,6 +70,7 @@ type Saved = Awaited<ReturnType<typeof save>> &
     ref: string;
     refRejected?: boolean;
     branchStamp?: string;
+    pending?: "file" | "index" | "rollback";
     rollbackIndex?: string | null;
     repositoryId: string;
     checkout?: string;
@@ -376,6 +377,7 @@ async function apply(budget: Budget, saved: Saved) {
     join(saved.temp, "destination-index"),
     () => checkScratch(saved),
     (item) => {
+      saved.pending = "index";
       saved.indexScratch = item;
       db.prepare("UPDATE worktree_moves SET saved=? WHERE id=?").run(
         JSON.stringify(saved),
@@ -384,6 +386,7 @@ async function apply(budget: Budget, saved: Saved) {
     },
   );
   db.prepare("UPDATE worktree_moves SET applied_index=1 WHERE id=?").run(saved.plan.id);
+  delete saved.pending;
 }
 
 async function undoFiles(budget: Budget, saved: Saved) {
@@ -435,33 +438,41 @@ async function undoFiles(budget: Budget, saved: Saved) {
       directories.add(path);
     }
   for (const [path, entry] of saved.conversions) work.set(path, entry);
-  for (const { path, to } of publishing(saved).slice(0, Number(progress.applied_files))) {
+  const operations = publishing(saved);
+  let applied = Number(progress.applied_files);
+  const next = operations[applied];
+  if (saved.pending === "file" && next) {
+    const entry = await files.read(git.cwd, next.path);
+    if (same(entry, next.to)) applied++;
+    else if (!same(entry, next.from)) throw unsafe();
+  }
+  for (const { path, to } of operations.slice(0, applied)) {
     if (to) work.set(path, to);
     else work.delete(path);
   }
-  if (progress.applied_index)
-    for (const { path, index } of saved.changes) {
-      if (index) expectedIndex.set(path, index);
-      else expectedIndex.delete(path);
-    }
   const admin = await findRecord(plan);
   if (!admin) throw unsafe();
   const indexFile = join(admin, "index");
   const indexStamp = await stamp(indexFile);
   const index = await git.entries("");
   if ((await stamp(indexFile)) !== indexStamp) throw unsafe();
-  if (!adding || index.size) {
-    if (
-      index.size !== expectedIndex.size ||
-      [...expectedIndex].some(([path, entry]) => !same(entry, index.get(path) ?? null))
-    )
-      throw unsafe();
-  }
+  const matchesIndex = () =>
+    index.size === expectedIndex.size &&
+    [...expectedIndex].every(([path, entry]) => same(entry, index.get(path) ?? null));
+  const appliedIndex = !!progress.applied_index || (saved.pending === "index" && !matchesIndex());
+  if (appliedIndex)
+    for (const { path, index } of saved.changes) {
+      if (index) expectedIndex.set(path, index);
+      else expectedIndex.delete(path);
+    }
+  if ((!adding || index.size) && !matchesIndex()) throw unsafe();
   const others = await git.records(["ls-files", "--others", "-z"]);
   const copies = new Map(saved.copies);
   if (others.some((path) => !work.has(path) && !copies.has(path))) throw unsafe();
   const paths = [...new Set([...work.keys(), ...copies.keys()])].sort();
-  const cleared = Number(progress.rolled_back);
+  let cleared = Number(progress.rolled_back);
+  const removing = paths[cleared];
+  if (saved.pending === "rollback" && removing && !(await files.read(git.cwd, removing))) cleared++;
   const removed = new Set(paths.slice(0, cleared));
   const parents = new Map<string, string>();
   for (const [path, copy] of copies) {
@@ -503,6 +514,10 @@ async function undoFiles(budget: Budget, saved: Saved) {
     )
       throw unsafe();
   };
+  saved.pending = "rollback";
+  db.prepare(
+    "UPDATE worktree_moves SET saved=?, applied_files=?, applied_index=?, rolled_back=? WHERE id=?",
+  ).run(JSON.stringify(saved), applied, Number(appliedIndex), cleared, plan.id);
   const advance = db.prepare("UPDATE worktree_moves SET rolled_back=? WHERE id=?");
   for (const [i, path] of paths.entries()) {
     for (let folder = dirname(path); folder !== "."; folder = dirname(folder))
@@ -766,6 +781,7 @@ export class SessionMoves {
           saved.checkout = (await fileIdentity(saved.plan.folder)) ?? undefined;
           saved.copies = copies;
           await rememberFolders(budget, saved, "clean");
+          saved.pending = "file";
           this.#persist(record);
           await apply(budget, saved);
           await rememberFolders(budget, saved, "work");

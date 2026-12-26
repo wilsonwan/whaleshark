@@ -144,3 +144,28 @@ test("an address names a pull request or an issue on GitHub, and nothing else do
   ])
     expect(gh.forge.itemOf(url), url).toBeNull();
 });
+
+test("a failure after a full page of pending checks is listed first", async () => {
+  const gh = standIn(root);
+  const runs = `repos/acme/widget/commits/${sha}/check-runs?per_page=100&page=`;
+  const page = (check_runs: object[]) => ({ json: { total_count: 101, check_runs } });
+  gh.answer(none, {
+    ...other(42),
+    [runs + "1"]: page(
+      Array.from({ length: 100 }, (_, i) => ({
+        name: "waiting " + i,
+        status: "queued",
+        conclusion: null,
+      })),
+    ),
+    [runs + "2"]: page([{ name: "build", status: "completed", conclusion: "failure" }]),
+  });
+  const [result] = await gh.forge.readItems([item(42)], gh.request());
+  expect(result).toMatchObject({
+    kind: "pullRequest",
+    pull: { checks: { summary: "failed", counts: { failed: 1, pending: 100 } } },
+  });
+  if (!result || !("kind" in result) || result.kind !== "pullRequest")
+    throw new Error("Missing pull request");
+  expect(result.pull.checks.items[0]).toMatchObject({ name: "build", state: "failed" });
+});

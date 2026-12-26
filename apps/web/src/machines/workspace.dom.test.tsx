@@ -1111,3 +1111,15 @@ test("the desktop shortcut starts dictation on the connected computer of the ses
   expect(here).not.toHaveBeenCalled();
   await user.click(button("Stop dictation"));
 });
+
+test("a remote session keeps both kinds of push checks", async () => {
+  const { workspace, b } = await desktopApp(["git-push-checkout", "git-push-expected"]);
+  const { git } = workspace.tools.get(forgeId)!;
+  const checkout = { root: "/work", branch: "topic", head: "a".repeat(40) };
+  void git.push(key, undefined, undefined, checkout);
+  void git.push(key, undefined, checkout);
+  expect(b.requests.filter((r) => r.method === "git.push").map((r) => r.params)).toEqual([
+    { target: { session: raw }, checkout },
+    { target: { session: raw }, expected: checkout },
+  ]);
+});

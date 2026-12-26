@@ -641,3 +641,46 @@ describe("move verification", () => {
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("draft");
   });
 });
+
+test.each(["applied_files", "applied_index", "rolled_back"])(
+  "recovery reconciles an interruption before recording %s",
+  async (field) => {
+    const scene = await open();
+    const session = await inProject(scene);
+    write(repo, "new.txt", "pending");
+    if (field === "applied_index") git(env, repo, "add", "new.txt");
+    if (field === "rolled_back")
+      scene.db.exec(
+        "CREATE TRIGGER stop_apply BEFORE UPDATE OF phase ON worktree_moves WHEN NEW.phase='applied' BEGIN SELECT RAISE(ABORT,'apply'); END",
+      );
+    scene.db.exec(
+      `CREATE TRIGGER stop_progress BEFORE UPDATE OF ${field} ON worktree_moves WHEN NEW.${field}>OLD.${field} BEGIN SELECT RAISE(ABORT,'progress'); END`,
+    );
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toThrow();
+    scene.db.exec("DROP TRIGGER stop_progress");
+    expect(moveRow(scene)?.phase).toBe("saved");
+    let interrupted = scene;
+    if (field !== "rolled_back") {
+      const folder = worktreeList().find((path) => path !== repo)!;
+      write(folder, "new.txt", "later");
+      if (field === "applied_index") {
+        git(env, folder, "add", "new.txt");
+        write(folder, "new.txt", "pending");
+      }
+      interrupted = await restartMove(scene);
+      expect(moveRow(interrupted)?.phase).toBe("saved");
+      if (field === "applied_index") {
+        expect(git(env, folder, "show", ":new.txt")).toBe("later");
+        git(env, folder, "add", "new.txt");
+      } else {
+        expect(readFileSync(join(folder, "new.txt"), "utf8")).toBe("later");
+        write(folder, "new.txt", "pending");
+      }
+    }
+    const next = await restartMove(interrupted);
+    expect(worktreeList()).toEqual([repo]);
+    expect(privateRefs()).toBe("");
+    expect(readFileSync(join(repo, "new.txt"), "utf8")).toBe("pending");
+    await next.turnDone(session);
+  },
+);

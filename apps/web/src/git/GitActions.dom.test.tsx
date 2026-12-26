@@ -549,7 +549,13 @@ test("with the pane hidden an action waits for the first read, then runs", async
 });
 
 test("a folder without a remote starts private and keeps the choice after a failure", async () => {
-  const { user, git } = await start({ root: "/work/garden", remote: null, upstream: null });
+  const { user, git } = await start({
+    root: "/work/garden",
+    head: "a".repeat(40),
+    branch: "main",
+    remote: null,
+    upstream: null,
+  });
   expect(commandById("git.push").title).toBe("Git: Put on GitHub");
   await user.click(button("Put on GitHub"));
   const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Name" });
@@ -571,5 +577,12 @@ test("a folder without a remote starts private and keeps the choice after a fail
   await screen.findByRole("button", { name: "Push" });
   expect(
     git.calls.filter((call) => call.action === "putOnGitHub").map((call) => call.params),
-  ).toEqual(Array(2).fill({ owner: "team", name: "garden", private: false }));
+  ).toEqual(
+    Array(2).fill({
+      owner: "team",
+      name: "garden",
+      private: false,
+      checkout: { root: "/work/garden", branch: "main", head: "a".repeat(40) },
+    }),
+  );
 });

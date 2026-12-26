@@ -50,7 +50,7 @@ private fun GitEntry.what() =
     when {
         kind == GitEntryKind.CONFLICTED -> "Conflict"
         isNew -> "New"
-        staged == "deleted" || unstaged == "deleted" -> "Deleted"
+        (staged == "deleted" && unstaged == null) || unstaged == "deleted" -> "Deleted"
         staged == "renamed" -> "Renamed"
         staged == "copied" -> "Copied"
         else -> null

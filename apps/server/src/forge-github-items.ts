@@ -163,8 +163,11 @@ function checksOf(data: Node, path: string, scrub: ForgeRequest["scrub"]): Check
 
 /** Whether a failed or pending check is counted but not among the ones read. */
 function hidesChecks({ counts, items, truncated }: Checks) {
-  const seen = items.filter(({ state }) => state === "failed" || state === "pending").length;
-  return truncated && seen < Math.min(checksAtOnce, counts.failed + counts.pending);
+  if (!truncated) return false;
+  const failed = items.filter(({ state }) => state === "failed").length;
+  if (failed < Math.min(checksAtOnce, counts.failed)) return true;
+  const pending = items.filter(({ state }) => state === "pending").length;
+  return failed + pending < Math.min(checksAtOnce, counts.failed + counts.pending);
 }
 
 function missingStacks(errors: unknown) {

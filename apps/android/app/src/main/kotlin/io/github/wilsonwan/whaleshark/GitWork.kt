@@ -13,11 +13,13 @@ import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
+import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
+import io.github.wilsonwan.whaleshark.protocol.GitStatus
 import io.github.wilsonwan.whaleshark.protocol.GitWritten
 import io.github.wilsonwan.whaleshark.protocol.LinkedPull
 import io.github.wilsonwan.whaleshark.protocol.MAX_STAGED_PATHS
@@ -504,7 +506,7 @@ internal class GitWork(
         if (writingMessage || !writesMessage || chosen.isEmpty() || typed && !asked) return
         val paths =
             if (allChosen) null
-            else chosen.flatMap { listOfNotNull(it.path, it.oldPath) }.distinct()
+            else chosen.withRenameSources()
         if (paths != null && paths.size > MAX_STAGED_PATHS) return
         val staged = usesIndex
         val before = edits
@@ -610,12 +612,16 @@ internal class GitWork(
     var owners by mutableStateOf<List<String>?>(null)
         private set
 
+    private var creationCheckout: GitRepository? = null
+
     fun openGitHub() {
         if (running != null || !offersGitHub || refusal(GitStep.PUSH) != null) return
+        creationCheckout = repository
         run(GitStep.PUSH, { send(repositoryOwners(target)) }) { owners = it }
     }
 
     fun closeGitHub() {
+        creationCheckout = null
         owners = null
         problem = null
     }
@@ -623,7 +629,12 @@ internal class GitWork(
     fun putFolder(owner: String, name: String, private: Boolean) {
         if (running != null || refusal(GitStep.PUSH) != null || owners?.contains(owner) != true)
             return
-        run(GitStep.PUSH, { send(putOnGitHub(target, owner, name, private)) }) {
+        val before = creationCheckout ?: return
+        run(GitStep.PUSH, {
+            pushChecked(before) { checkout ->
+                send(putOnGitHub(target, owner, name, private, checkout))
+            }
+        }) {
             closeGitHub()
             changes.take(it.status)
             readPull()
@@ -647,7 +658,7 @@ internal class GitWork(
                 java.util.UUID.randomUUID().toString()
             else null
         transfer = id?.let { Transfer(connection, it) }
-        run(step, { change(step, id, expected) }) {
+        run(step, { change(step, id, expected, before) }) {
             if (step == GitStep.COMMIT) commitMade(written)
             changes.take(it.status)
             if (step == GitStep.BRANCH) readPull()
@@ -680,16 +691,31 @@ internal class GitWork(
         step: GitStep,
         id: String?,
         expected: GitRepository?,
+        before: GitRepository,
     ) =
         when (step) {
             GitStep.COMMIT -> commitChosen()
             GitStep.FETCH -> send(gitFetch(target, id))
             GitStep.PULL -> send(gitPull(target, id))
-            GitStep.PUSH -> send(gitPush(target, id, expected))
+            GitStep.PUSH ->
+                if (expected != null) send(gitPush(target, id, expected))
+                else pushChecked(before) { send(gitPush(target, id, checkout = it)) }
             GitStep.SWITCH -> error("Choose a branch first")
             GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
+
+    private suspend fun SessionActions.Writes.pushChecked(
+        before: GitRepository,
+        push: suspend (GitRepository?) -> SessionResult<GitWritten>,
+    ): SessionResult<GitWritten> {
+        if (before.head == null) return SessionResult.Failure("Make a commit first.")
+        if (machine.connection?.features?.contains(GIT_PUSH_CHECKOUT) == true) return push(before)
+        return when (val latest = checkedStatus(before)) {
+            is SessionResult.Failure -> latest
+            is SessionResult.Success -> push(null)
+        }
+    }
 
     private val canAutoStage
         get() = machine.connection?.features?.contains(GIT_AUTO_STAGE) == true
@@ -697,9 +723,9 @@ internal class GitWork(
     private val checksPublish
         get() = machine.connection?.features?.contains(PULL_PUBLISH_EXPECTED) == true
 
-    private suspend fun SessionActions.Writes.mayStageAll(
+    private suspend fun SessionActions.Writes.checkedStatus(
         expected: GitRepository? = null
-    ): SessionResult<Boolean> =
+    ): SessionResult<GitStatus> =
         when (val latest = send(gitStatus(target))) {
             is SessionResult.Failure -> latest
             is SessionResult.Success -> {
@@ -712,19 +738,21 @@ internal class GitWork(
                             repo.head != expected.head)
                 )
                     SessionResult.Failure("The checkout changed. Refresh and try again.")
-                else
-                    SessionResult.Success(repo != null && repo.complete && repo.counts.staged == 0L)
+                else latest
             }
         }
+
+    private val GitStatus.mayStageAll
+        get() = repository?.let { it.complete && it.counts.staged == 0L } == true
 
     private suspend fun SessionActions.Writes.commitChosen(): SessionResult<GitWritten> {
         val automatic = serverChooses && repository?.counts?.staged == 0L
         val all = automatic && canAutoStage
         val stageFirst =
             if (automatic && !all) {
-                when (val latest = mayStageAll()) {
+                when (val latest = checkedStatus()) {
                     is SessionResult.Failure -> return latest
-                    is SessionResult.Success -> latest.value
+                    is SessionResult.Success -> latest.value.mayStageAll
                 }
             } else !serverChooses
         if (stageFirst) {
@@ -743,11 +771,11 @@ internal class GitWork(
         val wanted = plan.commit
         val checked =
             if (!checksPublish || wanted?.all == true && !canAutoStage) {
-                when (val latest = mayStageAll(plan.expected)) {
+                when (val latest = checkedStatus(plan.expected)) {
                     is SessionResult.Failure -> return latest
                     is SessionResult.Success ->
                         if (wanted != null && wanted.all && !canAutoStage)
-                            plan.copy(commit = wanted.copy(all = latest.value))
+                            plan.copy(commit = wanted.copy(all = latest.value.mayStageAll))
                         else plan
                 }
             } else plan
@@ -817,14 +845,12 @@ internal class GitWork(
             interrupted = code == "git_interrupted",
         )
 
-    private class Selection(val all: Boolean, val files: List<GitEntry>) {
-        fun paths(entries: List<GitEntry> = files) =
-            entries
-                .flatMap { file ->
-                    listOfNotNull(file.path, file.oldPath.takeIf { file.staged == "renamed" })
-                }
-                .distinct()
-    }
+    private fun List<GitEntry>.withRenameSources() =
+        flatMap { file ->
+            listOfNotNull(file.path, file.oldPath.takeIf { file.staged == "renamed" })
+        }.distinct()
+
+    private class Selection(val all: Boolean, val files: List<GitEntry>)
 
     private fun selection() = if (serverChooses) null else Selection(allChosen, chosen)
 
@@ -833,12 +859,31 @@ internal class GitWork(
         expected: GitRepository? = null,
         destination: ForgeRepository? = null,
     ): SessionResult<GitWritten> {
-        val first =
-            if (selection.all) gitStage(target, expected = expected, destination = destination)
-            else gitUnstage(target, expected = expected, destination = destination)
-        var last = send(first)
+        var last: SessionResult<GitWritten> =
+            if (selection.all) send(gitStage(target, expected = expected, destination = destination))
+            else {
+                val status =
+                    when (val latest = checkedStatus(expected ?: repository)) {
+                        is SessionResult.Failure -> return latest
+                        is SessionResult.Success -> latest.value
+                    }
+                val repo = status.repository ?: return SessionResult.Failure("Refresh and try again.")
+                val selected = selection.files.map { it.path }.toSet()
+                val staged = repo.entries.filter { it.staged != null }
+                if (!repo.complete || staged.size.toLong() != repo.counts.staged)
+                    return SessionResult.Failure("Cannot check all staged files.")
+                val excluded = staged.filter { it.path !in selected }
+                if (excluded.any { it.unstaged != null || it.submodule })
+                    return SessionResult.Failure("Excluded files have staged changes that differ from disk.")
+                for (part in excluded.withRenameSources().chunked(MAX_STAGED_PATHS)) {
+                    val reset = send(gitUnstage(target, part, expected, destination))
+                    if (reset is SessionResult.Failure) return reset
+                }
+                SessionResult.Success(GitWritten(status))
+            }
         val named = if (selection.all) selection.files.filter { it.leftOut } else selection.files
-        for (part in selection.paths(named).chunked(MAX_STAGED_PATHS)) {
+        val paths = named.filterNot { it.staged == "deleted" && it.unstaged == null }.map { it.path }
+        for (part in paths.distinct().chunked(MAX_STAGED_PATHS)) {
             if (last is SessionResult.Failure) return last
             last = send(gitStage(target, part, expected, destination))
         }
@@ -888,7 +933,7 @@ internal class GitWork(
     }
 
     private fun proposal(base: String?, changes: Boolean, selection: Selection?) = kotlin.run {
-        val paths = if (changes) selection?.paths() else null
+        val paths = if (changes) selection?.files?.withRenameSources() else null
         if (paths != null && (!checksPublish || paths.size !in 1..MAX_STAGED_PATHS))
             proposePullRequest(session, base, false)
         else proposePullRequest(session, base, changes, paths)

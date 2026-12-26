@@ -110,6 +110,25 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aRecreatedFileShowsBothSidesOnce() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed("a", staged = "deleted", unstaged = null),
+                files.untracked("a"),
+            )
+        files.diffs["staged:a"] = files.diff("a", emptyList(), listOf("before"))
+        files.diffs["unstaged:a"] = files.diff("a", listOf("after"))
+        openFiles()
+        awaitFile(0, "a, Changed, 1 added, 1 removed")
+        awaitNode(line("Line 1, removed: before")).assertIsDisplayed()
+        awaitNode(line("Line 1, added: after")).assertIsDisplayed()
+        tag("change-1").assertDoesNotExist()
+        assertEquals(2, fake.params("git.diff").size)
+    }
+
+    @Test
     fun aStagedCopyRequestsOnlyItsDestination() = runTest {
         val fake = openList()
         val files = fake.files
@@ -576,6 +595,29 @@ class SessionChangesTest : ShellFixture() {
         assertEquals("s1", params["target"]!!.jsonObject["session"]!!.jsonPrimitive.content)
         awaitFile(0, "new.txt, New, 1 added")
         tag("start-git").assertDoesNotExist()
+    }
+
+    @Test
+    fun aReplacementOnAnotherPageKeepsTheDeletion() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val deletion = files.changed("a", staged = "deleted", unstaged = null)
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(files.untracked("a"))
+            else buildJsonObject {
+                for ((key, value) in files.status(deletion)) put(key, value)
+                putJsonObject("next") {
+                    put("group", 1)
+                    put("path", "a")
+                }
+            }
+        }
+        files.diffs["staged:a"] = files.diff("a", emptyList(), listOf("before"))
+        files.diffs["unstaged:a"] = files.diff("a", listOf("after"))
+        openFiles()
+        tap("more-changes")
+        awaitFile(0, "a, Changed, 1 added, 1 removed")
+        tag("change-1").assertDoesNotExist()
     }
 
     @Test

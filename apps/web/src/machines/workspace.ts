@@ -308,7 +308,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       commit: (id, text) => call(id, (key) => git.commit(key, text)),
       fetch: (id, run) => call(id, (key) => git.fetch(key, run)),
       pull: (id, run) => call(id, (key) => git.pull(key, run)),
-      push: (id, run) => call(id, (key) => git.push(key, run)),
+      push: (id, ...args) => call(id, (key) => git.push(key, ...args)),
       owners: (id) => call(id, (key) => git.owners(key)),
       putOnGitHub: (id, fields) => call(id, (key) => git.putOnGitHub(key, fields)),
       getPullRequest: (id) => call(id, (key) => git.getPullRequest(key)),

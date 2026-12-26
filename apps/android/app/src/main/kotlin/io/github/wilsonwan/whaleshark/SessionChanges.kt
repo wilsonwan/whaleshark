@@ -52,7 +52,19 @@ internal val GitEntry.sides
         }
 
 internal val GitEntry.isNew
-    get() = kind == GitEntryKind.UNTRACKED || staged == "added" || unstaged == "added"
+    get() = kind == GitEntryKind.UNTRACKED || staged == "added" || (unstaged == "added" && staged != "deleted")
+
+private fun GitStatus.byPath(): GitStatus {
+    val repo = repository ?: return this
+    val files = linkedMapOf<String, GitEntry>()
+    for (entry in repo.entries) {
+        val previous = files.putIfAbsent(entry.path, entry)
+        if (previous?.staged == "deleted" && entry.kind == GitEntryKind.UNTRACKED)
+            files[entry.path] = previous.copy(unstaged = "added", leftOut = entry.leftOut)
+    }
+    if (files.size == repo.entries.size) return this
+    return copy(repository = repo.copy(entries = files.values.toList()))
+}
 
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
     private val before = machine.drafts.work.of(machine.machineId, session) ?: WrittenWork()
@@ -366,7 +378,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                         if (before == null || now == null) show(page)
                         else if (before.root != now.root || before.head != now.head) load()
                         else {
-                            val entries = (before.entries + now.entries).distinctBy { it.path }
+                            val entries = before.entries + now.entries
                             show(page.copy(repository = now.copy(entries = entries)))
                         }
                     }
@@ -374,7 +386,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             }
     }
 
-    private fun show(read: GitStatus) {
+    private fun show(page: GitStatus) {
+        val read = page.byPath()
         status = read
         if (history) {
             val connection = source ?: return

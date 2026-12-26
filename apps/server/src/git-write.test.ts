@@ -746,6 +746,15 @@ describe("git.fetch", () => {
 });
 
 describe("git.pull", () => {
+  test("pull protects ignored files even when the upstream name differs", async () => {
+    const { remote, work } = remoteWithClone();
+    git(env, work, "branch", "-m", "topic");
+    write(work, ".git/info/exclude", "local.txt\n");
+    write(work, "local.txt", "mine");
+    commitInOtherClone(remote, "local.txt");
+    await expect(open(work).pull()).rejects.toThrow();
+    expect(readFileSync(join(work, "local.txt"), "utf8")).toBe("mine");
+  });
   test("a diverged branch gives diverged and stays where it was, whatever pull, merge and rebase settings say", async () => {
     const { remote, work } = remoteWithClone();
     commitInOtherClone(remote);
@@ -792,6 +801,40 @@ describe("git.pull", () => {
 });
 
 describe("git.push", () => {
+  test("ordinary push sends the checked commit even if the branch advances during push", async () => {
+    const { remote, work } = remoteWithClone();
+    write(work, "first", "first");
+    commitAll(env, work);
+    const checkout = { root: work, branch: "main", head: head(work) };
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" push --porcelain "*) "$real" commit -q --allow-empty -m later;; esac`,
+    );
+    const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+    await scene.call("git.push", { checkout });
+    expect(head(work)).not.toBe(checkout.head);
+    expect(head(remote)).toBe(checkout.head);
+  });
+
+  test("ordinary push checks the displayed checkout without a saved commit destination", async () => {
+    const { remote, work } = remoteWithClone();
+    const scene = open(work);
+    const checkout = { root: work, branch: "main", head: head(work) };
+    git(env, work, "checkout", "-qb", "topic");
+    await expect(scene.call("git.push", { checkout })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    expect(git(env, remote, "branch", "--list", "topic")).toBe("");
+    checkout.branch = "topic";
+    for (const change of [{ root: repo }, { head: "a".repeat(40) }])
+      await expect(
+        scene.call("git.push", { checkout: { ...checkout, ...change } }),
+      ).rejects.toMatchObject({ code: errorCode.gitFailed });
+    expect((await scene.call("git.push", { checkout })).branch).toBe("topic");
+  });
+
   test("pushes a branch whose upstream has another name to its own name, never to the upstream", async () => {
     const { remote, work } = remoteWithClone();
     const main = git(env, remote, "rev-parse", "refs/heads/main");
@@ -1225,7 +1268,7 @@ describe("stopping a transfer", () => {
       bin,
       env,
       `case " $* " in
-      *" pull "*) echo changed > a.txt
+      *" merge "*) echo changed > a.txt
         ${held.body};;
       *" status "*) if [ -f '${held.started}' ]; then
         "$real" "$@"
@@ -1254,7 +1297,7 @@ describe("stopping a transfer", () => {
       writeGitWrapper(
         bin,
         env,
-        `case " $* " in *" ${command} "*)
+        `case " $* " in *" ${command === "pull" ? "merge" : command} "*)
       echo changed > a.txt
       sleep 60 &
       echo $! > '${child}'
@@ -1347,7 +1390,7 @@ describe("the time limits", () => {
       [
         "git.pull",
         {},
-        "pull",
+        "merge",
         120_000,
         "The pull did not finish within 2 minutes and was stopped. Check the status before you try again.",
       ],

@@ -1,4 +1,4 @@
-import { gitTargetParamsSchema, gitPushResultSchema } from "./git.ts";
+import { gitPushParamsSchema, gitTargetParamsSchema, gitPushResultSchema } from "./git.ts";
 import { z } from "zod";
 import { cloneAddress } from "./clones.ts";
 import { entityIdSchema } from "./directory.ts";
@@ -39,7 +39,12 @@ export const gitHubRepositoryMethods = {
     result: z.object({ owners: z.array(z.object({ login: owner })).min(1) }),
   },
   "git.putOnGitHub": {
-    params: gitTargetParamsSchema.extend({ owner, name, private: z.boolean() }),
+    params: gitTargetParamsSchema.extend({
+      owner,
+      name,
+      private: z.boolean(),
+      checkout: gitPushParamsSchema.shape.checkout,
+    }),
     result: gitPushResultSchema,
   },
   /**
