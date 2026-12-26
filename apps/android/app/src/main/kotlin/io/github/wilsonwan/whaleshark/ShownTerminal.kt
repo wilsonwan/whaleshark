@@ -47,6 +47,7 @@ internal class ShownTerminal(
     private val machine: MachineSessions,
     record: TerminalRecord,
     private val report: (Failure) -> Unit,
+    private val type: (String, String) -> Unit,
 ) {
     var record by mutableStateOf(record)
         private set
@@ -86,7 +87,6 @@ internal class ShownTerminal(
         MutableSharedFlow<TerminalSize>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var source: Connected? = null
     private var following: Job? = null
-    private var input: TerminalInput? = null
     private var agreed = false
 
     fun attach(connection: Connected?) {
@@ -96,7 +96,6 @@ internal class ShownTerminal(
         source = connection
         failure = null
         if (typing) kept = fits?.takeIf { tight }
-        input = TerminalInput(machine.scope, { calls.type(connection, record.id, it) }, ::reported)
         startFollowing(connection)
     }
 
@@ -117,8 +116,6 @@ internal class ShownTerminal(
         ready = false
         following?.cancel()
         following = null
-        input?.stop()
-        input = null
     }
 
     fun retry() {
@@ -132,16 +129,12 @@ internal class ShownTerminal(
         drawing.close()
     }
 
-    private fun reported(failure: Failure) {
-        if (source != null) report(failure)
-    }
-
     private fun typed(bytes: ByteArray) {
         if (!ready || !typing) return
         val text = bytes.decodeToString()
         if (!agreed && text.isPaste()) return paste(text)
         agreed = false
-        input?.push(text)
+        type(record.id, text)
     }
 
     private fun sized(size: TerminalSize) {
@@ -180,7 +173,6 @@ internal class ShownTerminal(
             !typing -> {
                 kept = next.size
                 pasting = null
-                input?.stop()
             }
             !ready || resizing || fits == null -> Unit
             next.size != fits -> kept = next.size

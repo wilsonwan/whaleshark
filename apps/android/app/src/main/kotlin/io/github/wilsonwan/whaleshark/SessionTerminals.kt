@@ -72,6 +72,7 @@ internal class SessionTerminals(
         private set
 
     private val calls = machine.actions.terminals
+    private val inputs = mutableMapOf<String, TerminalInput>()
     private var source: Connected? = null
     private var visible = false
     private var following: Job? = null
@@ -99,6 +100,8 @@ internal class SessionTerminals(
         following?.cancel()
         listing?.cancel()
         listing = null
+        inputs.values.forEach { it.stop() }
+        inputs.clear()
         shown?.attach(null)
         source = connection
         listed = false
@@ -142,6 +145,9 @@ internal class SessionTerminals(
 
     private fun replace(next: List<TerminalRecord>) {
         val before = records
+        for (old in before) {
+            if (next.none { it.sameAs(old) && it.isRunning }) inputs.remove(old.id)?.stop()
+        }
         records = next
         if (closing?.let { asked -> next.none { it.sameAs(asked) && it.isRunning } } == true)
             closing = null
@@ -163,9 +169,18 @@ internal class SessionTerminals(
         val before = shown
         if (record == null || before?.record?.sameAs(record) != true) {
             before?.close()
-            shown = record?.let { ShownTerminal(machine, it, ::reported) }
+            shown = record?.let { ShownTerminal(machine, it, ::reported, ::type) }
         } else if (before.record != record) before.changed(record)
         shown?.attach(source.takeIf { visible && record?.state != TerminalState.LOST })
+    }
+
+    private fun type(id: String, text: String) {
+        val connection = source ?: return
+        val input =
+            inputs.getOrPut(id) {
+                TerminalInput(machine.scope, { calls.type(connection, id, it) }, ::reported)
+            }
+        input.push(text)
     }
 
     private fun reported(problem: Failure) {

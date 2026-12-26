@@ -7,6 +7,7 @@ describe("compatibility", () => {
       "agent-desktops",
       "dictation",
       "portForwardStreams",
+      "portForwardFamily",
       "schedule-checks",
       "clientRequests",
       "browserActions",

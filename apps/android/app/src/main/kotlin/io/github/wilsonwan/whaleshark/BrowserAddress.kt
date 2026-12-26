@@ -15,6 +15,12 @@ private val written =
 internal sealed interface WebAddress {
     /** A page of a program on the computer. */
     data class Here(val origin: PageOrigin, val path: String) : WebAddress {
+        val family =
+            when (origin.host) {
+                "[::1]" -> 6
+                "127.0.0.1" -> 4
+                else -> null
+            }
         val url = "$origin$path"
         val shown = origin.authority + path.takeUnless { it == "/" }.orEmpty()
     }
@@ -43,7 +49,10 @@ internal fun webAddress(text: String): WebAddress {
             if (secure) WebAddress.Encrypted
             else
                 WebAddress.Here(
-                    PageOrigin(if (host == "127.0.0.1") host else "localhost", port),
+                    PageOrigin(
+                        if (host == "127.0.0.1" || host == "[::1]") host else "localhost",
+                        port,
+                    ),
                     path,
                 )
         scheme.isEmpty() && '.' !in host -> WebAddress.Unreadable

@@ -25,6 +25,7 @@ internal val announcedFeatures =
         "image-read",
         "session-ports",
         "portForwardStreams",
+        "portForwardFamily",
         "schedule-checks",
         "automation-notifications",
         "missions",

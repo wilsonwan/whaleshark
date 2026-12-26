@@ -626,14 +626,15 @@ class FakeMachine(
     }
 
     /** The sessions and ports that a page connected to. */
-    val openedPorts = mutableListOf<Pair<String, Int>>()
+    val openedPorts = mutableListOf<Triple<String, Int, Int?>>()
 
     override suspend fun openPort(
         connection: MachineState.Connected,
         session: String,
         port: Int,
+        family: Int?,
     ): PortStream {
-        openedPorts += session to port
+        openedPorts += Triple(session, port, family)
         return object : PortStream {
             override suspend fun read(): ByteArray? = null
 

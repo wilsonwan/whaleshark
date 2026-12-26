@@ -12,7 +12,8 @@ export async function forwardAddress(
     action: "create",
     connection,
     remote,
-    ...(address.hostname === "[::1]" && { ipv6: true as const }),
+    ...(address.hostname === "[::1]" && { family: 6 as const }),
+    ...(address.hostname === "127.0.0.1" && { family: 4 as const }),
   });
   if (!id || signal.aborted) return;
   return new Promise((resolve) => {

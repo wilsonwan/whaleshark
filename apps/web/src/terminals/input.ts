@@ -8,17 +8,18 @@ export const fitsPaste = (text: string) =>
   text.length <= pasteLimit && encoder.encode(text).length <= pasteLimit;
 
 export function inputQueue(
-  send: (text: string) => Promise<Outcome<unknown>>,
+  send: (text: string, signal: AbortSignal) => Promise<Outcome<unknown>>,
   report: (error: Failure) => void,
+  idle?: () => void,
 ) {
   let pending = "";
   let bytes = 0;
   let busy = false;
-  let stopped = false;
+  const lifetime = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   async function submit(chunk: string, retries = 0) {
-    const reply = await send(chunk);
-    if (stopped) return;
+    const reply = await send(chunk, lifetime.signal);
+    if (lifetime.signal.aborted) return;
     if (!reply.ok) {
       const blocked = reply.failure.code === "terminal_busy";
       if (blocked && retries < 3) {
@@ -30,10 +31,11 @@ export function inputQueue(
       report(blocked ? { message: "The terminal is not reading input" } : reply.failure);
     }
     busy = false;
-    flush();
+    if (pending) flush();
+    else idle?.();
   }
   function flush() {
-    if (!pending || busy || stopped) return;
+    if (!pending || busy || lifetime.signal.aborted) return;
     const buffer = new Uint8Array(Math.min(bytes, maxTerminalInputBytes));
     const { read, written } = encoder.encodeInto(pending, buffer);
     const chunk = pending.slice(0, read);
@@ -44,7 +46,7 @@ export function inputQueue(
   }
   return {
     push(text: string) {
-      if (stopped || !text) return;
+      if (lifetime.signal.aborted || !text) return;
       const available = pasteLimit + 12 - bytes;
       const size = text.length > available ? Infinity : encoder.encode(text).length;
       if (size > available)
@@ -55,10 +57,15 @@ export function inputQueue(
       bytes += size;
       flush();
     },
+    get busy() {
+      return busy;
+    },
     stop() {
-      stopped = true;
+      if (lifetime.signal.aborted) return;
+      lifetime.abort();
       pending = "";
       clearTimeout(timer);
+      idle?.();
     },
   };
 }

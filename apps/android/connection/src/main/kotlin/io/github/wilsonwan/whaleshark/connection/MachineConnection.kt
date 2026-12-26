@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStream
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
@@ -468,10 +469,12 @@ internal constructor(
         expected: MachineState.Connected,
         sessionId: String,
         port: Int,
+        family: Int? = null,
     ): PortStream {
         val current = session ?: throw NotConnectedException()
         if (state.value !== expected) throw NotConnectedException()
-        return current.ports.open(sessionId, port)
+        if (family != null && PORT_FAMILY !in expected.features) throw NotConnectedException()
+        return current.ports.open(sessionId, port, family)
     }
 
     /**

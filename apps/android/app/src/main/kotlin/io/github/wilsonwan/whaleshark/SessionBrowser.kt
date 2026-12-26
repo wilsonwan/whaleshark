@@ -8,6 +8,7 @@ import androidx.compose.runtime.snapshotFlow
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.NotConnectedException
 import io.github.wilsonwan.whaleshark.connection.PageProblem
+import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
@@ -132,6 +133,10 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     fun open(here: WebAddress.Here) {
         notice = null
         leaving = null
+        if (here.family != null && machine.connection?.features?.contains(PORT_FAMILY) == false) {
+            notice = "Update the server to open explicit IP addresses."
+            return
+        }
         val page = page
         if (page?.here?.origin == here.origin && !page.view.facts.ended) {
             page.view.load(here.url)
@@ -147,7 +152,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
         val made =
             browsers.open(
                 here.origin,
-                { machine.link.openPort(online(), session, here.origin.port) },
+                { machine.link.openPort(online(), session, here.origin.port, here.family) },
                 { url -> leave(here, url) },
                 { page = null },
             )

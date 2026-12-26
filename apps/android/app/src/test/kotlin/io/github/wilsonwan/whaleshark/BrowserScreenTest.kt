@@ -83,10 +83,39 @@ class BrowserScreenTest : ShellFixture() {
         assertEquals(PageOrigin("localhost", 5173), page.origin)
         assertEquals(listOf("load http://localhost:5173/"), page.did)
         page.stream().close()
-        assertEquals(listOf("s1" to 5173), fake.openedPorts)
+        assertEquals(listOf(Triple("s1", 5173, null)), fake.openedPorts)
         tag("browser-page").assertIsDisplayed()
         tag("browser-address").assertTextEquals("localhost:5173")
         assertControls()
+    }
+
+    @Test
+    fun ipv4DoesNotFallBackToIpv6() = runTest {
+        enter(features = listOf(PORT_STREAMS, "portForwardFamily"))
+        go("http://127.0.0.1:3000")
+        page.stream().close()
+        assertEquals(listOf(Triple("s1", 3000, 4)), fake.openedPorts)
+    }
+
+    @Test
+    fun ipv6OpensSeparatelyFromLocalhost() = runTest {
+        enter(features = listOf(PORT_STREAMS, "portForwardFamily"))
+        go("3000")
+        go("http://[::1]:3000/cart")
+        assertEquals(PageOrigin("[::1]", 3000), page.origin)
+        assertEquals(2, pages.made.size)
+        page.stream().close()
+        assertEquals(listOf(Triple("s1", 3000, 6)), fake.openedPorts)
+    }
+
+    @Test
+    fun anOlderServerCannotChooseTheWrongProgramForIpv6() = runTest {
+        enter()
+        go("http://127.0.0.1:3000")
+        tag("browser-notice").assertTextContains("Update", substring = true)
+        go("http://[::1]:3000")
+        tag("browser-notice").assertTextContains("Update", substring = true)
+        assertTrue(pages.made.isEmpty())
     }
 
     @Test

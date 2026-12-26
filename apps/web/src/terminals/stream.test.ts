@@ -118,7 +118,7 @@ test("one request at a time, retries on busy only, then joins the next keys", as
     expect(send).toHaveBeenCalledTimes(i + 1);
     await vi.advanceTimersByTimeAsync(1);
   }
-  expect(send.mock.calls.flat()).toEqual(["a", "a", "a", "a", "bc"]);
+  expect(send.mock.calls.map(([text]) => text)).toEqual(["a", "a", "a", "a", "bc"]);
   expect(report).not.toHaveBeenCalled();
 });
 test("busy exhaustion, timeout and detach discard unsent keys", async () => {
@@ -130,7 +130,9 @@ test("busy exhaustion, timeout and detach discard unsent keys", async () => {
     await vi.advanceTimersByTimeAsync(0);
     if (mode === "detach") queue.stop();
     await vi.runAllTimersAsync();
-    expect(send.mock.calls.flat()).toEqual(mode === "busy" ? ["a", "a", "a", "a"] : ["a"]);
+    expect(send.mock.calls.map(([text]) => text)).toEqual(
+      mode === "busy" ? ["a", "a", "a", "a"] : ["a"],
+    );
     if (mode === "detach") expect(report).not.toHaveBeenCalled();
     else
       expect(report).toHaveBeenCalledWith({
@@ -153,7 +155,7 @@ test("a full bracketed paste fits behind an outstanding input and stays whole at
   queue.push("!");
   expect(report).toHaveBeenCalledTimes(3);
   await vi.runAllTimersAsync();
-  const chunks = send.mock.calls.flat();
+  const chunks = send.mock.calls.map(([text]) => text);
   expect(chunks.join("")).toBe("a" + marked);
   expect(chunks.every((s) => terminalInputSchema.safeParse(s).success)).toBe(true);
   expect(Math.max(...chunks.map((s) => new TextEncoder().encode(s).length))).toBe(65536);
