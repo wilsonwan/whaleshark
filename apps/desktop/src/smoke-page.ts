@@ -468,6 +468,17 @@ async function openSettingsPage(title: string) {
   settingsPageButton(document, title)!.click();
 }
 
+/** Opens a page of speech, which the page "Dictation and voice" leads to. */
+async function openSpeechPage(title: string) {
+  await openSettingsPage("Dictation and voice");
+  const row = () =>
+    settingsPage(document, "Dictation and voice")?.querySelector<HTMLButtonElement>(
+      `[data-setting-name="${title}"] button`,
+    );
+  await until(() => !!row(), `the ${title} row of Dictation and voice`);
+  row()!.click();
+}
+
 function untilStill() {
   return until(
     () =>
@@ -566,7 +577,7 @@ function engineShown(root: ParentNode): boolean {
 }
 
 async function checkDictation() {
-  await openSettingsPage("Dictation");
+  await openSpeechPage("Dictation");
   await until(
     () => engineShown(document) && dictationModels(document).length > 0,
     "the Dictation page to show how the server turns speech into text, and its models",
@@ -574,7 +585,7 @@ async function checkDictation() {
 }
 
 async function checkWordList() {
-  await openSettingsPage("Word list");
+  await openSpeechPage("Word list");
   const page = () => settingsPage(document, "Word list");
   const term = "WhalesharkSmoke";
   const remove = () =>
