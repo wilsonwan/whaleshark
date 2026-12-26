@@ -49,7 +49,7 @@ export type DeviceInput =
   /** Turns the screen between upright and sideways. */
   | { type: "rotate" };
 
-const kind = { touch: 3, scroll: 4, key: 5, text: 6, rotate: 7 } as const;
+const kind = { touch: 3, scroll: 4, key: 5, text: 6, rotate: 7, pointer: 8, keysym: 9 } as const;
 const places = 0xffff;
 const scrollParts = 256;
 
@@ -117,4 +117,30 @@ export function decodeDeviceInput(data: Uint8Array): DeviceInput | undefined {
   const steps = (at: number) =>
     clamp(view.getInt16(at) / scrollParts, -maxDeviceScroll, maxDeviceScroll);
   return { type: "scroll", ...readPlace(view, 1), right: steps(5), down: steps(7) };
+}
+
+export type DesktopInput =
+  | ({ type: "pointer"; buttons: number } & DevicePlace)
+  | { type: "keysym"; keysym: number; down: boolean };
+
+export function encodeDesktopInput(input: DesktopInput): Uint8Array {
+  const bytes = new Uint8Array(6);
+  const view = new DataView(bytes.buffer);
+  if (input.type === "pointer") {
+    bytes.set([kind.pointer, input.buttons & 7]);
+    writePlace(view, 2, input);
+  } else {
+    bytes.set([kind.keysym, Number(input.down)]);
+    view.setUint32(2, input.keysym);
+  }
+  return bytes;
+}
+
+export function decodeDesktopInput(data: Uint8Array): DesktopInput | undefined {
+  if (data.length < 6) return;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data[0] === kind.pointer && data[1]! <= 7)
+    return { type: "pointer", buttons: data[1]!, ...readPlace(view, 2) };
+  if (data[0] === kind.keysym && data[1]! <= 1 && view.getUint32(2))
+    return { type: "keysym", down: !!data[1], keysym: view.getUint32(2) };
 }

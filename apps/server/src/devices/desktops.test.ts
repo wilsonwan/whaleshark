@@ -1,0 +1,382 @@
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { inflateSync } from "node:zlib";
+import {
+  agentDesktopsFeature,
+  DevicePictures,
+  encodeDataFrame,
+  encodeDesktopInput,
+  encodeDeviceAnswer,
+  encodeDeviceInput,
+  type DeviceList,
+} from "@whaleshark/protocol";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { Directory } from "../directory.ts";
+import { setupConnection, setupHandlers } from "../test-connection.ts";
+import { TestClock } from "../test-sessions.ts";
+import { readExactly } from "./adb.ts";
+import { Devices } from "./devices.ts";
+import { createDeviceHandlers } from "./handlers.ts";
+import { FakePlatform, noBuilds, pixel, roomy } from "./test-platform.ts";
+
+function setup() {
+  const dataDir = mkdtempSync(join(tmpdir(), "ws-desk-"));
+  const socket = join(dataDir, "rfb");
+  const clock = new TestClock();
+  const directory = new Directory();
+  const session = (id: string, title = "Session", archivedAt: number | null = null) =>
+    directory.put({
+      kind: "session",
+      id,
+      data: {
+        agent: "fake",
+        project: "project",
+        title,
+        created: 1,
+        lastActivity: 1,
+        state: "idle",
+        unread: false,
+        request: null,
+        archivedAt,
+        parent: null,
+        limitWait: null,
+      },
+    });
+  for (const id of ["one", "two", "three", "four"]) session(id);
+  const state: { problem: DeviceList["desktopSetup"]; free: number } = {
+    problem: undefined,
+    free: 1e9,
+  };
+  const close = vi.fn(async () => {});
+  const keepClipboard = vi.fn();
+  const launch = vi.fn(async () => ({ socket, env: {}, close, keepClipboard }));
+  const devices = new Devices({
+    ...roomy(),
+    memory: () => ({ total: 1e9, free: state.free }),
+    clock,
+    platform: new FakePlatform(),
+    log: () => {},
+    isWorking: () => true,
+    desktops: { dataDir, launch, directory, setup: () => state.problem },
+  });
+  onTestFinished(async () => {
+    await devices.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices, noBuilds) };
+  function connect(modern = true) {
+    const client = setupConnection({ handlers });
+    client.hello(modern ? [agentDesktopsFeature] : []);
+    let id = 0;
+    const call = async (method: string, params: unknown = {}) => {
+      client.request(++id, method, params);
+      await new Promise((resolve) => setImmediate(resolve));
+      return client.sent.find((m) => m.type === "reply" && m.id === id);
+    };
+    const events = () => client.sent.filter((m) => m.type === "event");
+    const send = (bytes: Uint8Array) => client.connection.receive(encodeDataFrame(1, bytes));
+    return { ...client, call, events, send };
+  }
+  return {
+    directory,
+    keepClipboard,
+    session,
+    devices,
+    service: devices.desktops!,
+    clock,
+    launch,
+    close,
+    connect,
+    state,
+    socket,
+  };
+}
+
+test.skipIf(process.platform !== "linux")(
+  "only a connection with desktops gets their setup, rows, events and controls",
+  async () => {
+    const { connect, state, service, launch, close, session } = setup();
+    const old = connect(false),
+      modern = connect();
+    state.problem = { missing: ["openbox"] };
+    const list = { tools: "ready", devices: [pixel] };
+    expect(await old.call("devices.list", { watch: true })).toMatchObject({ result: list });
+    expect(await modern.call("devices.list", { watch: true })).toMatchObject({
+      result: { desktopSetup: state.problem },
+    });
+    expect(await modern.call("devices.start", { session: "one" })).toMatchObject({
+      error: { message: expect.stringContaining("openbox") },
+    });
+    state.problem = undefined;
+    expect(await modern.call("devices.list")).toMatchObject({ result: list });
+    expect(modern.events().at(-1)).toEqual({ type: "event", name: "devices.changed", data: list });
+    expect(await old.call("devices.start", { session: "one" })).toHaveProperty("error");
+    const started = await modern.call("devices.start", { session: "one" });
+    const device = service.rows()[0]!.id;
+    expect(started).toMatchObject({ result: { device } });
+    expect(await modern.call("devices.start", { device })).toMatchObject({ result: { device } });
+    expect(launch).toHaveBeenCalledTimes(1);
+    const row = {
+      id: device,
+      name: "Session",
+      session: "one",
+      kind: "desktop",
+      platform: "linux",
+      state: "ready",
+    };
+    expect(modern.events().at(-1)).toMatchObject({ data: { devices: [row, pixel] } });
+    session("one", "Renamed");
+    expect(modern.events().at(-1)).toMatchObject({
+      data: { devices: [{ ...row, name: "Renamed" }, pixel] },
+    });
+    expect(await old.call("devices.list")).toMatchObject({ result: list });
+    for (const method of ["start", "stop", "giveBack", "attach"])
+      expect(
+        await old.call("devices." + method, { device, quality: "still", transfer: 1 }),
+      ).toHaveProperty("error");
+    for (const method of ["create", "delete", "change"])
+      expect(
+        await modern.call("devices." + method, {
+          device,
+          settings: { size: "phone", version: "17" },
+        }),
+      ).toMatchObject({ error: { message: expect.stringContaining("desktop") } });
+    expect(
+      await modern.call("devices.create", {
+        kind: "desktop",
+        settings: { size: "phone", version: "17" },
+      }),
+    ).toMatchObject({ error: { message: expect.stringContaining("devices.start") } });
+    expect(await modern.call("devices.openBuild", { device, build: "one" })).toMatchObject({
+      error: { message: expect.stringContaining("desktop") },
+    });
+    expect(old.events()).toEqual([]);
+    expect(await modern.call("devices.stop", { device })).toMatchObject({ result: {} });
+    expect(close).toHaveBeenCalledOnce();
+    expect(modern.events().at(-1)).toMatchObject({ data: list });
+  },
+);
+
+test("concurrent starts share a display, with memory, session, idle and shutdown limits", async () => {
+  const { service, launch, close, clock, state, session, directory } = setup();
+  state.free = 10;
+  await expect(service.start("one")).rejects.toThrow(/memory/);
+  state.free = 1e9;
+  directory.forgetSessions(["one"]);
+  await expect(service.start("one")).rejects.toThrow(/open session/);
+  session("one", "Work");
+  const [id, again] = await Promise.all([service.start("one"), service.start("one")]);
+  expect(id).toBe(again);
+  expect(launch).toHaveBeenCalledOnce();
+  const watcher = service.watch(id!);
+  await service.start("two");
+  await service.start("three");
+  await expect(service.start("four")).rejects.toThrow(/Three/);
+  session("two", "Work", 1);
+  await delay(0);
+  expect(close).toHaveBeenCalledOnce();
+  await expect(service.start("two")).rejects.toThrow(/open session/);
+  clock.advance(30 * 60000);
+
+  await delay(0);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(service.rows()).toHaveLength(1);
+  watcher.leave();
+  clock.advance(30 * 60000 - 1);
+  expect(service.rows()).toHaveLength(1);
+  clock.advance(1);
+  expect(service.rows()).toHaveLength(0);
+  await service.start("three");
+  directory.forgetSessions(["three"]);
+  expect(service.rows()).toHaveLength(0);
+  await service.start("four");
+  await service.close();
+  expect(close).toHaveBeenCalledTimes(5);
+});
+
+test("agent work starts its session desktop and keeps it until the last use ends", async () => {
+  const { service, clock, close, socket } = setup();
+  await service.run("one", "tap", new AbortController().signal, async (desktop) => {
+    expect(desktop.socket).toBe(socket);
+    clock.advance(31 * 60000);
+    expect(service.rows()).toMatchObject([{ session: "one", use: { session: "one" } }]);
+  });
+  clock.advance(30 * 60000);
+  await delay(0);
+  expect(close).toHaveBeenCalledOnce();
+});
+
+async function handshake(socket: Socket) {
+  socket.write("RFB 003.008\n");
+  expect((await readExactly(socket, 12)).toString()).toBe("RFB 003.008\n");
+  socket.write(Buffer.of(1, 1));
+  expect((await readExactly(socket, 1))[0]).toBe(1);
+  socket.write(Buffer.alloc(4));
+  expect((await readExactly(socket, 1))[0]).toBe(1);
+  const header = Buffer.alloc(24);
+  header.set([0, 2, 0, 1]);
+  socket.write(header);
+  expect((await readExactly(socket, 36))[20]).toBe(2);
+}
+
+test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
+  "RFB in %s waits for confirmation, skips unchanged pixels and lets go on detach",
+  async (quality) => {
+    const { service, socket, connect, clock, keepClipboard } = setup();
+    const server = createServer();
+    onTestFinished(() => {
+      server.close();
+    });
+    server.listen(socket);
+    await once(server, "listening");
+    const device = await service.start("one");
+    expect(
+      await new Promise<number>((resolve, reject) =>
+        server.getConnections((error, count) => (error ? reject(error) : resolve(count))),
+      ),
+    ).toBe(0);
+    const connected = once(server, "connection");
+    const client = connect();
+    expect(await client.call("devices.attach", { device, transfer: 1, quality })).toMatchObject({
+      result: {},
+    });
+    const peer = (await connected)[0] as Socket;
+    onTestFinished(() => {
+      peer.destroy();
+    });
+    await handshake(peer);
+    const frame = (value: number, padding = 0) =>
+      peer.write(
+        Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, value, 0, 0, padding, 0, 0, 0, 0),
+      );
+    const confirm = () =>
+      client.send(
+        encodeDeviceAnswer({
+          type: "confirm",
+          received: client.data.reduce((n, b) => n + b.bytes.length, 0),
+        }),
+      );
+    expect((await readExactly(peer, 10))[1]).toBe(0);
+    const start = performance.now();
+    frame(1);
+    await vi.waitFor(() => expect(client.data).toHaveLength(2));
+    await delay(220);
+    expect(peer.readableLength).toBe(0);
+    confirm();
+    expect((await readExactly(peer, 10))[1]).toBe(1);
+    frame(1, 255);
+    await vi.waitFor(() => expect(peer.readableLength).toBe(10));
+    expect((await readExactly(peer, 10))[1]).toBe(1);
+    expect(client.data).toHaveLength(2);
+    const next = performance.now();
+    frame(9);
+    await vi.waitFor(() => expect(client.data).toHaveLength(3));
+    frame(10);
+    frame(11);
+    frame(12);
+    await delay(30);
+    expect(client.data).toHaveLength(3);
+    confirm();
+    await vi.waitFor(() => expect(client.data).toHaveLength(4));
+    const pictures = new DevicePictures();
+    const last = client.data.map((b) => pictures.receive(b.bytes)).at(-1);
+    if (!last || !("bytes" in last)) throw new Error("Missing picture");
+    expect(last).toMatchObject({ isFull: true, isImage: true });
+    const png = Buffer.from(last.bytes);
+    expect(inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)))[1]).toBe(12);
+    confirm();
+    await readExactly(peer, 10);
+    expect(performance.now() - next).toBeGreaterThan(quality === "high" ? 60 : 190);
+    expect(performance.now() - start).toBeGreaterThan(220);
+    if (quality === "still") await clipboard(peer, client.send);
+    if (quality === "low") {
+      peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 255, 255, 255, 33));
+      expect([...(await readExactly(peer, 10))]).toEqual([3, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
+      peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 12, 0, 0, 0));
+      await vi.waitFor(() => expect(client.data).toHaveLength(6));
+      expect(pictures.receive(client.data[4]!.bytes)).toEqual({ width: 1, height: 1 });
+    }
+    const edge = quality === "low" ? 0 : 1;
+    client.send(encodeDeviceInput({ type: "touch", phase: "move", finger: 0, x: 0, y: 0 }));
+    client.send(encodeDeviceInput({ type: "rotate" }));
+    client.send(encodeDeviceInput({ type: "key", key: "home" }));
+    client.send(encodeDeviceInput({ type: "touch", phase: "down", finger: 0, x: 1, y: 0 }));
+    client.send(encodeDeviceInput({ type: "touch", phase: "up", finger: 0, x: 1, y: 0 }));
+    client.send(encodeDeviceInput({ type: "scroll", x: 0, y: 0, right: 0, down: -1 }));
+    client.send(encodeDesktopInput({ type: "pointer", buttons: 4, x: 1, y: 1 }));
+    client.send(encodeDesktopInput({ type: "keysym", keysym: 0xffe1, down: true }));
+    const pointer = (buttons: number, x: number) => Buffer.of(5, buttons, 0, x, 0, 0);
+    expect(await readExactly(peer, 38)).toEqual(
+      Buffer.concat([
+        pointer(1, edge),
+        pointer(0, edge),
+        pointer(8, 0),
+        pointer(0, 0),
+        pointer(4, edge),
+        Buffer.of(4, 1, 0, 0, 0, 0, 255, 225),
+      ]),
+    );
+    const work = vi.fn(async () => true);
+    const result = service.run("one", "tap", new AbortController().signal, work);
+    await delay(0);
+    clock.advance(quality === "high" ? 5000 : 31000);
+    await delay(0);
+    expect(work).not.toHaveBeenCalled();
+    if (quality === "high") {
+      client.send(encodeDesktopInput({ type: "keysym", keysym: 0xffe1, down: false }));
+      client.send(encodeDesktopInput({ type: "pointer", buttons: 0, x: 1, y: 1 }));
+      await readExactly(peer, 14);
+      clock.advance(29999);
+      await delay(0);
+      expect(work).not.toHaveBeenCalled();
+      clock.advance(1001);
+      expect(await result).toBe(true);
+      await client.call("devices.detach", { transfer: 1 });
+      return;
+    }
+    await client.call("devices.giveBack", { device });
+    expect(await result).toBe(true);
+    await client.call("devices.detach", { transfer: 1 });
+    expect(await readExactly(peer, 14)).toEqual(
+      Buffer.concat([Buffer.of(4, 0, 0, 0, 0, 0, 255, 225), pointer(0, edge)]),
+    );
+    peer.resume();
+    await vi.waitFor(() => expect(peer.readableEnded).toBe(true));
+    if (quality === "still")
+      await vi.waitFor(() => expect(keepClipboard).toHaveBeenCalledWith("old"));
+  },
+);
+
+async function clipboard(peer: Socket, send: (bytes: Uint8Array) => void) {
+  const cut = (action: number) =>
+    peer.write(Buffer.of(3, 0, 0, 0, 255, 255, 255, 252, action, 0, 0, 1));
+  const offered = async () => {
+    cut(2);
+    const head = await readExactly(peer, 12);
+    expect(head[8]).toBe(16);
+    return inflateSync(await readExactly(peer, -head.readInt32BE(4) - 4)).toString("utf8", 4);
+  };
+  cut(31);
+  await readExactly(peer, 28);
+  peer.write(Buffer.of(3, 0, 0, 0, 0, 0, 0, 3, 111, 108, 100));
+  send(encodeDeviceInput({ type: "text", text: "A" }));
+  expect([...(await readExactly(peer, 16))]).toEqual([
+    4, 1, 0, 0, 0, 0, 0, 65, 4, 0, 0, 0, 0, 0, 0, 65,
+  ]);
+  const texts = ["一", "二🌺"];
+  for (const text of texts) send(encodeDeviceInput({ type: "text", text }));
+  for (const text of texts) {
+    expect((await readExactly(peer, 12))[8]).toBe(8);
+    const key = (symbol: number, down: number) => Buffer.of(4, down, 0, 0, 0, 0, 255, symbol);
+    expect(await readExactly(peer, 32)).toEqual(
+      Buffer.concat([key(225, 1), key(99, 1), key(99, 0), key(225, 0)]),
+    );
+    expect(await offered()).toBe(text + "\0");
+  }
+  expect((await readExactly(peer, 12))[8]).toBe(8);
+  expect(await offered()).toBe("old\0");
+}

@@ -1,0 +1,169 @@
+import { spawn } from "node:child_process";
+import { randomBytes, randomInt } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import type { DeviceList } from "@whaleshark/protocol";
+import { findProgram, pathFolders } from "../agent-program.ts";
+import { agentVariable, programsOf, signalPrograms } from "../agent-programs.ts";
+import { linuxSystems, readLinuxRelease } from "../linux-systems.ts";
+import { keepClipboard } from "./desktop-clipboard.ts";
+import { DeviceRefused } from "./platform.ts";
+
+function installation(os: string) {
+  const systems = linuxSystems(os);
+  if (systems.includes("debian") || systems.includes("ubuntu"))
+    return "sudo apt install tigervnc-standalone-server openbox dbus-daemon";
+  if (systems.includes("fedora"))
+    return "sudo dnf install tigervnc-server-minimal openbox dbus-daemon";
+  if (systems.includes("arch")) return "sudo pacman -S tigervnc openbox dbus";
+  return undefined;
+}
+
+export function desktopSetup(
+  path = process.env.PATH,
+  os = readLinuxRelease(),
+): DeviceList["desktopSetup"] {
+  const folders = pathFolders(path);
+  const missing = [["Xtigervnc", "Xvnc"], ["openbox"], ["dbus-daemon"]]
+    .filter((names) => !names.some((name) => findProgram(name, folders)))
+    .map((names) => names.join(" or "));
+  if (!missing.length) return;
+  const command = installation(os);
+  return { missing, ...(command && { command }) };
+}
+
+export interface DesktopHost {
+  socket: string;
+  env: NodeJS.ProcessEnv;
+  keepClipboard: (text: string) => void;
+  close(): Promise<void>;
+}
+
+function runtime(mark: string) {
+  return join("/tmp", "whaleshark-" + mark);
+}
+
+async function clear(folder: string, mark: string) {
+  const marks = new Set([mark]);
+  signalPrograms(programsOf(marks), "SIGTERM");
+  for (let i = 0; i < 12; i++) {
+    await delay(25);
+    const left = programsOf(marks);
+    if (!left.length) break;
+    if (i >= 8) signalPrograms(left, "SIGKILL");
+  }
+  rmSync(runtime(mark), { recursive: true, force: true });
+  rmSync(join(folder, mark), { force: true });
+}
+
+export async function recoverDesktops(dataDir: string) {
+  const folder = join(dataDir, "desktops");
+  if (!existsSync(folder)) return;
+  await Promise.all(
+    readdirSync(folder)
+      .filter((mark) => /^desk-[a-f0-9]{32}$/.test(mark))
+      .map((mark) => clear(folder, mark)),
+  );
+}
+
+function authority(cookie: Buffer) {
+  const field = (value: Buffer) => {
+    const size = Buffer.alloc(2);
+    size.writeUInt16BE(value.length);
+    return Buffer.concat([size, value]);
+  };
+  return Buffer.concat([
+    Buffer.from([255, 255, 0, 0, 0, 0]),
+    field(Buffer.from("MIT-MAGIC-COOKIE-1")),
+    field(cookie),
+  ]);
+}
+
+export async function launchDesktop(dataDir: string, ended: () => void): Promise<DesktopHost> {
+  const folder = join(dataDir, "desktops");
+  const mark = "desk-" + randomBytes(16).toString("hex");
+  const root = runtime(mark);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(join(folder, mark), "", { flag: "wx", mode: 0o600 });
+  let closing: Promise<void> | undefined;
+  const close = () => (closing ??= clear(folder, mark));
+  try {
+    mkdirSync(root, { mode: 0o700 });
+    const auth = join(root, "auth");
+    const cookie = randomBytes(16);
+    writeFileSync(auth, authority(cookie), { mode: 0o600 });
+    let number = randomInt(1000, 30000);
+    while (existsSync("/tmp/.X" + number + "-lock") || existsSync("/tmp/.X11-unix/X" + number))
+      number++;
+    const display = ":" + number;
+    const socket = join(root, "rfb");
+    const bus = join(root, "bus");
+    const env: NodeJS.ProcessEnv = {
+      HOME: homedir(),
+      PATH: process.env.PATH,
+      USER: process.env.USER,
+      LANG: process.env.LANG || "C.UTF-8",
+      [agentVariable]: mark,
+      DISPLAY: display,
+      XAUTHORITY: auth,
+      XDG_RUNTIME_DIR: root,
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=" + bus,
+    };
+    let failed = false;
+    let ready = false;
+    const run = (name: string, args: string[]) => {
+      const child = spawn(name, args, { env, cwd: root, stdio: "ignore" });
+      const gone = () => {
+        if (failed || closing) return;
+        failed = true;
+        if (ready) ended();
+      };
+      child.once("error", gone);
+      child.once("exit", gone);
+    };
+    const x = findProgram("Xtigervnc", pathFolders(env.PATH)) ?? "Xvnc";
+    run("dbus-daemon", ["--session", "--nofork", "--address=unix:path=" + bus]);
+    run(x, [
+      display,
+      "-geometry",
+      "1280x800",
+      "-depth",
+      "24",
+      "-nolisten",
+      "tcp",
+      "-localhost",
+      "-rfbport",
+      "-1",
+      "-rfbunixpath",
+      socket,
+      "-SecurityTypes",
+      "None",
+      "-auth",
+      auth,
+      "-noreset",
+    ]);
+    for (let n = 0; n < 200 && !failed; n++) {
+      if (existsSync(socket) && existsSync(bus)) {
+        run("openbox", ["--sm-disable"]);
+        await delay(100);
+        if (failed) break;
+        ready = true;
+        return {
+          socket,
+          env,
+          close,
+          keepClipboard: (text) => {
+            if (!closing) keepClipboard("/tmp/.X11-unix/X" + number, cookie, text);
+          },
+        };
+      }
+      await delay(25);
+    }
+    throw new DeviceRefused("The Linux desktop did not start. Check TigerVNC, D-Bus and Openbox.");
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

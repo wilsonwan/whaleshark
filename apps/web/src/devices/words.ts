@@ -1,6 +1,10 @@
 import type { Device } from "@whaleshark/protocol";
 
-const systems: Record<Device["platform"], string> = { android: "Android", ios: "iOS" };
+const systems: Record<Device["platform"], string> = {
+  android: "Android",
+  ios: "iOS",
+  linux: "Linux",
+};
 
 const ways: Record<NonNullable<Device["connection"]>, string> = {
   cable: "by cable",

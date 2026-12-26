@@ -20,6 +20,7 @@ import {
   protocolMajor,
   readTrace,
   serverFeatures,
+  agentDesktopsFeature,
   sessionMoveFeature,
   sessionMoveMethods,
   type EventData,
@@ -175,6 +176,7 @@ export class ServerConnection {
       protocol: protocolMajor,
       features: serverFeatures.filter(
         (feature) =>
+          (feature !== agentDesktopsFeature || process.platform === "linux") &&
           (feature !== sessionMoveFeature || !!options.handlers.offersSessionMoves?.()) &&
           (feature !== folderCommandsFeature ||
             options.handlers.offersFolderCommands?.() !== false),

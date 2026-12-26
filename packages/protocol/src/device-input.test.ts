@@ -2,6 +2,8 @@ import { expect, test } from "vite-plus/test";
 import { decodeDeviceAnswer } from "./devices.ts";
 import {
   decodeDeviceInput,
+  decodeDesktopInput,
+  encodeDesktopInput,
   deviceKeys,
   encodeDeviceInput,
   maxDeviceTextBytes,
@@ -54,4 +56,20 @@ test("what is cut, unknown or too long is refused", () => {
   long[0] = 6;
   expect(decodeDeviceInput(long)).toBeUndefined();
   expect(() => encodeDeviceInput({ type: "text", text: "a".repeat(20_000) })).toThrow(RangeError);
+});
+
+test("desktop frames are separate from ordinary input and confirmations", () => {
+  for (const input of [
+    { type: "keysym", keysym: 0xffe1, down: true },
+    { type: "keysym", keysym: 0x100ffff, down: false },
+    { type: "pointer", x: 1, y: 0, buttons: 5 },
+  ] as const) {
+    const bytes = encodeDesktopInput(input);
+    expect(decodeDesktopInput(bytes)).toEqual(input);
+    expect(decodeDesktopInput(bytes.subarray(0, 5))).toBeUndefined();
+    expect(decodeDeviceAnswer(bytes)).toBeUndefined();
+    expect(decodeDeviceInput(bytes)).toBeUndefined();
+  }
+  expect(decodeDesktopInput(Uint8Array.of(8, 8, 0, 0, 0, 0))).toBeUndefined();
+  expect(decodeDesktopInput(Uint8Array.of(9, 2, 0, 0, 0, 1))).toBeUndefined();
 });
