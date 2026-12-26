@@ -696,6 +696,21 @@ export function Shell({
       desktopWindow={desktopWindow}
     />
   );
+  const keptPage = client ? (
+    loaded && <FirstConnection />
+  ) : workspace.kind === "schedules" ? (
+    <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
+  ) : workspace.kind === "missions" ? (
+    <SourceProvider source={directory ?? scope}>
+      <MissionsPage />
+    </SourceProvider>
+  ) : workspace.kind === "mission" ? (
+    <MissionView
+      key={`${workspace.machine}/${workspace.id}`}
+      view={workspace}
+      chat={(session) => <SessionView key={session.id} session={session} coordinates />}
+    />
+  ) : null;
   const layout = (
     <div
       ref={root}
@@ -843,15 +858,11 @@ export function Shell({
             </TopBar>
             <header.Provider value={header.places}>
               {settings}
-              {workspace.kind === "schedules" && !client ? (
+              {keptPage !== null ? (
                 <Activity mode={view.kind === "settings" ? "hidden" : "visible"}>
-                  <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
+                  {keptPage}
                 </Activity>
-              ) : view.kind === "settings" ? null : client ? (
-                loaded ? (
-                  <FirstConnection />
-                ) : null
-              ) : view.kind === "usage" ? (
+              ) : view.kind === "settings" ? null : view.kind === "usage" ? (
                 <SourceProvider source={directory ?? scope}>
                   <UsageWorkspace />
                 </SourceProvider>
@@ -866,16 +877,6 @@ export function Shell({
                 <Bots />
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
-              ) : view.kind === "missions" ? (
-                <SourceProvider source={directory ?? scope}>
-                  <MissionsPage />
-                </SourceProvider>
-              ) : view.kind === "mission" ? (
-                <MissionView
-                  key={`${view.machine}/${view.id}`}
-                  view={view}
-                  chat={(session) => <SessionView key={session.id} session={session} coordinates />}
-                />
               ) : shown ? (
                 <SessionView session={shown.session} />
               ) : (

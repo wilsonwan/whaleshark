@@ -201,7 +201,7 @@ function AgentList({
             actions={<SetupActions agent={shown} agents={agents} setups={setups} select={select} />}
           />
           <InstallNote agent={shown} setups={setups} />
-          <AgentDetail agent={shown} preferences={preferences} />
+          <AgentDetail key={shown.id} agent={shown} preferences={preferences} />
         </div>
       );
     if (setups.status === "offline")

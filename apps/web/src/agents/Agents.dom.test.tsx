@@ -1160,6 +1160,33 @@ describe("an agent's settings and models", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  test("a refused model keeps its id and name for retry", async () => {
+    const { user, update } = app();
+    const page = await codexDetail(user);
+    update.mockResolvedValueOnce(failed("Cannot save."));
+    await fill(user, page.getByLabelText("Model id for Codex"), "fresh-1");
+    await fill(user, page.getByLabelText("Display name, optional"), "Fresh");
+    await user.click(button("Add"));
+    await page.findByText("Cannot save.");
+    expect(page.getByLabelText("Model id for Codex")).toHaveProperty("value", "fresh-1");
+    expect(page.getByLabelText("Display name, optional")).toHaveProperty("value", "Fresh");
+    await user.click(button("Add"));
+    await page.findByRole("switch", { name: "Show Fresh in the picker" });
+    expect(page.getByLabelText("Model id for Codex")).toHaveProperty("value", "");
+  });
+
+  test("a refused model rename keeps the new name", async () => {
+    const { user, update } = app(null, { codex: { added: [{ id: "mine" }] } });
+    const page = await codexDetail(user);
+    await user.click(await page.findByRole("button", { name: "Actions for mine" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await fill(user, page.getByLabelText("Name of mine"), "Fresh");
+    update.mockResolvedValueOnce(failed("Cannot save."));
+    await user.click(button("Save"));
+    await page.findByText("Cannot save.");
+    expect(page.queryByDisplayValue("Fresh")).toBeTruthy();
+  });
+
   test("an added model shows as added and starts a session", async () => {
     const { user, source, start } = app(startsWithClaude);
     const detail = await codexDetail(user);
@@ -1195,6 +1222,17 @@ describe("an agent's settings and models", () => {
     };
     return { page, variables, add };
   }
+
+  test("a draft variable belongs only to the agent that opened it", async () => {
+    const { user } = app();
+    const form = await (await openVariables(user)).add();
+    await fill(user, form.getByLabelText("Name"), "REGION");
+    await fill(user, form.getByLabelText("Value"), "north");
+    await user.keyboard("{Escape}");
+    act(() => openAgentSettings("claudecode", undefined));
+    await screen.findByRole("switch", { name: "Show Opus in the picker" });
+    expect(screen.queryByDisplayValue("north")).toBeNull();
+  });
 
   test("Advanced is closed at first, keeps a refused variable in its form with the reason, checks the agent again after a save, and keeps a plain variable in full", async () => {
     const { user, update, source } = app();
@@ -1300,6 +1338,19 @@ describe("the models of an agent", () => {
     return { user, source, shown, hidden };
   }
 
+  test("Escape clears a model search before it closes Settings", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const { user, shown } = await start();
+    const search = screen.getByRole("searchbox", { name: /^Search the models/ });
+    await user.type(search, "nothing");
+    expect(shown()).toEqual([]);
+    await user.keyboard("{Escape}");
+    expect(shown()).toHaveLength(some.length);
+    expect(search).toHaveProperty("value", "");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("searchbox", { name: /^Search the models/ })).toBeNull();
+  });
+
   test("are found by a word, by provider, and by being shown or starred, and stay in place when that changes", async () => {
     const { user, shown } = await start();
     const search = screen.getByRole("searchbox", { name: "Search the models of OpenCode" });
@@ -1321,6 +1372,21 @@ describe("the models of an agent", () => {
     await user.click(screen.getByRole("button", { name: "All" }));
     await user.click(screen.getByRole("button", { name: "Shown" }));
     expect(shown()).toEqual(["GPT Small"]);
+  });
+
+  test("Undo expires when another window changes model visibility", async () => {
+    const { user, source, hidden } = await start();
+    await user.click(button("Hide all, Anthropic"));
+    await screen.findByRole("button", { name: "Undo" });
+    act(() => closeSettings());
+    await act(async () => {
+      await source.updateSettings({
+        agentPreferences: { opencode: { hidden: [...hidden(), "openai/small"] } },
+      });
+    });
+    act(() => openAgentSettings("opencode", undefined));
+    await screen.findByRole("switch", { name: "Show GPT Small in the picker", checked: false });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
   test("Hide all takes what the search leaves, keeps the one new sessions start with and says so, and can be undone", async () => {

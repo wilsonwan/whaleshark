@@ -545,6 +545,21 @@ describe("a client that keeps its own list of connections", () => {
   const button = (label: string) => screen.getByRole("button", { name: label });
   const appInfo = { version: "0.0.1+abc" };
 
+  test("the first host survives a visit to Settings", async () => {
+    const machines = fakeMachines([]);
+    const desktop = readDesktop({
+      platform: "windows",
+      localServer: false,
+      machines: machines.part,
+    });
+    const { user } = renderApp({ desktop, workspace: createWorkspace(desktop) });
+    await user.type(await screen.findByRole("textbox", { name: "Host" }), "forge.test");
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("group", { name: "General" });
+    await user.keyboard("{Escape}");
+    expect(host()).toHaveProperty("value", "forge.test");
+  });
+
   test("waits for the first list, keeps the store warning and lets the person add, cancel and reopen", async () => {
     const machines = fakeMachines([], { storeProblem: "The saved connections could not be read." });
     const pending = deferred<never[]>();

@@ -81,6 +81,7 @@ export const ModelRow = memo(function ModelRow({
         >
           <Input
             name="name"
+            disabled={locked}
             aria-label={`Name of ${id}`}
             defaultValue={name === id ? "" : name}
             placeholder={id}
@@ -91,7 +92,9 @@ export const ModelRow = memo(function ModelRow({
               act(model, { kind: "stop-renaming" });
             }}
           />
-          <Button type="submit">Save</Button>
+          <Button type="submit" disabled={locked}>
+            Save
+          </Button>
         </form>
       ) : (
         <div className="flex min-w-0 flex-1 flex-col">

@@ -42,6 +42,7 @@ export interface NewSessionMemory {
   carried: { model?: PickedModel; mode?: PermissionMode };
   /** What was chosen for the message being written, which goes along to another connection. */
   prepared: {
+    ultracode?: boolean;
     model?: boolean;
     mode?: boolean;
     models?: ReadonlyMap<string, AgentChoice>;
@@ -223,7 +224,11 @@ export function followDefaults(machine: string, settings: MachineSettings) {
   writeKept(machine, next);
   const change = {
     kept: next,
-    prepared: { model: prepared.model && !!next.model, mode: prepared.mode && !!next.mode },
+    prepared: {
+      ultracode: prepared.ultracode,
+      model: prepared.model && !!next.model,
+      mode: prepared.mode && !!next.mode,
+    },
   };
   if (machine === newMachine()) remember(change);
   else if (saved.has(machine)) saved.set(machine, { ...memoryFor(machine), ...change });

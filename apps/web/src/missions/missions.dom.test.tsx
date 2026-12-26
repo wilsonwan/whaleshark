@@ -27,6 +27,30 @@ async function open(options: Parameters<typeof renderApp>[0] = {}) {
 const tab = async ({ user }: Awaited<ReturnType<typeof open>>, name: RegExp) =>
   user.click(await screen.findByRole("tab", { name }));
 
+test("a pending approval behind Settings lets Escape return to the project", async () => {
+  const { user } = await open();
+  await screen.findByRole("button", { name: "Allow" });
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Escape}");
+  expect(view().kind).toBe("mission");
+  expect(button("Allow")).toBeTruthy();
+});
+
+test("unfinished rules survive a visit to Settings", async () => {
+  const app = await open();
+  const { user } = app;
+  await tab(app, /^Rules/);
+  await user.click(button("Change Rules"));
+  const field = () => screen.getByRole("textbox", { name: "Rules" });
+  await user.clear(field());
+  await user.paste("Ask first.");
+  await user.keyboard("{Control>},{/Control}");
+  expect(screen.queryByRole("textbox", { name: "Rules" })).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(field()).toHaveProperty("value", "Ask first.");
+});
+
 test("the sessions of a project are only inside it, and it says when it needs the person", async () => {
   const { user } = renderApp({ source: friendsSource() });
   const entry = sidebar().getByRole("button", { name: title });
@@ -182,6 +206,23 @@ test("a new project cannot use the only folder when it belongs to a private sess
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
   expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
+});
+
+test("a new project survives a visit to Settings", async () => {
+  const { user } = renderApp({ source: friendsSource() });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite");
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), "Fly");
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("dialog", { name: "Command palette" });
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}");
+  await screen.findByRole("dialog", { name: "New project" });
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Kite");
+  expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty("value", "Fly");
 });
 
 test("a new project survives losing the connection before the first project starts", async () => {
