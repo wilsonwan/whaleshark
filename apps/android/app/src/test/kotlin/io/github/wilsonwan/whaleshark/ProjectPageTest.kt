@@ -179,9 +179,36 @@ class ProjectPageTest : ComputersFixture() {
         settle()
         tag("command-line").assertTextContains("make all")
         press("save-command")
+        assertEquals(JsonArray(listOf(test, build)), laptop.chosen().single()["expectedCommands"])
         val saved = laptop.chosen().single().getValue("commands").jsonArray
         assertEquals(test, saved.first())
         assertEquals(JsonPrimitive("Compile"), saved.last().jsonObject["name"])
+    }
+
+    @Test
+    fun aFailedSaveKeepsTheCommandUntilTheRetrySucceeds() = runTest {
+        val laptop =
+            shown("laptop" to listOf(atlas("a"))) {
+                    features = features + "folder-commands"
+                    failNext("projects.setChoices", "conflict", "Commands changed.")
+                }
+                .getValue("laptop")
+        open("add-command")
+        tag("command-name").performTextInput("Build")
+        tag("command-line").performTextInput("make all")
+        press("save-command")
+        tag("command-line").assertTextContains("make all")
+        tag("command-name").assertTextContains("Build")
+        compose.onNodeWithText("Commands changed.").assertExists()
+        val test = command("Test", "make test")
+        laptop.change(folder(test))
+        settle()
+        press("save-command")
+        tag("command-name").assertDoesNotExist()
+        assertEquals(
+            JsonArray(listOf(test, command("Build", "make all"))),
+            laptop.chosen().last()["commands"],
+        )
     }
 
     @Test
@@ -219,9 +246,15 @@ class ProjectPageTest : ComputersFixture() {
             laptop.chosen().single()["commands"],
         )
         open("command-1")
+        laptop.failNext("projects.setChoices", "internal", "Could not save.")
+        compose.onNodeWithText("Remove").performClick()
+        settle()
+        tag("command-name").assertTextContains("Check")
+        compose.onNodeWithText("Could not save.").assertExists()
         compose.onNodeWithText("Remove").performClick()
         settle()
         assertEquals(JsonArray(listOf(build, start)), laptop.chosen().last()["commands"])
+        tag("command-name").assertDoesNotExist()
     }
 
     @Test

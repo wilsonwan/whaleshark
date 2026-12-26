@@ -50,9 +50,14 @@ data class FolderCommand(val name: String, val line: String) {
     }
 }
 
-fun setFolderCommands(project: String, commands: List<FolderCommand>) =
+fun setFolderCommands(
+    project: String,
+    commands: List<FolderCommand>,
+    expectedCommands: List<FolderCommand>,
+) =
     choose(project) {
         putJsonArray("commands") { commands.forEach { add(it.json()) } }
+        putJsonArray("expectedCommands") { expectedCommands.forEach { add(it.json()) } }
     }
 
 private fun choose(project: String, choice: JsonObjectBuilder.() -> Unit) =

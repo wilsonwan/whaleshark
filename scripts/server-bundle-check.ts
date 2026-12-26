@@ -614,6 +614,7 @@ export async function checkServerBundle(options: {
       hello: () => {},
       output: () => {},
       changed: () => {},
+      lateCommand: () => {},
       closed: () => {},
     };
     const answered = async (): Promise<HostConnection> => {

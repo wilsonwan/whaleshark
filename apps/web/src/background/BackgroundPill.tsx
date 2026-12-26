@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionPort } from "@whaleshark/protocol";
-import { useOpenPort } from "../browser";
+import { useOpenAddress } from "../browser";
 import {
   families,
   openSession,
@@ -69,7 +69,7 @@ function Row({
   now: number;
   ports: readonly number[];
   open?: () => void;
-  openPort?: (port: number) => void;
+  openPort?: (port: number) => Promise<void>;
   /** Absent where the agent cannot stop it alone. */
   stop?: () => Promise<Outcome<void>> | undefined;
 }) {
@@ -111,7 +111,7 @@ function Row({
                 <button
                   key={port}
                   type="button"
-                  onClick={() => openPort(port)}
+                  onClick={() => void openPort(port)}
                   className="rounded-row text-accent hover:underline"
                 >
                   Port {port}
@@ -149,7 +149,22 @@ function BackgroundList({
   const connection = useConnection();
   const now = useNow();
   const ports = usePorts(session, rows);
-  const openPort = useOpenPort(session);
+  const browse = useOpenAddress(session);
+  const opening = useRef<AbortController | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => () => opening.current?.abort(), [session.id]);
+  const openPort =
+    browse &&
+    (async (port: number) => {
+      opening.current?.abort();
+      const controller = new AbortController();
+      opening.current = controller;
+      setFailed(false);
+      const opened = await browse(port, controller.signal);
+      if (controller.signal.aborted) return;
+      if (opened) onLeave();
+      else setFailed(true);
+    });
   const online = connection.source === "sample" || connection.live;
 
   function stopOf(row: BackgroundRow) {
@@ -185,16 +200,15 @@ function BackgroundList({
           now={now}
           ports={ports.flatMap(({ port, background }) => (background === row.key ? [port] : []))}
           open={openOf(row)}
-          openPort={
-            openPort &&
-            ((port) => {
-              onLeave();
-              openPort(port);
-            })
-          }
+          openPort={openPort}
           stop={stopOf(row)}
         />
       ))}
+      {failed && (
+        <li role="alert" className="text-small text-error">
+          Could not open the page.
+        </li>
+      )}
     </ul>
   );
 }

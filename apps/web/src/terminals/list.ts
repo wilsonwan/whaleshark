@@ -70,7 +70,20 @@ export function terminalList(session: string, selection: Selection) {
     if (!queue.busy) inputs.delete(key);
   }
 
+  function appeared(command: FolderCommand | undefined, before: Terminal[], next: Terminal[]) {
+    return (
+      command &&
+      next.some(
+        (t) => t.command?.line === command.line && !before.some((old) => sameTerminal(old, t)),
+      )
+    );
+  }
+
   function replace(next: Terminal[]) {
+    if (appeared(startFailure?.command, records, next)) {
+      startFailure = undefined;
+      announce("");
+    }
     const index = records.findIndex((t) => t.id === selection.id);
     if (index >= 0 && !next.some((t) => t.id === selection.id))
       selection.id = next[Math.min(index, next.length - 1)]?.id;
@@ -181,12 +194,15 @@ export function terminalList(session: string, selection: Selection) {
     notice = undefined;
     changed();
     const original = selection.id;
+    const before = records;
     const result = await active.create({ cols: 80, rows: 24 }, command);
     if (port !== active) return;
     starting = false;
     if (!result.ok) {
-      startFailure = { ...result.failure, command };
-      announce("Could not start a terminal. " + plainText(result.failure.message));
+      if (!appeared(command, before, records)) {
+        startFailure = { ...result.failure, command };
+        announce("Could not start a terminal. " + plainText(result.failure.message));
+      }
       pending = true;
     } else {
       const t = result.value.terminal;

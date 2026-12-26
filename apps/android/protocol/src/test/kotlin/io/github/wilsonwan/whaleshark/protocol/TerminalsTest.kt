@@ -24,6 +24,7 @@ internal fun compareTerminal(raw: JsonObject, read: TerminalRecord) {
         read.session,
     )
     assertEquals(text("name"), read.name)
+    assertEquals(raw["command"]?.jsonObject?.get("line")?.jsonPrimitive?.content, read.commandLine)
     assertEquals(text("title"), read.title)
     assertEquals(text("job"), read.job)
     assertEquals(text("startedBy") == "agent", read.byAgent)
@@ -40,7 +41,8 @@ class TerminalsTest {
     @Test
     fun savedCommandGoesToItsSessionExactlyAsChosen() {
         val command = FolderCommand("Build", "make all")
-        val saved = setFolderCommands("p", listOf(command)).params
+        val saved = setFolderCommands("p", listOf(command), emptyList()).params
+        assertEquals("[]", saved["expectedCommands"].toString())
         assertEquals("[{\"name\":\"Build\",\"line\":\"make all\"}]", saved["commands"].toString())
         val target = FileTarget.Session("s")
         val size = TerminalSize(80, 24)

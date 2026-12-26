@@ -14,7 +14,7 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
   async function save(commands: FolderCommand[]) {
     if (locked) return;
     setBusy(true);
-    const result = await source.setProjectChoices(project.id, { commands });
+    const result = await source.setProjectChoices(project.id, { commands, expectedCommands: rows });
     setBusy(false);
     fail(result.ok ? null : result.failure.message);
     if (result.ok) edit(null);

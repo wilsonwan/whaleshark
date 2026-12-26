@@ -204,6 +204,28 @@ class BrowserScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aFullMessageKeepsThePageOpenWhenThePictureDoesNotFit() = runTest {
+        enter()
+        go("5173/cart")
+        compose.runOnIdle {
+            val input = shell.machines.value!!.single().sessions!!.composer!!.input
+            val images =
+                List(10) { PickedFile("$it.png", 1, true) { byteArrayOf(42).inputStream() } }
+            input.attach(checkNotNull(input.attachmentTarget()), images, emptyList())
+            assertEquals(10, input.draft.chips.size)
+        }
+        tap("browser-picture")
+        settle()
+        compose.waitUntil(5000) {
+            flush()
+            compose.onAllNodesWithTag("browser-notice").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithTag("browser").fetchSemanticsNodes().isEmpty()
+        }
+        tag("browser-page").assertIsDisplayed()
+        tag("browser-notice").assertTextContains("Only 10 attachments", substring = true)
+    }
+
+    @Test
     fun aPictureGoesIntoTheMessageBox() = runTest {
         enter()
         go("5173/cart?token=1")

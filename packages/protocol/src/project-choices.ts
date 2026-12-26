@@ -50,6 +50,7 @@ export const projectChoicesMethods = {
       .object({
         project: entityIdSchema,
         commands: folderCommandsSchema.optional(),
+        expectedCommands: folderCommandsSchema.optional(),
         startAgent: newSessionAgentUpdateSchema.nullable().optional(),
         startMode: permissionModeSchema.nullable().optional(),
         icon: projectIconSchema.nullable().optional(),

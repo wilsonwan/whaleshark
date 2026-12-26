@@ -276,7 +276,10 @@ export class Forwards {
       if (!connection.directory.watching) connection.directory.watch();
       const { family } = input;
       const existing = rows.find((r) => r.remote === input.remote && r.family === family);
-      if (existing) return existing.id;
+      if (existing) {
+        if (existing.status.state === "failed") this.#start(existing, input.connection);
+        return existing.id;
+      }
       if (this.#limit(scope)) return;
       const retire = () => this.#remove(record);
       const record: Forward = {

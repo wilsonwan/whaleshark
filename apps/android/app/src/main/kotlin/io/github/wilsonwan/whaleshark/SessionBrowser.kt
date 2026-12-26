@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -57,7 +58,13 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     val needs
         get() = machine.browsers.needs
 
-    private class Page(val here: WebAddress.Here, val view: PageView)
+    private class Page(val here: WebAddress.Here, val view: PageView) {
+        val current: WebAddress.Here
+            get() {
+                val now = webAddress(view.facts.address) as? WebAddress.Here
+                return if (now?.origin == here.origin) now else here
+            }
+    }
 
     private var page by mutableStateOf<Page?>(null)
 
@@ -77,11 +84,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
         private set
 
     val address: String?
-        get() {
-            val page = page ?: return opening?.shown
-            val now = webAddress(page.view.facts.address) as? WebAddress.Here
-            return (now ?: page.here).shown
-        }
+        get() = (page?.current ?: opening)?.shown
 
     fun tooOld(connection: Connected?) = connection != null && PORT_STREAMS !in connection.features
 
@@ -150,12 +153,22 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     private suspend fun begin(here: WebAddress.Here) {
         val browsers = machine.browsers
         val made =
-            browsers.open(
-                here.origin,
-                { machine.link.openPort(online(), session, here.origin.port, here.family) },
-                { url -> leave(here, url) },
-                { page = null },
-            )
+            try {
+                browsers.open(
+                    here.origin,
+                    { machine.link.openPort(online(), session, here.origin.port, here.family) },
+                    { url -> leave(here, url) },
+                    { page = null },
+                )
+            } catch (failure: Exception) {
+                if (opening === here) {
+                    opening = null
+                    if (failure !is CancellationException)
+                        notice = "Could not open the page. Try again."
+                }
+                if (failure is CancellationException) throw failure
+                return
+            }
         if (opening !== here) {
             browsers.close(made)
             return
@@ -176,7 +189,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     fun reload() {
         val page = page ?: return
         leaving = null
-        if (page.view.facts.ended) open(page.here) else page.view.reload()
+        if (page.view.facts.ended) open(page.current) else page.view.reload()
     }
 
     fun widen() {
@@ -226,8 +239,8 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
                 ) {
                     ByteArrayInputStream(bytes)
                 }
-            input.attach(target, listOf(file), emptyList())
-            placed()
+            if (input.attach(target, listOf(file), emptyList())) placed()
+            else notice = input.attachmentErrors.firstOrNull() ?: "Could not add the picture."
         }
     }
 }

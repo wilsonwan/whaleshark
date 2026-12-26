@@ -861,3 +861,22 @@ test.each([
     );
   },
 );
+
+test("a late command exit removes the offer to run it again", async () => {
+  const command = { name: "Build", line: "make" };
+  const { user, port, terminals } = await start([command]);
+  const size = { cols: 80, rows: 24 };
+  const exited = { state: "exited" as const, exit: { code: 0, signal: null } };
+  await port.create(size, command);
+  terminals.change("sample-1", exited);
+  terminals.fail("create", { code: "terminals_unavailable", message: "Timed out" });
+  await user.click(button("Terminal commands"));
+  await user.click(await screen.findByRole("menuitem", { name: /Build/ }));
+  await screen.findByRole("button", { name: "Try again" });
+  await act(async () => {
+    await port.create(size, command);
+    terminals.change("sample-2", exited);
+  });
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByText(/Timed out/)).toBeNull();
+});

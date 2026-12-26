@@ -1,4 +1,7 @@
 import { handledShortcut } from "../test/keys";
+import { BackgroundPill } from "../background";
+import { maxMessageAttachments } from "@whaleshark/protocol";
+import { sessionDraft } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -9,7 +12,7 @@ import { readDesktop } from "../desktop/desktop";
 import { showView } from "../history/history";
 import { MachinesProvider } from "../machines";
 import { createWorkspace, type Workspace } from "../machines/workspace";
-import { SourceProvider, useSourceState } from "../sessions";
+import { ok, SourceProvider, useSourceState } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
@@ -856,7 +859,7 @@ vi.mock(import("../proofs"), async (original) => ({
   ),
 }));
 
-test("a browser mark stays with its picture in the remote session until removed or sent", async () => {
+async function startMark() {
   const current = {
     ...shown,
     session: "s06",
@@ -891,6 +894,40 @@ test("a browser mark stays with its picture in the remote session until removed 
     ok: true,
     value: { name, id: name, kind: "image", size: 5, mediaType: "image/jpeg" },
   }));
+  return { current, user, remote, emit, request, hit, upload, send };
+}
+
+test("a full message keeps the mark and comment until there is room", async () => {
+  const { current, user, remote, emit } = await startMark();
+  const draft = sessionDraft(remote, target.machine + "/" + current.session);
+  const chips = Array.from({ length: maxMessageAttachments }, (_, i) => ({
+    state: "ready" as const,
+    file: {
+      kind: "image" as const,
+      name: i + ".jpg",
+      id: String(i),
+      size: 5,
+      mediaType: "image/jpeg" as const,
+    },
+  }));
+  act(() => {
+    draft.update({ chips });
+    emit({ ...current, pointing: true });
+  });
+  await user.click(await screen.findByRole("button", { name: "Point at something" }));
+  fireEvent.click(button("Mark a place"));
+  const name = "What should be different here?";
+  await user.type(await screen.findByRole("textbox", { name }), "Keep this{Enter}");
+  await waitFor(() => expect(draft.read().failure).toContain("at most"));
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name }).value).toBe("Keep this");
+  await user.click(button("Remove 0.jpg"));
+  await user.click(button("Add to message"));
+  await screen.findByRole("button", { name: "Remove Keep this" });
+  expect(screen.queryByRole("textbox", { name })).toBeNull();
+});
+
+test("a browser mark stays with its picture in the remote session until removed or sent", async () => {
+  const { current, user, emit, request, hit, upload, send } = await startMark();
   const label = "Point at something";
   act(() => emit(current));
   expect(screen.queryByRole("button", { name: label })).toBeNull();
@@ -1063,4 +1100,59 @@ test("a terminal address waits for its session's forward and keeps the rest of t
   expect(
     await forwardAddress(browser, target, 1, url, new AbortController().signal),
   ).toBeUndefined();
+});
+
+test("a background port waits for a remote forward and lets the person retry a failed load", async () => {
+  const workspace = createWorkspace({});
+  onTestFinished(() => workspace.close());
+  onTestFinished(workspace.store.start());
+  const source = workspace.source.forMachine!(target.machine);
+  const id = target.machine + "/" + target.session;
+  await waitFor(() => expect(source.getState()?.sessions.some((s) => s.id === id)).toBe(true));
+  const session = source.getState()!.sessions.find((s) => s.id === id)!;
+  const entry = {
+    id: "dev",
+    text: "Serve",
+    kind: "command" as const,
+    since: Date.now(),
+    canStop: true,
+  };
+  vi.spyOn(source, "listPorts").mockResolvedValue(ok([{ port: 80, background: entry.id }]));
+  let loads = 0;
+  let refused = true;
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "create") return refused ? undefined : row.id;
+    if (action === "list") return snapshot;
+    return action === "load" && ++loads > 1;
+  });
+  const desktop = readDesktop({ browser: { request, onChange: () => {}, onView: () => {} } });
+  render(
+    <MachinesProvider store={workspace.store}>
+      <SetupProvider desktop={desktop}>
+        <TooltipProvider>
+          <SourceProvider source={source}>
+            <BackgroundPill session={{ ...session, background: [entry] }} />
+          </SourceProvider>
+        </TooltipProvider>
+      </SetupProvider>
+    </MachinesProvider>,
+  );
+  const user = setupUser();
+  await user.click(button("1 running"));
+  await user.click(await screen.findByRole("button", { name: "Port 80" }));
+  expect(request).toHaveBeenCalledWith({ ...target, action: "create", connection: 1, remote: 80 });
+  await screen.findByText("Could not open the page.");
+  expect(loads).toBe(0);
+  refused = false;
+  await user.click(button("Port 80"));
+  await screen.findByText("Could not open the page.");
+  expect(request).toHaveBeenCalledWith({
+    ...target,
+    action: "load",
+    connection: 1,
+    text: "http://127.0.0.1:42368/",
+  });
+  await user.click(button("Port 80"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(loads).toBe(2);
 });

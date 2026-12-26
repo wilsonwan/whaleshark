@@ -97,6 +97,14 @@ class TerminalScreenTest : ShellFixture() {
         tap("terminal-start-again")
         settle()
         assertEquals(command, fake.params("terminals.create").last()["command"])
+        fake.failNext("terminals.create", "terminals_unavailable", "Timed out")
+        choose("menu-Build")
+        settle()
+        tag("terminal-start-again").assertExists()
+        terminals.add("late", "Build")
+        terminals.exited("late", 0, command)
+        settle()
+        tag("terminal-start-again").assertDoesNotExist()
     }
 
     @Test

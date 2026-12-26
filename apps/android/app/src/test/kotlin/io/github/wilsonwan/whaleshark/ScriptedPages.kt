@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 /** Pages without a WebView, which has no profiles and no proxy here. */
 internal class ScriptedPages : PageViews {
     val made = mutableListOf<ScriptedPage>()
+    var beforeOpen: suspend () -> Unit = {}
 
     override var needs: String? = null
 
@@ -19,7 +20,10 @@ internal class ScriptedPages : PageViews {
         origin: PageOrigin,
         stream: suspend () -> PortStream,
         leaving: (url: String) -> Unit,
-    ) = ScriptedPage(origin, stream, leaving).also { made += it }
+    ): PageView {
+        beforeOpen()
+        return ScriptedPage(origin, stream, leaving).also { made += it }
+    }
 }
 
 internal class ScriptedPage(
