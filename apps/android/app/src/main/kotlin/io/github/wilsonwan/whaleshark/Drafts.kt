@@ -25,12 +25,20 @@ internal class Draft(
     val chips: List<UploadChip> = attachments.map(::UploadChip),
     val excerpts: List<Excerpt> = emptyList(),
     val returned: Draft? = null,
+    val uncertainRemoval: Boolean = false,
 ) {
     val attachments
         get() = chips.mapNotNull { it.ready }
 
     fun withChips(next: List<UploadChip>) =
-        Draft(text, attempted, chips = next, excerpts = excerpts, returned = returned)
+        Draft(
+            text,
+            attempted,
+            chips = next,
+            excerpts = excerpts,
+            returned = returned,
+            uncertainRemoval = uncertainRemoval,
+        )
 
     fun withExcerpts(next: List<Excerpt>) =
         Draft(
@@ -39,6 +47,7 @@ internal class Draft(
             chips = chips,
             excerpts = next.distinctExcerpts(),
             returned = returned,
+            uncertainRemoval = uncertainRemoval,
         )
 
     /** What goes to the agent. */
@@ -111,6 +120,7 @@ internal class Draft(
             chips = chips + added,
             excerpts = (excerpts + other.excerpts).distinctExcerpts(),
             returned = if (undoable) other.withChips(added) else other.returned,
+            uncertainRemoval = uncertainRemoval || other.uncertainRemoval,
         )
     }
 
@@ -120,6 +130,7 @@ internal class Draft(
             chips.mapNotNull { it.saved },
             excerpts,
             chips.mapNotNull { if (it.saved == null) it.pasted else null },
+            uncertainRemoval,
         )
 }
 
@@ -155,6 +166,8 @@ internal class Drafts(
     private var asides by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
     private val later = mutableStateMapOf<DraftKey, List<KeptMessage>>()
 
+    private fun hidden(key: DraftKey) = warnings[key]?.startsWith(HIDDEN_IN_DRAFT) == true
+
     fun kept(key: DraftKey) = later[key].orEmpty()
 
     fun offersLater(key: DraftKey) = key.session != null && key.request == null && canEdit(key)
@@ -174,7 +187,7 @@ internal class Drafts(
         val next = rows.filterNotTo(mutableListOf()) { it == pick }
         if (keep) {
             val at = maxOf(System.currentTimeMillis(), (rows.firstOrNull()?.at ?: 0) + 1)
-            next.add(0, KeptMessage(at, body, warnings[key] == HIDDEN_IN_DRAFT))
+            next.add(0, KeptMessage(at, body, hidden(key)))
         }
         val replacement = pick?.body?.draft() ?: Draft()
         val hidden = pick?.hidden == true
@@ -184,7 +197,7 @@ internal class Drafts(
             return it
         }
         this[key] = replacement
-        if (hidden) warnings[key] = HIDDEN_IN_DRAFT else warnings.remove(key)
+        restoreWarning(key, hidden)
         return null
     }
 
@@ -199,7 +212,7 @@ internal class Drafts(
         key: DraftKey,
         next: List<KeptMessage>,
         replacement: Draft = this[key],
-        hidden: Boolean = warnings[key] == HIDDEN_IN_DRAFT,
+        hidden: Boolean = hidden(key),
     ): String? {
         if (!offersLater(key)) return "Message unavailable"
         if (files != null) {
@@ -320,7 +333,12 @@ internal class Drafts(
             if (added.text.isEmpty()) now.text
             else now.text.removeSuffix(added.text).removeSuffix("\n\n")
         val remaining =
-            Draft(rest, chips = now.chips - added.chips.toSet(), excerpts = now.excerpts)
+            Draft(
+                rest,
+                chips = now.chips - added.chips.toSet(),
+                excerpts = now.excerpts,
+                uncertainRemoval = now.uncertainRemoval,
+            )
         setOrdinary(key, remaining)
     }
 
@@ -334,7 +352,13 @@ internal class Drafts(
                 .filterNot { it.empty }
                 .associate { saved ->
                     saved.key to
-                        SavedText(saved.text, saved.files, saved.excerpts, saved.pending)
+                        SavedText(
+                                saved.text,
+                                saved.files,
+                                saved.excerpts,
+                                saved.pending,
+                                saved.uncertainRemoval,
+                            )
                             .draft(queued = saved.edits != null)
                 } + entries
         edits =
@@ -352,7 +376,16 @@ internal class Drafts(
         origins =
             back.mapNotNull { it.origin?.let { origin -> it.key to origin } }.toMap() + origins
         restored += back.map { it.key }
-        for (draft in back) if (draft.hidden) warnings[draft.key] = HIDDEN_IN_DRAFT
+        for (draft in back) restoreWarning(draft.key, draft.hidden)
+    }
+
+    private fun restoreWarning(key: DraftKey, hidden: Boolean) {
+        val warning =
+            listOfNotNull(
+                HIDDEN_IN_DRAFT.takeIf { hidden },
+                UNCERTAIN_REMOVAL.takeIf { this[key].uncertainRemoval },
+            )
+        if (warning.isEmpty()) warnings.remove(key) else warnings[key] = warning.joinToString(" ")
     }
 
     /** Saves each change from here on, shortly after it was made. Call it after [load]. */
@@ -371,7 +404,7 @@ internal class Drafts(
         (entries.keys + asides.keys + later.keys)
             .filter { it.request == null }
             .associateWith { key ->
-                savedDraft(key, this[key], warnings[key] == HIDDEN_IN_DRAFT, kept(key))
+                savedDraft(key, this[key], hidden(key), kept(key))
             }
             .filterValues { !it.empty || it.aside != null || it.kept.isNotEmpty() }
 
@@ -395,6 +428,7 @@ internal class Drafts(
             aside = asides[key]?.saved(),
             replaces = replaces(key),
             kept = kept,
+            uncertainRemoval = draft.uncertainRemoval,
         )
     }
 
@@ -554,7 +588,8 @@ internal class Drafts(
                 }
                 else -> next + (key to draft)
             }
-        if (draft.empty && warnings[key] == HIDDEN_IN_DRAFT) warnings.remove(key)
+        if (draft.empty && hidden(key)) warnings.remove(key)
+        if (draft.uncertainRemoval && key !in warnings) warnings[key] = UNCERTAIN_REMOVAL
         if (draft.text != this[key].text) notes.remove(key)
         this[key].chips.filterNot { it in draft.chips }.forEach(UploadChip::discard)
         if (key.session == null) newEdits[key.machine] = editVersion(key) + 1

@@ -52,9 +52,11 @@ internal val EntityData.Session.choice
             ultracode,
         )
 
+internal const val LOST_REPLY = "The connection was lost. The outcome is unknown."
+
 internal fun SessionResult.Failure.displayMessage() =
     when {
-        replyLost -> "The connection was lost. The outcome is unknown."
+        replyLost -> LOST_REPLY
         code == ErrorCodes.UNSUPPORTED -> "The agent does not offer this."
         else -> message
     }
