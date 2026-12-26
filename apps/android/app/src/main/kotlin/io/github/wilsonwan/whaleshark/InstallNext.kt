@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.setup.TOO_OLD
 /** What the person can press where a computer has no server. */
 internal enum class InstallNext(val label: String, val command: ServerCommand) {
     INSTALL("Install", ServerCommand.INSTALL),
+    REPAIR("Repair server", ServerCommand.INSTALL),
     RETRY("Try again", ServerCommand.INSTALL),
     SIGN_IN("Sign in", ServerCommand.CHECK),
     CHECK("Check again", ServerCommand.CHECK),
@@ -32,7 +33,8 @@ internal enum class InstallNext(val label: String, val command: ServerCommand) {
 /** Null while there is nothing to press: an install or a look at the computer runs. */
 internal fun ServerView.installNext(): InstallNext? =
     when {
-        release == null || busy || progress.result is Outcome.Installed -> null
+        release == null || busy || !repair && progress.result is Outcome.Installed -> null
+        repair && !installFailed -> InstallNext.REPAIR
         offer?.install == true -> if (installFailed) InstallNext.RETRY else InstallNext.INSTALL
         asksSignIn -> InstallNext.SIGN_IN
         else -> InstallNext.CHECK
@@ -48,17 +50,30 @@ internal fun ServerView.whyNotInstalled(name: String): String? {
         release == null ->
             "This build of the app has no server to install. Get Whaleshark from its download page."
         busy -> null
+        repair && !installFailed -> offer?.message
         offer?.install == true && !installFailed ->
             "Whaleshark was set up on $name before, but its program is gone."
                 .takeIf { offer.replaces }
         offer != null && !offer.install ->
             if (offer.status in listOf(ServerStatus.CURRENT, ServerStatus.OLDER))
-                "The server’s files on $name are not complete. " +
-                    "Remove the folder whaleshark/server in your data folder there, then check again. " +
-                    "The data folder is ~/.local/share, or the one that XDG_DATA_HOME names."
+                "The server on $name did not answer. Check again before installing."
             else offer.message
         asksSignIn -> "$name asks you to sign in before Whaleshark can be installed."
         said == null -> null
+        repair && said.unknown ->
+            "The connection was lost. Reconnect to $name and check whether the repair finished."
+        repair && said.step == Step.INSTALL && said.exit == 4 ->
+            "The installer could not use the server folder. Update Whaleshark on this phone, then try again."
+        repair && said.step == Step.INSTALL && said.exit == 5 ->
+            "The service may still be running. Connect to it or stop it on $name, then try again."
+        repair && said.step == Step.INSTALL && said.exit == 8 ->
+            "A newer server is already on $name. Update this app."
+        repair && said.step == Step.INSTALL ->
+            "The server could not be installed. Check the service and file permissions on $name, then try again."
+        repair && said.step == Step.VERIFY ->
+            "The download was damaged. Check the connection on $name and try again."
+        repair && said.step == Step.UNPACK ->
+            "The download could not be unpacked. Check free space on $name and try again."
         said.unknown ->
             "The connection was lost during the install. It goes on once $name is reached again."
         said.step == Step.DOWNLOAD && said.message != TOO_OLD ->

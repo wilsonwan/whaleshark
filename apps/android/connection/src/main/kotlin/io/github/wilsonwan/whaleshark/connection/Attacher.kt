@@ -478,8 +478,12 @@ class Attacher(
                     if (line.exitStatus == OLD_SERVER_EXIT_STATUS) {
                         AttachResult.NotInstalled(NotInstalledReason.Old)
                     } else {
-                        failure(
-                            line.lastError ?: "${entry.name} ended the command without answering."
+                        AttachResult.Failed(
+                            cutMessage(
+                                line.lastError
+                                    ?: "${entry.name} ended the command without answering."
+                            ),
+                            programExited = line.exitStatus?.let { it in 1..254 } == true,
                         )
                     }
             }

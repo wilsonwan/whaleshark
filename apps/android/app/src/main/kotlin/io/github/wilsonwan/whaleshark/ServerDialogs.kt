@@ -49,7 +49,8 @@ internal class ServerDialogs {
 
     fun confirm(panel: ServerPanel, shown: ServerView) {
         if (panel.current() != shown || shown.busy) return
-        if (shown.offer?.replaces == true) open = OpenDialog(panel, ServerPage.CONFIRM, shown)
+        if (shown.offer?.replaces == true && !shown.repair)
+            open = OpenDialog(panel, ServerPage.CONFIRM, shown)
         else panel.sendIfCurrent(ServerCommand.INSTALL, shown)
     }
 

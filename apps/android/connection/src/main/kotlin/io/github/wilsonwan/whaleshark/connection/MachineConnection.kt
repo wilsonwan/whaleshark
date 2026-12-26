@@ -695,10 +695,13 @@ internal constructor(
     }
 
     private fun after(outcome: Outcome, retryAtOnce: Boolean): Step {
-        fun retry(state: (nextAttemptAt: Long) -> MachineState): Step {
+        fun retry(
+            target: VerifiedTarget? = null,
+            state: (nextAttemptAt: Long) -> MachineState,
+        ): Step {
             val wait = backOff.nextWait()
             return if (retryAtOnce) Step.Attempt(person = false)
-            else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true)
+            else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true, target = target)
         }
         fun awaitStart(): Step? =
             Step.Rest(connecting(false), START_RETRY, waitsForNetwork = true).takeIf {
@@ -727,10 +730,14 @@ internal constructor(
                             NOT_INSTALLED_CHECK,
                             target = outcome.target,
                         )
-                    AttachResult.NotRunning -> awaitStart() ?: retry { MachineState.NotRunning(it) }
+                    AttachResult.NotRunning ->
+                        awaitStart() ?: retry(outcome.target) { MachineState.NotRunning(it) }
                     is AttachResult.Unreachable ->
                         retry { MachineState.Failed(unreachableMessage(failure, parts.vpn), it) }
-                    is AttachResult.Failed -> retry { MachineState.Failed(failure.message, it) }
+                    is AttachResult.Failed ->
+                        retry(outcome.target) {
+                            MachineState.Failed(failure.message, it, failure.programExited)
+                        }
                 }
             is Outcome.Ended -> {
                 if (outcome.lasted) backOff.reset()

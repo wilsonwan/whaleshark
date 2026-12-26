@@ -24,7 +24,35 @@ class ScriptsTest : SetupFixture() {
         Files.createSymbolicLink(program.resolve("current").toPath(), Path.of(version))
         connected {
             shell.expect("probe")
-            assertEquals(version, probe {}.success().current?.text)
+            val facts = probe {}.success()
+            assertEquals(version, facts.current?.text)
+            assertTrue(facts.incomplete)
+        }
+    }
+
+    @Test
+    fun anAbandonedInstallGivesWayToAStoppedRepair() = loopback {
+        val job = shell.program.resolve(".update-0123456789ab")
+        assertTrue(job.mkdirs())
+        job.resolve("job").writeText("${fixtureRelease.version} person\n")
+        job.resolve("state").writeText("install")
+        Files.createSymbolicLink(shell.program.resolve(".update").toPath(), Path.of(job.name))
+        val current = shell.program.resolve("current").toPath()
+        Files.createSymbolicLink(current, Path.of("1.0.0"))
+        connected {
+            shell.expect("probe")
+            val facts = probe {}.success()
+            assertNull(facts.update)
+            assertEquals(UpdateResult.Outcome.FAILED, facts.result?.outcome)
+            assertTrue(facts.incomplete)
+            shell.expect("stage")
+            val staged = stage(Cpu.X64) {}.success()
+            shell.env["STATE"] = "inactive"
+            shell.env["STATUS"] = "3"
+            shell.expect("installIfStopped")
+            install(staged, true) {}.success()
+            assertEquals(fixtureRelease.version, Files.readSymbolicLink(current).toString())
+            assertTrue(job.isDirectory)
         }
     }
 
