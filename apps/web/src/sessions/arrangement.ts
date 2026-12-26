@@ -98,6 +98,7 @@ export function arrangeList(
     now,
     openId,
     unfolded,
+    folderRanks,
     projectOf = (id) => id,
   }: {
     grouping: Grouping;
@@ -107,6 +108,7 @@ export function arrangeList(
     openId: string | null;
     unfolded: ReadonlySet<string>;
     /** The group of a project's sessions, the same for the project on every computer. */
+    folderRanks?: ReadonlyMap<string, number>;
     projectOf?: (id: string) => string;
   },
 ): ArrangedList {
@@ -142,6 +144,8 @@ export function arrangeList(
   const inOrder = [...groups];
   if (grouping === "state")
     inOrder.sort(([a], [b]) => stateGroups.indexOf(a) - stateGroups.indexOf(b));
+  if (grouping === "project" && folderRanks?.size)
+    inOrder.sort(([a], [b]) => (folderRanks.get(a) ?? Infinity) - (folderRanks.get(b) ?? Infinity));
   for (const [group, { shown, quiet }] of inOrder) {
     if (shown.length || group !== recentGroup) entries.push({ kind: "heading", group });
     rows(group, shown);

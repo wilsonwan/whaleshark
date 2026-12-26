@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
@@ -100,7 +101,13 @@ internal fun SearchChips(
         remember(about.map { it.id to it.directory }) {
             joinProjects(about.map { it.id to it.directory })
         }
-    for (project in projects) key(project.id) {
+    val enabled =
+        about
+            .filter { it.connected?.features?.contains(FOLDER_PINS) == true }
+            .mapTo(mutableSetOf()) { it.id }
+    for (project in projects.pinsFirst(LocalReading.current.pinnedFolders, enabled)) key(
+        project.id
+    ) {
         val own = ProjectFilter(project.places.associate { it.machine to it.project.id })
         val computers = about.filter { it.id in own.places }.joinToString { it.name }
         HeaderChip(

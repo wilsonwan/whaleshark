@@ -10,7 +10,7 @@ Someone who only ever used one computer sees no difference.
 ## What is the same everywhere
 
 - The colours, the font and the code font.
-- What the sidebar shows, and in which order.
+- What the sidebar shows, including which folders you pin and in which order.
 - What the app asks before it does it.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
 - Your starred models, your saved prompts, and your personal word list for dictation.

@@ -8,6 +8,7 @@ function arranged(
   sessions: readonly Session[],
   {
     grouping = "none",
+    folderRanks = new Map<string, number>(),
     openId = null,
     unfolded = [],
     expanded = [],
@@ -16,6 +17,7 @@ function arranged(
     foldDays = 1,
   }: {
     grouping?: Grouping;
+    folderRanks?: Map<string, number>;
     openId?: string | null;
     unfolded?: string[];
     expanded?: string[];
@@ -28,6 +30,7 @@ function arranged(
   const lines = treeLines([...sessions].sort(sessionOrder(sort)), tree, new Set(expanded), openId);
   const { entries, earlier } = arrangeList(lines, tree, {
     grouping,
+    folderRanks,
     needsYouFirst,
     foldAfter: foldTime(foldDays),
     now: T0,
@@ -154,6 +157,35 @@ test("the time to fold is a choice, and can be never", () => {
   expect(arranged(sessions, { foldDays: 3 })).toEqual(["[recent]", "two", "earlier +1"]);
   expect(arranged(sessions, { foldDays: "never" })).toEqual(["[recent]", "two", "five"]);
 });
+
+test.each(["active", "newest", "name"] as const)(
+  "pinned folders precede the %s order without moving Needs you or other groups",
+  (sort) => {
+    const sessions = [
+      needing("ask", "question", T0),
+      session("a", { project: "alpha", created: 3, lastActivity: T0, title: "Z" }),
+      session("b", { project: "beta", created: 1, lastActivity: T0 - 1, title: "A" }),
+      session("c", { project: "gamma", created: 2, lastActivity: T0 - 2, title: "C" }),
+      session("d", { project: "delta", created: 4, lastActivity: T0 - 3, title: "D" }),
+    ];
+    const folderRanks = new Map([
+      ["gamma", 0],
+      ["delta", 1],
+    ]);
+    expect(arranged(sessions, { grouping: "project", sort, folderRanks })).toEqual([
+      "[needs-you]",
+      "ask",
+      "[gamma]",
+      "c",
+      "[delta]",
+      "d",
+      ...(sort === "name" ? ["[beta]", "b", "[alpha]", "a"] : ["[alpha]", "a", "[beta]", "b"]),
+    ]);
+    expect(arranged(sessions, { grouping: "state", sort, folderRanks })).toEqual(
+      arranged(sessions, { grouping: "state", sort }),
+    );
+  },
+);
 
 test("the list sorts by activity, age or name, with pinned sessions first", () => {
   const at = (created: number, lastActivity: number, title: string) => ({

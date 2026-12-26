@@ -124,11 +124,22 @@ internal fun CreateWithAgent(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            var projects = 0
-            for (source in sources) key(source.id) {
-                val sessions = source.sessions
-                if (sessions != null && source.connected != null) {
-                    val names = source.directory.projectList(null).projects
+            val available = sources.filter { it.sessions != null && it.connected != null }
+            val ranks = available.associate { source ->
+                source.id to key(source.id) { source.directory.pinRanks(source.connected) }
+            }
+            val groups =
+                folderGroups(
+                    available.map { source ->
+                        source to
+                            source.directory.projectList(null).projects.filter { it.id != null }
+                    }
+                ) { source, project ->
+                    project.id?.let { ranks[source.id]?.get(it) }
+                }
+            for ((source, names) in groups) {
+                val sessions = source.sessions ?: continue
+                key(source.id, names.first().id) {
                     if (sources.size > 1) SectionHeading(source.name)
                     val note =
                         if (sessions.automations.old) AUTOMATIONS_UPDATE
@@ -144,7 +155,6 @@ internal fun CreateWithAgent(
                         UpdateHere(sessions, Modifier.padding(horizontal = 20.dp))
                     for (project in names) {
                         val id = project.id ?: continue
-                        projects++
                         NavRow(
                             project.name,
                             "automation-project-$id",
@@ -159,7 +169,7 @@ internal fun CreateWithAgent(
                     }
                 }
             }
-            if (projects == 0)
+            if (groups.isEmpty())
                 Text("Add a folder first.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         }
     }

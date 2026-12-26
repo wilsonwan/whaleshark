@@ -1,3 +1,4 @@
+import { useFolderOrder } from "../folder-pins";
 import { Toggle } from "@base-ui/react/toggle";
 import { ListFilter } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
@@ -163,6 +164,7 @@ function Sorting() {
 }
 
 interface Option {
+  rank?: number;
   /** What is chosen: a computer's id, or the name of a project or an agent. */
   value: string;
   name: string;
@@ -174,15 +176,23 @@ function Showing() {
   const { only, toggle, setWaiting } = useShowOnly();
   const id = useId();
   const listed = ownSessions(state?.sessions).filter((row) => row.archivedAt === null);
+  const { ranks } = useFolderOrder();
   const used = new Set(listed.map((row) => row.project));
-  const byName = <Row,>(rows: readonly Row[], option: (row: Row) => Option) =>
-    [...new Map(rows.map(option).map((entry) => [entry.name, entry])).values()].sort((a, b) =>
-      a.name.localeCompare(b.name),
+  const byName = <Row,>(rows: readonly Row[], option: (row: Row) => Option) => {
+    const names = new Map<string, Option>();
+    for (const entry of rows.map(option)) {
+      if ((entry.rank ?? Infinity) <= (names.get(entry.name)?.rank ?? Infinity))
+        names.set(entry.name, entry);
+    }
+    return [...names.values()].sort(
+      (a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.name.localeCompare(b.name),
     );
+  };
   const options: Record<ShowOnlyKind, Option[]> = {
     projects: byName(
       state?.projects.filter((row) => used.has(row.id) || only.projects.has(row.name)) ?? [],
       ({ id: project, name }) => ({
+        rank: ranks.get(project),
         value: name,
         name,
         icon: <ProjectIcon project={project} name={name} />,

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -51,6 +52,36 @@ class ProjectPageTest : ComputersFixture() {
         openSettings("projects")
         press("project-row-a")
         return all
+    }
+
+    @Test
+    fun theFolderMenuMovesPinsPastMissingFoldersAndKeepsThem() = runTest {
+        shown(
+            "laptop" to
+                listOf(
+                    atlas("a"),
+                    FakeMachine.project("b", "Beta", "/code/b"),
+                    FakeMachine.settings(),
+                )
+        ) {
+            features = features + FOLDER_PINS
+        }
+        val other = "project:b"
+        val missing = "project:missing"
+        val atlas = "project:a\nshared:$SAME"
+        compose.runOnIdle { app.reading.setPins(listOf(other, missing)) }
+        fromMenu("Atlas", "pin-folder")
+        assertEquals(listOf(other, missing, atlas), app.reading.pinnedFolders)
+        press("menu-Atlas")
+        tag("menu-Move down").assertIsNotEnabled()
+        press("menu-Move up")
+        assertEquals(listOf(atlas, other, missing), app.reading.pinnedFolders)
+        press("menu-Atlas")
+        tag("menu-Move up").assertIsNotEnabled()
+        press("menu-Move down")
+        assertEquals(listOf(other, atlas, missing), app.reading.pinnedFolders)
+        fromMenu("Atlas", "pin-folder")
+        assertEquals(listOf(other, missing), app.reading.pinnedFolders)
     }
 
     private fun bases() = buildJsonObject {
@@ -246,6 +277,7 @@ class ProjectPageTest : ComputersFixture() {
             .assertDoesNotExist()
         press("menu-Atlas")
         tag("change-icon").assertDoesNotExist()
+        tag("pin-folder").assertDoesNotExist()
     }
 
     @Test

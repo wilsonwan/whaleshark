@@ -55,6 +55,15 @@ const sent = ({ requests }: Fake) =>
     );
 const told = () => screen.queryByRole("region", { name: "Your settings" });
 
+test("a folder order from one computer follows the person to another", async () => {
+  const pins = ["shared:folder:notes", "project:b"];
+  await connect([setting("sidebar.pinnedFolders", pins)]);
+  expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(pins);
+  const other = await connect([], "studio");
+  await quiet();
+  expect(sent(other)).toEqual([[["sidebar.pinnedFolders", pins]]]);
+});
+
 test("many steps of one setting go out as one message with the last", async () => {
   const server = await connect([]);
   for (const speed of [1.1, 1.2, 1.3, 1.4]) {

@@ -9,6 +9,8 @@ import kotlinx.serialization.json.put
 /** Feature of servers that tell which projects are the same on several computers. */
 const val SHARED_PROJECTS = "shared-projects"
 
+const val FOLDER_PINS = "folder-pins"
+
 private const val FOLDER = "folder:"
 
 /** The key of a project without an address, by the name of its [folder]. */

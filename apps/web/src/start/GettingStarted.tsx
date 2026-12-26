@@ -1,3 +1,4 @@
+import { useOrderedFolders } from "../folder-pins";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { composerOf, focusComposer } from "../composer";
 import { newSessionKey } from "../composer/drafts";
@@ -11,7 +12,7 @@ import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
 import { chooseTarget, memoryFor } from "../new-session";
 import { useSavedSetting } from "../saved-settings";
-import { SourceProvider, useConnection, useSource, useSourceState } from "../sessions";
+import { SourceProvider, useConnection, useSource } from "../sessions";
 import { AgentCards } from "../agents";
 import { ReadyPage } from "../computer-ready";
 import { addedIsShown, lacksLinux, useAddedComputer } from "../machines";
@@ -152,7 +153,7 @@ function Sheet({
   machine,
 }: SheetProps & { client: boolean; noLinux: boolean; machine: string | undefined }) {
   const source = useSource();
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const standing = useStanding();
   const running = standing === "running" && (!client || machine !== undefined);
   const [all] = useState(allAtFirst);

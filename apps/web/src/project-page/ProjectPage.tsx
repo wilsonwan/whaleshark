@@ -1,3 +1,4 @@
+import { FolderPin, useFolderOrder } from "../folder-pins";
 import { Ellipsis, PencilLine } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ProjectView } from "../history";
@@ -78,6 +79,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
 function Header({ entry }: { entry: JoinedProject }) {
   const root = useSource();
   const machines = useSourceState()?.machines;
+  const pinKeys = useFolderOrder().keys.get(entry.id);
   const changeAll = useChangeAll(entry);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
   const [open, setOpen] = useState<"icon" | "removal" | null>(null);
@@ -119,6 +121,7 @@ function Header({ entry }: { entry: JoinedProject }) {
             <IconButton ref={actions} label={`Actions for ${entry.name}`} icon={<Ellipsis />} />
           }
         >
+          <FolderPin pinKeys={pinKeys} />
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>

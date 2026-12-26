@@ -328,10 +328,11 @@ private fun ProjectChip(
     }
     if (open && enabled)
         ProjectSheet(
-            joinProjects(
+            orderedProjects(
+                connections,
                 connections
                     .sortedBy { it !== machine }
-                    .map { key(it.entry.id) { it.entry.id to it.directory() } }
+                    .map { key(it.entry.id) { it.entry.id to it.directory() } },
             ),
             machine,
             connections.sortedBy { it !== machine },

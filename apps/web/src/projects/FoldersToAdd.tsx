@@ -1,3 +1,4 @@
+import { useFolderOrder } from "../folder-pins";
 import { Folder } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
@@ -39,6 +40,7 @@ function useKept<T>(entries: readonly T[], idOf: (entry: T) => string): readonly
 export function FoldersToAdd({ machine, labelledBy }: { machine: string; labelledBy: string }) {
   const live = ready(useConnection());
   const all = useSourceState()?.projects ?? none;
+  const { compare } = useFolderOrder();
   const here = all.filter((project) => project.machine === machine);
   const places = useProjectPlaces(live, here);
   const bringing = useBringing();
@@ -49,7 +51,9 @@ export function FoldersToAdd({ machine, labelledBy }: { machine: string; labelle
   const offered = useKept(
     joinProjects(all).filter((entry) => !projectOn(entry, machine) && wayToBring(entry)),
     (entry) => wayToBring(entry)!.key,
-  ).filter((entry) => !names.has(wayToBring(entry)!.what.folder ?? ""));
+  )
+    .filter((entry) => !names.has(wayToBring(entry)!.what.folder ?? ""))
+    .sort(compare);
   const has = (entry: JoinedProject) =>
     here.some((project) => wayToBring(project)?.key === wayToBring(entry)!.key);
 

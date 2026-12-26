@@ -1,3 +1,4 @@
+import { useFolderOrder } from "../folder-pins";
 import { repositoryAddress, type ListedRepository } from "@whaleshark/protocol";
 import { Folder, FolderPlus, GitBranch, House } from "lucide-react";
 import {
@@ -241,11 +242,14 @@ export function FindProject({
   const canClone = snapshot.current && !disabled;
 
   const matches = words ? matchingByName(places.all, words).slice(0, mostMatches) : [];
+  const { compare } = useFolderOrder();
   const added = words
     ? matchingByName(
         projects.map(({ id: project, name, path }) => ({ id: project, name, shown: path })),
         words,
-      ).slice(0, mostMatches)
+      )
+        .sort(compare)
+        .slice(0, mostMatches)
     : [];
   const own = read.repositories.filter(
     (one) => repositoryLabel(one).toLowerCase() !== offered?.label.toLowerCase(),

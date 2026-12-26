@@ -1,5 +1,6 @@
 import { useDeliveryChoice } from "../settings";
 import { useFolderCommands, startTerminal, canCreate, terminalFocus } from "../terminals";
+import { useOrderedFolders } from "../folder-pins";
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
 import { directorySummary, machineDescription, useDesktop } from "../connection";
@@ -257,7 +258,7 @@ function unreachable(state: SourceState | undefined) {
 export function CommandPalette() {
   const { palette, fileMode } = useOverlays();
   const source = useSource();
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const machines = useMachinesStore();
   const { platform } = useDesktop();
   const deliveryChoice = useDeliveryChoice();

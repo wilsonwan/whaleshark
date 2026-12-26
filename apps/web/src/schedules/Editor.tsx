@@ -1,3 +1,4 @@
+import { useOrderedFolders } from "../folder-pins";
 import type { Schedule } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { useId, useMemo, useState } from "react";
@@ -12,7 +13,6 @@ import { modeItems, modeName, isPermissionMode, type PermissionMode } from "../p
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   useSource,
-  useSourceState,
   useSessionReference,
   type Base,
   splitId,
@@ -110,7 +110,7 @@ export function Editor({
   disabled: boolean;
 }) {
   const source = useSource();
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const creator =
     original?.createdBy.kind === "agent" ? whole(source, original.createdBy.session) : undefined;
   useSessionReference(creator);

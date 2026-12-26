@@ -149,7 +149,7 @@ internal fun rememberAutomationTarget(
     val creator = values.original?.madeBy
     val owner = creator?.let { directory.session(it)?.data as? EntityData.Session }
     val projects =
-        directory.projectList(null).projects.filter {
+        directory.orderedChoices(connection).filter {
             it.id != null && (creator == null || it.id == owner?.project)
         }
     val wanted = draft.project ?: sessions.newSession.lastProject
