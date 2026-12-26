@@ -105,6 +105,12 @@ internal fun WithSideChat(
     val ends = row?.session?.archivedAt != null || agent != null && !offers
     LaunchedEffect(ends) { if (ends) sheet.close() }
     val state = sessions.sideChat(session)
+    LaunchedEffect(state, state.showRequested, offers) {
+        if (state.showRequested && offers) {
+            state.showRequested = false
+            sheet.show()
+        }
+    }
     val speaker = row?.agentName(sessions.agents).orEmpty()
     val entry =
         remember(sheet, state, offers, speaker) {

@@ -1,3 +1,4 @@
+import { deferred } from "../test/agents";
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
@@ -29,7 +30,11 @@ const visual = (title = "Chart") => screen.getByRole("figure", { name: "Visual: 
 const button = (name: string, within_ = visual()) => within(within_).getByRole("button", { name });
 const tab = (title = "Chart") => screen.queryByRole("tab", { name: "Visual: " + title });
 
-type Report = PageStatus | { state: "attach"; url: string } | { state: "height"; height: number };
+type Report =
+  | Omit<Extract<PageEvent, { state: "selection" }>, "load">
+  | PageStatus
+  | { state: "attach"; url: string }
+  | { state: "height"; height: number };
 
 async function setup(items = [page()], browser = false) {
   const source = createMockSource({
@@ -568,4 +573,92 @@ test("a change of the app's look reaches pages at once, without a new load", asy
   act(() => writeSavedSetting("theme", "light"));
   expect(schemes()).toEqual(["light", "dark"]);
   expect(desktop.open).toHaveBeenCalledOnce();
+});
+
+test("a live page supplies only selected text, and the app names it in the draft", async () => {
+  const { show, user, report, source, loaded } = await setup();
+  const send = vi.spyOn(source, "send");
+  await loaded(1);
+  await show();
+  const words = { text: "One\nTwo", x: 0.4, top: 0.3, bottom: 0.5 };
+  report({ state: "selection", words: { ...words, x: 2 } });
+  expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+  report({ state: "selection", words });
+  expect(screen.getByRole("button", { name: "Ask in side chat" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(screen.getByRole("group", { name: "Words from the page “Chart”" })).toBeTruthy();
+  await user.type(screen.getByLabelText("Message"), "Why?{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    "s1",
+    "From the page “Chart”:\n\n> One\n> Two\n\nWhy?",
+    "start",
+  );
+});
+
+test("a selection in a prototype closes the review and opens the session's side chat", async () => {
+  const { source, user, report, loaded, show } = await setup();
+  await loaded(1);
+  await show();
+  act(() => {
+    source.write("s1", {
+      kind: "proof",
+      id: "p",
+      proof: "preview",
+      title: "Try the graph",
+      time: 1700000001000,
+      advice: "Try the filters",
+      state: "ready",
+      shows: { kind: "prototype", page: "a" },
+    });
+  });
+  await user.click(await screen.findByRole("button", { name: "Review Try the graph" }));
+  report({ state: "selection", words: { text: "Product", x: 0.5, top: 0.2, bottom: 0.3 } });
+  const review = screen.getByRole("dialog", { name: "Try the graph" });
+  await user.click(within(review).getByRole("button", { name: "Ask in side chat" }));
+  const side = await screen.findByRole("region", { name: "Side chat" });
+  expect(
+    within(side).getByRole("group", { name: "Words from the page “Chart”" }).textContent,
+  ).toContain("Product");
+  expect(screen.queryByRole("dialog", { name: "Try the graph" })).toBeNull();
+});
+
+test("asking from a wide page restores the conversation", async () => {
+  const { user, loaded, show, choose, report } = await setup();
+  await loaded(1);
+  await show();
+  await choose("Open beside");
+  await user.click(screen.getByRole("button", { name: "Make wide" }));
+  report({ state: "selection", words: { text: "River", x: 0.5, top: 0.2, bottom: 0.3 } });
+  await user.click(screen.getByRole("button", { name: "Ask about this" }));
+  expect(screen.getByRole("main", { hidden: true }).hasAttribute("inert")).toBe(false);
+  await waitFor(() =>
+    expect(document.activeElement === screen.getByLabelText("Message")).toBe(true),
+  );
+});
+
+test.each([
+  ["Ask about this", "Message"],
+  ["Ask in side chat", "Ask a quick question"],
+])("%s keeps focus in the requested chat after full screen closes", async (action, field) => {
+  const { user, loaded, show, report } = await setup();
+  await loaded(1);
+  const element = await show();
+  element.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 600, 300);
+  fireEvent.click(button("Full screen"));
+  const dialog = await screen.findByRole("dialog");
+  const closing = deferred<void>();
+  Object.defineProperty(dialog, "animate", {
+    value: () => ({ finished: closing.promise, cancel: vi.fn() }),
+  });
+  report({ state: "selection", words: { text: "River", x: 0.5, top: 0.2, bottom: 0.3 } });
+  await user.click(button(action, dialog));
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  await act(async () => closing.resolve());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(document.activeElement === screen.getByLabelText(field)).toBe(true);
+  expect(screen.getByRole("group", { name: "Words from the page “Chart”" }).textContent).toContain(
+    "River",
+  );
 });

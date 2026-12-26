@@ -13,6 +13,21 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
 class SelectionTest : ConversationFixture() {
+    @Test
+    fun pageWordsAreOnlyText() {
+        for (bad in
+            listOf(
+                "null",
+                "3",
+                "{}",
+                "[]",
+                "not JSON",
+                "\"  \"",
+                "\"${"a".repeat(16385)}\"",
+            )) assertNull(pageWords(bad))
+        assertEquals("One\nTwo", pageWords("\"One\\nTwo\""))
+    }
+
     private fun tag(value: String) = compose.onNodeWithTag(value)
 
     private fun said(seq: Int, text: String) = buildJsonObject {
@@ -60,6 +75,23 @@ class SelectionTest : ConversationFixture() {
         tag("ask-selection").performClick()
         settle()
         tag("excerpt-0").assertTextEquals("Oak")
+    }
+
+    @Test
+    fun aProofNoteNamesTheProofInTheQuestion() = runTest {
+        val message = notesMessage("Map", listOf(ProofNote(0.5, 0.5, "Bigger digits")), false)
+        val fake = open(1, { JsonObject(row(it) + ("text" to JsonPrimitive(message))) })
+        holdFirstWord("Bigger digits", useUnmergedTree = true)
+        tag("ask-selection").performClick()
+        settle()
+        tag("excerpt-0").assertTextEquals("note 1 on “Map” · Bigger")
+        tag("message").performTextInput("Why?")
+        tag("send").performClick()
+        settle()
+        assertEquals(
+            "From note 1 on “Map”:\n\n> Bigger\n\nWhy?",
+            fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
+        )
     }
 
     @Test

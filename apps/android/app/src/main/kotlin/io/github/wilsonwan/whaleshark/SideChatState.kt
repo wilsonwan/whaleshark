@@ -29,6 +29,8 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     Dictated {
     private val key = DraftKey(machine.machineId, "side-chat:$session")
 
+    var showRequested by mutableStateOf(false)
+
     var chat by mutableStateOf<SideChat?>(null)
         private set
 

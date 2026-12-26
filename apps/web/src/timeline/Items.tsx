@@ -33,9 +33,9 @@ import {
   type UserMessage,
 } from "./model";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
-import { offerPrompt } from "../composer";
+import { offerPrompt, sourceOf } from "../composer";
 import { AgentSwitchLine } from "./AgentSwitchLine";
-import { AskContext, QuoteAction, sourceOf } from "./selection";
+import { AskContext, QuoteAction } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
 import { NewsLine, NewsText } from "./NewsLine";
@@ -120,7 +120,7 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
           <p className="text-meta text-muted">{scheduled ? schedule.line : automatic}</p>
         )}
         {sender && <OriginLine label="From" origin={sender} />}
-        <div data-quote-body>
+        <div data-quote-body="">
           {sender ? (
             <p className="whitespace-pre-wrap wrap-anywhere">
               <Revealed text={item.text} controls />
@@ -233,7 +233,7 @@ function AgentMessageView({
       data-answer={item.seq}
       className="group flex min-w-0 flex-col gap-1"
     >
-      <div data-body data-quote-body className="conversation-text min-w-0">
+      <div data-body data-quote-body="" className="conversation-text min-w-0">
         <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
       </div>
       {closing && <MessageMeta item={item} now={now} />}

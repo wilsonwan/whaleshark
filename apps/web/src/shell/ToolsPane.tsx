@@ -3,6 +3,7 @@ import { Browser, useBrowserTab } from "../browser/Browser";
 import { ChangesView } from "../changes";
 import { DeviceTab, useShowsDevices } from "../devices";
 import { FilesView } from "../files";
+import { SelectionArea } from "../composer";
 import { FilePicture } from "../pictures";
 import { Maximize2, Minimize2, Plus } from "lucide-react";
 import { plainText } from "../git/paths";
@@ -121,6 +122,7 @@ const toolsTabs: readonly ToolsTabEntry[] = [
           session={session}
           branch={branch}
           Picture={FilePicture}
+          SelectionArea={SelectionArea}
           RelocateFolder={RelocateFolder}
         />
       ) : (

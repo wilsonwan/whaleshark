@@ -151,7 +151,15 @@ internal fun VisualScreen(visuals: Visuals, full: FullVisual) {
                                 page = layer?.localBoundingBoxOf(it, clipBounds = false)
                             }
                         ) {
-                            LiveFrame(visual.frame, Modifier.fillMaxSize())
+                            LiveFrame(
+                                visual.frame,
+                                Modifier.fillMaxSize(),
+                                visual.title,
+                                visuals.machine.quoteActions(
+                                    visuals.store.session,
+                                    visuals::leaveFull,
+                                ),
+                            )
                             VisualPicture(visual, travels || visual.moving)
                             Waiting(visual.state == VisualState.SHOWN)
                         }

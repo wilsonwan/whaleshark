@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -121,6 +122,65 @@ class FilesScreenTest : ShellFixture() {
         val actions =
             tag("file-entries").fetchSemanticsNode().config[SemanticsActions.CustomActions]
         compose.runOnIdle { actions.single { it.label == "Refresh" }.action() }
+    }
+
+    private suspend fun TestScope.markMarkdown(text: String = "River path\nRiver path") {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1")),
+            )
+        fake.haveSideChats()
+        fake.files.list = { fake.files.listing("", listOf("Walk.md")) }
+        fake.files.read = { params ->
+            val offset = params["offset"]?.jsonPrimitive?.int ?: 0
+            val end = minOf(text.length, offset + ProtocolLimits.MAX_FILE_PAGE_BYTES)
+            fake.files.page(
+                text.substring(offset, end),
+                start = offset.toLong(),
+                next = if (end < text.length) end.toLong() else null,
+                size = text.length.toLong(),
+            )
+        }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        repeat(3 + text.length / ProtocolLimits.MAX_FILE_PAGE_BYTES) { settle() }
+        compose.onAllNodesWithText("River path", useUnmergedTree = true)[1].performTouchInput {
+            longClick(centerLeft.copy(x = 4f))
+        }
+        settle()
+    }
+
+    @Test
+    fun clippedMarkdownOffersNeitherAction() = runTest {
+        markMarkdown("River path\nRiver path\n".padEnd(4 * 1024 * 1024 + 1, 'x'))
+        compose
+            .onNodeWithText("The rest of this file (4 MB) is not shown on the phone.")
+            .assertExists()
+        tag("ask-selection").assertDoesNotExist()
+        tag("ask-aside").assertDoesNotExist()
+    }
+
+    @Test
+    fun theMarkedMarkdownLineGoesToTheSession() = runTest {
+        markMarkdown()
+        awaitTag("selection-bar")
+        tap("ask-selection")
+        repeat(3) { settle() }
+        tag("side-chat").assertDoesNotExist()
+        tag("excerpt-0").assertTextEquals("Walk.md:2 · River")
+    }
+
+    @Test
+    fun theMarkedMarkdownLineGoesToTheSideChat() = runTest {
+        markMarkdown()
+        awaitTag("selection-bar")
+        tap("ask-aside")
+        repeat(3) { settle() }
+        compose
+            .onNode(hasTestTag("excerpt-0") and hasAnyAncestor(hasTestTag("side-chat")))
+            .assertTextEquals("Walk.md:2 · River")
     }
 
     @Test

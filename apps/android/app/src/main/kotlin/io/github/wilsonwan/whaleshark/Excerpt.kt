@@ -25,6 +25,10 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 /** How the words of an [Excerpt] are drawn in the box and written in the message. */
 internal enum class ExcerptKind(val icon: ImageVector, val write: (Excerpt) -> String) {
     QUOTE(LineIcons.quote, { it.text.lines().joinToString("\n") { line -> "> $line" } }),
+    CITED(
+        LineIcons.quote,
+        { "From ${it.source.lines().joinToString(" ")}:\n\n${QUOTE.write(it)}" },
+    ),
     /** Comments on lines, which name their places themselves. */
     COMMENTS(LineIcons.messageSquare, { it.text }),
     TERMINAL(LineIcons.squareTerminal, { "From ${it.source}:\n\n${fenced(it.text)}" }),
@@ -86,7 +90,15 @@ internal fun ExcerptChip(excerpt: Excerpt, index: Int, enabled: Boolean, remove:
                 Modifier.size(20.dp),
                 tint = colors.onSurfaceVariant,
             )
-            val words = remember(excerpt) { revealHidden(excerpt.text.oneLine()) }
+            val words =
+                remember(excerpt) {
+                    revealHidden(
+                        (if (excerpt.kind == ExcerptKind.CITED)
+                                "${excerpt.source} · ${excerpt.text}"
+                            else excerpt.text)
+                            .oneLine()
+                    )
+                }
             Text(
                 words,
                 Modifier.widthIn(max = 200.dp).testTag("excerpt-$index").semantics {

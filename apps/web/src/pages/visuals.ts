@@ -11,7 +11,7 @@ import {
   type ToolsTab,
 } from "../shell/tools-tab";
 import type { TimelineItem } from "../timeline/model";
-import type { DesktopPages, PageKey, PageStatus } from "./desktop";
+import type { DesktopPages, PageKey, PageStatus, PageWords } from "./desktop";
 import { echoMs, ReplyHeight } from "./reply-height";
 import { Surface } from "./surface";
 
@@ -41,6 +41,7 @@ export interface Visual extends Summary {
   status: PageStatus | { state: "idle" | "loading" };
   beside: boolean;
   surface?: Surface;
+  selection?: PageWords;
   /** Whether the page has been measured since it loaded. */
   shown: boolean;
   height: ReplyHeight;
@@ -56,6 +57,7 @@ export interface Full {
   from: DOMRect | null;
   /** Whether it is on its way back there. */
   closing: boolean;
+  afterClose?: (() => void) | undefined;
   /** Shown in the review of a proof, which has a dialog of its own. */
   isReviewed?: true;
 }
@@ -137,6 +139,7 @@ export class Visuals {
   }
   /** Moves a visual, and gives the page the room of its new place. */
   #moved(visual: Visual) {
+    visual.selection = undefined;
     this.#settlePlace(visual);
     if (visual.key) this.desktop?.whole(visual.key, this.#placeOf(visual) !== "reply");
     if (this.#placeOf(visual) === "reply") this.#remeasureSoon(visual);
@@ -145,6 +148,7 @@ export class Visuals {
   #release(visual: Visual) {
     if (visual.key) this.desktop?.close(visual.key);
     visual.key = undefined;
+    visual.selection = undefined;
     visual.surface?.remove();
     visual.surface = undefined;
     visual.shown = false;
@@ -153,6 +157,10 @@ export class Visuals {
   #reset(visual: Visual) {
     this.#release(visual);
     visual.status = { state: visual.removed ? "removed" : "idle" };
+  }
+  dismissSelection(visual: Visual) {
+    visual.selection = undefined;
+    this.#publish();
   }
   get(page: string) {
     return this.#visuals.get(page);
@@ -313,18 +321,18 @@ export class Visuals {
       this.#publish();
     };
   }
-  leaveFull() {
+  leaveFull(afterClose?: () => void) {
     if (!this.full || this.full.closing || this.full.isReviewed) return;
-    this.full = { ...this.full, closing: true };
+    this.full = { ...this.full, closing: true, afterClose };
     this.#publish();
   }
   closeFull() {
-    const visual = this.full?.visual;
-    if (!visual) return;
+    if (!this.full) return;
+    const { visual, afterClose } = this.full;
     this.full = null;
     this.#moved(visual);
     this.#publish();
-    setTimeout(() => this.#focusControls(visual));
+    setTimeout(afterClose ?? (() => this.#focusControls(visual)));
   }
   /** Where a full screen visual goes back to. */
   home(visual: Visual) {
@@ -454,6 +462,10 @@ export class Visuals {
       const visual = [...this.#visuals.values()].find((v) => v.key?.load === event.load);
       if (!visual) return;
       switch (event.state) {
+        case "selection":
+          if (visual.status.state !== "ready" || (!visual.selection && !event.words)) return;
+          visual.selection = event.words ?? undefined;
+          break;
         case "shortcut":
           if (event.shortcut === "escape") {
             if (this.full?.visual === visual) this.leaveFull();

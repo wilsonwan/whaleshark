@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { Excerpt } from "../composer";
+import { type Excerpt, SelectionBar } from "../composer";
 import type { Session } from "../sessions";
 import { WorkingIndicator } from "./Items";
 import { rowKey } from "./keep-rows";
@@ -8,7 +8,6 @@ import { readerRows } from "./reader";
 import { StepView, WorkView } from "./Rows";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { AskContext, QuoteAction } from "./selection";
-import { SelectionBar } from "./SelectionBar";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { useFeed } from "./use-feed";

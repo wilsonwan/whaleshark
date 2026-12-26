@@ -1,13 +1,17 @@
 import { maxQuoteLinks, type QuoteLink } from "@whaleshark/protocol";
 
+const quoted = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => "> " + line)
+    .join("\n");
+
 const kinds = {
-  quote: {
-    write: ({ text }: Excerpt) =>
-      text
-        .replace(/\r\n?/g, "\n")
-        .split("\n")
-        .map((line) => "> " + line)
-        .join("\n"),
+  quote: { write: ({ text }: Excerpt) => quoted(text) },
+  cited: {
+    write: ({ source, text }: Excerpt) =>
+      `From ${source.replace(/[\r\n]+/g, " ")}:\n\n${quoted(text)}`,
   },
   /** Comments on lines, which name their places themselves. */
   comments: { write: ({ text }: Excerpt) => text },

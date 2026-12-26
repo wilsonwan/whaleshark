@@ -1,7 +1,7 @@
+import { SelectionArea, activeRecording, finishBeforeSend, worktreeBlock } from "../composer";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { activeRecording, finishBeforeSend, worktreeBlock } from "../composer";
 import { useCapabilities } from "../new-session";
 import { agentRunning, useConnection, useSource, type Session } from "../sessions";
 import type { ProofItem } from "../timeline";
@@ -25,11 +25,13 @@ const sides = [
 
 function NoteRow({
   note,
+  title,
   number,
   isChosen,
   review,
   onChoose,
 }: {
+  title: string;
   note: Note;
   number: number;
   isChosen: boolean;
@@ -48,7 +50,13 @@ function NoteRow({
       >
         <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-mark" />
         <span className="min-w-0">
-          <span className={cx("block whitespace-pre-wrap wrap-anywhere", !text && "text-muted")}>
+          <span
+            data-quote-body={text ? `note ${number} on “${title}”` : undefined}
+            className={cx(
+              "block select-text whitespace-pre-wrap wrap-anywhere",
+              !text && "text-muted",
+            )}
+          >
             {text ? <Revealed text={text} controls /> : "Nothing written yet"}
           </span>
           <span className="block text-small text-muted wrap-anywhere">
@@ -166,6 +174,7 @@ export function ProofReview({
             <div className="[container-type:size] flex min-h-0 w-full flex-1 items-center justify-center">
               {shows.kind === "prototype" ? (
                 <PrototypeStage
+                  close={close}
                   {...stage}
                   page={shows.page}
                   chosen={chosen}
@@ -191,55 +200,58 @@ export function ProofReview({
               )}
             </div>
           </div>
-          <div className="flex max-h-1/2 shrink-0 flex-col gap-3 p-4 md:max-h-none md:w-75">
-            <div className="flex items-start gap-2">
-              <Dialog.Title className="min-w-0 flex-1 pt-1 text-title wrap-anywhere">
-                <Revealed text={title} />
-              </Dialog.Title>
-              <Dialog.Close render={<IconButton label="Close" icon={<X />} />} />
-            </div>
-            <p className="wrap-anywhere">
-              <Revealed text={advice} />
-            </p>
-            <p className="text-small text-muted">
-              {notes.length >= maxNotes
-                ? `One message takes at most ${maxNotes} notes.`
-                : shows.kind === "prototype"
-                  ? "Try it. Choose Mark it to mark a place."
-                  : shows.kind === "video"
-                    ? "Press on the picture to mark a place. The video stops there."
-                    : "Press on the picture to mark a place."}
-            </p>
-            <ol
-              aria-label="Notes"
-              className="-mx-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1"
-            >
-              {notes.map((note, index) => (
-                <NoteRow
-                  key={note.id}
-                  note={note}
-                  number={index + 1}
-                  isChosen={note === chosen}
-                  review={review}
-                  onChoose={() => choose(note)}
-                />
-              ))}
-            </ol>
-            <div role="alert" className="text-small text-error wrap-anywhere empty:hidden">
-              {failure}
-            </div>
-            <div>
-              <Button
-                variant="primary"
-                focusableWhenDisabled
-                disabled={!!blocked || isSending}
-                title={blocked}
-                onClick={send}
+          <SelectionArea session={session} close={close}>
+            <div className="flex max-h-1/2 shrink-0 flex-col gap-3 p-4 md:max-h-none md:w-75">
+              <div className="flex items-start gap-2">
+                <Dialog.Title className="min-w-0 flex-1 pt-1 text-title wrap-anywhere">
+                  <Revealed text={title} />
+                </Dialog.Title>
+                <Dialog.Close render={<IconButton label="Close" icon={<X />} />} />
+              </div>
+              <p data-quote-body={`the proof “${title}”`} className="select-text wrap-anywhere">
+                <Revealed text={advice} />
+              </p>
+              <p className="text-small text-muted">
+                {notes.length >= maxNotes
+                  ? `One message takes at most ${maxNotes} notes.`
+                  : shows.kind === "prototype"
+                    ? "Try it. Choose Mark it to mark a place."
+                    : shows.kind === "video"
+                      ? "Press on the picture to mark a place. The video stops there."
+                      : "Press on the picture to mark a place."}
+              </p>
+              <ol
+                aria-label="Notes"
+                className="-mx-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1"
               >
-                {hasNotes ? "Send my notes" : "Take it"}
-              </Button>
+                {notes.map((note, index) => (
+                  <NoteRow
+                    key={note.id}
+                    note={note}
+                    title={title}
+                    number={index + 1}
+                    isChosen={note === chosen}
+                    review={review}
+                    onChoose={() => choose(note)}
+                  />
+                ))}
+              </ol>
+              <div role="alert" className="text-small text-error wrap-anywhere empty:hidden">
+                {failure}
+              </div>
+              <div>
+                <Button
+                  variant="primary"
+                  focusableWhenDisabled
+                  disabled={!!blocked || isSending}
+                  title={blocked}
+                  onClick={send}
+                >
+                  {hasNotes ? "Send my notes" : "Take it"}
+                </Button>
+              </div>
             </div>
-          </div>
+          </SelectionArea>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

@@ -79,6 +79,10 @@ words as a quote above your question. Press the cross on a label to leave it out
 Press a quote in your sent message to go back to the answer. Whaleshark loads earlier messages if
 it needs to and marks the answer for a moment. This works in a side chat too.
 
+You can also ask about words in the plan, a Markdown file once it has loaded in Files, a proof note
+or a page the agent made. The quote tells the agent where the words came from, including the line
+numbers for a file.
+
 ## Change what you asked
 
 Every message of yours has a menu. On the desktop, point at the message and press **More**. On the

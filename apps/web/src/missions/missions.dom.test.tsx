@@ -1,3 +1,5 @@
+import { reviewOf, resetReviews } from "../proofs";
+import { markWords } from "../test/selection";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
@@ -221,3 +223,31 @@ test("send and go to next opens an unread session from the coordinator chat", as
   await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
   await waitFor(() => expect(view()).toEqual({ kind: "session", id: "mine" }));
 });
+
+test.each(["Ask about this", "Ask in side chat"])(
+  "mission proof quotes open the part for %s",
+  async (action) => {
+    resetReviews();
+    const note = reviewOf("pairing", "card").mark({ x: 0.5, y: 0.5, frame: "", picture: "after" })!;
+    note.words.update({ text: "Bigger digits" });
+    const { user } = await open();
+    await user.click(await screen.findByRole("button", { name: "Look" }));
+    const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
+    markWords(review.getByText("Bigger digits"));
+    await user.click(review.getByRole("button", { name: action }));
+    expect(view()).toEqual({ kind: "session", id: "pairing" });
+    const target =
+      action === "Ask about this"
+        ? screen
+        : within(await screen.findByRole("region", { name: "Side chat" }));
+    expect(
+      await target.findByRole("group", { name: "Words from note 1 on “Pairing a phone”" }),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        document.activeElement ===
+          target.getByLabelText(action === "Ask about this" ? "Message" : "Ask a quick question"),
+      ).toBe(true),
+    );
+  },
+);

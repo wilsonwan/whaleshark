@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,20 +70,24 @@ internal fun PlaceLine(place: String) {
 internal fun ProofScreen(review: ProofReview) {
     val proofs = review.machine.proofs
     BackHandler { proofs.close() }
-    Page(
-        remember(review) { revealHidden(review.proof.title).text },
-        proofs::close,
-        Modifier.testTag("proof-review"),
-        bottom = { ReviewEnd(review) },
+    CompositionLocalProvider(
+        LocalQuotes provides review.machine.quoteActions(review.session, proofs::close)
     ) {
-        Column(Modifier.fillMaxSize().padding(top = 16.dp, bottom = 8.dp)) {
-            when (val shows = review.proof.shows) {
-                ProofShows.Picture -> PictureReview(review, ProofPicture.PICTURE)
-                ProofShows.Comparison -> ComparisonReview(review)
-                is ProofShows.Prototype -> PrototypeReview(review, shows)
-                is ProofShows.Video -> VideoReview(review, shows)
+        Page(
+            remember(review) { revealHidden(review.proof.title).text },
+            proofs::close,
+            Modifier.testTag("proof-review"),
+            bottom = { ReviewEnd(review) },
+        ) {
+            Column(Modifier.fillMaxSize().padding(top = 16.dp, bottom = 8.dp)) {
+                when (val shows = review.proof.shows) {
+                    ProofShows.Picture -> PictureReview(review, ProofPicture.PICTURE)
+                    ProofShows.Comparison -> ComparisonReview(review)
+                    is ProofShows.Prototype -> PrototypeReview(review, shows)
+                    is ProofShows.Video -> VideoReview(review, shows)
+                }
+                if (review.open == null) NoteList(review)
             }
-            if (review.open == null) NoteList(review)
         }
     }
 }
@@ -200,7 +205,12 @@ private fun ColumnScope.PrototypeReview(review: ProofReview, shows: ProofShows.P
                 },
     ) {
         Box(it) {
-            LiveFrame(frame, Modifier.fillMaxSize())
+            LiveFrame(
+                frame,
+                Modifier.fillMaxSize(),
+                visual.title,
+                LocalQuotes.current.takeUnless { review.marking },
+            )
             Waiting(shown)
         }
     }
@@ -233,11 +243,13 @@ private fun NoteList(review: ProofReview) {
             ) {
                 Pin(index + 1)
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        remember(note.text) { revealHidden(note.text) },
-                        inlineContent = marks,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Selectable(source = { "note ${index + 1} on “${review.proof.title}”" }) {
+                        Text(
+                            remember(note.text) { revealHidden(note.text) },
+                            inlineContent = marks,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                     PlaceLine(note.placeText())
                 }
             }

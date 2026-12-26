@@ -1,3 +1,4 @@
+import type { SelectionArea as QuoteArea } from "../composer";
 import { type ComponentType, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { agentRunning } from "../sessions/current";
 import type { Session } from "../sessions";
@@ -12,11 +13,13 @@ export function FilesView({
   session,
   branch,
   Picture,
+  SelectionArea,
   RelocateFolder,
 }: {
   session: Session;
   branch?: string;
   Picture: ComponentType<FilePictureProps>;
+  SelectionArea: typeof QuoteArea;
   RelocateFolder: typeof FolderRecovery;
 }) {
   const { store, connection } = useFiles(session.id, branch);
@@ -73,7 +76,9 @@ export function FilesView({
         )}
       </div>
       {store.file ? (
-        <Viewer store={store} file={store.file} session={session.id} Picture={Picture} />
+        <SelectionArea key={store.file.path} session={session}>
+          <Viewer store={store} file={store.file} session={session.id} Picture={Picture} />
+        </SelectionArea>
       ) : null}
     </>
   );

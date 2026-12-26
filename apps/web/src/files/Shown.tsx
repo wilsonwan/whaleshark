@@ -71,10 +71,12 @@ export function Shown({
   file,
   store,
   format,
+  quotable,
 }: {
   file: OpenFile;
   store: FilesStore;
   format: "markdown" | "csv" | "tsv";
+  quotable: boolean;
 }) {
   const text = file.text;
   const table = useMemo(
@@ -88,7 +90,10 @@ export function Shown({
   if (!complete) return null;
   if (!table)
     return (
-      <div className="min-h-0 flex-1 overflow-auto p-2 select-text">
+      <div
+        data-quote-body={quotable ? file.path : undefined}
+        className="min-h-0 flex-1 overflow-auto p-2 select-text"
+      >
         <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
       </div>
     );
