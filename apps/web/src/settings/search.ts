@@ -225,7 +225,7 @@ export function findSettings(
 /** The rows of the Keyboard shortcuts page whose names, other words or keys match. */
 export const findShortcuts = (query: string): SettingsItem[] =>
   query.trim()
-    ? shortcutGroups(commands, query).flatMap((group) =>
+    ? shortcutGroups(commands, query, true).flatMap((group) =>
         group.shortcuts.map(({ name }) => ({ page: "shortcuts" as const, name })),
       )
     : [];

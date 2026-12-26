@@ -10,6 +10,11 @@ import {
 } from "@whaleshark/protocol";
 
 const prefix = "whaleshark.setting.";
+// Earlier versions send unknown names under the settings prefix to every connected server.
+const shortcutsKey = "whaleshark.keyboard.shortcuts";
+const storageKey = (name: string) => (name === "keyboard.shortcuts" ? shortcutsKey : prefix + name);
+const settingName = (key: string) =>
+  key === shortcutsKey ? "keyboard.shortcuts" : key.slice(prefix.length);
 const deviceKey = "whaleshark.device";
 
 const hex = (bytes: number) =>
@@ -52,10 +57,10 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
   let device: string | undefined;
 
   function text(name: string): string | null {
-    const held = unsaved.get(prefix + name);
+    const held = unsaved.get(storageKey(name));
     if (held !== undefined) return held;
     try {
-      return storage().getItem(prefix + name);
+      return storage().getItem(storageKey(name));
     } catch {
       return null;
     }
@@ -64,10 +69,10 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
   function put(name: string, next: string): boolean {
     let saved = true;
     try {
-      storage().setItem(prefix + name, next);
-      unsaved.delete(prefix + name);
+      storage().setItem(storageKey(name), next);
+      unsaved.delete(storageKey(name));
     } catch {
-      unsaved.set(prefix + name, next);
+      unsaved.set(storageKey(name), next);
       saved = false;
     }
     announce(name);
@@ -75,9 +80,9 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
   }
 
   function remove(name: string) {
-    unsaved.delete(prefix + name);
+    unsaved.delete(storageKey(name));
     try {
-      storage().removeItem(prefix + name);
+      storage().removeItem(storageKey(name));
     } finally {
       announce(name);
     }
@@ -112,12 +117,12 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     },
 
     names(): string[] {
-      const names = new Set([...unsaved.keys()].map((key) => key.slice(prefix.length)));
+      const names = new Set([...unsaved.keys()].map(settingName));
       try {
         const stored = storage();
         for (let index = 0; index < stored.length; index++) {
           const key = stored.key(index);
-          if (key?.startsWith(prefix)) names.add(key.slice(prefix.length));
+          if (key === shortcutsKey || key?.startsWith(prefix)) names.add(settingName(key));
         }
       } catch {
         return [...names];
@@ -174,9 +179,9 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
       if (key === null) {
         unsaved.clear();
         for (const listener of listeners) listener("");
-      } else if (key.startsWith(prefix)) {
+      } else if (key === shortcutsKey || key.startsWith(prefix)) {
         unsaved.delete(key);
-        announce(key.slice(prefix.length));
+        announce(settingName(key));
       }
     },
   };

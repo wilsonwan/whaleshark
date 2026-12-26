@@ -268,3 +268,12 @@ test("after Got it, neither the next connection nor another computer tells again
   expect(readSavedSetting("theme")).toBe("dark");
   expect(told()).toBeNull();
 });
+
+test("a connected computer cannot replace shortcuts or receive the ones chosen here", async () => {
+  const server = await connect([setting("keyboard.shortcuts", { "session.new": "Alt+J" })]);
+  expect(readSavedSetting("keyboard.shortcuts")).toEqual({});
+  writeSavedSetting("keyboard.shortcuts", { "session.new": "Ctrl+J" });
+  writeSavedSetting("theme", "dark");
+  await quiet();
+  expect(sent(server)).toEqual([[["theme", "dark"]]]);
+});

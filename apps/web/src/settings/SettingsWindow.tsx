@@ -1,4 +1,5 @@
 import { useDeliveryChoice } from "./scope";
+import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, Search } from "lucide-react";
 import { AwayBar } from "../composer";
 import { useDesktop } from "../connection";
@@ -34,6 +35,7 @@ const listBesideFrom = 760;
 const pageColumn = "mx-auto w-full max-w-[920px]";
 
 export function SettingsWindow({ inUse }: { inUse: string }) {
+  useSavedSetting("keyboard.shortcuts");
   const { settings, setting } = useOverlays();
   const source = useSource();
   const [lastPage, setLastPage] = useState<SettingsPage>(settings ?? "general");

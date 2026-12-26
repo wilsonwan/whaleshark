@@ -16,6 +16,8 @@ export function KeyHint({ className, children }: { className?: string; children:
 }
 
 const shortKeys: Record<string, string> = {
+  Up: "↑",
+  Down: "↓",
   Left: "←",
   Right: "→",
   PageUp: "PgUp",
@@ -26,7 +28,7 @@ const shortKeys: Record<string, string> = {
 export function KeyCaps({ keys }: { keys: string }) {
   return (
     <kbd className="inline-flex shrink-0 gap-1">
-      {keys.split("+").map((key) => (
+      {keys.split(/\+(?=.)/).map((key) => (
         <KeyHint key={key} className="min-w-5 justify-center">
           {shortKeys[key] ?? key}
         </KeyHint>

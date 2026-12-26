@@ -153,6 +153,7 @@ function RegionToggle({
   shown: boolean;
   unavailable?: string;
 }) {
+  useSavedSetting("keyboard.shortcuts");
   const command = commandById(toggleCommands[region]);
   if (unavailable)
     return (
@@ -344,6 +345,7 @@ function ControlCluster({
 }
 
 function HistoryButtons() {
+  useSavedSetting("keyboard.shortcuts");
   useHistory();
   const back = commandById("history.back");
   const forward = commandById("history.forward");
@@ -370,6 +372,7 @@ function HistoryButtons() {
 }
 
 function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
+  useSavedSetting("keyboard.shortcuts");
   const palette = commandById("palette.open");
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
@@ -395,7 +398,9 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       <div className="mx-(--sidebar-inset) mb-1.5 flex shrink-0 items-center gap-1">
         <Button
           aria-label={newSession.title}
-          title={`${newSession.title} (${newSession.shortcut})`}
+          title={
+            newSession.shortcut ? `${newSession.title} (${newSession.shortcut})` : newSession.title
+          }
           onClick={() => runCommand(newSession)}
           className={cx(
             "@container flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-line bg-control px-2.5",
@@ -405,9 +410,11 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
         >
           <Plus />
           <span className="min-w-0 truncate">{newSession.title}</span>
-          <KeyHint className="ml-auto bg-transparent px-0 @max-[9.75rem]:hidden">
-            {newSession.shortcut}
-          </KeyHint>
+          {newSession.shortcut && (
+            <KeyHint className="ml-auto bg-transparent px-0 @max-[9.75rem]:hidden">
+              {newSession.shortcut}
+            </KeyHint>
+          )}
         </Button>
         <IconButton
           label="Add folder"

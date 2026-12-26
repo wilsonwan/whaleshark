@@ -1849,3 +1849,22 @@ describe("the browser microphone", () => {
     },
   );
 });
+
+test("hold follows the new dictation key and ignores releases of the old keys", async () => {
+  const { start, finish } = await setup([]);
+  act(() => {
+    writeSavedSetting("dictation.shortcut", "hold");
+    writeSavedSetting("keyboard.shortcuts", { "session.dictate": "Alt+J" });
+  });
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "j", altKey: true });
+  });
+  expect(start).toHaveBeenCalledOnce();
+  fireEvent.keyUp(window, { key: "Control" });
+  fireEvent.keyUp(window, { key: "d" });
+  expect(finish).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.keyUp(window, { key: "Alt" });
+  });
+  expect(finish).toHaveBeenCalledOnce();
+});

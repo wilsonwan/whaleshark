@@ -80,3 +80,18 @@ test.each(["setItem", "both"])(
     expect(readSavedSetting("readAloud.speed")).toBe(refused === "both" ? 1 : 1.25);
   },
 );
+
+test("shortcuts survive a restart outside the keys earlier versions sync and follow other windows", () => {
+  const choices = { "layout.sidebar": "Ctrl+J", "session.new": null };
+  writeSavedSetting("keyboard.shortcuts", choices);
+  resetSavedSettings();
+  expect(readSavedSetting("keyboard.shortcuts")).toEqual(choices);
+  expect(localStorage.getItem(key("keyboard.shortcuts"))).toBeNull();
+  const { result } = renderHook(() => useSavedSetting("keyboard.shortcuts"));
+  const name = "whaleshark.keyboard.shortcuts";
+  localStorage.setItem(name, JSON.stringify({ value: {} }));
+  act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key: name }));
+  });
+  expect(result.current[0]).toEqual({});
+});

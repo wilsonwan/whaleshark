@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -127,6 +128,8 @@ describe("command palette", () => {
     ]);
     const option = screen.getByRole("option", { name: /Side panel/ });
     expect(within(option).getByText("Ctrl+Alt+B").closest("kbd")).toBeTruthy();
+    act(() => writeSavedSetting("keyboard.shortcuts", { "layout.tools": "Ctrl+J" }));
+    expect(within(option).getByText("Ctrl+J").closest("kbd")).toBeTruthy();
   });
 
   test("Escape closes it without running anything, and it is empty when it opens again", async () => {

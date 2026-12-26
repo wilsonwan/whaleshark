@@ -1,6 +1,7 @@
+import { useCommandShortcut } from "../commands";
 import { LoaderCircle, Mic, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { dictationShortcut, ongoingSound } from "../dictation";
+import { ongoingSound } from "../dictation";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { SoundBars } from "../ui/SoundBars";
@@ -112,6 +113,7 @@ export function DictationControls({
   sendShowsWork?: boolean;
   onPress: () => void;
 }) {
+  const dictationShortcut = useCommandShortcut("session.dictate");
   const loading = useModelLoading(bar);
   const active = running(bar);
   const listening = hearsMicrophone(bar) ? bar.kind : undefined;

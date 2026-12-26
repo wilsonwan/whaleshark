@@ -1,4 +1,4 @@
-import { readSavedSetting } from "../saved-settings/store";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { openSettings } from "./overlays";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -128,6 +128,17 @@ describe("sheets", () => {
 
 describe("panes", () => {
   beforeEach(useFastClock);
+
+  test("a tooltip follows the shortcut while it is open", async () => {
+    const { user } = renderApp();
+    const toggle = button("Tools pane", region("Main")!);
+    await user.tab();
+    act(() => toggle.focus());
+    await screen.findByText("Ctrl+Alt+B");
+    act(() => writeSavedSetting("keyboard.shortcuts", { "layout.tools": "Ctrl+J" }));
+    expect((await screen.findByText("Ctrl+J")).closest("kbd")).toBeTruthy();
+    expect(screen.queryByText("Ctrl+Alt+B")).toBeNull();
+  });
 
   test("the tools pane toggle and Ctrl+Alt+B show and hide the tools pane, and the toggle's tooltip shows the shortcut", async () => {
     const { user } = renderApp();

@@ -15,12 +15,16 @@ export interface KeyCombo {
 const modifiers = new Set(["ctrl", "alt", "shift"]);
 
 const namedKeys: Record<string, string> = {
+  up: "arrowup",
+  down: "arrowdown",
+  space: " ",
   left: "arrowleft",
   right: "arrowright",
 };
 
 export function parseShortcut(shortcut: string): KeyCombo {
   const parts = shortcut.split("+");
+  if (shortcut === "+" || shortcut.endsWith("++")) parts.pop();
   const written = (parts.at(-1) === "" ? "+" : parts.at(-1)!).toLowerCase();
   const key = namedKeys[written] ?? written;
   const held = new Set(parts.slice(0, -1).map((part) => part.toLowerCase()));
@@ -68,7 +72,8 @@ export function eventKey(event: Pick<KeyboardEvent, "key" | "code">): string | u
 export type KeyEventLike = Pick<
   KeyboardEvent,
   "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
->;
+> &
+  Partial<Pick<KeyboardEvent, "getModifierState">>;
 
 export function matchesShortcut(event: KeyEventLike, shortcut: string): boolean {
   const combo = parseShortcut(shortcut);
@@ -83,7 +88,8 @@ export function matchesShortcut(event: KeyEventLike, shortcut: string): boolean 
 
 /** The event without Shift, on a keyboard that has the sign it gives only together with Shift. */
 export function withoutShift(event: KeyEventLike): KeyEventLike | undefined {
-  if (!event.shiftKey || !/^[!-/:-@[-`{-~]$/.test(event.key)) return undefined;
+  if (!event.shiftKey || !/^[!-/:-@[-`{-~]$/.test(event.key) || eventKey(event) !== event.key)
+    return undefined;
   const { key, code, ctrlKey, altKey, metaKey } = event;
   return { key, code, ctrlKey, altKey, metaKey, shiftKey: false };
 }
