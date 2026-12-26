@@ -184,6 +184,36 @@ test("a new project cannot use the only folder when it belongs to a private sess
   expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
 });
 
+test("a new project survives losing the connection before the first project starts", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  const form = () => within(screen.getByRole("dialog", { name: "New project" }));
+  await user.type(form().getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(form().getByRole("textbox", { name: "Goal" }), "Book a lesson.");
+  await user.click(form().getByRole("button", { name: "Models, limits and rules" }));
+  const rules = form().getByRole("textbox", { name: "Rules" });
+  await user.clear(rules);
+  await user.type(rules, "Ask first.");
+  act(() =>
+    source.missions!.sync({
+      source: "server",
+      state: { state: "connecting", machine: "local", socket: "demo" },
+      machine: null,
+      live: false,
+      tooOld: false,
+    }),
+  );
+  const start = () => form().getByRole("button", { name: "Start" });
+  expect(start().hasAttribute("disabled")).toBe(true);
+  act(() => source.missions!.sync({ source: "sample" }));
+  expect(start().hasAttribute("disabled")).toBe(false);
+  expect(form().getByDisplayValue("Ask first.")).toBeTruthy();
+  expect(form().getByDisplayValue("Kite school")).toBeTruthy();
+  expect(form().getByDisplayValue("Book a lesson.")).toBeTruthy();
+});
+
 test("a new project needs a title, a goal and a folder, and starts at once", async () => {
   const source = createMockSource({
     projects: [project("p1", "whale"), project("p2", "website")],
