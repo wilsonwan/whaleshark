@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { createMachinesStore } from "../machines";
 import { currentView, getHistory, renderApp } from "../test/app";
@@ -26,9 +26,10 @@ const view = () => currentView(getHistory());
 async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> = {}) {
   const serverId = "22222222-0000-4000-8000-000000000000";
   const rows = [localSummary(), sshSummary(forgeId, "Forge", undefined, { serverId })];
-  const store = createMachinesStore(fakeMachines(rows).part);
+  const machines = fakeMachines(rows);
+  const store = createMachinesStore(machines.part);
   const here = createMockSource({ projects: [project("p1")], sessions: mine, timelines });
-  const there = friendsSource();
+  let there = friendsSource();
   const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
   const stop = store.start();
   onTestFinished(() => {
@@ -37,8 +38,24 @@ async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> =
   });
   const { user } = renderApp({ source: source.root });
   await machinesConnected(source.root, 2);
-  return { user, here, there };
+  const reconnect = () => {
+    act(() => machines.set([rows[0]!, { ...rows[1]!, active: false }]));
+    there = friendsSource();
+    act(() => machines.set(rows));
+  };
+  return { user, here, there, reconnect };
 }
+
+test("a project stays in the sidebar after reconnecting its computer", async () => {
+  const { reconnect, there } = await onForge([]);
+  expect(await sidebar().findByRole("button", { name: title })).toBeTruthy();
+  await act(async () => {
+    await there.missions!.call("missions.archive", { id: missionId, archived: true });
+  });
+  expect(sidebar().queryByRole("button", { name: title })).toBeNull();
+  reconnect();
+  expect(await sidebar().findByRole("button", { name: title })).toBeTruthy();
+});
 
 const stateOf = (source: ReturnType<typeof friendsSource>, session: string) =>
   source.getState()?.sessions.find(({ id }) => id === session)?.state;

@@ -42,6 +42,7 @@ export {
   useSessionReference,
   useSource,
   useSourceState,
+  useMachineStores,
   type WorktreeCheck,
   type WorktreeDefaults,
   type WorktreeDetails,

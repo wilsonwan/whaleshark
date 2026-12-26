@@ -45,6 +45,7 @@ export function useAutomatic(
   source: SessionSource,
   state: SourceState | undefined,
   project: string | null,
+  requestInputs: readonly unknown[],
 ) {
   const linked = useLinked();
   const picture = useSyncExternalStore<ReturnType<LinkedComputers["picture"]> | undefined>(
@@ -66,7 +67,7 @@ export function useAutomatic(
   const own = [...seats].find(([, { machine }]) => machine.id === source.machineId)?.[0];
   const asked = own !== undefined && shares(own) ? own : [...seats.keys()].find(shares);
   const available = !!linked && !!forMachine && asked !== undefined;
-  useLayoutEffect(() => stop, [project, available, stop]);
+  useLayoutEffect(() => stop, [project, requestInputs, available, stop]);
   if (!available) return undefined;
 
   /** Undefined when the person stopped it, and a text when no computer can take it. */

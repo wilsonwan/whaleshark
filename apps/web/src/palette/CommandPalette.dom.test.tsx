@@ -787,19 +787,56 @@ describe("the names of automations", () => {
     updatedAt: 2,
     disabledReason: null,
   };
-  const row: Entity = {
+  const row = {
     kind: "schedule",
     id,
     seq: 1,
     data: { enabled: false, updatedAt: 2, nextDueAt: null, lastRun: null },
-  };
+  } satisfies Entity;
+
+  test("are searchable after reconnecting the same computer", async () => {
+    const { user, computers, list, workspace } = openApp(["Kiln"], ([one]) => {
+      one!.connect(["schedule-checks"]);
+      one!.answers["directory.subscribe"] = () => ({
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [machine("Kiln", 1), row],
+      });
+      one!.answers["schedules.get"] = () => ({ schedule });
+    });
+    const kiln = computers[0]!;
+    const search = async () => {
+      await machinesConnected(workspace.source, 1);
+      expect(workspace.source.forMachine!(kiln.connection).schedules!.snapshot().rows.has(id)).toBe(
+        true,
+      );
+      await openPalette(user);
+      await user.paste("herons");
+    };
+    await search();
+    await waitFor(() => expect(titles()).toContain(schedule.name));
+    await user.keyboard("{Escape}");
+    await closed();
+    vi.spyOn(kiln, "summary").mockReturnValueOnce({ ...kiln.summary(), active: false });
+    act(list);
+    await machinesConnected(workspace.source, 0);
+    act(list);
+    await search();
+    await waitFor(() => expect(titles()).toContain(schedule.name));
+  });
 
   async function chooseAutomation() {
     const { fake, source } = await liveSource({ entities: [row] });
-    const connect = async (connection: number) => {
+    const connect = async (connection: number, entities: Entity[] = []) => {
       act(() => fake.setState(connectedState(connection, "0.0.0", ["schedule-checks"])));
       await act(async () =>
-        fake.subscribed(connection, { epoch: "e1", seq: 1, reset: false, entities: [] }),
+        fake.subscribed(connection, {
+          epoch: "e1",
+          seq: entities.at(-1)?.seq ?? 1,
+          reset: false,
+          entities,
+        }),
       );
     };
     await connect(2);
@@ -826,6 +863,19 @@ describe("the names of automations", () => {
     await connect(3);
     await answer(result({ schedule }, 3));
     expect(titles()).toEqual([schedule.name]);
+  });
+
+  test("are refreshed when renamed while disconnected", async () => {
+    const { fake, user, connect, answer } = await chooseAutomation();
+    await answer(result({ schedule }, 2));
+    expect(titles()).toEqual([schedule.name]);
+    act(() => fake.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    const renamed = { ...schedule, name: "Count the otters", updatedAt: 3 };
+    await connect(3, [{ ...row, seq: 2, data: { ...row.data, updatedAt: renamed.updatedAt } }]);
+    expect(titles()).not.toContain(schedule.name);
+    await answer(result({ schedule: renamed }, 3));
+    await user.paste("otters");
+    expect(titles()).toEqual([renamed.name]);
   });
 
   test("are read again when the palette opens after a refused read", async () => {

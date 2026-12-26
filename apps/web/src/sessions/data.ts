@@ -1,3 +1,4 @@
+import { defaultMachine } from "./default-machine";
 import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
@@ -43,6 +44,7 @@ import {
   createElement,
   useContext,
   useEffect,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
@@ -870,6 +872,31 @@ export function useSource(): SessionSource {
 export function useSourceState(): SourceState | undefined {
   const source = useSource();
   return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+export function useMachineStores<T>(select: (source: SessionSource) => T | undefined) {
+  const source = useSource();
+  const state = useSourceState();
+  const stores: { machine: string; store: T }[] = [];
+  const add = (machine: string, part: SessionSource) => {
+    const store = select(part);
+    if (store !== undefined) stores.push({ machine, store });
+  };
+  if (source.forMachine) {
+    for (const { id } of state?.machines ?? []) add(id, source.forMachine(id));
+  } else {
+    add(source.machineId ?? defaultMachine(state?.filter, state?.machines), source);
+  }
+  const [previous, setPrevious] = useState(stores);
+  if (
+    stores.length === previous.length &&
+    stores.every(
+      ({ machine, store }, i) => previous[i]!.machine === machine && previous[i]!.store === store,
+    )
+  )
+    return previous;
+  setPrevious(stores);
+  return stores;
 }
 
 const noSubscription = () => () => {};
