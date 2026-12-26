@@ -280,6 +280,10 @@ internal fun UserText(
                 ) {
                     Revealed(file.description())
                 }
+                val folder = LocalSessionFolder.current
+                val machine = remember(folder) { folder.newFiles?.invoke()?.machine }
+                if (machine != null && isMediaName(file.name))
+                    MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }
             quotes.forEachIndexed { index, quote ->
                 before[index]?.let { Text(it, style = style) }

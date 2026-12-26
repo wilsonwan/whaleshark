@@ -303,6 +303,11 @@ file that is left out because it likely holds a secret stands below the button, 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
 
+## Play sound and video
+
+Press **Play** in **Files**, on an attachment or under a file the agent names. You can move along
+the line while the file loads, even from another computer, or save it if your device cannot play it.
+
 ## Look at pictures
 
 A session shows the pictures you sent and the pictures from your folder that the agent puts in an

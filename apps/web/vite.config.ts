@@ -5,7 +5,7 @@ import { licenceList } from "../../scripts/licences/vite-plugin.ts";
 import { withheldGrammars } from "../../scripts/licences/withheld-grammars.ts";
 
 const productionPolicy =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob: 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
 export default defineConfig({
   base: "./",
   build: {
@@ -41,12 +41,17 @@ export default defineConfig({
       },
     },
   ],
-  worker: { format: "es", plugins: () => [withheldGrammars()] },
+  worker: {
+    format: "es",
+    rollupOptions: { output: { entryFileNames: "[name]-[hash].js" } },
+    plugins: () => [withheldGrammars()],
+  },
   server: {
     host: "127.0.0.1",
     headers: {
+      "Service-Worker-Allowed": "/",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob:; connect-src 'self' ws://127.0.0.1:*; base-uri 'none'",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob: 'self'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:*; base-uri 'none'",
     },
   },
 });

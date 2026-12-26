@@ -15,7 +15,14 @@ import { bestMatches } from "./files-find-match.ts";
 import { locate } from "./files-locate.ts";
 import { readImageFile, type ImagePage, type ImageStart } from "./images.ts";
 import { listFolder } from "./files-list.ts";
-import { readBuildFile, readFile, readHtmlFile, readPictureFile } from "./files-read.ts";
+import {
+  readBytes,
+  withFile,
+  readBuildFile,
+  readFile,
+  readHtmlFile,
+  readPictureFile,
+} from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
 import type { RunGit } from "./git-run.ts";
@@ -38,6 +45,7 @@ export interface FilesOptions {
 
 type FilesMethod =
   | "images.read"
+  | "media.read"
   | "files.list"
   | "files.read"
   | "files.search"
@@ -130,6 +138,31 @@ export class Files {
         unloggedCode: errorCode.notFound,
       },
       (call) => readFile(call, params, maxBytes, opened),
+    );
+  }
+
+  media(session: string, path: string, offset: number, length: number, known?: string) {
+    return this.#call(
+      "media.read",
+      { session },
+      {
+        timeLimitMs: filesTimeLimitMs,
+        timedOutMessage: "The file took longer than 10 seconds to read.",
+        unloggedCode: errorCode.notFound,
+      },
+      (call) =>
+        withFile(call, path, async (file, stat) => {
+          const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
+          const size = Number(stat.size);
+          const changed = () => new MethodError(errorCode.changed, "This file changed on disk.");
+          if (known !== undefined && known !== version) throw changed();
+          const wanted = Math.max(0, Math.min(length, size - offset));
+          const bytes = await readBytes(call, file, offset, wanted);
+          const after = await call.fs(() => file.stat());
+          if (bytes.length !== wanted || after.size !== stat.size || after.mtimeNs !== stat.mtimeNs)
+            throw changed();
+          return { size, version, data: bytes.toString("base64") };
+        }),
     );
   }
 

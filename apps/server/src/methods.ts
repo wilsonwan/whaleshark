@@ -1739,6 +1739,14 @@ function serverHandlers(
           : params,
       ),
     "computer.use": readUse,
+    "media.read": async ({ source, offset, length, version }) => {
+      if ("session" in source)
+        return files.media(source.session, source.path, offset, length, version);
+      if (version !== undefined && version !== source.attachment)
+        throw new MethodError(errorCode.changed, "This attachment changed.");
+      const { size, bytes } = await attachments.readPart(source.attachment, offset, length);
+      return { size, version: source.attachment, data: bytes.toString("base64") };
+    },
     "ports.list": async ({ session }) => {
       const { path } = await gitTargets.workingFolder({ session });
       const agents = join(parts.dataDir, agentRecordsFolder);
@@ -1785,6 +1793,10 @@ function serverHandlers(
         { ...params, audio: params.audio === true && !!call.features?.includes(audioFeature) },
         call.transfers,
       ),
+    "attachments.cancelUpload": ({ transfer }, call) => {
+      attachments.cancelUpload(transfer, call.transfers);
+      return {};
+    },
     "attachments.read": (params) => attachments.read(params.id),
     "files.search": async (params, call) => {
       const search = new AbortController();

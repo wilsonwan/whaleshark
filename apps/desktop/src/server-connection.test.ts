@@ -538,6 +538,23 @@ describe("uploads", () => {
     return { connection, socket };
   }
 
+  test("an unreadable upload drops just its own request", async () => {
+    const { connection, socket } = await start();
+    const read = vi.fn(async () => new Uint8Array());
+    expect(await connection.upload(params, read, 1, "local")).toMatchObject({
+      outcome: "error",
+      message: "The file could not be read. Attach it again.",
+    });
+    expect(read).toHaveBeenCalledWith(0, 1);
+    expect(socket.frames).toHaveLength(0);
+    const reply = connection.upload(params, async () => Uint8Array.of(5), 2, "local");
+    await settle();
+    expect(socket.frames[0]!.data[0]).toBe(5);
+    const attachment = { ...params, id: "a1", kind: "file", mediaType: null };
+    socket.send({ type: "reply", id: socket.requests().at(-1)!.id, result: { attachment } });
+    expect(await reply).toMatchObject({ outcome: "result" });
+  });
+
   test("the largest allowed file travels in order on the transfer named in the request", async () => {
     const { connection, socket } = await start();
     const bytes = new Uint8Array(maxFileBytes);

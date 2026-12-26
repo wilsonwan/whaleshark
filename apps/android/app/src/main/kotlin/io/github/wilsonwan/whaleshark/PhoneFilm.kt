@@ -20,11 +20,20 @@ import kotlin.math.roundToInt
 private const val END_MS = 100L
 
 /** Plays an MP4 file with Android's own player. */
-internal class PhoneFilm(file: File) : Film {
+internal class PhoneFilm private constructor(source: (MediaPlayer) -> Unit) : Film {
+    constructor(file: File) : this({ it.setDataSource(file.path) })
+
+    constructor(data: android.media.MediaDataSource) : this({ it.setDataSource(data) })
+
+    override var duration by mutableStateOf(0L)
+        private set
+
     private val player = MediaPlayer()
     private var view: TextureView? = null
     private var surface: Surface? = null
-    private var prepared = false
+    override var prepared by mutableStateOf(false)
+        private set
+
     private var ended = false
     private var wanted = 0L
     private var plays = false
@@ -40,11 +49,15 @@ internal class PhoneFilm(file: File) : Film {
             when {
                 broken || ended -> null
                 !prepared -> wanted
-                else -> player.currentPosition.toLong()
+                else -> {
+                    if (duration <= 0) duration = player.duration.toLong()
+                    player.currentPosition.toLong()
+                }
             }
 
     init {
         player.setOnPreparedListener {
+            duration = it.duration.toLong()
             prepared = true
             seek(wanted)
             if (plays) play()
@@ -61,8 +74,10 @@ internal class PhoneFilm(file: File) : Film {
             true
         }
         try {
-            player.setDataSource(file.path)
+            source(player)
             player.prepareAsync()
+        } catch (_: IllegalArgumentException) {
+            broken = true
         } catch (_: IOException) {
             broken = true
         }
@@ -84,9 +99,9 @@ internal class PhoneFilm(file: File) : Film {
 
     override fun seek(ms: Long) {
         wanted = ms
-        if (!usable) return
-        ended = ms >= player.duration
-        val last = (player.duration - END_MS).coerceAtLeast(0)
+        if (!usable || duration <= 0) return
+        ended = ms >= duration
+        val last = (duration - END_MS).coerceAtLeast(0)
         player.seekTo(ms.coerceAtMost(last), MediaPlayer.SEEK_CLOSEST)
     }
 

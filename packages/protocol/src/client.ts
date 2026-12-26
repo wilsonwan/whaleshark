@@ -43,6 +43,7 @@ import { MessageReader } from "./reader.ts";
 import { hubReachFeature } from "./hub.ts";
 import { grownItemsFeature } from "./grown-items.ts";
 import {
+  cancelUploadFeature,
   compatible,
   featuresInUse,
   phoneDoorFeature,
@@ -376,7 +377,13 @@ export class ClientConnection {
    * `unsentBytes` option.
    */
   upload(
-    file: { name: string; bytes: Uint8Array },
+    file:
+      | { name: string; bytes: Uint8Array }
+      | {
+          name: string;
+          size: number;
+          read: (offset: number, length: number) => Promise<Uint8Array>;
+        },
     options: CallOptions = {},
   ): Promise<Result<"attachments.upload">> {
     const unsentBytes = this.#options.unsentBytes?.bind(this.#options);
@@ -388,22 +395,26 @@ export class ClientConnection {
     let transfer = 0;
     do transfer = 1 + Math.floor(Math.random() * maxUploadTransfer);
     while (this.#uploads.has(transfer));
-    const params = { name: file.name, size: file.bytes.length, transfer };
+    const size = "bytes" in file ? file.bytes.length : file.size;
+    const params = { name: file.name, size, transfer };
     if (!this.#opened || this.#end || options.signal?.aborted) {
       return this.call("attachments.upload", params, options);
     }
     this.#uploads.add(transfer);
     let settled = false;
     let wake: (() => void) | undefined;
-    const reply = this.call("attachments.upload", params, options);
+    const failure = new AbortController();
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, failure.signal])
+      : failure.signal;
+    const reply = this.call("attachments.upload", params, { ...options, signal });
     const result = reply.finally(() => {
       settled = true;
       this.#uploads.delete(transfer);
       wake?.();
     });
     const write = async () => {
-      const { bytes } = file;
-      for (let offset = 0; offset < bytes.length;) {
+      for (let offset = 0; offset < size;) {
         if (settled || this.#end) return;
         if (unsentBytes() >= maxUploadUnsentBytes) {
           const drained = this.#untilDrained();
@@ -412,8 +423,32 @@ export class ClientConnection {
           wake = undefined;
           continue;
         }
-        const end = Math.min(offset + maxDataBytes, bytes.length);
-        this.#write(encodeDataFrame(transfer, bytes.subarray(offset, end)));
+        const end = Math.min(offset + maxDataBytes, size);
+        let data: Uint8Array;
+        if ("bytes" in file) data = file.bytes.subarray(offset, end);
+        else {
+          try {
+            data = await file.read(offset, end - offset);
+            if (data.length !== end - offset)
+              throw new Error("The file changed while it was being read.");
+          } catch (cause) {
+            if (settled || signal.aborted || this.#end) return;
+            if (this.#features.includes(cancelUploadFeature))
+              void this.call("attachments.cancelUpload", { transfer }).catch((error: unknown) => {
+                if (!(error instanceof CallError)) this.#finish({ kind: "closed" }, true, error);
+              });
+            const problem = new CallError({
+              kind: "error",
+              code: errorCode.invalidParams,
+              message: "The file could not be read. Attach it again.",
+            });
+            problem.cause = cause;
+            failure.abort(problem);
+            return;
+          }
+          if (settled || signal.aborted || this.#end) return;
+        }
+        this.#write(encodeDataFrame(transfer, data));
         offset = end;
       }
     };

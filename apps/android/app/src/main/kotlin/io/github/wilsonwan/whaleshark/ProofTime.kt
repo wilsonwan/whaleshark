@@ -67,7 +67,7 @@ internal fun ProofControls(
     }
 
 @Composable
-private fun TimeLine(
+internal fun TimeLine(
     at: Long,
     duration: Long,
     moments: List<Long>,

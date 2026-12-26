@@ -1,3 +1,4 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 import { type FileName, linkedFile } from "./file-names";
@@ -139,6 +140,15 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         const address = attr(token, "src");
         const href = normalizeLink(address);
         const alt = plainText(token.children);
+        const media = linkedFile(address);
+        if (media && mediaTypeFor(media.name)) {
+          push({
+            type: "file",
+            file: media,
+            children: [{ type: "text", value: alt || media.name }],
+          });
+          break;
+        }
         const path = paragraph && stack.length === 0 ? picturePath(address) : null;
         if (path !== null) {
           const name = path.slice(path.lastIndexOf("/") + 1);

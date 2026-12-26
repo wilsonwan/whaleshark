@@ -1,3 +1,4 @@
+import { stream } from "../media";
 import { createForgeServerSource } from "../forge/server-source";
 import { createProjectIcons } from "../projects/icon-store";
 import { browserKey, createFavorites } from "../new-session/favorites";
@@ -1880,7 +1881,11 @@ export function createServerSource(
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal) => {
       const outcome = await onMachine<"attachments.upload">(() =>
-        server.upload({ name, size: bytes.byteLength }, bytes, signal),
+        server.upload(
+          { name, size: "size" in bytes ? bytes.size : bytes.byteLength },
+          bytes,
+          signal,
+        ),
       );
       return outcome.outcome === "result"
         ? ok(outcome.result.attachment)
@@ -1893,6 +1898,41 @@ export function createServerSource(
       return outcome.outcome === "result"
         ? ok(outcome.result.attachment)
         : { ok: false, failure: failureOf(outcome) };
+    },
+    openMedia: async (source, name, known) => {
+      if (state.state !== "connected" || !announces("media"))
+        return failed("This file is not available.");
+      const { machine, connection } = state;
+      const first = await call(
+        "media.read",
+        { source, offset: 0, length: 1, ...(known && { version: known }) },
+        (result) => result,
+      );
+      if (!first.ok) return first;
+      const { size, version } = first.value;
+      try {
+        return ok(
+          await stream(
+            { source, name, size, version },
+            machine,
+            connection,
+            async (offset, length) => {
+              if (state.state !== "connected" || state.connection !== connection)
+                throw new Error("The connection changed.");
+              const page = await call(
+                "media.read",
+                { source, offset, length, version },
+                (result) => result,
+              );
+              if (!page.ok || page.value.version !== version || page.value.size !== size)
+                throw new Error("Could not read the file.");
+              return Uint8Array.from(atob(page.value.data), (char) => char.charCodeAt(0));
+            },
+          ),
+        );
+      } catch {
+        return failed("Could not open the file.");
+      }
     },
     readRecording: (id) =>
       call("attachments.read", { id }, ({ data }) =>

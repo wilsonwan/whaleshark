@@ -228,6 +228,18 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         Text("This file changed on disk.")
         Action("Reload", "file-reload") { files.reload() }
     }
+    if (book.version != null && isMediaName(book.path) && MEDIA in connection?.features.orEmpty()) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            MediaFile(
+                files.machine,
+                MediaSource.File(files.session, book.path),
+                book.path,
+                book.version,
+            )
+            Text(fileSize(book.size), style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
     if (shown != null && shown != FileView.Svg) return ShownText(files, book, shown)
     if (book.kind != ContentKind.TEXT || shown == FileView.Svg) {
         val notice =

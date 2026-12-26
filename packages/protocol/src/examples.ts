@@ -4527,6 +4527,8 @@ const attachmentsUpload = {
   ],
 };
 
+const cancelUpload = { params: [{ transfer: 1 }], result: [{}] };
+
 const attachmentsRead = {
   params: [{ id: recordingId }],
   result: [
@@ -6109,6 +6111,13 @@ const recordExamples = {
   },
 };
 const imageExamples = {
+  "media.read": {
+    params: [
+      { source: { session: sessionId, path: "song.wav" }, offset: 0, length: 262144 },
+      { source: { attachment: "a1" }, version: "a1", offset: 7, length: 2 },
+    ],
+    result: [{ version: "a1", size: 9, data: "AQI=" }],
+  },
   "images.favicon": {
     params: [{ host: "example.com" }],
     result: [{ icon: null }, { icon: { type: "image/png", data: "iVBORw0KGgo=" } }],
@@ -6982,6 +6991,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("terminals.read", 785, terminalsRead.params),
     ...requests("terminals.close", 780, terminalsClose.params),
     ...requests("attachments.upload", 790, attachmentsUpload.params),
+    ...requests("attachments.cancelUpload", 9430, cancelUpload.params),
     ...requests("attachments.read", 795, attachmentsRead.params),
     ...requests("pullRequests.watch", 3930, pullWatch.params),
     ...requests("pullRequests.get", 1810, pullGet.params),
@@ -6993,6 +7003,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("images.favicon", 9440, imageExamples["images.favicon"].params),
     ...requests("images.read", 9400, imageExamples["images.read"].params),
+    ...requests("media.read", 9420, imageExamples["media.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
     ...Object.entries(deviceExamples).flatMap(([name, { params }], index) =>
       requests(name as MethodName, 31300 + index * 10, params),
@@ -7185,6 +7196,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(785, terminalsRead.result),
     ...replies(780, terminalsClose.result),
     ...replies(790, attachmentsUpload.result),
+    ...replies(9430, cancelUpload.result),
     ...replies(3930, pullWatch.result),
     refusal(
       3939,
@@ -7205,6 +7217,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...replies(9440, imageExamples["images.favicon"].result),
     ...replies(9400, imageExamples["images.read"].result),
+    ...replies(9420, imageExamples["media.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
     ...Object.values(deviceExamples).flatMap(({ result }, index) =>
       replies(31300 + index * 10, result),
@@ -8438,6 +8451,7 @@ export const methodExamples: Record<
   "terminals.resize": terminalsResize,
   "terminals.close": terminalsClose,
   "attachments.upload": attachmentsUpload,
+  "attachments.cancelUpload": cancelUpload,
   "attachments.read": attachmentsRead,
   "pages.list": pagesList,
   "pages.read": pagesRead,

@@ -1351,3 +1351,17 @@ test("an older computer's branch cannot displace newer titles from another compu
     11, 10, 9, 8, 7, 6, 5, 4, 3, 2,
   ]);
 });
+
+test("media reads stay on the owning computer for both session files and uploads", async () => {
+  const { source, parts } = await mock();
+  const here = vi.spyOn(parts[0]!, "openMedia");
+  const there = vi.spyOn(parts[1]!, "openMedia");
+  const remote = source.forMachine(forgeId);
+  await remote.openMedia({ session: key, path: "sound.wav" }, "sound.wav", "v1");
+  await remote.openMedia({ attachment: "a1" }, "take.webm");
+  expect(there.mock.calls).toEqual([
+    [{ session: raw, path: "sound.wav" }, "sound.wav", "v1"],
+    [{ attachment: "a1" }, "take.webm"],
+  ]);
+  expect(here).not.toHaveBeenCalled();
+});

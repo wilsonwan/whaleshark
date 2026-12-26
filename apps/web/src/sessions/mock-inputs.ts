@@ -109,7 +109,7 @@ export function mockUploads(limit: number) {
   }
 
   const upload: SessionSource["upload"] = async (name, bytes, signal) => {
-    const size = bytes.byteLength;
+    const size = "size" in bytes ? bytes.size : bytes.byteLength;
     const params = attachmentsUploadParamsSchema.safeParse({ name, size, transfer: 1 });
     if (!params.success)
       return failed(describeIssue(params.error, "params"), errorCode.invalidParams);
@@ -120,7 +120,9 @@ export function mockUploads(limit: number) {
     uploading--;
     if (signal.aborted) return failed(appFailures.connection_lost);
     if (!makeRoom(size)) return failed(storageFullText, errorCode.storageFull);
-    const mediaType = imageType(bytes);
+    const mediaType = imageType(
+      "size" in bytes ? new Uint8Array(await bytes.slice(0, 12).arrayBuffer()) : bytes,
+    );
     if (mediaType && size > maxImageBytes) {
       return failed(`An image is at most ${mebibytes(maxImageBytes)}`, errorCode.invalidParams);
     }
@@ -135,7 +137,8 @@ export function mockUploads(limit: number) {
       size,
     };
     mark([attachment], "pending");
-    if (mediaType) {
+    if (mediaType && "size" in bytes) pictures.set(id, URL.createObjectURL(bytes));
+    else if (mediaType && "byteLength" in bytes) {
       const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
       pictures.set(id, `data:${mediaType};base64,${btoa(text)}`);
     }

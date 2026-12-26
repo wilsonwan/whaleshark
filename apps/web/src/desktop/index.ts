@@ -4,6 +4,7 @@ export {
   type DesktopSetup,
   type Progress,
   readDesktop,
+  startupDesktop,
   type SetupReply,
   type SetupReport,
 } from "./desktop";

@@ -1,3 +1,5 @@
+import { mediaTypeFor } from "@whaleshark/protocol";
+import { MediaFile } from "../sessions";
 import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import {
@@ -159,6 +161,38 @@ export function Viewer({
       setCopyFailed(true);
     }
   };
+  const content =
+    file.kind !== "text" ? (
+      file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
+        <Picture
+          key={file.version}
+          session={session}
+          path={file.path}
+          version={file.version}
+          otherwise={hidden}
+        />
+      ) : (
+        hidden
+      )
+    ) : file.version === undefined ? null : shown === "svg" ? (
+      <Picture
+        key={file.version}
+        session={session}
+        path={file.path}
+        version={file.version}
+        otherwise={<RawFallback store={store} />}
+      />
+    ) : shown ? (
+      <Shown file={file} store={store} format={shown} quotable={isQuotable(file)} />
+    ) : (
+      <>
+        {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
+        <Lines file={file} store={store} />
+        {file.truncated ? (
+          <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
+        ) : null}
+      </>
+    );
   return (
     <section
       aria-label={plainText(file.path)}
@@ -202,36 +236,18 @@ export function Viewer({
         ) : null}
         {file.beyond ? <p>This line is beyond what can be shown here.</p> : null}
       </div>
-      {file.kind !== "text" ? (
-        file.kind === "binary" && file.version !== undefined && isPictureName(file.path) ? (
-          <Picture
-            key={file.version}
+      {file.version !== undefined && mediaTypeFor(file.path) ? (
+        <div className="min-h-0 overflow-auto p-2">
+          <MediaFile
             session={session}
             path={file.path}
+            name={file.path.split("/").at(-1)!}
             version={file.version}
-            otherwise={hidden}
+            otherwise={content}
           />
-        ) : (
-          hidden
-        )
-      ) : file.version === undefined ? null : shown === "svg" ? (
-        <Picture
-          key={file.version}
-          session={session}
-          path={file.path}
-          version={file.version}
-          otherwise={<RawFallback store={store} />}
-        />
-      ) : shown ? (
-        <Shown file={file} store={store} format={shown} quotable={isQuotable(file)} />
+        </div>
       ) : (
-        <>
-          {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
-          <Lines file={file} store={store} />
-          {file.truncated ? (
-            <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
-          ) : null}
-        </>
+        content
       )}
     </section>
   );

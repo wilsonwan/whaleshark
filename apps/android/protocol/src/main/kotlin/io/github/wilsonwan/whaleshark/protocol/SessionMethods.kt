@@ -230,6 +230,7 @@ object SessionMethods {
     val gitCommits = SessionMethod("git.commits", ::readBranchCommits)
     val gitBaseFiles = SessionMethod("git.baseFiles", ::readBranchChanges)
     val readImage = SessionMethod("images.read", ::readImagePage)
+    val readMedia = SessionMethod("media.read", ::readMediaPage)
     val listPorts = SessionMethod("ports.list", ::readPorts)
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
@@ -508,6 +509,7 @@ object SessionMethods {
                 GitWrites.writeMessage,
                 worktreeFolder,
                 readImage,
+                readMedia,
                 listPorts,
                 usageReport,
                 usageLimits,

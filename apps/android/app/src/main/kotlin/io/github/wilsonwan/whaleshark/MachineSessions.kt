@@ -76,6 +76,7 @@ internal class MachineSessions(
     /** Keeps the videos of proofs on this phone while the app runs. */
     lateinit var proofVideos: ProofVideos
 
+    var mediaFilms: (android.media.MediaDataSource) -> Film = { PhoneFilm(it) }
     var films: (File) -> Film = { PhoneFilm(it) }
 
     /** Whether the sentences of a video are read aloud on this phone. */

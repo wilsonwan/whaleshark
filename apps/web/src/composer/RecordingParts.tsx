@@ -1,8 +1,7 @@
-import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lengthText } from "../dictation/wav";
 import { useSource } from "../sessions";
-import { IconButton } from "../ui/IconButton";
+import { PlaybackButton } from "../ui/PlaybackButton";
 import type { Chip } from "./drafts";
 
 const unreadable = "The recording could not be played.";
@@ -82,11 +81,11 @@ export function PlayButton({ chip, onFailure }: { chip: Chip; onFailure: (text: 
     }
   }
   const length = chipLength(chip);
-  const name = `${playing ? "Pause" : "Play"} the recording${length === undefined ? "" : `, ${lengthText(length)}`}`;
+  const name = `the recording${length === undefined ? "" : `, ${lengthText(length)}`}`;
   return (
-    <IconButton
+    <PlaybackButton
       label={name}
-      icon={playing ? <Pause /> : <Play />}
+      playing={playing}
       disabled={chip.state === "failed" && !chip.clip}
       onClick={() => void toggle()}
     />

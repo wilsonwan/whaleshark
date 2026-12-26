@@ -106,6 +106,22 @@ describe("the machines part of the desktop interface", () => {
   });
 });
 
+test("a streamed upload answers one slice request and removes its listener", async () => {
+  const read = vi.fn(async () => new ArrayBuffer(2));
+  ipcRenderer.invoke.mockImplementationOnce(async (_, params, key) => {
+    const handler = ipcRenderer.on.mock.calls.find(
+      ([channel]) => channel === serverChannels.uploadPart,
+    )![1];
+    handler({}, key, 7, 10, 2);
+    await vi.waitFor(() => expect(ipcRenderer.send).toHaveBeenCalled());
+    expect(ipcRenderer.send).toHaveBeenCalledWith(serverChannels.uploadPart, 7, new ArrayBuffer(2));
+    return "answer";
+  });
+  await exposed.server!.upload!({ name: "a", size: 12 }, read, 1, "local", 2);
+  expect(read).toHaveBeenCalledWith(10, 2);
+  expect(ipcRenderer.off).toHaveBeenCalledWith(serverChannels.uploadPart, expect.any(Function));
+});
+
 test("uploads and cancellations carry the call id and machine, and oversized buffers never reach IPC", async () => {
   const params = { name: "n", size: maxFileBytes };
   const bytes = new ArrayBuffer(maxFileBytes);

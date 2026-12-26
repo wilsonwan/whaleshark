@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.first
  * that meant no file is asked for again when a text wants it later.
  */
 @Stable
-internal class NamedFiles(private val machine: MachineSessions, private val session: String) {
+internal class NamedFiles(val machine: MachineSessions, val session: String) {
     /** What the server said of a name: the [path] of its file, or null for none. */
     class Known(val path: String?, val at: TimeMark)
 

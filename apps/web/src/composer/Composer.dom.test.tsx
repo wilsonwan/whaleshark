@@ -1478,7 +1478,8 @@ describe("attachments", () => {
     expect(upload).toHaveBeenCalledOnce();
     const [name, bytes] = upload.mock.calls[0]!;
     expect(name).toBe("Pasted text.txt");
-    expect(new TextDecoder().decode(bytes)).toBe(long);
+    if ("size" in bytes) expect(await bytes.text()).toBe(long);
+    else expect(new TextDecoder().decode(bytes)).toBe(long);
     field().setSelectionRange(1, 2);
     await user.click(control("Pasted text"));
     const dialog = await screen.findByRole("dialog", { name: "Pasted text" });

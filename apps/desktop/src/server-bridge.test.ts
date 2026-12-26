@@ -64,7 +64,7 @@ function setup() {
       machine: "local",
       reason: "timeout" as const,
     })),
-    upload: vi.fn(async () => ({
+    upload: vi.fn(async (_params: unknown, _bytes: unknown) => ({
       outcome: "failure" as const,
       machine: "local",
       reason: "timeout" as const,
@@ -97,6 +97,22 @@ function setup() {
 }
 
 describe("the server bridge", () => {
+  test("a slice comes from the page and upload that opened the transfer", async () => {
+    const { connection, send, own, webContents } = setup();
+    connection.upload.mockImplementationOnce(async (_, read) => {
+      if (typeof read !== "function") throw new Error();
+      const slice = (read as (at: number, size: number) => Promise<Uint8Array>)(23, 2);
+      const [channel, key, request, offset, length] = webContents.send.mock.calls.at(-1)!;
+      expect([channel, key, offset, length]).toEqual([serverChannels.uploadPart, 17, 23, 2]);
+      send(channel, { ...own, senderFrame: null }, request, new ArrayBuffer(0));
+      send(channel, own, request, Uint8Array.of(4, 5).buffer);
+      expect(await slice).toEqual(Uint8Array.of(4, 5));
+      return { outcome: "failure", machine: "local", reason: "timeout" };
+    });
+    await send(serverChannels.upload, own, { name: "film", size: 25 }, 17, 1, "local", 2);
+    expect(connection.upload).toHaveBeenCalledOnce();
+  });
+
   test("only sign-out goes through the renderer request bridge", async () => {
     const { connection, send, own } = setup();
     const params = { server: "docs" };

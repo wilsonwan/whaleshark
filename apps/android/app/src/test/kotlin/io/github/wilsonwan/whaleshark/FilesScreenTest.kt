@@ -1,17 +1,22 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.Activity
 import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 class FilesScreenTest : ShellFixture() {
     private fun TestScope.settle() {
@@ -188,6 +193,58 @@ class FilesScreenTest : ShellFixture() {
         compose
             .onNode(hasTestTag("excerpt-0") and hasAnyAncestor(hasTestTag("side-chat")))
             .assertTextEquals("Walk.md:2 · River")
+    }
+
+    @Test
+    fun unsupportedVideoInFilesOffersToSave() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                ),
+            )
+        fake.mediaReplies()
+        fake.files.list = { fake.files.listing("", listOf("clip.avi")) }
+        fake.files.read = { fake.files.page(null, kind = "binary") }
+        openList(fake)
+        shell.machines.value!!.single().sessions!!.mediaFilms = {
+            ScriptedFilm(testScheduler.timeSource, 0).also { it.broken = true }
+        }
+        enter()
+        tap("entry-0")
+        repeat(6) { settle() }
+        compose.onNodeWithText("This phone cannot play this file.").assertExists()
+        tag("media-play").assertDoesNotExist()
+        tap("media-save")
+        val request = shadowOf(compose.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.intent.action)
+        assertEquals("clip.avi", request.intent.getStringExtra(Intent.EXTRA_TITLE))
+        val place = Uri.parse("content://files.example/clip")
+        val written = ByteArrayOutputStream()
+        shadowOf(compose.activity.contentResolver).registerOutputStream(place, written)
+        val held = fake.hold("media.read")
+        compose.runOnUiThread {
+            compose.activity.activityResultRegistry.dispatchResult(
+                request.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(place),
+            )
+        }
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            fake.params("media.read").size == 2
+        }
+        tap("back")
+        settle()
+        tag("media-save").assertDoesNotExist()
+        held.complete(Unit)
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            written.size() == 3
+        }
+        assertEquals("abc", written.toString())
     }
 
     @Test

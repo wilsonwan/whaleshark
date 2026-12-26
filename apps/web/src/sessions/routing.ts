@@ -380,6 +380,10 @@ export function routed(
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
     uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
     readRecording: (machine, id) => call(machine, (s) => s.readRecording(id)),
+    openMedia: (machine, source, ...args) =>
+      "session" in source
+        ? entity(source.session, (s, session) => s.openMedia({ ...source, session }, ...args))
+        : call(machine, (s) => s.openMedia(source, ...args)),
     listFolder: (machine, params) =>
       call(machine, async (s, target) => {
         const reply = await s.listFolder(params);
@@ -497,6 +501,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     upload: (...args) => source.upload(machine, ...args),
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),
     readRecording: (id) => source.readRecording(machine, id),
+    openMedia: (...args) => source.openMedia(machine, ...args),
     listFolder: (params) => source.listFolder(machine, params),
     findGitFolders: (place) => source.findGitFolders(machine, place),
     listRepositories: (params) => source.listRepositories(machine, params),

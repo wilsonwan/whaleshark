@@ -56,6 +56,7 @@ export * from "./project-choices.ts";
 export * from "./folder-commands.ts";
 export * from "./project-places.ts";
 export * from "./images.ts";
+export * from "./media.ts";
 export * from "./ports.ts";
 export * from "./links.ts";
 export * from "./pull-requests.ts";

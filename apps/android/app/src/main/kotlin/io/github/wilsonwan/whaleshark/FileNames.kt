@@ -24,6 +24,7 @@ internal fun namedPlace(word: String, alone: Boolean = false): FilePlace? {
     val folder = name.lastIndexOfAny(charArrayOf('/', '\\'))
     val named =
         extension.containsMatchIn(name) ||
+            isMediaName(name) && name.lastIndexOf('.') > 0 ||
             folder != -1 && folder < name.lastIndex ||
             alone && codeName.matches(name)
     return if (named) FilePlace(name, line?.groupValues?.get(1)?.toLong()) else null

@@ -18,7 +18,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal class MessageInput(
-    private val machine: MachineSessions,
+    val machine: MachineSessions,
     private val key: DraftKey,
     private val editable: () -> Boolean,
     private val uploadAgent: () -> String?,

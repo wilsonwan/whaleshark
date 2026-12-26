@@ -93,6 +93,8 @@ describe("compatibility", () => {
       "proofs",
       "file-names",
       "file-views",
+      "media",
+      "cancel-upload",
       "go-on",
       "sessions-go-on",
       "project-places",

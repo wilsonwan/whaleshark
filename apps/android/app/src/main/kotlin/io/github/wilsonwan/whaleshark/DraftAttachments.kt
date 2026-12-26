@@ -34,14 +34,19 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
         }
         for ((index, chip) in draft.chips.withIndex()) key(chip) {
             val target = input.attachmentTarget()
-            DraftAttachment(
-                chip,
-                index,
-                busy,
-                { input.putIn(chip) },
-                target?.let { { input.retry(it, chip) } },
-                { input.remove(draft, chip) },
-            )
+            Column(Modifier.width(attachmentWidth)) {
+                DraftAttachment(
+                    chip,
+                    index,
+                    busy,
+                    { input.putIn(chip) },
+                    target?.let { { input.retry(it, chip) } },
+                    { input.remove(draft, chip) },
+                )
+                val ready = chip.state as? ChipState.Ready
+                if (ready != null && isMediaName(chip.name))
+                    MediaFile(input.machine, MediaSource.Upload(ready.attachment.id), chip.name)
+            }
         }
     }
 }
