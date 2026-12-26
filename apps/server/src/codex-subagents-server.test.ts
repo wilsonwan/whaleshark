@@ -48,6 +48,20 @@ async function open() {
   return { client, server, session, items, children, play, release, stopChild, log };
 }
 
+test("a slow turn survives when the previous background command keeps running", async () => {
+  const { client, session, play, items } = await open();
+  expect(await play("background-keeps")).toBe("done");
+  await vi.waitFor(async () =>
+    expect((await entityData(client, "session", session)).background).toHaveLength(1),
+  );
+  await client.client.call("sessions.send", { session, text: "background-stop" });
+  await vi.waitFor(async () =>
+    expect((await items()).filter((item) => item.kind === "tool")).toHaveLength(2),
+  );
+  await client.client.call("sessions.stop", { session });
+  expect(await play("after-stop")).toBe("done");
+});
+
 test("early child updates are replayed in order, including a nested spawn and distinct receivers", async () => {
   const { play, client, items, children, log, server } = await open();
   expect(await play("subagents")).toBe("done");

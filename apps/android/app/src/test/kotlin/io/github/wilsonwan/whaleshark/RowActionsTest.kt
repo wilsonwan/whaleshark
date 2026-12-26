@@ -70,7 +70,7 @@ class RowActionsTest {
         var now = 100L
         val rows = RowActions(machine) { now }
         val last = now + ProtocolLimits.MAX_SNOOZE_MS
-        for (until in listOf(now, last + 1)) {
+        for (until in listOf(now, last + 1, UNTIL_WOKEN)) {
             rows.choose(target(), RowAction.SNOOZE, until = until)
             assertFalse(rows.busy("s"))
         }

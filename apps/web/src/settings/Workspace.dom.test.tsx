@@ -6,6 +6,7 @@ import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { deferred } from "../test/agents";
 import { project, session } from "../test/sessions";
 import { folder } from "../sessions/mock-folders";
 import { sampleBases } from "../sessions/mock-worktrees";
@@ -36,6 +37,22 @@ describe("Projects page", () => {
     within(group).getByRole("combobox", { name: "Default folder trust" });
 
   describe("Projects page", () => {
+    test("a pin in folder settings takes precedence over the name until unpinned", async () => {
+      const source = createMockSource({
+        projects: [project("a", "Alpha"), project("z", "Zebra")],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      for (const name of ["Pin", "Unpin"]) {
+        await user.click(within(dialog).getByRole("button", { name: "Actions for Zebra" }));
+        await user.click(await screen.findByRole("menuitem", { name }));
+        expect(dialog.querySelector<HTMLElement>("[data-project-id]")?.dataset.projectId).toBe(
+          name === "Pin" ? "z" : "a",
+        );
+      }
+    });
+
     test("Open folder settings opens it first in Workspace, listing projects by name with folders, sessions and the default trust", async () => {
       const source = createMockSource({
         projects: [
@@ -135,6 +152,26 @@ describe("Projects page", () => {
       expect(within(dialog).queryByRole("group", { name: "Worktrees" })).toBeNull();
     });
 
+    test("Commands adds, edits and removes a line in this folder only", async () => {
+      const { user, source, dialog, open } = await openAlpha();
+      const save = vi.spyOn(source, "setProjectChoices");
+      await open();
+      await user.click(await screen.findByRole("menuitemcheckbox", { name: "Commands" }));
+      const panel = within(await within(dialog).findByRole("region", { name: "Commands" }));
+      expect(save).not.toHaveBeenCalled();
+      const press = async (name: string) => user.click(await panel.findByRole("button", { name }));
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      await press("Save");
+      expect(save).toHaveBeenCalledWith("a", { commands: [{ name: "Build", line: "make" }] });
+      await press("Edit Build");
+      await user.type(panel.getByLabelText("Command"), " all");
+      await press("Save");
+      expect(await panel.findByText("make all")).toBeTruthy();
+      await press("Remove Build");
+      expect(save).toHaveBeenLastCalledWith("a", { commands: [] });
+    });
     test("Variables changes the project's variables through the source", async () => {
       const { user, source, dialog, open } = await openAlpha();
       const save = vi.spyOn(source, "setProjectVariables");
@@ -177,6 +214,28 @@ describe("Projects page", () => {
       const panel = within(await within(dialog).findByRole("group", { name: "Variables" }));
       return { source, user, panel };
     }
+
+    test("a variable's name and value stay unchanged while saving", async () => {
+      const { source, user, panel } = await showVariables([{ name: "MODE", value: "old" }]);
+      const reply = deferred<void>();
+      const save = source.setProjectVariables;
+      vi.spyOn(source, "setProjectVariables").mockImplementationOnce(async (...args) => {
+        await reply.promise;
+        return save(...args);
+      });
+      await user.click(panel.getByRole("button", { name: "Edit MODE" }));
+      const value = panel.getByLabelText<HTMLInputElement>("Value");
+      const name = panel.getByLabelText<HTMLInputElement>("Name");
+      await user.clear(value);
+      await user.type(value, "new");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      await user.type(value, "er");
+      await user.type(name, "_NEXT");
+      expect([value.value, name.value]).toEqual(["new", "MODE"]);
+      await act(async () => reply.resolve());
+      expect(panel.queryByRole("form")).toBeNull();
+      expect(panel.getByText("new")).toBeTruthy();
+    });
 
     test("a secret is kept until the value in its place is saved", async () => {
       const { source, user, panel } = await showVariables([{ name: "API_TOKEN", secret: true }]);

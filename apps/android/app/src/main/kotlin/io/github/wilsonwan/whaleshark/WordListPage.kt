@@ -168,7 +168,12 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Editing?>(null) }
     val shown = able.find { it.entry.id == computer } ?: able.firstOrNull()
-    val projects = shown?.let { key(it.entry.id) { it.directory() } }?.projects().orEmpty()
+    val projects =
+        shown
+            ?.let {
+                key(it.entry.id) { it.directory().orderedFolders(it.state() as? Connected) }
+            }
+            .orEmpty()
     val chosen = projects.find { it.id == project }
     val words = key(shown?.entry?.id) { rememberWords(shown, chosen?.id) }
     val terms = words?.terms

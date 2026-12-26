@@ -1,6 +1,7 @@
 export {
   type ChosenLine,
   DiffView,
+  type DiffMatch,
   type LineComments,
   type LineSelection,
   useSeen,

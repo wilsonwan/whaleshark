@@ -30,7 +30,7 @@ class SessionListMethodsTest {
         assertEquals("\"".repeat(100), call.params.str("title"))
         val request = Request(MAX_SAFE_INTEGER, call.method.name, call.params.with("title", input))
         assertTrue(encodeMessage(request).size <= 16 * 1024)
-        for (n in listOf(0L, MAX_SAFE_INTEGER)) {
+        for (n in listOf(0L, UNTIL_WOKEN, MAX_SAFE_INTEGER)) {
             assertEquals(n, markRead(id, n).params.num("seq"))
             assertEquals(n, snoozeSession(id, n).params.num("until"))
         }
@@ -56,6 +56,8 @@ class SessionListMethodsTest {
                 .with("pinnedAt", JsonPrimitive(1))
                 .with("snoozedUntil", JsonPrimitive(2))
         assertEquals(read(data).copy(unread = true, pinnedAt = 1, snoozedUntil = 2), read(updated))
+        val manual = read(data.with("snoozedUntil", JsonPrimitive(UNTIL_WOKEN)))
+        assertEquals(UNTIL_WOKEN, manual.snoozedUntil)
         assertThrows(JsonReadException::class.java) { read(data.with("archivedAt", "1")) }
     }
 

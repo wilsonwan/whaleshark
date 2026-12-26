@@ -83,6 +83,45 @@ test.each(["push", "publish"] as const)(
   },
 );
 
+test("switching a clean folder reads the new branch comparison and stays quiet", async () => {
+  const { git, user } = await startOpen({ repositories: { s1: repositoryOf({ files: [] }) } });
+  await loaded();
+  const comparisons = () => git.calls.filter((call) => call.action === "baseFiles").length;
+  const before = comparisons();
+  const trigger = screen.getByRole("combobox", { name: "Switch branch" });
+  await user.click(trigger);
+  await user.click(await screen.findByRole("option", { name: "search" }));
+  await waitFor(() => expect(trigger.textContent).toBe("search"));
+  expect(comparisons()).toBe(before + 1);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("the branch list filters, explains occupied branches and keeps overwritten paths in view", async () => {
+  const { git, user } = await startOpen();
+  await loaded();
+  await user.click(screen.getByRole("combobox", { name: "Switch branch" }));
+  const busy = await screen.findByRole("option", { name: "settings In another worktree" });
+  expect(busy.getAttribute("aria-disabled")).toBe("true");
+  const input = screen.getByPlaceholderText("Search branches…");
+  await user.type(input, "MOB");
+  expect(screen.queryByRole("option", { name: "search" })).toBeNull();
+  const paths = Array.from({ length: 200 }, (_, i) => "src/feature/file-" + i + ".ts").join("\n");
+  git.fail({
+    action: "switchBranch",
+    code: errorCode.gitFailed,
+    message: "Git would overwrite these files:\n" + paths,
+    once: true,
+  });
+  await user.click(screen.getByRole("option", { name: "origin/mobile" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(paths);
+  await user.click(screen.getByRole("option", { name: "origin/mobile" }));
+  await waitFor(() =>
+    expect(screen.getByRole("combobox", { name: "Switch branch" }).textContent).toBe("mobile"),
+  );
+  expect(screen.queryByPlaceholderText("Search branches…")).toBeNull();
+  expect(git.calls.filter((call) => call.action === "switchBranch")).toHaveLength(2);
+});
+
 test("the Git tab asks for a session, and reads nothing before one is open", async () => {
   const { git } = alphaBetaAndNone();
   await showGitTab();
@@ -158,6 +197,9 @@ test("the status is read again on focus, on reconnecting and at a turn's end", a
 
   act(() => sessions.put({ sessions: [session("s1", { state: "working" })] }));
   expect(await within(tools()).findByText(agentWorking)).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Switch branch" }).hasAttribute("disabled")).toBe(
+    true,
+  );
   act(() => sessions.put({ sessions: [session("s1", { state: "working", title: "Renamed" })] }));
   expect(statusReads(git)).toHaveLength(3);
   act(() => sessions.put({ sessions: [session("s1", { state: "idle" })] }));
@@ -166,6 +208,9 @@ test("the status is read again on focus, on reconnecting and at a turn's end", a
 
   act(() => sessions.put({ sessions: [needing("s1")] }));
   expect(await within(tools()).findByText(agentWorking)).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Switch branch" }).hasAttribute("disabled")).toBe(
+    true,
+  );
   act(() => sessions.put({ sessions: [session("s1", { state: "idle" })] }));
   await waitFor(() => expect(statusReads(git)).toHaveLength(5));
 });

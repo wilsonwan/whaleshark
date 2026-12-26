@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { open } from "node:fs/promises";
 import {
   maxBuildProblemLength,
   type Device,
@@ -6,6 +6,7 @@ import {
   type DeviceList,
 } from "@whaleshark/protocol";
 import type { StoredBuild } from "../builds/builds.ts";
+import { isSystemError } from "../exit.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { DeviceUses } from "./device-use.ts";
 import { StartCancelled, type EmulatorStarts } from "./emulator-starts.ts";
@@ -138,7 +139,18 @@ export class BuildOpens {
       await this.#ready(opening);
       uses.touched(device);
       this.#tell(opening, { id: build.id, state: "installing" });
-      await platform.install(device, createReadStream(build.file), build.size, signal);
+      const handle = await open(build.file).catch((error: unknown) => {
+        if (isSystemError(error) && error.code === "ENOENT")
+          throw new DeviceRefused("This build is not kept any more.");
+        throw error;
+      });
+      try {
+        signal.throwIfAborted();
+        const bytes = handle.createReadStream({ autoClose: false });
+        await platform.install(device, bytes, build.size, signal);
+      } finally {
+        await handle.close();
+      }
       signal.throwIfAborted();
       await platform.open(device, { app: build.app, isFresh: true });
       uses.touched(device);

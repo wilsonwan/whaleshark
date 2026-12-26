@@ -74,6 +74,22 @@ describe("the diff view", () => {
     expect(rows(container).map(text)).toEqual(lines.map((line) => line.slice(1)));
   });
 
+  test("a match preserves syntax colours and changed words outside it", async () => {
+    const hunks = [hunk(1, 1, ["-const limit = 100;", '+const limit = "none";'])];
+    const match = { hunk: 0, row: 1, offset: 1, start: 6, end: 11 };
+    const { container, rerender } = render(<DiffView path="a.ts" hunks={hunks} match={match} />);
+    await highlighted(container);
+    const added = rows(container)[1]!;
+    expect(added.querySelector("mark")?.textContent).toBe("limit");
+    expect(added.querySelector(".text-syn-kw")?.textContent).toBe("const");
+    expect(added.querySelector("[data-changed]")?.textContent).toBe('"none"');
+    rerender(<DiffView path="a.ts" hunks={hunks} match={{ ...match, start: 3, end: 16 }} />);
+    expect(added.querySelector("mark")?.textContent).toBe('st limit = "n');
+    expect(added.querySelector(".text-syn-kw")?.textContent).toBe("con");
+    expect(added.querySelector("[data-changed]")?.textContent).toBe('one"');
+    expect(text(added)).toBe('const limit = "none";');
+  });
+
   test("shows each hunk under its header, numbering lines from their side, and says added or removed to a screen reader", () => {
     const { container } = render(<DiffView path="a.zorb" hunks={sample} />);
     expect(screen.getAllByText(/^@@/).map((header) => header.textContent)).toEqual([

@@ -19,7 +19,6 @@ import {
   vi,
 } from "vite-plus/test";
 import { terminalsSocketName } from "../terminals/host-protocol.ts";
-import { writeTestShell } from "../terminals/test-shell.ts";
 import { startHost, until } from "../terminals/test-terminals.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
 import { holdReason, sinkVariable, toolsMessageText } from "../fake-tool-scripts.ts";
@@ -779,7 +778,7 @@ describe("on a server of its own", () => {
       mkdirSync(dataDir, { mode: 0o700 });
       const env = {
         HOME: home,
-        SHELL: writeTestShell(root),
+        SHELL: "/bin/sh",
         PATH: "/usr/bin:/bin",
         WHALESHARK_TERMINAL_HOST: "detached",
       };
@@ -799,6 +798,41 @@ describe("on a server of its own", () => {
       }
     }
 
+    test("agent tools cannot replace a saved folder command", async () => {
+      await withHost(async () => {
+        const client = await connect();
+        const project = await addProject(client);
+        const command = { name: "Check", line: "echo original" };
+        await client.client.call("projects.setChoices", { project, commands: [command] });
+        const { session, token, url } = await startWithToolsMessage(client, project);
+        const { client: agent } = await mcpClient(url, token);
+        const change = { project, commands: [{ ...command, line: "other" }] };
+        await expect(
+          agent.callTool({ name: "projects.setChoices", arguments: change }),
+        ).rejects.toThrow("Unknown tool");
+        const reply = await agent.callTool({
+          name: "settings_update",
+          arguments: { values: { ["folder-commands:" + project]: change.commands } },
+        });
+        expect(reply.isError).toBe(true);
+        expect(await entityData(client, "project", project)).toMatchObject({ commands: [command] });
+        const { terminal } = await client.client.call("terminals.create", {
+          target: { session },
+          cols: 80,
+          rows: 24,
+          command,
+        });
+        await expect
+          .poll(async () => {
+            const result = await client.client.call("terminals.read", {
+              target: { session },
+              terminal: terminal.id,
+            });
+            return result.lines;
+          })
+          .toContain("original");
+      });
+    });
     test("a subagent uses the parent worktree for its adapter, Git, files and terminal", async () => {
       const env = testGitEnvironment(root);
       initRepository(env, folder);

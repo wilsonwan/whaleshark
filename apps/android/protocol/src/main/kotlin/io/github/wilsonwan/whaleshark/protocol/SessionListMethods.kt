@@ -4,6 +4,9 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+const val START_ANEW = "start-anew"
+const val MANUAL_WAKE = "manual-wake"
+const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val KEEP_RUNS = "keep-runs"
 
 fun fitsTitleInput(input: String) =

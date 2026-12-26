@@ -146,6 +146,18 @@ test("comment on the current name, reply, submit all review events and resolve i
     expect(calls.some((c) => c.args.join(" ").includes(text))).toBe(false);
 });
 
+test("a merge confirmation binds the base across the connection", async () => {
+  const { client, params, changes } = fresh();
+  const merge = client.call("forge.merge", {
+    ...params,
+    ...head,
+    method: "merge",
+    expectedBase: "develop",
+  });
+  expect((await refusal(merge)).code).toBe("forge_conflict");
+  expect(changes()).toEqual([]);
+});
+
 test("send only selected edit, state and merge fields and confirm the returned settings", async () => {
   const { gh, client, params, script, api, changes } = fresh();
   gh.answer(none, {

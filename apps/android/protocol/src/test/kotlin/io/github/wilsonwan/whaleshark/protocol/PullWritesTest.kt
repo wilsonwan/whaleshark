@@ -34,7 +34,7 @@ class PullWritesTest {
                 d.requestReviews(n, listOf("sky"), List(19) { "team-$it" }, false),
                 d.setDraft(n, true),
                 d.updateBranch(n, head),
-                d.merge(n, head, "merge", title, description),
+                d.merge(n, head, "main", "merge", title, description),
                 d.autoMerge(n, true, "squash", head),
                 d.pullState(n, true),
             )
@@ -96,7 +96,7 @@ class PullWritesTest {
         for (bad in listOf(39, 41, 63, 65).map { "A".repeat(it) } + "g".repeat(40)) {
             rejects { d.review(1, bad, "approve", "", emptyList()) }
             rejects { d.lineComment(1, bad, line) }
-            rejects { d.merge(1, bad, "rebase", null, null) }
+            rejects { d.merge(1, bad, "main", "rebase", null, null) }
             rejects { d.autoMerge(1, true, "merge", bad) }
             rejects { d.updateBranch(1, bad) }
         }
@@ -129,9 +129,9 @@ class PullWritesTest {
             d.review(1, head, "approve", bad, emptyList())
         }
         rejects { d.review(1, head, "other", "text", emptyList()) }
-        rejects { d.merge(1, head, "rebase", "a", null) }
-        rejects { d.merge(1, head, "rebase", null, "") }
-        rejects { d.merge(1, head, "other", null, null) }
+        rejects { d.merge(1, head, "main", "rebase", "a", null) }
+        rejects { d.merge(1, head, "main", "rebase", null, "") }
+        rejects { d.merge(1, head, "main", "other", null, null) }
         rejects { d.autoMerge(1, false, "merge", null) }
         rejects { d.autoMerge(1, false, null, head) }
         rejects { d.autoMerge(1, true, null, head) }
@@ -140,11 +140,11 @@ class PullWritesTest {
         for (time in listOf(-1, MAX_SAFE_INTEGER + 1)) rejects { d.editPull(1, time, "a", null) }
         for (title in listOf("", " ", "x".repeat(257), "a\n", "a\u0000")) {
             rejects { d.editPull(1, 1, title, null) }
-            rejects { d.merge(1, head, "merge", title, null) }
+            rejects { d.merge(1, head, "main", "merge", title, null) }
         }
         for (text in listOf("a\u0000", "🐳".repeat(65537))) {
             rejects { d.editPull(1, 1, null, text) }
-            rejects { d.merge(1, head, "squash", null, text) }
+            rejects { d.merge(1, head, "main", "squash", null, text) }
         }
     }
 }

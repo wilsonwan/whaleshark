@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
@@ -31,8 +32,12 @@ internal constructor(private val client: SessionClient, private val worker: Coro
     suspend fun list(source: Connected, session: String) =
         on(source, listTerminals(FileTarget.Session(session)))
 
-    suspend fun create(source: Connected, session: String, size: TerminalSize) =
-        on(source, createTerminal(FileTarget.Session(session), size))
+    suspend fun create(
+        source: Connected,
+        session: String,
+        size: TerminalSize,
+        command: FolderCommand? = null,
+    ) = on(source, createTerminal(FileTarget.Session(session), size, command))
 
     /** The snapshot and what is printed after it come over [MachineLink.terminalOutput]. */
     suspend fun attach(source: Connected, id: String, transfer: Long) =

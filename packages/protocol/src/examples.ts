@@ -4781,6 +4781,7 @@ const gitRefusals = [
     "Invalid params for git.commit at params.message: Write a commit message first.",
   ),
   refusal(534, "not_found", "A path names a folder. Name each file in it instead."),
+  refusal(535, "git_interrupted", "Fetch stopped."),
 ];
 
 const filesRefusals = [
@@ -6383,7 +6384,10 @@ const forgeWriteExamples = {
     params: [{ ...destination, run: "1001", failedOnly: true }],
     result: [{ run: runSummary }],
   },
-  "forge.cancelRun": { params: [{ ...destination, run: "1001" }], result: [{ run: runSummary }] },
+  "forge.cancelRun": {
+    params: [{ ...destination, run: "1001", expectedAttempt: runSummary.attempt }],
+    result: [{ run: runSummary }],
+  },
 };
 const existingPull = { ...destination, number: pullSummary.number };
 const expectedHead = pullSummary.headCommit;
@@ -6459,6 +6463,7 @@ const pullWriteExamples = {
         ...existingPull,
         method: "squash",
         expectedHead,
+        expectedBase: pullSummary.base,
         title: pullSummary.title,
         message: "Fix the expiry.",
       },
@@ -7730,13 +7735,23 @@ const gitCommit = {
   ],
 };
 
+const gitRun = "fe65910f-f788-4492-9c14-d662ad169b51";
+
 const gitFetch = {
-  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  params: [
+    { target: gitTarget },
+    { target: gitSessionTarget },
+    { target: gitSessionTarget, run: gitRun },
+  ],
   result: [{ status: statusAfterWrite }, { status: null }],
 };
 
 const gitPull = {
-  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  params: [
+    { target: gitTarget },
+    { target: gitSessionTarget },
+    { target: gitSessionTarget, run: gitRun },
+  ],
   result: [
     { updated: true, status: statusAfterWrite },
     { updated: false, status: statusAfterWrite },
@@ -7745,7 +7760,11 @@ const gitPull = {
 };
 
 const gitPush = {
-  params: [{ target: gitTarget }, { target: gitSessionTarget }],
+  params: [
+    { target: gitTarget },
+    { target: gitSessionTarget },
+    { target: gitSessionTarget, run: gitRun },
+  ],
   result: [
     { remote: "origin", branch: "main", status: statusAfterWrite },
     { remote: "origin", branch: "feature/login", status: null },
@@ -8258,10 +8277,29 @@ export const methodExamples: Record<
   "git.stage": gitStage,
   "git.unstage": gitUnstage,
   "git.commit": gitCommit,
+  "git.stop": { params: [{ run: gitRun }], result: [{}] },
   "git.fetch": gitFetch,
   "git.pull": gitPull,
   "git.push": gitPush,
   "git.writeMessage": gitWriteMessage,
+  "git.branches": {
+    params: [{ target: gitSessionTarget }],
+    result: [
+      {
+        branches: [
+          { name: "main", remote: null, inUse: true },
+          { name: "fix", remote: "origin", inUse: false },
+        ],
+      },
+    ],
+  },
+  "git.switchBranch": {
+    params: [
+      { target: gitSessionTarget, name: "fix", remote: "origin" },
+      { target: gitSessionTarget, name: "main", remote: null },
+    ],
+    result: [{ status: statusAfterWrite }, { status: null }],
+  },
   "git.startBranch": gitStartBranch,
   "pullRequests.watch": pullWatch,
   "pullRequests.get": pullGet,

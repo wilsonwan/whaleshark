@@ -26,6 +26,7 @@ import {
   type Place,
   type DraftFile,
   type SavedDraft,
+  type SavedMessage,
   type StartedFrom,
 } from "./draft-store";
 import { joinExcerpts, type Excerpt } from "./excerpts";
@@ -66,6 +67,8 @@ export interface FileInfo {
 export const goneAttachmentText =
   "The server no longer has this attachment. The message goes without it.";
 export const hiddenKeyText = "A key in this message was not kept. Add it again before you send it.";
+
+const keptFullText = "You can keep up to 20 messages in this session.";
 
 const gone = (file: Attachment): Chip => ({ state: "gone", file, message: goneAttachmentText });
 
@@ -123,6 +126,7 @@ export interface Insertion {
 export type Replaced = NonNullable<SavedDraft["replaces"]>;
 
 interface DraftState {
+  kept: readonly SavedMessage[];
   excerpts: readonly Excerpt[];
   issue?: { project: string; number: number };
   /** The forge item the session is started from, sent to the server with the start. */
@@ -160,6 +164,12 @@ function reopened(saved: SavedDraft | null): SavedPart {
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
 
 function toSave(state: DraftState, project: string | undefined) {
+  const body = messageToSave(state);
+  if (!state.kept.length) return body && { ...body, project };
+  return { text: "", ...body, project, kept: state.kept };
+}
+
+function messageToSave(state: DraftState) {
   const { text, excerpts, issue, from, base, replaces } = state;
   const files = state.chips.flatMap((chip) =>
     chip.state === "ready"
@@ -169,7 +179,16 @@ function toSave(state: DraftState, project: string | undefined) {
         : [],
   );
   if (!text && !excerpts.length && !files.length && !replaces) return null;
-  return { text, excerpts, issue, from, base, replaces, project, ...(files.length && { files }) };
+  return {
+    text,
+    excerpts,
+    issue,
+    from,
+    base,
+    replaces,
+    ...(state.failure === hiddenKeyText && { hidden: true as const }),
+    ...(files.length && { files }),
+  };
 }
 
 /** Both texts, or the one that holds the other. */
@@ -191,6 +210,7 @@ function bothChips(mine: readonly Chip[], theirs: readonly Chip[]) {
 /** What a person writes in one place, saved at each change. Without a place it is never saved. */
 export class Draft {
   #state: DraftState = {
+    kept: [],
     spans: [],
     excerpts: [],
     text: "",
@@ -217,6 +237,7 @@ export class Draft {
     this.#state = {
       ...this.#state,
       ...reopened(saved),
+      kept: saved.kept ?? [],
       ...(saved.hidden && { failure: hiddenKeyText }),
     };
     this.#saved = JSON.stringify(toSave(this.#state, this.#project));
@@ -247,13 +268,17 @@ export class Draft {
   #save() {
     if (!this.#place || JSON.stringify(toSave(this.#state, this.#project)) === this.#saved) return;
     const { raw, saved } = readDraft(this.#place);
-    if (raw !== this.#stored && saved) this.#join(reopened(saved));
+    if (raw !== this.#stored) this.#join(saved);
     const next = toSave(this.#state, this.#project);
-    this.#stored = writeDraft(this.#place, next);
+    const written = writeDraft(this.#place, next);
+    if (written !== undefined) this.#stored = written;
     this.#saved = JSON.stringify(next);
   }
 
-  #join(theirs: SavedPart) {
+  #join(saved: SavedDraft | null) {
+    this.#state = { ...this.#state, kept: saved?.kept ?? [] };
+    if (!saved) return;
+    const theirs = reopened(saved);
     const mine = this.#state;
     const text = bothTexts(mine.text, theirs.text);
     this.#state = {
@@ -286,6 +311,7 @@ export class Draft {
     this.#state = {
       ...mine,
       ...theirs,
+      kept: saved?.kept ?? [],
       insertion: undefined,
       spans: editSpans(mine.spans, mine.text, theirs.text),
       chips: [...theirs.chips.map((chip) => own.get(chipKey(chip)) ?? chip), ...kept],
@@ -330,6 +356,66 @@ export class Draft {
     };
     this.#save();
     for (const listener of this.#listeners) listener();
+  }
+
+  exchange(pick?: SavedMessage) {
+    const { kept, chips, replaces, taking } = this.#state;
+    if (replaces || taking || (pick && !kept.includes(pick))) return;
+    if (!pick && kept.length >= 20) return this.update({ failure: keptFullText });
+    if (chips.some((chip) => chip.state === "uploading" || chip.state === "failed")) {
+      this.update({ failure: "Finish uploads or remove failed files first." });
+      return;
+    }
+    const body = messageToSave(this.#state);
+    if (!body && !pick) return;
+    const next = kept.filter((row) => row !== pick);
+    if (body) {
+      const at = Math.max(Date.now(), (kept[0]?.at ?? 0) + 1);
+      next.unshift({ ...body, at });
+    }
+    this.#changeKept(next, {
+      ...reopened(pick ?? null),
+      spans: [],
+      dictation: undefined,
+      failure: pick?.hidden ? hiddenKeyText : null,
+    });
+  }
+
+  removeKept(message: SavedMessage) {
+    return this.#changeKept(this.#state.kept.filter((row) => row !== message));
+  }
+
+  restoreKept(message: SavedMessage) {
+    const { kept } = this.#state;
+    if (kept.length >= 20) {
+      this.update({ failure: keptFullText });
+      return false;
+    }
+    return this.#changeKept([...kept, message].sort((a, b) => b.at - a.at));
+  }
+
+  #changeKept(kept: readonly SavedMessage[], change: Partial<DraftState> = {}) {
+    const place = this.#place;
+    if (!place) return false;
+    const current = readDraft(place);
+    if (current.raw !== this.#stored) {
+      if (hideKeys(this.#state.text) !== this.#state.text) {
+        this.#join(current.saved);
+        this.#stored = current.raw;
+      } else this.follow();
+      this.update({ failure: "The message changed in another window. Try again." });
+      return false;
+    }
+    const next = toSave({ ...this.#state, ...change, kept }, this.#project);
+    const raw = writeDraft(place, next);
+    if (raw === undefined) {
+      this.update({ failure: "Could not save kept messages on this device." });
+      return false;
+    }
+    this.#stored = raw;
+    this.#saved = JSON.stringify(next);
+    this.update({ ...change, kept });
+    return true;
   }
 
   remove(chip: Chip) {

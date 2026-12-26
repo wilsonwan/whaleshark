@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ListedRepository } from "@whaleshark/protocol";
 import { getMemory } from "../new-session";
+import { writeSavedSetting } from "../saved-settings";
 import { failed } from "../sessions";
 import { closeAddProject, getOverlays, openAddProject, openSettings } from "../shell";
 import {
@@ -165,6 +166,18 @@ describe("a folder", () => {
     expect(form().getByRole("alert").textContent).toBe("The disk is full");
     type("r");
     expect(form().getByRole("alert").textContent).toBe("");
+  });
+
+  test("a pinned path match comes before twenty name matches", async () => {
+    writeSavedSetting("sidebar.pinnedFolders", ["project:atlas"]);
+    await open({}, [
+      project("atlas", "atlas", "/work/atlas"),
+      ...Array.from({ length: 20 }, (_, i) => project("w" + i, "workshop" + i)),
+    ]);
+    type("work");
+    const folders = rowsOf("Folders");
+    expect(folders).toHaveLength(20);
+    expect(folders[0]).toBe("atlas");
   });
 
   test("is found by its name, also one that is a project already", async () => {

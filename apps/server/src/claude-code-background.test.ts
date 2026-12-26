@@ -4,9 +4,17 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterSession, BackgroundWork } from "./adapter.ts";
 import { ClaudeCodeBackground } from "./claude-code-background.ts";
-import { claudeCodeAdapter } from "./claude-code.ts";
+import { claudeCodeAdapter, claudeCodeId } from "./claude-code.ts";
 import { backgroundEndedText, backgroundStartedText } from "./claude-code-stand-in-scripts.ts";
 import { plainText } from "./clean-text.ts";
+import {
+  connect,
+  entityData,
+  start,
+  startSession,
+  turn,
+  useSessionServers,
+} from "./test-session-server.ts";
 import { TestClock } from "./test-sessions.ts";
 import { standIn, standInVersion } from "./test-setups.ts";
 
@@ -136,6 +144,23 @@ describe("the list", () => {
       false,
     ]);
   });
+});
+
+describe("after Stop", () => {
+  useSessionServers();
+
+  test("a slow turn survives when the previous background command keeps running", async () => {
+    await start();
+    const client = await connect();
+    const session = await startSession(client, claudeCodeId);
+    await client.client.call("sessions.send", { session, text: "background-keeps" });
+    await vi.waitFor(
+      async () => expect((await entityData(client, "session", session)).background).toHaveLength(1),
+      { timeout: 15000 },
+    );
+    await client.client.call("sessions.stop", { session });
+    expect(await turn(client, session, "after-stop")).toBe("done");
+  }, 60000);
 });
 
 describe("with the program", () => {

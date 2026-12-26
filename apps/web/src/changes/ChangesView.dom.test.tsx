@@ -1,15 +1,15 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import type { FileChange } from "../diff";
 import { createMockGitSource } from "../git/mock-source";
 import { createMockSource } from "../sessions/mock";
 import { showToolsTab } from "../shell/tools-tab";
-import { connectedState } from "../test/server";
 import { renderApp } from "../test/app";
 import { openSession, replaceRepository, repositoryOf } from "../test/git";
+import { connectedState } from "../test/server";
 import { project, session } from "../test/sessions";
-import { toolItem, userItem } from "../test/timeline";
+import { agentItem, toolItem, userItem } from "../test/timeline";
 import { filledAtOnce } from "./filling";
 import { resetSeenFiles } from "./seen";
 
@@ -550,6 +550,18 @@ describe("seen files", () => {
       .getAllByRole("button")[0]!
       .getAttribute("aria-expanded") === "true";
 
+  test("Find opens a Seen file and keeps its mark", async () => {
+    const { user } = start();
+    const panel = await showChanges();
+    const path = "src/second.ts";
+    await user.click(seen(panel, path));
+    expect(isOpen(panel, path)).toBe(false);
+    await user.type(openFind(panel), "two");
+    await within(panel).findByText("1 of 1");
+    expect(isOpen(panel, path)).toBe(true);
+    expect(seen(panel, path).getAttribute("aria-pressed")).toBe("true");
+  });
+
   test("a file marked as seen closes, stays so after a restart, and opens again unmarked", async () => {
     const { user, unmount } = start();
     let panel = await showChanges();
@@ -634,4 +646,258 @@ describe("seen files", () => {
     );
     expect(isOpen(panel, "src/second.ts")).toBe(false);
   });
+});
+
+function openFind(panel: HTMLElement, mac = false) {
+  const target = within(panel).getByRole("button", { name: "Collapse all" });
+  target.focus();
+  expect(fireEvent.keyDown(target, { key: "f", ctrlKey: !mac, metaKey: mac })).toBe(false);
+  const input = within(panel).getByRole("textbox", { name: "Find in changes" });
+  expect(document.activeElement).toBe(input);
+  return input;
+}
+
+test("Find searches the selected commit and clears its matches back in the list", async () => {
+  const { user } = start();
+  const panel = await showChanges();
+  await user.type(openFind(panel), "Welcome!");
+  await chooseRange(user, panel, "Commits");
+  await user.click(await within(panel).findByText("Add a welcome note"));
+  await within(panel).findByText("1 of 1");
+  expect(panel.querySelector("mark")?.textContent).toBe("Welcome!");
+  await user.click(within(panel).getByRole("button", { name: /Commits.*Add a welcome note/ }));
+  await within(panel).findByText("0 of 0");
+  expect(panel.querySelector("mark")).toBeNull();
+});
+
+test("Find opens folded files in order, wraps both ways and gives focus back", async () => {
+  const { user } = start([
+    toolItem(5, { kind: "edit", changes: [change("src/second.ts", "ONE one")] }),
+  ]);
+  const panel = await showChanges();
+  const collapse = within(panel).getByRole("button", { name: "Collapse all" });
+  await user.click(collapse);
+  expect(fireEvent.keyDown(document.body, { key: "f", ctrlKey: true })).toBe(true);
+  const input = openFind(panel);
+  await user.type(input, "one");
+  const current = () => panel.querySelector("mark");
+  await within(panel).findByText("1 of 3");
+  expect(current()?.closest("section")?.dataset.path).toBe("src/first.ts");
+  await user.keyboard("{Enter}");
+  expect(current()?.textContent).toBe("ONE");
+  expect(current()?.closest("section")?.dataset.path).toBe("src/second.ts");
+  await within(panel).findByText("2 of 3");
+  await user.keyboard("{Enter}{Enter}{Shift>}{Enter}{/Shift}");
+  await within(panel).findByText("3 of 3");
+  expect(current()?.textContent).toBe("one");
+  await user.click(within(panel).getByRole("button", { name: "Match case" }));
+  await within(panel).findByText("1 of 2");
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(collapse);
+  expect(panel.contains(input)).toBe(false);
+  expect(current()).toBeNull();
+});
+
+test("Cmd+F finds literal text beyond Show more and counts split context once", async () => {
+  const lines = Array.from({ length: 2001 }, (_, i) => ({
+    kind: "context" as const,
+    text: i === 2000 ? "a.b" : "axb",
+  }));
+  const { user } = start([
+    toolItem(5, {
+      kind: "edit",
+      changes: [
+        {
+          change: "modified",
+          path: "deep.txt",
+          binary: false,
+          hunks: [{ oldStart: 1, newStart: 1, lines }],
+        },
+      ],
+    }),
+  ]);
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Last turn");
+  await user.click(within(panel).getByRole("button", { name: "Side by side" }));
+  await user.type(openFind(panel, true), "a.b");
+  await within(panel).findByText("1 of 1");
+  expect(panel.querySelectorAll("mark")).toHaveLength(1);
+  expect(within(panel).getByRole("button", { name: "Comment on line 2001" })).toBeTruthy();
+  expect(panel.querySelector("mark")?.textContent).toBe("a.b");
+  await user.keyboard("x");
+  await within(panel).findByText("0 of 0");
+  expect(panel.querySelector("mark")).toBeNull();
+});
+
+test.each(["Not committed", "Against base branch"])(
+  "Find follows %s as diffs arrive and names files too large to search",
+  async (rangeName) => {
+    const { user, git } = start();
+    replaceRepository(git, "s1", {
+      files: [
+        { path: "data/big.txt", worktree: { hidden: "too-large", added: null, removed: null } },
+        { path: "other.txt", head: "old word\n", index: "old word\n", worktree: "new word\n" },
+      ],
+    });
+    const read = git.diff;
+    const held: (() => void)[] = [];
+    git.diff = (id, request) =>
+      new Promise((resolve) => held.push(() => resolve(read(id, request))));
+    const panel = await showChanges();
+    await chooseRange(user, panel, rangeName);
+    await waitFor(() => expect(held.length).toBeGreaterThan(0));
+    await user.click(within(panel).getByRole("button", { name: "Collapse all" }));
+    const input = openFind(panel);
+    await user.type(input, "old");
+    await within(panel).findByText("Searching…");
+    await user.clear(input);
+    await user.type(input, "new");
+    await act(async () => {
+      for (const release of held.splice(0)) release();
+    });
+    await within(panel).findByText("1 of 1");
+    expect(panel.querySelector("mark")?.textContent).toBe("new");
+    expect(within(panel).getByText(/Not searched/).textContent).toContain("data/big.txt");
+    await user.clear(input);
+    await user.type(input, "old");
+    expect(panel.querySelector("mark")?.textContent).toBe("old");
+    await user.keyboard("{Escape}");
+    expect(within(panel).queryByText(/Not searched/)).toBeNull();
+  },
+);
+
+test("Find reads files before they come into view and a late reply cannot reopen a closed search", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("requestIdleCallback", () => 1);
+  try {
+    const { user, git } = start();
+    replaceRepository(git, "s1", { files: [{ path: "later.txt", worktree: "late word\n" }] });
+    const read = git.diff;
+    let release: (() => void) | undefined;
+    git.diff = (id, request) =>
+      new Promise((resolve) => {
+        release = () => resolve(read(id, request));
+      });
+    const panel = await showChanges();
+    await chooseRange(user, panel, "Not committed");
+    await within(panel).findByRole("region", { name: /later.txt/ });
+    expect(release).toBeUndefined();
+    await user.type(openFind(panel), "word");
+    await waitFor(() => expect(release).toBeDefined());
+    await user.keyboard("{Escape}");
+    await act(async () => release!());
+    expect(panel.querySelector("mark")).toBeNull();
+    expect(within(panel).queryByLabelText("Find in changes")).toBeNull();
+    git.diff = read;
+    await user.type(openFind(panel), "late");
+    await within(panel).findByText("1 of 1");
+    expect(panel.querySelector("mark")?.textContent).toBe("late");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("Find names a partial edit and follows a change of range without keeping old matches", async () => {
+  const { user } = start([
+    toolItem(5, {
+      kind: "edit",
+      changes: [{ ...change("part.txt", "one"), linesOmitted: 10 }],
+    }),
+  ]);
+  const panel = await showChanges();
+  await user.type(openFind(panel), "one");
+  await within(panel).findByText("1 of 2");
+  expect(within(panel).getByText(/Only the lines shown/).textContent).toContain("part.txt");
+  await user.click(within(panel).getByRole("button", { name: "Next match" }));
+  expect(panel.querySelector("mark")?.closest("section")?.dataset.path).toBe("part.txt");
+  await user.click(within(panel).getByRole("button", { name: "Previous match" }));
+  expect(panel.querySelector("mark")?.closest("section")?.dataset.path).toBe("src/first.ts");
+  await chooseRange(user, panel, "Last turn");
+  await within(panel).findByText("1 of 1");
+  expect(panel.querySelector("mark")?.closest("section")?.dataset.path).toBe("part.txt");
+  await user.click(within(panel).getByRole("button", { name: "Close find" }));
+  expect(panel.querySelector("mark")).toBeNull();
+});
+
+test("Return reveals the only match again even after folding its file", async () => {
+  const { user } = start();
+  const panel = await showChanges();
+  const input = openFind(panel);
+  await user.type(input, "one");
+  await within(panel).findByText("1 of 1");
+  await user.click(within(panel).getByRole("button", { name: "Collapse all" }));
+  expect(panel.querySelector("mark")).toBeNull();
+  await user.click(input);
+  await user.keyboard("{Enter}");
+  const mark = panel.querySelector("mark")!;
+  expect(mark?.textContent).toBe("one");
+  const scroll = vi.fn();
+  mark.scrollIntoView = scroll;
+  await user.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(scroll).toHaveBeenCalledOnce();
+});
+
+test("Escape returns focus inside Changes when the original Show more button disappeared", async () => {
+  const lines = Array.from({ length: 21 }, (_, i) => ({
+    kind: "added" as const,
+    text: i === 20 ? "last" : "first",
+  }));
+  const { user } = start([
+    toolItem(5, {
+      kind: "edit",
+      changes: [
+        {
+          change: "added",
+          path: "long.txt",
+          binary: false,
+          hunks: [{ oldStart: 0, newStart: 1, lines }],
+        },
+      ],
+    }),
+  ]);
+  const panel = await showChanges();
+  const more = await within(panel).findByRole("button", { name: "Show 1 more line" });
+  more.focus();
+  await user.keyboard("{Control>}f{/Control}last");
+  await within(panel).findByText("1 of 1");
+  expect(more.isConnected).toBe(false);
+  await user.keyboard("{Escape}");
+  expect(panel.contains(document.activeElement)).toBe(true);
+});
+
+test("Find lists fully omitted edits as not searched", async () => {
+  const { user } = start([
+    toolItem(5, {
+      kind: "edit",
+      changes: [
+        { change: "added", path: "large.txt", binary: false, hunks: [], linesOmitted: 200 },
+      ],
+    }),
+  ]);
+  const panel = await showChanges();
+  await user.type(openFind(panel), "one");
+  expect(within(panel).getByText(/Not searched/).textContent).toContain("large.txt");
+  expect(within(panel).queryByText(/Only the lines shown/)).toBeNull();
+});
+
+test("a new reply leaves the reader's scroll position alone during Find", async () => {
+  const { user, source } = start();
+  const panel = await showChanges();
+  await user.type(openFind(panel), "one");
+  await within(panel).findByText("1 of 1");
+  const mark = panel.querySelector("mark")!;
+  const scroll = vi.fn();
+  mark.scrollIntoView = scroll;
+  await act(async () => {
+    source.write("s1", agentItem(5));
+  });
+  await screen.findByText("Reply 5");
+  expect(panel.querySelector("mark")).toBe(mark);
+  expect(scroll).not.toHaveBeenCalled();
 });

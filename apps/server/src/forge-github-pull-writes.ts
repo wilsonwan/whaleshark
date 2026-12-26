@@ -396,12 +396,15 @@ export abstract class GitHubPullWrites extends GitHubWrites {
   async merge(
     repo: ForgeRepository,
     n: number,
-    { method, expectedHead, title, message }: Parameters<Forge["merge"]>[2],
+    { method, expectedBase, expectedHead, title, message }: Parameters<Forge["merge"]>[2],
     request: ForgeWriteRequest,
   ) {
     const { pull, path } = await this.#target(repo, n, request, method);
     checkHead(pull, expectedHead);
-    if (request.writeGuard && pull.baseRefName !== request.writeGuard.expectedBase)
+    if (
+      (expectedBase !== undefined && pull.baseRefName !== expectedBase) ||
+      (request.writeGuard && pull.baseRefName !== request.writeGuard.expectedBase)
+    )
       throw new MethodError(errorCode.forgeConflict, "The base changed.");
     return this.runner.api(
       request,

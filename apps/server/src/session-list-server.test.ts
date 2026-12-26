@@ -1,7 +1,12 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type KnownEvent, type MachineEntity, type SessionEntity } from "@whaleshark/protocol";
+import {
+  untilWoken,
+  type KnownEvent,
+  type MachineEntity,
+  type SessionEntity,
+} from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
 import {
@@ -231,7 +236,7 @@ describe("across restarts", () => {
     const [kept, archived, passing] = sessions as [string, string, string];
     const until = Date.now() + 60 * 60_000;
     await client.client.call("sessions.pin", { session: kept, pinned: true });
-    await client.client.call("sessions.snooze", { session: kept, until });
+    await client.client.call("sessions.snooze", { session: kept, until: untilWoken });
     await client.client.call("sessions.markUnread", { session: kept });
     await client.client.call("sessions.archive", { session: archived, archived: true });
     await client.client.call("sessions.snooze", { session: passing, until });
@@ -252,7 +257,7 @@ describe("across restarts", () => {
     const next = await connect();
     expect(await read(next, kept)).toMatchObject({
       pinnedAt: before.pinnedAt,
-      snoozedUntil: until,
+      snoozedUntil: untilWoken,
       unread: true,
       archivedAt: null,
     });

@@ -36,6 +36,7 @@ export const machinesChannels = {
   storeProblem: "machines:store-problem",
   device: "machines:device",
   join: "machines:join",
+  cancelJoin: "machines:cancelJoin",
   setHubWay: "machines:hub-way",
 } as const;
 

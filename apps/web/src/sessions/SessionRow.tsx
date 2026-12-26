@@ -1,3 +1,4 @@
+import { untilWoken } from "@whaleshark/protocol";
 import { CloudOff } from "lucide-react";
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
@@ -36,6 +37,7 @@ export function rowName(session: Session, project: string): string {
 
 export function rowTime(session: Session, section: Section, now: number): string {
   if (section === "snoozed" && session.snoozedUntil !== null) {
+    if (session.snoozedUntil === untilWoken) return "Until you wake it";
     return untilText(session.snoozedUntil, now);
   }
   if (section === "archived" && session.archivedAt !== null) {
@@ -147,21 +149,25 @@ function Computer({ name, away }: { name: string; away: boolean }) {
   );
 }
 
+export function PinMark() {
+  return (
+    <svg
+      data-pinned
+      aria-hidden
+      className="size-(--sidebar-glyph) shrink-0 fill-current text-muted"
+      viewBox="0 0 24 24"
+    >
+      <path d="M6 2h12v3l-2 1v6l3 3v1H5v-1l3-3V6L6 5zM11 16h2v5l-1 2-1-2z" />
+    </svg>
+  );
+}
+
 function TitleLine(props: RowLookProps & { children: ReactNode }) {
   const { session, away, on, children } = props;
   return (
     <span className="flex h-5 w-full items-center gap-1.5">
       {children}
-      {session.pinnedAt !== null && (
-        <svg
-          data-pinned
-          aria-hidden
-          className="size-(--sidebar-glyph) shrink-0 fill-current text-muted"
-          viewBox="0 0 24 24"
-        >
-          <path d="M6 2h12v3l-2 1v6l3 3v1H5v-1l3-3V6L6 5zM11 16h2v5l-1 2-1-2z" />
-        </svg>
-      )}
+      {session.pinnedAt !== null && <PinMark />}
       {on !== undefined && <Computer name={on} away={away !== null} />}
       <span className="row-marks flex shrink-0 items-center gap-1.5">
         <WatchedMark session={session.id} />

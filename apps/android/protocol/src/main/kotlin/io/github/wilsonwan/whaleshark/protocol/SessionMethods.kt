@@ -473,9 +473,12 @@ object SessionMethods {
                 GitWrites.stage,
                 GitWrites.unstage,
                 GitWrites.commit,
+                GitWrites.stop,
                 GitWrites.fetch,
                 GitWrites.pull,
                 GitWrites.push,
+                GitWrites.branches,
+                GitWrites.switchBranch,
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
                 worktreeFolder,
@@ -797,10 +800,11 @@ private fun pageParams(session: String, page: String, version: Long?) = buildJso
     version?.let { put("version", it) }
 }
 
-fun switchAgent(session: String, agent: String) =
+fun switchAgent(session: String, agent: String, giveSummary: Boolean? = null) =
     SessionCall(
         SessionMethods.switchAgent,
         buildJsonObject {
+            giveSummary?.let { put("giveSummary", it) }
             require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
             put("session", entityId(session))
             put("agent", agent)

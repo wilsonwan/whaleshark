@@ -1,6 +1,7 @@
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
+import { folderCommandsSchema } from "./folder-commands.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
@@ -534,6 +535,7 @@ export const entityKinds = {
          * The agent and model chosen for its new sessions, on all of the person's computers. Absent
          * while they follow the settings of the machine, and from older servers.
          */
+        commands: folderCommandsSchema.optional(),
         startAgent: newSessionAgentSchema.optional(),
         /** The permission mode chosen for its new sessions on this machine: an open string. */
         startMode: boundedText(maxModeIdLength).optional(),
@@ -633,7 +635,7 @@ export const entityKinds = {
           })
           .nullable()
           .optional(),
-        /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
+        /** Wake time in epoch milliseconds, or `untilWoken` for no timer. Read absence as null. */
         snoozedUntil: safeCount().nullable().optional(),
         /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
         archivedAt: safeCount().nullable().optional(),

@@ -529,8 +529,9 @@ The server looks in the project's folder first, then in folders with names such 
 
 A server that has this announces `project-choices`. With an older server, a client does not offer them.
 
-`projects.setChoices` takes `{ project, startAgent?, startMode?, icon? }`, at least one of them, and replies with an empty object. `null` takes a choice back, and one left out stays. The project's `data` in the directory carries each choice that was made.
+`projects.setChoices` takes `{ project, startAgent?, startMode?, icon?, commands? }`, at least one of them, and replies with an empty object. `null` takes a choice back, and one left out stays. The project's `data` in the directory carries each choice that was made.
 
+- With `folder-commands`, `commands` holds up to 20 pairs of `name` and `line` on this computer. Names are distinct and at most 32 characters. Each line holds one command of up to 1,024 characters. An empty list clears them.
 - `startAgent` is the agent and model of the project's new sessions, in the form of the setting [`newSessionAgent`](#settings). It counts before that setting, on every computer of the person. A client starts with the setting of the computer where that agent or model is not available, and leaves the choice as it is.
 - `startMode` is the [permission mode](#permission-modes) of its new sessions on this computer. `sessions.start` without a `mode` takes it before `defaultPermissionMode`. It stays with its computer.
 - `icon` is a picture by its path in the project, with `/` between the names, at most 1,024 bytes, or an empty string for the project's letter. `projects.icon` then gives that picture. When the picture is not there or the client cannot draw it, it gives the best other one.
@@ -958,7 +959,8 @@ Each session has one read mark, on the server, which every client sees: `unread`
 
 ### Snoozes
 
-- `sessions.snooze` with `until`, a time after now and at most 366 days after now, sets `snoozedUntil`; another time fails with `invalid_params`. With `until` `null` it wakes the session, clearing `snoozedUntil`.
+- With `manual-wake`, `until` and `snoozedUntil` use `8640000000000000` for a snooze without a timer. Older clients read it as a future time and can still wake the session.
+- Otherwise, `sessions.snooze` with `until`, a time after now and at most 366 days after now, sets `snoozedUntil`; another time fails with `invalid_params`. With `until` `null` it wakes the session, clearing `snoozedUntil`.
 - `sessions.goOn`, with the feature `go-on`, continues one session that a usage limit stopped, a minute after the reset, whatever `continueAfterLimit` says. `on` `false` takes it back. `limitWait` then holds the action `continue`, or the earlier one. With `on` `true` it fails with `conflict` when the time of the reset is not known, when the session no longer stands at that limit, when it is archived and when the reset was more than 12 hours ago.
 - Snoozing an archived session fails with `session_archived`. A session may be snoozed in any state, and while pinned.
 - A snoozed session wakes when the server's clock reaches `snoozedUntil`, when one of its turns ends, when a person’s `sessions.send` succeeds, and when it is woken. Needing the user and starting a turn do not wake it.
@@ -1739,6 +1741,8 @@ A session's state lives in the directory, and its items in its timeline: they ar
 
 ## Git
 
+With `git-stop`, a fetch, pull or push can carry a fresh UUID in `run`. On the same connection, `git.stop` takes that `run` and returns an empty object even if the call has ended. After `git_interrupted`, show the message and read the status again.
+
 `git.status` and `git.diff` read where a working folder stands in Git, and change nothing in the folder or in the repository. `git.stage`, `git.unstage`, `git.commit`, `git.fetch`, `git.pull`, `git.push` and `git.startBranch` change it, one write at a time per repository, and each returns the status after it.
 
 ### The target
@@ -1888,6 +1892,7 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 | `git.startBranch`          | `git switch --quiet --no-track --create <branch>`.                                                                                                                                                                                                   | 60 seconds  |
 | `git.push`                 | `git -c remote.<remote>.mirror=false push --porcelain <remote> refs/heads/<branch>:refs/heads/<branch>`, with `--set-upstream` when the branch has no upstream yet.                                                                                  | 120 seconds |
 
+- With `git-switch`, `git.branches` takes `target` and returns `branches` in last-used order, then remote branches without a local name. Each has `name`, `remote` (null for local) and `inUse` for another worktree. `git.switchBranch` takes `target`, `name` and `remote` and returns `status`. A remote choice creates a tracking branch. The server refuses the switch if an agent is working there, the branch lacks the working folder or Git would overwrite changes.
 - **`git.startBranch`** makes the name from the hint's first words and the server's setting for branch names, without a model. It adds `-2` to `-99` when a local branch or a known remote branch has the name. The changes and what is staged come along. It is refused while an operation is in progress. An older server answers `unknown_method`.
 - **`git.writeMessage`** takes `session` and a boolean `staged`, and changes nothing. It returns `message`, one line of at most 200 characters, and `generated`. The title writer writes it from the changes, the first request of the session and the subjects of the last 10 commits. With `staged` it describes only the index, with `paths` (1 to 1,000) only those files, otherwise every change with untracked files. When no model wrote it, `generated` is false and `message` is the title of the session, which can be empty. Without changes `message` is empty. The server keeps the last text of each session, so asking again about the same changes asks no model. An older server answers `unknown_method`. It never reads a file that likely holds a secret.
 - **Paths** travel on Git's input, never on its command line, so 1,000 long paths fit. A path that Git does not know and that matches nothing fails with `git_failed` with Git's reason, and nothing is staged. A path that names a folder holding a change fails with `not_found`, because Git would take every change in the folder. A staged rename is unstaged by naming both its paths. A path Git ignores is never staged, and `all` never stages an ignored file.
@@ -2025,7 +2030,7 @@ Each request includes `target`, the `repository` shown by the read and the `logi
 - With `review-requests`, an open pull request can have `viewer.canRequestReviews` and `requestedTeams` by slug. When allowed, use `forge.choices` with `reviewers: true` for people and repository teams. Pass `next` back as `cursor` for more names. `forge.requestReviews` takes the destination, `number`, `reviewers` by login and `teams` by slug (one to twenty in all). Set `remove` to take back those requests. On `accepted: true` refresh the pull request.
 - `forge.setLabels`, `forge.setAssignees` and `forge.setMilestone` each take `number` and the field they replace. Supply the complete set of up to 50 distinct existing `labels` by non-blank name (up to 100 characters), up to 10 distinct `assignees` by login (1 to 39 characters), or a `milestone` number. Empty lists and a null milestone clear the field. Never submit a partial summary as a complete set. The result returns that field with its full objects.
 - `forge.addSubIssue` and `forge.removeSubIssue` take a parent `number` and a different `child` issue number in the same repository. They return `subIssues` with `total` and `completed`.
-- `forge.rerunRun` takes `run` and the boolean `failedOnly`. `forge.cancelRun` takes `run` for ordinary cancellation. Pass the exact run id (1 to 40 positive decimal digits, no leading zero), never its displayed number. The returned `run` summary is read once on acceptance and may still show the previous state.
+- `forge.rerunRun` takes `run` and the boolean `failedOnly`. `forge.cancelRun` takes `run` for ordinary cancellation. With `forge-confirmation`, send the confirmed attempt number as `expectedAttempt`. If a fresh read shows another attempt, the server returns `forge_conflict` before requesting cancellation. Pass the exact run id (1 to 40 positive decimal digits, no leading zero), never its displayed number. The returned `run` summary is read once on acceptance and may still show the previous state.
 
 A successful or uncertain change invalidates this repository’s cached reads. If a reply is lost or a later step fails, show the outcome and reload the item. Never replay the request automatically.
 
@@ -2041,7 +2046,7 @@ Include `target`, `repository`, `login` and `number` on every request. The same 
 - `forge.resolveThread` takes `thread` and a boolean `resolved` and returns the `thread` with its `id` and `resolved` flag. Thread ids have the same format as comment ids. A missing or mismatched thread gives `forge_conflict`.
 - `forge.editPullRequest` takes `expectedUpdatedAt` in milliseconds and at least one of `title` and `body`, with the limits and conflict check of `forge.editIssue`. `forge.setDraft` takes a boolean `draft` and `forge.setPullRequestState` takes `state` (`open` or `closed`). Each returns the `pullRequest` summary.
 - `forge.updateBranch` takes `expectedHead`. On `accepted: true` the forge updates the branch in the background. Read again to see the result.
-- `forge.merge` takes `expectedHead` and `method` (`merge`, `squash` or `rebase`). For merge and squash only, optional `title` and `message` follow the edit limits. Edits and merge text get no footer. A confirmed merge returns `merged: true` and `commit` (null if absent). Display `merge_refused` as plain text, revealing directional characters. Unknown mergeability still permits a merge attempt.
+- `forge.merge` takes `expectedHead` and `method` (`merge`, `squash` or `rebase`). With `forge-confirmation`, send the confirmed base branch name as `expectedBase`. A changed base gives `forge_conflict` before the merge request. For merge and squash only, optional `title` and `message` follow the edit limits. Edits and merge text get no footer. A confirmed merge returns `merged: true` and `commit` (null if absent). Display `merge_refused` as plain text, revealing directional characters. Unknown mergeability still permits a merge attempt.
 - `forge.setAutoMerge` takes `enabled`. Include both `method` and `expectedHead` when enabling and neither when disabling. The returned `autoMerge` has `enabled` and `method` (null when off).
 
 After a confirmed merge, close, reopen or draft change the server refreshes all linked sessions separately. If a write may have happened or a follow-up read failed, reload before deciding what to do next.
@@ -2568,7 +2573,7 @@ A server runs shells on its machine, in terminals that go on running when every 
 | Method             | Params                                                                                     | Result                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
 | `terminals.list`   | `target`: optional, a project or a session, as in `git.status`. `watch`: optional boolean. | `terminals`: every terminal, or the target's, oldest first.                         |
-| `terminals.create` | `target`, `cols`, `rows`, optional `job`.                                                  | `terminal`: the new one.                                                            |
+| `terminals.create` | `target`, `cols`, `rows`, optional `job` or `command`.                                     | `terminal`: the new one or the one running the command.                             |
 | `terminals.attach` | `terminal`: its id. `transfer`: a transfer number the client chooses.                      | `terminal`, `offset` and `snapshotBytes`. A snapshot and the output follow as data. |
 | `terminals.detach` | `transfer`.                                                                                | An empty object, also for a transfer the connection does not have.                  |
 | `terminals.input`  | `terminal`, `data`: text of 1 to 65,536 bytes as UTF-8, with no lone surrogate.            | An empty object, once the host has taken it.                                        |
@@ -2581,6 +2586,8 @@ A server runs shells on its machine, in terminals that go on running when every 
 | `terminals.changed` | `terminal`: the whole terminal, after any change to it. Sent to a connection that listed with `watch`.    |
 | `terminals.removed` | `terminal`: the id of a closed terminal. Sent to a connection that listed with `watch`.                   |
 | `terminals.resync`  | `transfer`, `offset`, `snapshotBytes`: a new snapshot and the output after it follow, as after an attach. |
+
+With `folder-commands`, a session terminal can start with a `command` from its [project](#choices-of-a-project). Its name and line must still match a saved pair. The terminal carries the pair as `command` and takes its name. If that line still runs in the session, the server returns its terminal.
 
 A terminal has `id` (1 to 64 ASCII letters, digits and hyphens), `target`, `name` (`Terminal 3`), `title` (the title its programs set, or `null`), `folder` (the real path it started in), `startedBy` (`user` or `agent`), `cols`, `rows`, `state` (`running`, `exited` or `lost`), `exit` (`code` and `signal`, each possibly `null`, present exactly when the state is `exited`), `offset` (the bytes of output printed since the shell started), `agentInputAt` (milliseconds since the epoch, or `null`) and `createdAt`. A `terminals.list` with `watch: true` subscribes the connection to the events above. There is no cursor: a client that reconnects lists again. Every terminal method answers `not_found` for an id the server does not know.
 

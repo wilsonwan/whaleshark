@@ -1,6 +1,7 @@
 import { FolderPlus } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
+import { useFolderOrder } from "../folder-pins";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   useCallback,
@@ -163,10 +164,12 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     connection.source === "server" &&
     connection.state.state !== "connected" &&
     connection.state.state !== "no-machine";
+  const order = useFolderOrder();
   const projects =
     state?.projects.filter((row) => !source.forMachine || row.machine === target?.id) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  projects.sort(order.compare);
   const {
     draft: inputs,
     machine,

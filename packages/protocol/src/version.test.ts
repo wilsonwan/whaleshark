@@ -19,6 +19,7 @@ describe("compatibility", () => {
       "read-aloud",
       "automation-notifications",
       "session-links",
+      "git-stop",
       "phones",
       "phone-names",
       "visualChecks",
@@ -29,9 +30,11 @@ describe("compatibility", () => {
       "github-sign-in",
       "github-tool",
       "forge-comparison",
+      "forge-confirmation",
       "saved-settings",
       "new-folder",
       "other-computers",
+      "git-switch",
       "git-folders",
       "git-commits",
       "review-requests",
@@ -79,9 +82,13 @@ describe("compatibility", () => {
       "project-places",
       "skills",
       "project-choices",
+      "folder-commands",
+      "folder-pins",
       "going-back",
       "keep-runs",
+      "manual-wake",
       "missions",
+      "start-anew",
     ]);
   });
 

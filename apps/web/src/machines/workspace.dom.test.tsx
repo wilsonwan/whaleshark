@@ -1,6 +1,8 @@
 import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
+import { showToolsTab } from "../shell";
+import { toolItem } from "../test/timeline";
 import { resetOverlays } from "../shell/overlays";
 import { toggleBottom } from "../layout/layout";
 import { draftFor, getDraft, resetDrafts, setDraft } from "../composer/drafts";
@@ -159,7 +161,7 @@ test("without several connections there is nothing to choose", async () => {
 
 const raw = "s/1",
   key = forgeId + "/" + raw;
-async function desktopApp(features: string[] = []) {
+async function desktopApp(features: string[] = [], commands?: { name: string; line: string }[]) {
   const local = localSummary();
   const remote = sshSummary(forgeId, "Forge", connectedState(1, "1", features, forgeId));
   const machines = fakeMachines([local, remote]);
@@ -189,7 +191,12 @@ async function desktopApp(features: string[] = []) {
         reset: true,
         entities: [
           machine("server", 1),
-          { kind: "project", id: "p1", seq: 1, data: { name: "Same", path: "/same" } },
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: { name: "Same", path: "/same", ...(fake === b && commands && { commands }) },
+          },
           sessionEntity(raw, 1),
         ],
       });
@@ -283,6 +290,47 @@ test("an offline message lost before the timeline catches up stays uncertain", a
   await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
   expect(send).toHaveBeenCalledOnce();
   expect(screen.queryByText("May not have arrived")).toBeTruthy();
+});
+
+test("Find in Changes is available in the sample workspace", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(row("local/s07")!);
+  act(() => showToolsTab("changes"));
+  await user.click(await screen.findByRole("button", { name: "Collapse all" }));
+  await user.keyboard("{Control>}f{/Control}");
+  expect(document.activeElement).toBe(screen.getByLabelText("Find in changes"));
+});
+
+test("Find in Changes uses the other computer's edits", async () => {
+  const { user, a, b } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => showToolsTab("changes"));
+  await waitFor(() => expect(b.waiting()).toContain("timeline.subscribe"));
+  expect(a.waiting()).not.toContain("timeline.subscribe");
+  const item = toolItem(1, {
+    kind: "edit",
+    changes: [
+      {
+        path: "remote.txt",
+        change: "added",
+        binary: false,
+        hunks: [{ oldStart: 0, newStart: 1, lines: [{ kind: "added", text: "from there" }] }],
+      },
+    ],
+  });
+  await act(async () =>
+    b.replyTo(
+      "timeline.subscribe",
+      result({ epoch: "e", seq: 1, reset: true, items: [item], older: false }),
+    ),
+  );
+  const panel = within(await screen.findByRole("tabpanel"));
+  await user.click(panel.getByRole("button", { name: "Collapse all" }));
+  await user.keyboard("{Control>}f{/Control}there");
+  await panel.findByText("1 of 1");
+  expect(panel.getByText("there", { selector: "mark" })).toBeTruthy();
 });
 
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {
@@ -389,6 +437,20 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
       target: { session: raw },
       commit,
     });
+  void git.baseFiles(key);
+  const run = crypto.randomUUID();
+  void git.fetch(key, run);
+  void git.stop?.(run);
+  expect(b.requests.find((r) => r.method === "git.fetch")?.params).toEqual({
+    target: { session: raw },
+    run,
+  });
+  expect(b.requests.find((r) => r.method === "git.stop")?.params).toEqual({ run });
+  expect(b.requests.findLast((r) => r.method === "git.baseFiles")?.params).toEqual({
+    target: { session: raw },
+  });
+  void git.branches(key);
+  void git.switchBranch(key, { name: "fix", remote: null, inUse: false });
   void git.account();
   void git.getPullRequest(key);
   void files.list(key);
@@ -411,7 +473,8 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
     "files.read",
     "files.search",
     "git.status",
-    "git.baseFiles",
+    "git.branches",
+    "git.switchBranch",
   ]) {
     expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
       target: { session: raw },
@@ -534,6 +597,34 @@ test("cleanup follows one explicit machine, qualifying reports and rejecting mix
   expect(a.waiting()).not.toContain("worktrees.cleanUp");
 });
 
+test("a folder command only goes to the session on its own computer", async () => {
+  const command = { name: "Build", line: "make" };
+  const { user, b, a } = await desktopApp(["folder-commands"], [command]);
+  await user.click(row(key)!);
+  await user.click(button("Terminal commands"));
+  await user.click(await screen.findByRole("menuitem", { name: /Build/ }));
+  await waitFor(() => expect(b.waiting()).toContain("terminals.list"));
+  await act(async () => {
+    for (const method of b.waiting())
+      if (method === "terminals.list") b.replyTo(method, result({ terminals: [] }));
+  });
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "terminals.create")?.params).toEqual({
+      target: { session: raw },
+      command,
+      cols: 80,
+      rows: 24,
+    }),
+  );
+  expect(a.waiting()).not.toContain("terminals.create");
+});
+test("an older computer offers no folder commands", async () => {
+  const { user } = await desktopApp([], [{ name: "Build", line: "make" }]);
+  await user.click(row(key)!);
+  expect(screen.queryByRole("button", { name: "Terminal commands" })).toBeNull();
+  await search(user, ">Build");
+  expect(screen.queryByRole("option", { name: "Build" })).toBeNull();
+});
 test("the page provider and the terminal pane use the raw session suffix on its machine", async () => {
   const { user, b, a, pages } = await desktopApp();
   await user.click(row(key)!);
@@ -789,4 +880,27 @@ describe("leaving a machine", () => {
     expect(draftFor("", forgeId).occupied).toBe(false);
     expect(getDraft("a")).toBe("local");
   });
+});
+
+test("a kept message goes only to its own computer when sent", async () => {
+  const { user, a, b } = await desktopApp();
+  await user.click(row(key)!);
+  const field = screen.getByPlaceholderText<HTMLTextAreaElement>(/^Message /u);
+  fireEvent.change(field, { target: { value: "Check the branch" } });
+  await user.click(button("Add to the message"));
+  await user.click(await screen.findByRole("menuitem", { name: "Keep for later" }));
+  expect(field.value).toBe("");
+  expect(b.waiting()).not.toContain("sessions.send");
+  await user.click(button("Add to the message"));
+  await user.click(await screen.findByRole("menuitem", { name: "Kept messages (1)" }));
+  await user.click(await screen.findByRole("button", { name: /^Check the branch/u }));
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() =>
+    expect(b.requests.find((r) => r.method === "sessions.send")?.params).toMatchObject({
+      session: raw,
+      text: "Check the branch",
+    }),
+  );
+  expect(a.waiting()).not.toContain("sessions.send");
+  await act(async () => b.replyTo("sessions.send", result({})));
 });

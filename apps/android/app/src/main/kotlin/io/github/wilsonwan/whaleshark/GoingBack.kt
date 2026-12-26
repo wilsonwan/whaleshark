@@ -64,7 +64,9 @@ internal fun rememberMessageActions(
     session: EntityData.Session,
     connection: Connected?,
     newest: String?,
+    switchId: String?,
 ): MessageActions? {
+    var points by remember(state, switchId) { mutableStateOf(emptyMap<String, MessagePoint>()) }
     LaunchedEffect(
         state,
         connection,
@@ -73,10 +75,10 @@ internal fun rememberMessageActions(
         session.archivedAt,
         session.wentBack,
         newest,
+        switchId,
     ) {
-        if (connection != null && newest != null) state.load(connection)
+        if (connection != null && newest != null) state.load(connection)?.let { points = it }
     }
-    val points = state.points
     val editable = controls != null && (controls.canEdit || controls.replacing != null)
     return remember(state, controls, points, editable, connection, session.archivedAt) {
         if (connection == null || points.isEmpty() || session.archivedAt != null) null
@@ -84,7 +86,7 @@ internal fun rememberMessageActions(
             MessageActions(
                 points,
                 if (editable) controls::editSent else null,
-                state::goBack,
+                { item, message -> state.goBack(item, message, points.keys) },
                 state::copy,
             )
     }

@@ -70,7 +70,7 @@ export interface Connecting {
 
 export interface AskingOptions {
   links: Links;
-  desktop: Pick<DesktopMachines, "device" | "join">;
+  desktop: Pick<DesktopMachines, "device" | "join" | "cancelJoin">;
   joined: (machine: string, computer: ListedComputer) => void;
 }
 
@@ -89,6 +89,7 @@ export function connectTo(
     connected: [],
     problems: [],
   };
+  const pending = new Map<string, string>();
   const connectedIds = new Set<string>();
   let left = [...computers];
   let isClosed = false;
@@ -103,11 +104,20 @@ export function connectTo(
 
   async function join(among: readonly ListedComputer[], way: JoinWay) {
     const results = await Promise.all(
-      among.map(async (computer) => ({
-        computer,
-        result: (await desktop.join?.(computer, way)) ?? ({ state: "no-access" } as JoinResult),
-      })),
+      among.map(async (computer) => {
+        const attempt = crypto.randomUUID();
+        pending.set(attempt, computer.id);
+        try {
+          const result = desktop.cancelJoin
+            ? await desktop.join?.(computer, way, attempt)
+            : await desktop.join?.(computer, way);
+          return { computer, result: result ?? ({ state: "no-access" } as JoinResult) };
+        } finally {
+          pending.delete(attempt);
+        }
+      }),
     );
+    if (isClosed) return {};
     const connected = [...state.connected];
     const problems = [...state.problems];
     for (const { computer, result } of results) {
@@ -319,6 +329,7 @@ export function connectTo(
     close() {
       if (isClosed) return;
       isClosed = true;
+      for (const [attempt, id] of pending) desktop.cancelJoin?.(id, attempt);
       request?.stop();
     },
   };

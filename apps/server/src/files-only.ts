@@ -59,9 +59,9 @@ function isOutside(folder: string, path: string): boolean {
 export function filesOnly(
   { subject }: Pick<Approval, "subject">,
   folder: string | undefined,
-  { more }: RequestContext = {},
+  { more, replacesFile }: RequestContext = {},
 ): Pick<Approval, "reads" | "edits" | "outside"> {
-  if (more) return {};
+  if (more || replacesFile) return {};
   const allOutside = (paths: readonly string[]) =>
     folder !== undefined &&
     paths.every((path) => isOutside(folder, path)) && { outside: true as const };

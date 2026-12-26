@@ -167,7 +167,7 @@ export function forgeWrites(forges: Forges) {
     },
     "forge.cancelRun": async (params: ParsedParams<"forge.cancelRun">) => {
       const { forge, repo, request } = await resolve(params);
-      return { run: await forge.cancelRun(repo, params.run, request) };
+      return { run: await forge.cancelRun(repo, params.run, params.expectedAttempt, request) };
     },
   };
 }

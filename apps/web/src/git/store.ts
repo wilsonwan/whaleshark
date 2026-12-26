@@ -1,4 +1,10 @@
-import { editDraft, publishMemory, type PublishEdits, type SavedDraft } from "./publish-memory";
+import {
+  editDraft,
+  publishMemory,
+  type PublishEdits,
+  type SavedDraft,
+  type Transfer,
+} from "./publish-memory";
 import { pullRequestReads } from "./pull-request-reads";
 import {
   diagnostic,
@@ -11,7 +17,7 @@ import {
   type PullRequestState,
 } from "./publish";
 import { errorCode } from "@whaleshark/protocol";
-import { appFailures, type Failure, type Outcome } from "../sessions";
+import { appFailures, newKey, type Failure, type Outcome } from "../sessions";
 import { getCommitDraft, setCommitDraft } from "./drafts";
 import {
   commitAvailability,
@@ -34,6 +40,7 @@ import {
 } from "./model";
 import type {
   DiffRequest,
+  BranchChoice,
   GitRepository,
   GitSource,
   GitStatus,
@@ -50,6 +57,7 @@ export type WriteAction =
   | "pull"
   | "push"
   | "publish"
+  | "switchBranch"
   | "branch";
 
 export type StatusState =
@@ -84,6 +92,7 @@ export interface GitSnapshot extends PullRequestState {
   publishFailure: NoticeLine | null;
   status: StatusState;
   running: WriteAction | null;
+  stop?: { primary: boolean; press: () => void } | null;
   notice: NoticeLine | null;
   commitFailure: NoticeLine | null;
   message: string;
@@ -142,10 +151,12 @@ export interface GitStore {
   commitAndPush: () => Promise<void>;
   /** Commits, pushes and opens the pull request, with a written title and description. */
   publishNow: () => Promise<void>;
+  branches: () => ReturnType<GitSource["branches"]>;
+  switchBranch: (branch: BranchChoice) => Promise<Outcome<WriteResult> | null>;
   startBranch: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
-  push: () => Promise<void>;
+  push: (primary?: boolean) => Promise<void>;
   dispose: () => void;
 }
 
@@ -163,6 +174,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     readError: null,
     status: loadingStatus,
     running: memory.pending?.action ?? null,
+    stop: stopFor(memory.pending?.transfer),
     notice: null,
     commitFailure: null,
     message: getCommitDraft(session),
@@ -215,7 +227,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       (patch.running === "publish" || comparisonChanged(patch))
     )
       patch.suggestion = null;
-    snapshot = { ...snapshot, ...patch };
+    snapshot = { ...snapshot, ...patch, ...(patch.running === null && { stop: null }) };
     if (refusedFor !== null && patch.status?.kind === "shown") withdrawStaleRefusal();
     for (const listener of listeners) listener();
     if (snapshot.status.kind !== "loading") {
@@ -254,7 +266,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     (patch) => set(patch.reading ? { ...patch, readingConnection: source.connection() } : patch),
   );
 
-  function showPublishResult(onAttach = false) {
+  function showResult(onAttach = false) {
     const result = memory.result;
     if (disposed || !attached || machine !== source.machine() || !result) return;
     if (result.ok) {
@@ -277,6 +289,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
           pullRequest,
         },
       });
+    } else if (result.failure.code === errorCode.gitInterrupted) {
+      set({ running: null, notice: noticeLine(result.failure.message, false) });
     } else {
       set({ running: null, publishFailure: noticeLine(diagnostic(result.failure.message), true) });
       if (!result.failure.code && !onAttach) reads.request("show");
@@ -295,7 +309,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const { action, done } = memory.pending;
     void done.then(() => {
       if (disposed || machine !== source.machine()) return;
-      if (action === "publish") showPublishResult();
+      if (action === "publish" || (attached && memory.result)) showResult();
       else {
         set({ running: null });
         showPushFailure();
@@ -395,7 +409,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       memory.draft = null;
     }
     save();
-    showPublishResult();
+    showResult();
     return result;
   }
 
@@ -541,10 +555,11 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   function showPushing(message: string, status: GitStatus | null) {
     if (disposed || machine !== source.machine()) return;
+    const patch = { running: "push" as const, stop: stopFor(memory.pending?.transfer) };
     if (status) {
       appliedStatusTime = ++statusClock;
-      applyStatus(status, { running: "push" });
-    } else set({ running: "push" });
+      applyStatus(status, patch);
+    } else set(patch);
     committed(message);
   }
 
@@ -578,12 +593,16 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         )
           return result;
         pushing = true;
-        if (memory.pending) memory.pending.action = "push";
+        const transfer = startTransfer("push", true);
+        if (memory.pending) {
+          memory.pending.action = "push";
+          if (transfer) memory.pending.transfer = transfer;
+        }
         if (disposed) {
           committed(message);
           memory.pending?.onPush?.(message, status);
         } else showPushing(message, status);
-        const pushed = await source.push(session);
+        const pushed = await source.push(session, transfer?.run);
         return pushed.ok
           ? { ...result, value: { ...result.value, status: pushed.value.status } }
           : pushed;
@@ -630,40 +649,81 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     requestRead();
   }
 
+  function startTransfer(action: WriteAction, primary: boolean): Transfer | undefined {
+    if (action !== "push" && action !== "fetch" && action !== "pull") return;
+    if (!source.canStop?.()) return;
+    return { run: newKey(), primary, connection: source.connection(), stopping: false };
+  }
+
+  function stopFor(transfer: Transfer | undefined) {
+    if (!transfer || transfer.stopping || !source.stop) return null;
+    return {
+      primary: transfer.primary,
+      press: () => {
+        if (
+          transfer.stopping ||
+          memory.pending?.transfer !== transfer ||
+          transfer.connection !== source.connection() ||
+          machine !== source.machine()
+        )
+          return;
+        transfer.stopping = true;
+        set({ stop: null });
+        void source.stop?.(transfer.run).then((result) => {
+          if (result.ok || memory.pending?.transfer !== transfer) return;
+          transfer.stopping = false;
+          set({ stop: stopFor(transfer), notice: noticeLine(result.failure.message, true) });
+        });
+      },
+    };
+  }
+
   async function write<T extends WriteResult>(
     action: WriteAction,
     allowed: boolean,
-    send: () => Promise<Outcome<T>>,
+    send: (run?: string) => Promise<Outcome<T>>,
     succeeded: (value: T) => string | null,
+    primary = false,
   ): Promise<Outcome<T> | null> {
     if (disposed || !allowed) return null;
     if (action === "commit") refusedFor = null;
+    const transfer = startTransfer(action, primary);
+    const run = transfer?.run;
     set({
+      stop: stopFor(transfer),
       running: action,
       notice: null,
       ...(action === "commit" ? { commitFailure: null } : {}),
     });
-    const done = send();
-    memory.pending = { action, done };
+    const done = send(run);
+    memory.pending = { action, done, ...(transfer && { transfer }) };
     save();
     const outcome = await done;
     const finished = memory.pending.action;
-    if (finished === "push" && !outcome.ok) memory.pushFailure = outcome.failure.message;
+    if (!outcome.ok) {
+      if (outcome.failure.code === errorCode.gitInterrupted) memory.result = outcome;
+      else if (finished === "push") memory.pushFailure = outcome.failure.message;
+    }
     memory.pending = null;
     save();
     const answeredAt = ++statusClock;
     if (disposed) return outcome;
     if (!outcome.ok) {
-      const failure = noticeLine(outcome.failure.message, true);
-      set(
-        finished === "commit"
-          ? { running: null, commitFailure: failure }
-          : { running: null, notice: failure },
+      const failure = noticeLine(
+        outcome.failure.message,
+        outcome.failure.code !== errorCode.gitInterrupted,
       );
+      if (finished === "switchBranch") set({ running: null });
+      else
+        set(
+          finished === "commit"
+            ? { running: null, commitFailure: failure }
+            : { running: null, notice: failure },
+        );
       requestRead();
       return outcome;
     }
-    const text = succeeded(outcome.value);
+    const text = run ? null : succeeded(outcome.value);
     const extra: Partial<GitSnapshot> = {
       running: null,
       ...(text === null ? {} : { notice: noticeLine(text, false) }),
@@ -688,7 +748,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       messageViews++;
       textWanted = true;
     }
-    showPublishResult(true);
+    showResult(true);
     if (attached === 1) {
       agentWasRunning = null;
       connectionSeen = source.connection();
@@ -855,6 +915,21 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     commit: () => commit(false),
     commitAndPush: () => commit(true),
     publishNow,
+    branches: () => source.branches(session),
+    switchBranch: async (branch) => {
+      const outcome = await write(
+        "switchBranch",
+        source.canSwitch() && writable() && !branch.inUse,
+        () => source.switchBranch(session, branch),
+        () => null,
+      );
+      if (outcome?.ok && !disposed) {
+        reads.invalidate();
+        reads.request("directory");
+        if (outcome.value.status) followStatus();
+      }
+      return outcome;
+    },
     startBranch: async () => {
       const hint = snapshot.message.trim() || "changes";
       const outcome = await write(
@@ -869,7 +944,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       await write(
         "fetch",
         repository() !== null && fetchAvailability(moment()).enabled,
-        () => source.fetch(session),
+        (run) => source.fetch(session, run),
         () => fetchedText,
       );
     },
@@ -878,17 +953,18 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       await write(
         "pull",
         current !== null && pullAvailability(current, moment()).enabled,
-        () => source.pull(session),
+        (run) => source.pull(session, run),
         pulledText,
       );
     },
-    push: async () => {
+    push: async (primary = false) => {
       const current = repository();
       await write(
         "push",
         current !== null && pushAvailability(current, moment()).enabled,
-        () => source.push(session),
+        (run) => source.push(session, run),
         pushedText,
+        primary,
       );
     },
     dispose: () => {

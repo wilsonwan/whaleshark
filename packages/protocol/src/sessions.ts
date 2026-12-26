@@ -114,7 +114,11 @@ export const moveToWorktreeResultSchema = z.object({
   submodules: listedPathsSchema,
 });
 
+export const startAnewFeature = "start-anew";
+
 export const sessionsSwitchAgentParamsSchema = z.object({
+  /** Present only to start the current agent anew. True includes the usual handover. */
+  giveSummary: z.boolean().optional(),
   session: entityIdSchema,
   agent: agentIdSchema,
 });
@@ -456,14 +460,19 @@ export const sessionsKeepParamsSchema = z.object({
 
 export const sessionsKeepResultSchema = z.object({});
 
-/** The furthest a snooze reaches past now: 366 days, in milliseconds. */
+export const manualWakeFeature = "manual-wake";
+
+/** The largest valid JavaScript date. Older clients read this as a future snooze. */
+export const untilWoken = 8_640_000_000_000_000;
+
+/** The furthest a timed snooze reaches past now: 366 days, in milliseconds. */
 export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
 
 export const sessionsSnoozeParamsSchema = z.object({
   session: entityIdSchema,
   /**
    * When the session wakes, in milliseconds since the epoch: after now and at most 366 days
-   * after now. `null` wakes it.
+   * after now. `untilWoken` has no timer. `null` wakes it.
    */
   until: safeCount().nullable(),
 });

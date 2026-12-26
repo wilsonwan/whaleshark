@@ -1,13 +1,19 @@
-import { access, constants } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { existsSync } from "node:fs";
+import { access, constants, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import {
   errorCode,
+  gitCommitIdSchema,
+  isBranchName,
+  isGitPath,
   maxGitNameLength,
   type GitRepository,
   type GitTarget,
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
+import { diffCommand, summaryOptions } from "./git.ts";
 import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
 import { chooseRemote, configValue } from "./git-remote.ts";
 import { readStatus } from "./git-status.ts";
@@ -24,6 +30,7 @@ import { quote } from "./log.ts";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import { maxNameSuffix, suffixed } from "./worktree-names.ts";
 import { MethodError } from "./method-error.ts";
+import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const stageTimeLimitMs = 60_000;
@@ -60,6 +67,8 @@ type WriteMethod =
   | "git.fetch"
   | "git.pull"
   | "git.push"
+  | "git.branches"
+  | "git.switchBranch"
   | "git.startBranch";
 
 const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> = {
@@ -84,6 +93,8 @@ const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> =
     timedOut:
       "The push did not finish within 2 minutes and was stopped. It may have reached the remote: fetch to see where it stands.",
   },
+  "git.branches": { ms: stageTimeLimitMs },
+  "git.switchBranch": { ms: stageTimeLimitMs },
   "git.startBranch": { ms: stageTimeLimitMs },
 };
 
@@ -123,7 +134,16 @@ export interface GitWriterOptions {
   branchNaming: () => BranchNamingSettings;
 }
 
+interface Transfer {
+  owner: object;
+  controller: AbortController;
+  push?: { remote: string; branch: string; head: string | null; accepted?: boolean };
+}
+
 interface Scene {
+  transfer?: Transfer;
+  fetchUrl?: string;
+  pushUrls?: string[];
   run: Run;
   folder: string;
   repository: Repository;
@@ -133,6 +153,30 @@ interface Scene {
 
 export class GitWriter {
   #options: GitWriterOptions;
+  #transfers = new Map<string, Transfer>();
+
+  stop(run: string, owner: object = this) {
+    const transfer = this.#transfers.get(run);
+    if (transfer?.owner === owner) transfer.controller.abort();
+    return {};
+  }
+
+  async #remote<T>(
+    method: "git.fetch" | "git.pull" | "git.push",
+    { target, run }: ParsedParams<"git.fetch">,
+    owner: object,
+    work: (scene: Scene) => Promise<T>,
+  ) {
+    if (!run) return this.#write(method, target, work);
+    if (this.#transfers.has(run)) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
+    const transfer: Transfer = { owner, controller: new AbortController() };
+    this.#transfers.set(run, transfer);
+    try {
+      return await this.#write(method, target, work, transfer);
+    } finally {
+      this.#transfers.delete(run);
+    }
+  }
 
   constructor(options: GitWriterOptions) {
     this.#options = options;
@@ -179,8 +223,8 @@ export class GitWriter {
     });
   }
 
-  fetch(params: ParsedParams<"git.fetch">): Promise<Result<"git.fetch">> {
-    return this.#write("git.fetch", params.target, async (scene) => {
+  fetch(params: ParsedParams<"git.fetch">, owner: object = this): Promise<Result<"git.fetch">> {
+    return this.#remote("git.fetch", params, owner, async (scene) => {
       const before = await statusBefore(scene);
       const remote = await selectRemote(scene, before.branch, "fetch");
       const output = await scene.run({
@@ -196,8 +240,8 @@ export class GitWriter {
     });
   }
 
-  pull(params: ParsedParams<"git.pull">): Promise<Result<"git.pull">> {
-    return this.#write("git.pull", params.target, async (scene) => {
+  pull(params: ParsedParams<"git.pull">, owner: object = this): Promise<Result<"git.pull">> {
+    return this.#remote("git.pull", params, owner, async (scene) => {
       const before = await statusBefore(scene);
       checkNoOperation(before);
       const branch = checkBranch(before);
@@ -233,14 +277,84 @@ export class GitWriter {
     });
   }
 
-  push(params: ParsedParams<"git.push">): Promise<Result<"git.push">> {
-    return this.#write("git.push", params.target, async (scene) => {
+  push(params: ParsedParams<"git.push">, owner: object = this): Promise<Result<"git.push">> {
+    return this.#remote("git.push", params, owner, async (scene) => {
       const before = await statusBefore(scene);
       checkNoOperation(before);
       const branch = checkBranch(before);
       const remote = await selectRemote(scene, branch, "push");
+      if (scene.transfer) scene.transfer.push = { remote, branch, head: before.head };
       const pushed = await pushBranch(scene, remote, branch, before.upstream !== null);
+      if (scene.transfer?.push) scene.transfer.push.accepted = true;
       return { ...pushed, status: await statusAfter(scene) };
+    });
+  }
+
+  branches(params: ParsedParams<"git.branches">): Promise<Result<"git.branches">> {
+    return this.#write("git.branches", params.target, async (scene) => ({
+      branches: await branchChoices(scene, true),
+    }));
+  }
+
+  switchBranch(
+    params: ParsedParams<"git.switchBranch">,
+    sessions: Pick<Sessions, "protectSource">,
+  ): Promise<Result<"git.switchBranch">> {
+    return this.#write("git.switchBranch", params.target, async (scene) => {
+      const { root, gitDir } = scene.repository;
+      return sessions.protectSource(
+        root,
+        async (folder) =>
+          (await this.#options.targets.repository(scene.run, folder))?.gitDir === gitDir,
+        async () => {
+          const changed = new Set<string>();
+          const before = await statusBefore(scene, (path) => changed.add(path.toString()));
+          checkNoOperation(before);
+          const { name, remote } = params;
+          const choice = (await branchChoices(scene, false)).find(
+            (branch) => branch.name === name && branch.remote === remote,
+          );
+          if (!choice)
+            throw new MethodError(errorCode.invalidBranch, "This branch is no longer available.");
+          if (choice.inUse)
+            throw new MethodError(errorCode.gitBusy, "This branch is in another worktree.");
+          const ref = remote === null ? `refs/heads/${name}` : `refs/remotes/${remote}/${name}`;
+          const folder = relative(root, await realpath(scene.folder));
+          if (folder) {
+            const tree = await git(scene, ["ls-tree", "-d", "-z", ref, "--", folder]);
+            if (!tree.stdout.length)
+              throw new MethodError(
+                errorCode.invalidBranch,
+                "This branch does not contain the working folder.",
+              );
+          }
+          const output = await scene.run({
+            cwd: root,
+            args: [
+              "switch",
+              "--quiet",
+              "--no-overwrite-ignore",
+              "--no-guess",
+              "--no-recurse-submodules",
+              ...(remote === null ? [name] : ["--track", "--create", name, ref]),
+            ],
+            maxStdout: maxWriteStdoutBytes,
+            overflow: "drop",
+          });
+          if (output.code !== 0) {
+            if (output.stderr.includes("would be overwritten")) {
+              const files = await overwrittenPaths(scene, before.head, ref, changed);
+              if (files.length)
+                throw new MethodError(
+                  errorCode.gitFailed,
+                  "Git would overwrite these files:\n" + files.join("\n"),
+                );
+            }
+            throw failed(scene, output.stderr);
+          }
+          return { status: await statusAfter(scene) };
+        },
+      );
     });
   }
 
@@ -309,11 +423,14 @@ export class GitWriter {
     method: WriteMethod,
     target: GitTarget,
     work: (scene: Scene) => Promise<T>,
+    transfer?: Transfer,
   ): Promise<T> {
     const { clock, runGit, targets, slots, log } = this.#options;
     const limit = limits[method];
     const startedAt = clock.now();
-    const run: Run = (command) => runGit({ ...command, startedAt, timeLimitMs: limit.ms });
+    const signal = transfer?.controller.signal;
+    const run: Run = (command) =>
+      runGit({ ...command, startedAt, timeLimitMs: limit.ms, ...(signal && { signal }) });
     let outcome: string = "ok";
     try {
       const folder = await targets.folder(target);
@@ -328,9 +445,25 @@ export class GitWriter {
         folders: hiddenFolders(folder, repository.root),
         remoteUrls: [],
       };
-      return await slots.hold(repository.gitDir, () => work(scene));
+      return await slots.hold(repository.gitDir, async () => {
+        if (!transfer) return work(scene);
+        scene.transfer = transfer;
+        try {
+          const result = await work(scene);
+          transfer.controller.signal.throwIfAborted();
+          return result;
+        } catch (error) {
+          if (!signal?.aborted || error !== signal.reason) throw error;
+          const checking = clock.now();
+          scene.run = (command) => runGit({ ...command, startedAt: checking, timeLimitMs: 5000 });
+          throw await interrupted(method, scene, transfer);
+        }
+      });
     } catch (error) {
-      const failure = writeFailure(limit, error);
+      const failure =
+        signal?.aborted && error === signal.reason
+          ? new MethodError(errorCode.gitInterrupted, stopped(method))
+          : writeFailure(limit, error);
       outcome = failure instanceof MethodError ? failure.code : errorCode.internal;
       throw failure;
     } finally {
@@ -341,6 +474,115 @@ export class GitWriter {
       );
     }
   }
+}
+
+function stopped(method: WriteMethod) {
+  if (method === "git.pull") return "Pull stopped. Check the folder before you try again.";
+  return method === "git.push" ? "Push stopped." : "Fetch stopped.";
+}
+
+async function fetchBranch(scene: Scene, remote: string, ref: string) {
+  const result = await scene
+    .run({
+      cwd: scene.repository.root,
+      args: [
+        "fetch",
+        "--no-write-fetch-head",
+        "--no-tags",
+        "--no-prune",
+        "--no-recurse-submodules",
+        "--end-of-options",
+        remote,
+        ref,
+      ],
+      maxStdout: maxWriteStdoutBytes,
+      overflow: "drop",
+    })
+    .catch(() => null);
+  return result?.code === 0;
+}
+
+async function containsCommit(scene: Scene, head: string, tip: string) {
+  const local = (args: string[]) =>
+    scene.run({
+      cwd: scene.repository.root,
+      args,
+      localOnly: true,
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+  const result = await local(["merge-base", "--is-ancestor", head, tip]);
+  if (result.code === 0) return true;
+  if (result.code !== 1) return null;
+  const shallow = await local(["rev-parse", "--is-shallow-repository"]);
+  return shallow.code === 0 && shallow.stdout.toString("utf8").trim() === "false" ? false : null;
+}
+
+async function interrupted(method: WriteMethod, scene: Scene, transfer: Transfer) {
+  let message = stopped(method);
+  if (transfer.push?.accepted) message = "The remote already has this commit.";
+  else if (transfer.push) {
+    const { head, branch, remote } = transfer.push;
+    const urls = scene.pushUrls ?? [];
+    const ref = `refs/heads/${branch}`;
+    let unknown = !urls.length;
+    let matched = 0;
+    let stale = false;
+    for (const url of urls) {
+      try {
+        const result = await scene.run({
+          cwd: scene.repository.root,
+          args: ["ls-remote", "--refs", "--", url, ref],
+          maxStdout: maxSmallOutputBytes,
+          overflow: "fail",
+        });
+        if (result.code !== 0 || !head) {
+          unknown = true;
+          continue;
+        }
+        const tip = result.stdout
+          .toString("utf8")
+          .split("\n")
+          .find((line) => line.endsWith(`\t${ref}`))
+          ?.split("\t")[0];
+        if (!tip) continue;
+        if (!gitCommitIdSchema.safeParse(tip).success) {
+          unknown = true;
+          continue;
+        }
+        const tracks = url === scene.fetchUrl;
+        const fetched =
+          (!tracks && tip === head) || (await fetchBranch(scene, tracks ? remote : url, ref));
+        const contains = tip === head || (await containsCommit(scene, head, tip));
+        if (contains) {
+          matched++;
+          if (tracks && !fetched) stale = true;
+        } else if (contains === null) unknown = true;
+      } catch {
+        unknown = true;
+      }
+    }
+    if (matched)
+      message =
+        matched === urls.length
+          ? "The remote already has this commit."
+          : "At least one remote already has this commit. Check the others.";
+    else if (unknown) message = "The push may have reached the remote. Check the push destination.";
+    if (stale) message += " The local count may be out of date.";
+  } else if (method === "git.pull") {
+    const repo = (await statusAfter(scene))?.repository;
+    if (repo) {
+      const { staged, unstaged, untracked, conflicted } = repo.counts;
+      const count = (value: number) => (repo.complete ? value : `${value}+`);
+      const state =
+        !repo.complete || staged || unstaged || untracked || conflicted
+          ? `${count(staged)} staged, ${count(unstaged)} unstaged, ${count(untracked)} untracked, ${count(conflicted)} in conflict.`
+          : "The folder is clean.";
+      const operation = repo.operation ? ` ${operationNames[repo.operation]} is in progress.` : "";
+      message = `Pull stopped. ${repo.head ? "HEAD is at " + repo.head.slice(0, 7) + ". " : ""}${state}${operation}`;
+    }
+  }
+  return new MethodError(errorCode.gitInterrupted, message);
 }
 
 function writeFailure(limit: { timedOut?: string }, error: unknown) {
@@ -373,6 +615,111 @@ export function checkCommit(before: GitRepository, all: boolean) {
       "Some files are in conflict. Resolve and stage them first.",
     );
   }
+}
+
+async function diffRecords(scene: Scene, args: string[], visit: (record: string) => void) {
+  const decoder = new StringDecoder("utf8");
+  let partial = "";
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args: [...diffCommand, ...summaryOptions, "--no-renames", "-z", ...args, "--"],
+    maxStdout: 0,
+    overflow: "drop",
+    onStdout(chunk) {
+      const records = (partial + decoder.write(chunk)).split("\0");
+      partial = records.pop()!;
+      for (const record of records) visit(record);
+    },
+  });
+  if (output.code !== 0) throw failed(scene, output.stderr);
+}
+
+// Git cuts long lists in its switch error, even in the middle of a path.
+async function overwrittenPaths(
+  scene: Scene,
+  head: string | null,
+  ref: string,
+  changed: Set<string>,
+) {
+  const candidates = new Map<string, string>();
+  let status = "";
+  await diffRecords(scene, ["--name-status", "--cached", ref], (record) => {
+    if (!status) {
+      status = record;
+      return;
+    }
+    const added = status === "D";
+    status = "";
+    if (!isGitPath(record)) return;
+    let path = record;
+    while (added && !changed.has(path) && path.includes("/")) {
+      path = path.slice(0, path.lastIndexOf("/"));
+    }
+    if (changed.has(path)) candidates.set(record, path);
+    else if (added && existsSync(join(scene.repository.root, record)))
+      candidates.set(record, record);
+  });
+  const files = new Set<string>();
+  function include(path: string) {
+    const file = candidates.get(path);
+    if (file) files.add(/[\r\n\t]/.test(file) ? JSON.stringify(file) : file);
+  }
+  if (head === null) candidates.forEach((_, path) => include(path));
+  else await diffRecords(scene, ["--name-only", head, ref], include);
+  return [...files];
+}
+
+async function branchChoices(scene: Scene, sorted: boolean) {
+  const refs = await git(scene, [
+    "for-each-ref",
+    "--sort=-committerdate",
+    "--format=%(refname)%00%(symref)%00%(HEAD)%00%(if)%(worktreepath)%(then)yes%(end)",
+    "refs/heads/",
+    "refs/remotes/",
+  ]);
+  const local: Result<"git.branches">["branches"] = [];
+  const remoteRefs: string[] = [];
+  const recent = new Set<string>();
+  for (const line of refs.stdout.toString().split("\n")) {
+    const [ref, symbolic, head, used] = line.split("\0");
+    if (!ref || symbolic || ref.includes("\uFFFD")) continue;
+    if (ref.startsWith("refs/remotes/")) {
+      remoteRefs.push(ref.slice("refs/remotes/".length));
+      continue;
+    }
+    const name = ref.slice("refs/heads/".length);
+    if (!isBranchName(name)) continue;
+    if (head === "*") recent.add(name);
+    local.push({ name, remote: null, inUse: head !== "*" && used === "yes" });
+  }
+  if (sorted && local.length > 1) {
+    const log = await scene.run({
+      cwd: scene.repository.root,
+      args: ["log", "-g", "--format=%gs", "HEAD"],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "cut",
+    });
+    for (const line of log.stdout.toString().split("\n")) {
+      const match = /^checkout: moving from (\S+) to (\S+)$/.exec(line);
+      if (match) {
+        recent.add(match[2]!);
+        recent.add(match[1]!);
+      }
+    }
+    const rank = new Map(Array.from(recent, (name, index) => [name, index]));
+    local.sort((a, b) => (rank.get(a.name) ?? rank.size) - (rank.get(b.name) ?? rank.size));
+  }
+  const names = new Set(local.map((branch) => branch.name));
+  const remotes = remoteRefs.length
+    ? (await remoteNames(scene)).sort((a, b) => b.length - a.length)
+    : [];
+  for (const ref of remoteRefs) {
+    const remote = remotes.find((value) => ref.startsWith(value + "/"));
+    if (!remote) continue;
+    const name = ref.slice(remote.length + 1);
+    if (!names.has(name) && isBranchName(name)) local.push({ name, remote, inUse: false });
+  }
+  return local;
 }
 
 async function branchExists(scene: Scene, branch: string) {
@@ -667,7 +1014,10 @@ async function useRemote(scene: Scene, remote: string): Promise<string> {
       overflow: "fail",
     });
     if (output.code !== 0) continue;
-    scene.remoteUrls.push(...output.stdout.toString("utf8").split("\n"));
+    const urls = output.stdout.toString("utf8").split("\n").filter(Boolean);
+    if (push) scene.pushUrls = urls;
+    else if (urls[0]) scene.fetchUrl = urls[0];
+    scene.remoteUrls.push(...urls);
   }
   return remote;
 }

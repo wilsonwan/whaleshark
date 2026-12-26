@@ -837,9 +837,13 @@ class SessionExamplesTest {
             "git.stage" -> gitStage(target(), paths())
             "git.unstage" -> gitUnstage(target(), paths())
             "git.commit" -> gitCommit(target(), p.str("message"))
-            "git.fetch" -> gitFetch(target())
-            "git.pull" -> gitPull(target())
-            "git.push" -> gitPush(target())
+            "git.stop" -> gitStop(p.str("run"))
+            "git.fetch" -> gitFetch(target(), p["run"]?.jsonPrimitive?.content)
+            "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
+            "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
+            "git.branches" -> gitBranches(target())
+            "git.switchBranch" ->
+                gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
             "git.startBranch" -> gitStartBranch(target(), p.str("hint"))
             "git.writeMessage" ->
                 if (p["staged"]?.jsonPrimitive?.boolean == true) null
@@ -1178,9 +1182,12 @@ class SessionExamplesTest {
                 "git.stage",
                 "git.unstage",
                 "git.commit",
+                "git.stop",
                 "git.fetch",
                 "git.pull",
                 "git.push",
+                "git.branches",
+                "git.switchBranch",
                 "git.startBranch",
                 "git.writeMessage",
                 "usage.report",
@@ -1489,6 +1496,10 @@ class SessionExamplesTest {
                         assertEquals(raw["next"]?.jsonPrimitive?.longOrNull, result.next)
                     }
                     is List<*> -> {
+                        if (method == GitWrites.branches) {
+                            compareFields(raw["branches"], result)
+                            continue
+                        }
                         if (name == "clones.subscribe") {
                             assertEquals(
                                 raw.getValue("clones").jsonArray.map { it.jsonObject.str("id") },
@@ -1856,6 +1867,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                     d.merge(
                         number(),
                         p.str("expectedHead"),
+                        p.str("expectedBase"),
                         p.str("method"),
                         value("title"),
                         value("message"),
@@ -1887,7 +1899,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.setAssignees" -> d.assignees(number(), names("assignees"))
                 "forge.setMilestone" -> d.milestone(number(), n("milestone"))
                 "forge.rerunRun" -> d.rerun(p.str("run"), p.flag("failedOnly"))
-                "forge.cancelRun" -> d.cancel(p.str("run"))
+                "forge.cancelRun" -> d.cancel(p.str("run"), p.num("expectedAttempt"))
                 else -> d.child(number(), p.num("child").toInt(), name == "forge.removeSubIssue")
             }
         }

@@ -257,7 +257,10 @@ export class Recordings {
       return await earlier?.finished?.catch(() => undefined);
     } catch (error) {
       this.#drop(running);
-      if (this.#running.get(session) === running) this.#running.delete(session);
+      if (this.#running.get(session) === running) {
+        if (earlier) this.#running.set(session, earlier);
+        else this.#running.delete(session);
+      }
       throw error;
     }
   }

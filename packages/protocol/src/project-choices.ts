@@ -1,3 +1,4 @@
+import { folderCommandsSchema } from "./folder-commands.ts";
 import { z } from "zod";
 import { entityIdSchema, maxProjectIconLength } from "./directory.ts";
 import { permissionModeSchema } from "./permissions.ts";
@@ -48,13 +49,17 @@ export const projectChoicesMethods = {
     params: z
       .object({
         project: entityIdSchema,
+        commands: folderCommandsSchema.optional(),
         startAgent: newSessionAgentUpdateSchema.nullable().optional(),
         startMode: permissionModeSchema.nullable().optional(),
         icon: projectIconSchema.nullable().optional(),
       })
       .refine(
-        ({ startAgent, startMode, icon }) =>
-          startAgent !== undefined || startMode !== undefined || icon !== undefined,
+        ({ startAgent, startMode, icon, commands }) =>
+          commands !== undefined ||
+          startAgent !== undefined ||
+          startMode !== undefined ||
+          icon !== undefined,
         "expected at least one choice",
       ),
     result: z.object({}),

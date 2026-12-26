@@ -96,7 +96,7 @@ function MessageField({ store, snapshot }: Pick<CommitBoxProps, "store" | "snaps
 const act: Record<NextStep, (store: GitStore) => void> = {
   commit: (store) => void store.commit(),
   "commit-and-push": (store) => void store.commitAndPush(),
-  push: (store) => void store.push(),
+  push: (store) => void store.push(true),
   publish: showPublish,
 };
 
@@ -194,7 +194,8 @@ const Failure = ({ children }: { children: ReactNode }) => (
 export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProps) {
   const { running, reading, commitFailure, publishFailure, form } = snapshot;
   const dirty = !nothingToCommit(repository);
-  const step = nextStep(repository, snapshot, snapshot.differs);
+  const primary = moment.connected && snapshot.stop?.primary;
+  const step = primary ? "push" : nextStep(repository, snapshot, snapshot.differs);
   const main = onMainBranch(repository, reading);
   const commit = commitAvailability(repository, snapshot.message, moment);
   const availability = dirty
@@ -216,6 +217,7 @@ export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProp
             variant="primary"
             availability={availability}
             busy={!!busy}
+            stop={primary ? snapshot.stop?.press : null}
             onClick={() => act[step](store)}
           />
           {dirty ? (

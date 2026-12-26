@@ -37,6 +37,21 @@ function result<M extends MethodName>(value: Result<M>, connection = 1): Request
   return { outcome: "result", connection, result: value };
 }
 
+test("only a server with git-stop offers Stop and receives the same run", async () => {
+  expect((await connected()).source.canStop?.()).toBe(false);
+  const fake = fakeServer(connectedState(1, "1", ["git-stop"], "other"));
+  const source = createGitServerSource(fake.server);
+  await flush();
+  expect(source.canStop?.()).toBe(true);
+  const run = crypto.randomUUID();
+  void source.push("s1", run);
+  void source.stop?.(run);
+  expect(fake.requests).toMatchObject([
+    { method: "git.push", params: { target, run } },
+    { method: "git.stop", params: { run } },
+  ]);
+});
+
 describe("the actions", () => {
   test("reads wait the default time, and each write longer than the server's own limit for it", async () => {
     const { fake, source } = await connected();
@@ -61,6 +76,17 @@ describe("the actions", () => {
     expect(gitWriteTimeoutsMs.stage).toBeGreaterThan(60_000);
     expect(gitWriteTimeoutsMs.commit).toBeGreaterThan(300_000);
     expect(gitWriteTimeoutsMs.remote).toBeGreaterThan(120_000);
+  });
+
+  test("only offers switching on connections that announce it", async () => {
+    const { fake, source } = await connected();
+    expect(source.canSwitch()).toBe(false);
+    fake.setState(connectedState(2, "1", ["git-switch"]));
+    expect(source.canSwitch()).toBe(true);
+    void source.switchBranch("s1", { name: "topic", remote: "origin", inUse: false });
+    expect(fake.requests[0]?.params).toEqual({ target, name: "topic", remote: "origin" });
+    fake.setState(connectedState(3));
+    expect(source.canSwitch()).toBe(false);
   });
 
   test("status asks git.status for the session and gives the status", async () => {

@@ -6,7 +6,7 @@ import { randomUUID, type UUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   query,
   type CanUseTool,
@@ -409,6 +409,7 @@ class ClaudeCodeSession implements AdapterSession {
   #ownTurn = false;
   /** The person stopped it, so it begins no turn by itself until the next message. */
   #halted = false;
+  stoppingBackground: Promise<void> | undefined;
   /** The message that began the turn, until Claude Code says that it took it. */
   #untaken: UUID | undefined;
   #closed = false;
@@ -464,7 +465,7 @@ class ClaudeCodeSession implements AdapterSession {
       limitMessage: (message) => {
         if (this.#turnRunning) this.#limits.message(message);
       },
-      usageSoFar: open.usageSoFar,
+      usageSoFar: open.reference || open.copyOf ? open.usageSoFar : undefined,
       report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
       init: (version, reported, details) => this.#init(version, reported, details),
@@ -721,7 +722,6 @@ class ClaudeCodeSession implements AdapterSession {
 
   /** Claude Code's own interrupt ends the turn and lets go on what runs in the background. */
   async #endBackground(): Promise<void> {
-    if (!this.#mapping.background.running) return;
     const request = (id: string) => this.#query.stopTask(id);
     const ended = await this.#mapping.background.stopAll(request, backgroundStopMs);
     if (ended || !this.#alive()) return;
@@ -735,7 +735,10 @@ class ClaudeCodeSession implements AdapterSession {
     if (this.#closed) return;
     this.#halted = true;
     if (this.#turnRunning) this.#interruptTurn();
-    void this.#endBackground();
+    if (this.#mapping.background.running)
+      this.stoppingBackground ??= this.#endBackground().finally(() => {
+        this.stoppingBackground = undefined;
+      });
   }
 
   #interruptTurn(): void {
@@ -826,7 +829,7 @@ class ClaudeCodeSession implements AdapterSession {
     return Promise.resolve({});
   }
 
-  #ask(...[toolName, input, options]: Parameters<CanUseTool>): Promise<PermissionResult> {
+  async #ask(...[toolName, input, options]: Parameters<CanUseTool>): Promise<PermissionResult> {
     const key = options.toolUseID;
     if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) {
       return Promise.reject(abortError());
@@ -839,13 +842,22 @@ class ClaudeCodeSession implements AdapterSession {
     ) {
       return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
+    const callFolder = this.#folders.get(key);
+    const folder = callFolder ?? this.#open.folder;
+    let oldText: string | undefined;
+    if (toolName === "Write" && typeof input.file_path === "string" && input.file_path) {
+      const path = relative(this.#open.folder, resolve(folder, input.file_path));
+      if (path !== ".." && !path.startsWith("../"))
+        oldText = await this.#open.readForWrite?.(path).catch(() => undefined);
+      if (!this.#alive() || this.#pending.has(key) || options.signal.aborted) throw abortError();
+    }
     let described: ReturnType<typeof describeCall>;
     try {
       described = describeCall(
         toolName,
         input,
         options,
-        { folder: this.#open.folder, exists: existsSync },
+        { folder, exists: existsSync, oldText },
         this.#open.clean,
       );
     } catch (error) {
@@ -866,14 +878,14 @@ class ClaudeCodeSession implements AdapterSession {
         reject,
         release: () => options.signal.removeEventListener("abort", withdraw),
       });
-      const folder = this.#folders.get(key);
       this.#folders.delete(key);
       this.#report({
         type: "request",
         key,
         details: described.details,
         ...(background && { background }),
-        ...(folder !== undefined && { folder }),
+        ...(callFolder !== undefined && { folder: callFolder }),
+        ...(described.replacesFile && { replacesFile: true }),
         ...(described.more && { more: described.more }),
       });
     });

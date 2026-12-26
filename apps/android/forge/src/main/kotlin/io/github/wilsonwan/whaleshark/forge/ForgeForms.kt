@@ -209,8 +209,8 @@ data class ForgeForm(
         return null
     }
 
-    fun request(): SessionCall<out ForgeChange> =
-        if (place.tab == ForgeTab.PULLS) pullRequest()
+    fun request(confirmation: Submission? = null): SessionCall<out ForgeChange> =
+        if (place.tab == ForgeTab.PULLS) pullRequest(confirmation)
         else
             with(place.destination) {
                 val n = number ?: 0
@@ -245,7 +245,11 @@ data class ForgeForm(
                     ForgeOperation.ALL,
                     ForgeOperation.FAILED ->
                         rerun(checkNotNull(place.item), action == ForgeOperation.FAILED)
-                    ForgeOperation.CANCEL -> cancel(checkNotNull(place.item))
+                    ForgeOperation.CANCEL ->
+                        cancel(
+                            checkNotNull(place.item),
+                            checkNotNull(confirmation?.run).summary.attempt,
+                        )
                     else -> error("Not an issue or run action")
                 }
             }

@@ -134,7 +134,8 @@ export interface DesktopMachines {
   /** This app's name and the public key it asks for access with. Absent from older apps. */
   device?(): Promise<{ name: string; key: string } | undefined>;
   /** Connects to a computer of the list where this app gets in. Absent from older apps. */
-  join?(listed: ListedComputer, way: JoinWay): Promise<JoinResult>;
+  join?(listed: ListedComputer, way: JoinWay, attempt?: string): Promise<JoinResult>;
+  cancelJoin?(id: string, attempt: string): void;
   /**
    * Lets the hub lead to the computers that this app does not reach itself, or ends that with null.
    * Connections that are open stay. Absent from older apps.
@@ -375,7 +376,7 @@ export function readMachines(
     if (typeof method !== "function") return undefined;
     raw[name] = (...args) => (method as (...args: unknown[]) => unknown).apply(source, args);
   }
-  const { check, device, join, trustedWay, keyCommand, setHubWay } = source;
+  const { check, device, join, cancelJoin, trustedWay, keyCommand, setHubWay } = source;
   return {
     ...(typeof device === "function" &&
       typeof join === "function" && {
@@ -387,16 +388,18 @@ export function readMachines(
             return undefined;
           }
         },
-        join: async (listed: ListedComputer, way: JoinWay) => {
+        join: async (...args: [ListedComputer, JoinWay, string?]) => {
           try {
-            return readJoin(
-              await (join as (...args: unknown[]) => unknown).call(source, listed, way),
-            );
+            return readJoin(await (join as (...args: unknown[]) => unknown).apply(source, args));
           } catch {
             return readJoin(undefined);
           }
         },
       }),
+    ...(typeof cancelJoin === "function" && {
+      cancelJoin: (id: string, attempt: string) =>
+        void (cancelJoin as (id: string, attempt: string) => unknown).call(source, id, attempt),
+    }),
     ...(typeof trustedWay === "function" && {
       trustedWay: async (id: string) => {
         try {

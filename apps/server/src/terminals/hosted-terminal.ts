@@ -68,7 +68,7 @@ export class HostedTerminal {
       this.record.title = title;
       options.onChanged(this);
     });
-    const pty = spawn(options.shell, [], {
+    const pty = spawn(options.shell, this.record.command ? ["-c", this.record.command.line] : [], {
       name: "xterm-256color",
       cols,
       rows,

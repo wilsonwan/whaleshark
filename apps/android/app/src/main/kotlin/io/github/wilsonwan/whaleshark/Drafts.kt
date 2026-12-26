@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -134,6 +136,73 @@ internal class Drafts(
 
     /** What stood in the box when the person began to change an earlier message there. */
     private var asides by mutableStateOf<Map<DraftKey, Draft>>(emptyMap())
+    private val later = mutableStateMapOf<DraftKey, List<KeptMessage>>()
+
+    fun kept(key: DraftKey) = later[key].orEmpty()
+
+    fun offersLater(key: DraftKey) = key.session != null && key.request == null && canEdit(key)
+
+    private val saving = Mutex()
+
+    suspend fun exchange(key: DraftKey, pick: KeptMessage? = null): String? {
+        val current = this[key]
+        val rows = kept(key)
+        if (!offersLater(key) || (pick != null && pick !in rows)) return "Message unavailable"
+        if (pick == null && rows.size >= MAX_KEPT) return KEPT_FULL
+        if (current.chips.any { it.saved == null })
+            return "Finish uploads or remove failed files first."
+        val body = current.saved()
+        val keep = body.text.isNotEmpty() || body.files.isNotEmpty() || body.excerpts.isNotEmpty()
+        if (!keep && pick == null) return null
+        val next = rows.filterNotTo(mutableListOf()) { it == pick }
+        if (keep) {
+            val at = maxOf(System.currentTimeMillis(), (rows.firstOrNull()?.at ?: 0) + 1)
+            next.add(0, KeptMessage(at, body, warnings[key] == HIDDEN_IN_DRAFT))
+        }
+        val replacement = pick?.body?.draft() ?: Draft()
+        val hidden = pick?.hidden == true
+        if (key !in entries && !canReserve(key) && oldestAvailable() == null)
+            return "All draft slots are busy. Try again."
+        changeKept(key, next, replacement, hidden)?.let {
+            return it
+        }
+        this[key] = replacement
+        if (hidden) warnings[key] = HIDDEN_IN_DRAFT else warnings.remove(key)
+        return null
+    }
+
+    suspend fun removeKept(key: DraftKey, row: KeptMessage) = changeKept(key, kept(key) - row)
+
+    suspend fun undoRemoval(key: DraftKey, row: KeptMessage): String? {
+        if (kept(key).size >= MAX_KEPT) return KEPT_FULL
+        return changeKept(key, (kept(key) + row).sortedByDescending { it.at })
+    }
+
+    private suspend fun changeKept(
+        key: DraftKey,
+        next: List<KeptMessage>,
+        replacement: Draft = this[key],
+        hidden: Boolean = warnings[key] == HIDDEN_IN_DRAFT,
+    ): String? {
+        if (!offersLater(key)) return "Message unavailable"
+        if (files != null) {
+            reserved += key
+            try {
+                saving.withLock {
+                    val saved = savedDraft(key, replacement, hidden, next)
+                    withContext(Dispatchers.IO) { files.write(saved) }
+                    written += key to saved
+                }
+            } catch (_: IOException) {
+                return "Could not save kept messages on this device."
+            } finally {
+                reserved -= key
+            }
+        }
+        if (next.isEmpty()) later.remove(key) else later[key] = next
+        return null
+    }
+
     private val restored = mutableSetOf<DraftKey>()
     private var written = emptyMap<DraftKey, SavedDraft>()
 
@@ -237,6 +306,7 @@ internal class Drafts(
 
     suspend fun load() {
         val kept = withContext(Dispatchers.IO) { files?.read() }.orEmpty()
+        for (saved in kept) if (saved.kept.isNotEmpty()) later[saved.key] = saved.kept
         written = kept.associateBy { it.key }
         val back = kept.filter { it.key !in entries }
         entries =
@@ -269,35 +339,49 @@ internal class Drafts(
     /** Saves each change from here on, shortly after it was made. Call it after [load]. */
     suspend fun keep() {
         val files = files ?: return
-        snapshotFlow(::toSave).conflate().collect { next ->
-            withContext(Dispatchers.IO) { save(files, next) }
+        snapshotFlow(::toSave).conflate().collect {
+            saving.withLock {
+                val next = toSave()
+                withContext(Dispatchers.IO) { save(files, next) }
+            }
             delay(SAVE_PAUSE)
         }
     }
 
     private fun toSave() =
-        (entries.keys + asides.keys)
+        (entries.keys + asides.keys + later.keys)
             .filter { it.request == null }
             .associateWith { key ->
-                val (text, files, excerpts) = this[key].saved()
-                SavedDraft(
-                    key,
-                    text,
-                    origins[key],
-                    files,
-                    edits = edits(key),
-                    excerpts = excerpts,
-                    aside = asides[key]?.saved(),
-                    replaces = replaces(key),
-                )
+                savedDraft(key, this[key], warnings[key] == HIDDEN_IN_DRAFT, kept(key))
             }
-            .filterValues { !it.empty || it.aside != null }
+            .filterValues { !it.empty || it.aside != null || it.kept.isNotEmpty() }
+
+    private fun savedDraft(
+        key: DraftKey,
+        draft: Draft,
+        hidden: Boolean,
+        kept: List<KeptMessage>,
+    ): SavedDraft {
+        val (text, files, excerpts) = draft.saved()
+        return SavedDraft(
+            key,
+            text,
+            origins[key],
+            files,
+            hidden = hidden,
+            edits = edits(key),
+            excerpts = excerpts,
+            aside = asides[key]?.saved(),
+            replaces = replaces(key),
+            kept = kept,
+        )
+    }
 
     private fun save(files: DraftFiles, next: Map<DraftKey, SavedDraft>) {
         for (key in written.keys - next.keys) files.delete(key)
         written = written.filterKeys { it in next }
         for ((key, draft) in next) {
-            if (written[key]?.copy(hidden = false) == draft) continue
+            if (written[key] == draft) continue
             try {
                 files.write(draft)
                 written += key to draft
@@ -331,12 +415,13 @@ internal class Drafts(
      */
     fun dropDeleted(machine: String, directory: DirectorySnapshot) {
         if (directory.cursor == null) return
-        for (key in entries.keys + asides.keys) {
+        for (key in entries.keys + asides.keys + later.keys) {
             val session = key.session ?: continue
             val project = origins[key]?.project ?: continue
             if (key.machine != machine || protected(key) || directory.session(session) != null)
                 continue
             if (EntityKey("project", project) !in directory.entities) {
+                later.remove(key)
                 dropAside(key)
                 this[key] = Draft()
                 endEdit(key)
@@ -359,6 +444,9 @@ internal class Drafts(
     private var reserved by mutableStateOf(emptySet<DraftKey>())
     private var sending by mutableStateOf(emptySet<DraftKey>())
 
+    private val reservedSlots
+        get() = reserved.count { it !in entries }
+
     fun reserved(key: DraftKey) = key in reserved
 
     fun sending(key: DraftKey) = key in sending
@@ -375,7 +463,7 @@ internal class Drafts(
         key !in entries &&
             !reserved(key) &&
             !sending(key) &&
-            entries.size + reserved.size < MOST_DRAFTS &&
+            entries.size + reservedSlots < MOST_DRAFTS &&
             starts.none { it.protects(key) }
 
     fun reserve(key: DraftKey): Boolean {
@@ -410,6 +498,7 @@ internal class Drafts(
     operator fun get(key: DraftKey) = entries[key] ?: empty
 
     fun removeMachine(id: String) {
+        later.keys.removeAll { it.machine == id }
         answers.removeMachine(id)
         work.removeMachine(id)
         automations.removeMachine(id)
@@ -429,17 +518,16 @@ internal class Drafts(
         newEdits.remove(id)
     }
 
+    private fun oldestAvailable() = entries.keys.firstOrNull { !protected(it) }
+
     operator fun set(key: DraftKey, draft: Draft) {
         if (reserved(key)) return
         val next = entries - key
         val updated =
             when {
                 draft.empty -> next
-                next.size + reserved.size >= MOST_DRAFTS -> {
-                    val oldest =
-                        next.keys.firstOrNull { candidate ->
-                            !sending(candidate) && starts.none { it.protects(candidate) }
-                        } ?: return
+                next.size + reservedSlots >= MOST_DRAFTS -> {
+                    val oldest = oldestAvailable() ?: return
                     next.getValue(oldest).chips.forEach(UploadChip::discard)
                     next - oldest + (key to draft)
                 }
@@ -457,3 +545,6 @@ internal const val MOST_DRAFTS = 100
 private const val SAVE_PAUSE = 300L
 internal const val HIDDEN_IN_DRAFT =
     "A key in this message was not kept. Add it again before you send it."
+
+private const val MAX_KEPT = 20
+private const val KEPT_FULL = "You can keep up to 20 messages in this session."

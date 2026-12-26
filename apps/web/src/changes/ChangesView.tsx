@@ -60,6 +60,7 @@ import { Select } from "../ui/Select";
 import { CommentBar } from "./CommentBar";
 import { commentsOf, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
+import { CurrentMatch, useFind, useFindFile } from "./Find";
 import { Filling, useDrawn } from "./filling";
 import { CommentedDiffs } from "./LineNotes";
 import {
@@ -84,7 +85,12 @@ interface Shown {
   body: ReactNode;
 }
 
+interface RecordedFile extends Shown {
+  edits: readonly FileChange[];
+}
+
 interface Look {
+  find: Pick<ReturnType<typeof useFind>, "search" | "match">;
   comments: SessionComments;
   filling: Filling;
   diffs: DiffBatcher;
@@ -196,15 +202,51 @@ function FileSection({
           />
         ) : null}
       </div>
-      {open ? file.body : null}
+      {open ? (
+        <CurrentMatch value={look.find.match?.key === file.key ? look.find.match : undefined}>
+          {file.body}
+        </CurrentMatch>
+      ) : null}
     </section>
   );
 }
 
-function RecordedSection({ file, look }: { file: Shown; look: Look }) {
+function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
   const { element, drawn } = useDrawn(look.filling, file.key);
-  const shown = drawn ? file : { ...file, body: <Status>Reading the diff…</Status> };
-  return <FileSection file={shown} look={look} element={element} />;
+  const [edits, setEdits] = useState(file.edits);
+  if (edits.length !== file.edits.length || edits.some((edit, i) => edit !== file.edits[i]))
+    setEdits(file.edits);
+  const needed = drawn || !!look.find.search;
+  const changes = useMemo(
+    () =>
+      needed
+        ? edits.map((change) =>
+            change.binary
+              ? {
+                  instead: (
+                    <p className="px-3 py-1 text-small text-muted">A binary file changed.</p>
+                  ),
+                }
+              : { hunks: shownHunks(change.hunks), linesOmitted: change.linesOmitted },
+          )
+        : undefined,
+    [edits, needed],
+  );
+  useFindFile(look.find.search, file.key, file.path, changes);
+  const body =
+    changes && (drawn || look.find.match?.key === file.key) ? (
+      <CommentedDiffs
+        path={file.path}
+        file={file.key}
+        changes={changes}
+        comments={look.comments}
+        wrap={look.wrap}
+        split={look.split}
+      />
+    ) : (
+      <Status>Reading the diff…</Status>
+    );
+  return <FileSection file={{ ...file, body }} look={look} element={element} />;
 }
 
 /** The list of files, which is what scrolls. */
@@ -274,50 +316,16 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
 
 type DiffLook = Pick<Look, "wrap" | "split" | "comments">;
 
-function ChangeDiffs({
-  path,
-  shown,
-  changes,
-  look,
-}: {
-  path: string;
-  shown: string;
-  changes: readonly FileChange[];
-  look: DiffLook;
-}) {
-  const drawn = useMemo(
-    () =>
-      changes.map((change) =>
-        change.binary
-          ? {
-              instead: <p className="px-3 py-1 text-small text-muted">A binary file changed.</p>,
-            }
-          : { hunks: shownHunks(change.hunks), linesOmitted: change.linesOmitted },
-      ),
-    [changes],
-  );
-  return (
-    <CommentedDiffs
-      path={shown}
-      file={path}
-      changes={drawn}
-      comments={look.comments}
-      wrap={look.wrap}
-      split={look.split}
-    />
-  );
-}
-
 function shownFromChanges(
   path: string,
   changes: readonly FileChange[],
-  look: DiffLook,
   folder: string | null,
-): Shown {
+): RecordedFile {
   const { added, removed } = lineCounts(changes.flatMap((change) => change.hunks ?? []));
   const shown = pathInside(path, folder);
   return {
     key: path,
+    edits: changes,
     path: shown,
     fullPath: shown === path ? undefined : path,
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
@@ -327,7 +335,7 @@ function shownFromChanges(
       changes
         .map((one) => one.change + (one.binary ? "" : stampOf(one.hunks, one.linesOmitted)))
         .join(","),
-    body: <ChangeDiffs path={path} shown={shown} changes={changes} look={look} />,
+    body: null,
   };
 }
 
@@ -339,20 +347,15 @@ function Files({
   files,
   look,
   list,
-  arranged,
   before,
   after,
 }: {
-  files: readonly Shown[];
+  files: readonly RecordedFile[];
   look: Look;
   list: boolean;
-  arranged: Arranged;
   before?: ReactNode;
   after?: ReactNode;
 }) {
-  const keys = files.map((file) => file.key).join("\n");
-  const { setKeys } = arranged;
-  useEffect(() => setKeys(keys ? keys.split("\n") : []), [keys, setKeys]);
   return (
     <div className="flex min-h-0 flex-1">
       {list && files.length > 0 ? <FileList files={files} look={look} /> : null}
@@ -390,6 +393,17 @@ function Recorded({
     range === "session" ? edits.kind === "unsupported" : !holdsTurnStart(timeline.items);
   const load = range === "session" ? loadAll : loadOlder;
   const { failed, retry } = useEarlier(timeline, loadingOlder, wanted, load);
+  const earlier = edits.kind === "read" ? edits : undefined;
+  const recorded = useMemo(
+    () =>
+      recordedChanges(
+        earlier?.items.length ? withEarlier(earlier.items, timeline.versions) : timeline.items,
+        range,
+      ),
+    [earlier, timeline, range],
+  );
+  const { setKeys } = arranged;
+  useEffect(() => setKeys(recorded.files.map((file) => file.path)), [recorded, setKeys]);
   if (failed || edits.kind === "failed")
     return (
       <Failure
@@ -399,14 +413,7 @@ function Recorded({
     );
   if (!timeline.loaded || edits.kind === "reading" || (wanted && timeline.hasOlder))
     return <Status>Reading changes…</Status>;
-  const earlier = edits.kind === "read" ? edits : undefined;
-  const recorded = recordedChanges(
-    earlier?.items.length ? withEarlier(earlier.items, timeline.versions) : timeline.items,
-    range,
-  );
-  const files = recorded.files.map((file) =>
-    shownFromChanges(file.path, file.changes, look, folder),
-  );
+  const files = recorded.files.map((file) => shownFromChanges(file.path, file.changes, folder));
   const commands =
     recorded.commandsRan || earlier?.commandsRan ? (
       <p className="px-3 py-1.5 text-small text-muted">
@@ -430,16 +437,7 @@ function Recorded({
         {commands}
       </>
     );
-  return (
-    <Files
-      files={files}
-      look={look}
-      list={list}
-      arranged={arranged}
-      before={commands}
-      after={omitted}
-    />
-  );
+  return <Files files={files} look={look} list={list} before={commands} after={omitted} />;
 }
 
 type DiffRead =
@@ -648,7 +646,18 @@ function DiffSection({
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
-  const { read, retry } = useDiff(session, request, asOf, look.diffs, { seen, drawn });
+  const { read, retry } = useDiff(session, request, asOf, look.diffs, {
+    seen,
+    drawn: drawn || !!look.find.search,
+  });
+  const changes = useMemo(() => {
+    if (read.kind === "reading") return undefined;
+    if (read.kind === "failed") return null;
+    if (read.kind === "gone") return [];
+    if (read.result.shown === "too-large") return null;
+    return [read.result.diff];
+  }, [read]);
+  useFindFile(look.find.search, sectionKey, request.path, changes);
   const busy = drawn && read.kind === "reading";
   useEffect(() => {
     if (!busy) return;
@@ -706,11 +715,13 @@ function Uncommitted({
 }) {
   const { store, status, last, freshStatus } = useFolderStatus(session, branch);
   const repository = last?.repository;
-  const lists = repository ? fileLists(repository) : null;
-  const rows = lists ? [...lists.conflicts, ...lists.staged, ...lists.changes] : [];
-  const keys = rows.map((row) => row.key).join("\n");
+  const rows = useMemo(() => {
+    if (!repository) return [];
+    const lists = fileLists(repository);
+    return [...lists.conflicts, ...lists.staged, ...lists.changes];
+  }, [repository]);
   const { setKeys } = arranged;
-  useEffect(() => setKeys(keys ? keys.split("\n") : []), [keys, setKeys]);
+  useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
   if (status.kind === "failed" && !last)
     return <Failure text={status.failure.message} retry={store.retry} />;
   if (!last) return <Status>Reading changes…</Status>;
@@ -791,17 +802,16 @@ function ComparedFiles({
     };
   }, [source, session.id, key, status, commit]);
   const value: BaseRead = read?.key === key ? read.value : { kind: "reading" };
-  const files = value.kind === "read" ? value.files.files : [];
-  const keys = files.map((file) => file.path).join("\n");
+  const files = value.kind === "read" ? value.files.files : undefined;
   const { setKeys } = arranged;
-  useEffect(() => setKeys(keys ? keys.split("\n") : []), [keys, setKeys]);
+  useEffect(() => setKeys(files?.map((file) => file.path) ?? []), [files, setKeys]);
   if (value.kind === "reading") return <Status>Reading changes…</Status>;
   if (value.kind === "failed")
     return <Failure text={value.message} retry={() => setAttempt((n) => n + 1)} />;
   const { base, more } = value.files;
   if (base === null)
     return <p className="px-3 py-2 text-muted">This repository names no default branch.</p>;
-  if (files.length === 0)
+  if (!files?.length)
     return (
       <p className="px-3 py-2 text-muted">
         {commit ? (
@@ -996,7 +1006,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
       }),
     [],
   );
-  const foldAll = (open: boolean) => setFolds(new Map(keys.current.map((key) => [key, open])));
+  const foldAll = (open: boolean) => setFolds(new Map(keys.map((key) => [key, open])));
   if (reveal && reveal !== shownReveal) {
     setShownReveal(reveal);
     setRange(reveal.range);
@@ -1040,14 +1050,13 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
       source,
       batcher: createDiffBatcher(source, createQueue(diffReadsAtOnce), diffFilesPerRequest),
     });
-  const keys = useRef<readonly string[]>([]);
-  const [arranged] = useState<Arranged>(() => ({
-    setKeys: (next) => {
-      keys.current = next;
-    },
-  }));
+  const [keys, setKeys] = useState<readonly string[]>([]);
+  const [arranged] = useState<Arranged>(() => ({ setKeys }));
+  const showingFiles = range !== "commits" || !!selected;
+  const find = useFind(body, showingFiles ? keys : [], fold);
   const [filling] = useState(() => new Filling());
   const look: Look = {
+    find,
     comments,
     filling,
     diffs: diffs.batcher,
@@ -1060,7 +1069,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     fold,
   };
   return (
-    <div ref={body} className="flex min-h-0 flex-1 flex-col">
+    <div ref={body} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-3 py-1.5">
         <div className="w-48 min-w-0">
           <Select
@@ -1076,7 +1085,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
             }}
           />
         </div>
-        {range !== "commits" || selected ? (
+        {showingFiles ? (
           <>
             <span className="min-w-0 flex-1" />
             <IconButton
@@ -1118,6 +1127,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           </>
         ) : null}
       </div>
+      {find.field}
       {range === "session" || range === "turn" ? (
         <Recorded
           key={range}

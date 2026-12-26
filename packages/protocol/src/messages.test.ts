@@ -119,6 +119,7 @@ describe("examples", () => {
       "git_unavailable",
       "not_a_repository",
       "git_busy",
+      "git_interrupted",
       "git_failed",
       "changed",
       "operation_in_progress",

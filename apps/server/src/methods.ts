@@ -4,6 +4,7 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   grownItemsFeature,
+  maxFilePageBytes,
   maxTimelineSubscriptions,
   newProjectsFolder,
   type DirectoryChanged,
@@ -184,6 +185,7 @@ export interface Call {
 }
 
 export type Handlers = {
+  offersFolderCommands?: () => boolean;
   connected?: (
     peer: Pick<Call, "transfers" | "sendEvent" | "requester" | "app" | "phone"> & {
       forwards?: (open: NonNullable<ForwardCarrier["onOpen"]>) => void;
@@ -611,6 +613,10 @@ function serverHandlers(
     adapters: options.adapters,
     limit: options.maxSessions,
     projects,
+    readForWrite: async (session, path) => {
+      const { content, next } = await files.read({ target: { session }, path }, maxFilePageBytes);
+      return next === null && content.kind === "text" ? content.text : undefined;
+    },
     holdsSomethingToTrust: (folder) => holdsSomethingToTrust(folder, parts.home),
     modes,
     defaultMode: () => settings.values.defaultPermissionMode,
@@ -886,7 +892,7 @@ function serverHandlers(
     dataDir: parts.dataDir,
     log: parts.log,
     clock: sessionClock,
-    checkCreate: (session, job) => sessions.checkTerminalCreation(session, job),
+    checkCreate: (session, job, command) => sessions.checkTerminalCreation(session, job, command),
     folder: (target) => gitTargets.folder(target),
     environment: () => environments.get(),
     shell,
@@ -1383,6 +1389,7 @@ function serverHandlers(
       midStep: sessions.midStep,
     }),
     ...createTerminalHandlers(terminals),
+    offersFolderCommands: () => terminals.offersFolderCommands,
     ...createDeviceHandlers(devices, sessions.builds),
     ...createBuildHandlers(sessions.builds),
     ...createProofHandlers(sessions.proofs),
@@ -1585,14 +1592,17 @@ function serverHandlers(
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),
     "git.commit": (params) => gitWriter.commit(params),
-    "git.fetch": (params) => gitWriter.fetch(params),
-    "git.pull": (params) => gitWriter.pull(params),
-    "git.push": async (params) => {
-      const result = await gitWriter.push(params);
+    "git.stop": ({ run }, call) => gitWriter.stop(run, call.transfers),
+    "git.fetch": (params, call) => gitWriter.fetch(params, call.transfers),
+    "git.pull": (params, call) => gitWriter.pull(params, call.transfers),
+    "git.push": async (params, call) => {
+      const result = await gitWriter.push(params, call.transfers);
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },
     "git.writeMessage": (params) => commitTexts.write(params),
+    "git.branches": (params) => gitWriter.branches(params),
+    "git.switchBranch": (params) => gitWriter.switchBranch(params, sessions),
     "git.startBranch": (params) => gitWriter.startBranch(params),
     "links.list": (params) => pullRequests.list(params),
     "links.refresh": (params) => pullRequests.refreshLinks(params),

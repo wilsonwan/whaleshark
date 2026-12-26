@@ -1,4 +1,4 @@
-import { maxTerminals, type Terminal } from "@whaleshark/protocol";
+import { maxTerminals, type Terminal, type FolderCommand } from "@whaleshark/protocol";
 import { plainText } from "../git/paths";
 import type { Failure } from "../sessions";
 import { asksFirst } from "../settings/confirmations";
@@ -31,9 +31,9 @@ export function terminalList(session: string, selection: Selection) {
   let starting = false;
   let pending = false;
   let uncertain = false;
-  let createAfterList: "empty" | "always" | undefined;
+  let createAfterList: "empty" | "always" | FolderCommand | undefined;
   let error: Failure | undefined;
-  let startFailure: Failure | undefined;
+  let startFailure: (Failure & { command: FolderCommand | undefined }) | undefined;
   let choseWhileStarting = false;
   let notice: Failure | undefined;
   let confirmation: Terminal | undefined;
@@ -111,7 +111,7 @@ export function terminalList(session: string, selection: Selection) {
     listing = false;
     if (!result.ok) {
       error = result.failure;
-      createAfterList = undefined;
+      if (typeof createAfterList !== "object") createAfterList = undefined;
     } else if (!uncertain) {
       const map = new Map(
         result.value.terminals.filter((t) => t.target.session === session).map((t) => [t.id, t]),
@@ -129,15 +129,17 @@ export function terminalList(session: string, selection: Selection) {
       void refresh();
       return;
     }
+    if (!result.ok) return changed();
     const request = createAfterList;
     createAfterList = undefined;
-    if (request && (request === "always" || !records.length)) void create();
+    if (request && (request !== "empty" || !records.length))
+      void create(typeof request === "object" ? request : undefined);
     else changed();
   }
-  async function create() {
+  async function create(command?: FolderCommand) {
     if (!port || starting) return;
     if (listing || error || !listed) {
-      createAfterList = "always";
+      createAfterList = command ?? "always";
       if (!listing) void refresh();
       return;
     }
@@ -150,11 +152,11 @@ export function terminalList(session: string, selection: Selection) {
     notice = undefined;
     changed();
     const original = selection.id;
-    const result = await active.create({ cols: 80, rows: 24 });
+    const result = await active.create({ cols: 80, rows: 24 }, command);
     if (port !== active) return;
     starting = false;
     if (!result.ok) {
-      startFailure = result.failure;
+      startFailure = { ...result.failure, command };
       announce("Could not start a terminal. " + plainText(result.failure.message));
       pending = true;
     } else {
@@ -215,7 +217,7 @@ export function terminalList(session: string, selection: Selection) {
         announcement,
       };
     },
-    connect(active: TerminalPort, request?: "empty" | "always") {
+    connect(active: TerminalPort, request?: "empty" | "always" | FolderCommand) {
       port = active;
       records = [];
       listing = listed = starting = pending = false;

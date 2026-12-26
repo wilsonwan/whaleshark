@@ -1,3 +1,4 @@
+import { useOrderedFolders } from "../folder-pins";
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { connectionSummary } from "../connection";
 import { Watch } from "../git/Watch";
@@ -207,7 +208,7 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
 }
 
 function ProjectPicker({ view }: { view: ForgeView }) {
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const options = eligible(state);
   const project = state?.projects.find((p) => p.id === view.project && p.machine === view.machine);
   const listed = project && !options.includes(project) ? [project, ...options] : options;

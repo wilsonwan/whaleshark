@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.GitEntry
 import io.github.wilsonwan.whaleshark.protocol.GitEntryKind
 import io.github.wilsonwan.whaleshark.protocol.GitRepository
@@ -28,6 +29,8 @@ import io.github.wilsonwan.whaleshark.protocol.gitPull
 import io.github.wilsonwan.whaleshark.protocol.gitPush
 import io.github.wilsonwan.whaleshark.protocol.gitStage
 import io.github.wilsonwan.whaleshark.protocol.gitStartBranch
+import io.github.wilsonwan.whaleshark.protocol.gitStop
+import io.github.wilsonwan.whaleshark.protocol.gitSwitchBranch
 import io.github.wilsonwan.whaleshark.protocol.gitUnstage
 import io.github.wilsonwan.whaleshark.protocol.gitWriteMessage
 import io.github.wilsonwan.whaleshark.protocol.proposePullRequest
@@ -47,6 +50,7 @@ internal enum class GitStep(val label: String, val doing: String) {
     PUSH("Push", "Pushing…"),
     PUBLISH("Open a PR", "Opening the PR…"),
     BRANCH("Start a branch", "Starting a branch…"),
+    SWITCH("Switch branch", "Switching branches…"),
 }
 
 /** Why a step was not done, and whether a sign-in to GitHub can mend it. */
@@ -54,6 +58,7 @@ internal data class GitProblem(
     val message: String,
     val signIn: Boolean = false,
     val oldServer: Boolean = false,
+    val interrupted: Boolean = false,
 )
 
 /** The words of a pull request that is not open yet. */
@@ -151,6 +156,27 @@ internal class GitWork(
 
     /** Whether the changes that are read next need a text. */
     private var textWanted = false
+
+    private data class Transfer(val connection: Connected, val id: String)
+
+    private var transfer by mutableStateOf<Transfer?>(null)
+    private var stopping by mutableStateOf(false)
+
+    val canStop
+        get() = !stopping && transfer?.connection?.let { it === machine.connection } == true
+
+    fun stop() {
+        val current = transfer ?: return
+        if (!canStop) return
+        stopping = true
+        machine.scope.launch {
+            val result = machine.actions.write(current.connection) { send(gitStop(current.id)) }
+            if (transfer === current && result is SessionResult.Failure) {
+                stopping = false
+                problem = result.problem()
+            }
+        }
+    }
 
     /** What runs now, also after its page was left. */
     var running by mutableStateOf<GitStep?>(null)
@@ -348,6 +374,7 @@ internal class GitWork(
                 !validCommitMessage(message) -> LONG_MESSAGE
                 else -> null
             }
+        if (step == GitStep.SWITCH) return null
         if (repository.branch == null) return "HEAD is detached"
         return when (step) {
             GitStep.PULL -> "This branch has no upstream".takeIf { repository.upstream == null }
@@ -506,13 +533,30 @@ internal class GitWork(
         }
     }
 
+    fun switchBranch(branch: GitBranch, close: () -> Unit) {
+        if (running != null || branch.inUse || refusal(GitStep.SWITCH) != null) return
+        run(GitStep.SWITCH, { send(gitSwitchBranch(target, branch.name, branch.remote)) }) {
+            changes.take(it.status)
+            close()
+        }
+    }
+
     /** Does [step]. A commit can be pushed right after it, with [thenPush]. */
     fun start(step: GitStep, thenPush: Boolean = false) {
         if (running != null) return
         problem = refusal(step)?.let { GitProblem("$it.") }
         if (problem != null) return
         val written = message
-        run(step, { change(step) }) {
+        val connection = machine.connection ?: return
+        val id =
+            if (
+                "git-stop" in connection.features &&
+                    step in listOf(GitStep.PUSH, GitStep.PULL, GitStep.FETCH)
+            )
+                java.util.UUID.randomUUID().toString()
+            else null
+        transfer = id?.let { Transfer(connection, it) }
+        run(step, { change(step, id) }) {
             if (step == GitStep.COMMIT) commitMade(written)
             changes.take(it.status)
             if (step == GitStep.BRANCH) readPull()
@@ -520,14 +564,15 @@ internal class GitWork(
         }
     }
 
-    private suspend fun SessionActions.Writes.change(step: GitStep) =
+    private suspend fun SessionActions.Writes.change(step: GitStep, id: String?) =
         when (step) {
             GitStep.COMMIT ->
                 stage() as? SessionResult.Failure
                     ?: commit(message) { send(gitCommit(target, message.trim())) }
-            GitStep.FETCH -> send(gitFetch(target))
-            GitStep.PULL -> send(gitPull(target))
-            GitStep.PUSH -> send(gitPush(target))
+            GitStep.FETCH -> send(gitFetch(target, id))
+            GitStep.PULL -> send(gitPull(target, id))
+            GitStep.PUSH -> send(gitPush(target, id))
+            GitStep.SWITCH -> error("Choose a branch first")
             GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
@@ -557,6 +602,8 @@ internal class GitWork(
                 try {
                     machine.actions.write(connection) { action() }
                 } finally {
+                    stopping = false
+                    transfer = null
                     running = null
                 }
             when (result) {
@@ -577,6 +624,7 @@ internal class GitWork(
             code == "forge_signed_out" ||
                 code == ErrorCodes.AUTHENTICATION_FAILED && reading?.repository != null,
             oldServer = code == ErrorCodes.UNKNOWN_METHOD,
+            interrupted = code == "git_interrupted",
         )
 
     /** Stages the chosen files and nothing else. */
@@ -604,9 +652,16 @@ internal class GitWork(
         propose()
     }
 
+    private var seen: GitProblem? = null
+
+    fun shown(problem: GitProblem) {
+        seen = problem
+    }
+
     fun leaveForm() {
         publishing = false
-        problem = null
+        if (problem?.interrupted != true || problem === seen) problem = null
+        seen = null
     }
 
     /** Goes on after a sign-in to GitHub. */

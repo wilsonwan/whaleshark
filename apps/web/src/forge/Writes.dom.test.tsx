@@ -293,7 +293,7 @@ describe("issue and run writes", () => {
     expect(cancel).not.toHaveBeenCalled();
     await press("Cancel run");
     await confirm();
-    expect(cancel).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003" });
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ ...checks, run: "1003", expectedAttempt: 1 });
     expect(region().textContent).toContain("Cancellation request accepted.");
   });
   test("a changed login before dispatch stops the write and retains the draft", async () => {
@@ -634,6 +634,7 @@ describe("pull request actions", () => {
       ...destination,
       number: 106,
       expectedHead: head,
+      expectedBase: "main",
       method: "squash",
       title: "custom",
       message: "message\u202e",

@@ -7,7 +7,7 @@ import {
   type SavedSetting,
 } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { memoryDatabase } from "../test-connection.ts";
+import { memoryDatabase, setupConnection } from "../test-connection.ts";
 import { SavedSettingsKeeper } from "./keeper.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -26,6 +26,24 @@ const setting = (name: string, value: unknown, at = start, count = 0, by = "a"):
   name,
   value,
   stamp: { at, count, by },
+});
+
+test("a server offering folder pins returns their order through saved settings", () => {
+  const { sent, hello, request } = setupConnection();
+  expect(sent[0]).toMatchObject({
+    type: "hello",
+    features: expect.arrayContaining(["folder-pins", "saved-settings"]) as unknown,
+  });
+  hello();
+  const order = setting(
+    "sidebar.pinnedFolders",
+    ["project:b\nshared:folder:notes", "project:a"],
+    Date.now(),
+  );
+  request(1, "savedSettings.put", { settings: [order] });
+  expect(sent.at(-1)).toMatchObject({ type: "reply", id: 1, result: { refused: [] } });
+  request(2, "savedSettings.subscribe", {});
+  expect(sent.at(-1)).toMatchObject({ type: "reply", id: 2, result: { settings: [order] } });
 });
 
 test("names and values it does not know come back unchanged, also after a restart", () => {

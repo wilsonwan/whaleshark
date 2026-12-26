@@ -368,6 +368,17 @@ export const gitWriteMessageResultSchema = z.object({
   generated: z.boolean(),
 });
 
+const branchChoice = z.object({
+  name: boundedText(maxPathLength),
+  remote: boundedText(maxPathLength).nullable(),
+});
+
+export const gitBranchesResultSchema = z.object({
+  branches: z.array(branchChoice.extend({ inUse: z.boolean() })),
+});
+
+export const gitSwitchBranchParamsSchema = branchChoice.extend({ target: gitTargetSchema });
+
 export const gitStartBranchParamsSchema = z.object({
   target: gitTargetSchema,
   /** What the branch is for. The server makes the name from it. */
@@ -379,7 +390,10 @@ export const gitStartBranchResultSchema = z.object({
   status: statusAfterWrite,
 });
 
-export const gitTargetParamsSchema = z.object({ target: gitTargetSchema });
+export const gitStopParamsSchema = z.object({ run: z.uuid() });
+export const gitTargetParamsSchema = gitStopParamsSchema
+  .partial()
+  .extend({ target: gitTargetSchema });
 
 export const gitPullResultSchema = z.object({
   /** True when the HEAD moved. */

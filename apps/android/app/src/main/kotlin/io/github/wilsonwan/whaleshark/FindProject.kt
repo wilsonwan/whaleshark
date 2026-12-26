@@ -77,8 +77,21 @@ internal fun FindProject(
     val known = remember(places, directory) { places.folders(directory) }
     val all = remember(known) { known.before + known.inUsual }
     val matches = remember(all, words) { all.matches(words) }
+    val ranks = directory.pinRanks(connection)
     val added =
-        remember(directory, places, words) { directory.addedFolders(places?.home).matches(words) }
+        remember(directory, ranks, places, words) {
+            if (words.isEmpty()) emptyList()
+            else
+                directory
+                    .projects()
+                    .map {
+                        foundFolder(it.data.path, places?.home)
+                            .copy(name = it.data.name, pinRank = ranks[it.id] ?: Int.MAX_VALUE)
+                    }
+                    .matching(words)
+                    .sortedBy { it.pinRank }
+                    .take(MOST_MATCHES)
+        }
     val listing = typed.place?.let(finder::listing)?.second
     val inFolder =
         remember(listing, typed) {
@@ -300,9 +313,6 @@ private fun ProjectPlaces?.folders(directory: DirectorySnapshot): KnownFolders {
         .map { foundFolder(it.path, home, it.used) }
     return KnownFolders(before.free(), inUsual.free())
 }
-
-private fun DirectorySnapshot.addedFolders(home: String?) =
-    projects().map { foundFolder(it.data.path, home).copy(name = it.data.name) }
 
 private fun List<FoundFolder>.matches(words: String) =
     if (words.isEmpty()) emptyList() else matching(words).take(MOST_MATCHES)

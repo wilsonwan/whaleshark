@@ -25,6 +25,7 @@ import {
   test,
   vi,
 } from "vite-plus/test";
+import { maxStatusOutputBytes } from "./git-status.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -172,6 +173,7 @@ function open(folder = repo, options: SceneOptions = {}) {
   };
   return {
     logs,
+    writer,
     target,
     projectFor,
     sessionIn,
@@ -636,9 +638,11 @@ describe("one write at a time", () => {
     const scene = open(work);
     const session = scene.sessionIn(scene.target);
     const other = scene.projectFor(worktree);
-    const commit = scene.commit("Held");
+    const run = randomUUID();
+    const commit = scene.call("git.commit", { message: "Held", run });
     await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30_000 });
     try {
+      scene.writer.stop(run);
       for (const second of [
         () => scene.stage({ all: true }),
         () => scene.fetch(session),
@@ -969,6 +973,172 @@ describe("authentication", () => {
     expect(scene.logs.join("\n")).not.toContain(token);
     expect(scene.logs.join("\n")).not.toContain("example.invalid");
   });
+});
+
+describe("stopping a transfer", () => {
+  test.each(["complete", "missing", "shallow"])(
+    "a later remote commit does not mean the push stopped (%s history)",
+    async (history) => {
+      const available = history === "complete";
+      const { work, remote } = remoteWithClone();
+      write(work, "a.txt", "two\n");
+      commitAll(env, work);
+      const held = holdingHook("push");
+      const bin = join(root, "bin");
+      writeGitWrapper(
+        bin,
+        env,
+        `case " $* " in
+      *" push "*) "$real" "$@" || exit 1
+        ${held.body};;
+      *" fetch "*) ${history === "missing" ? "exit 1" : history === "shallow" ? 'exec "$real" fetch --depth=1 origin main' : 'exec "$real" "$@"'};;
+    esac`,
+      );
+      const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+      const run = randomUUID();
+      const result = failure(scene.call("git.push", { run }));
+      await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30000 });
+      commitInOtherClone(remote);
+      scene.writer.stop(run);
+      expect((await result).message).toBe(
+        available
+          ? "The remote already has this commit."
+          : "The push may have reached the remote. Check the push destination.",
+      );
+      if (available) expect((await scene.status()).repository?.upstream?.behind).toBe(1);
+    },
+  );
+
+  test.each([true, false])(
+    "Stop during post-receive checks the branch before Git tracks it (refresh succeeds: %s)",
+    async (refresh) => {
+      const { work, remote } = remoteWithClone();
+      write(work, "a.txt", "two\n");
+      commitAll(env, work);
+      const held = holdingHook("post-receive");
+      hook(remote, "post-receive", held.body);
+      const bin = join(root, "bin");
+      if (!refresh) writeGitWrapper(bin, env, 'case " $* " in *" fetch "*) exit 1;; esac');
+      const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+      const run = randomUUID();
+      const result = failure(scene.call("git.push", { run }));
+      await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30000 });
+      expect((await scene.status()).repository?.upstream?.ahead).toBe(1);
+      scene.writer.stop(run);
+      expect((await result).message).toBe(
+        refresh
+          ? "The remote already has this commit."
+          : "The remote already has this commit. The local count may be out of date.",
+      );
+      expect((await scene.status()).repository?.upstream?.ahead).toBe(refresh ? 0 : 1);
+    },
+  );
+
+  test("a stopped pull gives lower bounds when status was cut short", async () => {
+    const { work } = remoteWithClone();
+    const held = holdingHook("pull");
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in
+      *" pull "*) echo changed > a.txt
+        ${held.body};;
+      *" status "*) if [ -f '${held.started}' ]; then
+        "$real" "$@"
+        head -c ${maxStatusOutputBytes} /dev/zero | tr '\\0' x
+        exit 0
+      fi;;
+    esac`,
+    );
+    const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+    const run = randomUUID();
+    const result = failure(scene.call("git.pull", { run }));
+    await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30000 });
+    scene.writer.stop(run);
+    expect((await result).message).toContain("1+ unstaged");
+  });
+
+  test.each(["fetch", "pull", "push"] as const)(
+    "stops %s and its child, then frees the folder",
+    async (command) => {
+      const { work } = remoteWithClone();
+      write(work, "a.txt", "two\n");
+      commitAll(env, work);
+      const bin = join(root, "bin");
+      const held = holdingHook(command);
+      const child = join(pids, "child");
+      writeGitWrapper(
+        bin,
+        env,
+        `case " $* " in *" ${command} "*)
+      echo changed > a.txt
+      sleep 60 &
+      echo $! > '${child}'
+      ${held.body};;
+      esac`,
+      );
+      const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+      const run = randomUUID();
+      const result = failure(scene.call(`git.${command}`, { run }));
+      await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30000 });
+      const processes = [child, held.started].map((file) => Number(readFileSync(file, "utf8")));
+      scene.writer.stop(run, {});
+      scene.writer.stop(randomUUID());
+      expect(processes.every(alive)).toBe(true);
+      scene.writer.stop(run);
+      expect(await result).toMatchObject({
+        code: errorCode.gitInterrupted,
+        message:
+          command === "pull"
+            ? expect.stringContaining("1 unstaged")
+            : command === "push"
+              ? "Push stopped."
+              : "Fetch stopped.",
+      });
+      await vi.waitFor(() => expect(processes.some(alive)).toBe(false), { timeout: 30000 });
+      expect(readFileSync(join(work, "a.txt"), "utf8")).toBe("changed\n");
+      await scene.stage({ all: true });
+    },
+  );
+
+  test.each(["accepted", "unknown", "reading status"] as const)(
+    "checks an interrupted push when its result is %s",
+    async (outcome) => {
+      const { work, remote } = remoteWithClone();
+      git(env, work, "remote", "set-url", "--push", "origin", remote);
+      git(env, work, "remote", "set-url", "origin", join(root, "unreachable"));
+      write(work, "a.txt", "two\n");
+      commitAll(env, work);
+      const bin = join(root, "bin");
+      const held = holdingHook("push");
+      writeGitWrapper(
+        bin,
+        env,
+        `case " $* " in
+        *" ls-remote "*) ${outcome === "accepted" ? 'exec "$real" "$@"' : "exit 1"};;
+        *" push "*)
+          ${outcome === "unknown" ? ":" : '"$real" "$@" || exit 1'}
+          ${outcome === "reading status" ? `touch '${root}/pushed'; exit 0` : held.body};;
+        *" status "*) if [ -f '${root}/pushed' ]; then
+          ${held.body}
+        fi;;
+      esac`,
+      );
+      const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+      const run = randomUUID();
+      const result = failure(scene.call("git.push", { run }));
+      await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30000 });
+      scene.writer.stop(run);
+      expect(await result).toEqual({
+        code: errorCode.gitInterrupted,
+        message:
+          outcome === "unknown"
+            ? "The push may have reached the remote. Check the push destination."
+            : "The remote already has this commit.",
+      });
+    },
+  );
 });
 
 describe("the time limits", () => {

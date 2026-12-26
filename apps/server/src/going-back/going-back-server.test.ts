@@ -253,6 +253,41 @@ describe("going back to a message", () => {
     expect(await words(client, session)).toEqual(["remember", "I know: remember"]);
   });
 
+  test.each([false, true])(
+    "counts the full usage after going back to the first message (restart: %s)",
+    async (restart) => {
+      const { server, client: original, session } = await begin("usage-10");
+      await goBack(original, session, "usage-10");
+      let client = original;
+      if (restart) {
+        await original.client.call("sessions.send", { session, text: "slow" });
+        await vi.waitFor(async () => expect(await words(original, session)).toHaveLength(2), 10000);
+        original.close();
+        await stop(server);
+        await start("sessions");
+        client = await connect();
+        expect(await turn(client, session, "recall")).toBe("done");
+      }
+      expect(await turn(client, session, "usage-15")).toBe("done");
+      const db = new DatabaseSync(join(dataDir, "server.db"));
+      const rows = db
+        .prepare("SELECT input, cost_micros FROM usage WHERE session_id = ? ORDER BY id")
+        .all(session);
+      db.close();
+      expect(rows).toEqual([
+        { input: 10, cost_micros: 10 },
+        { input: 15, cost_micros: 15 },
+      ]);
+      const now = Date.now();
+      const { totals } = await client.client.call("usage.report", {
+        by: "session",
+        since: now - 86400000,
+        until: now + 86400000,
+      });
+      expect(totals).toMatchObject({ input: 25, reportedCostMicros: 25 });
+    },
+  );
+
   test("asks before losing a personal change after a declined edit", async () => {
     const { client, session } = await begin("write app.ts mine");
     const db = new DatabaseSync(join(dataDir, "server.db"));
@@ -597,4 +632,24 @@ test("removing the project lets go of the files that were kept", async () => {
   const { project } = await entityData(client, "session", session);
   await client.client.call("projects.remove", { id: project });
   await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+});
+
+test("starting anew leaves earlier messages visible but only later ones can be changed", async () => {
+  const { client, session } = await begin("remember one");
+  await client.client.call("sessions.switchAgent", {
+    session,
+    agent: claudeCodeId,
+    giveSummary: false,
+  });
+  expect(await points(client, session)).toEqual([]);
+  expect(await turn(client, session, "remember two")).toBe("done");
+  expect(await words(client, session)).toEqual([
+    "remember one",
+    "I know: remember one",
+    "remember two",
+    "I know: remember two",
+  ]);
+  await goBack(client, session, "remember two");
+  expect(await turn(client, session, "remember three")).toBe("done");
+  expect((await words(client, session)).at(-1)).toBe("I know: remember three");
 });

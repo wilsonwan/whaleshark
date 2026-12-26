@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   type Entity,
   letterIcon,
+  folderPinsFeature,
   projectChoicesFeature,
   sharedProjectsFeature,
 } from "@whaleshark/protocol";
@@ -18,6 +19,7 @@ import {
 import { closePicker, openModes, openPicker, pickerName, shownMode } from "../test/composer-picker";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, type FakeServer, fakeServer, machine, result } from "../test/server";
+import { readSavedSetting } from "../saved-settings";
 import { hour, project, session } from "../test/sessions";
 
 const opus = { agent: "sample-ready", model: "sample-small", thinkingLevel: null, fast: false };
@@ -259,6 +261,15 @@ describe("on several computers", () => {
     const page = within(document.querySelector<HTMLElement>('[data-view="project"]')!);
     return { user, office, laptop, page };
   }
+
+  test("a pin on the laptop applies to the joined folder even with an older office server", async () => {
+    const { user } = await open([sharedProjectsFeature, folderPinsFeature]);
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual([
+      "project:a\nshared:" + atlas.sharedKey,
+    ]);
+  });
 
   test("each computer has its own permissions and trust, and a change of one stays there", async () => {
     const { user, office, laptop, page } = await open();

@@ -9,6 +9,7 @@ import {
   maxTerminalFrameBytes,
   maxTerminals,
   maxTerminalsPerTarget,
+  type FolderCommand,
   type EventData,
   type EventName,
   type Result,
@@ -65,7 +66,7 @@ export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => 
 export const unsupportedJobs = "This terminal host does not support jobs.";
 
 export interface TerminalsOptions {
-  checkCreate?: (session: string, job: boolean) => void;
+  checkCreate?: (session: string, job: boolean, command?: FolderCommand) => void;
   /** The data folder, by its real path. */
   dataDir: string;
   log: (line: string) => void;
@@ -118,6 +119,7 @@ type HostState =
 export class Terminals {
   jobs?: TerminalJobs;
   #supportsJobs = false;
+  #supportsCommands = false;
 
   exitedAt(id: string) {
     return this.#entries.get(id)?.exitedAt;
@@ -151,6 +153,12 @@ export class Terminals {
     this.#host = { kind: "connecting", ready };
   }
 
+  get offersFolderCommands() {
+    return (
+      this.#host.kind === "none" || (this.#host.kind === "connected" && this.#supportsCommands)
+    );
+  }
+
   /** Resolves once the server has adopted the host it found at its start, or found none. */
   async settled(): Promise<void> {
     if (this.#host.kind === "connecting") await this.#host.ready;
@@ -174,7 +182,10 @@ export class Terminals {
     await this.settled();
     const running = this.list().filter(({ state }) => state === "running");
     if (running.length === 0 || this.#host.kind !== "connected") return false;
-    return running.some(({ job }) => job) || ((await runsProgram(this.#host.pid)) ?? true);
+    return (
+      running.some(({ job, command }) => job || command) ||
+      ((await runsProgram(this.#host.pid)) ?? true)
+    );
   }
 
   /** Sends every later change to a terminal as an event, until the returned function is called. */
@@ -198,8 +209,11 @@ export class Terminals {
     startedBy: TerminalStartedBy,
     signal?: AbortSignal,
     job?: string,
+    command?: FolderCommand,
   ): Promise<Terminal> {
-    const created = this.#creating.then(() => this.#create(target, size, startedBy, signal, job));
+    const created = this.#creating.then(() =>
+      this.#create(target, size, startedBy, signal, job, command),
+    );
     const done = created.catch(() => {});
     this.#creating = done;
     const { session } = target;
@@ -397,21 +411,32 @@ export class Terminals {
     startedBy: TerminalStartedBy,
     signal?: AbortSignal,
     job?: string,
+    command?: FolderCommand,
   ): Promise<Terminal> {
     signal?.throwIfAborted();
     await this.settled();
     if (this.#host.kind === "unavailable") throw unavailable(this.#host.reason);
     if (job !== undefined && (!target.session || !jobNameSchema.safeParse(job).success))
       throw new MethodError(errorCode.invalidParams, "A job needs a session and a valid name.");
-    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined);
+    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined, command);
     const folder = await this.#options.folder(target);
     const env = { ...(await this.#options.environment()) };
     signal?.throwIfAborted();
     const connection = await this.#ensureHost();
     signal?.throwIfAborted();
-    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined);
+    if (target.session) this.#options.checkCreate?.(target.session, job !== undefined, command);
     const entries = [...this.#entries.values()];
     const ofTarget = entries.filter(({ terminal }) => sameTarget(terminal.target, target));
+    if (command) {
+      if (startedBy !== "user" || !target.session || job || !this.#options.checkCreate)
+        throw new MethodError(errorCode.notAllowed, "Choose a command in a session.");
+      if (!this.#supportsCommands)
+        throw unavailable("Restart the terminal host to run saved commands.");
+      const running = ofTarget.find(
+        ({ terminal }) => terminal.state === "running" && terminal.command?.line === command.line,
+      );
+      if (running) return this.#present(running.terminal);
+    }
     if (job !== undefined) {
       if (!this.#supportsJobs) throw unavailable(unsupportedJobs);
       if (ofTarget.filter((e) => e.terminal.job).length >= maxJobsPerSession)
@@ -428,7 +453,7 @@ export class Terminals {
       if (oldest) {
         await this.close(oldest.terminal.id);
         signal?.throwIfAborted();
-        return this.#create(target, size, startedBy, signal, job);
+        return this.#create(target, size, startedBy, signal, job, command);
       }
     }
     if (entries.length >= maxTerminals) {
@@ -451,7 +476,8 @@ export class Terminals {
       {
         op: "create",
         target,
-        name: `Terminal ${n}`,
+        name: command?.name ?? `Terminal ${n}`,
+        command,
         folder,
         shell: this.#options.shell(),
         env,
@@ -608,6 +634,7 @@ export class Terminals {
       return;
     }
     this.#host = { kind: "connected", connection, pid: hello.pid };
+    this.#supportsCommands = hello.commands === true;
     this.#supportsJobs = hello.jobs === true;
     for (const record of hello.terminals) {
       const known = this.#entries.get(record.id);

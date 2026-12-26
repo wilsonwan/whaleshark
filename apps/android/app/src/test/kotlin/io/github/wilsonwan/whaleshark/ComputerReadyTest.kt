@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.Manifest
 import android.provider.Settings
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
@@ -128,6 +129,19 @@ class ComputerReadyTest : ComputersFixture() {
         compose.onNodeWithText("The folder is gone.").assertDoesNotExist()
         tag("ready-folder-/home/bay").assert(hasAnyDescendant(hasText("Added")))
         tag("computer-ready").assertExists()
+    }
+
+    @Test
+    fun aPinMovesAnOfferWhileThePageIsOpen() = runTest {
+        val notes = FakeMachine.project("n", "notes", "/work/notes", sharedKey = "folder:notes")
+        added("laptop" to listOf(atlas, notes), "office" to emptyList()) {
+            features = features + FOLDER_PINS
+        }
+        fun top(key: String) = tag("ready-project-$key").fetchSemanticsNode().positionInRoot.y
+        assertTrue(top(KEY) < top("folder:notes"))
+        compose.runOnIdle { app.reading.setPins(listOf("shared:folder:notes")) }
+        settle()
+        assertTrue(top("folder:notes") < top(KEY))
     }
 
     @Test

@@ -180,6 +180,7 @@ export const errorCode = {
   notARepository: "not_a_repository",
   /** The server already holds its most waiting Git commands. */
   gitBusy: "git_busy",
+  gitInterrupted: "git_interrupted",
   /** Git ran and failed for a reason with no code of its own. */
   gitFailed: "git_failed",
   changed: "changed",

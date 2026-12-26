@@ -70,6 +70,7 @@ private class ForgeMachine(
     val state: MachineState?,
     val stale: Boolean,
     val sources: List<ForgeSource>,
+    val ranks: Map<String, Int>,
 ) {
     val online
         get() = state is Connected
@@ -83,6 +84,7 @@ private fun forgeMachines(all: List<Machine>): List<ForgeMachine> {
         key(machine.entry.id) {
             val state = machine.state()
             val directory = machine.directory()
+            val ranks = directory.pinRanks(state as? Connected)
             val sources =
                 remember(directory, machine.name, sessions) {
                     if (sessions == null) return@remember emptyList()
@@ -100,7 +102,7 @@ private fun forgeMachines(all: List<Machine>): List<ForgeMachine> {
                             }
                     }
                 }
-            result += ForgeMachine(machine, state, directory.cursor != null, sources)
+            result += ForgeMachine(machine, state, directory.cursor != null, sources, ranks)
         }
     }
     return result
@@ -278,6 +280,9 @@ internal fun ForgeHome(
         }
 }
 
+private fun List<ForgeMachine>.folderGroups() =
+    folderGroups(map { it to it.sources }) { machine, source -> machine.ranks[source.project] }
+
 /** The projects of the list, and the way to its other filters. */
 @Composable
 private fun ForgeChips(
@@ -299,7 +304,8 @@ private fun ForgeChips(
     HeaderChip("All", "forge-project-all", chosen == null, label = "All folders") {
         choose(null)
     }
-    for (m in machines) for (source in m.sources) key(source.machine, source.project) {
+    val choices = machines.folderGroups().flatMap { it.second }
+    for (source in choices) key(source.machine, source.project) {
         val name = source.projectName.forgePlain().oneLine()
         val own = source.machine to source.project
         HeaderChip(
@@ -619,10 +625,9 @@ private fun ForgeProjects(
 ) =
     Sheet(title, close, tall = true) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            for (m in machines) {
-                if (m.sources.isEmpty()) continue
+            for ((m, sources) in machines.folderGroups()) {
                 if (machines.size > 1) SectionHeading(m.machine.name)
-                for (source in m.sources) NavRow(
+                for (source in sources) NavRow(
                     source.projectName.forgePlain().oneLine(),
                     "forge-project-${source.project}",
                     enabled = m.online,

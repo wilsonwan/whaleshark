@@ -5,6 +5,7 @@ import {
   type LinksSummary,
   type PullRequestSummary,
   maxArchivedPageSessions,
+  untilWoken,
   maxItemBytes,
   timelineItemSchema,
   maxCatchUpBytes,
@@ -483,7 +484,10 @@ export class SessionStore {
       SELECT agent, agent_reference FROM sessions s
       WHERE id = ? AND agent_reference IS NOT NULL
       AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
-    this.#setReference = db.prepare("UPDATE sessions SET agent_reference = ? WHERE id = ?");
+    this.#setReference = db.prepare(`UPDATE sessions SET agent_reference = :reference,
+      usage_so_far = CASE WHEN agent = 'claudecode' AND agent_reference IS NULL
+        AND copy_of IS NULL AND :reference IS NOT NULL THEN NULL ELSE usage_so_far END
+      WHERE id = :sessionId`);
     this.#setMode = db.prepare("UPDATE sessions SET mode = ? WHERE id = ?");
     this.#setModel = db.prepare("UPDATE sessions SET model = ?, thinking_level = ? WHERE id = ?");
     this.#setPlan = db.prepare("UPDATE sessions SET plan = ? WHERE id = ?");
@@ -659,20 +663,26 @@ export class SessionStore {
   /** The ids of the sessions whose snooze ends at or before `now`. */
   snoozesDue(now: number): string[] {
     return this.db
-      .prepare("SELECT id FROM sessions WHERE snoozed_until <= ? ORDER BY snoozed_until")
-      .all(now)
+      .prepare(
+        "SELECT id FROM sessions WHERE snoozed_until <= ? AND snoozed_until != ? ORDER BY snoozed_until",
+      )
+      .all(now, untilWoken)
       .map((row) => String(row.id));
   }
 
   wakeSnoozes(now: number): void {
-    this.db.prepare("UPDATE sessions SET snoozed_until = NULL WHERE snoozed_until <= ?").run(now);
+    this.db
+      .prepare(
+        "UPDATE sessions SET snoozed_until = NULL WHERE snoozed_until <= ? AND snoozed_until != ?",
+      )
+      .run(now, untilWoken);
   }
 
-  /** The earliest time a snooze ends, if any session is snoozed. */
+  /** The earliest time a snooze ends, if any snooze has a timer. */
   nextSnooze(): number | undefined {
     const value = this.db
-      .prepare("SELECT min(snoozed_until) AS at FROM sessions WHERE snoozed_until IS NOT NULL")
-      .get()?.at;
+      .prepare("SELECT min(snoozed_until) AS at FROM sessions WHERE snoozed_until != ?")
+      .get(untilWoken)?.at;
     return value === null || value === undefined ? undefined : Number(value);
   }
 
@@ -827,7 +837,7 @@ export class SessionStore {
 
   setReference(sessionId: string, reference: string | undefined): void {
     this.#retainUsageReference.run(sessionId);
-    this.#setReference.run(reference ?? null, sessionId);
+    this.#setReference.run({ reference: reference ?? null, sessionId });
   }
 
   setMode(sessionId: string, mode: PermissionMode): void {
@@ -1039,24 +1049,50 @@ export class SessionStore {
 
   switchAgent(
     session: string,
-    agent: string,
-    earlier: readonly EarlierAgent[],
-    mode: PermissionMode,
-    seq: number,
+    {
+      agent,
+      earlierAgents,
+      model,
+      thinkingLevel,
+      pendingHandover,
+      mode,
+      seq,
+    }: Pick<
+      SessionRecord,
+      "agent" | "earlierAgents" | "model" | "thinkingLevel" | "pendingHandover" | "mode" | "seq"
+    >,
   ) {
     this.#retainUsageReference.run(session);
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
-      agent_reference = NULL, model = NULL, thinking_level = NULL, context_used = NULL,
+      agent_reference = NULL, model = ?, thinking_level = ?, context_used = NULL,
       context_limit = NULL, plan = NULL, usage_so_far = NULL, continue_at = NULL, continue_count = 0, copy_of = NULL
       WHERE id = ?`)
-      .run(agent, JSON.stringify(earlier), mode, seq, seq, session);
+      .run(
+        agent,
+        JSON.stringify(earlierAgents),
+        mode,
+        pendingHandover ?? null,
+        seq,
+        model,
+        thinkingLevel,
+        session,
+      );
   }
 
   consumeHandover(session: string, seq: number) {
     this.db
       .prepare("UPDATE sessions SET pending_handover = NULL WHERE id = ? AND pending_handover = ?")
       .run(session, seq);
+  }
+
+  awaitingFirstMessage(session: string) {
+    const last = this.db
+      .prepare(`SELECT json_extract(body, '$.kind') AS kind FROM timeline_items
+        WHERE session_id = ? AND json_extract(body, '$.kind') IN ('user', 'agent-switch')
+        ORDER BY seq DESC LIMIT 1`)
+      .get(session);
+    return last?.kind === "agent-switch";
   }
 
   handover(session: string, seq: number, agent: string) {

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -53,6 +54,36 @@ class ProjectPageTest : ComputersFixture() {
         return all
     }
 
+    @Test
+    fun theFolderMenuMovesPinsPastMissingFoldersAndKeepsThem() = runTest {
+        shown(
+            "laptop" to
+                listOf(
+                    atlas("a"),
+                    FakeMachine.project("b", "Beta", "/code/b"),
+                    FakeMachine.settings(),
+                )
+        ) {
+            features = features + FOLDER_PINS
+        }
+        val other = "project:b"
+        val missing = "project:missing"
+        val atlas = "project:a\nshared:$SAME"
+        compose.runOnIdle { app.reading.setPins(listOf(other, missing)) }
+        fromMenu("Atlas", "pin-folder")
+        assertEquals(listOf(other, missing, atlas), app.reading.pinnedFolders)
+        press("menu-Atlas")
+        tag("menu-Move down").assertIsNotEnabled()
+        press("menu-Move up")
+        assertEquals(listOf(atlas, other, missing), app.reading.pinnedFolders)
+        press("menu-Atlas")
+        tag("menu-Move up").assertIsNotEnabled()
+        press("menu-Move down")
+        assertEquals(listOf(other, atlas, missing), app.reading.pinnedFolders)
+        fromMenu("Atlas", "pin-folder")
+        assertEquals(listOf(other, missing), app.reading.pinnedFolders)
+    }
+
     private fun bases() = buildJsonObject {
         putJsonObject("current") {
             put("branch", "main")
@@ -79,6 +110,53 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     private fun FakeMachine.chosen() = params("projects.setChoices")
+
+    @Test
+    fun commandsStayWithTheChosenFolder() = runTest {
+        val laptop =
+            shown("laptop" to listOf(atlas("a"))) {
+                    features = features + "folder-commands"
+                }
+                .getValue("laptop")
+        open("add-command")
+        tag("command-name").performTextInput("Build")
+        tag("command-line").performTextInput("make")
+        press("save-command")
+        val saved = laptop.chosen().single()
+        assertEquals(JsonPrimitive("a"), saved["project"])
+        assertEquals("[{\"name\":\"Build\",\"line\":\"make\"}]", saved["commands"].toString())
+    }
+
+    @Test
+    fun editingAndRemovingACommandKeepsTheOthersInOrder() = runTest {
+        fun command(name: String, line: String) = buildJsonObject {
+            put("name", name)
+            put("line", line)
+        }
+        val build = command("Build", "make")
+        val start = command("Start", "make start")
+        val folder =
+            atlas("a") {
+                put("commands", JsonArray(listOf(build, command("Test", "make test"), start)))
+            }
+        val laptop =
+            shown("laptop" to listOf(folder)) {
+                    features = features + "folder-commands"
+                }
+                .getValue("laptop")
+        open("command-1")
+        tag("command-name").performTextReplacement("Check")
+        tag("command-line").performTextReplacement("make check")
+        press("save-command")
+        assertEquals(
+            JsonArray(listOf(build, command("Check", "make check"), start)),
+            laptop.chosen().single()["commands"],
+        )
+        open("command-1")
+        compose.onNodeWithText("Remove").performClick()
+        settle()
+        assertEquals(JsonArray(listOf(build, start)), laptop.chosen().last()["commands"])
+    }
 
     @Test
     fun thePageSaysHowSessionsStartAndChangesIt() = runTest {
@@ -192,10 +270,14 @@ class ProjectPageTest : ComputersFixture() {
         openSettings("projects")
         press("project-row-a")
         scrollTo("project-trust").assertExists()
-        for (name in listOf("project-agent", "project-permissions", "project-place")) tag(name)
+        for (name in
+            listOf("project-agent", "project-permissions", "project-place", "add-command")) tag(
+                name
+            )
             .assertDoesNotExist()
         press("menu-Atlas")
         tag("change-icon").assertDoesNotExist()
+        tag("pin-folder").assertDoesNotExist()
     }
 
     @Test

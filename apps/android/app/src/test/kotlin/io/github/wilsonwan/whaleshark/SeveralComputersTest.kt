@@ -24,6 +24,63 @@ class SeveralComputersTest : ComputersFixture() {
         settle()
     }
 
+    private suspend fun TestScope.pinnedOnOffice() {
+        computers("laptop" to listOf(atlas), "office" to listOf(notes)) {
+            features = features + FOLDER_PINS
+            automations()
+        }
+        compose.runOnIdle { app.reading.setPins(listOf("shared:folder:notes")) }
+        settle()
+    }
+
+    @Test
+    fun joiningTwoPinsKeepsTheEarlierPositionAndUnpinsBothTogether() = runTest {
+        val other = FakeMachine.project("m", "notes", "/other/notes", sharedKey = "folder:notes")
+        computers("laptop" to listOf(notes, atlas), "office" to listOf(other)) {
+            features = features + FOLDER_PINS
+        }
+        compose.runOnIdle { app.reading.setPins(listOf("project:m", "project:a", "project:n")) }
+        openSettings("projects")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("n") < top("a"))
+        press("project-row-n")
+        fromMenu("notes", "pin-folder")
+        assertEquals(listOf("project:a"), app.reading.pinnedFolders)
+    }
+
+    @Test
+    fun newIssueOffersAPinOnTheSecondComputerFirst() = runTest {
+        pinnedOnOffice()
+        press("place-FORGE")
+        press("forge-ISSUES")
+        press("forge-new")
+        fun top(id: String) = tag("forge-project-$id").fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("n") < top("a"))
+    }
+
+    @Test
+    fun createWithAgentOffersAPinOnTheSecondComputerFirst() = runTest {
+        pinnedOnOffice()
+        press("place-AUTOMATIONS")
+        press("create-with-agent")
+        fun top(id: String) = tag("automation-project-$id").fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("n") < top("a"))
+    }
+
+    @Test
+    fun forgeSearchPutsAPinOnTheSecondComputerFirst() = runTest {
+        computers("laptop" to listOf(atlas), "office" to listOf(notes)) {
+            features = features + FOLDER_PINS
+        }
+        press("place-FORGE")
+        press("forge-search-open")
+        fun left(id: String) = tag("forge-project-$id").fetchSemanticsNode().positionInRoot.x
+        assertTrue(left("a") < left("n"))
+        compose.runOnIdle { app.reading.setPins(listOf("shared:folder:notes")) }
+        settle()
+        assertTrue(left("n") < left("a"))
+    }
+
     @Test
     fun oneProjectIsOneRowThatSaysItsComputersAndEachKeepsItsTrust() = runTest {
         val all =

@@ -179,6 +179,18 @@ test("it ends by itself after 3 minutes, stays usable, and the next call says so
   await expect(h.recordings.stop("one", signal)).rejects.toThrow("No recording runs");
 });
 
+test("a failed start leaves the recording that ended by itself available to stop", async () => {
+  const h = setup();
+  await h.begin();
+  await h.pass(maxProofVideoMs);
+  h.platform.devices = [];
+  h.platform.tell();
+  await expect(h.recordings.start("one", undefined, signal)).rejects.toThrow("No device is ready");
+  const ended = await h.recordings.stop("one", signal);
+  expect(ended).toMatchObject({ end: "time", duration: maxProofVideoMs });
+  expect(h.recordings.take("one", ended.id)?.duration).toBe(maxProofVideoMs);
+});
+
 test("it ends before its file is too large, and a new one tells of it", async () => {
   const h = setup({ videoBytes: 4_000 });
   await h.begin();

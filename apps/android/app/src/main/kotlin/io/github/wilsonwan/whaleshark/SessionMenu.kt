@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.protocol.sessionTitle
@@ -47,6 +49,7 @@ private val tiles = SessionView.entries - SessionView.LINKED
 /** What the menu shows. Everything but the first opens over it and leads back to it. */
 internal enum class MenuStep(val title: String?) {
     MAIN(null),
+    ANEW("Start the agent anew"),
     RENAME("Rename"),
     SNOOZE("Snooze"),
     DETAILS("Details"),
@@ -97,18 +100,64 @@ internal fun SessionMenu(
         dismiss()
         if (target != null) actions?.choose(target, action, title, until, inside != null)
     }
+    val controls = inside?.controls
+    val canStart =
+        controls != null &&
+            target != null &&
+            START_ANEW in target.connection.features &&
+            row.session.switchBlock(startAnew = true) == null &&
+            !controls.busy(Operation.AGENT)
     Sheet(step.title ?: original.title, dismiss, heading = false) {
         val back = { if (start == MenuStep.MAIN) go(MenuStep.MAIN) else dismiss() }
         BackHandler(step != MenuStep.MAIN, back)
         step.title?.let { SheetHeader(it, LineIcons.arrowLeft, "Back", "menu-back", back) }
         when (step) {
             MenuStep.MAIN ->
-                Main(row, section, name, sessions, target, enabled, open, inside, dismiss) {
+                Main(
+                    row,
+                    section,
+                    name,
+                    sessions,
+                    target,
+                    enabled,
+                    open,
+                    inside,
+                    dismiss,
+                    if (canStart) ({ go(MenuStep.ANEW) }) else null,
+                ) {
                     when (it) {
                         RowAction.RENAME -> go(MenuStep.RENAME)
                         RowAction.SNOOZE -> go(MenuStep.SNOOZE)
                         null -> go(MenuStep.DETAILS)
                         else -> submit(it)
+                    }
+                }
+            MenuStep.ANEW ->
+                Rows {
+                    var summary by rememberSaveable { mutableStateOf(false) }
+                    Text(
+                        "Earlier messages stay here. The agent starts fresh with your next message."
+                    )
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(summary, role = Role.Checkbox) { summary = it }
+                            .testTag("give-summary"),
+                        Arrangement.spacedBy(12.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        Checkbox(summary, null)
+                        Text("Give it a summary")
+                    }
+                    Action(
+                        "Start anew",
+                        "confirm-anew",
+                        enabled = enabled && canStart,
+                        look = Look.FILLED,
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        if (target != null)
+                            controls?.startAnew(target.connection, original.session.agent, summary)
+                        dismiss()
                     }
                 }
             MenuStep.RENAME ->
@@ -117,12 +166,15 @@ internal fun SessionMenu(
                 Rows {
                     val time = rememberTimeWords()
                     SheetGroup {
-                        for (choice in Snooze.entries) SheetRow(
-                            choice.label(time),
-                            "snooze-${choice.name}",
-                            opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
-                            height = menuRow,
-                        )
+                        for (choice in Snooze.entries) {
+                            if (choice == Snooze.MANUAL && target?.manualWake != true) continue
+                            SheetRow(
+                                choice.label(time),
+                                "snooze-${choice.name}",
+                                opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
+                                height = menuRow,
+                            )
+                        }
                     }
                 }
             MenuStep.DETAILS ->
@@ -143,6 +195,7 @@ private fun ColumnScope.Main(
     open: (SessionView) -> Unit,
     inside: OpenSessionMenu?,
     dismiss: () -> Unit,
+    anew: (() -> Unit)?,
     choose: (RowAction?) -> Unit,
 ) {
     val original = target?.row ?: row
@@ -227,6 +280,14 @@ private fun ColumnScope.Main(
                     dismiss()
                     share()
                 }
+            if (anew != null)
+                MenuRow(
+                    "Start the agent anew",
+                    LineIcons.refreshCw,
+                    "menu-anew",
+                    enabled,
+                    choose = anew,
+                )
             inside?.sideChat?.let { show ->
                 MenuRow("Side chat", LineIcons.messagesSquare, "session-side-chat") {
                     dismiss()

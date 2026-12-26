@@ -1,3 +1,4 @@
+import { useOrderedFolders } from "../folder-pins";
 import {
   defaultMissionRules,
   defaultMissionSessions,
@@ -78,7 +79,7 @@ function NewMissionDialog({
   onClose: () => void;
 }) {
   const source = useSource();
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const projects =
     state?.projects.filter((row) => !source.forMachine || row.machine === machine) ?? [];
   const from = useStartingAgent();

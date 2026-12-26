@@ -24,10 +24,13 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
@@ -39,6 +42,7 @@ import io.github.wilsonwan.whaleshark.protocol.HubMcp
 import io.github.wilsonwan.whaleshark.protocol.IMAGE_READ
 import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
@@ -64,6 +68,7 @@ import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
+import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
@@ -138,14 +143,17 @@ internal class ProtocolSession(
             Phones.NAMES,
             Computers.FEATURE,
             "project-icons",
+            GIT_SWITCH,
             SESSION_LINKS,
             GIT_COMMITS,
+            "git-stop",
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,
             SCHEDULES,
             AUTOMATION_NOTICES,
             MISSIONS,
+            START_ANEW,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,
@@ -159,15 +167,19 @@ internal class ProtocolSession(
             SESSIONS_GO_ON,
             GOING_BACK,
             KEEP_RUNS,
+            MANUAL_WAKE,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
+            "forge-confirmation",
             NEW_FOLDER,
             "review-requests",
             GITHUB_REPOSITORIES,
             SHARED_PROJECTS,
             PROJECT_PLACES,
             PROJECT_CHOICES,
+            FOLDER_COMMANDS,
+            FOLDER_PINS,
             SavedSettings.FEATURE,
             Hub.FEATURE,
             HubMcp.FEATURE,

@@ -64,7 +64,7 @@ internal fun ProjectsScreen(
     leave: () -> Unit,
 ) {
     val directories = machines.map { key(it.entry.id) { it.entry.id to it.directory() } }
-    val joined = remember(directories) { joinProjects(directories) }
+    val joined = orderedProjects(machines, directories)
     val list = rememberLazyListState()
     val chosen = rememberSaveable { mutableStateOf<String?>(null) }
     val directory = directories.find { it.first == machine.entry.id }?.second ?: return

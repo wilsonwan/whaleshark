@@ -23,6 +23,12 @@ class SharedSettingsTest {
     private val theme = Settings.theme.name
     private val dark = text("dark")
 
+    @Test
+    fun thePinOrderMustFitOneSetting() {
+        assertTrue(Settings.canPin(listOf("shared:folder:" + "a".repeat(100))))
+        assertFalse(Settings.canPin(List(200) { "shared:" + "a".repeat(200) + it }))
+    }
+
     private fun TestScope.quiet() {
         advanceTimeBy(QUIET + 1.milliseconds)
         runCurrent()
@@ -33,11 +39,16 @@ class SharedSettingsTest {
         val storage =
             MemoryStorage()
                 .earlier("theme", text("a later one"))
+                .earlier(
+                    "sidebar.pinnedFolders",
+                    texts("project:b", "project:b", "shared:folder:a"),
+                )
                 .earlier("sidebar.order", texts("usage", "bots"))
         storage.texts["setting.newSession.fetchFirst"] = "{"
         val phone = phone(storage)
         assertEquals("system", phone[Settings.theme])
         assertTrue(phone[Settings.fetchFirst])
+        assertEquals(listOf("project:b", "shared:folder:a"), phone[Settings.pinnedFolders])
         assertEquals(
             listOf("usage", "bots", "forge", "automations"),
             phone[Settings.sidebarOrder],

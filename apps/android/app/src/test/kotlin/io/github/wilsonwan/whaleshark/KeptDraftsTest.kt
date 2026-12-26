@@ -56,6 +56,123 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun removalAndUndoOnlyChangeTheListAfterSaving() = runBlocking {
+        val drafts = load()
+        for (text in listOf("first", "second")) {
+            drafts[inSession] = Draft(text)
+            assertNull(drafts.exchange(inSession))
+        }
+        val rows = drafts.kept(inSession)
+        val row = rows.first()
+        val backup = phone.root.resolve("backup")
+        fun blockWrites() {
+            assertTrue(folder.renameTo(backup))
+            assertTrue(folder.createNewFile())
+        }
+        fun allowWrites() {
+            assertTrue(folder.delete())
+            assertTrue(backup.renameTo(folder))
+        }
+        blockWrites()
+        assertTrue(drafts.removeKept(inSession, row)!!.contains("save"))
+        assertEquals(rows, drafts.kept(inSession))
+        allowWrites()
+        assertNull(drafts.removeKept(inSession, row))
+        assertEquals(rows.drop(1), load().kept(inSession))
+        blockWrites()
+        assertTrue(drafts.undoRemoval(inSession, row)!!.contains("save"))
+        assertEquals(rows.drop(1), drafts.kept(inSession))
+        allowWrites()
+        assertEquals(rows.drop(1), load().kept(inSession))
+        assertNull(drafts.undoRemoval(inSession, row))
+        assertEquals(rows, load().kept(inSession))
+    }
+
+    @Test
+    fun pickingAtCapacityNeedsOneUnprotectedDraft() = runTest {
+        val drafts = Drafts()
+        drafts[inSession] = Draft("restore")
+        drafts.exchange(inSession)
+        val row = drafts.kept(inSession).single()
+        val keys = List(MOST_DRAFTS) { DraftKey("office", "other-$it") }
+        for (key in keys) {
+            drafts[key] = Draft("busy")
+            drafts.beginSend(key)
+        }
+        assertNotNull(drafts.exchange(inSession, row))
+        assertTrue(drafts[inSession].empty)
+        assertEquals(listOf(row), drafts.kept(inSession))
+        drafts.finishSend(keys[1])
+        drafts.finishSend(keys[2])
+        assertNull(drafts.exchange(inSession, row))
+        assertEquals("restore", drafts[inSession].text)
+        assertTrue(drafts.kept(inSession).isEmpty())
+        assertTrue(drafts[keys[1]].empty)
+        assertEquals("busy", drafts[keys[0]].text)
+        assertEquals("busy", drafts[keys[2]].text)
+    }
+
+    @Test
+    fun failedKeepLeavesTheWordsAndFilesInTheBox() = runBlocking {
+        val drafts = load()
+        val current = Draft("keep me", attachments = listOf(file("a")))
+        drafts[inSession] = current
+        assertTrue(folder.createNewFile())
+        assertTrue(drafts.exchange(inSession)!!.contains("save"))
+        assertSame(current, drafts[inSession])
+        assertTrue(drafts.kept(inSession).isEmpty())
+        assertTrue(folder.delete())
+        assertNull(drafts.exchange(inSession))
+        assertTrue(drafts[inSession].empty)
+        assertEquals(current.saved(), load().kept(inSession).single().body)
+    }
+
+    @Test
+    fun keptMessagesSwapWithFilesAndSurviveRestart() = runBlocking {
+        val drafts = load()
+        assertFalse(drafts.offersLater(inNew))
+        assertFalse(drafts.offersLater(inSession.copy(request = "r")))
+        drafts.exchange(inSession)
+        assertTrue(drafts.kept(inSession).isEmpty())
+        val secret = "ghp_" + "a1B2".repeat(9)
+        drafts[inSession] = Draft("first\n$secret", attachments = listOf(file("a")))
+        assertNull(drafts.exchange(inSession))
+        assertTrue(drafts[inSession].empty)
+        assertFalse(secret in kept().single())
+        val again = load()
+        assertTrue(again.kept(DraftKey("home", "s")).isEmpty())
+        again[inSession] = Draft(attachments = listOf(file("b")))
+        assertNull(again.exchange(inSession, again.kept(inSession).single()))
+        assertEquals(HIDDEN_IN_DRAFT, again.warnings[inSession])
+        assertEquals(listOf(file("a")), again[inSession].attachments)
+        assertEquals(file("b"), again.kept(inSession).single().body.files.single().attachment)
+        again.removeMachine("office")
+        assertTrue(again.kept(inSession).isEmpty())
+    }
+
+    @Test
+    fun fullListAllowsExchangeAndRemovalWithUndo() = runTest {
+        val drafts = Drafts()
+        repeat(20) {
+            drafts[inSession] = Draft("$it")
+            assertNull(drafts.exchange(inSession))
+        }
+        drafts[inSession] = Draft("extra")
+        assertTrue(drafts.exchange(inSession)!!.contains("20"))
+        assertEquals("extra", drafts[inSession].text)
+        val rows = drafts.kept(inSession)
+        assertEquals((19 downTo 0).map { "$it" }, rows.map { it.body.text })
+        drafts.removeKept(inSession, rows[2])
+        assertEquals(19, drafts.kept(inSession).size)
+        assertNull(drafts.undoRemoval(inSession, rows[2]))
+        assertEquals(rows, drafts.kept(inSession))
+        assertNull(drafts.exchange(inSession, rows.last()))
+        assertEquals("0", drafts[inSession].text)
+        assertEquals("extra", drafts.kept(inSession).first().body.text)
+        assertEquals(20, drafts.kept(inSession).size)
+    }
+
+    @Test
     fun theTextAndFilesOfEachPlaceComeBackAndGoWhenCleared() {
         val drafts = load()
         val other = DraftKey("home", "s")
@@ -241,11 +358,17 @@ class KeptDraftsTest {
             Draft("keep")
         drafts.belongsTo(archived, Origin(project))
         drafts.belongsTo(deleted, Origin("gone"))
+        drafts.exchange(deleted)
+        drafts[deleted] = Draft("keep")
+        drafts.exchange(archived)
+        drafts[archived] = Draft("keep")
         drafts.belongsTo(elsewhere, Origin("gone"))
         drafts.dropDeleted("office", DirectorySnapshot(null, emptyMap()))
         assertEquals("keep", drafts[deleted].text)
         drafts.dropDeleted("office", fake.directory.snapshot.value)
         assertEquals("", drafts[deleted].text)
+        assertTrue(drafts.kept(deleted).isEmpty())
+        assertEquals(1, drafts.kept(archived).size)
         for (key in listOf(inSession, archived, unknown, elsewhere)) assertEquals(
             "keep",
             drafts[key].text,

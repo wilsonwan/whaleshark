@@ -10,6 +10,9 @@ should be and what must stay as it is.
 
 - Press Shift+Enter for a new line.
 - A message you did not send stays in the box, also after you close the app.
+- Press **+**, then **Keep for later** to put the message and its files aside on this device.
+  In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
+  remove one to make room when you have 20 in this session.
 - When the computer is not connected, "Waiting for connection" stands above the box. You can still
   write and send. The message waits on your device and goes out once by itself when the computer is
   back, also after you close the app. Until then you can change or remove it. Files can be attached
@@ -49,6 +52,10 @@ should be and what must stay as it is.
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+
+When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
+with the next message, including one in the queue. Earlier messages stay above a line, and the
+agent gets a summary only if you choose **Give it a summary**.
 
 ## Ask about a part of an answer
 
@@ -192,6 +199,10 @@ Choose **Commits** to see the commits since the base branch, 50 at a time, with 
 appearing at the top as the agent works. Pick one to see what it changed, compared with its first
 parent for a merge.
 
+On the desktop, press **Ctrl+F** (**Cmd+F** on Mac) in **Changes** to find words in all the listed
+diffs, even in folded files. Choose **Match case** to use capitals as typed, press **Return** or
+**Shift+Return** to go forwards or back, and **Escape** to close.
+
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
 
@@ -220,6 +231,9 @@ On the desktop, open **Git** in the tools pane. The message is written for you w
 it if you like: what you typed stays. The button with the wand writes it again, and **Undo** brings your
 own text back.
 
+On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
+Git shows what the remote took or where the pull left the folder, without undoing anything.
+
 1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
@@ -227,6 +241,9 @@ own text back.
 The arrow beside the button has the other ways: only commit, do all of it in one go, or choose files. If
 the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
 new branch first.
+
+Press the branch name in **Git**, or in **Changes** on the phone, to filter and switch branches.
+If Git would overwrite your work, the list shows which files are in the way.
 
 A new file that most likely holds a secret, such as `.env` or a private key, is left out of a commit of all
 files, and is not read for the text. The page says so. Press **Include** to take it in, or stage it by hand.
@@ -284,6 +301,12 @@ the browser again before your next message. The film also ends when you stop sha
 
 Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
 session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
+
+## Run a command again
+
+In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
+Choose one in the terminal menu or the desktop command palette to run it in the session’s
+folder, or to see its terminal if it is still running.
 
 ## Ask about lines of a terminal
 
@@ -486,4 +509,6 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 Press Ctrl+K to find a session, a folder or a command. In conversations, `"connection lost" timeout`
 finds messages with those two words together in that order and `timeout` anywhere in the message.
 
-The menu of a session has **Pin**, **Snooze** and **Archive**. An archived session is not deleted.
+The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
+without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not
+deleted.

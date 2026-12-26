@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,12 +80,12 @@ internal fun gitMenu(changes: SessionChanges): List<MenuEntry> {
     val free = work.running == null
     fun entry(step: GitStep, icon: androidx.compose.ui.graphics.vector.ImageVector) =
         MenuEntry(
-            step.label,
+            if (work.canStop && work.running == step) "Stop" else step.label,
             icon,
-            enabled = free && work.refusal(step) == null,
+            enabled = free && work.refusal(step) == null || work.canStop && work.running == step,
             tag = "git-${step.name.lowercase()}",
         ) {
-            work.start(step)
+            if (work.running == step) work.stop() else work.start(step)
         }
     return listOfNotNull(
         MenuEntry(
@@ -119,11 +120,14 @@ private fun PanelColumn(room: Dp, side: Dp, content: @Composable ColumnScope.() 
 @Composable
 private fun Problem(machine: MachineSessions, work: GitWork) {
     val problem = work.problem ?: return
+    if (problem.interrupted) SideEffect { work.shown(problem) }
     val text = remember(problem) { revealHidden(problem.message) }
     Text(
         text,
         Modifier.testTag("git-problem").semantics { liveRegion = LiveRegionMode.Polite },
-        color = MaterialTheme.colorScheme.error,
+        color =
+            if (problem.interrupted) MaterialTheme.colorScheme.onSurfaceVariant
+            else MaterialTheme.colorScheme.error,
         inlineContent = marks,
     )
     if (problem.oldServer) UpdateHere(machine)
@@ -153,6 +157,8 @@ internal fun GitPanel(
     PanelColumn(room, 12.dp) {
         Problem(machine, work)
         when {
+            work.canStop ->
+                StepButton(checkNotNull(running), work, Modifier.fillMaxWidth(), work::stop)
             trouble != null -> Ask(trouble.first, trouble.second, askAgent)
             step != null && untrusted(machine, work) -> Trust(machine, work)
             work.diverged && next == null && running == null ->

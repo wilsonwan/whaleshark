@@ -108,7 +108,15 @@ test("machine history deduplicates requests and managed sessions, refreshes chan
     const original = { ...query, agent: "claudecode" };
     const before = await usageReport(history, original);
     const store = new SessionStore(db);
-    store.switchAgent("s", "codex", [{ id: "claudecode", name: "Claude Code" }], "ask", 2);
+    store.switchAgent("s", {
+      agent: "codex",
+      earlierAgents: [{ id: "claudecode", name: "Claude Code" }],
+      mode: "ask",
+      seq: 2,
+      pendingHandover: 2,
+      model: null,
+      thinkingLevel: null,
+    });
     expect((await usageReport(history, query)).totals).toEqual(result.totals);
     expect((await usageReport(history, original)).totals).toEqual(before.totals);
     expect(result.trend?.find((t) => t.agent === "codex")?.values).toEqual([

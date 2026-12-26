@@ -1,6 +1,7 @@
+import { useOrderedFolders } from "../folder-pins";
 import type { Mission } from "@whaleshark/protocol";
 import { useState } from "react";
-import { splitId, useSource, useSourceState } from "../sessions";
+import { splitId, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { useCall } from "./act";
@@ -22,7 +23,8 @@ export function EditMission({
   const source = useSource();
   const machine = source.machineId;
   const projects =
-    useSourceState()?.projects.filter((row) => !source.forMachine || row.machine === machine) ?? [];
+    useOrderedFolders()?.projects.filter((row) => !source.forMachine || row.machine === machine) ??
+    [];
   const from = useStartingAgent();
   const [basics, setBasics] = useState<Basics>({
     title: mission.title,

@@ -204,6 +204,7 @@ fun ForgeDestination.updateBranch(number: Int, commit: String) =
 fun ForgeDestination.merge(
     number: Int,
     commit: String,
+    base: String?,
     method: String,
     title: String?,
     message: String?,
@@ -212,6 +213,7 @@ fun ForgeDestination.merge(
         require(method != "rebase" || title == null && message == null)
         method(method)
         head(commit)
+        if (base != null) put("expectedBase", base)
         description(title, message, "message")
     }
 

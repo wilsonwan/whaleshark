@@ -1,3 +1,4 @@
+import { FolderPin, useFolderOrder } from "../folder-pins";
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machinePlace } from "../connection";
 import { ConnectionIcon } from "../machines";
@@ -18,11 +19,14 @@ import {
 } from "../projects";
 import { RemoveJoinedDialog, RemoveProjectDialog } from "../projects/RemoveProjectDialog";
 import { Clones } from "../projects/Clones";
+import { folderCommandsFeature } from "@whaleshark/protocol";
+import { ProjectCommands } from "./ProjectCommands";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  hasFeature,
   joinProjects,
   type JoinedProject,
   type Project,
@@ -70,13 +74,19 @@ export function ProjectsPage() {
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
   const { chosen } = useScope();
+  const { compare, keys } = useFolderOrder();
   const projects = (state?.projects ?? [])
     .filter((project) => chosen === null || project.machine === chosen)
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  const all = joinProjects(state?.projects ?? []);
+    .sort(
+      (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+  const all = joinProjects(state?.projects ?? []).toSorted(compare);
   const entries =
     several && chosen === null
-      ? all.toSorted((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+      ? all.toSorted(
+          (a, b) =>
+            compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+        )
       : null;
   const hidden = state?.projects.find(
     (project) => project.id === reveal && !projects.includes(project),
@@ -128,6 +138,7 @@ export function ProjectsPage() {
             <JoinedRow
               key={entry.id}
               entry={entry}
+              pinKeys={keys.get(entry.id)}
               sessions={entry.projects.reduce((sum, { id }) => sum + (counts.get(id) ?? 0), 0)}
               isAlone={!all.some((other) => other !== entry && isOfOneName(entry, other))}
               isRevealed={entry.projects.some(({ id }) => id === reveal)}
@@ -140,6 +151,7 @@ export function ProjectsPage() {
             >
               <ProjectRow
                 project={project}
+                pinKeys={keys.get(project.id)}
                 sessions={counts.get(project.id) ?? 0}
                 several={several}
               />
@@ -164,12 +176,14 @@ const isOfOneName = (a: JoinedProject, b: JoinedProject) =>
 
 /** A project with the computers it is on. What belongs to one computer opens below. */
 function JoinedRow({
+  pinKeys,
   entry,
   sessions,
   isAlone,
   isRevealed,
 }: {
   entry: JoinedProject;
+  pinKeys: string[] | undefined;
   sessions: number;
   isAlone: boolean;
   isRevealed: boolean;
@@ -244,6 +258,7 @@ function JoinedRow({
           }
         >
           <MenuItem onClick={() => showProject(entry.id)}>Open folder</MenuItem>
+          <FolderPin pinKeys={pinKeys} />
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
@@ -338,11 +353,13 @@ function FromOtherComputers({
 
 function ProjectRow({
   project,
+  pinKeys,
   sessions = 0,
   several = false,
   ofEntry = false,
 }: {
   project: Project;
+  pinKeys?: string[] | undefined;
   sessions?: number;
   several?: boolean;
   /** Whether it stands below its project, for one computer. */
@@ -353,6 +370,8 @@ function ProjectRow({
   const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
   const [worktrees, showWorktrees] = useState(false);
+  const [commands, showCommands] = useState(false);
+  const supportsCommands = hasFeature(source.getConnection(), folderCommandsFeature);
   const [variables, showVariables] = useState(false);
   const [removing, setRemoving] = useState(false);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
@@ -427,6 +446,7 @@ function ProjectRow({
             {!ofEntry && (
               <>
                 <MenuItem onClick={() => showProject(project.id)}>Open folder</MenuItem>
+                <FolderPin pinKeys={pinKeys} />
                 <MenuItem disabled={renaming} onClick={startRename}>
                   Rename
                 </MenuItem>
@@ -438,6 +458,11 @@ function ProjectRow({
             <MenuCheckboxItem closeOnClick checked={worktrees} onCheckedChange={showWorktrees}>
               Worktrees
             </MenuCheckboxItem>
+            {supportsCommands && (
+              <MenuCheckboxItem closeOnClick checked={commands} onCheckedChange={showCommands}>
+                Commands
+              </MenuCheckboxItem>
+            )}
             <MenuCheckboxItem closeOnClick checked={variables} onCheckedChange={showVariables}>
               Variables
             </MenuCheckboxItem>
@@ -458,6 +483,7 @@ function ProjectRow({
       </div>
       {removing && <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />}
       {worktrees && <ProjectWorktrees project={project.id} />}
+      {commands && supportsCommands && <ProjectCommands project={project} offline={offline} />}
       {variables && <ProjectVariables project={project} offline={offline} />}
       {repository.panel}
       {trustFailure ? (

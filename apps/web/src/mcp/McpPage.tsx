@@ -1,3 +1,4 @@
+import { useOrderedFolders } from "../folder-pins";
 import { useChanges, markLost } from "./changes";
 import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
@@ -268,7 +269,7 @@ function ServerRow({
 
 function Servers({ name, id, target }: { name: string; id: string; target: Target }) {
   const source = useSource();
-  const state = useSourceState()!;
+  const state = useOrderedFolders()!;
   const store = useChanges();
   useListAgentsWhenShown(source, "mcp");
   const { list, reload } = useAgentList(source);

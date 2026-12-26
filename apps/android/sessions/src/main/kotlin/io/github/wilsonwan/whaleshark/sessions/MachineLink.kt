@@ -17,7 +17,9 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.GitWrites
 import io.github.wilsonwan.whaleshark.protocol.PortStream
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionMethod
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
@@ -210,6 +212,9 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                                 params?.get("key")?.jsonPrimitive?.contentOrNull?.let {
                                     it in error.message
                                 } == true -> "Could not check the model API."
+                            method == GitWrites.switchBranch &&
+                                error.code == ErrorCodes.GIT_FAILED ->
+                                serverText(error.message, ProtocolLimits.MAX_FRAME_LENGTH)
                             method in ForgeWrites.methods -> forgeMessage(error.message)
                             method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')

@@ -1793,6 +1793,25 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun cancellationConflictReloadsTheNewAttemptWithoutCancellingIt() = runTest {
+        with(Fixture(this)) {
+            open(ForgeTab.RUNS, "1001")
+            store.foreground { true }
+            store.begin(ForgeOperation.CANCEL, view)
+            val question = view.question!!
+            val run = script.example("run")
+            script.enqueue("run", run.patch { put("run", getRun(run).patch { put("attempt", 3) }) })
+            fake.failNext("forge.cancelRun", "forge_conflict", "The run attempt changed.")
+            store.confirm(question)
+            flush()
+            assertEquals(JsonPrimitive(2), calls("cancelRun").single()["expectedAttempt"])
+            assertTrue(view.notice!!.contains("forge_conflict"))
+            assertEquals(3L, view.selection.run!!.summary.attempt)
+            assertNull(view.question)
+        }
+    }
+
+    @Test
     fun confirmationsRetireAndRunIdsAreOpaque() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.RUNS, "1001")
@@ -1817,6 +1836,7 @@ class ForgeStoreTest {
             store.confirm(view.question!!)
             flush()
             assertEquals(JsonPrimitive("1001"), calls("cancelRun").single()["run"])
+            assertEquals(JsonPrimitive(3), calls("cancelRun").single()["expectedAttempt"])
             assertEquals("cancelled", view.selection.run!!.summary.result)
         }
         for (failed in listOf(false, true)) with(Fixture(this)) {
@@ -2764,7 +2784,9 @@ class ForgeStoreTest {
                         related = child?.toString().orEmpty(),
                     )
             flush()
-            val method = draft.request().method.name
+            val method =
+                if (action == ForgeOperation.CANCEL) "forge.cancelRun"
+                else draft.request().method.name
             repeat(2) {
                 fake.failNext(method, "forge_no_permission", "Denied")
                 if (action.draft) store.submit(draft) else store.begin(action, view, child)
@@ -3096,6 +3118,32 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun mergeConflictReloadsTheNewBaseWithoutMergingIt() = runTest {
+        with(Fixture(this)) {
+            pull {
+                put("state", "open")
+                put("mergeable", "unknown")
+                put("base", "develop")
+            }
+            open(ForgeTab.PULLS, "42")
+            store.submit(form(ForgeOperation.MERGE) { copy(method = "merge") })
+            val question = view.question!!
+            pull {
+                put("state", "open")
+                put("mergeable", "unknown")
+                put("base", "main")
+            }
+            fake.failNext("forge.merge", "forge_conflict", "The base changed.")
+            store.confirm(question)
+            flush()
+            assertEquals(JsonPrimitive("develop"), calls("merge").single()["expectedBase"])
+            assertTrue(view.notice!!.contains("forge_conflict"))
+            assertEquals("main", view.selection.pull!!.summary.base)
+            assertNull(view.question)
+        }
+    }
+
+    @Test
     fun mergeMethodsConfirmationAndHeadGuards() = runTest {
         for (method in listOf("merge", "squash", "rebase")) with(Fixture(this)) {
             pull {
@@ -3115,11 +3163,13 @@ class ForgeStoreTest {
             assertTrue(calls("merge").isEmpty())
             store.submit(draft)
             val confirm = view.question!!
+            val base = view.selection.pull!!.summary.base
             store.confirm(confirm)
             store.confirm(confirm)
             flush()
             val params = calls("merge").single()
             assertEquals(JsonPrimitive(method), params["method"])
+            assertEquals(JsonPrimitive(base), params["expectedBase"])
             assertEquals(JsonPrimitive("a".repeat(40)), params["expectedHead"])
             assertEquals(if (method == "rebase") null else JsonPrimitive("Title"), params["title"])
             assertEquals(

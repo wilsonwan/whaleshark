@@ -23,7 +23,7 @@ export function isRemovedProject(db: DatabaseSync, project: string): boolean {
 }
 
 /**
- * Deletes a project's sessions and every row they own, its word list and its variables, and keeps
+ * Deletes a project's sessions and every row they own, its commands, word list and variables, and keeps
  * the project's row as removed, with its name. Usage rows stay, and each session that has some is
  * kept in `removed_sessions` by its agent, its agent's reference and its title. References to the
  * deleted sessions from other projects' rows are cleared. It runs inside the caller's transaction.
@@ -73,6 +73,7 @@ export function deleteProjectRecords(
   run("DELETE FROM worktrees WHERE project_id = ?");
   run("DELETE FROM sessions WHERE project_id = ?");
   run("DELETE FROM word_list_terms WHERE project_id = ?");
+  run("DELETE FROM settings WHERE name = 'folder-commands:' || ?");
   db.prepare("UPDATE projects SET removed_at = ?, env = '[]' WHERE id = ?").run(now, project);
   return { sessions, archived, attachments, pages };
 }

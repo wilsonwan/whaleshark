@@ -16,6 +16,7 @@ import {
 } from "react";
 import type { Outcome } from "../sessions";
 
+export type BranchChoice = Result<"git.branches">["branches"][number];
 export type Account = Result<"forge.account">;
 export type PullRequestReading = Result<"pullRequests.get"> & {
   /** Whether a new pull request joins the session's others instead of replacing one. */
@@ -104,11 +105,16 @@ export interface GitSource {
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   /** Written by the model that writes titles. The same changes get the same text again. */
   writeMessage: (session: string, staged: boolean) => Promise<Outcome<WrittenMessage>>;
+  canSwitch: () => boolean;
+  branches: (session: string) => Promise<Outcome<Result<"git.branches">>>;
+  switchBranch: (session: string, branch: BranchChoice) => Promise<Outcome<WriteResult>>;
   startBranch: (session: string, hint: string) => Promise<Outcome<StartedBranch>>;
   commit: (session: string, message: string) => Promise<Outcome<CommitResult>>;
-  fetch: (session: string) => Promise<Outcome<WriteResult>>;
-  pull: (session: string) => Promise<Outcome<PullResult>>;
-  push: (session: string) => Promise<Outcome<PushResult>>;
+  canStop?: () => boolean;
+  stop?: (run: string) => Promise<Outcome<Result<"git.stop">>>;
+  fetch: (session: string, run?: string) => Promise<Outcome<WriteResult>>;
+  pull: (session: string, run?: string) => Promise<Outcome<PullResult>>;
+  push: (session: string, run?: string) => Promise<Outcome<PushResult>>;
 }
 
 const GitContext = createContext<GitSource | null>(null);

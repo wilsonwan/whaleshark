@@ -1453,6 +1453,20 @@ export const standInScripts: Record<string, StandInScript> = {
     await finish(player);
   },
 
+  async "background-keeps"(player) {
+    await begin(player, "background-keeps");
+    await leave(player, "sleep 600");
+    await say(player, [backgroundText], true);
+    await finish(player);
+  },
+
+  async "after-stop"(player) {
+    await begin(player, "after-stop");
+    await player.sleep(4000);
+    await say(player, ["Done"], true);
+    await finish(player);
+  },
+
   async "background-short"(player) {
     await begin(player, "background-short");
     await leave(player, "sleep 1", 1000);

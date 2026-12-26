@@ -19,9 +19,12 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.MAX_RENAME_INPUT
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.projectName
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private val side = Modifier.padding(horizontal = 20.dp)
@@ -69,7 +72,54 @@ internal fun ProjectPage(
     val isJoinedByName = project.address == null && project.places.size > 1
     val isKeptApart =
         project.apart && all.any { it !== project && it.sharedKey == project.sharedKey }
+    val reading = LocalReading.current
     val menu = buildList {
+        if (reachable.any { FOLDER_PINS in it.connection.features }) {
+            val pins = reading.pinnedFolders
+            val positions = pins.pinPositions()
+            val id = pins.getOrNull(project.rank(positions)) ?: project.pinKey
+            val pinned = id in pins
+            val next = if (pinned) pins.filterNot(project::matchesPin) else pins + id
+            add(
+                MenuEntry(
+                    if (pinned) "Unpin" else "Pin",
+                    LineIcons.pin,
+                    enabled = pinned || Settings.canPin(next),
+                    tag = "pin-folder",
+                ) {
+                    reading.setPins(next)
+                }
+            )
+            if (pinned) {
+                val enabledPins =
+                    all.filter { folder ->
+                            folder.places.any { place ->
+                                val on = machines.find { it.entry.id == place.machine }
+                                on?.connected()?.features?.contains(FOLDER_PINS) == true
+                            }
+                        }
+                        .mapNotNull { pins.getOrNull(it.rank(positions)) }
+                        .toSet()
+                val visible = pins.filter { it in enabledPins }
+                val index = visible.indexOf(id)
+                fun move(target: Int) {
+                    val to = next.indexOf(visible[target]) + if (target > index) 1 else 0
+                    reading.setPins(next.toMutableList().apply { add(to, id) })
+                }
+                add(
+                    MenuEntry("Move up", LineIcons.arrowUp, enabled = index > 0) { move(index - 1) }
+                )
+                add(
+                    MenuEntry(
+                        "Move down",
+                        LineIcons.arrowDown,
+                        enabled = index < visible.lastIndex,
+                    ) {
+                        move(index + 1)
+                    }
+                )
+            }
+        }
         add(
             MenuEntry("Rename", LineIcons.pencil, enabled = enabled, tag = "rename-project") {
                 sheet.error = null
@@ -160,6 +210,15 @@ internal fun ProjectPage(
                 item("start") {
                     Column { ProjectStart(sheet, reachable, keeping, several) }
                 }
+            for (one in reachable) {
+                if (FOLDER_COMMANDS in one.connection.features)
+                    item("commands-${one.machine.entry.id}") {
+                        FolderCommands(one, several) {
+                            sheet.error = null
+                            one.projects.setCommands(one.project.id, it, ::failed)
+                        }
+                    }
+            }
             if (several) item("computers") { Column { Computers(project, sheet, machines) } }
         }
     }

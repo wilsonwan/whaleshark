@@ -88,7 +88,7 @@ export function routed(
     markRead: (id) => entity(id, (s, key) => s.markRead(key)),
     markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),
     markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
-    switchAgent: (id, agent) => entity(id, (s, key) => s.switchAgent(key, agent)),
+    switchAgent: (id, ...args) => entity(id, (s, key) => s.switchAgent(key, ...args)),
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
     listBases: (id) => entity(id, (s, key) => s.listBases(key)),
     setWorktreeSettings: (id, change) => entity(id, (s, key) => s.setWorktreeSettings(key, change)),

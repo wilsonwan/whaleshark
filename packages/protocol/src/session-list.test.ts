@@ -6,6 +6,8 @@ import {
   maxTitleLength,
   sessionsGetParamsSchema,
   sessionsRenameParamsSchema,
+  sessionsSnoozeParamsSchema,
+  untilWoken,
 } from "./sessions.ts";
 
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
@@ -31,6 +33,13 @@ describe("a session's list fields", () => {
       snoozedUntil: data.snoozedUntil ?? null,
       archivedAt: data.archivedAt ?? null,
     }).toEqual({ unread: false, pinnedAt: null, snoozedUntil: null, archivedAt: null });
+  });
+
+  test("a manual snooze reads as a valid future date in the existing request and list fields", () => {
+    const { until } = sessionsSnoozeParamsSchema.parse({ session, until: untilWoken });
+    const data = entityKinds.session.data.parse({ ...sessionData, snoozedUntil: until });
+    expect(data.snoozedUntil).toBe(8_640_000_000_000_000);
+    expect(new Date(untilWoken).getTime()).toBe(untilWoken);
   });
 
   test("a machine without archivedSessions parses, and its count is unknown", () => {

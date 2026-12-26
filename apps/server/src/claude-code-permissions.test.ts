@@ -1,3 +1,4 @@
+import { askWords } from "./request-words.ts";
 import { plainText } from "./clean-text.ts";
 import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 import {
@@ -223,22 +224,50 @@ describe("the subject", () => {
         .subject,
     ).toEqual(edited("src/new.ts", "added", [added("a"), added("b")]));
     expect(fresh.asked).toEqual([`${folder}/src/new.ts`]);
-    const relative = approval(
-      describe1(
-        "Write",
-        { file_path: "src/a.ts", content: "x" },
-        {},
-        files([`${folder}/src/a.ts`]),
-      ),
-    ).subject;
-    expect(relative.kind === "edit" && relative.changes[0]?.change).toBe("modified");
+    const existing = files([`${folder}/src/a.ts`]);
+    const write = describe1(
+      "Write",
+      { file_path: "src/a.ts", content: "x" },
+      {},
+      {
+        ...existing,
+        oldText: "one\ntwo\n",
+      },
+    );
+    const relative = approval(write);
+    expect(relative.subject).toEqual(
+      edited("src/a.ts", "modified", [removed("one"), removed("two"), added("x")]),
+    );
+    expect(askWords(relative, write)).toBe("Replace all of a.ts?");
     const seen = files(["/etc/hosts"]);
     const absolute = approval(
       describe1("Write", { file_path: "/etc/hosts", content: "x" }, {}, seen),
     ).subject;
-    expect(absolute.kind === "edit" && absolute.changes[0]?.change).toBe("modified");
+    expect(absolute).toEqual(edited("/etc/hosts", "modified"));
     expect(seen.asked).toEqual(["/etc/hosts"]);
   });
+
+  test.each([
+    { limit: "item size", oldText: ("a".repeat(1024) + "\n").repeat(1000), content: "new\n" },
+    {
+      limit: "line length",
+      oldText: JSON.stringify({ text: "a".repeat(70_000), value: 1 }),
+      content: JSON.stringify({ text: "a".repeat(70_000), value: 2 }),
+    },
+  ])(
+    "a replacement over the $limit limit keeps its question without a partial preview",
+    ({ oldText, content }) => {
+      const write = describe1(
+        "Write",
+        { file_path: "large.txt", content },
+        {},
+        { ...files([`${folder}/large.txt`]), oldText },
+      );
+      const details = approval(write);
+      expect(askWords(details, write)).toBe("Replace all of large.txt?");
+      expect(details.subject.kind === "edit" && details.subject.changes[0]?.hunks).toHaveLength(0);
+    },
+  );
 
   test("any other tool, an MCP tool too, is a tool with its input as JSON, its name cut to its limit, and an empty name named", () => {
     expect(

@@ -680,7 +680,7 @@ class ForgeStore(
     private fun dispatch(request: Submission) {
         val form = request.form
         if (work.pending.value.any { it.conflicts(form.place) }) return
-        val call = form.request()
+        val call = form.request(request)
         val gesture = form.key to call.params
         if (gesture in work.recent) return
         work.start(form)

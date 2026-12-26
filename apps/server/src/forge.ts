@@ -299,6 +299,7 @@ export interface Forge {
   cancelRun(
     repository: ForgeRepository,
     runId: string,
+    expectedAttempt: number | undefined,
     request: ForgeWriteRequest,
   ): Promise<ForgeRunSummary>;
   readonly cache: ForgeCache;

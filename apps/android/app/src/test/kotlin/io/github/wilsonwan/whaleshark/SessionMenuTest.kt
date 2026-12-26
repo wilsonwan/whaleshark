@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
@@ -20,6 +21,52 @@ class SessionMenuTest : ShellFixture() {
         text(value).performClick()
         testScheduler.runCurrent()
         compose.waitForIdle()
+    }
+
+    @Test
+    fun startsAnewOnlyWhenOfferedAndResting() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features += "start-anew"
+        openList(fake)
+        tap("session-s1")
+        loaded("message")
+        for (summary in listOf(false, true)) {
+            compose.onNodeWithContentDescription("Menu").performClick()
+            tag("menu-anew").performScrollTo().performClick()
+            tag("give-summary").assertIsOff()
+            if (summary) choose("Give it a summary")
+            tap("confirm-anew")
+            flush()
+            val params = fake.params("sessions.switchAgent").last()
+            assertEquals(JsonPrimitive(summary), params["giveSummary"])
+            assertEquals(JsonPrimitive("fake"), params["agent"])
+        }
+        fake.play("s1", Turn.QUESTION)
+        flush()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-anew").assertDoesNotExist()
+    }
+
+    @Test
+    fun snoozeUntilWoken() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+                .apply { features = features + MANUAL_WAKE }
+        openList(fake)
+        more("s1")
+        choose("Snooze")
+        choose("Until I wake it")
+        assertEquals(
+            JsonPrimitive(8_640_000_000_000_000L),
+            fake.params("sessions.snooze").single()["until"],
+        )
+        tap("snoozed")
+        tag("session-s1").assert(hasContentDescription("Until you wake it", substring = true))
+        compose.onNodeWithText("Until you wake it", useUnmergedTree = true).assertIsDisplayed()
+        more("s1")
+        choose("Wake now")
+        assertEquals(JsonNull, fake.params("sessions.snooze").last()["until"])
     }
 
     @Test
@@ -47,6 +94,7 @@ class SessionMenuTest : ShellFixture() {
                 "Until tomorrow at 9:00 AM",
                 "Until Monday at 9:00 AM",
             )) text(option).assertExists()
+        text("Until I wake it").assertDoesNotExist()
         choose("For 3 hours")
         tap("snoozed")
         more("s1")
@@ -226,8 +274,9 @@ class SessionMenuTest : ShellFixture() {
     fun archivingTheOpenSessionLeavesItAndUndoKeepsTheList() = runTest {
         openList()
         tap("session-s1")
-        awaitTag("conversation")
+        loaded("message")
         compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-anew").assertDoesNotExist()
         tap("menu-Archive")
         flush()
         tag("conversation").assertDoesNotExist()

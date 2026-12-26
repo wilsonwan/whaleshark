@@ -1,6 +1,7 @@
 import { displayTitle } from "./title";
 import type {
   AgentVariable,
+  FolderCommand,
   LinksSummary,
   NewSessionAgent,
   SessionBackground,
@@ -36,6 +37,7 @@ export interface Project {
   startAgent?: NewSessionAgent;
   /** The permission mode chosen for its new sessions, for this computer alone. */
   startMode?: string;
+  commands?: FolderCommand[];
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;
 }

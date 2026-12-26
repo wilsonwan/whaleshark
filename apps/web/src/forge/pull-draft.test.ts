@@ -106,6 +106,7 @@ test("only an offered method can be used and a changed base must be accepted aga
       ...destination,
       method: "merge",
       expectedHead: commit,
+      ...(form === "merge" && { expectedBase: p.base }),
       ...(form === "setAutoMerge" && { enabled: true }),
     });
     for (const patch of [

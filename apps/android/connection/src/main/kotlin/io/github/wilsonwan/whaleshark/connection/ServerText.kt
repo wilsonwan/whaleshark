@@ -8,9 +8,9 @@ private const val TAILSCALE_LINK_START = "https://login.tailscale.com/"
 
 /**
  * [text] with each unpaired surrogate and each control character but the line feed replaced by `?`,
- * cut at a character boundary to [MAX_SERVER_TEXT_BYTES] bytes of UTF-8.
+ * cut at a character boundary to [maxBytes] bytes of UTF-8.
  */
-fun serverText(text: String): String {
+fun serverText(text: String, maxBytes: Int = MAX_SERVER_TEXT_BYTES): String {
     val shown = StringBuilder()
     var bytes = 0
     var index = 0
@@ -25,7 +25,7 @@ fun serverText(text: String): String {
                 else -> codePoint
             }
         val size = utf8Size(kept)
-        if (bytes + size > MAX_SERVER_TEXT_BYTES) break
+        if (bytes + size > maxBytes) break
         bytes += size
         shown.appendCodePoint(kept)
     }

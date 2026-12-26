@@ -88,6 +88,114 @@ class SessionCommitTest : ShellFixture() {
     private fun JsonObject.paths() = getValue("paths").jsonArray.map { it.jsonPrimitive.content }
 
     @Test
+    fun fetchAndPullFromTheMenuCanBeStopped() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        fake.files.status = fake.files.status(upstream = fake.files.upstream(ahead = 0, behind = 1))
+        fake.answers("git.stop") { JsonObject(emptyMap()) }
+        openChanges()
+        for (action in listOf("fetch", "pull")) {
+            val gate = fake.hold("git.$action")
+            fake.failNext("git.$action", "git_interrupted", "Stopped.")
+            openMenu()
+            press("git-$action")
+            tag("git-next").assertTextEquals("Stop")
+            press("git-next")
+            assertEquals(
+                fake.params("git.$action").single().getValue("run"),
+                fake.params("git.stop").last().getValue("run"),
+            )
+            gate.complete(Unit)
+            settle()
+            tag("git-problem").assertTextEquals("Stopped.")
+        }
+    }
+
+    @Test
+    fun onlyAServerWithGitStopGetsAPullRunId() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(upstream = fake.files.upstream(ahead = 0, behind = 1))
+        val gate = fake.hold("git.pull")
+        openChanges()
+        press("git-next")
+        tag("git-next").assertTextEquals("Pulling…").assertIsNotEnabled()
+        assertFalse("run" in fake.params("git.pull").single())
+        gate.complete(Unit)
+        settle()
+
+        fake.features = fake.features + "git-stop"
+        fake.restart()
+        settle()
+        val again = fake.hold("git.pull")
+        press("git-next")
+        tag("git-next").assertTextEquals("Stop").assertIsEnabled()
+        assertTrue("run" in fake.params("git.pull").last())
+        again.complete(Unit)
+        settle()
+    }
+
+    @Test
+    fun aPushCheckedWhileAwayIsShownOnceOnReturn() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        fake.files.status = fake.files.status(upstream = fake.files.upstream(ahead = 1))
+        val gate = fake.hold("git.push")
+        val message = "The remote already has this commit."
+        fake.answers("git.stop") { JsonObject(emptyMap()) }
+        fake.failNext("git.push", "git_interrupted", message)
+        openChanges()
+        press("git-next")
+        tag("git-next").assertTextEquals("Stop")
+        press("git-next")
+        press("back")
+        gate.complete(Unit)
+        settle()
+        tap("menu-New session")
+        press("session-changes")
+        tag("git-problem").assertTextEquals(message)
+        press("back")
+        tap("menu-New session")
+        press("session-changes")
+        assertFalse(exists("git-problem"))
+    }
+
+    @Test
+    fun onlyThePushAfterACommitCanBeStopped() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        files.after["git.commit"] = files.status(upstream = files.upstream(ahead = 1))
+        val commit = fake.hold("git.commit")
+        val push = fake.hold("git.push")
+        fake.answers("git.stop") { JsonObject(emptyMap()) }
+        fake.failNext("git.push", "git_interrupted", "Push stopped.")
+        openChanges()
+        tag("git-message").performTextInput("Change")
+        press("git-next")
+        tag("git-next").assertTextEquals("Committing…").assertIsNotEnabled()
+        commit.complete(Unit)
+        settle()
+        tag("git-next").assertTextEquals("Stop").assertIsEnabled()
+        press("git-next")
+        assertEquals(
+            fake.params("git.push").single().getValue("run"),
+            fake.params("git.stop").single().getValue("run"),
+        )
+        val reads = fake.params("git.status").size
+        push.complete(Unit)
+        settle()
+        tag("git-problem").assertTextEquals("Push stopped.")
+        assertTrue(fake.params("git.status").size > reads)
+    }
+
+    @Test
     fun allFilesAreCommittedThenPushedThenOffered() = runTest {
         val fake = openList()
         val files = fake.files
@@ -317,6 +425,87 @@ class SessionCommitTest : ShellFixture() {
         assertFalse(exists("git-write"))
         assertFalse(exists("git-branch"))
         assertFalse(exists("git-problem"))
+    }
+
+    @Test
+    fun olderServersKeepThePlainBranchName() = runTest {
+        val fake = openList()
+        fake.files.status = fake.files.status(branch = "existing-topic")
+        openChanges()
+        compose.onNodeWithText("existing-topic").assertIsDisplayed().assertHasNoClickAction()
+        assertFalse(exists("switch-branch"))
+        assertTrue(fake.params("git.branches").isEmpty())
+        fake.answers("git.branches") { buildJsonObject { putJsonArray("branches") {} } }
+        fake.features = fake.features + "git-switch"
+        fake.restart()
+        settle()
+        tag("switch-branch").assertTextEquals("existing-topic").assertHasClickAction()
+        press("switch-branch")
+        assertEquals(1, fake.params("git.branches").size)
+    }
+
+    @Test
+    fun switchingFiltersBranchesAndKeepsTheFilesInTheWayVisible() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-switch")
+        fake.files.status = fake.files.status()
+        fake.answers("git.branches") {
+            buildJsonObject {
+                putJsonArray("branches") {
+                    addJsonObject {
+                        put("name", "busy")
+                        put("remote", JsonNull)
+                        put("inUse", true)
+                    }
+                    repeat(30) { index ->
+                        addJsonObject {
+                            put("name", "topic-$index")
+                            put("remote", JsonNull)
+                            put("inUse", false)
+                        }
+                    }
+                    addJsonObject {
+                        put("name", "mobile")
+                        put("remote", "origin")
+                        put("inUse", false)
+                    }
+                }
+            }
+        }
+        fake.files.after["git.switchBranch"] = fake.files.status(branch = "mobile")
+        openList(fake)
+        openChanges()
+        fake.change(FakeMachine.session("s1").sessionData { put("state", "working") })
+        settle()
+        tag("switch-branch").assertIsNotEnabled()
+        fake.change(FakeMachine.session("s1").sessionData { put("state", "idle") })
+        settle()
+        press("switch-branch")
+        tag("branch-busy").assertIsNotEnabled()
+        tag("branch-list").performScrollToNode(hasTestTag("branch-topic-29"))
+        fake.failNext("git.switchBranch", "git_failed", "Git would overwrite these files:\nfile.kt")
+        press("branch-topic-29")
+        compose.onNodeWithText("file.kt").assertIsDisplayed()
+        tag("branch-search").performTextInput("MOB")
+        settle()
+        assertFalse(exists("branch-busy"))
+        val paths = (1..200).joinToString("\n") { "src/feature/file-$it.kt" }
+        fake.failNext("git.switchBranch", "git_failed", "Git would overwrite these files:\n$paths")
+        press("branch-origin/mobile")
+        tag("branch-list").performScrollToNode(hasText("src/feature/file-200.kt"))
+        compose.onNodeWithText("src/feature/file-200.kt").assertIsDisplayed()
+        tag("branch-list").performScrollToNode(hasTestTag("branch-origin/mobile"))
+        press("branch-origin/mobile")
+        tag("switch-branch").assertTextEquals("mobile")
+        assertFalse(exists("branch-search"))
+        val sent = fake.params("git.switchBranch").last()
+        assertEquals("origin", sent.getValue("remote").jsonPrimitive.content)
+        assertEquals("mobile", sent.getValue("name").jsonPrimitive.content)
+        assertEquals(
+            "s1",
+            sent.getValue("target").jsonObject.getValue("session").jsonPrimitive.content,
+        )
     }
 
     @Test

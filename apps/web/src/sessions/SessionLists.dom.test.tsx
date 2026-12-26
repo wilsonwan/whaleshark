@@ -1,11 +1,12 @@
-import { writeSavedSetting } from "../saved-settings/store";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { maxTitleLength } from "@whaleshark/protocol";
+import { maxTitleLength, untilWoken, manualWakeFeature } from "@whaleshark/protocol";
 import { newSessionView, renderApp } from "../test/app";
-import { connectedState } from "../test/server";
+import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
+import { snoozeChoices } from "./RowMenu";
 import { noticeTime } from "./ActionNotice";
 import type { RowAction, SessionSource, SourceMachine, SourceState } from "./data";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
@@ -602,6 +603,118 @@ describe("session cards", () => {
     return { ...renderApp({ source }), source };
   }
   const card = row;
+  test("a pin stays with the original folder when another takes the same basename", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const original = project("a", "Original", "/work/notes");
+    const source = createMockSource({
+      projects: [{ ...original, sharedKey: "folder:notes" }],
+      sessions: [session("s", { project: "a", lastActivity: T0 - minute })],
+    });
+    const { user } = renderApp({ source });
+    await user.click(screen.getByRole("button", { name: "Actions for Original" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Pin" }));
+    act(() =>
+      source.put({
+        projects: [original, project("b", "Second", "/other/notes")],
+        sessions: [session("t", { project: "b", lastActivity: T0 })],
+      }),
+    );
+    expect(headings()).toEqual(["Original", "Second"]);
+    expect(screen.getByRole("button", { name: "Original" }).closest("li")?.draggable).toBe(true);
+    expect(screen.getByRole("button", { name: "Second" }).closest("li")?.draggable).toBe(false);
+  });
+
+  test("folder pins lead the groups, move by keyboard and drag, and unpin back to the rule", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const { user } = start([
+      session("a", { lastActivity: T0 }),
+      session("b", { project: "p2", lastActivity: T0 - minute }),
+    ]);
+    const action = async (folder: string, name: string) => {
+      await user.click(screen.getByRole("button", { name: "Actions for " + folder }));
+      await user.click(await screen.findByRole("menuitem", { name }));
+    };
+    const first = ["whaleshark", "api-gateway"];
+    const second = first.toReversed();
+    expect(headings()).toEqual(first);
+    await action("api-gateway", "Pin");
+    expect(headings()).toEqual(second);
+    await action("whaleshark", "Pin");
+    const button = (name: string) => within(sidebar()).getByRole("button", { name });
+    act(() =>
+      writeSavedSetting("sidebar.pinnedFolders", ["project:p2", "project:offline", "project:p1"]),
+    );
+    const folder = button("whaleshark");
+    folder.focus();
+    await user.keyboard("{Alt>}{ArrowUp}{ArrowUp}{/Alt}");
+    expect(headings()).toEqual(first);
+    expect(document.activeElement).toBe(folder);
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual([
+      "project:p1",
+      "project:p2",
+      "project:offline",
+    ]);
+    await user.keyboard("{Alt>}{ArrowDown}{ArrowDown}{/Alt}");
+    expect(headings()).toEqual(second);
+    fireEvent.dragStart(folder);
+    fireEvent.dragOver(button("api-gateway"));
+    fireEvent.drop(button("api-gateway"));
+    expect(headings()).toEqual(first);
+    await action("whaleshark", "Unpin");
+    expect(headings()).toEqual(second);
+    await action("api-gateway", "Unpin");
+    expect(headings()).toEqual(first);
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:offline"]);
+  });
+
+  test("a full order can still be unpinned", async () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    const pins = ["project:p1", ...Array.from({ length: 1023 }, (_, i) => "project:" + i)];
+    writeSavedSetting("sidebar.pinnedFolders", pins);
+    const { user } = start([session("a"), session("b", { project: "p2" })]);
+    await user.click(screen.getByRole("button", { name: "Actions for api-gateway" }));
+    expect(
+      (await screen.findByRole("menuitem", { name: "Pin" })).getAttribute("aria-disabled"),
+    ).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Actions for whaleshark" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Unpin" }));
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(pins.slice(1));
+  });
+
+  test.each([false, true])(
+    "the folder menu and order follow server support (%s)",
+    async (supported) => {
+      writeSavedSetting("sidebar.grouping", "project");
+      writeSavedSetting("sidebar.pinnedFolders", ["project:p2"]);
+      const source = createMockSource({
+        projects,
+        sessions: [
+          session("a", { lastActivity: T0 }),
+          session("b", { project: "p2", lastActivity: T0 - minute }),
+        ],
+      });
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        machine: "studio",
+        live: true,
+        tooOld: false,
+        state: connectedState(1, "1", supported ? ["folder-pins"] : []),
+      });
+      const { user } = renderApp({ source });
+      expect(headings()).toEqual(
+        supported ? ["api-gateway", "whaleshark"] : ["whaleshark", "api-gateway"],
+      );
+      expect(screen.getByRole("button", { name: "api-gateway" }).closest("li")?.draggable).toBe(
+        supported,
+      );
+      await user.click(screen.getByRole("button", { name: "Actions for api-gateway" }));
+      await screen.findByRole("menuitem", { name: "Folder settings" });
+      expect(!!screen.queryByRole("menuitem", { name: "Unpin" })).toBe(supported);
+      expect(screen.queryByRole("menuitem", { name: "Pin" })).toBeNull();
+    },
+  );
+
   test("the groups follow the setting, and a row leaves out the project its heading names", () => {
     startCards();
     expect(headings()).toEqual(["Needs you", "Recent"]);
@@ -623,6 +736,72 @@ describe("session cards", () => {
     startCards(studio, ["whaleshark", "whaleshark"]);
     act(() => writeSavedSetting("sidebar.grouping", "project"));
     expect(headings()).toEqual(["Needs you", "whaleshark on studio"]);
+  });
+
+  test("manual wake needs support on every selected computer", () => {
+    const root: SessionSource = createMockSource({ projects, sessions: [] });
+    const remote = createMockSource({ projects, sessions: [] });
+    root.forMachine = (machine) => (machine === "other" ? remote : root);
+    const first = session("first");
+    const other = session("second", { machine: "other" });
+    remote.getConnection = () => studio.connection;
+    expect(snoozeChoices(root, [first]).at(-1)?.label).toBe("Until I wake it");
+    expect(snoozeChoices(root, [other]).at(-1)?.label).toBe("Until Monday at 09:00");
+    expect(snoozeChoices(root, [first, other])).toHaveLength(4);
+    remote.getConnection = () => ({
+      source: "server",
+      state: connectedState(1, "1", [manualWakeFeature]),
+      machine: "other",
+      live: true,
+      tooOld: false,
+    });
+    expect(snoozeChoices(root, [first, other]).at(-1)?.label).toBe("Until I wake it");
+  });
+
+  test.each([false, true])("the server advertises manual wake: %s", async (supported) => {
+    const fake = fakeServer(connectedState(1, "1", supported ? [manualWakeFeature] : []));
+    const source = sourceOf(fake);
+    await flush();
+    fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [sessionEntity("s1", 1)] });
+    await flush();
+    const { user } = renderApp({ source });
+    const item = card("Title s1");
+    await user.hover(item);
+    await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
+    await screen.findByRole("menuitem", { name: "Until Monday at 09:00" });
+    const manual = screen.queryByRole("menuitem", { name: "Until I wake it" });
+    if (!supported) {
+      expect(manual).toBeNull();
+      return;
+    }
+    expect(manual).toBe(screen.getAllByRole("menuitem").at(-1));
+    await user.click(manual!);
+    expect(fake.requests.find(({ method }) => method === "sessions.snooze")?.params).toEqual({
+      session: "s1",
+      until: untilWoken,
+    });
+    await act(async () => fake.replyTo("sessions.snooze", result({})));
+  });
+
+  test("the last choice hides the session until Wake now", async () => {
+    const { source, user } = startCards();
+    const item = card("Restore");
+    await user.hover(item);
+    await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
+    const manual = await screen.findByRole("menuitem", { name: "Until I wake it" });
+    expect(screen.getAllByRole("menuitem").at(-1)).toBe(manual);
+    await user.click(manual);
+    await waitFor(() =>
+      expect(source.getState()!.sessions.find((s) => s.id === "plain")?.snoozedUntil).toBe(
+        untilWoken,
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /^Restore,/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+    expect(card("Restore").textContent).toContain("Until you wake it");
+    fireEvent.contextMenu(card("Restore"));
+    await user.click(await screen.findByRole("menuitem", { name: "Wake now" }));
+    await waitFor(() => expect(titles("Sessions")).toContain("Restore"));
   });
 
   test("session card actions snooze and archive without opening the session", async () => {

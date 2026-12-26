@@ -35,10 +35,11 @@ import {
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { folderCommandsFeature } from "./folder-commands.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
-import { sharedProjectsFeature } from "./shared-projects.ts";
-import { keepRunsFeature } from "./sessions.ts";
+import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
+import { keepRunsFeature, startAnewFeature, manualWakeFeature } from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -51,9 +52,11 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
 export const protocolMajor = 1;
 
 export const forgeComparisonFeature = "forge-comparison";
+export const forgeConfirmationFeature = "forge-confirmation";
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitCommitsFeature = "git-commits";
+export const gitSwitchFeature = "git-switch";
 export const gitFoldersFeature = "git-folders";
 export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
@@ -82,14 +85,17 @@ export const supportedFeatures: readonly string[] = [
   "read-aloud",
   "automation-notifications",
   "session-links",
+  "git-stop",
   "phones",
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
   forgeComparisonFeature,
+  forgeConfirmationFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
+  gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "review-requests",
@@ -132,9 +138,13 @@ export const supportedFeatures: readonly string[] = [
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
+  folderCommandsFeature,
+  folderPinsFeature,
   goingBackFeature,
   keepRunsFeature,
+  manualWakeFeature,
   missionsFeature,
+  startAnewFeature,
 ];
 
 /**
@@ -166,6 +176,7 @@ export const androidAppName = "whaleshark-android";
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
+ * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
  * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
@@ -173,6 +184,7 @@ export const androidAppName = "whaleshark-android";
  * its computer and carries requests for access, with the `computers.*` and `access.*` methods and
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
@@ -231,10 +243,13 @@ export const androidAppName = "whaleshark-android";
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
+ * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
+ * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
+ * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
@@ -257,6 +272,7 @@ export const serverFeatures: readonly string[] = [
   "read-aloud",
   "automation-notifications",
   "session-links",
+  "git-stop",
   "phones",
   "phone-names",
   "visualChecks",
@@ -267,9 +283,11 @@ export const serverFeatures: readonly string[] = [
   forgeSignInFeature,
   forgeToolFeature,
   forgeComparisonFeature,
+  forgeConfirmationFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
+  gitSwitchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "review-requests",
@@ -317,9 +335,13 @@ export const serverFeatures: readonly string[] = [
   projectPlacesFeature,
   skillsFeature,
   projectChoicesFeature,
+  folderCommandsFeature,
+  folderPinsFeature,
   goingBackFeature,
   keepRunsFeature,
+  manualWakeFeature,
   missionsFeature,
+  startAnewFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

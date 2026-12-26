@@ -60,6 +60,7 @@ sealed interface EntityData {
         val startAgent: NewSessionAgent? = null,
         val startMode: String? = null,
         val icon: String? = null,
+        val commands: List<FolderCommand>? = null,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -434,6 +435,12 @@ internal fun readProject(data: Fields) =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
         apart = data.optional("apart", ::readBoolean) == true,
+        commands =
+            data.optional("commands") { _, _ ->
+                data.list("commands", max = MAX_FOLDER_COMMANDS) {
+                    FolderCommand(it.text("name", 32), it.text("line", 1024))
+                }
+            },
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
         startMode =
             data.optional("startMode") { value, path ->

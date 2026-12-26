@@ -68,6 +68,15 @@ async function letInByServer(done = [kiln.id]) {
   return { ...t, link, connecting, onlyTried: () => t.join.mock.calls.map(([, way]) => way) };
 }
 
+test("closing ignores a successful join that arrives late", async () => {
+  const { connect, joined } = setup({ Kiln: [{ state: "joined", id: "m1" }] });
+  const connecting = connect();
+  connecting.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(joined).not.toHaveBeenCalled();
+  expect(connecting.remaining()).toEqual([kiln]);
+});
+
 test("a server that says let in by itself connects to nothing while the person says no", async () => {
   const { connecting, onlyTried } = await letInByServer();
   expect(connecting.state()).toMatchObject({ step: "comparing" });

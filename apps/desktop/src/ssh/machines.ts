@@ -133,7 +133,8 @@ export interface Machines {
   /** What this app calls itself and the public key it asks for access with. */
   device(): { name: string; key: string } | undefined;
   /** Connects to a computer of the list, when this app gets in there. */
-  join(listed: unknown, way: unknown): Promise<JoinResult>;
+  join(listed: unknown, way: unknown, attempt?: unknown): Promise<JoinResult>;
+  cancelJoin(id: unknown, attempt: unknown): void;
   /** The connection to the hub and the servers it leads to now, or null for no way through it. */
   setHubWay(way: unknown): void;
 }
@@ -241,7 +242,7 @@ export class MachineRegistry {
   #localServerId: string | undefined;
   #copies = new Set<string>();
   #known: Map<string, KnownComputer>;
-  #joining = new Map<string, Promise<JoinResult>>();
+  #joining = new Map<string, { attempts: Set<string | undefined>; result: Promise<JoinResult> }>();
 
   constructor(options: RegistryOptions) {
     this.#options = options;
@@ -639,19 +640,32 @@ export class MachineRegistry {
     }
   }
 
-  async join(input: unknown, how: unknown): Promise<JoinResult> {
+  async join(input: unknown, how: unknown, attempt?: unknown): Promise<JoinResult> {
     const listed = listedComputerSchema.safeParse(input);
     const way = joinWays.find((one) => one === how);
     if (!listed.success || !way) return { state: "failed", message: saveFailedMessage };
     const { id } = listed.data;
     const running = this.#joining.get(id);
-    if (running) return running;
-    const joining = this.#join(listed.data, way).finally(() => this.#joining.delete(id));
-    this.#joining.set(id, joining);
-    return joining;
+    const token = typeof attempt === "string" ? attempt : undefined;
+    if (running) {
+      running.attempts.add(token);
+      return running.result;
+    }
+    const attempts = new Set([token]);
+    const result = this.#join(listed.data, way, () => attempts.size === 0).finally(() => {
+      if (this.#joining.get(id)?.attempts === attempts) this.#joining.delete(id);
+    });
+    this.#joining.set(id, { attempts, result });
+    return result;
   }
 
-  async #join(listed: ListedComputer, how: JoinWay): Promise<JoinResult> {
+  cancelJoin(id: unknown, attempt: unknown): void {
+    if (typeof id !== "string" || typeof attempt !== "string") return;
+    const running = this.#joining.get(id);
+    if (running?.attempts.delete(attempt) && !running.attempts.size) this.#joining.delete(id);
+  }
+
+  async #join(listed: ListedComputer, how: JoinWay, cancelled: () => boolean): Promise<JoinResult> {
     const there = () =>
       [...this.#links.values()].find((link) => this.#serverId(link) === listed.id);
     const before = there();
@@ -663,11 +677,8 @@ export class MachineRegistry {
       this.#activate(before);
       return { state: "joined", id: before.id };
     }
-    if (how === "let-in") {
-      this.#remember(listed.id, { letIn: true, hostKeys: listed.hostKeys });
-      this.#persist(this.#entries(), this.#current?.id);
-    }
-    const hostKeys = await this.#pins(listed);
+    const hostKeys = how === "let-in" ? listed.hostKeys : await this.#pins(listed);
+    if (this.#closed || cancelled()) return { state: "unreachable" };
     if (!hostKeys.length) return { state: "no-access" };
     const pinned = { ...listed, hostKeys };
     const own = this.#known.get(listed.id)?.letIn;
@@ -675,7 +686,11 @@ export class MachineRegistry {
       pinned,
       how === "let-in" ? ["own"] : own ? ["person", "own"] : ["person"],
     )) ?? { state: "unreachable" as const };
-    if (this.#closed) return { state: "unreachable" };
+    if (this.#closed || cancelled()) return { state: "unreachable" };
+    if (how === "let-in") {
+      this.#remember(listed.id, { letIn: true, hostKeys: listed.hostKeys });
+      this.#persist(this.#entries(), this.#current?.id);
+    }
     if (found.state === "no-access") return { state: "no-access" };
     if (found.state !== "access") return found;
     const { host, port, own: withOwnKey } = found;
@@ -998,7 +1013,8 @@ export class MachineRegistry {
       keyCommand: (id) => this.keyCommand(id),
       storeProblem: () => (this.#problem ? storeProblemMessage : null),
       device: () => this.device(),
-      join: (listed, way) => this.join(listed, way),
+      join: (listed, way, attempt) => this.join(listed, way, attempt),
+      cancelJoin: (id, attempt) => this.cancelJoin(id, attempt),
       setHubWay: (way) => this.setHubWay(way),
     };
   }

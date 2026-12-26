@@ -238,6 +238,26 @@ fun gitDiff(
 
 private fun Fields.statusAfter() = orNull("status") { _, _ -> readGitStatus(fields("status")) }
 
+const val GIT_SWITCH = "git-switch"
+
+data class GitBranch(val name: String, val remote: String?, val inUse: Boolean) {
+    val label
+        get() = remote?.let { "$it/$name" } ?: name
+}
+
+fun gitBranches(target: FileTarget) =
+    SessionCall(GitWrites.branches, buildJsonObject { fileTarget(target) })
+
+fun gitSwitchBranch(target: FileTarget, name: String, remote: String?) =
+    SessionCall(
+        GitWrites.switchBranch,
+        buildJsonObject {
+            fileTarget(target)
+            put("name", name)
+            put("remote", remote)
+        },
+    )
+
 object GitWrites {
     private fun written(f: Fields) = GitWritten(f.statusAfter())
 
@@ -245,9 +265,21 @@ object GitWrites {
     val unstage = SessionMethod("git.unstage", ::written)
     val commit =
         SessionMethod("git.commit") { GitWritten(it.statusAfter(), it.match("commit", commitId)) }
+    val stop = SessionMethod("git.stop") { Unit }
     val fetch = SessionMethod("git.fetch", ::written)
     val pull = SessionMethod("git.pull", ::written)
     val push = SessionMethod("git.push", ::written)
+    val branches =
+        SessionMethod("git.branches") { result ->
+            result.list("branches") {
+                GitBranch(
+                    it.bounded("name", Limits.MAX_PATH_LENGTH),
+                    it.orNull("remote") { _, _ -> it.bounded("remote", Limits.MAX_PATH_LENGTH) },
+                    it.boolean("inUse"),
+                )
+            }
+        }
+    val switchBranch = SessionMethod("git.switchBranch", ::written)
     val startBranch =
         SessionMethod("git.startBranch") {
             it.bounded("branch", Limits.MAX_PATH_LENGTH)
@@ -300,14 +332,22 @@ fun gitCommit(target: FileTarget, message: String) =
         },
     )
 
-private fun remote(method: SessionMethod<GitWritten>, target: FileTarget) =
-    SessionCall(method, buildJsonObject { fileTarget(target) })
+fun gitStop(run: String) = SessionCall(GitWrites.stop, buildJsonObject { put("run", run) })
 
-fun gitFetch(target: FileTarget) = remote(GitWrites.fetch, target)
+private fun remote(method: SessionMethod<GitWritten>, target: FileTarget, run: String?) =
+    SessionCall(
+        method,
+        buildJsonObject {
+            fileTarget(target)
+            if (run != null) put("run", run)
+        },
+    )
 
-fun gitPull(target: FileTarget) = remote(GitWrites.pull, target)
+fun gitFetch(target: FileTarget, run: String? = null) = remote(GitWrites.fetch, target, run)
 
-fun gitPush(target: FileTarget) = remote(GitWrites.push, target)
+fun gitPull(target: FileTarget, run: String? = null) = remote(GitWrites.pull, target, run)
+
+fun gitPush(target: FileTarget, run: String? = null) = remote(GitWrites.push, target, run)
 
 /** Moves to a new branch with every change. The server makes its name from the [hint]. */
 fun gitStartBranch(target: FileTarget, hint: String) =

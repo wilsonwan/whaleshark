@@ -191,6 +191,46 @@ class UploadDraftTest {
     }
 
     @Test
+    fun failedUploadStopsAnExchangeWithoutLosingEitherMessage() = runTest {
+        open()
+        input.edit("first")
+        input.exchange()
+        val kept = input.kept.single()
+        fake.failNext("attachments.upload", "storage_full", "server")
+        input.edit("second")
+        input.add(picked("one"))
+        testScheduler.runCurrent()
+        val before = input.draft
+        assertTrue(before.chips.single().state is ChipState.Failed)
+        input.exchange(kept)
+        assertTrue(input.attachmentErrors.single().contains("failed files"))
+        assertSame(before, input.draft)
+        assertEquals(listOf(kept), input.kept)
+    }
+
+    @Test
+    fun keepWaitsForTheFileAndSendsItOnlyAfterPickingTheMessage() = runTest {
+        open()
+        val gate = fake.hold("attachments.upload")
+        input.add(picked("one"))
+        testScheduler.runCurrent()
+        input.exchange()
+        assertTrue(input.kept.isEmpty())
+        assertTrue(input.attachmentErrors.single().contains("uploads"))
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        input.exchange()
+        assertTrue(input.draft.empty)
+        assertTrue(input.attachmentErrors.isEmpty())
+        assertTrue(sends.isEmpty())
+        input.exchange(input.kept.single())
+        assertTrue(input.kept.isEmpty())
+        composer.send(connection, input.draft, "fake", SendAction.SEND)
+        testScheduler.runCurrent()
+        assertEquals(sendMessage("s", "", attachments = listOf("upload-1")).params, sends.single())
+    }
+
+    @Test
     fun allLimitsIncludeWaitingChipsAndCountUnicodeCodePoints() = runTest {
         open()
         val mib = 1024L * 1024

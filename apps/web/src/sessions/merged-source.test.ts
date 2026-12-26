@@ -1,4 +1,4 @@
-import { forgeSignInFeature, timelineItemSchema } from "@whaleshark/protocol";
+import { forgeSignInFeature, untilWoken, timelineItemSchema } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { deferred } from "../test/agents";
 import { createMachinesStore } from "../machines/store";
@@ -101,6 +101,18 @@ test("whole ids allow opaque suffixes, reject malformed and mixed targets and ne
   expect(b).toHaveBeenCalledWith([raw]);
   source.retain([]);
   expect(b).toHaveBeenLastCalledWith([]);
+});
+
+test("manual snooze and wake affect only the computer that owns the row", async () => {
+  const { source, parts } = await mock();
+  const owner = source.forMachine(forgeId);
+  expect(await owner.snooze(key, untilWoken)).toEqual(ok(undefined));
+  await tick();
+  expect(parts[1]!.getState()!.sessions[0]!.snoozedUntil).toBe(untilWoken);
+  expect(parts[0]!.getState()!.sessions[0]!.snoozedUntil).toBeNull();
+  expect(source.getState()!.sessions.find((row) => row.id === key)?.snoozedUntil).toBe(untilWoken);
+  expect(await owner.wake(key)).toEqual(ok(undefined));
+  expect(parts[1]!.getState()!.sessions[0]!.snoozedUntil).toBeNull();
 });
 
 test("all session and project calls strip only the owning prefix", async () => {
@@ -1001,6 +1013,13 @@ test("a scoped switch uses the selected session's machine for its parent, agent 
   expect((await scope.fetchTimeline(key)).items[0]).toMatchObject({
     kind: "agent-switch",
     to: { id: "sample-careful" },
+  });
+  const remoteSwitch = vi.spyOn(remote, "switchAgent");
+  expect(await scope.switchAgent(key, "sample-careful", false)).toEqual(ok(undefined));
+  expect(remoteSwitch).toHaveBeenCalledWith(raw, "sample-careful", false);
+  expect((await scope.fetchTimeline(key)).items.at(-1)).toMatchObject({
+    kind: "agent-switch",
+    handover: "Started the agent anew without a summary.",
   });
   expect(await source.forMachine("local").switchAgent(key, "sample-ready")).toEqual(
     failed(missingMachine),

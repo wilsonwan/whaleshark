@@ -22,7 +22,7 @@ vi.setConfig({ testTimeout: 30000 });
 let gh: ReturnType<typeof standIn>;
 const request = () => ({ ...gh.request(), login });
 const rerun = () => gh.forge.rerunRun(repository, "97", { failedOnly: true }, request());
-const cancel = () => gh.forge.cancelRun(repository, "97", request());
+const cancel = () => gh.forge.cancelRun(repository, "97", undefined, request());
 const create = () => gh.forge.createIssue(repository, creation, request());
 const add = () => gh.forge.addComment(repository, 42, hostile, request());
 const branch = () => gh.forge.defaultBranch(repository, request());
@@ -40,6 +40,20 @@ afterEach(() => {
   expect(gh.logs.every((line) => /^gh [a-zA-Z]+ ended with [a-z_]+ after \d+ ms$/.test(line))).toBe(
     true,
   );
+});
+
+test("a newer attempt stops cancellation before the POST", async () => {
+  gh.answer(
+    {},
+    {
+      ...answers,
+      [runPath]: { json: { ...run, run_attempt: 3, status: "in_progress", conclusion: null } },
+    },
+  );
+  await expect(gh.forge.cancelRun(repository, "97", 2, request())).rejects.toMatchObject({
+    code: "forge_conflict",
+  });
+  expect(changes(gh)).toEqual([]);
 });
 
 test("resolve even the fiftieth label directly, verify the entire set and return it without truncation", async () => {

@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import {
   type Answer,
   type KnownItem,
@@ -250,6 +250,37 @@ describe("on one server", () => {
   };
 
   describe("approvals", () => {
+    test("a Write approval shows the file it replaces and the lines it removes", async () => {
+      const { client, project } = await serve();
+      const session = await claude(client, project, "ask");
+      mkdirSync(`${folder}/src`, { recursive: true });
+      writeFileSync(`${folder}/src/new.ts`, "first\nsecond\n");
+      await client.client.call("sessions.send", { session, text: "ask-edit" });
+      const [edit] = await waitForOpenRequests(client, session);
+      await answerRequest(client, session, edit!, allowOnce);
+      const [write] = await waitForOpenRequests(client, session);
+      expect(approvalOf(write)).toMatchObject({
+        asks: "Replace all of new.ts?",
+        subject: {
+          changes: [
+            {
+              hunks: [
+                {
+                  lines: [
+                    { kind: "removed", text: "first" },
+                    { kind: "removed", text: "second" },
+                    { kind: "added", text: "export const created = true;" },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      await answerRequest(client, session, write!, allowOnce);
+      await waitForState(client, session, "done");
+    });
+
     test("ask-twice: two requests are open at once, and answering the second first runs its tool first", async () => {
       const { client, project } = await serve();
       const session = await claude(client, project, "ask");

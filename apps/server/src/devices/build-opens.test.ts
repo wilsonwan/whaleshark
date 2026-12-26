@@ -1,10 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Device, DeviceList } from "@whaleshark/protocol";
-import { describe, expect, onTestFinished, test } from "vite-plus/test";
+import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { StoredBuild } from "../builds/builds.ts";
 import { TestClock } from "../test-sessions.ts";
+import { Adb } from "./adb.ts";
+import { Android } from "./android.ts";
+import { FakeAdb } from "./test-adb.ts";
 import { Devices } from "./devices.ts";
 import { DeviceRefused } from "./platform.ts";
 import { FakePlatform, phone, pixel, roomy, tablet } from "./test-platform.ts";
@@ -60,6 +64,42 @@ describe("a build", () => {
     expect(platform.installed).toEqual([]);
     emulators.boot(id);
     await reaches(id, "open");
+  });
+
+  test("fails before connecting to install a build removed while the emulator starts", async () => {
+    const { opens, build, row, reaches, emulators, platform, clock } = await setup();
+    const fake = new FakeAdb();
+    const port = await fake.listen();
+    const home = dirname(build.file);
+    const android = new Android({
+      environment: async () => ({ ANDROID_ADB_SERVER_PORT: String(port), PATH: "" }),
+      home,
+      clock,
+      log: () => {},
+      notes: roomy().notes,
+      ownAvds: join(home, "emulators"),
+      ownTools: join(home, "tools"),
+      computer: { problem: async () => undefined, isSlow: false, freeDisk: async () => Infinity },
+    });
+    const stop = android.watch(() => {});
+    const connect = vi.spyOn(Adb.prototype, "device").mockImplementation(async () => {
+      await delay(100);
+      throw new Error("Disconnected");
+    });
+    onTestFinished(async () => {
+      connect.mockRestore();
+      stop();
+      await fake.close();
+    });
+    await expect.poll(() => fake.trackers).toBe(1);
+    platform.install = (device, file) =>
+      android.install(device, file, build.size, new AbortController().signal);
+    const id = await opens.open(build);
+    rmSync(build.file);
+    emulators.boot(id);
+    await reaches(id, "failed");
+    expect(row(id)?.build?.problem).toBe("This build is not kept any more.");
+    expect(connect).not.toHaveBeenCalled();
   });
 
   test("goes where the agent of its session works, and not where another one does", async () => {

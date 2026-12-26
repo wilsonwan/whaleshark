@@ -1,4 +1,6 @@
 import { useDeliveryChoice } from "../settings";
+import { useFolderCommands, startTerminal, canCreate, terminalFocus } from "../terminals";
+import { useOrderedFolders } from "../folder-pins";
 import { downloadAction } from "../update/current";
 import { useAgentPickerAvailable } from "../agent-line/picker";
 import { directorySummary, machineDescription, useDesktop } from "../connection";
@@ -256,7 +258,7 @@ function unreachable(state: SourceState | undefined) {
 export function CommandPalette() {
   const { palette, fileMode } = useOverlays();
   const source = useSource();
-  const state = useSourceState();
+  const state = useOrderedFolders();
   const machines = useMachinesStore();
   const { platform } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
@@ -317,7 +319,15 @@ export function CommandPalette() {
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
   const known = commands.filter((command) => palette && command.available());
-  const every = [...known, ...steps, ...filters];
+  const saved: Command[] = useFolderCommands().map(({ id, command }) => ({
+    id,
+    title: command.name,
+    words: ["Terminal", command.line],
+    available: canCreate,
+    run: () => startTerminal(command),
+    focusAfter: terminalFocus,
+  }));
+  const every = [...saved, ...known, ...steps, ...filters];
   const several = useSeveralMachines();
   const view = currentView(useHistory()).kind;
   const expandedGroups =
@@ -345,7 +355,7 @@ export function CommandPalette() {
                   },
                 ]
               : step === "snooze"
-                ? [{ value: "Snooze", choices: snoozeChoiceList() }]
+                ? [{ value: "Snooze", choices: snoozeChoiceList(openedSession()?.source) }]
                 : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));
@@ -371,7 +381,10 @@ export function CommandPalette() {
     groups.push({
       value: "Commands",
       items: [
-        ...commandsFor(view, every).map((command) => ({ kind: "command" as const, command })),
+        ...[...saved, ...commandsFor(view, every)].map((command) => ({
+          kind: "command" as const,
+          command,
+        })),
         { kind: "all-commands" },
       ],
     });

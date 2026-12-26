@@ -2,6 +2,7 @@ import {
   maxTransfer,
   maxUploadTransfer,
   type Terminal,
+  type FolderCommand,
   type MethodName,
   type Params,
   type Result,
@@ -15,7 +16,7 @@ export type Frame = Uint8Array | Snapshot | null;
 export type Change = Terminal | string | null;
 export interface TerminalPort {
   list(): Promise<Outcome<Result<"terminals.list">>>;
-  create(size: Size): Promise<Outcome<Result<"terminals.create">>>;
+  create(size: Size, command?: FolderCommand): Promise<Outcome<Result<"terminals.create">>>;
   watch(change: (event: Change) => void): () => void;
   attach(
     terminal: string,
@@ -62,7 +63,8 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
     }
     return {
       list: () => call("terminals.list", { target, watch: true }),
-      create: (size) => call("terminals.create", { target, ...size }),
+      create: (size, command) =>
+        call("terminals.create", { target, ...size, ...(command && { command }) }),
       close: (terminal) => call("terminals.close", { terminal }),
       async input(terminal, data, signal) {
         const key = JSON.stringify([machine, connection, terminal]);

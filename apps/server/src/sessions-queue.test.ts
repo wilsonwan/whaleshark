@@ -1,4 +1,9 @@
-import { maxSessionQueue, queueRestoreMs, type SessionState } from "@whaleshark/protocol";
+import {
+  maxSessionQueue,
+  queueRestoreMs,
+  untilWoken,
+  type SessionState,
+} from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { modeSwitchMs } from "./sessions.ts";
 import {
@@ -551,7 +556,9 @@ describe("the follow-up queue", () => {
       const { sessions } = context;
       const { id, entries } = await threeQueued(context);
       const [, two, three] = entries as [string, string, string];
+      sessions.snooze({ session: id, until: untilWoken });
       sessions.sendQueued({ session: id, entry: two });
+      expect(context.directory.get("session", id)?.data.snoozedUntil).toBeNull();
       expect(queueOf(context, id).map(({ kind, text }) => [text, kind])).toEqual([
         ["one", "follow-up"],
         ["two", "steer"],
@@ -564,7 +571,9 @@ describe("the follow-up queue", () => {
       context.report({ type: "turn-ended", outcome: "interrupted" });
       await stopping;
       expect(context.state(id)).toBe("stopped");
+      sessions.snooze({ session: id, until: untilWoken });
       sessions.sendQueued({ session: id, entry: three });
+      expect(context.directory.get("session", id)?.data.snoozedUntil).toBeNull();
       await tick();
       expect(context.state(id)).toBe("working");
       expect(userTexts(context, id)).toEqual(["go", "three"]);

@@ -47,6 +47,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -90,12 +92,15 @@ internal fun TerminalRoute(
         }
     }
     val row = machine.directory().session(id)?.data as? EntityData.Session
-    val project = row?.project?.let { projectOf(sessions, it) }?.name
+    val project = row?.project?.let { projectOf(sessions, it) }
     val composer = sessions.composer?.takeIf { it.id == id && row?.archivedAt == null }
     TerminalScreen(
         terminals,
         sessions.name.takeIf { connection == null },
-        listOfNotNull(project, sessions.name).joinToString(" · "),
+        listOfNotNull(project?.name, sessions.name).joinToString(" · "),
+        if (connection != null && FOLDER_COMMANDS in connection.features && row?.archivedAt == null)
+            project?.commands.orEmpty()
+        else emptyList(),
         composer?.let {
             { excerpt ->
                 it.ask(excerpt)
@@ -115,6 +120,7 @@ internal fun TerminalScreen(
     terminals: SessionTerminals,
     awayFrom: String?,
     place: String,
+    commands: List<FolderCommand>,
     ask: ((Excerpt) -> Unit)?,
     back: () -> Unit,
 ) {
@@ -140,6 +146,7 @@ internal fun TerminalScreen(
         menu =
             terminalMenu(
                 terminals,
+                commands,
                 awayFrom == null,
                 { choosing = true }.takeIf { ask != null && terminals.readable },
             ) {
@@ -208,6 +215,7 @@ private fun Context.copiedText() =
 @Composable
 private fun terminalMenu(
     terminals: SessionTerminals,
+    commands: List<FolderCommand>,
     online: Boolean,
     chooseLines: (() -> Unit)?,
     type: () -> Unit,
@@ -218,9 +226,18 @@ private fun terminalMenu(
             LineIcons.plus,
             enabled = terminals.listed && !terminals.starting,
             tag = "terminal-new",
-            act = terminals::start,
+            act = { terminals.start() },
         )
-    val shown = terminals.shown ?: return listOf(start)
+    val saved = commands.map { command ->
+        MenuEntry(
+            command.name.marked(),
+            LineIcons.terminal,
+            enabled = terminals.listed && !terminals.starting,
+        ) {
+            terminals.start(command)
+        }
+    }
+    val shown = terminals.shown ?: return listOf(start) + saved
     val context = LocalContext.current
     val reading = LocalReading.current
     val sizes = TextSize.entries
@@ -248,6 +265,7 @@ private fun terminalMenu(
             )
         },
         start,
+        *saved.toTypedArray(),
         MenuEntry(
             "Show keyboard",
             LineIcons.keyboard,
@@ -339,7 +357,7 @@ private fun Notes(terminals: SessionTerminals, awayFrom: String?) {
                 UpdateHere(terminals.machine, Modifier.padding(horizontal = 16.dp))
             } else
                 SlimLine(it.marked(), "Try again", "terminal-start-again", announced = true) {
-                    if (terminals.listed) terminals.start() else terminals.list()
+                    terminals.retry()
                 }
         }
     shown?.failure?.let {
@@ -385,7 +403,7 @@ private fun ColumnScope.NoTerminal(terminals: SessionTerminals, online: Boolean)
         Quiet(LineIcons.terminal, text)
         if (failure != null && !terminals.tooOld)
             Action("Try again", "terminal-start-again") {
-                if (terminals.listed) terminals.start() else terminals.list()
+                terminals.retry()
             }
         else if (failure != null)
             UpdateHere(
@@ -394,7 +412,7 @@ private fun ColumnScope.NoTerminal(terminals: SessionTerminals, online: Boolean)
                 Alignment.CenterHorizontally,
             )
         else if (terminals.listed && !terminals.starting)
-            Action("New terminal", "terminal-first", onClick = terminals::start)
+            Action("New terminal", "terminal-first", onClick = { terminals.start() })
     }
 }
 
