@@ -2,11 +2,12 @@ import { isFollowedSetting, type SettingsScope } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import {
+  connectionId,
   ready,
   type ConnectionStatus,
   type MachineSettings,
   type SettingsChange,
-  appFailures,
+  mayHaveArrived,
   type Failure,
   type Outcome,
 } from "../sessions";
@@ -32,6 +33,7 @@ const isOnlyHere = (settings: MachineSettings | null, id: string) =>
   isShared(settings, id) && settings!.onlyHere!.includes(id);
 
 interface Save {
+  previous: unknown;
   connection: ConnectionStatus;
   group: string;
   saving: boolean;
@@ -91,18 +93,19 @@ function saving(target: SettingsTarget, group: string, setting = ""): boolean {
 }
 
 const unconfirmed = (failure: Failure) =>
-  failure.code === "timeout" ||
-  failure.code === "connection_lost" ||
-  failure.message === appFailures.connection_lost;
+  failure.code === "timeout" || failure.code === "connection_lost" || mayHaveArrived(failure);
 
 async function put(
   target: SettingsTarget,
-  setting: Pick<Setting<never>, "id" | "group">,
+  setting: Pick<Setting<unknown>, "id" | "group" | "read">,
   change: () => Promise<Outcome<void>>,
 ): Promise<boolean> {
   const { saves } = editsOf(target);
   const key = saveKey(target, setting.id);
+  if (target.source.getConnection() !== target.connection && saves.get(key)?.failure?.unconfirmed)
+    return false;
   const started: Save = {
+    previous: target.settings && setting.read(target.settings),
     connection: target.connection,
     group: setting.group ?? setting.id,
     saving: true,
@@ -171,7 +174,7 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
     target,
     value: target.settings ? setting.read(target.settings) : undefined,
     online: target.machine !== null && ready(target.connection),
-    failure: editsOf(target).saves.get(saveKey(target, setting.id))?.failure ?? null,
+    save: editsOf(target).saves.get(saveKey(target, setting.id)),
     apart: all && isOnlyHere(target.settings, setting.id),
   }));
   const writable = rows.filter((row) => row.online && row.value !== undefined && !row.apart);
@@ -204,7 +207,8 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
     known.length === 0 && tooOld[0]?.target.machine ? tooOld[0].target.machine : undefined;
   if (known.length === 0 && targets[0]) lines.push(unavailable(tooOld[0]?.target ?? targets[0]));
 
-  const failures = rows.flatMap(({ target, failure }) => {
+  const failures = rows.flatMap(({ target, save }) => {
+    const failure = save?.failure;
     if (!failure) return [];
     if (failure.unconfirmed)
       return `Could not confirm the change. Check the setting on ${target.name} before trying again.`;
@@ -221,6 +225,14 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
     lines,
     /** The computer whose server does not have the setting, when no other has it either. */
     outdated,
+    awaitingConfirmation: rows.some(
+      ({ target, value, online, save }) =>
+        save?.failure?.unconfirmed &&
+        (!online ||
+          value === undefined ||
+          (connectionId(save.connection) === connectionId(target.connection) &&
+            Object.is(save.previous, value))),
+    ),
     failure: failures.length > 0 ? failures.join("\n") : null,
     /** The connections with a value of their own, which a change for all of them leaves. */
     apart: apart.map((row) => row.target),
@@ -254,8 +266,8 @@ export function useSetting<Value>(setting: Setting<Value>, own: Own = false) {
       return taken.includes(true);
     },
     forget() {
-      for (const { target, failure } of rows)
-        if (failure) editsOf(target).saves.delete(saveKey(target, setting.id));
+      for (const { target, save } of rows)
+        if (save?.failure) editsOf(target).saves.delete(saveKey(target, setting.id));
       publish();
     },
   };
