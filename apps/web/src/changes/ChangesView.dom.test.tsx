@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -866,6 +867,8 @@ test("Find opens folded files in order, wraps both ways and gives focus back", a
   expect(current()?.textContent).toBe("ONE");
   expect(current()?.closest("section")?.dataset.path).toBe("src/second.ts");
   await within(panel).findByText("2 of 3");
+  handledShortcut(input, "Enter", { ctrlKey: true, shiftKey: true });
+  expect(current()?.textContent).toBe("ONE");
   await user.keyboard("{Enter}{Enter}{Shift>}{Enter}{/Shift}");
   await within(panel).findByText("3 of 3");
   expect(current()?.textContent).toBe("one");

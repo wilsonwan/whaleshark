@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ListedRepository } from "@whaleshark/protocol";
@@ -198,6 +199,8 @@ describe("a folder", () => {
     await wait(300);
     expect(list).toHaveBeenCalledExactlyOnceWith({ path: "~/projects", hidden: false });
     expect(rowsOf("Folders")).toEqual(["tide"]);
+    handledShortcut(field(), "Enter", { ctrlKey: true, shiftKey: true });
+    expect(source.getState()!.projects).toHaveLength(0);
     await act(async () => enter());
     expect(source.getState()!.projects).toMatchObject([{ path: "/home/u/projects/tide" }]);
   });

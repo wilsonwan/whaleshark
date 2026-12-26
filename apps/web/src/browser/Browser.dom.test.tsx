@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -685,6 +686,8 @@ test("find on a forwarded page counts matches, moves both ways and returns focus
   expect(await screen.findByText("1 of 3")).toBeTruthy();
   const find = { ...cmd("find"), text: "walk" };
   expect(request).toHaveBeenCalledWith({ ...find, direction: "start" });
+  handledShortcut(input, "Enter", { ctrlKey: true, shiftKey: true });
+  expect(request).not.toHaveBeenCalledWith({ ...find, direction: "previous" });
   request.mockResolvedValueOnce({ current: 2, total: 3 });
   await user.keyboard("{Enter}");
   expect(request).toHaveBeenCalledWith({ ...find, direction: "next" });

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -56,6 +56,8 @@ async function start(change: MockRepositoryInit = {}, options: Partial<MockGitOp
 test("the message is written once when the page opens, and one button then commits and pushes", async () => {
   const { calls, user } = await start();
   await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true, metaKey: true });
+  expect(calls("commit")).toHaveLength(0);
   await user.click(await findButton("Commit and push"));
   await findButton("Open a PR");
   expect(calls("stage", "commit", "push").map((call) => call.action)).toEqual(["commit", "push"]);

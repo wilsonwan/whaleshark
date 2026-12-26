@@ -154,21 +154,26 @@ export function blockViewChange(ask: LeaveGuard) {
   };
 }
 
-function publish(change: (history: ViewHistory) => ViewHistory, approved: LeaveGuard[] = []) {
+function publish(
+  change: (history: ViewHistory) => ViewHistory,
+  shown?: () => void,
+  approved: LeaveGuard[] = [],
+) {
   const next = change(history);
-  if (next === history) return;
+  if (next === history) return shown?.();
   if (!sameView(currentView(history), currentView(next))) {
     const guard = Array.from(guards).findLast((ask) => !approved.includes(ask));
     if (guard) {
       const before = visit;
       return guard(() => {
         if (visit !== before || !guards.has(guard)) return;
-        publish(change, [...approved, guard]);
+        publish(change, shown, [...approved, guard]);
       });
     }
   }
   if (currentView(history) !== currentView(next)) visit++;
   history = next;
+  shown?.();
   for (const listener of listeners) listener();
 }
 
@@ -187,14 +192,16 @@ export function useHistory(): ViewHistory {
   return useSyncExternalStore(subscribeHistory, getHistory, getHistory);
 }
 
-export function showView(view: View) {
-  publish((current) => withView(current, view));
+export function showView(view: View, shown?: () => void) {
+  publish((current) => withView(current, view), shown);
 }
 
 /** Shows a view that belongs to another one, so that Back leads to that one from wherever it was opened. */
-export function showViewIn(place: View, view: View) {
-  publish((current) =>
-    sameView(currentView(current), view) ? current : withView(withView(current, place), view),
+export function showViewIn(place: View, view: View, shown?: () => void) {
+  publish(
+    (current) =>
+      sameView(currentView(current), view) ? current : withView(withView(current, place), view),
+    shown,
   );
 }
 

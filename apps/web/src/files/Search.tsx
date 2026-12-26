@@ -33,7 +33,7 @@ export function Search({ store, marks }: { store: FilesStore; marks: FileMarks }
             }
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (e.defaultPrevented || e.nativeEvent.isComposing) return;
             if (e.key === "Enter") {
               if (!e.repeat) store.search();
             } else if (e.key === "Escape") store.edit("");

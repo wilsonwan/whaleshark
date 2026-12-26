@@ -27,8 +27,7 @@ function subscribe(listener: () => void) {
 
 /** Opens a session at an item of its conversation. */
 export function openSessionAt(source: SessionSource, session: Session, seq: number) {
-  set({ session: session.id, seq });
-  openSession(source, session);
+  openSession(source, session, () => set({ session: session.id, seq }));
 }
 
 export function showAnswer(session: string, seq: number, answer: string) {

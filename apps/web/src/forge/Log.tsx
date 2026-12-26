@@ -141,6 +141,7 @@ export function Log({ job, name, revision }: { job: string; name: string; revisi
       className="flex min-w-0 flex-col gap-2"
       onKeyDown={(e) => {
         if (
+          !e.defaultPrevented &&
           e.key === "Enter" &&
           !e.repeat &&
           !e.nativeEvent.isComposing &&

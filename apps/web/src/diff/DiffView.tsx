@@ -74,6 +74,7 @@ function lineButton(
         if (event.detail <= 1) select(hunk, side, line, event.shiftKey);
       }}
       onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         if (!event.repeat && !event.nativeEvent.isComposing)

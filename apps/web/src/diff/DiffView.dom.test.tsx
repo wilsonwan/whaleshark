@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
@@ -246,6 +247,7 @@ describe("line selection", () => {
     button("new line 22").focus();
     await userEvent.keyboard("{Enter}");
     button("new line 21").focus();
+    handledShortcut(button("new line 21"), "Enter", { ctrlKey: true, shiftKey: true });
     await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
     expect(onSelectLine.mock.calls).toEqual([
       [{ path, side: "old", line: 9 }],

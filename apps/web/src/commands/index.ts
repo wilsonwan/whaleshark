@@ -9,3 +9,4 @@ export { acceptsNative, browserKeys, recordedKeys, refusal, overlap } from "./ch
 export { shortcutGroups } from "./groups";
 export { registerSendNext } from "./send-next";
 export { commandById, commands, openAfterSend, runCommand } from "./registry";
+export { matchesShortcut } from "./shortcuts";

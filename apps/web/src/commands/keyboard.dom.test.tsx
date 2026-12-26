@@ -2,7 +2,7 @@ import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { getLayout } from "../layout/layout";
-import { commandForKey } from "./registry";
+import { commandById, commandForKey } from "./registry";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
 
@@ -117,6 +117,22 @@ test("taking a shortcut and restoring a taken one each need a yes, and reset all
   expect(changeKeys("Sidebar").textContent).toBe("CtrlB");
 });
 
+test("moving a shortcut clears the default hidden by the Return key setting", async () => {
+  writeSavedSetting("composer.returnKey", "newline");
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(changeKeys("Sidebar"));
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  expect(
+    screen.getByText("Move Ctrl+Shift+Enter from Send and go to next to Sidebar?"),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use Ctrl+Shift+Enter" }));
+  act(() => writeSavedSetting("composer.returnKey", "send"));
+  expect(changeKeys("Send and go to next").textContent).toBe("None");
+  expect(changeKeys("Sidebar").textContent).toBe("CtrlShiftEnter");
+  expect(commandById("session.sendNext").shortcut).toBeUndefined();
+});
+
 test("a new key updates the sidebar, help and dispatch, including a non-Latin layout", async () => {
   const { user } = renderApp();
   act(() => openSettings("shortcuts"));
@@ -222,4 +238,13 @@ test("Ctrl+Backspace keeps the shortcut and explains why the key is needed", asy
   expect(screen.getByRole("alert").textContent).toContain("writing");
   await user.keyboard("{Escape}");
   expect(changeKeys("Sidebar").textContent).toBe("CtrlB");
+});
+
+test("an earlier shortcut assignment keeps priority when Return sends again", () => {
+  writeSavedSetting("composer.returnKey", "newline");
+  writeSavedSetting("keyboard.shortcuts", { "layout.sidebar": "Ctrl+Shift+Enter" });
+  writeSavedSetting("composer.returnKey", "send");
+  expect(commandById("session.sendNext").shortcut).toBeUndefined();
+  const key = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, shiftKey: true });
+  expect(commandForKey(key, false)?.id).toBe("layout.sidebar");
 });

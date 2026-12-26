@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { openSettings } from "./overlays";
@@ -374,6 +375,18 @@ describe("dragging a resize handle", () => {
     expect(readSavedSetting("sidebar.width")).toBe(296);
   });
 
+  test("modified and handled arrows leave the sidebar width alone", () => {
+    renderApp();
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    const width = handle.getAttribute("aria-valuenow");
+    for (const modifier of ["altKey", "ctrlKey", "shiftKey", "metaKey"]) {
+      fireEvent.keyDown(handle, { key: "ArrowLeft", [modifier]: true });
+      expect(handle.getAttribute("aria-valuenow")).toBe(width);
+    }
+    handledShortcut(handle, "ArrowLeft");
+    expect(handle.getAttribute("aria-valuenow")).toBe(width);
+  });
+
   test("the sidebar follows its right edge, remembers the width and resets on double click", () => {
     renderApp();
     const handle = screen.getByRole("separator", { name: "Resize sidebar" });
@@ -653,6 +666,12 @@ describe("tool tabs", () => {
     expect(tabs()).toEqual(["Git", "Changes"]);
     expect(selected()).toBe("Changes");
     expect(tools().style.width).toBe(widened);
+    const handle = () => screen.getByRole("separator", { name: "Resize tools pane" });
+    fireEvent.doubleClick(handle());
+    expect(handle().getAttribute("aria-valuenow")).toBe("480");
+    await openSession("s2");
+    await openSession("s1");
+    expect(handle().getAttribute("aria-valuenow")).toBe("480");
   });
 
   test("a tab opens by a command, and closing the one that shows leads to another", async () => {

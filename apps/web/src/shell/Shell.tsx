@@ -681,6 +681,10 @@ export function Shell({
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
+  function resizeTools(width: number, done: boolean) {
+    setToolsWidth(width, { persist: done });
+    if (done && sessionKey) setToolsWidthFor(sessionKey, width);
+  }
   const header = useHeaderPlaces(ViewMenu);
   const shifted = window.width >= 1920 && header.layout === "shifted-session";
   const column =
@@ -902,11 +906,8 @@ export function Shell({
                 value={sizes.toolsWidth}
                 min={sizes.tools.min}
                 max={sizes.tools.max}
-                onResize={(width, done) => {
-                  setToolsWidth(width, { persist: done });
-                  if (done && sessionKey) setToolsWidthFor(sessionKey, width);
-                }}
-                onReset={() => setToolsWidth(toolsWidths.default)}
+                onResize={resizeTools}
+                onReset={() => resizeTools(toolsWidths.default, true)}
               />
             ) : null}
             <Region

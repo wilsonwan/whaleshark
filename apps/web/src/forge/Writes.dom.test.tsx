@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, fireEvent, screen, waitFor, within, render } from "@testing-library/react";
 import { beforeEach, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
@@ -181,6 +182,10 @@ describe("issue and run writes", () => {
       fireEvent.keyDown(field("Comment"), { key: "Enter", ctrlKey: true, ...extra });
     await act(async () => {
       enter({ repeat: true });
+      enter({ shiftKey: true });
+      enter({ altKey: true });
+      enter({ metaKey: true });
+      handledShortcut(field("Comment"), "Enter", { ctrlKey: true });
     });
     await act(async () => {
       enter({ isComposing: true });

@@ -239,7 +239,8 @@ export function useFind(
           value={text}
           onChange={(event) => edit(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (event.defaultPrevented || event.key !== "Enter" || event.nativeEvent.isComposing)
+              return;
             event.preventDefault();
             move(event.shiftKey ? -1 : 1);
           }}

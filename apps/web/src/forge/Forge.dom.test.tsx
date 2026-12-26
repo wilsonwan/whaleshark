@@ -136,6 +136,14 @@ describe("lists, search and items", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await change("Search", "is:");
     await change("Search", "is:private");
+    await act(async () => {
+      writeSavedSetting("keyboard.shortcuts", { "layout.sidebar": "Ctrl+Shift+Enter" });
+      fireEvent.keyDown(within(region()).getByLabelText("Search"), {
+        key: "Enter",
+        ctrlKey: true,
+        shiftKey: true,
+      });
+    });
     await act(() => vi.advanceTimersByTimeAsync(399));
     expect(list).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1));
