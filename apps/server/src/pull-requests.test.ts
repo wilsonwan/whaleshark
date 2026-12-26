@@ -305,6 +305,25 @@ test("get reads only Git and storage, including the worktree base when its remot
   }
   expect(gh.calls()).toHaveLength(0);
 });
+test.each(["closed", "merged"])(
+  "refresh finds a new pull on a reused branch after the old one was %s",
+  async (state) => {
+    const { gh, answers, refresh } = await setup();
+    gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+    expect((await refresh()).pullRequest?.number).toBe(42);
+    const ended = { ...pull, state: "closed", merged_at: state === "merged" ? "today" : null };
+    gh.answer(none, { [pulls + "/42"]: { json: ended } });
+    expect((await refresh(true)).pullRequest?.state).toBe(state);
+    const next = { ...pull, number: 43 };
+    gh.answer(none, {
+      [pulls + "/42"]: { json: ended },
+      [open()]: { json: [next] },
+      [pulls + "/43"]: { json: next },
+    });
+    expect((await refresh(true)).pullRequest?.number).toBe(43);
+  },
+);
+
 test("an open link follows its original repository until merged on a different branch", async () => {
   const { gh, answers, directory, run, start, refresh, get, clock, db, session } = await setup();
   const other = await start();
@@ -333,7 +352,7 @@ test("an open link follows its original repository until merged on a different b
       ?.linked_at,
   ).toBe(first.pullRequest?.checkedAt);
   const ended = { ...pull, state: "closed", merged_at: "today" };
-  gh.answer(none, { [pulls + "/42"]: { json: ended } });
+  gh.answer({ json: [] }, { [pulls + "/42"]: { json: ended } });
   const last = await refresh(true);
   expect(last.pullRequest?.state).toBe("merged");
   expect((await refresh(true)).pullRequest).toEqual(last.pullRequest);

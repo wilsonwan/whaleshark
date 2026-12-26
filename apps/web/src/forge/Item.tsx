@@ -112,14 +112,14 @@ export function Item({
   const markSeen = useEffectEvent(() => {
     if (!pull || !document.hasFocus() || !used) return;
     const at = pull.number + "@" + pull.updatedAt;
-    if (marked.current === at || isConfirmedSeen(pull, view.project, pull.updatedAt)) return;
+    if (marked.current === at || isConfirmedSeen(pull, view, pull.updatedAt)) return;
     marked.current = at;
     rememberSeen(pull, view.project, pull.updatedAt);
     const forget = () => {
       if (marked.current === at) marked.current = "";
     };
     forge.markSeen({ number: pull.number, updatedAt: pull.updatedAt }).then((outcome) => {
-      if (outcome.ok) confirmSeen(pull, view.project, pull.updatedAt);
+      if (outcome.ok) confirmSeen(pull, view, pull.updatedAt);
       else forget();
     }, forget);
   });

@@ -5,6 +5,23 @@ import { count, number, person } from "./forge-github-map.ts";
 import { changedFiles, filesEndpoint } from "./forge-github-files.ts";
 import type { GhRunner } from "./forge-run.ts";
 
+export function uniqueForkPull(
+  runner: GhRunner,
+  path: string,
+  request: ForgeRequest,
+  owner: string,
+  branch: string,
+  commit: string,
+) {
+  // GitHub can leave pull_requests empty for a run from a fork.
+  const endpoint = path + "/pulls?state=open&head=" + encodeURIComponent(owner + ":" + branch);
+  return runner.api(request, "readRun", endpoint, (json) => {
+    if (!Array.isArray(json)) return;
+    const matches = json.filter((item) => record(record(item).head).sha === commit);
+    return matches.length === 1 ? number(record(matches[0]).number) : undefined;
+  });
+}
+
 export async function approvalTarget(
   runner: GhRunner,
   path: string,
@@ -19,14 +36,7 @@ export async function approvalTarget(
   if (!owner || !name || extra !== undefined || !validOwner(owner) || !validName(name)) return;
   let n = summary.pullRequests.at(0);
   if (!n && summary.branch) {
-    // GitHub can leave pull_requests empty for a run from a fork.
-    const endpoint =
-      path + "/pulls?state=open&head=" + encodeURIComponent(owner + ":" + summary.branch);
-    n = await runner.api(request, "readRun", endpoint, (json) => {
-      if (!Array.isArray(json)) return;
-      const matches = json.filter((item) => record(record(item).head).sha === summary.headCommit);
-      return matches.length === 1 ? number(record(matches[0]).number) : undefined;
-    });
+    n = await uniqueForkPull(runner, path, request, owner, summary.branch, summary.headCommit);
   }
   if (!n || summary.pullRequests.length > 1) return;
   const endpoint = path + "/pulls/" + n;

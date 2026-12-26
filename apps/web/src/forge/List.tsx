@@ -4,6 +4,7 @@ import { Button } from "../ui/Button";
 import { ItemSlots } from "./ItemFrame";
 import { Writes } from "./Writes";
 
+import { readRuns } from "./all-reads";
 import { Filters, filterFor } from "./Filters";
 import {
   anchors,
@@ -124,7 +125,7 @@ export function List({
     load.read<Reply<"issues" | "runs" | "pullRequests">>(
       () =>
         filter.tab === "runs"
-          ? forge.runs({ ...params, filter: filter.value })
+          ? readRuns(forge, { ...params, filter: filter.value })
           : filter.tab === "issues"
             ? forge.issues({ ...params, filter: filter.value })
             : forge.pullRequests({ ...params, filter: filter.value }),

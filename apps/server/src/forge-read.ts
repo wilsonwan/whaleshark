@@ -306,9 +306,9 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     "forge.runs": async (params: ParsedParams<"forge.runs">) => {
       const { forge, repo, request, repository, binding, withAccount } = await resolve(params);
       const { filter = {}, limit = 30, cursor } = params;
-      const { pullRequest, ...fields } = filter;
+      const { pullRequest } = filter;
       return withAccount(async (login, force) => {
-        const effective = { ...fields };
+        let effective = filter;
         if (pullRequest !== undefined) {
           const branch = await forge.cache.read(
             repo,
@@ -318,19 +318,22 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
             () => forge.runBranch(repo, pullRequest, request),
           );
           if (branch === undefined) return;
-          effective.branch = branch;
+          effective = { ...filter, ...branch };
         }
-        const key = binding("forge.runs", pullRequest, effective, limit);
+        const key = binding("forge.runs", effective, limit);
         const { after, position } = cursors.open(key, cursor);
         const page = await forge.cache.read(
           repo,
           login,
-          ["forge.runs", pullRequest, effective, limit, after, position],
+          ["forge.runs", effective, limit, after, position],
           force,
           () => forge.listRuns(repo, effective, after, limit, request),
         );
         if (!page) return;
-        return { ...page, repository, ...continuation(key, position, page) };
+        if (pullRequest === undefined)
+          return { ...page, repository, ...continuation(key, position, page) };
+        const total = position + page.items.length;
+        return { ...page, repository, total, next: cursors.issue(key, page.next, total) };
       });
     },
     "forge.run": async (params: ParsedParams<"forge.run"> & Reader) => {
