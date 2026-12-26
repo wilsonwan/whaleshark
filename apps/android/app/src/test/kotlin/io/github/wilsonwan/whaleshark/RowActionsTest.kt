@@ -510,6 +510,66 @@ class RowActionsTest {
     }
 
     @Test
+    fun manualRenameSendsTheTitleThatWasEdited() = runTest {
+        start()
+        fake.change(FakeMachine.session("s").sessionData { put("title", "Before") })
+        val original = target()
+        actions.choose(original, RowAction.RENAME, "Edited")
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonPrimitive(original.row.session.title),
+            fake.params("sessions.rename").single()["expected"],
+        )
+    }
+
+    @Test
+    fun undoArchiveRestoresTheSnoozeOfASubagentArchivedWithItsParent() = runTest {
+        start()
+        val wake = System.currentTimeMillis() + 3600000
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("snoozedUntil", wake)
+            }
+        )
+        actions.choose(target(), RowAction.ARCHIVE)
+        testScheduler.runCurrent()
+        fake.archive("b")
+        assertNull(target("b").row.session.snoozedUntil)
+        fake.archive("b", false)
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(wake, target("b").row.session.snoozedUntil)
+    }
+
+    @Test
+    fun undoArchiveRestoresOnlyAnUnexpiredSnoozeAfterSuccess() = runTest {
+        start(features = listOf(MANUAL_WAKE))
+        val start = System.currentTimeMillis()
+        val wake = start + 60000
+        suspend fun checkUndo(until: Long, expired: Boolean = false, refused: Boolean = false) {
+            var now = start
+            val rows = RowActions(machine) { now }
+            fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until) })
+            rows.choose(target(), RowAction.ARCHIVE)
+            testScheduler.runCurrent()
+            assertNull(target().row.session.snoozedUntil)
+            val count = fake.params("sessions.snooze").size
+            if (refused) fake.sessionLimit = 1
+            if (expired) now = wake
+            rows.undo()
+            testScheduler.runCurrent()
+            assertEquals(refused, target().section == Section.ARCHIVED)
+            if (refused || expired) assertEquals(count, fake.params("sessions.snooze").size)
+            else assertEquals(until, target().row.session.snoozedUntil)
+        }
+        checkUndo(UNTIL_WOKEN)
+        checkUndo(wake)
+        checkUndo(wake, expired = true)
+        checkUndo(UNTIL_WOKEN, refused = true)
+    }
+
+    @Test
     fun archiveWaitsForEventsAndUnarchiveWaitsForRoom() = runTest {
         start()
         fake.change(

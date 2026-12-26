@@ -18,10 +18,10 @@ export function HeaderTitle({ session }: { session: Session }) {
       <TitleField
         title={session.title}
         onCancel={close}
-        onSave={(text, left) => {
+        onSave={(text, expected, left) => {
           if (left) renameInHeader(null);
           else close();
-          giveTitle(session.id, text);
+          giveTitle(session.id, text, expected);
         }}
       />
     </span>

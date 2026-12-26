@@ -38,7 +38,7 @@ export interface RowHandlers {
   extendSelection: (session: Session, key: string) => void;
   selectAll: (list: RowList) => void;
   clearSelection: () => boolean;
-  saveRename: (session: Session, section: Section, text: string) => void;
+  saveRename: (session: Session, section: Section, text: string, expected: string) => void;
   cancelRename: (session: Session) => void;
 }
 
@@ -199,7 +199,7 @@ export const ListedRow = memo(function ListedRow({
         {renaming ? (
           <RenamingRow
             {...common}
-            onSave={(text) => handlers.saveRename(session, section, text)}
+            onSave={(text, expected) => handlers.saveRename(session, section, text, expected)}
             onCancel={() => handlers.cancelRename(session)}
           />
         ) : (

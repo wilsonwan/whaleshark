@@ -92,9 +92,9 @@ export {
   type Outcome,
 } from "./project-actions";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
-export { hasFeature, ready } from "./ready";
+export { connected, hasFeature, ready } from "./ready";
 export { newKey } from "./message-key";
-export { sessionOn } from "./across";
+export { sessionOn, connectionTo, type Reached } from "./across";
 export { ownerOf, ownSessions } from "./owner";
 export { openRuns, runOf, runState, type RunState } from "./runs";
 export { matchingSessions, ownerBadge, type SessionMatch } from "./search";
