@@ -39,7 +39,8 @@ internal data class SavedText(
             text,
             chips =
                 files.map {
-                    if (queued && it.pasted == null) UploadChip(it.attachment) else UploadChip(it)
+                    if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
+                    else UploadChip(it)
                 } + pending.map(::UploadChip),
             excerpts = excerpts,
             uncertainRemoval = uncertainRemoval,

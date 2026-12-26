@@ -31,6 +31,7 @@ import {
   type Session,
   splitId,
 } from "../sessions";
+import { startsTurn } from "../turns";
 import { worktreeBlock } from "../composer/worktree-block";
 import { openFirstTalk, openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
@@ -219,8 +220,17 @@ export function useStartConversation(session: string): (() => void) | null {
 }
 
 /** The answer in the newest page of the timeline, which holds only the end of a long turn. */
-function lastAnswer(items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"]) {
-  const turn = items.slice(items.findLastIndex((item) => item.kind === "user") + 1);
+function lastAnswer(
+  items: Awaited<ReturnType<SessionSource["fetchTimeline"]>>["items"],
+  before: number | undefined,
+) {
+  const boundary = items.findLastIndex(
+    (item) =>
+      startsTurn(item) ||
+      (before !== undefined && item.seq <= before) ||
+      (item.kind === "compaction" && !item.automatic),
+  );
+  const turn = items.slice(boundary + 1);
   const ended = turn.findLast((item) => item.kind === "turn-end");
   const answer = turn.findLast((item) => item.kind === "agent" && item.text.trim());
   return {
@@ -250,19 +260,22 @@ export function follow(
   let request: string | null = null;
   let closed = false;
   let turns = 0;
+  let before: number | undefined;
   const check = () => {
     const session = find();
     if (!session || session.archivedAt !== null) return conversation.end("The session is gone.");
     const now = agentRunning(session);
     if (now && !running) {
+      before = source.timelinePosition(id);
       turns++;
       conversation.turnStarted();
     }
     if (!now && running) {
       const ended = turns;
+      const position = before;
       void source.fetchTimeline(id).then((page) => {
         if (closed || (turns !== ended && request !== null)) return;
-        conversation.turnEnded(lastAnswer(page.items));
+        conversation.turnEnded(lastAnswer(page.items, position));
         if (turns !== ended && running) conversation.turnStarted();
       });
     }

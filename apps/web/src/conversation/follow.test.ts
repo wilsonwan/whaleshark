@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import type { SessionSource } from "../sessions";
 import { needing, session } from "../test/sessions";
+import { agentItem, compactionItem, turnEndItem, userItem } from "../test/timeline";
 import { follow } from "./VoiceConversation";
 
 async function followLateAnswer(next: ReturnType<typeof session>) {
@@ -13,6 +14,7 @@ async function followLateAnswer(next: ReturnType<typeof session>) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    timelinePosition: () => undefined,
     fetchTimeline: () =>
       new Promise((resolve) => {
         fetched = () => resolve({ items: [] });
@@ -73,7 +75,25 @@ test("a turn that was over before the conversation came to the session it starte
   expect(calls).toEqual(["ended"]);
 });
 
-test("the answer of a turn too long for one page of the timeline is told", async () => {
+test.each([
+  {
+    name: "the answer of a turn too long for one page of the timeline is told",
+    items: [agentItem(9, "All green.", { id: "a9" })],
+    answer: { text: "All green.", item: "a9" },
+    outcome: "done",
+  },
+  {
+    name: "joining a background turn that stops before answering skips the previous reply",
+    items: [
+      userItem(1),
+      agentItem(2),
+      { kind: "notice", seq: 3, text: "Background work finished", startsTurn: true },
+      turnEndItem(4, "stopped"),
+    ],
+    answer: null,
+    outcome: "stopped",
+  },
+])("$name", async ({ items, answer, outcome }) => {
   let state = session("a", { state: "working" });
   let changed = () => {};
   const turnEnded = vi.fn();
@@ -84,7 +104,7 @@ test("the answer of a turn too long for one page of the timeline is told", async
       return () => {};
     },
     fetchTimeline: async () => ({
-      items: [{ kind: "agent", id: "a9", text: "All green." }],
+      items,
       hasOlder: true,
     }),
   } as unknown as SessionSource;
@@ -100,8 +120,43 @@ test("the answer of a turn too long for one page of the timeline is told", async
   changed();
   await Promise.resolve();
   await Promise.resolve();
-  expect(turnEnded).toHaveBeenCalledExactlyOnceWith({
-    answer: { text: "All green.", item: "a9" },
-    outcome: "done",
-  });
+  expect(turnEnded).toHaveBeenCalledExactlyOnceWith({ answer, outcome });
+});
+
+test.each([
+  { name: "manual compaction", position: 2, added: [compactionItem(3, { status: "done" })] },
+  {
+    name: "compaction before catch-up",
+    position: undefined,
+    added: [compactionItem(3, { status: "done" })],
+  },
+  { name: "a turn without new items", position: 2, added: [] },
+])("$name does not read the preceding answer again", async ({ position, added }) => {
+  let state = session("a", { state: "done" });
+  let changed = () => {};
+  const turnEnded = vi.fn();
+  const items = [userItem(1, "Ready?"), agentItem(2, "Yes.")];
+  const source = {
+    getState: () => ({ sessions: [state] }),
+    subscribe: (listener: () => void) => {
+      changed = listener;
+      return () => {};
+    },
+    timelinePosition: () => position,
+    fetchTimeline: async () => ({
+      items: [...items, ...added],
+    }),
+  } as unknown as SessionSource;
+  const stop = follow(
+    { end() {}, turnStarted() {}, turnEnded, requestOpened() {}, requestClosed() {} },
+    source,
+    "a",
+  );
+  state = session("a", { state: "working" });
+  changed();
+  state = session("a", { state: "done" });
+  changed();
+  await Promise.resolve();
+  stop();
+  expect(turnEnded).toHaveBeenCalledExactlyOnceWith({ answer: null, outcome: "done" });
 });
