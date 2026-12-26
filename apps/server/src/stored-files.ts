@@ -7,6 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   renameSync,
   rmSync,
   unlinkSync,
@@ -48,6 +49,32 @@ export function prepareIfPresent(folder: string, uid: number, what: string): boo
   }
   preparePrivateFolder(folder, uid, what);
   return true;
+}
+
+export class StoredFileScan {
+  readonly #log: (line: string) => void;
+  readonly #what: string;
+  complete = true;
+
+  constructor({ log }: { log: (line: string) => void }, what: string) {
+    this.#what = what;
+    this.#log = log;
+  }
+
+  entries(folder: string): string[] {
+    return this.inspect(() => readdirSync(folder)) ?? [];
+  }
+
+  inspect<T>(read: () => T): T | undefined {
+    try {
+      return read();
+    } catch (error) {
+      if (!isSystemError(error)) throw error;
+      this.complete = false;
+      this.#log(`Cannot inspect stored ${this.#what}: ${osReason(error)}`);
+      return undefined;
+    }
+  }
 }
 
 export function removeStored(path: string, failed: (reason: string) => void): boolean {

@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -342,3 +343,57 @@ test("a sentence takes as long as a person needs", () => {
   expect(spokenMs("Yes.")).toBe(1_000);
   expect(spokenMs(Array(150).fill("word").join(" "))).toBe(60_000);
 });
+
+test.skipIf(process.getuid?.() === 0)(
+  "an unreadable folder does not stop startup or hourly cleanup",
+  async () => {
+    const h = setup();
+    await h.begin();
+    await h.pass(1_000);
+    const { id } = await h.stop();
+    await h.begin("two");
+    const other = await h.stop("two");
+    const folder = join(h.folder, "one");
+    chmodSync(folder, 0o000);
+    try {
+      h.recordings.open();
+      h.clock.advance(24 * hour);
+      expect(h.recordings.take("two", other.id)).toBeUndefined();
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    expect(h.recordings.take("one", id)).toBeDefined();
+  },
+);
+
+test.skipIf(process.getuid?.() === 0)(
+  "cleanup keeps a recording it cannot inspect and waits to enforce the size limit",
+  async () => {
+    const options: Partial<RecordingsOptions> = {};
+    const h = setup(options);
+    await h.begin();
+    const { id } = await h.stop();
+    await h.begin("two");
+    const other = await h.stop("two");
+    const files = h.kept();
+    writeFileSync(join(h.folder, "one", "invalid.json"), "{");
+    writeFileSync(join(h.folder, "one", "missing.mp4"), "cut");
+    const about = join(h.folder, "one", `${id}.json`);
+    options.storedBytes = 1;
+    const cleanup = h.make();
+    onTestFinished(() => cleanup.close());
+    chmodSync(about, 0o000);
+    try {
+      cleanup.open();
+      h.clock.advance(hour);
+      expect(h.kept()).toEqual(files);
+      expect(h.logs).toContainEqual(expect.stringMatching(/recordings.*EACCES/));
+    } finally {
+      if (existsSync(about)) chmodSync(about, 0o600);
+    }
+    expect(cleanup.take("one", id)).toBeDefined();
+    expect(cleanup.take("two", other.id)).toBeDefined();
+    h.clock.advance(hour);
+    expect(h.kept()).toEqual([]);
+  },
+);
