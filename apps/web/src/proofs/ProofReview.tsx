@@ -113,8 +113,7 @@ export function ProofReview({
     review.setSending(true);
     try {
       const delivery = agentRunning(session) ? (steer ? "steer" : "queue") : "start";
-      const isNoted = review.written().length > 0;
-      problem = isNoted
+      problem = hasNotes
         ? await sendNotes(
             source,
             { session: session.id, title, review },
@@ -126,7 +125,7 @@ export function ProofReview({
       if (problem !== null) return;
       review.clear();
       close();
-      onSent?.(isNoted);
+      onSent?.(hasNotes);
     } finally {
       review.setSending(false, problem);
     }
@@ -135,6 +134,7 @@ export function ProofReview({
     if (review.isSending()) return;
     const spoken = review.notes().find((note) => activeRecording(note.words));
     if (spoken) return finishBeforeSend(spoken.words, session.agent, send);
+    if (hasNotes && !review.written().length) return;
     review.choose(undefined);
     void deliver();
   }

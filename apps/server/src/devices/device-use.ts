@@ -1,5 +1,6 @@
 import {
   maxDeviceCountdown,
+  type Device,
   type DeviceAct,
   type DeviceUse as ShownUse,
 } from "@whaleshark/protocol";
@@ -28,6 +29,7 @@ export class DeviceBusy extends Error {
 }
 
 interface Use {
+  connection?: symbol;
   session?: string;
   /** The calls of the session that wait or run. */
   calls: number;
@@ -91,23 +93,28 @@ export class DeviceUses {
     this.#update();
   }
 
-  guard(device: string): () => void {
+  guard(device: string, act?: DeviceAct): () => void {
     const use = this.#use(device);
+    const connection = act === "start" ? undefined : (use.connection ??= Symbol());
     return () => {
-      if (this.#uses.get(device) !== use)
+      if (this.#uses.get(device) !== use || (connection && use.connection !== connection))
         throw new DeviceRefused("This device is not there any more.");
     };
   }
 
   /** Forgets the devices that are not there any more. */
-  keep(devices: ReadonlySet<string>): void {
-    for (const device of this.#uses.keys()) if (!devices.has(device)) this.#uses.delete(device);
+  keep(devices: readonly Device[]): void {
+    const states = new Map(devices.map(({ id, state }) => [id, state]));
+    for (const [id, use] of this.#uses) {
+      if (!states.has(id)) this.#uses.delete(id);
+      else if (states.get(id) !== "ready") use.connection = undefined;
+    }
     for (const go of this.#waiting) go();
   }
 
   stop(): void {
     this.#options.clock.clearTimeout(this.#timer);
-    this.keep(new Set());
+    this.keep([]);
   }
 
   /** Shows what an agent looks at, when it is the one that uses the device. Never waits. */
@@ -140,7 +147,7 @@ export class DeviceUses {
   ): Promise<T> {
     const until = this.#options.clock.now() + maxWaitMs;
     const use = this.#use(device);
-    const check = this.guard(device);
+    const check = this.guard(device, act);
     const turn = (attempt: () => Use | DeviceBusy) =>
       this.#turn(signal, until, () => {
         check();
