@@ -1,12 +1,17 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { accessSync, constants } from "node:fs";
+import { isAbsolute } from "node:path";
 import type { Readable } from "node:stream";
 import { errorCode } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import { agentVariable, programsOf, signalPrograms } from "../agent-programs.ts";
+import type { AgentProcessRecorder } from "../agent-records.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { describeExit, killProcessGroup, type ProcessExit } from "../agent-process.ts";
 import { osReason } from "../exit.ts";
 import type { SessionClock } from "../timeline.ts";
-import { ScriptScope, type ScopeStarter } from "./scope.ts";
+import { launcherShell, ScriptScope, type ScopeStarter } from "./scope.ts";
 
 export const stdoutLimit = 16 * 1024;
 const stderrLimit = 4 * 1024;
@@ -82,6 +87,7 @@ interface Launch {
 }
 
 interface Options {
+  processes: AgentProcessRecorder;
   script: string;
   clock: SessionClock;
   signal: AbortSignal;
@@ -103,7 +109,16 @@ function oneLine(text: string) {
   return text.replace(/\p{Cc}/gu, " ").trim();
 }
 
-export function runCheck({ script, clock, signal, prepare, scrub, scope, log }: Options) {
+export function runCheck({
+  processes,
+  script,
+  clock,
+  signal,
+  prepare,
+  scrub,
+  scope,
+  log,
+}: Options) {
   const started = clock.now();
   return new Promise<Result & { checkMs: number; checkExit?: string | number }>(
     (resolve, reject) => {
@@ -189,18 +204,36 @@ export function runCheck({ script, clock, signal, prepare, scrub, scope, log }: 
         { cwd, env }: { cwd: string; env: AgentEnvironment },
         scoped?: { own: ScriptScope; leave: (problem: string) => void },
       ) {
-        const child = spawn(command, args, {
-          cwd,
-          env,
-          detached: true,
-          stdio: ["ignore", "pipe", "pipe", ...(scoped ? ["pipe" as const] : [])],
-        });
+        if (isAbsolute(command)) accessSync(command, constants.X_OK);
+        const [launcher, ...flags] = launcherShell(process.env.PATH);
+        const mark = randomUUID();
+        const child = spawn(
+          launcher,
+          [
+            ...flags,
+            "-c",
+            'read -r whaleshark_start && exec "$0" "$@" </dev/null',
+            command,
+            ...args,
+          ],
+          {
+            cwd,
+            env: { ...env, [agentVariable]: mark },
+            detached: true,
+            stdio: ["pipe", "pipe", "pipe", ...(scoped ? ["pipe" as const] : [])],
+          },
+        );
         const stdout = child.stdout as Readable;
         const stderr = child.stderr as Readable;
         let group = child.pid;
         function kill() {
-          if (group !== undefined) killProcessGroup(group);
-          group = undefined;
+          if (group !== undefined) {
+            killProcessGroup(group);
+            const left = programsOf(new Set([mark])).filter((program) => program.group !== group);
+            signalPrograms(left, "SIGKILL");
+            processes.remove(group);
+            group = undefined;
+          }
           scoped?.own.kill();
         }
         stop = () => {
@@ -222,6 +255,15 @@ export function runCheck({ script, clock, signal, prepare, scrub, scope, log }: 
           if (!scoped || scoped.own.started === true) finish();
           else scoped.leave(oneLine(output.diagnostic(scrub)) || describeExit(exit));
         });
+        if (group !== undefined) {
+          child.stdin!.on("error", () => finish("the check shell could not start"));
+          try {
+            processes.add(group, mark);
+            child.stdin!.end("go\n");
+          } catch {
+            finish("the check shell could not start");
+          }
+        }
         for (const [name, stream] of [
           ["stdout", stdout],
           ["stderr", stderr],

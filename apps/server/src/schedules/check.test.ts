@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import { EventEmitter, getEventListeners } from "node:events";
 import { PassThrough } from "node:stream";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { TestClock } from "../test-sessions.ts";
+import { MemoryProcesses, TestClock } from "../test-sessions.ts";
 import { waitUntilGone } from "../test-session-server.ts";
 import { CheckOutput, prefix, report, runCheck } from "./check.ts";
 
@@ -24,6 +24,7 @@ function setup(script: string) {
   writeFileSync(file, script);
   const shell = "/bin/sh";
   const options = {
+    processes: new MemoryProcesses(),
     clock,
     signal: stop.signal,
     script: readFileSync(file, "utf8"),
@@ -253,6 +254,7 @@ test.each(["deadline", "shutdown", "background"])(
       expect(value).toBeGreaterThan(1);
       return value;
     });
+    if (kind !== "background") expect(options.processes.pids.has(pid)).toBe(true);
     if (kind === "deadline") {
       clock.advance(59999);
       expect(clock.pending).toBe(1);
@@ -267,6 +269,7 @@ test.each(["deadline", "shutdown", "background"])(
       expect(await check).toMatchObject({ kind: "failed" });
     } else expect(await check).toMatchObject({ kind: "work", checkExit: 0 });
     await waitUntilGone(pid);
+    expect(options.processes.pids.size).toBe(0);
     expect(clock.pending).toBe(0);
   },
 );
@@ -304,4 +307,32 @@ test("the report uses a bare fence if the label would be replaced and refuses an
   expect(() => report("go", "work", (text) => text.replaceAll("```", "[secret]"))).toThrow(
     "cannot be fenced",
   );
+});
+
+test("a check cannot act when its group cannot be recorded", async () => {
+  const { options, cwd } = setup("echo ran > ran");
+  let group = 0;
+  vi.spyOn(options.processes, "add").mockImplementation((pid) => {
+    group = pid;
+    throw new Error("no space");
+  });
+  expect(await runCheck(options)).toMatchObject({ kind: "failed" });
+  expect(group).toBeGreaterThan(1);
+  await waitUntilGone(group);
+  expect(existsSync(join(cwd, "ran"))).toBe(false);
+});
+
+test("a worker in a new session cannot hold the check open after its shell exits", async () => {
+  const { options, cwd } = setup(
+    "setsid sh -c 'echo $$ > worker; exec sleep 10' & until [ -s worker ]; do sleep 0.01; done",
+  );
+  const result = runCheck(options);
+  const pid = await vi.waitFor(() => {
+    const worker = Number(readFileSync(join(cwd, "worker"), "utf8"));
+    expect(worker).toBeGreaterThan(1);
+    return worker;
+  });
+  await waitUntilGone(pid, 2000);
+  expect(await result).toMatchObject({ kind: "work", checkExit: 0 });
+  expect(options.processes.pids.size).toBe(0);
 });

@@ -10,6 +10,7 @@ import {
   addProject,
   connect,
   folder,
+  home,
   refusal,
   root,
   start,
@@ -18,7 +19,9 @@ import {
   timeline,
   useSessionServers,
   waitForState,
+  waitUntilGone,
 } from "../test-session-server.ts";
+import { TestClock } from "../test-sessions.ts";
 import type { ProtocolClient, ServerProcess } from "../test-support.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -492,4 +495,59 @@ describe("one server", () => {
       code: "conflict",
     });
   });
+});
+
+describe("check recovery", () => {
+  useSessionServers();
+
+  test.each(["shell", "worker"])(
+    "only the retry acts after a crash leaves the %s running",
+    async (survivor) => {
+      const action = `while [ -d "$PWD" ] && [ ! -e gate ]; do sleep 0.02; done
+echo "$run" >> actions`;
+      const server = await start("worktree-cleanup", { SHELL: "/bin/sh" });
+      const client = await connect();
+      const session = await startSession(client);
+      const { schedule } = await client.client.call("schedules.create", {
+        name: "Tide",
+        enabled: true,
+        prompt: "silent",
+        trigger: { kind: "time", time: { kind: "once", at: new TestClock().now() + 60_000 } },
+        target: { kind: "self", session },
+        script: `if [ -e first ]; then run=retry; else run=first; fi
+if [ "$run" = first ] && [ "${survivor}" = worker ]; then
+  echo $$ > leader
+  run=first sh -c '${action}' &
+  echo $! > first
+  while [ -d "$PWD" ] && [ ! -e leave ]; do sleep 0.02; done
+  exit 0
+fi
+echo $$ > "$run"
+${action}
+echo found`,
+      });
+      writeFileSync(join(home, "advance"), "60000");
+      await client.client.call("ping", {});
+      await expect.poll(() => readdirSync(folder), { timeout: 10000 }).toContain("first");
+      server.child.kill("SIGKILL");
+      await server.exited;
+      if (survivor === "worker") {
+        writeFileSync(join(folder, "leave"), "");
+        await waitUntilGone(Number(readFileSync(join(folder, "leader"), "utf8")));
+      }
+      await start("worktree-cleanup", { SHELL: "/bin/sh" });
+      const later = await connect();
+      writeFileSync(join(home, "advance"), "60001");
+      await later.client.call("ping", {});
+      await expect.poll(() => readdirSync(folder), { timeout: 10000 }).toContain("retry");
+      writeFileSync(join(folder, "gate"), "");
+      await waitUntilGone(Number(readFileSync(join(folder, "first"), "utf8")));
+      await expect
+        .poll(async () => (await later.client.call("schedules.runs", { id: schedule.id })).runs, {
+          timeout: 10000,
+        })
+        .toMatchObject([{ outcome: "sent", output: "found\n" }, { outcome: "interrupted" }]);
+      expect(readFileSync(join(folder, "actions"), "utf8")).toBe("retry\n");
+    },
+  );
 });
