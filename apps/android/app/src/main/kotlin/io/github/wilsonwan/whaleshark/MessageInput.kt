@@ -31,6 +31,11 @@ internal class MessageInput(
     val offersLater
         get() = editable() && machine.drafts.offersLater(key)
 
+    private val removals = mutableStateMapOf<KeptMessage, Job>()
+
+    val removedKept
+        get() = removals.keys
+
     val kept
         get() = machine.drafts.kept(key)
 
@@ -45,13 +50,21 @@ internal class MessageInput(
         }
     }
 
-    fun changeRemoval(row: KeptMessage, undo: Boolean, done: (Boolean) -> Unit) {
+    fun changeRemoval(row: KeptMessage, undo: Boolean, time: Long, onFailure: () -> Unit) {
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error =
                 if (undo) machine.drafts.undoRemoval(key, row)
                 else machine.drafts.removeKept(key, row)
-            if (error != null) report(error)
-            done(error == null)
+            if (error != null) {
+                report(error)
+                onFailure()
+            } else if (undo) removals.remove(row)?.cancel()
+            else
+                removals[row] =
+                    machine.scope.launch {
+                        delay(time)
+                        removals.remove(row)
+                    }
         }
     }
 

@@ -29,7 +29,21 @@ export function TitleField({
       ref={field}
       aria-label="Session title"
       defaultValue={title}
-      maxLength={maxTitleLength}
+      onInput={({ currentTarget: input }) => {
+        const { value, selectionStart } = input;
+        if (value.length <= maxTitleLength) return;
+        const caret = selectionStart ?? value.length;
+        const prefix = value.slice(0, caret).trimStart();
+        const suffix = value.slice(caret).trimEnd();
+        let remaining = maxTitleLength - Array.from(suffix).length;
+        let end = caret - prefix.length;
+        for (const character of prefix) {
+          if (remaining <= 0) break;
+          end += character.length;
+          remaining--;
+        }
+        if (end < caret) input.setRangeText("", end, caret, "end");
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter") {
           event.preventDefault();

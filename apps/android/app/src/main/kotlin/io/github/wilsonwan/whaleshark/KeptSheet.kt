@@ -10,15 +10,11 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessage) -> Unit) {
-    val removed = remember(input) { mutableStateMapOf<KeptMessage, Job>() }
-    val rows = (input.kept + removed.keys).sortedByDescending { it.at }
-    val scope = rememberCoroutineScope()
+    val removed = input.removedKept
+    val rows = (input.kept + removed).sortedByDescending { it.at }
     val time = undoTime()
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     if (rows.isEmpty()) {
@@ -56,9 +52,7 @@ internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessag
                         Modifier.animateItem().padding(horizontal = sheetMargin),
                         row.at.toString(),
                     ) {
-                        input.changeRemoval(row, undo = true) { saved ->
-                            if (saved) removed.remove(row)?.cancel() else close()
-                        }
+                        input.changeRemoval(row, undo = true, time, close)
                     }
                 else
                     SheetRow(
@@ -79,14 +73,7 @@ internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessag
                                 "remove-${row.at}",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             ) {
-                                input.changeRemoval(row, undo = false) { saved ->
-                                    if (!saved) close()
-                                    else
-                                        removed[row] = scope.launch {
-                                            delay(time)
-                                            removed.remove(row)
-                                        }
-                                }
+                                input.changeRemoval(row, undo = false, time, close)
                             }
                         },
                     )

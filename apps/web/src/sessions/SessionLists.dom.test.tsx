@@ -1031,6 +1031,37 @@ describe("row actions", () => {
   });
 
   describe("rename", () => {
+    test("repeating the same character cannot extend a full title", async () => {
+      const { user, source } = start([session("a", { title: "Old name" })]);
+      const rename = vi.spyOn(source, "rename");
+      row("Old name").focus();
+      await user.keyboard("{F2}");
+      const full = "a".repeat(maxTitleLength);
+      await user.paste(full);
+      await user.keyboard("xx{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", full);
+    });
+
+    test("pasting a title counts each whale as one character", async () => {
+      const { user, source } = start([session("a", { title: "Old name" })]);
+      const rename = vi.spyOn(source, "rename");
+      row("Old name").focus();
+      await user.keyboard("{F2}");
+      const title = "🐋".repeat(60);
+      await user.paste(title);
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", title);
+      await user.keyboard("{F2}{Home}");
+      await user.paste("a".repeat(39) + "🐋extra");
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenLastCalledWith("a", "a".repeat(39) + "🐋" + title);
+      await user.keyboard("{F2}");
+      const full = "🐋".repeat(maxTitleLength);
+      await user.paste(" " + full);
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenLastCalledWith("a", full);
+    });
+
     test("Escape, empty or unchanged text call no action and the row keeps focus, F2 starts it with the title selected, Enter saves the trimmed text, and moving focus away saves no more than the longest title a session can have", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");
