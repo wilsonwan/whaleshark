@@ -66,7 +66,9 @@ export interface WslTransportOptions {
   env: NodeJS.ProcessEnv;
   spawn: Spawn;
   /** Read again for each command: a person can rename a system, or remove it. */
-  system: () => Promise<{ ok: true; system: LinuxSystem } | { ok: false; outcome: FailureOutcome }>;
+  system: (
+    id?: string,
+  ) => Promise<{ ok: true; system: LinuxSystem } | { ok: false; outcome: FailureOutcome }>;
   /** Answers a background attempt without starting Linux for it. */
   known: () => FailureOutcome | undefined;
 }
@@ -82,10 +84,10 @@ export function wslTransport({
   return {
     label: "WSL",
     answerMs,
-    async open(purpose, { kind, root }) {
+    async open(purpose, { kind, root, linuxSystem }) {
       const answer = purpose === "attach" && kind === "background" ? known() : undefined;
       if (answer) return { ok: false, classification: "known", outcome: answer };
-      const chosen = await system();
+      const chosen = await system(linuxSystem);
       if (!chosen.ok) return { ok: false, classification: "system", outcome: chosen.outcome };
       const program = windowsProgram(env, "wsl.exe");
       if (!program)

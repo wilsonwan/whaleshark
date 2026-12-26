@@ -45,7 +45,9 @@ describe.skipIf(!name)(
 
     test("turns systemd on and restarts Linux", async () => {
       await app.until({ state: "not-installed", reason: "no-systemd" });
-      expect(await app.setup.invoke("enableSystemd", "local")).toEqual({ ok: true });
+      expect(await app.setup.invoke("enableSystemd", "local", app.linux.state.chosen)).toEqual({
+        ok: true,
+      });
       await app.until({ state: "not-installed", reason: "missing" });
     });
 
