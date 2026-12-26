@@ -644,9 +644,9 @@ export function Shell({
   useLayoutEffect(() => {
     const opened = tools && !toolsOpened.current;
     toolsOpened.current = tools;
-    if (!opened || !toolsOver) return;
+    if (!toolsOver) return;
     const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
-    if (!pane) return;
+    if (!pane || (!opened && pane.contains(document.activeElement))) return;
     const focusTab = () =>
       pane
         .querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [data-tab-list] button')
@@ -769,7 +769,7 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
-            inert={toolsWide || sidebarOver}
+            inert={toolsWide || toolsOver || sidebarOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
             <TopBar

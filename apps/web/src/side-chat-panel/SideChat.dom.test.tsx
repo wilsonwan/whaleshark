@@ -10,6 +10,7 @@ import {
   createMockSource,
   renderApp,
   resetToolTabs,
+  setWindowSize,
   showView,
   sideReply,
   type MockSource,
@@ -83,6 +84,16 @@ test("the shortcut opens a side chat that answers without a word to the session"
   await waitFor(() => expect(document.activeElement).toBe(field));
   expect(send).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
+});
+
+test("typing continues in side chat when Tools covers the session", async () => {
+  const { user } = await start();
+  await shortcut();
+  const field = await box();
+  await user.type(field, "My");
+  await act(async () => setWindowSize(900));
+  await user.keyboard(" question");
+  expect(field.value).toBe("My question");
 });
 
 test("a side chat keeps a large paste in its text-only box", async () => {

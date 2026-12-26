@@ -104,6 +104,8 @@ describe("stored layout", () => {
     toggleTools();
     const shown = () => sidebarShown(getLayout().state, getLayout().window);
     setWindowSize(1100);
+    expect(shown()).toBe(true);
+    setWindowSize(1000);
     expect(shown()).toBe(false);
     expect(stored()).toMatchObject({ sidebar: true, tools: true });
     setWindowSize(1440);

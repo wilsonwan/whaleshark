@@ -186,7 +186,7 @@ function TabList({ tabs, open }: OpenableTabs) {
       role="group"
       aria-labelledby={heading}
       data-tab-list
-      className="m-auto flex w-65 max-w-full flex-col gap-0.5 p-2"
+      className="m-auto flex min-h-0 w-65 max-w-full flex-col gap-0.5 overflow-y-auto p-2"
     >
       <h2 id={heading} className="px-2 pb-2 text-ui font-semibold">
         Open beside the session
