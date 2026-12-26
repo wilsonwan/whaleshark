@@ -58,6 +58,20 @@ class SessionSwipeTest : ShellFixture() {
     }
 
     @Test
+    fun swipingAParentWaitsForConfirmationAndCanBeCancelled() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s2").sessionData { put("parent", "s1") })
+        flush()
+        swipe(-0.8f)
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        tag("confirm-archive").assertExists()
+        dismissSheet()
+        flush()
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        row().assertIsDisplayed()
+    }
+
+    @Test
     fun aShortSwipeDoesNothing() = runTest {
         val fake = openList()
         val rest = left()

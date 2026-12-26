@@ -187,10 +187,16 @@ internal fun SessionItem(
         remember(row.session, row.run, section) {
             swipeSides(row.choices(section), row.session.running)
         }
+    val phone = LocalPhoneSettings.current
     fun act(action: RowAction, finished: (Boolean) -> Unit) {
         val on = target()
         if (action == RowAction.SNOOZE) {
             menu.value = RowMenu(source, row, section, on, MenuStep.SNOOZE)
+        } else if (
+            action == RowAction.ARCHIVE && phone.askArchive && on?.archiveWarning() != null
+        ) {
+            finished(false)
+            menu.value = RowMenu(source, row, section, on, MenuStep.ARCHIVE)
         } else if (on == null) finished(false)
         else on.machine.rowActions.choose(on, action, finished = finished)
     }

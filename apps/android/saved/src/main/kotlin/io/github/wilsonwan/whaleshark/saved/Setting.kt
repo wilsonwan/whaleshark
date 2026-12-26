@@ -107,6 +107,7 @@ object Settings {
     val rawSvg = yesNo("files.svg", false)
 
     val theme = word("theme", "system", "system", "light", "dark")
+    val askArchive = yesNo("ask.archive", true)
     val waitForEnd = yesNo("sessions.waitForEnd", false)
     val fetchFirst = yesNo("newSession.fetchFirst", true)
 
@@ -217,6 +218,7 @@ object Settings {
     internal val all =
         (listOf(
                 theme,
+                askArchive,
                 waitForEnd,
                 fetchFirst,
                 sidebarOrder,
@@ -312,7 +314,6 @@ object SettingNames {
                 "forge.pullRequests",
                 "forge.issues",
                 "usage.figures",
-                "ask.archive",
                 "ask.deleteAutomation",
                 "ask.stopAgent",
                 "ask.closeTerminal",
