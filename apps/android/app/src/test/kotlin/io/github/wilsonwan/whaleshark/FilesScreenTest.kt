@@ -20,6 +20,13 @@ class FilesScreenTest : ShellFixture() {
         compose.waitForIdle()
     }
 
+    /** Markdown is read on another thread, which takes real time. */
+    private fun TestScope.waitForText(text: String) =
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+
     private fun TestScope.enter() {
         tap("session-s1")
         settle()
@@ -66,7 +73,7 @@ class FilesScreenTest : ShellFixture() {
         tap("back")
         tap("entry-3")
         settle()
-        compose.awaitNodes(hasText("Flowers"))
+        waitForText("Flowers")
         tap("back")
         tag("file-query").performTextInput("Rose")
         tag("file-query").performImeAction()
@@ -93,7 +100,7 @@ class FilesScreenTest : ShellFixture() {
         settle()
         settle()
         tag("file-shown").assertIsSelected()
-        compose.awaitNodes(hasText("Two"))
+        waitForText("Two")
         compose.onNodeWithText("One").assertExists()
         assertEquals(listOf(null, JsonPrimitive(7)), fake.params("files.read").map { it["offset"] })
     }

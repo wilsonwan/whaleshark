@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import io.github.wilsonwan.whaleshark.watch.sessionData
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -44,8 +45,7 @@ class NextRequestTest : ShellFixture() {
         flush()
         assertEquals("s1", selected)
         gate.complete(Unit)
-        flush()
-        assertEquals("s2", selected)
+        waitFor { selected == "s2" }
         assertEquals(1, fake.params("sessions.send").size)
     }
 
@@ -69,8 +69,8 @@ class NextRequestTest : ShellFixture() {
         tap("session-s1")
         flush()
         sendAndGo()
+        waitFor { selected == "s3" }
         flush()
-        assertEquals("s3", selected)
         tag("message").assertTextContains("Keep this")
         tag("undo-went-back").assertIsEnabled()
     }
@@ -81,10 +81,17 @@ class NextRequestTest : ShellFixture() {
         tap("session-s1")
         flush()
         sendAndGo()
+        waitFor { fake.params("sessions.send").size == 1 }
         flush()
-        assertEquals(1, fake.params("sessions.send").size)
         assertEquals("s1", selected)
     }
+
+    /** A message is kept on the disk before it goes, which takes real time. */
+    private fun TestScope.waitFor(condition: () -> Boolean) =
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            condition()
+        }
 
     private fun sendAndGo() {
         tag("message").performTextReplacement("Continue")
@@ -471,6 +478,7 @@ class NextRequestTest : ShellFixture() {
         tag("session-s").assertIsSelected()
         assertOthersWait(1)
         if (send) sendAndGo() else goToNext()
+        if (send) waitFor { office.params("sessions.send").size == 1 }
         flush()
         assertEquals(if (send) 1 else 0, office.params("sessions.send").size)
         tag("choice-0").assertIsDisplayed()

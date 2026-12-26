@@ -257,7 +257,7 @@ test.each(["Ask about this", "Ask in side chat"])(
     const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
     markWords(review.getByText("Bigger digits"));
     await user.click(review.getByRole("button", { name: action }));
-    expect(view()).toEqual({ kind: "session", id: "pairing" });
+    await waitFor(() => expect(view()).toEqual({ kind: "session", id: "pairing" }));
     const target =
       action === "Ask about this"
         ? screen
