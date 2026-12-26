@@ -42,10 +42,10 @@ export function askForAutomation(machine: string) {
 export const automationRequest = (text: string) =>
   text ? "Make an automation: " + text : "Make an automation.";
 
-const pending = new WeakSet<ReturnType<Draft["read"]>>();
+const pending = new WeakSet<object>();
 
 export function pendingStart(draft: Draft) {
-  return pending.has(draft.read());
+  return pending.has(draft.revision);
 }
 
 let attempt = 0;
@@ -93,11 +93,11 @@ export async function startNewSession(
   const machine = machineOf(connection);
   const origin = writtenOn ?? machine;
   const draft = draftFor(newSessionKey, origin);
-  const original = draft.read();
+  const original = draft.revision;
   if (pending.has(original)) return null;
   const mine = ++attempt;
-  const { issue, from } = original;
-  const files = readyFiles(original.chips);
+  const { issue, from, chips } = draft.read();
+  const files = readyFiles(chips);
   const key = newKey();
   const at = Date.now();
   pending.add(original);
@@ -114,7 +114,7 @@ export async function startNewSession(
     throw error;
   } finally {
     pending.delete(original);
-    if (mine !== attempt && newMachine() === origin && draft.read() === original) remember({});
+    if (mine !== attempt && newMachine() === origin && draft.revision === original) remember({});
   }
   if (mine === attempt && request.worktree && connection !== source.getConnection()) {
     remember({ starting: false });
@@ -153,13 +153,14 @@ export async function startNewSession(
     draftFor(id, machine).update({ copied: outcome.copied });
 
   let revision = original;
-  const unchanged = () => isCurrentDraft(origin, newSessionKey, draft) && draft.read() === revision;
+  const unchanged = () =>
+    isCurrentDraft(origin, newSessionKey, draft) && draft.revision === revision;
   const clearOriginal = () => {
     if (source.forMachine && unchanged()) draft.update({ chips: [], text: "", failure: null });
   };
   if (failure && unchanged()) {
     draft.update({ failure: failure.message, chips: uploaded(files, failure) });
-    revision = draft.read();
+    revision = draft.revision;
   }
   if (mine !== attempt) {
     if (!failure) clearOriginal();

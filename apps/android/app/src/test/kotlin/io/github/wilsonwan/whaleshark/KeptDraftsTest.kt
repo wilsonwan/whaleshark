@@ -210,6 +210,37 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun retriesAfterStorageRecoversWithoutAnotherEdit() = runBlocking {
+        val drafts = load()
+        drafts[inSession] = Draft("Unsent")
+        assertTrue(folder.createNewFile())
+        val saving = launch { drafts.keep() }
+        withTimeout(5000) { while (!drafts.background.failed) delay(5) }
+        assertTrue(folder.delete())
+        withTimeout(5000) { while (drafts.background.failed) delay(5) }
+        saving.cancelAndJoin()
+        assertEquals("Unsent", load()[inSession].text)
+    }
+
+    @Test
+    fun discardingWhileStorageIsUnavailableRemovesTheEarlierVersion() = runBlocking {
+        DraftFiles { phone.root }.write(SavedDraft(inSession, "Earlier"))
+        val drafts = load()
+        val away = phone.root.resolve("away")
+        assertTrue(folder.renameTo(away))
+        assertTrue(folder.createNewFile())
+        drafts[inSession] = Draft("Unsent")
+        val saving = launch { drafts.keep() }
+        withTimeout(5000) { while (!drafts.background.failed) delay(5) }
+        drafts[inSession] = Draft()
+        assertTrue(folder.delete())
+        assertTrue(away.renameTo(folder))
+        withTimeout(5000) { while (drafts.background.failed) delay(5) }
+        saving.cancelAndJoin()
+        assertTrue(load()[inSession].empty)
+    }
+
+    @Test
     fun aCompleteTemporaryDraftIsDiscarded() {
         DraftFiles { phone.root }.write(SavedDraft(inSession, "unfinished"))
         val temporary = folder.resolve("draft1.tmp")

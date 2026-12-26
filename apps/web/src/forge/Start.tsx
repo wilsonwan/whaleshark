@@ -105,14 +105,14 @@ export function useProposal(verify?: Verify, pull?: Pull) {
     if (prepare.pending() || confirming.current || !current()) return;
     setProblem(undefined);
     const draft = draftFor(newSessionKey, machine);
-    const initial = draft.read();
+    const initial = draft.revision;
     const remembered = memoryFor(machine).draft;
     function blocked() {
       const reason = proposalBlocked(machine);
       if (reason) return reason;
       if (
         !isCurrentDraft(machine, newSessionKey, draft) ||
-        initial !== draft.read() ||
+        initial !== draft.revision ||
         remembered !== memoryFor(machine).draft
       )
         return "The message in New session has changed. Try again.";

@@ -6,8 +6,6 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -430,15 +428,16 @@ internal class Drafts(
         if (warning.isEmpty()) warnings.remove(key) else warnings[key] = warning.joinToString(" ")
     }
 
+    val background = DraftSaving()
+
     /** Saves each change from here on, shortly after it was made. Call it after [load]. */
     suspend fun keep() {
         val files = files ?: return
-        snapshotFlow(::toSave).conflate().collect {
+        background.keep(snapshotFlow(::toSave)) {
             saving.withLock {
                 val next = toSave()
                 withContext(Dispatchers.IO) { save(files, next) }
             }
-            delay(SAVE_PAUSE)
         }
     }
 
@@ -481,15 +480,25 @@ internal class Drafts(
     }
 
     private fun save(files: DraftFiles, next: Map<DraftKey, SavedDraft>) {
-        for (key in written.keys - next.keys) files.delete(key)
-        written = written.filterKeys { it in next }
+        var failure: IOException? = null
+        for (key in written.keys - next.keys) {
+            try {
+                files.delete(key)
+                written -= key
+            } catch (error: IOException) {
+                failure = error
+            }
+        }
         for ((key, draft) in next) {
             if (written[key] == draft) continue
             try {
                 files.write(draft)
                 written += key to draft
-            } catch (_: IOException) {}
+            } catch (error: IOException) {
+                failure = error
+            }
         }
+        failure?.let { throw it }
     }
 
     /** The connection of the new session written last, or null. */
@@ -656,7 +665,6 @@ internal class Drafts(
 }
 
 internal const val MOST_DRAFTS = 100
-private const val SAVE_PAUSE = 300L
 internal const val HIDDEN_IN_DRAFT =
     "A key in this message was not kept. Add it again before you send it."
 

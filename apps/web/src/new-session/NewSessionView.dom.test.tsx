@@ -45,10 +45,33 @@ import { draftFor, resetDrafts, uploaded } from "../composer/drafts";
 import { createWorkspace } from "../machines/workspace";
 import { sampleBases } from "../sessions/mock-worktrees";
 import { machinesConnected } from "../test/connections";
-import { chooseTarget, startNewSession } from "./start";
+import { chooseTarget, pendingStart, startNewSession } from "./start";
 import { newSessionKey, remember, resetNewSession } from "./memory";
 
 beforeEach(useFastClock);
+
+test("draft recovery during a desktop start leaves the sent message cleared", async () => {
+  resetNewSession();
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  vi.spyOn(source, "startSession").mockResolvedValue({ outcome: "started", session: "late" });
+  const draft = draftFor(newSessionKey, "local");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  draft.update({ text: "Build" });
+  write.mockRestore();
+  const start = startNewSession(
+    { ...source, forMachine: () => source },
+    { project: "p1", agent: "a", text: "Build", mode: null, model: null, thinkingLevel: null },
+    vi.fn(),
+  );
+  vi.advanceTimersByTime(5000);
+  const pending = pendingStart(draft);
+  await start;
+  source.put({ sessions: [session("late", { project: "p1" })] });
+  expect(draft.read().text).toBe("");
+  expect(pending).toBe(true);
+});
 
 async function switchBeforeReply(outcome: StartOutcome) {
   resetNewSession();

@@ -181,7 +181,7 @@ open class WhalesharkApp : Application() {
             AutomationForms(AutomationFormFile { noBackupFilesDir }),
             Outbox(OutboxFiles { noBackupFilesDir }),
         )
-    private val forgeForms = ForgeFormFile { noBackupFilesDir }
+    internal val forgeForms = ForgeFormFile { noBackupFilesDir }
     private val recentModels = RecentModels(scope, this)
     private val keptChoices = KeptChoices(scope, this)
     private val comments = KeptComments(scope, this)
