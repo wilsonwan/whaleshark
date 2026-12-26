@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 
 export type View =
   | ForgeView
+  | { kind: "settings" }
   | { kind: "usage" }
   | { kind: "coming-soon"; feature: ComingSoonFeature }
   | { kind: "schedules"; machine: string; id?: string }
@@ -39,6 +40,7 @@ export const historyLimit = 50;
 const newView: View = { kind: "new" };
 
 export function sameView(a: View, b: View) {
+  if (a.kind === "settings") return b.kind === "settings";
   if (a.kind === "usage") return b.kind === "usage";
   if (a.kind === "missions") return b.kind === "missions";
   if (a.kind === "mission") return b.kind === "mission" && a.machine === b.machine && a.id === b.id;
@@ -71,8 +73,18 @@ export function currentView(history: ViewHistory): View {
 }
 
 /** The view a person sees behind what is open. Getting started lies over the view before it. */
-export function seenView({ views, index }: ViewHistory): View {
-  return views.slice(0, index + 1).findLast((view) => view.kind !== "start") ?? newView;
+export function seenView({ views, index }: ViewHistory, behindSettings = false): View {
+  return (
+    views
+      .slice(0, index + 1)
+      .findLast((view) => view.kind !== "start" && !(behindSettings && view.kind === "settings")) ??
+    newView
+  );
+}
+
+/** The workspace whose computer Settings applies to and which a reload can restore. */
+export function workingView(history: ViewHistory): View {
+  return seenView(history, true);
 }
 
 /** Shows a view. The views ahead are dropped, and the oldest past the limit. */

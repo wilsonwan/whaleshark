@@ -138,7 +138,7 @@ test("says what a hub with MCP servers sees, and names an earlier one that ran s
   const before = within(page.getByRole("region", { name: "MCP servers on Desk" }));
   expect(before.getByText(/^2 MCP servers ran there for your other computers/)).toBeTruthy();
   await user.click(before.getByRole("button", { name: "Show them" }));
-  expect(await screen.findByRole("dialog", { name: "MCP servers" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "MCP servers" })).toBeTruthy();
 });
 
 test("one switch reaches the computers through the hub, and one of them can be left out", async () => {

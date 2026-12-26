@@ -422,14 +422,6 @@
   mask-image: linear-gradient(to top, transparent, var(--text-primary) calc(var(--spacing) * 24));
 }
 
-@utility settings-layer {
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  width: min(1280px, 100vw - 40px);
-  height: calc(90dvh - 40px);
-}
-
 @utility sheet {
   overflow: hidden;
   border: 1px solid light-dark(transparent, var(--border-subtle));

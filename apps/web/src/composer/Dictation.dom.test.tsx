@@ -602,7 +602,7 @@ test("the line about where speech goes leads to the setting", async () => {
   elsewhere("dictation.with", "cloud");
   await click("Dictate");
   await act(async () => fireEvent.click(within(bar()).getByText("Dictation settings")));
-  expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Dictation" })).toBeTruthy();
 });
 
 test("where speech goes is not told when it was chosen on this device", async () => {
@@ -680,7 +680,7 @@ test("cloud skips the local download, uses the actual provider and sends once, a
   expect(announced()).toContain("No access." + "🐳".repeat(290));
   expect(announced()).not.toContain("🐳".repeat(291));
   await click("Dictation settings");
-  expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Dictation" })).toBeTruthy();
   expect(download).not.toHaveBeenCalled();
 });
 
@@ -1023,10 +1023,10 @@ describe("away from its box", () => {
     act(() => source.put({ sessions: [session("a", { title: "Repair the login" })] }));
     expect(away()?.textContent).toContain("Repair the login");
     act(() => openSettings("general"));
-    const settings = await screen.findByRole("dialog", { name: "General" });
-    expect(settings.contains(away())).toBe(true);
+    const settings = await screen.findByRole("group", { name: "General" });
+    expect(away()?.textContent).toContain("Listening");
     fireEvent.keyDown(settings, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "General" })).toBeNull());
     expect(away()?.textContent).toContain("Listening");
     await act(async () => fireEvent.click(inAway("Go back")));
     expect(away()).toBeNull();
@@ -1043,23 +1043,23 @@ describe("away from its box", () => {
     await setup();
     await click("Dictate");
     act(() => openSettings("general"));
-    await screen.findByRole("dialog", { name: "General" });
+    await screen.findByRole("group", { name: "General" });
     await act(async () => fireEvent.click(inAway("Go back")));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "General" })).toBeNull());
     expect(away()).toBeNull();
     expect(document.activeElement).toBe(field());
     hearing();
   });
 
-  test("the bar shows over the list of settings pages too, where a narrow window shows only that", async () => {
+  test("the bar shows over the list of settings pages too, when the narrow picker is open", async () => {
     await setup();
     const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
     await click("Dictate");
     act(() => openSettings("general"));
-    await screen.findByRole("dialog", { name: "General" });
+    await screen.findByRole("group", { name: "General" });
     await click("All settings");
-    const list = await screen.findByRole("navigation", { name: "Settings pages" });
-    expect(list.contains(away())).toBe(true);
+    await screen.findByRole("navigation", { name: "Settings pages" });
+    expect(away()?.textContent).toContain("Listening");
     width.mockRestore();
   });
 
@@ -1740,7 +1740,7 @@ describe("where dictation runs", () => {
     await click("Connect");
     expect(retry).toHaveBeenCalledExactlyOnceWith(remote);
     await click("Choose another");
-    expect(await screen.findByRole("dialog", { name: "Dictation" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Dictation" })).toBeTruthy();
   });
 });
 

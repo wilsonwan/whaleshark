@@ -1,4 +1,8 @@
 export {
+  canGoBack,
+  replaceView,
+  resetHistory,
+  subscribeHistory,
   closeStart,
   currentView,
   getHistory,

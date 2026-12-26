@@ -150,7 +150,7 @@ test("the session row, the project picker and the projects page show each projec
   expect(iconIn(row)).toBe(picture);
 
   act(() => openSettings("projects"));
-  const page = await screen.findByRole("dialog", { name: "Folders" });
+  const page = await screen.findByRole("group", { name: "Folders" });
   const rows = [...page.querySelectorAll("[data-project-id]")];
   expect(rows.map(iconIn)).toEqual([picture, "O"]);
   expect(within(page).getByText("orchard")).toBeTruthy();

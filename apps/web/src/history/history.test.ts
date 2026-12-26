@@ -4,6 +4,7 @@ import {
   historyLimit,
   initialHistory,
   seenView,
+  workingView,
   withBack,
   withoutMissing,
   withoutStart,
@@ -20,6 +21,21 @@ function through(...views: View[]): ViewHistory {
 }
 
 describe("history of views", () => {
+  test("settings keeps the workspace and its computer through Getting started and Back", () => {
+    const view = { kind: "schedules", machine: "other" } as const;
+    const history = through(
+      view,
+      { kind: "start" },
+      { kind: "settings" },
+      { kind: "settings" },
+      open("b"),
+    );
+    const back = withBack(history);
+    expect(seenView(back)).toEqual({ kind: "settings" });
+    expect(workingView(back)).toEqual(view);
+    expect(currentView(withBack(back))).toEqual({ kind: "start" });
+  });
+
   test("holds at most 50 views, dropping the oldest", () => {
     const ids = Array.from({ length: 60 }, (_, index) => String(index));
     const history = through(...ids.map(open));

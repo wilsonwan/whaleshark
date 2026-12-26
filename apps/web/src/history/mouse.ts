@@ -9,14 +9,18 @@ const mouseButtons: Record<number, string> = { 3: "history.back", 4: "history.fo
 /**
   Goes back or forward on the mouse's back and forward buttons, anywhere in the window. The
   browser's own action on them is prevented, so the document never navigates. While the
-  palette, the settings window or Getting started is open, they do nothing.
+  palette, a dialog or Getting started is open, they do nothing.
 */
 export function handleMouseButton(event: MouseEvent) {
   const id = mouseButtons[event.button];
   if (!id) return;
   event.preventDefault();
   if (event.type !== "mouseup" || overlayOpen()) return;
-  if (currentView(getHistory()).kind === "start") return;
+  if (
+    currentView(getHistory()).kind === "start" ||
+    document.querySelector('[role="dialog"],[role="alertdialog"]')
+  )
+    return;
   runCommand(commandById(id));
 }
 

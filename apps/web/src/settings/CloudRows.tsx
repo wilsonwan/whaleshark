@@ -147,7 +147,7 @@ export function MissingLine({
         size="small"
         className="mt-1.5"
         onClick={(event) => {
-          const page = event.currentTarget.closest<HTMLElement>('[role="dialog"]');
+          const page = event.currentTarget.closest<HTMLElement>("[data-settings-page]");
           revealSetting(() => page, missingRows[missing]);
         }}
       >

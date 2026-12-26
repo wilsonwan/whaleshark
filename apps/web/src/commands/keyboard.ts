@@ -6,10 +6,7 @@ import { commandForKey, runCommand } from "./registry";
 
 /**
   Runs the command whose shortcut was pressed, wherever the focus is. A shortcut is
-  consumed even when its command cannot run, so the browser does not act on it. While the
-  palette, the settings window, the Add project dialog or Getting started is open, shortcuts do nothing, except
-  that the palette's own shortcut closes it, and that the settings window goes to the page of a
-  shortcut that opens one.
+  consumed even when its command cannot run, so the browser does not act on it.
 */
 export function handleShortcut(event: KeyboardEvent) {
   if (getOverlays().settings === "shortcuts" && document.querySelector("[data-record-shortcut]"))
@@ -54,15 +51,13 @@ export function handleShortcut(event: KeyboardEvent) {
     if (command.id === "palette.open") closePalette();
     return;
   }
-  const onlySettings =
-    overlays.settings !== null &&
-    document.querySelectorAll('[role="dialog"]:not([data-ending-style])').length === 1;
-  if (onlySettings && command.id.startsWith("settings.")) {
-    runCommand(command);
+  if (overlays.cleanup || overlays.addProject !== null) return;
+  if (currentView(getHistory()).kind === "start" && !command.id.startsWith("settings.")) return;
+  if (
+    overlays.settings &&
+    document.querySelector('[role="dialog"]:not([data-ending-style]),[role="alertdialog"]')
+  )
     return;
-  }
-  if (currentView(getHistory()).kind === "start") return;
-  if (overlays.cleanup || overlays.settings !== null || overlays.addProject !== null) return;
   runCommand(command);
 }
 

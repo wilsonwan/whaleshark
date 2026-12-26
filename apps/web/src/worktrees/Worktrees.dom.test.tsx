@@ -578,7 +578,7 @@ describe("cleaning up worktrees", () => {
     expect(dialog().textContent).not.toContain("Session a");
     await user.click(within(dialog()).getByText("Close"));
     await waitFor(() => expect(document.activeElement).toBe(opener));
-    expect(screen.getByRole("dialog", { name: "Worktrees" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Worktrees" })).toBeTruthy();
     expect(clean).not.toHaveBeenCalled();
   });
 

@@ -81,7 +81,7 @@ function setup(
 
 async function settings() {
   openConnections();
-  return within(await screen.findByRole("dialog", { name: "Connections" }));
+  return within(await screen.findByRole("group", { name: "Connections" }));
 }
 test("install state and failure are shared between the notice and local settings", async () => {
   const { user, result, install } = setup(offline);

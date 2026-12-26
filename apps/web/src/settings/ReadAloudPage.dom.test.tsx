@@ -23,7 +23,7 @@ async function openPage(groqKey?: KeySharing) {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });
   act(() => openSettings("read-aloud"));
-  const page = await screen.findByRole("dialog", { name: "Read aloud" });
+  const page = await screen.findByRole("group", { name: "Read aloud" });
   await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0");
   const source = workspace.tools.get("local")!.readAloud;
   if (groqKey) shareGroqKey(source, groqKey);

@@ -55,5 +55,11 @@ export function hideToolsPane() {
   updateLayout((state) => withTools(state, false));
 }
 
-const ownPane: ReadonlySet<View["kind"]> = new Set(["forge", "schedules", "missions", "mission"]);
+const ownPane: ReadonlySet<View["kind"]> = new Set([
+  "forge",
+  "schedules",
+  "missions",
+  "mission",
+  "settings",
+]);
 export const toolsPaneFits = (view: View) => !ownPane.has(view.kind);

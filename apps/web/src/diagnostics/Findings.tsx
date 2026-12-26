@@ -26,6 +26,7 @@ function useAskAgent() {
     setProblem(reason);
     if (reason) return;
     const propose = () => {
+      setReplacing(undefined);
       closeSettings();
       proposeMessage(source, machine, undefined, { text });
     };

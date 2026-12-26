@@ -473,7 +473,7 @@ describe("removing a project", () => {
 
   async function openFromSettings(user: ReturnType<typeof renderApp>["user"]) {
     act(() => openSettings("projects"));
-    const projects = await screen.findByRole("dialog", { name: "Folders" });
+    const projects = await screen.findByRole("group", { name: "Folders" });
     await user.click(within(projects).getByRole("button", { name: "Actions for Alpha" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }));
     return screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
@@ -530,7 +530,7 @@ describe("removing a project", () => {
     );
     expect(remove).not.toHaveBeenCalled();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Folders" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Folders" })).toBeNull());
 
     await user.click(screen.getByRole("button", { name: "Actions for Alpha" }));
     await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }));
@@ -542,7 +542,7 @@ describe("removing a project", () => {
     expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
     act(() => openSettings("projects"));
-    const projects = await screen.findByRole("dialog", { name: "Folders" });
+    const projects = await screen.findByRole("group", { name: "Folders" });
     expect(within(projects).queryByText("Alpha")).toBeNull();
     expect(within(projects).getByText("Beta")).toBeTruthy();
   });

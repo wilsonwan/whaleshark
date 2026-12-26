@@ -399,9 +399,9 @@ describe("the send and stop buttons", () => {
     await user.click(row);
     expect(document.activeElement).toBe(row);
     await user.keyboard("{Control>},{/Control}");
-    await screen.findByRole("dialog");
+    await screen.findByRole("group", { name: "General" });
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "General" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(row));
   });
 });

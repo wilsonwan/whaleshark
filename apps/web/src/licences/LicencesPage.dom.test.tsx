@@ -34,7 +34,7 @@ test("Settings search finds the page, its search narrows the list, an entry open
   act(() => openSettings("general"));
   await user.type(await screen.findByRole("searchbox", { name: "Search settings" }), "licences");
   await user.click(screen.getByRole("button", { name: "Open source licences" }));
-  const page = within(await screen.findByRole("dialog", { name: "Open source licences" }));
+  const page = within(await screen.findByRole("group", { name: "Open source licences" }));
   const search = await page.findByRole("searchbox", { name: "Search licences" });
   const names = () =>
     page.getAllByRole("button", { expanded: false }).map((row) => row.textContent);
@@ -60,7 +60,7 @@ test("Settings search finds the page, its search narrows the list, an entry open
   );
   expect(page.getByRole("link", { name: "Licence terms" })).toBeTruthy();
   await user.click(page.getByRole("button", { name: "Back to About" }));
-  const about = await screen.findByRole("dialog", { name: "About" });
+  const about = await screen.findByRole("group", { name: "About" });
   const row = about.querySelector<HTMLElement>('[data-setting-name="Open source licences"]')!;
   await waitFor(() =>
     expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Open" })),

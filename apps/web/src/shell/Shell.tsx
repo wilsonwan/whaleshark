@@ -1,8 +1,8 @@
 import { releaseKind } from "../../../../scripts/release-manifest";
 import { MoveDialogs } from "../session-move";
-import { AwayBar, useAsk } from "../composer";
+import { AwayBar, composerOf, focusComposer, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
-import { overlayOpen, useOverlays } from "./overlays";
+import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import { setToolsWide, useToolsWide } from "./tools-wide";
 import { Forge, type ForgeNavigation } from "../forge";
@@ -36,7 +36,7 @@ import {
   Settings,
   Plus,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands/registry";
 import { ConnectionButton, useDesktop } from "../connection";
 import { Badge } from "../ui/Badge";
@@ -46,7 +46,11 @@ import { useMachines } from "../machines/context";
 import {
   canGoBack,
   canGoForward,
+  currentView,
+  getHistory,
+  subscribeHistory,
   seenView,
+  workingView,
   useHistory,
   showView,
   type View,
@@ -124,7 +128,10 @@ function useLeaveOnEscape(over: boolean, leave: () => void) {
   useEffect(() => {
     if (!over) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) leave();
+      if (event.key === "Escape" && !event.defaultPrevented && !overlayOpen()) {
+        event.preventDefault();
+        leave();
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -474,6 +481,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
               <Settings />
             </Marked>
           }
+          aria-current={view.kind === "settings" ? "page" : undefined}
+          className={view.kind === "settings" ? openInSidebar + " text-primary!" : undefined}
           shortcut={settings.shortcut}
           onClick={() => runCommand(settings)}
         />
@@ -491,10 +500,8 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   );
 }
 
-function useShownSession() {
-  const history = useHistory();
+function useShownSession(view: View) {
   const state = useSourceState();
-  const view = seenView(history);
   if (view.kind !== "session") return null;
   const session = state?.sessions.find((candidate) => candidate.id === view.id);
   return session
@@ -522,6 +529,8 @@ function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
       return "Projects";
     case "mission":
       return <MissionTitle view={view} />;
+    case "settings":
+      return "Settings";
     case "usage":
       return "Usage";
     case "coming-soon":
@@ -570,12 +579,14 @@ function AskingTerminals({ session }: { session: Session | null }) {
 }
 
 export function Shell({
+  settings,
   forge,
   gitFor,
   directory,
   desktopWindow,
   pages,
 }: {
+  settings: ReactNode;
   forge?: ForgeNavigation;
   gitFor?: (machine: string) => import("../git/source").GitSource;
   directory?: SessionSource;
@@ -583,14 +594,16 @@ export function Shell({
   pages?: DesktopPages;
 }) {
   const { state, window } = useLayout();
-  const { settings } = useOverlays();
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
   const [grouping] = useSavedSetting("sidebar.grouping");
   const needsYouListed = needsYouFirst || grouping === "state";
   const desktop = desktopWindow !== undefined;
   const root = useRef<HTMLDivElement>(null);
-  const shown = useShownSession();
-  const view = seenView(useHistory());
+  const history = useHistory();
+  const view = seenView(history);
+  const workspace = workingView(history);
+  const context = useShownSession(workspace);
+  const shown = view.kind === "settings" ? null : context;
   const scope = useSource();
   const { machines, loaded } = useMachines();
   const { instance, localServer, update } = useDesktop();
@@ -637,6 +650,23 @@ export function Shell({
   useLeaveOnEscape(toolsOver, closeOverTools);
   useLeaveOnEscape(sidebarOver, closeSidebarOver);
   useEffect(closeSidebarOver, [view]);
+  const focusComposerOnReturn = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (view.kind !== "session") return;
+    return subscribeHistory(() => {
+      if (
+        currentView(getHistory()).kind === "settings" &&
+        composerOf(view.id) === document.activeElement
+      )
+        focusComposerOnReturn.current = view.id;
+    });
+  }, [view]);
+  useLayoutEffect(() => {
+    if (view.kind === "settings") return;
+    if (view.kind === "session" && focusComposerOnReturn.current === view.id)
+      focusComposer(view.id);
+    focusComposerOnReturn.current = null;
+  }, [view]);
   useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
@@ -699,7 +729,7 @@ export function Shell({
             </div>
           </SourceProvider>
         )}
-        {settings === null && <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />}
+        <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
@@ -718,7 +748,7 @@ export function Shell({
                     {!small && <HistoryButtons />}
                   </>
                 )}
-                {client ? null : shown ? (
+                {client && view.kind !== "settings" ? null : shown ? (
                   <>
                     <PageTitle
                       title={<HeaderTitle session={shown.session} />}
@@ -779,7 +809,12 @@ export function Shell({
               </div>
             </TopBar>
             <header.Provider value={header.places}>
-              {client ? (
+              {settings}
+              {workspace.kind === "schedules" && !client ? (
+                <Activity mode={view.kind === "settings" ? "hidden" : "visible"}>
+                  <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
+                </Activity>
+              ) : view.kind === "settings" ? null : client ? (
                 loaded ? (
                   <FirstConnection />
                 ) : null
@@ -798,8 +833,6 @@ export function Shell({
                 <Bots />
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
-              ) : view.kind === "schedules" ? (
-                <SchedulesView key={scope.routeKey ?? view.machine} view={view} />
               ) : view.kind === "missions" ? (
                 <SourceProvider source={directory ?? scope}>
                   <MissionsPage />
@@ -852,12 +885,14 @@ export function Shell({
               fill={toolsWide}
               sheet
             >
-              <ToolsPane
-                session={shown?.session ?? null}
-                shown={tools}
-                desktop={desktop}
-                controls={tools ? cluster : null}
-              />
+              <Activity mode={view.kind === "settings" ? "hidden" : "visible"}>
+                <ToolsPane
+                  session={context?.session ?? null}
+                  shown={state.tools && toolsPaneFits(workspace)}
+                  desktop={desktop}
+                  controls={tools ? cluster : null}
+                />
+              </Activity>
             </Region>
           </div>
         </div>
@@ -881,13 +916,13 @@ export function Shell({
           size={sizes.bottomHeight}
           sheet
         >
-          {state.bottom ? <AskingTerminals session={shown?.session ?? null} /> : null}
+          {state.bottom ? <AskingTerminals session={context?.session ?? null} /> : null}
         </Region>
       </div>
     </div>
   );
   return (
-    <PageProvider desktop={pages} session={shown?.session ?? null}>
+    <PageProvider desktop={pages} session={context?.session ?? null}>
       <HelpDialogs />
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>

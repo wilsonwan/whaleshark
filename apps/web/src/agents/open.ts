@@ -25,9 +25,9 @@ function publish(next: Place) {
 }
 
 subscribeOverlays(() => {
-  const { settings } = getOverlays();
-  if (settings === null) publish(start);
-  else if (settings !== "agents") publish({ ...place, agent: null, focus: null });
+  const { lastSettings } = getOverlays();
+  if (!lastSettings) publish(start);
+  else if (lastSettings !== "agents") publish({ ...place, agent: null, focus: null });
 });
 
 function subscribe(listener: () => void) {
@@ -37,7 +37,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Where the agents page is. It starts anew each time Settings opens. */
+/** Where the agents page is. */
 export const useAgentsPlace = () =>
   useSyncExternalStore(
     subscribe,

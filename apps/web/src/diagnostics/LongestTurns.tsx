@@ -1,7 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { took, turnParts, type LongTurn } from "@whaleshark/protocol";
 import { openSession, sessionTitle, useSource, useSourceState } from "../sessions";
-import { closeSettings } from "../shell";
 import { Button } from "../ui/Button";
 import type { Merged } from "./merge";
 import { partColour } from "./parts";
@@ -104,13 +103,7 @@ function Turn({
         <div id={steps} className="flex flex-col items-start gap-3 px-3.5 pt-2 pb-3 *:first:w-full">
           <Steps turn={turn} />
           {session && (
-            <Button
-              size="small"
-              onClick={() => {
-                closeSettings();
-                openSession(source, session);
-              }}
-            >
+            <Button size="small" onClick={() => openSession(source, session)}>
               Open the session
             </Button>
           )}

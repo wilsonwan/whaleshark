@@ -42,7 +42,7 @@ describe("shortcuts", () => {
     await user.keyboard(bottom);
     expect(getLayout().state.bottom).toBe(true);
     await user.keyboard(settings);
-    expect(await screen.findByRole("dialog", { name: "General" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "General" })).toBeTruthy();
   });
 
   test("while the palette is open, shortcuts do nothing but are still consumed, and Ctrl+K closes it", async () => {
@@ -57,18 +57,19 @@ describe("shortcuts", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  test("while the settings window is open, only shortcuts to its pages work", async () => {
+  test("settings supports the sidebar, palette and direct shortcuts", async () => {
     const { user } = renderApp();
     await user.keyboard(settings);
-    await screen.findByRole("dialog", { name: "General" });
-    for (const key of [sidebar, tools, bottom, palette, settings]) await user.keyboard(key);
-    expect(getLayout().state).toMatchObject({ sidebar: true, tools: false, bottom: false });
-    expect(getOverlays()).toMatchObject({ palette: false, settings: "general", addProject: null });
-    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    await user.keyboard(sidebar);
+    expect(getLayout().state.sidebar).toBe(false);
+    await user.keyboard(palette);
+    await screen.findByRole("dialog", { name: "Command palette" });
+    await user.keyboard("{Escape}");
+    await screen.findByRole("group", { name: "General" });
     await user.keyboard("{Control>}{Shift>}m{/Shift}{/Control}");
-    expect(await screen.findByRole("dialog", { name: "Connections" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Connections" })).toBeTruthy();
     await user.keyboard(settings);
-    expect(await screen.findByRole("dialog", { name: "General" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Connections" })).toBeTruthy();
   });
 });
 

@@ -112,7 +112,7 @@ test("leads to the hub's page when there is none, or when a step waits", async (
   const { user } = await openSessions(undefined, false);
   const dialog = await shareDialog("Plan 1");
   await user.click(dialog.getByRole("button", { name: "Choose a hub" }));
-  expect(await screen.findByRole("dialog", { name: "Hub" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Hub" })).toBeTruthy();
 });
 
 test("says what waits outside instead of the form", async () => {

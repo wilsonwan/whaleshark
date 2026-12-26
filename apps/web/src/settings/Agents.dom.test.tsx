@@ -38,7 +38,7 @@ describe("Agents and agent tools", () => {
       act(() => {
         runCommand(commandById("settings.agent-tools"));
       });
-      await screen.findByRole("dialog", { name: "Agent tools" });
+      await screen.findByRole("group", { name: "Agent tools" });
       return screen.getAllByRole<HTMLInputElement>("textbox");
     }
 
@@ -177,7 +177,7 @@ describe("Agents and agent tools", () => {
 
     async function settingsPage() {
       act(() => openSettings("sessions"));
-      return within(await screen.findByRole("dialog", { name: "Sessions" }));
+      return within(await screen.findByRole("group", { name: "Sessions" }));
     }
 
     const writers = [
@@ -743,7 +743,7 @@ describe("Sessions page", () => {
   async function openSessions(source: MockSource) {
     const rendered = renderApp({ source });
     act(() => openSettings("sessions"));
-    const dialog = await screen.findByRole("dialog", { name: "Sessions" });
+    const dialog = await screen.findByRole("group", { name: "Sessions" });
     const group = within(dialog).getByRole("region", { name: "New sessions" });
     return { ...rendered, dialog, group };
   }
@@ -843,7 +843,7 @@ describe("Sessions page", () => {
     const write = vi.spyOn(source, "updateSettings").mockReturnValueOnce(pending.promise);
     const { user } = renderApp({ source });
     await act(async () => openSettings("sessions"));
-    const page = within(screen.getByRole("dialog", { name: "Sessions" }));
+    const page = within(screen.getByRole("group", { name: "Sessions" }));
     expect(page.getByRole("heading", { name: "When a limit stops an agent" })).toBeTruthy();
     const continuation = page.getByRole("switch", { name: "Continue when the limit resets" });
     const snooze = page.getByRole("switch", { name: "Snooze the session until then" });

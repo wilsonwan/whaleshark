@@ -62,7 +62,7 @@ type User = ReturnType<typeof renderApp>["user"];
 
 async function openPage(user: User) {
   await user.click(screen.getByRole("button", { name: /^Connections: / }));
-  const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+  const page = within(await screen.findByRole("group", { name: "Connections" }));
   await flush();
   return page;
 }
@@ -614,13 +614,13 @@ describe("a client that keeps its own list of connections", () => {
     const workspace = createWorkspace(desktop);
     const { user } = renderApp({ desktop, workspace });
     await user.click(button("Settings"));
-    const general = within(await screen.findByRole("dialog", { name: "General" }));
+    const general = within(await screen.findByRole("group", { name: "General" }));
     await user.click(general.getByRole("button", { name: "About" }));
-    const about = within(await screen.findByRole("dialog", { name: "About" }));
+    const about = within(await screen.findByRole("group", { name: "About" }));
     const version = `Version ${appVersionLabel(appInfo.version)}`;
     expect(about.getByText(version)).toBeTruthy();
     await user.click(about.getByRole("button", { name: "Connections" }));
-    const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const page = within(await screen.findByRole("group", { name: "Connections" }));
     expect(page.queryByText("This computer")).toBeNull();
     expect(page.queryByText(version)).toBeNull();
     expect(page.queryByText(/Pair Android/)).toBeNull();
@@ -635,7 +635,11 @@ describe("a client that keeps its own list of connections", () => {
     });
     const desktop = readDesktop({ localServer: false, machines: { ...machines.part, list } });
     const workspace = createWorkspace(desktop);
-    renderApp({ desktop, workspace });
+    const { user } = renderApp({ desktop, workspace });
+    expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+    await user.click(button("Settings"));
+    await screen.findByRole("group", { name: "General" });
+    await user.keyboard("{Escape}");
     expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
     expect(workspace.source.getConnection()).toMatchObject({ source: "server", state: noMachine });
     expect(workspace.source.getState()).toMatchObject({ machines: [], sessions: [], projects: [] });
@@ -697,15 +701,15 @@ describe("the connection form", () => {
 
   async function openAddDialog(user: User) {
     await user.click(screen.getByRole("button", { name: /^Connections: / }));
-    const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const page = within(await screen.findByRole("group", { name: "Connections" }));
     await user.click(page.getByRole("button", { name: "Add a connection…" }));
     return within(await screen.findByRole("dialog", { name: "Add a connection" }));
   }
 
   async function openEditDialog(user: User, name = "Forge") {
-    const open = screen.queryByRole("dialog", { name: "Connections" });
+    const open = screen.queryByRole("group", { name: "Connections" });
     if (!open) await user.click(screen.getByRole("button", { name: /^Connections: / }));
-    const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const page = within(await screen.findByRole("group", { name: "Connections" }));
     await user.click(page.getByRole("button", { name: `Actions for ${name}` }));
     await user.click(await screen.findByRole("menuitem", { name: "Edit…" }));
     return within(await screen.findByRole("dialog", { name: "Edit connection" }));
@@ -789,7 +793,7 @@ describe("the connection form", () => {
       await waitFor(() =>
         expect(screen.queryByRole("dialog", { name: "Add a connection" })).toBeNull(),
       );
-      const page = within(screen.getByRole("dialog", { name: "Connections" }));
+      const page = within(screen.getByRole("group", { name: "Connections" }));
       await user.click(page.getByRole("button", { name: "Add a connection…" }));
       const next = within(await screen.findByRole("dialog", { name: "Add a connection" }));
       for (const [name, value] of [
@@ -893,7 +897,7 @@ describe("a machine's name and icon", () => {
 
   async function openIdentity(user: User, name: string) {
     act(() => openSettings("connections"));
-    const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const page = within(await screen.findByRole("group", { name: "Connections" }));
     await user.click(page.getByRole("button", { name: `Actions for ${name}` }));
     await user.click(await screen.findByRole("menuitem", { name: "Name and icon…" }));
     return within(await screen.findByRole("dialog", { name: `Name and icon of ${name}` }));
@@ -906,7 +910,7 @@ describe("a machine's name and icon", () => {
     root?.querySelector("svg:not(.lucide-chevron-right)")?.getAttribute("class");
   const rowIcon = async (name: string) => {
     act(() => openSettings("connections"));
-    const page = within(await screen.findByRole("dialog", { name: "Connections" }));
+    const page = within(await screen.findByRole("group", { name: "Connections" }));
     return iconOf(page.getByRole("group", { name }));
   };
 
@@ -1031,7 +1035,7 @@ describe("a machine's name and icon", () => {
 
     async function page(name: SettingsPage) {
       act(() => openSettings(name));
-      return screen.findByRole("dialog");
+      return screen.findByRole("group", { name: name === "projects" ? "Folders" : "Connections" });
     }
 
     test("only a stand-in for a name changes inside a sentence", () => {

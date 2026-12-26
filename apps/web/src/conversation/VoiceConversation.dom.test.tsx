@@ -750,7 +750,7 @@ describe("reading a reply aloud", () => {
     const workspace = createWorkspace({});
     const { user } = renderApp({ workspace });
     act(() => openSettings("read-aloud"));
-    const page = await screen.findByRole("dialog", { name: "Read aloud" });
+    const page = await screen.findByRole("group", { name: "Read aloud" });
     await within(page).findByText("Kokoro 82M · 103 MB · Apache-2.0");
     expect(within(page).getByRole("combobox", { name: "Computer" }).textContent).toContain(
       "workstation",
@@ -767,7 +767,7 @@ describe("reading a reply aloud", () => {
     expect(await within(page).findByRole("button", { name: "Download" })).toBeTruthy();
 
     act(() => openSettings("conversation"));
-    const conversation = await screen.findByRole("dialog", { name: "Voice conversation" });
+    const conversation = await screen.findByRole("group", { name: "Voice conversation" });
     await user.click(
       within(conversation).getByRole("combobox", { name: "Pause that ends a message" }),
     );

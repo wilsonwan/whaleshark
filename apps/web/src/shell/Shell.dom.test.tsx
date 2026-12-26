@@ -92,7 +92,7 @@ describe("sidebar", () => {
   test("the tooltip of Settings stays hidden when focus comes back from the settings", async () => {
     const { user } = renderApp();
     await user.click(button("Settings"));
-    await screen.findByRole("dialog");
+    await screen.findByRole("group", { name: "General" });
     await user.keyboard("{Escape}");
     await waitFor(() => expect(document.activeElement).toBe(button("Settings")));
     await act(async () => {});
@@ -367,7 +367,7 @@ describe("sidebar entries", () => {
     const { user } = renderApp();
     expect(pages()).toEqual(["Forge", "Bots", "Automations"]);
     await user.click(button("Settings", region("Sidebar")!));
-    const group = within(await screen.findByRole("dialog", { name: "General" })).getByRole("list", {
+    const group = within(await screen.findByRole("group", { name: "General" })).getByRole("list", {
       name: "At the top",
     });
     within(group).getByRole("button", { name: "Move Automations, 3 of 3" }).focus();

@@ -193,7 +193,7 @@ describe("command palette", () => {
     const { user, trigger } = await openFromButton();
     await user.paste("open keyboard");
     await user.keyboard("{Enter}");
-    expect(await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Keyboard shortcuts" })).toBeTruthy();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
     );
