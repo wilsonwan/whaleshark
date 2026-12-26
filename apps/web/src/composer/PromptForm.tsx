@@ -1,5 +1,5 @@
 import { maxPromptNameLength, type SavedPrompt } from "@whaleshark/protocol";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { cx, fieldLook } from "../ui/classes";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -69,17 +69,22 @@ export function PromptForm({ prompt, onDone }: { prompt: EditedPrompt; onDone: (
 
 /** Asks for the name of a prompt that is made from a message. */
 export function OfferedPrompt() {
-  const text = useOfferedPrompt();
-  const done = () => offerPrompt(null);
+  const offer = useOfferedPrompt();
+  const opener = useRef<HTMLButtonElement>(null);
+  const done = () => {
+    opener.current = offer?.opener ?? null;
+    offerPrompt(null);
+  };
   return (
     <Dialog
-      open={text !== null}
+      open={offer !== null}
+      finalFocus={opener}
       onOpenChange={(open) => {
         if (!open) done();
       }}
       title="Save as prompt"
     >
-      {text !== null && <PromptForm prompt={newPrompt(text)} onDone={done} />}
+      {offer && <PromptForm prompt={newPrompt(offer.text)} onDone={done} />}
     </Dialog>
   );
 }

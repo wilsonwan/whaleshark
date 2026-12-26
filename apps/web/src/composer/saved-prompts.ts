@@ -81,12 +81,13 @@ export function nameFor(text: string): string {
   return cut.slice(0, Math.max(cut.lastIndexOf(" "), 0) || 40).slice(0, maxPromptNameLength);
 }
 
-let offered: string | null = null;
+type Offer = { text: string; opener: HTMLButtonElement };
+let offered: Offer | null = null;
 const offerListeners = new Set<() => void>();
 
 /** Asks for the name of a new prompt with this text, or stops asking. */
-export function offerPrompt(text: string | null) {
-  offered = text;
+export function offerPrompt(offer: Offer | null) {
+  offered = offer;
   for (const listener of offerListeners) listener();
 }
 

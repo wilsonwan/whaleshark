@@ -149,7 +149,30 @@ describe("back and forward", () => {
     expect(shown()).toBe("Beta");
   });
 
-  test("only the palette blocks history, and the palette offers Go back", async () => {
+  test.each(["dialog", "alertdialog"])("history waits for a %s to start closing", async (role) => {
+    const { user } = start();
+    await user.click(row("Alpha"));
+    await user.click(row("Beta"));
+    await user.click(back());
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", role);
+    main().append(dialog);
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      expect(fireEvent.keyDown(dialog, { key, altKey: true })).toBe(false);
+      expect(shown()).toBe("Alpha");
+    }
+    for (const button of [3, 4]) {
+      expect(fireEvent.mouseUp(dialog, { button })).toBe(false);
+      expect(shown()).toBe("Alpha");
+    }
+    dialog.setAttribute("data-ending-style", "");
+    fireEvent.mouseUp(dialog, { button: 4 });
+    expect(shown()).toBe("Beta");
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    expect(shown()).toBe("Alpha");
+  });
+
+  test("the palette blocks history, and the palette offers Go back", async () => {
     const { user } = start();
     await user.click(row("Alpha"));
     await user.keyboard("{Control>}k{/Control}");

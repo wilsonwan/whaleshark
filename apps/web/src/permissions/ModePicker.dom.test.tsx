@@ -41,6 +41,20 @@ async function modeIn(user: ReturnType<typeof start>["user"]) {
   return shownMode();
 }
 
+test("history shortcuts leave focus on the new session's permission mode", async () => {
+  const { user } = start([], [careful]);
+  const [ask, edits] = await openModes(user);
+  ask!.focus();
+  await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+  expect(document.activeElement).toBe(ask);
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(edits);
+  await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+  expect(document.activeElement).toBe(edits);
+  await user.keyboard("{ArrowLeft}");
+  expect(document.activeElement).toBe(ask);
+});
+
 describe("the session's mode picker", () => {
   test("shows the session's mode, lists its agent's modes in ladder order, and shows a mode it no longer offers or the app does not know", async () => {
     const { user } = start([
