@@ -152,6 +152,7 @@ const bringing = [
   "sessions.compact",
   "sessions.editQueued",
   "sessions.moveToWorktree",
+  "sessions.suggestName",
   "sessions.rename",
   "sessions.send",
   "sessions.start",
@@ -160,6 +161,13 @@ const bringing = [
   "titleApi.setKey",
 ] as const satisfies readonly MethodName[];
 
+export function storageFull() {
+  return new MethodError(
+    errorCode.storageFull,
+    "The computer's disk is full. Free some space on it, then try again.",
+  );
+}
+
 /** Makes the methods that bring something new fail with `storage_full` while the disk is full. */
 export function refuseWhenFull<T extends object>(handlers: T, isFull: () => boolean): T {
   const refusing = { ...handlers } as Record<string, unknown>;
@@ -167,11 +175,7 @@ export function refuseWhenFull<T extends object>(handlers: T, isFull: () => bool
     const handler = refusing[name] as ((...args: unknown[]) => unknown) | undefined;
     if (!handler) continue;
     refusing[name] = (...args: unknown[]) => {
-      if (isFull())
-        throw new MethodError(
-          errorCode.storageFull,
-          "The computer's disk is full. Free some space on it, then try again.",
-        );
+      if (isFull()) throw storageFull();
       return handler(...args);
     };
   }

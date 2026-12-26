@@ -2,6 +2,7 @@ import { mkdtemp, opendir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { AgentAdapter } from "./adapter.ts";
+import { MethodError } from "./method-error.ts";
 import { plainText } from "./clean-text.ts";
 import type { EnvironmentReader } from "./agent-environment.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
@@ -52,6 +53,11 @@ interface TitleJob {
         resolve: (answer: string | undefined) => void;
         kind: "branch_name" | "commit" | "pull_request";
       }
+    | {
+        resolve: (answer: string | undefined) => void;
+        reject: (error: MethodError) => void;
+        kind: "title";
+      }
     | CleanUpRequest;
   text: string;
   write: NonNullable<AgentAdapter["title"]>;
@@ -93,6 +99,23 @@ export class TitleQueue {
   ): void {
     if (adapter.title)
       this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter), adapter.id);
+  }
+
+  suggest(
+    text: string,
+    startedAt: number,
+    write: TitleJob["write"],
+    agent?: string,
+  ): Promise<string | undefined> {
+    return new Promise((resolve, reject) =>
+      this.#enqueue(
+        { resolve, reject, kind: "title" },
+        prefix(text, 2000),
+        startedAt,
+        write,
+        agent,
+      ),
+    );
   }
 
   gitText(
@@ -321,6 +344,8 @@ export class TitleQueue {
       if (this.#current(job)) {
         span.set({ "whaleshark.outcome": "failed", "error.type": errorType(error) });
         if ("complete" in result) result.complete("failed");
+        else if ("reject" in result && job.agent === undefined && error instanceof MethodError)
+          result.reject(error);
         else if ("resolve" in result) result.resolve(undefined);
         else log(`The agent could not write the title of session ${result.session}`);
       }

@@ -39,6 +39,13 @@ export class OpenFile {
     this.hit = hit;
     this.destination = destination;
   }
+  raw?: boolean;
+  get fitsInMemory() {
+    return this.size <= limit;
+  }
+  get text() {
+    return this.#text;
+  }
   get marked() {
     return this.hit?.line ?? this.pointed;
   }
@@ -121,6 +128,7 @@ export class OpenFile {
   navigate(to: SearchLine | number) {
     const line = typeof to === "number" ? to : to.line;
     this.hit = typeof to === "number" ? undefined : to;
+    this.raw = true;
     this.pointed = line;
     this.destination = line;
     this.beyond = false;

@@ -30,10 +30,13 @@ export function startText({ owner, name }: ForgeRepository, item: StartItem) {
   ].join("\n");
   const lines = ["Title: " + item.title, "State: " + item.state];
   if (pull) {
-    const { summary, counts, items } = pull.checks;
-    lines.push("Checks: " + summary);
-    const failed = items.filter((check) => check.state === "failed");
-    if (counts.failed) lines.push("Failed: " + names(failed, 10, counts.failed > failed.length));
+    const { summary, counts, items, held = 0 } = pull.checks;
+    const failures = counts.failed - held;
+    lines.push("Checks: " + (held && !failures ? "Waits for your yes" : summary));
+    const failed = items.filter(
+      (check) => check.state === "failed" && check.result !== "needs-action",
+    );
+    if (failures) lines.push("Failed: " + names(failed, 10, failures > failed.length));
     if (!outside) lines.push("Branches: " + branches);
   }
   lines.push("Labels: " + names(item.labels, 20, item.labelsMore));

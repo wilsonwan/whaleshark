@@ -18,6 +18,7 @@ enum class ForgeOperation(
 ) {
     CREATE("New issue"),
     EDIT("Edit"),
+    REVERT("Revert"),
     COMMENT("Comment"),
     CLOSE("Close", true),
     REOPEN("Reopen", draft = false),
@@ -28,6 +29,7 @@ enum class ForgeOperation(
     REMOVE("Remove sub-issue", true, false),
     ALL("Rerun all jobs", draft = false),
     FAILED("Rerun failed jobs", draft = false),
+    APPROVE_RUN("Let it run", true, false),
     CANCEL("Cancel run", true, false),
     ASK("Ask for a review"),
     AGAIN("Ask again", draft = false),
@@ -107,6 +109,7 @@ data class ForgeForm(
     val method: String = "",
     val event: String = "comment",
     val lines: List<PendingLine> = emptyList(),
+    val asDraft: Boolean = false,
     val sent: Boolean = false,
     internal val protectedWrites: Set<List<Byte>> = emptySet(),
     internal val draftId: Long = 0,
@@ -245,6 +248,8 @@ data class ForgeForm(
                     ForgeOperation.ALL,
                     ForgeOperation.FAILED ->
                         rerun(checkNotNull(place.item), action == ForgeOperation.FAILED)
+                    ForgeOperation.APPROVE_RUN ->
+                        approveRun(checkNotNull(place.item), checkNotNull(commit))
                     ForgeOperation.CANCEL ->
                         cancel(
                             checkNotNull(place.item),
@@ -492,6 +497,7 @@ fun Browser.offers(action: ForgeOperation): Boolean {
         return when (action) {
             ForgeOperation.ALL -> run.canRerun
             ForgeOperation.FAILED -> run.canRerun && run.summary.result == "failed"
+            ForgeOperation.APPROVE_RUN -> run.approval != null
             ForgeOperation.CANCEL -> run.canCancel
             else -> false
         }

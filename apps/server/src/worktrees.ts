@@ -33,7 +33,7 @@ import type { FilesSystem } from "./files-system.ts";
 import { removeFolderTree } from "./folder-removal.ts";
 import { isInside } from "./folders.ts";
 import { gitMessage, type GitCommand, type GitOutput, type RunGit } from "./git-run.ts";
-import { decodePath, maxStatusOutputBytes, readOperation } from "./git-status.ts";
+import { decodePath, maxStatusOutputBytes, operationFiles, readOperation } from "./git-status.ts";
 import {
   checkExit,
   decodeLine,
@@ -1109,7 +1109,14 @@ export class Worktrees {
   ): Promise<void> {
     const { folder, branch, commit } = plan;
     if (confirm && (await exists(folder))) throw folderLeft();
-    if (!confirm && (await isLinked(plan))) {
+    const canRemove = async () => {
+      const record = await findRecord(plan);
+      if (record === null || !(await linksTo(folder, record))) return false;
+      if ((await checkRecord(budget, located.root, record, branch, commit)) !== null)
+        throw folderLeft();
+      return true;
+    };
+    if (!confirm && (await canRemove())) {
       const removed = await budget.git({
         cwd: located.root,
         args: ["worktree", "remove", "--force", "--force", "--end-of-options", folder],
@@ -1117,13 +1124,18 @@ export class Worktrees {
         overflow: "drop",
       });
       if (removed.code !== 0) {
-        if (await isLinked(plan)) await removeFolderTree(folder).catch(() => {});
+        if (await canRemove()) await removeFolderTree(folder).catch(() => {});
         if (await exists(folder)) throw folderLeft();
       }
     }
     const record = await findRecord(plan);
     if (record !== null) {
-      await confirm?.(record);
+      if (confirm) await confirm(record);
+      else if (
+        (await removalRecord(plan)) !== null ||
+        (await checkRecord(budget, located.root, record, branch)) !== null
+      )
+        throw folderLeft();
       await removeFolderTree(record).catch(() => {});
     }
     if (!confirm) await rmdir(folder).catch(() => {});
@@ -1229,7 +1241,7 @@ export class Worktrees {
     budget: Budget,
     worktree: WorktreeRecord,
   ): Promise<{ gitDir: string; record: string } | null> {
-    const record = await linkedRecord(worktree);
+    const record = await removalRecord(worktree);
     if (record === null) return null;
     const repository = await this.#options.targets.repository(budget.run, worktree.folder);
     if (repository === null || repository.root !== worktree.folder) return null;
@@ -1276,6 +1288,9 @@ export class Worktrees {
       head = await commitAt(budget, worktree.folder, "HEAD");
     }
     const record = inspected?.record ?? (await findRecord(worktree));
+    if (!present && record !== null) {
+      operation = await checkRecord(budget, located.root, record, worktree.branch);
+    }
     const locked = record === null ? null : await readLock(record);
     const submodules = record !== null && (await isFolder(join(record, "modules")));
     const tip = await branchTip(budget, located, worktree.branch);
@@ -1332,6 +1347,20 @@ export class Worktrees {
     });
     if (output.cut) throw new MethodError(errorCode.tooLarge, tooManyChangesMessage);
     checkExit(output, { folders });
+    const tracked = await budget.git({
+      cwd: folder,
+      args: ["ls-files", "-v", "-z"],
+      filterStdout: hiddenTrackedRecords(folder),
+      maxStdout: maxStatusOutputBytes,
+      overflow: "cut",
+    });
+    if (tracked.cut) throw new MethodError(errorCode.tooLarge, tooManyChangesMessage);
+    checkExit(tracked, { folders });
+    const hidden = new Map<string, Buffer>();
+    for (const record of nulRecords(tracked.stdout)) {
+      const path = record.subarray(2);
+      hidden.set(path.toString("latin1"), record);
+    }
     const changed = new PathList();
     const untracked = new PathList();
     const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -1360,11 +1389,18 @@ export class Worktrees {
           throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
         untracked.add(path);
       } else {
+        hidden.delete(path.toString("latin1"));
         changed.add(path);
         // Git reports replacements separately for both staged and unstaged deletions.
         if ((type === 0x31 || type === 0x32) && record.toString("ascii", 2, 4).includes("D"))
           continue;
       }
+      await this.#hashFile(budget, hash, folder, path, buffer);
+    }
+    for (const record of hidden.values()) {
+      const path = record.subarray(2);
+      changed.add(path);
+      hash.update(record).update("\0");
       await this.#hashFile(budget, hash, folder, path, buffer);
     }
     return { changed: changed.listed(), untracked: untracked.listed() };
@@ -1573,7 +1609,7 @@ export class Worktrees {
   ): Promise<WorktreeCheck | null> {
     const { present } = check;
     const folders = [...located.folders, ...hiddenFolders(worktree.folder)];
-    const asChecked = async () => ((await linkedRecord(worktree)) !== null) === present;
+    const asChecked = async () => ((await removalRecord(worktree)) !== null) === present;
     const remove = (force: boolean) =>
       budget.git(
         {
@@ -1602,6 +1638,8 @@ export class Worktrees {
       const record = await findRecord(worktree);
       if (cleanup && (there || (await exists(worktree.folder)) || !cleanup.ready())) return check;
       if (record === null) return null;
+      if ((await checkRecord(budget, located.root, record, worktree.branch)) !== null)
+        return recheck();
       // Git refuses to remove a worktree whose folder is there without its `.git` file, and has no
       // command that clears its record of one alone.
       if (there) {
@@ -1846,6 +1884,35 @@ function ignoredFolder(listed: ReadonlySet<string>, path: string): boolean {
   return false;
 }
 
+function hiddenTrackedRecords(folder: string) {
+  const root = Buffer.from(folder + "/");
+  let tail = Buffer.alloc(0);
+  return async (chunk: Buffer) => {
+    const data = tail.length ? Buffer.concat([tail, chunk]) : chunk;
+    const end = data.lastIndexOf(0) + 1;
+    tail = Buffer.from(data.subarray(end));
+    // Git uses lowercase for assume-unchanged and S for skip-worktree.
+    const hidden = nulRecords(data).filter((record) =>
+      /[a-zS]/.test(record.toString("ascii", 0, 1)),
+    );
+    const kept: Buffer[] = [];
+    for (let from = 0; from < hidden.length; from += 64) {
+      const batch = hidden.slice(from, from + 64);
+      const present = await Promise.all(
+        batch.map((record) =>
+          record[0] === 0x53
+            ? exists(Buffer.concat([root, record.subarray(2)]))
+            : Promise.resolve(true),
+        ),
+      );
+      for (const [i, record] of batch.entries()) {
+        if (present[i]) kept.push(record, Buffer.alloc(1));
+      }
+    }
+    return Buffer.concat(kept);
+  };
+}
+
 function nulRecords(output: Buffer): Buffer[] {
   const records: Buffer[] = [];
   let start = 0;
@@ -1890,7 +1957,7 @@ async function isFolder(path: string): Promise<boolean> {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
+async function exists(path: string | Buffer): Promise<boolean> {
   try {
     await lstat(path);
     return true;
@@ -1967,9 +2034,11 @@ export async function findRecord(worktree: WorktreeRecord): Promise<string | nul
 }
 
 export async function isLinked(worktree: WorktreeRecord): Promise<boolean> {
-  const { folder } = worktree;
   const record = await findRecord(worktree);
-  if (record === null) return false;
+  return record !== null && linksTo(worktree.folder, record);
+}
+
+async function linksTo(folder: string, record: string): Promise<boolean> {
   const link = await readSmallFile(join(folder, ".git"), maxRecordFileBytes).catch(() => null);
   const named = /^gitdir: (.+)\n?$/.exec(link?.toString("utf8") ?? "")?.[1];
   if (named === undefined) return false;
@@ -1982,6 +2051,52 @@ function branchExists(branch: string): MethodError {
 
 function folderLeft(): MethodError {
   return new MethodError(errorCode.gitFailed, "The worktree's folder could not be removed.");
+}
+
+async function removalRecord(worktree: WorktreeRecord): Promise<string | null> {
+  try {
+    return await linkedRecord(worktree, undefined, "removal");
+  } catch (error) {
+    if (!isSystemError(error)) throw error;
+    throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+  }
+}
+
+async function checkRecord(
+  budget: Budget,
+  root: string,
+  record: string,
+  branch: string,
+  originalCommit?: string,
+): Promise<GitOperation | null> {
+  for (const [file, operation] of operationFiles) {
+    if (await exists(join(record, file))) return operation;
+  }
+  const git = (...args: string[]) =>
+    budget.git({
+      cwd: root,
+      args: [`--git-dir=${record}`, ...args],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+    });
+  const head = await git("symbolic-ref", "-q", "HEAD");
+  // Git follows a branch that stands for another branch, also in what it says of HEAD.
+  const alias = await git("symbolic-ref", "-q", `refs/heads/${branch}`);
+  const target = alias.code === 0 ? alias.stdout.toString("utf8") : `refs/heads/${branch}\n`;
+  const expectedHead =
+    (head.code === 0 && head.stdout.toString("utf8") === target) ||
+    (head.code === 1 &&
+      originalCommit !== undefined &&
+      commitIn(await git("rev-parse", "--verify", "HEAD")) === originalCommit);
+  if (
+    !expectedHead ||
+    !(await exists(join(record, "index"))) ||
+    (await exists(join(record, "index.lock"))) ||
+    (await git("diff-index", "--cached", "--quiet", "HEAD", "--")).code !== 0
+  ) {
+    throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
+  }
+  return null;
 }
 
 async function removeRecord(record: string): Promise<void> {

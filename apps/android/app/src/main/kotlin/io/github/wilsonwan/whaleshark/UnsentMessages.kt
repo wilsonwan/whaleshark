@@ -254,6 +254,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     again = message.content.files.any { it.again },
                     key = message.key.takeIf { MESSAGE_KEYS in connection.features },
                     replaces = message.replaces,
+                    quotes = message.content.excerpts.quoteLinks(),
                 )
             }
         }

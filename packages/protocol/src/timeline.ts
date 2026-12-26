@@ -517,10 +517,19 @@ export const missionNewsSchema = z.object({
 });
 export type MissionNews = z.output<typeof missionNewsSchema>;
 
+export const maxQuoteLinks = 64;
+export const quotePlaceSchema = z.object({ item: itemIdSchema, seq: safeCount() });
+/** Start and exclusive end in UTF-16 units of the sent text, including the quote marks. */
+export const quoteLinksSchema = z
+  .array(quotePlaceSchema.extend({ start: safeCount(), end: safeCount() }))
+  .max(maxQuoteLinks);
+export type QuoteLink = z.output<typeof quoteLinksSchema>[number];
+
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("user"),
+      quotes: quoteLinksSchema.optional(),
       turn: z.object({ model: z.string().nullable(), effort: z.string().nullable() }).optional(),
       from: sessionAttributionSchema.optional(),
       automatic: z.enum(["limit-reset", "schedule", "job-ended", "watch"]).optional(),

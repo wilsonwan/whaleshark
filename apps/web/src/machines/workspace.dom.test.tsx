@@ -35,7 +35,7 @@ import {
   machine as machineEntity,
 } from "../test/server";
 import { createWorkspace } from "./workspace";
-import { savedSettingsFeature, type Entity } from "@whaleshark/protocol";
+import { savedSettingsFeature, type Entity, suggestNameFeature } from "@whaleshark/protocol";
 import { type Desktop } from "../desktop/desktop";
 import { getCommitDraft, resetCommitDrafts, setCommitDraft } from "../git/drafts";
 import { createServerSource } from "../sessions/server-source";
@@ -184,7 +184,23 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
   await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
   await act(async () => {
     for (const fake of [b, a]) {
-      fake.replyTo("agents.list", result({ agents: [agent("fake", "Fake")] }));
+      const canWriteTitles = features.includes(suggestNameFeature) && fake === b;
+      fake.replyTo(
+        "agents.list",
+        result({
+          agents: [{ ...agent("fake", "Fake"), ...(canWriteTitles && { canWriteTitles }) }],
+        }),
+      );
+      const settings: Entity[] = canWriteTitles
+        ? [
+            {
+              kind: "settings",
+              id: "machine",
+              seq: 1,
+              data: { defaultPermissionMode: "ask", defaultProjectTrust: "ask", titleWriter: null },
+            },
+          ]
+        : [];
       fake.subscribed(1, {
         epoch: "e",
         seq: 1,
@@ -198,6 +214,7 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
             data: { name: "Same", path: "/same", ...(fake === b && commands && { commands }) },
           },
           sessionEntity(raw, 1),
+          ...settings,
         ],
       });
     }
@@ -205,6 +222,29 @@ async function desktopApp(features: string[] = [], commands?: { name: string; li
   await machinesConnected(workspace.source, 2);
   return { workspace, user, a, b, local, remote, machines, pages };
 }
+
+test("Return keeps a draft on two lines when a remote connection drops and comes back", async () => {
+  const { user, b, local, remote, machines } = await desktopApp();
+  await user.click(row(key)!);
+  act(() => writeSavedSetting("composer.returnKey", "newline"));
+  const field = screen.getByPlaceholderText<HTMLTextAreaElement>(/^Message /);
+  await user.type(field, "First");
+  const lost = sshState(forgeId, { state: "unavailable", connectedBefore: true, message: "lost" });
+  act(() => {
+    b.setState(lost);
+    machines.set([local, { ...remote, state: lost }]);
+  });
+  await screen.findByText("Waiting for connection");
+  await user.keyboard("{Enter}second");
+  expect(field.value).toBe("First\nsecond");
+  act(() => {
+    b.setState(remote.state);
+    machines.set([local, remote]);
+  });
+  await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
+  expect(b.waiting()).not.toContain("sessions.send");
+  expect(field.value).toBe("First\nsecond");
+});
 
 test.each([false, true])(
   "Enter follows the shared choice on the remote session (offline: %s)",
@@ -333,6 +373,20 @@ test("Find in Changes uses the other computer's edits", async () => {
   expect(panel.getByText("there", { selector: "mark" })).toBeTruthy();
 });
 
+test("the session menu uses the writer on the computer that owns the session", async () => {
+  const { user, a, b } = await desktopApp([suggestNameFeature]);
+  await user.click(row(key)!);
+  await user.click(button("Session menu"));
+  await user.click(await screen.findByRole("menuitem", { name: "Suggest a new name" }));
+  const method = "sessions.suggestName";
+  expect(a.requests.some((request) => request.method === method)).toBe(false);
+  expect(
+    b.requests.filter((request) => request.method === method).map((request) => request.params),
+  ).toEqual([{ session: raw, title: `Title ${raw}` }]);
+  await act(async () => b.replyTo(method, result({ title: "After" })));
+  expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+});
+
 test("what is sent while a link is lost waits on the device and goes out once it is back, and retirement prunes its history and draft", async () => {
   const { user, b, local, remote, machines, workspace } = await desktopApp();
   await user.click(row(key)!);
@@ -455,6 +509,11 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   void git.getPullRequest(key);
   void files.list(key);
   void files.read(key, "path", 0);
+  void workspace.source.readPicture(key, { kind: "file", id: "map.svg", item: "v" });
+  expect(b.requests.find((r) => r.method === "images.read")?.params).toEqual({
+    source: { kind: "file", session: raw, path: "map.svg", version: "v" },
+    svg: true,
+  });
   void files.search(key, "text", { regex: false, caseSensitive: false });
   const folder = source.listFolder({ hidden: false });
   void source.listAgents();
@@ -903,4 +962,28 @@ test("a kept message goes only to its own computer when sent", async () => {
   );
   expect(a.waiting()).not.toContain("sessions.send");
   await act(async () => b.replyTo("sessions.send", result({})));
+});
+
+test("the desktop shortcut starts dictation on the connected computer of the session", async () => {
+  writeSavedSetting("dictation.computer", build);
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(row(build + "/s05")!);
+  const begin = vi.spyOn(workspace.tools.get(build)!.dictation, "begin");
+  const here = vi.spyOn(workspace.tools.get("local")!.dictation, "begin");
+  await user.click(button("Settings"));
+  await user.click(
+    within(await screen.findByRole("navigation", { name: "Settings pages" })).getByRole("button", {
+      name: "Keyboard shortcuts",
+    }),
+  );
+  await user.click(button("Change shortcut for Dictate"));
+  await user.keyboard("{Control>}j{/Control}");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.keyboard("{Control>}j{/Control}");
+  await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+  expect(here).not.toHaveBeenCalled();
+  await user.click(button("Stop dictation"));
 });

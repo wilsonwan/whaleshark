@@ -23,7 +23,7 @@ import { likelySecrets } from "./likely-secrets.ts";
 
 export const maxStatusOutputBytes = 32 * 1024 * 1024;
 
-const operationFiles: readonly [string, (typeof gitOperations)[number]][] = [
+export const operationFiles: readonly [string, (typeof gitOperations)[number]][] = [
   ["rebase-merge", "rebase"],
   ["rebase-apply", "rebase"],
   ["MERGE_HEAD", "merge"],

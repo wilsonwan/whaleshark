@@ -144,11 +144,16 @@ internal fun Wrapped(text: String) {
 
 @Composable
 internal fun Monospace(text: String, reveal: Boolean = true) {
-    val lines = remember(text) { if (text.length > 1024) text.lines() else emptyList() }
+    Monospace(remember(text) { AnnotatedString(text) }, reveal)
+}
+
+@Composable
+private fun Monospace(text: AnnotatedString, reveal: Boolean) {
+    val lines = remember(text) { if (text.length > 1024) text.text.lines() else emptyList() }
     @Composable
-    fun piece(value: String) {
+    fun piece(value: AnnotatedString) {
         Text(
-            remember(value, reveal) { if (reveal) revealHidden(value) else AnnotatedString(value) },
+            remember(value, reveal) { if (reveal) markedText(value) else value },
             softWrap = false,
             style = codeStyle(),
             inlineContent = marks,
@@ -156,8 +161,19 @@ internal fun Monospace(text: String, reveal: Boolean = true) {
     }
     // Compose cannot measure an unbounded, megabyte-wide Text in a single layout.
     if (lines.any { it.length > 1024 }) {
+        var after = 0
         for (line in lines) {
-            val chunks = remember(line) { lineChunks(line) }
+            val start = text.text.indexOf(line, after)
+            after = start + line.length + 1
+            val chunks =
+                remember(text, start) {
+                    var offset = start
+                    lineChunks(line).map { chunk ->
+                        text.subSequence(offset, offset + chunk.length).also {
+                            offset += chunk.length
+                        }
+                    }
+                }
             LazyRow(Modifier.fillMaxWidth().testTag("wide-line")) {
                 items(chunks.size) { piece(chunks[it]) }
             }
@@ -338,7 +354,7 @@ private fun MarkdownBlocks(
                         }
                     }
                     Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                        Monospace(block.text, reveal = reveal)
+                        Monospace(block.words, reveal = reveal)
                     }
                 }
             }

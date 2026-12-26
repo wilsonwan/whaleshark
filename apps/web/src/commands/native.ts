@@ -1,11 +1,13 @@
+import { acceptsNative } from "./choices";
 import { handleShortcut } from "./keyboard";
 import { commands } from "./registry";
 import { parseShortcut, shortcutCode } from "./shortcuts";
 import type { KeyCombo } from "./shortcuts";
-export function commandBindings() {
+export function commandBindings(place: "browser" | "page" = "page") {
   return commands.flatMap((command) => {
-    if (!command.shortcut) return [];
-    const combo = parseShortcut(command.shortcut);
+    const keys = command.shortcut;
+    if (!keys || !acceptsNative(command.id, place)) return [];
+    const combo = parseShortcut(keys);
     return [{ ...combo, code: shortcutCode(combo.key), release: "press" in command }];
   });
 }

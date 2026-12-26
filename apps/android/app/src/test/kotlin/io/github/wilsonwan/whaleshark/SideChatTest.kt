@@ -228,6 +228,28 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun aQuoteOpensItsAnswerInsideTheSheet() = runTest {
+        val fake = show { features = features + QUOTE_PLACES }
+        openFromMenu()
+        askAside("Which port?")
+        fake.answerAside("side-1", "Port 4100.")
+        repeat(3) { settle() }
+        holdFirstWord("Port 4100.")
+        tag("ask-selection").performClick()
+        settle()
+        askAside("Why?")
+        val sent = fake.params("sideChats.send").last()
+        assertEquals("> Port\n\nWhy?", sent.getValue("text").jsonPrimitive.content)
+        assertEquals(1, sent.getValue("quotes").jsonArray.size)
+        await(hasTestTag("sent-quote-0"))
+        tag("sent-quote-0").performClick()
+        repeat(3) { settle() }
+        compose.onNode(hasTestTag("marked-answer") and inSheet).assertExists()
+        compose.mainClock.advanceTimeBy(2100)
+        tag("marked-answer").assertDoesNotExist()
+    }
+
+    @Test
     fun aNewOneCanBeUndoneAndADeletedOneToo() = runTest {
         val fake = show()
         openFromMenu()

@@ -338,9 +338,15 @@ internal class SessionFiles(
         }
     }
 
-    fun open(file: String, line: Long? = null, mark: Boolean = line != null) {
+    fun open(file: String, line: Long? = null) {
         readCall.cancel()
-        read(false, FileBook(file, line, mark))
+        read(false, FileBook(file, line, line != null))
+    }
+
+    fun reload() {
+        val current = book ?: return
+        readCall.cancel()
+        read(false, FileBook(current.path, line()).also { it.raw = current.raw })
     }
 
     fun nextPage() {

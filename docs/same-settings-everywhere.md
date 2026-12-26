@@ -35,6 +35,7 @@ message box says where it goes now.
 - Sizes: the zoom, the text sizes and the width of each part of the window.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphone, the dictation shortcut and the voices that belong to the device.
+- [Keyboard shortcuts](working-in-a-session.md#keep-order) on the desktop.
 - Notifications.
 - Which computers a folder is still to be added to.
 - Which computers it is connected to, and which of the others it hides.

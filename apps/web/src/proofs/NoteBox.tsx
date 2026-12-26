@@ -36,6 +36,7 @@ export function NoteBox({
     >
       <div className="min-w-0 flex-1">
         <DictatedField
+          note
           draft={note.words}
           session={session}
           label={question}

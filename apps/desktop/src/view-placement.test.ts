@@ -33,3 +33,25 @@ test("a view has an even size within its place", () => {
   expect(clipped(place, 1, [1000, 1000])).toEqual({ ...place, width: 890, height: 760 });
   expect(clipped({ ...place, width: 1 }, 1, [1000, 1000])).toBeNull();
 });
+
+test("native views match Alt+Shift+Backquote when the key gives a tilde", () => {
+  const keys = [{ ...binding("`", "Backquote", true), ctrl: false, alt: true }];
+  const input = { ...press("~", "Backquote", true), control: false, alt: true };
+  expect(claimed(input, keys)).toBe(0);
+  expect(claimed({ ...input, code: "Equal" }, keys)).toBeUndefined();
+});
+
+test("native views leave AltGr text to the page even when only Control and Alt are reported", () => {
+  const keys = [{ ...binding("e", "KeyE"), alt: true }];
+  const input = { ...press("€", "KeyE", false), alt: true, modifiers: ["control", "alt"] };
+  expect(claimed(input, keys)).toBeUndefined();
+  expect(claimed({ ...input, key: "e" }, keys)).toBe(0);
+  expect(
+    claimed({ ...input, key: "e", modifiers: ["control", "alt", "altgr"] }, keys),
+  ).toBeUndefined();
+});
+
+test("native Ctrl+Alt shortcuts still follow letter positions on a non-Latin layout", () => {
+  const input = { ...press("и", "KeyB", false), alt: true, modifiers: ["control", "alt"] };
+  expect(claimed(input, [{ ...binding("b", "KeyB"), alt: true }])).toBe(0);
+});

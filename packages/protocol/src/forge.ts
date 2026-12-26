@@ -91,7 +91,7 @@ const checks = pullRequestSchema.shape.checks;
 const review = z.enum(["approved", "changes-requested", "required"]);
 const pullSummary = pullRequestSchema.omit({ linkedBy: true, checkedAt: true }).extend({
   ...shared,
-  checks: checks.pick({ summary: true, counts: true }),
+  checks: checks.pick({ summary: true, counts: true, held: true }),
   review: review.nullable(),
   mergeable: z.enum(["clean", "behind", "blocked", "conflicting", "unstable", "draft", "unknown"]),
   autoMerge: z.boolean(),
@@ -148,6 +148,7 @@ const pullRequest = pullSummary.extend({
     canMerge: z.boolean(),
     canReview: z.boolean(),
     canRequestReviews: z.boolean().optional(),
+    canRevert: z.boolean().optional(),
   }),
 });
 
@@ -258,6 +259,14 @@ const run = forgeRunSummarySchema.extend({
   jobsMore: safeCount(),
   canRerun: z.boolean(),
   canCancel: z.boolean(),
+  approval: z
+    .object({
+      login: codePointsUpTo(100),
+      fork: codePointsUpTo(140),
+      number,
+      files: z.array(forgeFilePathSchema).max(3000),
+    })
+    .optional(),
 });
 
 export type ForgeRunFilter = z.output<typeof runFilter>;
@@ -426,6 +435,10 @@ export const forgeMethods = {
       ),
     z.object({ accepted: z.literal(true) }),
   ),
+  "forge.revertPullRequest": write(
+    existing.extend({ title, body: description, draft: z.boolean() }),
+    z.object({ number }),
+  ),
   "forge.setDraft": write(existing.extend({ draft: z.boolean() }), changedPull),
   "forge.updateBranch": write(
     existing.extend({ expectedHead: headCommit }),
@@ -512,6 +525,10 @@ export const forgeMethods = {
   "forge.addSubIssue": write(subIssue, counts),
   "forge.removeSubIssue": write(subIssue, counts),
   "forge.rerunRun": write(changeRun.extend({ failedOnly: z.boolean() }), accepted),
+  "forge.approveRun": write(
+    changeRun.extend({ headCommit: pullRequestSchema.shape.headCommit }),
+    accepted,
+  ),
   "forge.cancelRun": write(
     changeRun.extend({ expectedAttempt: forgeRunSummarySchema.shape.attempt.optional() }),
     accepted,

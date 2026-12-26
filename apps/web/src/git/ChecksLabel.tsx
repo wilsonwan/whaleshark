@@ -12,9 +12,12 @@ const checkIcons = {
 export function ChecksLabel({ checks }: { checks: LinkedPullRequest["checks"] }) {
   const {
     summary,
+    held = 0,
     counts: { passed, failed, pending, skipped },
   } = checks;
   const total = passed + failed + pending + skipped;
+  if (held && held === failed)
+    return <span className="text-appr-badge-fg">Waits for your yes</span>;
   const words = {
     none: "No checks",
     pending: `Checks running: ${pending} of ${total}`,
@@ -23,7 +26,7 @@ export function ChecksLabel({ checks }: { checks: LinkedPullRequest["checks"] })
       : passed === 1
         ? "1 check passed"
         : `All ${passed} checks passed`,
-    failed: `${failed} of ${total} checks failed`,
+    failed: `${failed - held} of ${total} checks failed`,
   };
   return (
     <span className="inline-flex items-center gap-1 [&_svg]:size-3.5">

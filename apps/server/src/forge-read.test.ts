@@ -67,6 +67,7 @@ function fixture() {
     addSubIssue: async () => issue.subIssues!,
     removeSubIssue: async () => issue.subIssues!,
     rerunRun: async () => run,
+    approveRun: async () => run,
     cancelRun: async () => run,
     addLineComment: async () => issue.commentPage.items[0]!,
     reply: async () => issue.commentPage.items[0]!,
@@ -78,6 +79,7 @@ function fixture() {
     setThreadResolved: async (_repo, _n, id, resolved) => ({ id, resolved }),
     editPullRequest: async () => pull,
     requestReviews: async () => ({ accepted: true }),
+    revertPullRequest: async () => ({ number: 42 }),
     setDraft: async () => pull,
     updateBranch: async () => ({ accepted: true }),
     merge: async () => ({ merged: true, commit: null }),
@@ -182,6 +184,7 @@ test("each write reaches the selected forge once on the request used to check th
     "addSubIssue",
     "removeSubIssue",
     "rerunRun",
+    "approveRun",
     "cancelRun",
     "addLineComment",
     "reply",
@@ -189,6 +192,7 @@ test("each write reaches the selected forge once on the request used to check th
     "setThreadResolved",
     "editPullRequest",
     "requestReviews",
+    "revertPullRequest",
     "setDraft",
     "updateBranch",
     "merge",
@@ -215,6 +219,7 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.addSubIssue"]({ ...item, child: 1 });
     await write["forge.removeSubIssue"]({ ...item, child: 1 });
     await write["forge.rerunRun"]({ ...destination, run: "1", failedOnly: true });
+    await write["forge.approveRun"]({ ...destination, run: "1", headCommit: "a".repeat(40) });
     await write["forge.cancelRun"]({ ...destination, run: "1" });
     const commit = "a".repeat(40);
     await write["forge.lineComment"]({
@@ -230,6 +235,7 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.resolveThread"]({ ...item, thread: "t", resolved: true });
     await write["forge.editPullRequest"]({ ...item, body: "", expectedUpdatedAt: 0 });
     await write["forge.requestReviews"]({ ...item, reviewers: ["sky"], teams: [], remove: false });
+    await write["forge.revertPullRequest"]({ ...item, title: "Revert", body: "", draft: false });
     await write["forge.setDraft"]({ ...item, draft: true });
     await write["forge.updateBranch"]({ ...item, expectedHead: commit });
     await write["forge.merge"]({ ...item, method: "merge", expectedHead: commit });

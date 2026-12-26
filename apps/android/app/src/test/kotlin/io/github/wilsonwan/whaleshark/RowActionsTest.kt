@@ -20,12 +20,21 @@ class RowActionsTest {
     private val directory
         get() = fake.directory.snapshot.value
 
-    private suspend fun TestScope.start(sameConnection: Boolean = false) {
+    private suspend fun TestScope.start(
+        sameConnection: Boolean = false,
+        writer: Boolean = false,
+        features: List<String> = emptyList(),
+    ) {
         fake =
             FakeMachine(
                 backgroundScope,
                 listOf(FakeMachine.project(), FakeMachine.session("s"), FakeMachine.session("b")),
             )
+        fake.features = features
+        if (writer) {
+            fake.agents = catalogue(capable().changed { put("canWriteTitles", true) })
+            fake.change(FakeMachine.settings("titleWriter" to JsonNull))
+        }
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         val link =
@@ -37,6 +46,46 @@ class RowActionsTest {
         machine = MachineSessions(link, "test", backgroundScope, MutableStateFlow(null), worker)
         machine.selected.value = "s"
         testScheduler.runCurrent()
+    }
+
+    @Test
+    fun anOlderServerDoesNotOfferSuggestions() = runTest {
+        start(writer = true)
+        fake.change(FakeMachine.session("s").sessionData { put("title", "Before") })
+        testScheduler.runCurrent()
+        assertFalse(target().suggests)
+        actions.choose(target(), RowAction.SUGGEST)
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.suggestName").isEmpty())
+    }
+
+    @Test
+    fun suggestionUsesTheCurrentTitleAndUndoRestoresIt() = runTest {
+        start(writer = true, features = listOf(SUGGEST_NAME))
+        assertFalse(target().suggests)
+        fake.change(FakeMachine.session("s").sessionData { put("title", "Before") })
+        testScheduler.runCurrent()
+        assertTrue(target().suggests)
+        fake.change(FakeMachine.settings("titleWriter" to JsonPrimitive("api")))
+        testScheduler.runCurrent()
+        assertFalse(target().suggests)
+        fake.change(FakeMachine.settings("titleWriter" to JsonNull))
+        testScheduler.runCurrent()
+        fake.answers("sessions.suggestName") { buildJsonObject { put("title", "After") } }
+        actions.choose(target(), RowAction.SUGGEST)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("Before"), fake.params("sessions.suggestName").single()["title"])
+        fake.change(FakeMachine.session("s").sessionData { put("title", "After") })
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals("Before", target().row.session.title)
+        assertEquals(JsonPrimitive("After"), fake.params("sessions.rename").single()["expected"])
+        fake.failNext("sessions.suggestName", "agent_unavailable", "Writer failed.")
+        actions.choose(target(), RowAction.SUGGEST)
+        testScheduler.runCurrent()
+        assertEquals("Writer failed.", actions.failure)
+        assertNull(actions.done)
+        assertEquals("Before", target().row.session.title)
     }
 
     private fun target(id: String = "s"): RowTarget {

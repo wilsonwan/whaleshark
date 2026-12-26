@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -26,8 +28,11 @@ import {
   write,
   type GitEnvironment,
 } from "../git-test-support.ts";
+import { memoryDatabase } from "../test-connection.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { FilePoints, type Folder } from "./file-points.ts";
+import { FolderFiles } from "./folder-files.ts";
+import { PointStore } from "./store.ts";
 
 let root: string;
 let work: string;
@@ -78,6 +83,31 @@ function marker(name: string) {
   return { program, ran: () => existsSync(mark), forget: () => rmSync(mark, { force: true }) };
 }
 
+test.each(["before", "after"])(
+  "background work protects a repository created %s the command starts",
+  async (when) => {
+    let current: Folder | undefined;
+    const files = new FolderFiles({
+      points,
+      store: new PointStore(memoryDatabase()),
+      clock: systemSessionClock,
+      folder: async () => current,
+      log: () => {},
+    });
+    files.turnStarted("a", 1, "a", when === "after");
+    await files.settled("a");
+    if (when === "before") current = folder();
+    files.backgroundChanged("a", "a");
+    await files.settled("a");
+    if (when === "after") current = folder();
+    files.turnEnded("a");
+    await files.settled("a");
+    expect(files.othersWork("b", "b", work)).toBe(true);
+    files.backgroundChanged("a", undefined);
+    expect(files.othersWork("b", "b", work)).toBe(false);
+  },
+);
+
 describe("bringing files back", () => {
   test("restores what changed, went away and is new, and leaves the index and branch alone", async () => {
     write(work, "a.txt", "a\n");
@@ -126,8 +156,68 @@ describe("bringing files back", () => {
 });
 
 describe("files that are never kept, changed or removed", () => {
+  const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nmade up\n";
+
+  test("an absent sparse key stays out of points while ordinary sparse files remain", async () => {
+    write(work, "outside/deploy", key);
+    write(work, "outside/config", "ordinary");
+    write(work, "inside/file", "present");
+    commitAll(env, work);
+    git(env, work, "sparse-checkout", "set", "--cone", "inside");
+    expect(existsSync(at("outside"))).toBe(false);
+    const tree = await points.take(folder());
+    expect(files(tree)).toEqual(["inside/file", "outside/config"]);
+    expect(await points.take(folder())).toBe(tree);
+    expect(existsSync(at("outside"))).toBe(false);
+  });
+
+  test("an unchanged key in the old snapshot index is excluded after upgrade", async () => {
+    write(work, "deploy", key);
+    commitAll(env, work);
+    const old = createHash("sha256").update(folder().gitDir).digest("hex").slice(0, 32);
+    const indexes = join(root, "data", "file-points");
+    mkdirSync(indexes, { recursive: true });
+    copyFileSync(at(".git/index"), join(indexes, old));
+    expect(files(await points.take(folder()))).not.toContain("deploy");
+  });
+
+  test("going back to an old point leaves replaced and deleted keys alone", async () => {
+    write(work, "deploy", key);
+    write(work, "deleted", key);
+    const before = "before\n".repeat(30000);
+    write(work, "ordinary", before);
+    commitAll(env, work);
+    const old = git(env, work, "write-tree").trim();
+    write(work, "deploy", "replacement");
+    rmSync(at("deleted"));
+    write(work, "ordinary", "after");
+    expect(await back(old)).toEqual(["ordinary"]);
+    expect(text("deploy")).toBe("replacement");
+    expect(text("deleted")).toBeUndefined();
+    expect(text("ordinary")).toBe(before);
+  });
+
+  test("a tracked file that becomes a key between points", async () => {
+    write(work, "deploy", "ordinary\n");
+    commitAll(env, work);
+    const first = await points.take(folder());
+    expect(files(first)).toContain("deploy");
+    write(work, "deploy", key);
+    const next = await points.take(folder());
+    const objects = git(env, work, "cat-file", "--batch-all-objects", "--batch-check");
+    expect.soft(objects).not.toContain(git(env, work, "hash-object", "deploy").trim());
+    expect(files(next)).not.toContain("deploy");
+    expect(await back(first)).toEqual([]);
+    expect(text("deploy")).toBe(key);
+  });
+
+  test("a tracked key already present at the first point", async () => {
+    write(work, "deploy", key);
+    commitAll(env, work);
+    expect(files(await points.take(folder()))).not.toContain("deploy");
+  });
+
   test("those that hold a secret, also when they are committed", async () => {
-    const key = "-----BEGIN OPENSSH PRIVATE KEY-----\nmade up\n";
     write(work, "server.pem", "one\n");
     write(work, "a.txt", "one\n");
     commitAll(env, work);

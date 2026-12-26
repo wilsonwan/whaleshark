@@ -158,7 +158,7 @@ describe("going back to a message", () => {
       client.close();
       await stop(server);
     }
-    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
     db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?").run(
       Date.now() - 31 * 24 * 60 * 60_000,
       session,
@@ -178,7 +178,7 @@ describe("going back to a message", () => {
     await goBack(client, session, "write app.ts two");
     client.close();
     await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
     expect(
       db
         .prepare(
@@ -205,7 +205,7 @@ describe("going back to a message", () => {
     const { server, client, session } = await begin("write app.ts two");
     client.close();
     await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
     db.prepare("UPDATE turn_points SET at = 0 WHERE session_id = ?").run(session);
     db.close();
     renameSync(file(".git"), file("offline"));
@@ -269,7 +269,7 @@ describe("going back to a message", () => {
         expect(await turn(client, session, "recall")).toBe("done");
       }
       expect(await turn(client, session, "usage-15")).toBe("done");
-      const db = new DatabaseSync(join(dataDir, "server.db"));
+      const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
       const rows = db
         .prepare("SELECT input, cost_micros FROM usage WHERE session_id = ? ORDER BY id")
         .all(session);
@@ -290,7 +290,7 @@ describe("going back to a message", () => {
 
   test("asks before losing a personal change after a declined edit", async () => {
     const { client, session } = await begin("write app.ts mine");
-    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
     db.prepare(`UPDATE timeline_items SET body = json_set(body, '$.status', 'declined')
       WHERE session_id = ? AND json_extract(body, '$.tool.kind') = 'edit'`).run(session);
     db.close();
@@ -421,6 +421,31 @@ describe("going back to a message", () => {
     expect(entries.map(({ text }) => text)).toEqual(["later"]);
   });
 
+  test("warns before losing another session's background write to a file both edited", async () => {
+    const { client, session } = await begin();
+    const { project } = await entityData(client, "session", session);
+    const other = await startSession(client, claudeCodeId, project);
+    write(".git/background", "");
+    await turnWithFiles(client, other, "write-background");
+    expect((await entityData(client, "session", other)).background).toHaveLength(1);
+
+    write(".git/hold", "");
+    write(".git/finish", "");
+    const text = "write app.ts two";
+    const ended = turn(client, session, text);
+    await vi.waitFor(() => expect(kept()).toHaveLength(3), 20_000);
+    rmSync(file(".git/hold"));
+    await vi.waitFor(() => expect(read("app.ts")).toBe("two\n"), 10_000);
+    rmSync(file(".git/background"));
+    await vi.waitFor(() => expect(read("app.ts")).toBe("background\n"), 10_000);
+    rmSync(file(".git/finish"));
+    expect(await ended).toBe("done");
+    await client.client.call("sessions.stop", { session: other });
+
+    expect(await goBack(client, session, text)).toMatchObject({ paths: ["app.ts"], more: 0 });
+    expect(read("app.ts")).toBe("background\n");
+  });
+
   test("waits for another session that works in the folder", async () => {
     const { client, session } = await begin("write app.ts two");
     await pointOf(client, session, "write app.ts two");
@@ -458,6 +483,27 @@ const kept = () =>
     .split("\n")
     .filter(Boolean)
     .flatMap((ref) => git(env, folder, "ls-tree", "--name-only", ref).split("\n").filter(Boolean));
+
+test.each([true, false])("editing keeps the surviving quote (remove first: %s)", async (remove) => {
+  const { client, session } = await begin("remember one");
+  const answer = known(await timeline(client, session)).find((item) => item.kind === "agent")!;
+  const quotes = [{ item: answer.id, seq: answer.seq, start: 0, end: 5 }];
+  const text = remove ? "> x\n\n> one\n\nWhy?" : "> one\n\nWhy?";
+  const original = remove
+    ? [
+        { item: answer.id, seq: answer.seq, start: 0, end: 3 },
+        { item: answer.id, seq: answer.seq, start: 5, end: 10 },
+      ]
+    : quotes;
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text, quotes: original });
+  await waitForState(client, session, "done", from);
+  const replaces = await message(client, session, text);
+  await client.client.call("sessions.send", { session, replaces, text: "> one\n\nWhen?" });
+  expect(
+    known(await timeline(client, session)).findLast((item) => item.kind === "user"),
+  ).toMatchObject({ quotes });
+});
 
 test("a message sent in the place of an earlier one takes what came after it away", async () => {
   const { client, session } = await begin("remember one", "write app.ts two", "remember three");

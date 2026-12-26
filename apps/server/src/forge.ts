@@ -54,6 +54,7 @@ export interface ForgeRepository {
 }
 
 export interface Check {
+  approvalRun?: string;
   run?: string;
   job?: string;
   name: string;
@@ -65,6 +66,7 @@ export interface Check {
 }
 
 export interface Checks {
+  held?: number;
   summary: "none" | "pending" | "passed" | "failed";
   counts: Record<Check["state"], number>;
   items: Check[];
@@ -148,6 +150,7 @@ type WriteInput<
     | "forge.requestReviews"
     | "forge.review"
     | "forge.merge"
+    | "forge.revertPullRequest"
     | "forge.editPullRequest"
     | "forge.setAutoMerge",
 > = WriteFields<ParsedParams<M>>;
@@ -207,6 +210,12 @@ export interface Forge {
     input: WriteInput<"forge.requestReviews">,
     request: ForgeWriteRequest,
   ): Promise<Result<"forge.requestReviews">>;
+  revertPullRequest(
+    repo: ForgeRepository,
+    number: number,
+    input: WriteInput<"forge.revertPullRequest">,
+    request: ForgeWriteRequest,
+  ): Promise<Result<"forge.revertPullRequest">>;
   setDraft(
     repository: ForgeRepository,
     number: number,
@@ -294,6 +303,12 @@ export interface Forge {
     repository: ForgeRepository,
     runId: string,
     input: { failedOnly: boolean },
+    request: ForgeWriteRequest,
+  ): Promise<ForgeRunSummary>;
+  approveRun(
+    repository: ForgeRepository,
+    run: string,
+    headCommit: string,
     request: ForgeWriteRequest,
   ): Promise<ForgeRunSummary>;
   cancelRun(

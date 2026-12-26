@@ -1,4 +1,10 @@
-import { checkJob, runResult, runStatus, validRunId, runOrJobId } from "./forge-github-runs-map.ts";
+import {
+  checkLink,
+  runResult,
+  runStatus,
+  validRunId,
+  runOrJobId,
+} from "./forge-github-runs-map.ts";
 import { nullable, time } from "./forge-github-map.ts";
 import { listRuns, readRun, runBranch } from "./forge-github-runs.ts";
 import { GitHubItems, gitHubItem } from "./forge-github-items.ts";
@@ -63,7 +69,13 @@ function checkRun(value: unknown, path: string, scrub?: ForgeRequest["scrub"]): 
     result: status === "completed" ? runResult(conclusion) : null,
     startedAt: nullable(started_at, time),
     completedAt: status === "completed" ? nullable(completed_at, time) : null,
-    ...checkJob(path, app, html_url, details_url),
+    ...checkLink(
+      path,
+      app,
+      html_url,
+      details_url,
+      status === "completed" && conclusion === "action_required",
+    ),
   };
 }
 
@@ -461,6 +473,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
     const pending: Check[] = [];
     const rest: Check[] = [];
     let total = 0;
+    let held = 0;
     for (const operation of ["checks", "statuses"] as const) {
       const runs = operation === "checks";
       const endpoint = `${path}/commits/${pull.headCommit}/${runs ? "check-runs" : "status"}`;
@@ -473,6 +486,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
         );
         for (const check of checks) {
           counts[check.state]++;
+          if (check.result === "needs-action") held++;
           total++;
           const bucket =
             check.state === "failed" ? failed : check.state === "pending" ? pending : rest;
@@ -484,6 +498,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
     const checks: Checks = {
       summary: counts.failed ? "failed" : counts.pending ? "pending" : total ? "passed" : "none",
       counts,
+      ...(held && { held }),
       items: [...failed, ...pending, ...rest].slice(0, 100),
       truncated: total > 100,
     };

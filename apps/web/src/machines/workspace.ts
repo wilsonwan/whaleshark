@@ -1,4 +1,5 @@
 import {
+  fileViewsFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   gitSwitchFeature,
@@ -12,6 +13,7 @@ import {
   goOnFeature,
   keepRunsFeature,
   manualWakeFeature,
+  suggestNameFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -72,9 +74,11 @@ function sampleConnection(id: string, name: string): MachineState {
     connection: 1,
     server: { name, version: "" },
     features: [
+      fileViewsFeature,
       goOnFeature,
       keepRunsFeature,
       manualWakeFeature,
+      suggestNameFeature,
       sayInsteadFeature,
       newFolderFeature,
       gitFoldersFeature,

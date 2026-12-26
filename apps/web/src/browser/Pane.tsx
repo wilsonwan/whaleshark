@@ -1,5 +1,7 @@
+import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, ArrowRight, RotateCw, X, PanelTopOpen } from "lucide-react";
 import { useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { browserKeys } from "../commands";
 import { commandBindings, nativeCommand } from "../commands/native";
 import { matchesShortcut, parseShortcut, shortcutCode } from "../commands/shortcuts";
 import { placeNative } from "../shell/place-native";
@@ -13,17 +15,10 @@ import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
 import { messages, type DesktopBrowser, type View, type Target } from "./desktop";
 
-const controls = ["back", "forward", "reload", "reload", "address"] as const;
-const keys = ["Alt+Left", "Alt+Right", "F5", "Ctrl+R", "Ctrl+L"];
-function bindings() {
-  return [
-    ...keys.map((key) => {
-      const combo = parseShortcut(key);
-      return { ...combo, code: shortcutCode(combo.key), release: key === "Ctrl+L" };
-    }),
-    ...commandBindings(),
-  ];
-}
+const browserBindings = browserKeys.map(({ keys, action }) => {
+  const combo = parseShortcut(keys);
+  return { ...combo, code: shortcutCode(combo.key), release: action === "address" };
+});
 
 export function Pane({
   browser,
@@ -62,6 +57,7 @@ export function Pane({
   const [edit, setEdit] = useState<string>();
   /** What was opened last. It is in the field while it loads, and stays when it did not load. */
   const [last, setLast] = useState("");
+  const [shortcuts] = useSavedSetting("keyboard.shortcuts");
   const [invalid, setInvalid] = useState(false);
   const attempt = useRef(0);
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
@@ -101,7 +97,7 @@ export function Pane({
     input.current?.select();
   }
   function run(index: number, v?: View) {
-    const action = controls[index];
+    const action = browserKeys[index]?.action;
     if (action === "address") focus();
     else if (action === "reload" && again) void submit(last);
     else if (action && v && v.state !== "loading") pane?.control(v, action);
@@ -112,7 +108,8 @@ export function Pane({
   }
   useLayoutEffect(() => {
     if (!pane) return;
-    const registered = bindings();
+    const app = commandBindings("browser");
+    const registered = [...app, ...browserBindings];
     const off = pane.watch({ machine, session, route }, registered, (event) => {
       if (event.shortcut === undefined) {
         setView(event);
@@ -122,7 +119,7 @@ export function Pane({
       }
       if (overlayOpen()) return;
       if (event.shortcut === "escape") focus();
-      else if (event.shortcut < controls.length) runShortcut(event.shortcut, event);
+      else if (event.shortcut >= app.length) runShortcut(event.shortcut - app.length, event);
       else {
         const combo = registered[event.shortcut];
         if (combo) nativeCommand(combo);
@@ -132,7 +129,7 @@ export function Pane({
       invalidateAttempt();
       off();
     };
-  }, [machine, session, route, pane]);
+  }, [machine, session, route, pane, shortcuts]);
   const viewId = active?.view,
     load = active?.load;
   const placeView = useEffectEvent(() => {
@@ -172,7 +169,8 @@ export function Pane({
           setInvalid(false);
           return;
         }
-        const index = keys.findIndex((key) => matchesShortcut(event, key));
+        if (event.defaultPrevented) return;
+        const index = browserKeys.findIndex(({ keys }) => matchesShortcut(event, keys));
         if (index < 0 || overlayOpen() || !event.currentTarget.contains(event.target as Node))
           return;
         event.preventDefault();

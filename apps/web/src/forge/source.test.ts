@@ -48,6 +48,7 @@ const pullRequests = {
   reply: { ...pull, thread: "t101", body: "Answer" },
   resolveThread: { ...pull, thread: "t101", resolved: true },
   requestReviews: { ...pull, reviewers: ["lee"], teams: ["web"], remove: false },
+  revertPullRequest: { ...pull, number: 104, title: "Undo", body: "Reverts #104.", draft: false },
   setDraft: { ...pull, draft: true },
   updateBranch: { ...pull, number: 108, expectedHead: head },
   merge: { ...pull, expectedHead: head, method: "squash", title: "Title", message: "Details" },
@@ -72,6 +73,7 @@ const requests = {
   addSubIssue: { ...item, child: 3 },
   removeSubIssue: { ...item, child: 7 },
   rerunRun: { ...destination, run: "1002", failedOnly: true },
+  approveRun: { ...destination, run: "1005", headCommit: "a".repeat(40) },
   cancelRun: { ...destination, run: "1003" },
   account: { refresh: true },
   issues: { filter: { query: "is:private" }, limit: 30 },
@@ -91,6 +93,21 @@ const requests = {
   logSearch: { job: "51", text: "Build" },
   markSeen: { number: 100, updatedAt: 1 },
 } satisfies { [K in Read | Write]: Request<K> };
+test.each([true, false])("Revert follows the connected server feature (%s)", async (supported) => {
+  const fake = fakeServer(connectedState(1));
+  const source = createForgeServerSource(
+    fake.server,
+    project,
+    (feature) => supported && feature === "github-revert",
+  );
+  const sample = await createMockForgeSource(project).pullRequest({ number: 104 });
+  if (!sample.ok) throw Error(sample.failure.message);
+  const pending = source.pullRequest({ number: 104 });
+  fake.replyTo("forge.pullRequest", result(sample.value));
+  expect(await pending).toMatchObject({
+    value: { pullRequest: { viewer: { canRevert: supported } } },
+  });
+});
 test.each(Object.keys(requests) as (Read | Write)[])(
   "checked request, reply and failures for %s",
   async (key) => {

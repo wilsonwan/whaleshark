@@ -2,6 +2,7 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  QuoteLink,
   ChangedEntries,
   ModelsRefresh,
   Agent as ProtocolAgent,
@@ -224,6 +225,7 @@ export type RowAction =
   | "keep in the list"
   | "take out of the list"
   | "rename"
+  | "suggest a new name for"
   | "snooze"
   | "wake"
   | "go on"
@@ -538,8 +540,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
   pin: (id: string) => Promise<Outcome<void>>;
   unpin: (id: string) => Promise<Outcome<void>>;
+  canWriteTitles?: (agent: string) => boolean;
+  suggestName: (id: string, title: string) => Promise<Outcome<string>>;
   /** Fails with `titleRule` for a title the server would refuse, without asking it. */
-  rename: (id: string, title: string) => Promise<Outcome<void>>;
+  rename: (id: string, title: string, expected?: string) => Promise<Outcome<void>>;
   /** Hides the session until the time, in milliseconds since the epoch. */
   snooze: (id: string, until: number) => Promise<Outcome<void>>;
   wake: (id: string) => Promise<Outcome<void>>;
@@ -610,6 +614,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     key?: string,
     /** The person's earlier message it takes the place of, with all that came after it. */
     replaces?: string,
+    quotes?: QuoteLink[],
   ) => Promise<Outcome<void>>;
   /** What can be done from the person's messages. None from a server that cannot go back. */
   sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
@@ -673,7 +678,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     `fetchTimeline` and `subscribeTimeline`.
   */
   openSideChat: (session: string, fresh?: boolean) => Promise<Outcome<SideChat>>;
-  askSideChat: (chat: string, text: string) => Promise<Outcome<void>>;
+  askSideChat: (chat: string, text: string, quotes?: QuoteLink[]) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;
   /** Brings a deleted one back, in the place of a newer one of its session. */

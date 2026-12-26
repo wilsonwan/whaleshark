@@ -889,6 +889,41 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun aHeldCheckOpensItsRunWithoutAJob() = runTest {
+        with(Fixture(this)) {
+            val checks =
+                script
+                    .example("pullRequest")
+                    .getValue("pullRequest")
+                    .jsonObject
+                    .getValue("checks")
+                    .jsonObject
+            val item = checks.getValue("items").jsonArray.single().jsonObject
+            pull {
+                put(
+                    "checks",
+                    checks.patch {
+                        putJsonArray("items") {
+                            add(
+                                JsonObject(item - "run" - "job").patch {
+                                    put("result", "needs-action")
+                                    put("approvalRun", "1001")
+                                }
+                            )
+                        }
+                    },
+                )
+            }
+            open(ForgeTab.PULLS, "42")
+            store.check(view.selection.pull!!.checks.single())
+            flush()
+            assertEquals("1001", view.selection.run!!.summary.id)
+            assertNull(view.selection.requestedJob)
+            assertTrue(calls("log").isEmpty())
+        }
+    }
+
+    @Test
     fun checkUsesExactPairAndKeepsMissingJob() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")
@@ -2663,6 +2698,7 @@ class ForgeStoreTest {
                     ForgeOperation.ASK,
                     ForgeOperation.AGAIN,
                     ForgeOperation.WITHDRAW -> "requestReviews"
+                    ForgeOperation.REVERT -> "revertPullRequest"
                     ForgeOperation.REVIEW -> "review"
                     ForgeOperation.LINE -> "lineComment"
                     ForgeOperation.REPLY -> "reply"
@@ -2678,31 +2714,35 @@ class ForgeStoreTest {
                 }
             if (pullMethod != null) {
                 if (pullMethod == "requestReviews") fake.features += "review-requests"
-                pull {
-                    if (pullMethod == "requestReviews") {
-                        putJsonObject("viewer") {
-                            put("canEdit", true)
-                            put("canMerge", true)
-                            put("canReview", false)
-                            put("canRequestReviews", true)
+                if (action == ForgeOperation.REVERT) {
+                    fake.features += GITHUB_REVERT
+                    merged()
+                } else
+                    pull {
+                        if (pullMethod == "requestReviews") {
+                            putJsonObject("viewer") {
+                                put("canEdit", true)
+                                put("canMerge", true)
+                                put("canReview", false)
+                                put("canRequestReviews", true)
+                            }
+                        }
+                        if (action != ForgeOperation.READY) put("state", "open")
+                        put("mergeable", "behind")
+                        put("autoMerge", action == ForgeOperation.DISABLE)
+                        if (action == ForgeOperation.UNRESOLVE) {
+                            val thread =
+                                script
+                                    .example("pullRequest")
+                                    .getValue("pullRequest")
+                                    .jsonObject
+                                    .getValue("threads")
+                                    .jsonArray
+                                    .single()
+                                    .jsonObject
+                            putJsonArray("threads") { add(thread.patch { put("resolved", true) }) }
                         }
                     }
-                    if (action != ForgeOperation.READY) put("state", "open")
-                    put("mergeable", "behind")
-                    put("autoMerge", action == ForgeOperation.DISABLE)
-                    if (action == ForgeOperation.UNRESOLVE) {
-                        val thread =
-                            script
-                                .example("pullRequest")
-                                .getValue("pullRequest")
-                                .jsonObject
-                                .getValue("threads")
-                                .jsonArray
-                                .single()
-                                .jsonObject
-                        putJsonArray("threads") { add(thread.patch { put("resolved", true) }) }
-                    }
-                }
                 open(ForgeTab.PULLS, "42")
                 store.foreground { true }
                 if (action == ForgeOperation.LINE) {
@@ -2732,7 +2772,13 @@ class ForgeStoreTest {
                 return@with
             }
             if (
-                action in listOf(ForgeOperation.CANCEL, ForgeOperation.ALL, ForgeOperation.FAILED)
+                action in
+                    listOf(
+                        ForgeOperation.APPROVE_RUN,
+                        ForgeOperation.CANCEL,
+                        ForgeOperation.ALL,
+                        ForgeOperation.FAILED,
+                    )
             ) {
                 val run = script.example("run")
                 if (action != ForgeOperation.CANCEL)
@@ -2742,8 +2788,18 @@ class ForgeStoreTest {
                             put(
                                 "run",
                                 getRun(run).patch {
-                                    put("canRerun", true)
-                                    put("result", "failed")
+                                    if (action == ForgeOperation.APPROVE_RUN) {
+                                        put("result", "needs-action")
+                                        putJsonObject("approval") {
+                                            put("login", "bay")
+                                            put("fork", "bay/widget")
+                                            put("number", 42)
+                                            putJsonArray("files") {}
+                                        }
+                                    } else {
+                                        put("canRerun", true)
+                                        put("result", "failed")
+                                    }
                                 },
                             )
                         },
@@ -2781,6 +2837,7 @@ class ForgeStoreTest {
                 else
                     ForgeForm(
                         FormKey(store.place()!!, action),
+                        commit = view.selection.run?.summary?.headCommit,
                         related = child?.toString().orEmpty(),
                     )
             flush()
@@ -3391,6 +3448,101 @@ class ForgeStoreTest {
             store.submit(view.form!!)
             assertNull(view.question)
             assertEquals(2, calls("merge").size)
+        }
+    }
+
+    private fun Fixture.merged(title: String = "Add search") = pull {
+        put("state", "merged")
+        put("title", title)
+        putJsonObject("viewer") {
+            put("canEdit", false)
+            put("canMerge", false)
+            put("canReview", false)
+            put("canRevert", true)
+        }
+    }
+
+    @Test
+    fun revertUsesTheNumberWhenTheTitleWouldBeTooLong() = runTest {
+        with(Fixture(this)) {
+            fake.features += GITHUB_REVERT
+            merged("a".repeat(256))
+            open(ForgeTab.PULLS, "42")
+            val draft = form(ForgeOperation.REVERT)
+            assertEquals("Revert #42", draft.title)
+            assertNull(draft.problem(view))
+        }
+    }
+
+    @Test
+    fun revertNeedsSupportAndPermissionAndOpensTheNewPull() = runTest {
+        with(Fixture(this)) {
+            merged()
+            open(ForgeTab.PULLS, "42")
+            assertFalse(view.offers(ForgeOperation.REVERT))
+        }
+        with(Fixture(this)) {
+            fake.features += GITHUB_REVERT
+            merged()
+            open(ForgeTab.PULLS, "42")
+            val current = view.selection.pull!!
+            assertTrue(view.offers(ForgeOperation.REVERT))
+            assertFalse(
+                current
+                    .copy(viewer = current.viewer.copy(canRevert = false))
+                    .offers(ForgeOperation.REVERT)
+            )
+            assertFalse(
+                current
+                    .copy(summary = current.summary.copy(state = "open"))
+                    .offers(ForgeOperation.REVERT)
+            )
+            val draft =
+                form(ForgeOperation.REVERT) {
+                    assertEquals("Revert \"Add search\"", title)
+                    assertEquals("Reverts #42.", body)
+                    assertFalse(asDraft)
+                    copy(asDraft = true, body = "Undo", title = "Take back")
+                }
+            assertNotNull(draft.copy(title = " ").problem(view))
+            script.enqueue("revertPullRequest", script.example("revertPullRequest"))
+            pull { put("number", 43) }
+            val gate = fake.hold("forge.revertPullRequest")
+            store.submit(draft)
+            flush()
+            store.update(draft, draft.copy(title = "Later", body = "Later", asDraft = false))
+            assertSame(draft, view.form)
+            assertTrue(store.back())
+            assertSame(draft, view.form)
+            store.cancelForm()
+            assertSame(draft, view.form)
+            gate.complete(Unit)
+            flush()
+            val params = calls("revertPullRequest").single()
+            assertEquals(JsonPrimitive(true), params["draft"])
+            assertEquals(JsonPrimitive("Undo"), params["body"])
+            assertEquals(JsonPrimitive("Take back"), params["title"])
+            assertEquals("43", view.item)
+            assertEquals(43, view.selection.pull?.summary?.number)
+            assertNull(view.notice)
+        }
+    }
+
+    @Test
+    fun revertConflictKeepsTheOriginalPullAndTheForm() = runTest {
+        with(Fixture(this)) {
+            fake.features += GITHUB_REVERT
+            merged()
+            open(ForgeTab.PULLS, "42")
+            val draft = form(ForgeOperation.REVERT) { copy(body = "Undo") }
+            fake.failNext("forge.revertPullRequest", "forge_conflict", "GitHub found conflicts.")
+            merged()
+            store.submit(draft)
+            flush()
+            assertEquals("42", view.item)
+            assertEquals("Undo", view.form?.body)
+            assertTrue(view.notice!!.contains("GitHub found conflicts."))
+            assertEquals(1, calls("revertPullRequest").size)
         }
     }
 

@@ -48,14 +48,14 @@ type Pull = {
   head: string;
   base: string;
   fromFork?: boolean;
-  checks: { summary: string };
+  checks: { held?: number; counts: { failed: number } };
   review: string | null;
   threads: { resolved: boolean }[];
 };
 function pullWorks(pull?: Pull) {
   const { checks, comments, ...rest } = pullWork;
   return {
-    ...(pull?.checks.summary === "failed" && { checks }),
+    ...(pull && pull.checks.counts.failed > (pull.checks.held ?? 0) && { checks }),
     ...((pull?.review === "changes-requested" || pull?.threads.some((t) => !t.resolved)) && {
       comments,
     }),

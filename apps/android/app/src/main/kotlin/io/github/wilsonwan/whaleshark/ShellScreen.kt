@@ -595,6 +595,10 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val sessionsMenu =
+                        rowMenu(sources) { id, row, to ->
+                            all.find { it.entry.id == id }?.let { openPlace(it, row, to) }
+                        }
                     val split = rememberSessionSplit(maxWidth)
                     val nextRequest by
                         rememberUpdatedState(
@@ -765,7 +769,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 ?.open()
                                         }
                                     },
-                                    { row, to -> openPlace(showing, row, to) },
+                                    sessionsMenu,
                                 ) {
                                     openSession(showing, it)
                                 }
@@ -800,9 +804,7 @@ internal fun ShellScreen(shell: Shell) {
                                             openSession(it, session)
                                         }
                                     },
-                                    openPlace = { id, row, to ->
-                                        find(id)?.let { openPlace(it, row, to) }
-                                    },
+                                    menu = sessionsMenu,
                                     filter = { next ->
                                         only = next.connection
                                         for (choice in all) choice.project.value =

@@ -38,7 +38,10 @@ export function asksYou(
 */
 export function mergeCaveats({ checks, review }: Pick<Pull, "checks" | "review">, asked = false) {
   return [
-    checks.summary === "failed" && "Checks failed",
+    checks.summary === "failed" &&
+      (checks.held && checks.held === checks.counts.failed
+        ? "Waits for your yes"
+        : "Checks failed"),
     checks.summary === "pending" && "Checks are running",
     review === "changes-requested" && "Changes asked for",
     asked && "Your review is asked for",
@@ -61,6 +64,7 @@ export function isDone(row: Row) {
 
 /** The state its icon shows, in words. `asked` says that it waits for your review. */
 export function stateWords(row: Row, asked = false) {
+  if ("status" in row && row.result === "needs-action") return "Waits for your yes";
   if ("status" in row) return (row.result ?? row.status).replaceAll("-", " ");
   if ("stateReason" in row)
     return row.state === "closed" && row.stateReason === "not-planned"
@@ -76,12 +80,17 @@ export interface Mark {
   text?: string;
 }
 
-function checkMark({ summary, counts }: Pull["checks"]): Mark | null {
+function checkMark({ summary, counts, held }: Pull["checks"]): Mark | null {
   if (summary === "none") return null;
+  if (held && held === counts.failed)
+    return { Icon: Eye, words: "Waits for your yes", color: "text-appr-badge-fg" };
   if (summary === "failed")
     return {
       Icon: CircleX,
-      words: counts.failed > 1 ? `${counts.failed} checks failed` : "check failed",
+      words:
+        counts.failed - (held ?? 0) > 1
+          ? `${counts.failed - (held ?? 0)} checks failed`
+          : "check failed",
       color: linkColors.closed,
     };
   if (summary === "pending")

@@ -71,7 +71,7 @@ class ListMotionTest : ShellFixture() {
                         null,
                         HomeActions(
                             { _, _, _ -> },
-                            { _, _, _ -> },
+                            rowMenu(listOf(source), 60000L) { _, _, _ -> },
                             {},
                             {},
                             {},

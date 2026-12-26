@@ -93,6 +93,7 @@ export const pullRequestSummarySchema = z.object({
   state: z.enum(["open", "draft", "merged", "closed"]),
   checks: z.enum(["none", "pending", "passed", "failed"]),
   failed: safeCount().max(99_999),
+  held: safeCount().optional(),
   pending: safeCount().max(99_999),
   watch: watchSummarySchema.nullable().optional(),
 });

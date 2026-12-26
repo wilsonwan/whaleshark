@@ -43,9 +43,17 @@ export function shortcuts(value: unknown): Shortcut[] {
 */
 export function claimed(input: Input, bindings: Shortcut[]) {
   if (input.key === "Escape") return "escape";
-  const pressed = bindings.findIndex((binding) => matches(input, binding));
+  // Electron can report AltGr text as Control and Alt without an AltGr modifier.
+  if (
+    input.modifiers?.some((modifier) => /^altgr(aph)?$/i.test(modifier)) ||
+    (input.control && input.alt && /^[^ -~\p{L}]$/u.test(input.key))
+  )
+    return undefined;
+  const backquote = input.code === "Backquote" && input.key === "~";
+  const pressedKey = backquote ? { ...input, key: "`" } : input;
+  const pressed = bindings.findIndex((binding) => matches(pressedKey, binding));
   if (pressed !== -1) return pressed;
-  if (!input.shift || !/^[!-/:-@[-`{-~]$/.test(input.key)) return undefined;
+  if (backquote || !input.shift || !/^[!-/:-@[-`{-~]$/.test(input.key)) return undefined;
   const signAlone = { ...input, shift: false };
   const index = bindings.findIndex((binding) => matches(signAlone, binding));
   return index === -1 ? undefined : index;

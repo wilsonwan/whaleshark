@@ -21,6 +21,7 @@ export interface RowHandlers {
   focus: (session: Session, element: HTMLElement) => void;
   blur: (element: HTMLElement, next: EventTarget | null) => void;
   toggle: (session: Session, open: boolean, next: boolean) => void;
+  suggest: (session: Session) => void;
   pin: (session: Session) => void;
   snooze: (session: Session, section: Section, until: number) => void;
   archive: (session: Session, section: Section) => void;

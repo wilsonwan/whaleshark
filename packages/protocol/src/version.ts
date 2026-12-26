@@ -16,7 +16,7 @@ import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
-import { fileNamesFeature } from "./files.ts";
+import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature } from "./going-back.ts";
 import { conversationSearchFeature } from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
@@ -39,7 +39,12 @@ import { folderCommandsFeature } from "./folder-commands.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
-import { keepRunsFeature, startAnewFeature, manualWakeFeature } from "./sessions.ts";
+import {
+  keepRunsFeature,
+  startAnewFeature,
+  manualWakeFeature,
+  suggestNameFeature,
+} from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -53,6 +58,7 @@ export const protocolMajor = 1;
 
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
+export const forgeRevertFeature = "github-revert";
 export const phoneDoorFeature = "phoneDoor";
 export const newFolderFeature = "new-folder";
 export const gitCommitsFeature = "git-commits";
@@ -62,6 +68,7 @@ export const queueEditsFeature = "queue-edits";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
+export const quotePlacesFeature = "quote-places";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
@@ -92,6 +99,7 @@ export const supportedFeatures: readonly string[] = [
   forgeToolFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
+  forgeRevertFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
@@ -100,6 +108,7 @@ export const supportedFeatures: readonly string[] = [
   gitCommitsFeature,
   "review-requests",
   gitHubRepositoriesFeature,
+  "github-run-approval",
   hubFeature,
   hubMcpFeature,
   computerLinksFeature,
@@ -129,6 +138,7 @@ export const supportedFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  fileViewsFeature,
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
@@ -141,8 +151,10 @@ export const supportedFeatures: readonly string[] = [
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
+  suggestNameFeature,
   missionsFeature,
   startAnewFeature,
 ];
@@ -177,6 +189,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.pair` takes `door`.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
+ * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
  * downloads GitHub's tool where it is missing, and says how far it is. `saved-settings`: it keeps a copy of
  * the settings that follow a person, with the `savedSettings.*` methods. `new-folder`: it makes the
@@ -203,6 +216,7 @@ export const androidAppName = "whaleshark-android";
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
  * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
  * restart, and an update need not wait for the sessions.
+ * `quote-places`: it keeps the places of quoted answers with sent messages.
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
@@ -238,6 +252,7 @@ export const androidAppName = "whaleshark-android";
  * `build-files`: it sends the file of a build with `builds.read`.
  * `proofs`: its agents show their work as items of the kind `proof`. To a client without it, such an
  * item is a notice with its title and advice.
+ * `file-views`: files can be shown as Markdown, tables or drawings with SVG support in `images.read`.
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
@@ -284,6 +299,7 @@ export const serverFeatures: readonly string[] = [
   forgeToolFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
+  forgeRevertFeature,
   savedSettingsFeature,
   newFolderFeature,
   otherComputersFeature,
@@ -292,6 +308,7 @@ export const serverFeatures: readonly string[] = [
   gitCommitsFeature,
   "review-requests",
   gitHubRepositoriesFeature,
+  "github-run-approval",
   hubFeature,
   hubMcpFeature,
   computerLinksFeature,
@@ -330,6 +347,7 @@ export const serverFeatures: readonly string[] = [
   buildFilesFeature,
   proofsFeature,
   fileNamesFeature,
+  fileViewsFeature,
   goOnFeature,
   sessionsGoOnFeature,
   projectPlacesFeature,
@@ -338,8 +356,10 @@ export const serverFeatures: readonly string[] = [
   folderCommandsFeature,
   folderPinsFeature,
   goingBackFeature,
+  quotePlacesFeature,
   keepRunsFeature,
   manualWakeFeature,
+  suggestNameFeature,
   missionsFeature,
   startAnewFeature,
 ];

@@ -43,6 +43,23 @@ class LinkWordsTest {
         check("Merged", LinkTone.MERGED, status("merged") { checks("failed") })
         check("Closed", LinkTone.CLOSED, status("closed"))
         check("Checks failed", LinkTone.FAILED, status { checks("failed") })
+        check(
+            "Waits for your yes",
+            LinkTone.WAITING,
+            status {
+                putJsonObject("checks") {
+                    put("summary", "failed")
+                    put("held", 1)
+                    putJsonObject("counts") {
+                        put("failed", 1)
+                        put("passed", 0)
+                        put("pending", 0)
+                        put("skipped", 0)
+                    }
+                }
+            },
+        )
+        assertEquals("Waits for your yes", checksWords("failed", CheckCounts(0, 1, 0, 0), 1))
         check("Conflicts", LinkTone.FAILED, status { put("conflict", true) })
         check("Waits for your review", LinkTone.WAITING, status { put("reviewRequested", true) })
         check(

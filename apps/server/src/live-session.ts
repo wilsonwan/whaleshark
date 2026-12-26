@@ -1,5 +1,6 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
+  QuoteLink,
   Result,
   SessionContext,
   SessionHold,
@@ -35,6 +36,7 @@ export type GivenInput =
       origin?: QueuedEntry["origin"];
       report?: string;
       key?: string;
+      quotes?: QuoteLink[];
       text: string;
       attachments: readonly StoredAttachment[];
     }
@@ -118,7 +120,10 @@ export const openRequests = (live: Live): OpenRequest[] =>
   scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
 
 export const worksOrRuns = (live: Live) =>
-  live.turn !== undefined || live.hold !== undefined || live.background.running.length > 0;
+  live.turn !== undefined ||
+  live.hold !== undefined ||
+  live.unconfirmedCommands === true ||
+  live.background.running.length > 0;
 
 export interface WrittenRequest {
   id: string;
@@ -154,6 +159,7 @@ export interface Live {
   /** What asks from the background. */
   beside?: RestingScope;
   background: SessionBackground;
+  unconfirmedCommands?: boolean;
   /** Runs until what ended in the background is no longer written down. */
   forgetTimer?: unknown;
   /** How much of what runs in the background is written down. */

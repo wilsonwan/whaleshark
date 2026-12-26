@@ -1,4 +1,9 @@
-import type { Attachment, MissionNews, TimelineItem as ProtocolItem } from "@whaleshark/protocol";
+import type {
+  Attachment,
+  QuoteLink,
+  MissionNews,
+  TimelineItem as ProtocolItem,
+} from "@whaleshark/protocol";
 import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
 
@@ -24,6 +29,7 @@ export interface UserMessage extends ItemFields {
   turn?: { model: string | null; effort: string | null };
   automatic?: string;
   automaticId?: string;
+  quotes?: QuoteLink[];
   /** What happened in a mission, when the server wrote it to its coordinator. */
   news?: MissionNews;
   text: string;

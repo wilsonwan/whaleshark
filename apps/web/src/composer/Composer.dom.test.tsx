@@ -6,6 +6,7 @@ import {
   type Attachment,
   type SessionsCommandsResult,
   savedSettingsFeature,
+  queueEditsFeature,
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
@@ -40,7 +41,17 @@ import { needing, openItem, project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
-import { changeLeftText, getDraft, sessionDraft, uploaded, unsavedText } from "./drafts";
+import { mostSavedCharacters } from "./draft-store";
+import {
+  changeLeftText,
+  getDraft,
+  draftFor,
+  setDraft,
+  resetDrafts,
+  sessionDraft,
+  uploaded,
+  unsavedText,
+} from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
 import { fullTextLimit, rowTextLimit } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
@@ -72,6 +83,32 @@ const userMessages = () =>
     .map((article) => article.textContent);
 
 describe("sending", () => {
+  test("Return can add a line while Ctrl+Enter sends and Alt+Enter still queues", async () => {
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+    });
+    await openSession();
+    act(() => writeSavedSetting("composer.returnKey", "newline"));
+    await user.type(field(), "One{Enter}Two{Shift>}{Enter}{/Shift}Three");
+    expect(field().value).toBe("One\nTwo\nThree");
+    await hoverForTooltip(button("Send now")!);
+    expect(screen.getByText("Ctrl+Enter", { selector: "kbd" })).toBeTruthy();
+    expect(screen.getByText("Alt+Enter", { selector: "kbd" })).toBeTruthy();
+    for (const extra of [
+      { isComposing: true },
+      { keyCode: 229 },
+      { repeat: true },
+      { shiftKey: true },
+    ])
+      fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true, ...extra });
+    expect(source.send).not.toHaveBeenCalled();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "One\nTwo\nThree", "steer");
+    await user.type(field(), "Later{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Later", "queue");
+  });
+
   test("Enter sends the text trimmed, the field empties at once and keeps focus, and the timeline goes to its end and follows", async () => {
     const { user, source } = start();
     const send = vi.spyOn(source, "send");
@@ -167,6 +204,23 @@ describe("sending", () => {
 });
 
 describe("the send and stop buttons", () => {
+  test("when Return adds a line and Send waits, Ctrl+Enter queues and Alt+Enter steers", async () => {
+    writeSavedSetting("composer.returnKey", "newline");
+    writeSavedSetting("sessions.waitForEnd", true);
+    const { user, source } = startApp({
+      sessions: [session("a", { state: "working" })],
+      agents: [withSteer],
+      features: [savedSettingsFeature],
+    });
+    await openSession();
+    await user.type(field(), "One{Enter}Two");
+    expect(source.send).not.toHaveBeenCalled();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "One\nTwo", "queue");
+    await user.type(field(), "Now{Alt>}{Enter}{/Alt}");
+    expect(source.send).toHaveBeenLastCalledWith("a", "Now", "steer");
+  });
+
   test("waiting swaps Send and Enter with Alt+Enter, including their names", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "working" })],
@@ -651,6 +705,21 @@ describe("the queue", () => {
     fireEvent.keyDown(editor(), { key: "Enter" });
     expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f2", "Two", ["p"]);
     expect(field().value).toBe("");
+  });
+
+  test("Return can add lines in a waiting message and Cmd+Enter saves it", async () => {
+    writeSavedSetting("composer.returnKey", "newline");
+    const { user, source } = startQueue(three(), "working", {
+      features: [queueEditsFeature],
+    });
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    await user.keyboard("{Enter}more{Shift>}{Enter}{/Shift}again");
+    fireEvent.keyDown(editor(), { key: "Enter", metaKey: true, isComposing: true });
+    fireEvent.keyDown(editor(), { key: "Enter", metaKey: true, keyCode: 229 });
+    expect(source.editQueued).not.toHaveBeenCalled();
+    await user.keyboard("{Meta>}{Enter}{/Meta}");
+    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One\nmore\nagain", []);
   });
 
   test("a message is changed in its row, which keeps its place, and the box keeps what is in it", async () => {
@@ -1203,6 +1272,36 @@ describe("attachments", () => {
   const enter = () => fireEvent.keyDown(messageField(), { key: "Enter" });
   const announcements = (message: string) =>
     screen.getAllByText(message).filter((element) => element.closest('[aria-live="polite"]'));
+
+  test("a paste that cannot fit leaves other saved drafts alone", async () => {
+    startTwo();
+    await openSession();
+    setDraft("b", "second");
+    setDraft("c", "third");
+    pasteText(field(), "x".repeat(mostSavedCharacters + 100_000));
+    await chip(/Pasted text.*ready/);
+    fireEvent.click(control("Pasted text"));
+    fireEvent.click(control("Put in the message"));
+    expect(field().value).toBe("");
+    expect(button("Pasted text")).toBeTruthy();
+    expect(screen.getByText(/too long/)).toBeTruthy();
+    act(() => {
+      draftFor("a", "local").update({ text: "", chips: [] });
+      resetDrafts();
+    });
+    expect(["b", "c"].map((id) => draftFor(id, "local").read().text)).toEqual(["second", "third"]);
+  });
+
+  test("a refused paste that cannot fit keeps the message and the paste", async () => {
+    const { source } = startTwo();
+    vi.spyOn(source, "upload").mockResolvedValue(failed("Full"));
+    await openSession();
+    fireEvent.change(field(), { target: { value: "a" } });
+    pasteText(field(), "x".repeat(field().maxLength));
+    await chip(/Pasted text.*failed/);
+    expect(field().value).toBe("a");
+    expect(screen.getByText(/too long/)).toBeTruthy();
+  });
 
   test("a large paste uploads UTF-8, opens and replaces the current selection without sending the file", async () => {
     const { source, user } = startTwo();
@@ -1869,6 +1968,20 @@ describe("quote reply", () => {
     selection.addRange(range);
     fireEvent(document, new Event("selectionchange"));
   }
+
+  test("only the words selected in an answer link back after sending", async () => {
+    const { user, send } = await setup();
+    const part = screen.getByText("small");
+    fireEvent.pointerDown(part, { button: 0, pointerType: "mouse" });
+    select((range) => range.selectNodeContents(part));
+    fireEvent.pointerUp(part, { button: 0 });
+    await user.click(screen.getByRole("button", { name: "Ask about this" }));
+    await user.type(messageField(), "> small{Enter}");
+    expect(send.mock.calls[0]?.[1]).toBe("> small\n\n> small");
+    const link = await screen.findByTitle("Go to answer");
+    await user.click(link);
+    expect(document.querySelector("[data-target]")?.textContent).toContain("small");
+  });
 
   test("selected words stay out of the message box until they are asked about", async () => {
     const { user, send } = await setup();

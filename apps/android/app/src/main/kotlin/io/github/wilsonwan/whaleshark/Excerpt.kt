@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** How the words of an [Excerpt] are drawn in the box and written in the message. */
@@ -36,11 +37,35 @@ private fun fenced(text: String): String {
     return "$fence\n$text\n$fence"
 }
 
+internal data class AnswerPlace(val item: String, val seq: Long)
+
 /**
  * Words from elsewhere in the app that wait in a message box and go out with the message. The
  * [source] is where they are from, as a person would say it.
  */
-internal data class Excerpt(val kind: ExcerptKind, val source: String, val text: String)
+internal data class Excerpt(
+    val kind: ExcerptKind,
+    val source: String,
+    val text: String,
+    val place: AnswerPlace? = null,
+)
+
+internal fun List<Excerpt>.distinctExcerpts() = distinctBy { Triple(it.kind, it.source, it.text) }
+
+internal fun List<Excerpt>.quoteLinks() =
+    buildList<QuoteLink> {
+        var start = 0
+        for (excerpt in this@quoteLinks) {
+            val words = excerpt.kind.write(excerpt)
+            if (words.isEmpty()) continue
+            val end = start + words.length
+            val place = excerpt.place
+            if (place != null && excerpt.kind == ExcerptKind.QUOTE)
+                add(QuoteLink(place.item, place.seq, start, end))
+            if (size == 64) break
+            start = end + 2
+        }
+    }
 
 /** The message as the agent gets it: the excerpts, then what the person wrote. */
 internal fun List<Excerpt>.with(text: String) =

@@ -5,36 +5,15 @@ import {
   titleModelSchema,
   type TitleApi,
 } from "@whaleshark/protocol";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { plainText } from "../git/paths";
-import type { SessionSource } from "../sessions";
+import type { ApiStatus, SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import type { SettingsTarget } from "./scope";
 import { SettingsRow } from "./SettingsGroup";
-
-export type ApiStatus = Awaited<ReturnType<SessionSource["titleApiState"]>> | undefined;
-
-export function useTitleApiState(target?: SettingsTarget) {
-  const source = target?.source;
-  const api = target?.settings?.titleApi;
-  const [revision, setRevision] = useState(0);
-  const [status, setStatus] = useState<ApiStatus>();
-  useEffect(() => {
-    let current = true;
-    setStatus(undefined);
-    if (source)
-      void source.titleApiState().then((reply) => {
-        if (current) setStatus(reply);
-      });
-    return () => {
-      current = false;
-    };
-  }, [source, target?.connection, api?.kind, api?.address, revision]);
-  return { status, refresh: () => setRevision((n) => n + 1) };
-}
 
 interface ConnectionProps {
   target: SettingsTarget;

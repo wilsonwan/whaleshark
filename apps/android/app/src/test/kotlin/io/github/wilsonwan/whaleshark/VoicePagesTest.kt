@@ -223,6 +223,10 @@ class VoicePagesTest : ShellFixture() {
         compose.onNodeWithText("Use something other than the word itself.").assertExists()
         assertTrue(fake.params("dictation.addTerm").isEmpty())
         tag("heard-as-0").performTextReplacement("min key")
+        compose.activityRule.scenario.recreate()
+        flush()
+        tag("word").assertTextContains(" Minke ")
+        tag("heard-as-0").assertTextContains("min key")
         press("save-word")
         val sent = fake.params("dictation.addTerm").single()
         assertEquals(JsonNull, sent["project"])
@@ -237,6 +241,47 @@ class VoicePagesTest : ShellFixture() {
     }
 
     @Test
+    fun savingAWordSurvivesRotation() = runTest {
+        open("word-list")
+        val held = fake.hold("dictation.addTerm")
+        tap("add-word")
+        tag("word").performTextInput("Minke")
+        press("save-word")
+        tag("save-word").assertIsNotEnabled()
+        compose.activityRule.scenario.recreate()
+        flush()
+        tag("save-word").assertIsNotEnabled()
+        held.complete(Unit)
+        flush()
+        tag("save-word").assertDoesNotExist()
+        assertEquals(1, fake.params("dictation.addTerm").size)
+    }
+
+    @Test
+    fun editingAWordSurvivesRotation() = runTest {
+        terms = listOf(term("t", "Minke", "min key"))
+        open("word-list")
+        press("word-t")
+        tag("word").performTextReplacement("Beluga")
+        tag("heard-as-0").performTextReplacement("blue ga")
+        press("add-heard-as")
+        tag("heard-as-1").performTextInput("bell uga")
+        compose.activityRule.scenario.recreate()
+        flush()
+        tag("word").assertTextContains("Beluga")
+        tag("heard-as-0").assertTextContains("blue ga")
+        tag("heard-as-1").assertTextContains("bell uga")
+        press("save-word")
+        val sent = fake.params("dictation.updateTerm").single()
+        assertEquals("t", sent.string("id"))
+        assertEquals("Beluga", sent.string("term"))
+        assertEquals(
+            listOf("blue ga", "bell uga"),
+            sent["heardAs"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun aWordThatExistsIsRefusedInItsSheet() = runTest {
         open("word-list")
         fake.failNext("dictation.addTerm", "term_exists", "The term exists")
@@ -245,6 +290,10 @@ class VoicePagesTest : ShellFixture() {
         press("save-word")
         compose.onNodeWithText("This word is already in this list").assertExists()
         tag("word").assertExists()
+        compose.activityRule.scenario.recreate()
+        flush()
+        tag("word").assertTextContains("Minke")
+        compose.onNodeWithText("This word is already in this list").assertExists()
     }
 
     @Test

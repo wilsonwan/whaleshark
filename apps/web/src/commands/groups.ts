@@ -57,7 +57,11 @@ export interface ShortcutGroup {
  * The commands with a shortcut, by where they belong. With a query, only those whose name, title,
  * extra words, keys or group name contain every word of it.
  */
-export function shortcutGroups(commands: readonly Command[], query = ""): ShortcutGroup[] {
+export function shortcutGroups(
+  commands: readonly Command[],
+  query = "",
+  includeUnbound = false,
+): ShortcutGroup[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const byId = new Map(commands.map((command) => [command.id, command]));
   return groups
@@ -65,8 +69,8 @@ export function shortcutGroups(commands: readonly Command[], query = ""): Shortc
       name: group.name,
       shortcuts: Object.entries(group.names).flatMap(([id, name]) => {
         const command = byId.get(id);
-        const keys = command?.shortcut;
-        if (!command || !keys) return [];
+        const keys = command?.shortcut ?? "";
+        if (!command || (!keys && !(includeUnbound && command.normalShortcut))) return [];
         const text = [name, command.title, ...(command.words ?? []), keys, group.name]
           .join(" ")
           .toLocaleLowerCase();

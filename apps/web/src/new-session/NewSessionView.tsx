@@ -51,6 +51,7 @@ import {
   tooLong,
   useBox,
   WaitingForConnection,
+  useSendKey,
 } from "../composer";
 import {
   beforeSession,
@@ -144,6 +145,7 @@ const notReadyText = "The session could not start yet.";
 
 export function NewSessionView({ automation = false }: { automation?: boolean | undefined }) {
   const source = useSource();
+  const sendKey = useSendKey();
   const state = useSourceState();
   const {
     draft: rememberedDraft,
@@ -475,6 +477,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                   />
                 )}
                 <EndButton
+                  sendKey={sendKey}
                   action={
                     talks
                       ? { kind: "voice" }

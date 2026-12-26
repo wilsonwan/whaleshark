@@ -3,12 +3,18 @@
 A session is one conversation with an agent in a folder. It runs on the computer with the server.
 You can close the app or turn off your phone, and the agent goes on.
 
+When the work moves on, choose **Suggest a new name** beside **Rename** in the session menu.
+The usual writer names the session from the latest messages in one small request, and **Undo**
+puts the old name back.
+
 ## Ask
 
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
 should be and what must stay as it is.
 
-- Press Shift+Enter for a new line.
+- On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
+  new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
+  and press Ctrl+Return (Cmd+Return on a Mac) to send.
 - A message you did not send stays in the box, also after you close the app.
 - Press **+**, then **Keep for later** to put the message and its files aside on this device.
   In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
@@ -51,6 +57,8 @@ should be and what must stay as it is.
   also writes the path of one of them.
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end.
+- On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
+  and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
 
 When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
@@ -63,6 +71,9 @@ Select some words of an answer. On the phone, hold a word and pull the handles, 
 paragraphs. Above the words you find **Copy** and **Ask about this**. The second puts the words into the
 message box as a small label. Add more if you want, write your question and send. The agent gets the
 words as a quote above your question. Press the cross on a label to leave it out.
+
+Press a quote in your sent message to go back to the answer. Whaleshark loads earlier messages if
+it needs to and marks the answer for a moment. This works in a side chat too.
 
 ## Change what you asked
 
@@ -148,14 +159,15 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 You can write while the agent works. Here is what Send does by default.
 
-| What you want                      | Desktop                | Phone                                      |
-| ---------------------------------- | ---------------------- | ------------------------------------------ |
-| Correct it now                     | **Send now**, or Enter | **Send now**                               |
-| Send a message when it is finished | Alt+Enter              | Hold **Send now**, then **Send when done** |
-| Stop it                            | **Stop**               | **Stop**                                   |
+| What you want                      | Desktop      | Phone                                      |
+| ---------------------------------- | ------------ | ------------------------------------------ |
+| Correct it now                     | **Send now** | **Send now**                               |
+| Send a message when it is finished | Alt+Enter    | Hold **Send now**, then **Send when done** |
+| Stop it                            | **Stop**     | **Stop**                                   |
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
-**Tell it at once** for Send and Enter. For the other choice, press Alt+Enter or hold Send on the phone.
+**Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
+hold Send on the phone.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
@@ -224,6 +236,10 @@ folder, and a changed or new file says so. Type in the field at the top: files w
 first, then the lines that hold those words. The choices **Match case** and **Regular expression**
 appear once you type, and count for the words only. On the phone they are behind the button in the
 field.
+
+For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
+your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
+table, with the first row kept in sight.
 
 ## Commit, push and open a pull request
 
@@ -506,8 +522,13 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-Press Ctrl+K to find a session, a folder or a command. In conversations, `"connection lost" timeout`
-finds messages with those two words together in that order and `timeout` anywhere in the message.
+On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+In conversations, `"connection lost" timeout` finds messages with those two words together in that
+order and `timeout` anywhere in the message.
+
+To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
+shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
+**Reset** or **Reset all** brings back the usual keys.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
 without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not

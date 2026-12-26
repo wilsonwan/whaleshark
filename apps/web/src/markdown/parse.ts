@@ -1,6 +1,7 @@
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 import { type FileName, linkedFile } from "./file-names";
+import { displayFormula, inlineFormula } from "./formulas";
 import { picturePath } from "./picture-path";
 
 /*
@@ -10,6 +11,7 @@ import { picturePath } from "./picture-path";
 
 export type Inline =
   | { type: "text"; value: string }
+  | { type: "formula"; value: string; display: boolean }
   | { type: "break" }
   /** A line ending inside a paragraph. */
   | { type: "softbreak" }
@@ -43,6 +45,8 @@ export type Block =
   | { type: "code"; lang: string | null; text: string; closed: boolean };
 
 const parser = new MarkdownIt("default", { html: false, linkify: true, typographer: false });
+parser.inline.ruler.before("escape", "formula", inlineFormula);
+parser.block.ruler.before("fence", "display_formula", displayFormula, { alt: ["paragraph"] });
 // GitHub links bare `www.` addresses.
 parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
 parser.validateLink = () => true;
@@ -98,6 +102,9 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         break;
       case "hardbreak":
         push({ type: "break" });
+        break;
+      case "formula":
+        push({ type: "formula", value: token.content, display: false });
         break;
       case "code_inline":
         push({ type: "code", value: token.content });
@@ -184,6 +191,13 @@ function blocks(cursor: Cursor, close: string | null): Block[] {
     const token = cursor.tokens[cursor.index++]!;
     if (close !== null && token.type === close) return out;
     switch (token.type) {
+      case "display_formula":
+        out.push({
+          type: "paragraph",
+          tight: false,
+          children: [{ type: "formula", display: true, value: token.content }],
+        });
+        break;
       case "paragraph_open": {
         const inline = cursor.tokens[cursor.index++]!;
         cursor.index++;
@@ -293,8 +307,8 @@ function table(cursor: Cursor): Block {
   return { type: "table", align, head, rows };
 }
 
-export function parseMarkdown(text: string): Block[] {
-  const tokens = parser.parse(text, {});
+export function parseMarkdown(text: string, formulas = true, streaming = false): Block[] {
+  const tokens = parser.parse(text, { formulas, streaming });
   // The parser reads any line ending as a new line, and so do the fence checks.
   return blocks({ tokens, index: 0, lines: text.split(/\r\n?|\n/) }, null);
 }

@@ -34,6 +34,7 @@ export type PullWrite =
   | "reply"
   | "resolveThread"
   | "requestReviews"
+  | "revertPullRequest"
   | "setDraft"
   | "updateBranch"
   | "merge"
@@ -51,6 +52,7 @@ export type Write =
   | "addSubIssue"
   | "removeSubIssue"
   | "rerunRun"
+  | "approveRun"
   | "cancelRun";
 type Routed<P> = P extends unknown ? Omit<P, "target" | "forge"> : never;
 export type Request<K extends Read | Write> = Routed<Params<`forge.${K}`>>;
@@ -111,6 +113,7 @@ export function routeForge(
     reply: (p) => send("reply", p),
     resolveThread: (p) => send("resolveThread", p),
     requestReviews: (p) => send("requestReviews", p),
+    revertPullRequest: (p) => send("revertPullRequest", p),
     setDraft: (p) => send("setDraft", p).then(qualifyPull),
     updateBranch: (p) => send("updateBranch", p),
     merge: (p) => send("merge", p),
@@ -126,6 +129,7 @@ export function routeForge(
     addSubIssue: (p) => send("addSubIssue", p),
     removeSubIssue: (p) => send("removeSubIssue", p),
     rerunRun: (p) => send("rerunRun", p),
+    approveRun: (p) => send("approveRun", p),
     cancelRun: (p) => send("cancelRun", p),
 
     account: (p) => send("account", p),

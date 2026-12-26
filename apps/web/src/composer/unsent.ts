@@ -1,4 +1,4 @@
-import { errorCode, messageKeysFeature } from "@whaleshark/protocol";
+import { errorCode, messageKeysFeature, quotePlacesFeature } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import {
   agentRunning,
@@ -15,7 +15,7 @@ import {
 } from "../sessions";
 import type { Place } from "./draft-store";
 import { backAgain, draftFor, hiddenKeyText, machineOf, newSessionKey, uploaded } from "./drafts";
-import { joinExcerpts } from "./excerpts";
+import { joinExcerpts, quoteLinks } from "./excerpts";
 import { tooLong } from "./length";
 import {
   fullText,
@@ -37,6 +37,23 @@ const retryMs = 2000;
 const clockGap = 5000;
 
 export type Shown = UnsentMessage | (Omit<UnsentMessage, "state"> & { state: "sent" });
+
+export const placementKey = (message: Shown) => message.originalKey ?? message.key;
+
+export interface Removed {
+  message: UnsentMessage;
+  before: readonly string[];
+  after: readonly string[];
+}
+
+export function restoreIndex(rows: readonly Shown[], { before, after }: Removed) {
+  for (const key of after) {
+    const index = rows.findIndex((row) => placementKey(row) === key);
+    if (index >= 0) return index;
+  }
+  return rows.findLastIndex((row) => before.includes(placementKey(row))) + 1;
+}
+
 /** Whether no server is being asked to take it. */
 export const canChange = ({ state }: Shown) => state === "waiting" || state === "unsure";
 type Settled = (outcome: Outcome<void>) => void;
@@ -156,18 +173,20 @@ class Unsent {
 
   /** `settled` hears once whether the server took it. */
   add(message: UnsentMessage, settled?: Settled) {
+    this.follow();
+    const messages = [...this.#messages, message];
+    const result = writeUnsent(this.place, messages);
+    if (!result.saved && message.state === "waiting") return false;
     if (settled) this.#settled.set(message.key, settled);
     if (this.#messages.length) this.#waited.add(message.key);
-    this.#change((all) => [...all, message]);
+    this.#messages = messages;
+    this.#raw = result.raw;
+    this.#notify();
+    return true;
   }
 
-  /** Puts a removed message back before the first of `after` that still waits. */
-  putBack(message: UnsentMessage, after: readonly string[]) {
-    this.#change((all) => {
-      const next = after.map((key) => all.findIndex((row) => row.key === key));
-      const at = next.find((index) => index >= 0) ?? all.length;
-      return all.toSpliced(at, 0, message);
-    });
+  putBack(removal: Removed) {
+    this.#change((all) => all.toSpliced(restoreIndex(all, removal), 0, removal.message));
   }
 
   remove(key: string) {
@@ -196,6 +215,7 @@ class Unsent {
     if (problem) return hold(problem);
     const replacement: UnsentMessage = {
       ...row,
+      originalKey: placementKey(row),
       key: newKey(),
       text,
       files,
@@ -356,10 +376,15 @@ async function handOver(
 ) {
   const text = fullText(message);
   const files = message.files.map(({ id }) => id);
+  const quotes = hasFeature(source.getConnection(), quotePlacesFeature)
+    ? quoteLinks(message.excerpts)
+    : [];
   const key = message.attempt === "keyed" ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
     const again = files.some((id) => message.again?.includes(id)) || undefined;
     const replaces = message.replaces?.item;
+    if (quotes.length)
+      return source.send(session.id, text, delivery, files, again, key, replaces, quotes);
     if (replaces !== undefined)
       return source.send(session.id, text, delivery, files, again, key, replaces);
     if (key || again) return source.send(session.id, text, delivery, files, again, key);

@@ -4,6 +4,8 @@ import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -24,6 +26,95 @@ class FilesScreenTest : ShellFixture() {
         tap("session-files")
         settle()
         compose.awaitNodes(hasTestTag("entry-0"))
+    }
+
+    @Test
+    fun tableChoiceStaysWithItsKindAndFindingALineUsesRaw() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        fake.files.list = { fake.files.listing("", listOf("a.csv", "b.CSV", "c.tsv", "d.md")) }
+        fake.files.read = {
+            when (it["path"]?.jsonPrimitive?.content) {
+                "c.tsv" -> fake.files.page("Name\tCount\n" + "Rose\t3\n".repeat(2000))
+                "d.md" -> fake.files.page("# Flowers")
+                else -> fake.files.page("Name,Count\n\"Rose, red\",3")
+            }
+        }
+        fake.files.search = { fake.files.matches("a.csv") }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        settle()
+        compose.onNodeWithText("Rose, red").assertExists()
+        tap("file-raw")
+        tag("line-2").assertExists()
+        tap("back")
+        tap("entry-2")
+        settle()
+        tag("file-shown").assertIsSelected()
+        compose.onNodeWithText("More rows or columns are not shown.").assertExists()
+        tag("file-table").performScrollToIndex(100)
+        compose.onNodeWithText("Name").assertIsDisplayed()
+        compose.onAllNodesWithText("Rose").onFirst().assertExists()
+        tap("back")
+        tap("entry-1")
+        settle()
+        tag("file-raw").assertIsSelected()
+        tap("file-shown")
+        tap("back")
+        tap("entry-3")
+        settle()
+        compose.awaitNodes(hasText("Flowers"))
+        tap("back")
+        tag("file-query").performTextInput("Rose")
+        tag("file-query").performImeAction()
+        settle()
+        tap("match-0-0")
+        settle()
+        tag("file-raw").assertIsSelected()
+        tag("line-2").assertExists()
+    }
+
+    @Test
+    fun shownMarkdownReadsThroughTheLastHeading() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        fake.files.list = { fake.files.listing("", listOf("notes.md")) }
+        fake.files.read = {
+            if ("offset" !in it) fake.files.page("# One\n\n", next = 7, size = 12)
+            else fake.files.page("# Two", start = 7, size = 12)
+        }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        settle()
+        settle()
+        tag("file-shown").assertIsSelected()
+        compose.awaitNodes(hasText("Two"))
+        compose.onNodeWithText("One").assertExists()
+        assertEquals(listOf(null, JsonPrimitive(7)), fake.params("files.read").map { it["offset"] })
+    }
+
+    @Test
+    fun olderServerKeepsMarkdownAsLines() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        fake.files.list = { fake.files.listing("", listOf("note.md")) }
+        fake.files.read = { fake.files.page("# Hello") }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        settle()
+        tag("file-shown").assertIsSelected()
+        fake.drop()
+        fake.features = emptyList()
+        fake.connect()
+        settle()
+        tag("file-shown").assertDoesNotExist()
+        tag("line-1").assertExists()
     }
 
     private fun refresh() {
@@ -182,8 +273,11 @@ class FilesScreenTest : ShellFixture() {
 
     @Test
     fun jumpAndReloadRestoreTheLineAndWaitForScrolling() = runTest {
-        val fake = openList()
-        fake.files.search = { fake.files.matches(line = 75) }
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf(FILE_VIEWS)
+        openList(fake)
+        fake.files.search = { fake.files.matches("notes.md", line = 75) }
         val first = (1..50).joinToString("") { "row $it\n" }
         val second = (51..150).joinToString("") { "row $it\n" }
         var version = "old"
@@ -199,6 +293,7 @@ class FilesScreenTest : ShellFixture() {
         tap("match-0-0")
         settle()
         compose.awaitNodes(hasTestTag("line-75"))
+        tag("file-raw").assertIsSelected()
         tag("line-75").assertIsDisplayed().assert(hasAnyDescendant(hasText(" 75  ")))
         tag("line-1").assertDoesNotExist()
         tag("file-lines").performScrollToIndex(81)
@@ -209,6 +304,7 @@ class FilesScreenTest : ShellFixture() {
         tap("file-reload")
         settle()
         compose.awaitNodes(hasTestTag("line-82"))
+        tag("file-raw").assertIsSelected()
         tag("line-82").assertIsDisplayed()
         tag("line-1").assertDoesNotExist()
         assertEquals(

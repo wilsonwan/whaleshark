@@ -1,4 +1,4 @@
-import { eventKey } from "../commands/shortcuts";
+import { eventKey, type KeyEventLike } from "../commands/shortcuts";
 import { readSavedSetting } from "../saved-settings/store";
 
 /** Where the shortcut goes: to the field with the focus, else the one on the page, else what still listens. */
@@ -29,7 +29,7 @@ function toggle(control: Control) {
 
 let stopHolding: (() => void) | undefined;
 
-function hold(control: Control) {
+function hold(control: Control, pressed: KeyEventLike) {
   const mode = readSavedSetting("dictation.shortcut");
   if (mode === "toggle") return toggle(control);
   stopHolding?.();
@@ -40,7 +40,14 @@ function hold(control: Control) {
     if (running || mode === "hold" || Date.now() - since >= 300) control.finish();
   }
   function keyUp(event: KeyboardEvent) {
-    if (event.key === "Control" || event.key === "Shift" || eventKey(event) === "d") release();
+    if (
+      (pressed.ctrlKey && event.key === "Control") ||
+      (pressed.shiftKey && event.key === "Shift") ||
+      (pressed.altKey && event.key === "Alt") ||
+      (pressed.code && pressed.code === event.code) ||
+      eventKey(event) === eventKey(pressed)
+    )
+      release();
   }
   window.addEventListener("keyup", keyUp, true);
   window.addEventListener("blur", release);
@@ -59,9 +66,9 @@ export function toggleDictation() {
   if (control) toggle(control);
 }
 
-export function pressDictation() {
+export function pressDictation(event: KeyEventLike) {
   const control = current();
-  if (control) hold(control);
+  if (control) hold(control, event);
 }
 
 /**

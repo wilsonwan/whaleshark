@@ -165,7 +165,7 @@ import {
   lastTurn,
 } from "./cut-off.ts";
 import { copyTitle, filesNewerNote } from "./going-back/words.ts";
-import { firstTitle, prefix } from "./session-title.ts";
+import { agentTitle, firstTitle, prefix, sharesScripts } from "./session-title.ts";
 import { TextWriters } from "./text-writers.ts";
 import { TitleQueue } from "./title-queue.ts";
 import type { TitleService } from "./title-api.ts";
@@ -821,14 +821,15 @@ export class Sessions implements ToolSessions {
         if (record.wentBack)
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
+        const stopping = this.#cutOff.isStopping(record.id);
         const compacted = this.#cutOff.endCompaction(record.id);
         if (canGoOn && !compacted && !compactions.includes("manual"))
-          this.#cutOff.setTurn(record.id, this.#cutOff.isStopping(record.id) ? "told" : "goes-on");
+          this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
         if (record.parent) {
           const parent = this.#store.session(record.parent)!;
           const title = oneLine(record.title, subagentLimits.name);
           const hears = parent.state === "done" || this.#cutOff.left(parent.id)?.turn !== undefined;
-          if (hears && !parent.parent && parent.archivedAt === null)
+          if (!stopping && hears && !parent.parent && parent.archivedAt === null)
             this.#cutOff.addChild(parent.id, record.id, title);
           else {
             const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
@@ -1558,6 +1559,7 @@ export class Sessions implements ToolSessions {
           origin,
           report: source?.push?.id,
           key: params.key,
+          quotes: params.quotes,
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
@@ -1609,6 +1611,8 @@ export class Sessions implements ToolSessions {
     };
     inTransaction(this.#options.db, () => {
       this.#store.appendEntry(live.record.id, { ...entry, text });
+      if (params.quotes?.length)
+        this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
       this.#store.finishReport(source?.push?.id);
       schedule?.accepted();
       job?.accepted();
@@ -1673,13 +1677,14 @@ export class Sessions implements ToolSessions {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
     };
-    inTransaction(this.#options.db, () => {
-      this.#store.removeEntry(live.record.id, entry.id);
+    const quotes = inTransaction(this.#options.db, () => {
+      const links = this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id);
       this.#options.attachments.returnEntry(live.record.id, entry.id, now);
+      return links;
     });
     const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
-    removals.add(removed, live.queue, now);
+    removals.add({ ...removed, quotes }, live.queue, now);
     this.#removed.set(params.session, removals);
     this.#changeQueue(live);
     this.#put(live);
@@ -1700,7 +1705,7 @@ export class Sessions implements ToolSessions {
       attachments.returnEntry(live.record.id, entry.id, now);
       const kept = attachments.check(params.attachments ?? [], adapter.id, takenKinds(adapter));
       attachments.queue(ids(kept), live.record.id, entry.id, now);
-      this.#store.editEntry(live.record.id, entry.id, params.text);
+      this.#store.editEntry(live.record.id, entry.id, params.text, params.quotes);
       if (entry.watch) this.#releaseWatch(live, entry.id);
     });
     this.#changeQueue(live);
@@ -1739,6 +1744,7 @@ export class Sessions implements ToolSessions {
     inTransaction(this.#options.db, () => {
       const kept = attachments.check(removed.attachments, adapter.id, takenKinds(adapter));
       this.#store.restoreEntry(live.record.id, entry, removed.order);
+      if (removed.quotes) this.#store.saveQueueLinks(live.record.id, entry.id, removed.quotes);
       attachments.queue(ids(kept), live.record.id, entry.id, now);
     });
     this.#removed.get(params.session)?.delete(entry.id);
@@ -1827,9 +1833,56 @@ export class Sessions implements ToolSessions {
       );
   }
 
+  async suggestName({
+    session,
+    title,
+  }: ParsedParams<"sessions.suggestName">): Promise<Result<"sessions.suggestName">> {
+    const live = this.#get(session);
+    const { agent, project } = live.record;
+    this.#expectTitle(live, title);
+    const writer = this.#writers.writer(agent, project, "title");
+    if (
+      !writer ||
+      (this.#options.titleWriter?.() === "api" && !this.#options.titleApi?.state().canWriteTitles)
+    )
+      throw new MethodError(errorCode.agentUnavailable, "No title writer is available.");
+    const messages = { user: [] as string[], agent: [] as string[] };
+    for (const { item } of this.#store.recentItems(session)) {
+      if (item?.kind !== "user" && item?.kind !== "agent") continue;
+      const lines = messages[item.kind];
+      if (lines.length === 2 || !item.text.trim()) continue;
+      const safe = live.secrets.scrub(item.text);
+      if (writer.different && (safe !== item.text || !writer.safe(safe)))
+        throw new MethodError(
+          errorCode.agentUnavailable,
+          "These messages cannot go to the title writer.",
+        );
+      lines.push(item.kind + ": " + prefix(safe.trim(), 490));
+      if (messages.user.length === 2 && messages.agent.length === 2) break;
+    }
+    const text = [messages.user[0], messages.agent[0], messages.user[1], messages.agent[1]]
+      .filter(Boolean)
+      .join("\n");
+    if (!text) throw new MethodError(errorCode.invalidParams, "There are no messages to name yet.");
+    const answer = await this.#titles.suggest(text, this.#clock.now(), writer.title, writer.id);
+    if (answer === undefined)
+      throw new MethodError(errorCode.agentUnavailable, "The title writer did not answer.");
+    const next = agentTitle(live.secrets.scrub(answer));
+    if (!next || !sharesScripts(next, text) || !writer.safe(next))
+      throw new MethodError(errorCode.agentUnavailable, "The writer gave no usable name.");
+    this.rename({ session, title: next, expected: title });
+    return { title: next };
+  }
+
+  #expectTitle(live: Live, expected: string) {
+    if (live.record.title !== expected)
+      throw new MethodError(errorCode.sessionBusy, "The session name has changed.");
+  }
+
   /** Sets the title as the user's own. A title the user set is never replaced automatically. */
   rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename"> {
     const live = this.#get(params.session);
+    if (params.expected !== undefined) this.#expectTitle(live, params.expected);
     if (live.record.title !== params.title || !live.record.titleByUser) {
       this.#change(live, { title: params.title, titleByUser: true });
     }
@@ -2152,6 +2205,7 @@ export class Sessions implements ToolSessions {
           if (titles.length < 50) titles.push(this.#childTitle(live, root));
         }
       }
+      this.#finishStopping(tree);
       if (count) {
         const summary = () =>
           `Stopped ${count} subagent${count === 1 ? "" : "s"} with this session: ${titles.join(", ")}${count > titles.length ? ` and ${count - titles.length} more` : ""}.`;
@@ -2174,7 +2228,18 @@ export class Sessions implements ToolSessions {
     inTransaction(this.#options.db, () => {
       for (const id of ids) {
         const turn = this.#find(id)?.turn;
-        if (turn && !turn.compact) this.#cutOff.setTurn(id, "stopping");
+        if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
+        else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
+      }
+    });
+  }
+
+  #finishStopping(ids: readonly string[]) {
+    inTransaction(this.#options.db, () => {
+      for (const id of ids) {
+        const live = this.#find(id);
+        if (live?.forgetTimer !== undefined) this.#keepBackground(live, true);
+        this.#cutOff.finishStop(id);
       }
     });
   }
@@ -2247,6 +2312,7 @@ export class Sessions implements ToolSessions {
         return worksOrRuns(live) ? [{ live, depth: this.#depth(live.record) }] : [];
       });
       for (const { live } of running.sort((a, b) => b.depth - a.depth)) await this.#stopOne(live);
+      this.#finishStopping(ids);
       for (const id of ids) {
         const live = this.#find(id);
         if (live && live.record.continueAt !== null) this.#change(live, { continueAt: null });
@@ -2585,8 +2651,11 @@ export class Sessions implements ToolSessions {
     );
     await this.#quiet(live, "an earlier message takes the place of its conversation");
     return (
-      this.send({ ...params, [cutting]: this.#cutBefore(live, item) }).pending ??
-      Promise.resolve({})
+      this.send({
+        ...params,
+        [cutting]: this.#cutBefore(live, item),
+        quotes: this.#store.replacementQuotes(live.record.id, item, params.text, params.quotes),
+      }).pending ?? Promise.resolve({})
     );
   }
 
@@ -3154,6 +3223,7 @@ export class Sessions implements ToolSessions {
       !record.parent &&
       (!record.worktree || record.worktree.state === "ready") &&
       this.#adapters.has(record.agent) &&
+      !this.#cutOff.isStopping(id) &&
       !this.#cutOff.wentOn(id)
     );
   }
@@ -4292,6 +4362,9 @@ export class Sessions implements ToolSessions {
       }
       case "turn-started":
         return this.#startOwnTurn(live, event.after);
+      case "background-files":
+        live.unconfirmedCommands = event.running;
+        return this.#trackBackground(live);
       case "background":
         return this.#reportBackground(live, event.works);
       case "turn-ended": {
@@ -4909,12 +4982,21 @@ export class Sessions implements ToolSessions {
     this.#put(live);
   }
 
+  #trackBackground(live: Live): void {
+    const running = live.unconfirmedCommands || live.background.running.length;
+    this.#files?.backgroundChanged(
+      live.record.id,
+      running ? this.#rootOf(live).record.id : undefined,
+    );
+  }
+
   /** Writes down what runs, at once when there is more of it, and after a while when it ended. */
   #keepBackground(live: Live, atOnce = false): void {
     if (this.#closed) return;
     this.#clock.clearTimeout(live.forgetTimer);
     live.forgetTimer = undefined;
     const running = live.background.running.length;
+    this.#trackBackground(live);
     const save = () => {
       live.forgetTimer = undefined;
       live.keptBackground = live.background.running.length;
@@ -4994,6 +5076,7 @@ export class Sessions implements ToolSessions {
     this.#endScope(live, "replacement");
     this.#endScope(live, "beside");
     live.background.clear();
+    live.unconfirmedCommands = false;
     this.#keepBackground(live);
     live.adapter = undefined;
     live.generation++;
@@ -5370,7 +5453,8 @@ export class Sessions implements ToolSessions {
       }
       if (parent)
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
-      if (entry !== undefined) this.#store.removeEntry(live.record.id, entry);
+      const queuedLinks =
+        entry !== undefined ? this.#store.removeEntry(live.record.id, entry) : undefined;
       const left = this.#leftOff(next.id);
       const goesOn = input.kind === "message" && input.automatic === "restart";
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
@@ -5453,6 +5537,7 @@ export class Sessions implements ToolSessions {
               input.attachments.map(publicAttachment),
               turn,
               entry ?? input.key,
+              this.#store.quoteLinks(next.id, input.text, queuedLinks ?? input.quotes),
             ),
           );
         }
@@ -5726,13 +5811,18 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
-      this.#store.removeEntry(live.record.id, entry.id);
+      const links = this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
       this.pages.told(turn.told.get(entry.id));
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
         entry.id,
-        userContent(text, attachments.map(publicAttachment), entry.origin?.session),
+        userContent(
+          text,
+          attachments.map(publicAttachment),
+          entry.origin?.session,
+          this.#store.quoteLinks(next.id, text, links),
+        ),
         now,
       );
       next.seq = live.timeline.seq;

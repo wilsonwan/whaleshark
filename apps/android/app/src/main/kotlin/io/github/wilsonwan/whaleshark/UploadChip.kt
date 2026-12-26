@@ -35,8 +35,13 @@ private constructor(
     initial: ChipState,
     /** Whether an earlier message holds the file, which therefore stays on the server. */
     val again: Boolean = false,
+    val pasted: String? = source?.pasted,
 ) {
     constructor(file: PickedFile) : this(file, ChipState.Waiting)
+
+    constructor(
+        pending: String
+    ) : this(pastedFile(pending), ChipState.Failed("The upload was interrupted. Try again."))
 
     constructor(
         attachment: Attachment,
@@ -51,6 +56,7 @@ private constructor(
             ChipState.Ready(saved.attachment, saved.since)
         else ChipState.Gone(saved.attachment),
         saved.again,
+        saved.pasted,
     )
 
     var state by mutableStateOf(initial)
@@ -59,7 +65,17 @@ private constructor(
     private val localName = source?.name
     private val localSize = source?.size
     private val localKind = if (source?.image == true) AttachmentKind.IMAGE else AttachmentKind.FILE
-    val pasted = source?.pasted
+    private var expired: SavedFile? = null
+
+    init {
+        if (initial is ChipState.Gone && pasted != null) losePaste(initial.attachment)
+    }
+
+    private fun losePaste(attachment: Attachment) {
+        expired = SavedFile(attachment, 0, pasted = pasted)
+        state = ChipState.Failed("No longer on the computer")
+    }
+
     var pasteRange: TextRange? = null
     val shared = source?.takeIf { it.shared }
     private var job: Job? = null
@@ -72,9 +88,9 @@ private constructor(
     val saved
         get() =
             when (val state = state) {
-                is ChipState.Ready -> SavedFile(state.attachment, state.since, again)
+                is ChipState.Ready -> SavedFile(state.attachment, state.since, again, pasted)
                 is ChipState.Gone -> SavedFile(state.attachment, 0)
-                else -> null
+                else -> expired
             }
 
     private val stored
@@ -90,7 +106,8 @@ private constructor(
         get() = stored?.kind ?: localKind
 
     fun lose() {
-        state = ChipState.Gone(ready ?: return)
+        val attachment = ready ?: return
+        if (pasted != null) losePaste(attachment) else state = ChipState.Gone(attachment)
     }
 
     fun rejection(all: List<UploadChip>, agent: Agent?): String? {
@@ -116,7 +133,7 @@ private constructor(
         refused: () -> Unit = {},
         agent: () -> String?,
     ) {
-        val file = source ?: return
+        val file = source ?: pasted?.let(::pastedFile) ?: return
         if (job != null) return
         val retry = state is ChipState.Failed
         state = ChipState.Waiting

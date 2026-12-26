@@ -1,3 +1,4 @@
+import { useSavedSetting } from "../saved-settings";
 import {
   BookOpen,
   CircleHelp,
@@ -35,6 +36,7 @@ import { openLogs } from "./logs";
 import { cx, fieldLook } from "../ui/classes";
 
 export function HelpMenu() {
+  useSavedSetting("keyboard.shortcuts");
   const desktop = useDesktop();
   const { logs } = desktop;
   const state = useUpdate();
@@ -131,6 +133,7 @@ export function HelpMenu() {
 }
 
 function ShortcutsSheet() {
+  useSavedSetting("keyboard.shortcuts");
   const [query, setQuery] = useState("");
   const groups = shortcutGroups(commands, query);
   return (

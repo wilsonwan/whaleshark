@@ -187,6 +187,7 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
             val submit =
                 when (form.action) {
                     ForgeOperation.EDIT -> "Save"
+                    ForgeOperation.REVERT -> "Create pull request"
                     ForgeOperation.CREATE -> "Create issue"
                     ForgeOperation.LABELS,
                     ForgeOperation.ASSIGNEES,
@@ -230,7 +231,13 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                     }
                     if (form.action == ForgeOperation.ASK) Spacer(Modifier.height(12.dp))
                     Row {
-                        Action("Cancel", "write-dismiss") { store.cancelForm() }
+                        Action(
+                            "Cancel",
+                            "write-dismiss",
+                            enabled = form.action != ForgeOperation.REVERT || !busy,
+                        ) {
+                            store.cancelForm()
+                        }
                         Box(Modifier.focusRequester(submitFocus)) {
                             Action(
                                 submit,
@@ -281,6 +288,20 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             if (form.body.isNotEmpty())
                                 appendLine("The comment posts first.\n${form.body}")
                         }
+                ForgeOperation.APPROVE_RUN ->
+                    buildString {
+                        val approval = checkNotNull(view.selection.run?.approval)
+                        appendLine("@${approval.login} · ${approval.fork} · PR #${approval.number}")
+                        appendLine("Head · ${form.commit}")
+                        if (approval.files.isEmpty()) appendLine("No changes in .github.")
+                        else {
+                            appendLine("Changes in .github")
+                            approval.files.forEach { appendLine(it) }
+                        }
+                        append(
+                            "This run uses your repository’s minutes and may do what its workflows allow."
+                        )
+                    }
                 ForgeOperation.REMOVE ->
                     "Remove #${form.related} from the sub-issues of #${form.number}? This removes the link and leaves #${form.related}'s state unchanged."
                 else ->
@@ -337,6 +358,7 @@ private fun WriteField(
     read: ForgeForm.() -> String,
     limit: Int,
     lines: Boolean = false,
+    enabled: Boolean = true,
     change: ForgeForm.(String) -> ForgeForm,
 ) {
     val value = input.form.read()
@@ -350,6 +372,7 @@ private fun WriteField(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("write-$tag").semantics {
             contentDescription = label
         },
+        enabled = enabled,
         readOnly = input.readOnly(tag),
         inputTransformation = {
             val text = asCharSequence().toString()
@@ -543,13 +566,15 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
             }
         }
     }
-    if (action == ForgeOperation.CREATE || action == ForgeOperation.EDIT || merge)
+    val revert = action == ForgeOperation.REVERT
+    if (action == ForgeOperation.CREATE || action == ForgeOperation.EDIT || merge || revert)
         WriteField(
             input,
             if (merge) "Merge title (optional)" else "Title",
             "title",
             { title },
             256,
+            enabled = !revert || enabled,
         ) {
             copy(title = it)
         }
@@ -621,6 +646,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
         action == ForgeOperation.CREATE ||
             action == ForgeOperation.EDIT ||
             merge ||
+            revert ||
             pull != null && comment ||
             comment && (issue?.viewer?.canComment == true || form.body.isNotEmpty())
     ) {
@@ -644,6 +670,7 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
             WriteField(
                 input,
                 when {
+                    revert -> "Description"
                     merge -> "Merge message (optional)"
                     action == ForgeOperation.REVIEW -> "Review body"
                     action == ForgeOperation.REPLY -> "Reply"
@@ -654,8 +681,13 @@ private fun Editor(store: ForgeStore, view: Browser, form: ForgeForm, enabled: B
                 { body },
                 if (comment) ProtocolLimits.MAX_FORGE_COMMENT_LENGTH else 65536,
                 true,
+                enabled = !revert || enabled,
             ) {
                 copy(body = it)
+            }
+        if (revert)
+            Action((if (form.asDraft) "✓ " else "") + "Draft", "write-draft", enabled = enabled) {
+                edit(form.copy(asDraft = !form.asDraft))
             }
         if (comment) Text("Whaleshark adds a line saying this was sent from Whaleshark.")
     }
@@ -839,6 +871,7 @@ internal fun Browser.mainControls(controls: List<ForgeControl>): List<ForgeContr
             listOfNotNull(
                 find(ForgeOperation.ALL).takeIf { find(ForgeOperation.FAILED) != null },
                 find(ForgeOperation.FAILED)
+                    ?: find(ForgeOperation.APPROVE_RUN)
                     ?: find(ForgeOperation.CANCEL)
                     ?: find(ForgeOperation.ALL),
             )
@@ -887,6 +920,7 @@ internal val ForgeOperation.icon
             ForgeOperation.REMOVE -> LineIcons.x
             ForgeOperation.ALL,
             ForgeOperation.FAILED -> LineIcons.refreshCw
+            ForgeOperation.APPROVE_RUN -> LineIcons.check
             ForgeOperation.CANCEL -> LineIcons.square
             ForgeOperation.WITHDRAW -> LineIcons.x
             ForgeOperation.AGAIN,
@@ -896,6 +930,7 @@ internal val ForgeOperation.icon
             ForgeOperation.READY -> LineIcons.check
             ForgeOperation.UNRESOLVE -> LineIcons.circleDot
             ForgeOperation.DRAFT -> LineIcons.file
+            ForgeOperation.REVERT,
             ForgeOperation.UPDATE -> LineIcons.gitBranch
             ForgeOperation.MERGE -> LineIcons.gitMerge
             ForgeOperation.ENABLE -> LineIcons.zap

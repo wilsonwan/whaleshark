@@ -56,6 +56,7 @@ data class PullViewer(
     val canMerge: Boolean,
     val canReview: Boolean,
     val canRequestReviews: Boolean = false,
+    val canRevert: Boolean? = null,
 )
 
 data class PullDetail(
@@ -122,7 +123,8 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                     c.bounded("name", 200),
                     c.word("state", "passed", "failed", "pending", "skipped"),
                     c.address(),
-                    c.optional("run") { _, _ -> c.identifier("run", 40) },
+                    c.optional("approvalRun") { _, _ -> c.identifier("approvalRun", 40) }
+                        ?: c.optional("run") { _, _ -> c.identifier("run", 40) },
                     c.optional("job") { _, _ -> c.identifier("job", 40) },
                     c.nullable("result") { _, _ -> c.forgeResult("result") },
                     c.nullable("startedAt") { _, _ -> c.count("startedAt") },
@@ -160,6 +162,7 @@ internal fun readPullRequestResult(f: Fields): PullResult {
                 viewer.boolean("canMerge"),
                 viewer.boolean("canReview"),
                 viewer.optional("canRequestReviews", ::readBoolean) ?: false,
+                viewer.optional("canRevert") { _, _ -> viewer.boolean("canRevert") },
             ),
             p.optional("requestedTeams") { _, _ ->
                     p.list("requestedTeams", max = 100, read = ::readForgeTeam)
@@ -280,12 +283,20 @@ data class ForgeJob(
     val stepsMore: Long,
 )
 
+data class RunApproval(
+    val login: String,
+    val fork: String,
+    val number: Long,
+    val files: List<String>,
+)
+
 data class RunDetail(
     val summary: ForgeRun,
     val jobs: List<ForgeJob>,
     val jobsMore: Long,
     val canRerun: Boolean,
     val canCancel: Boolean,
+    val approval: RunApproval? = null,
 )
 
 data class RunResult(val repository: ForgeRepository, val run: RunDetail)
@@ -328,6 +339,20 @@ internal fun readRunResult(f: Fields): RunResult {
             r.count("jobsMore"),
             r.boolean("canRerun"),
             r.boolean("canCancel"),
+            r.optional("approval") { _, _ ->
+                val a = r.fields("approval")
+                RunApproval(
+                    a.bounded("login", 100),
+                    a.bounded("fork", 140),
+                    a.positive("number"),
+                    a.array("files").map {
+                        val name = readText(it, a.at("files"), 4096)
+                        if (!forgePath(name) || !name.startsWith(".github/"))
+                            invalid(a.at("files"), "expected a path in .github")
+                        name
+                    },
+                )
+            },
         ),
     )
 }

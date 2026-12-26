@@ -121,6 +121,7 @@ const pullWrites = [
   "review",
   "setThreadResolved",
   "editPullRequest",
+  "revertPullRequest",
   "setDraft",
   "updateBranch",
   "merge",
@@ -134,6 +135,7 @@ type Operation =
   | "issueLabels"
   | "addComment"
   | "rerunRun"
+  | "approveRun"
   | "cancelRun"
   | (typeof browserReads)[number]
   | "account"
@@ -689,7 +691,12 @@ function milliseconds(header?: string) {
 function missingMessage(operation: Operation, mutation?: Mutation) {
   if (operation === "readJob" || operation === "downloadLog")
     return "GitHub has no such job or log, or this sign-in cannot see it.";
-  if (operation === "readRun" || operation === "rerunRun" || operation === "cancelRun")
+  if (
+    operation === "readRun" ||
+    operation === "rerunRun" ||
+    operation === "approveRun" ||
+    operation === "cancelRun"
+  )
     return "GitHub has no such run, or this sign-in cannot see it.";
   if (operation === "createIssue" || operation === "issueLabels" || operation === "readRepository")
     return "GitHub has no such repository, or this sign-in cannot see it.";
@@ -811,6 +818,19 @@ function apiReply(
     throw new MethodError(
       errorCode.forgeNoPermission,
       operation === "setAutoMerge" ? diagnosticText(message, folders, fallback) : fallback,
+    );
+  }
+  if (
+    operation === "revertPullRequest" &&
+    (data?.data == null || record(data.data)?.revertPullRequest === null) &&
+    (http === "409" ||
+      hasGraphError("CONFLICT") ||
+      hasGraphMessage(/conflict|(?:could not|cannot|couldn[’\x27]t|can[’\x27]t) (?:be )?revert/i))
+  ) {
+    refusedChange();
+    throw new MethodError(
+      errorCode.forgeConflict,
+      "GitHub could not revert this pull request because of conflicts.",
     );
   }
   if (operation === "issueLabels" && hasGraphError("NOT_FOUND"))

@@ -1,4 +1,5 @@
 import { usePaste } from "./paste";
+import { submitOnReturn, useReturnStartsLine } from "./return-key";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
 import { Archive, Clock, AtSign, BookBookmark, Paperclip, Plus, WandSparkles } from "lucide-react";
@@ -71,7 +72,7 @@ export function MessageField({
   target: GitTarget | null;
   value: string;
   onChange: (next: string) => void;
-  /** Called for Enter, or for Alt+Enter with `alt`. Not called for a key held down. */
+  /** Called for the send shortcut, or for Alt+Enter with `alt`. Not called for a key held down. */
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
@@ -106,6 +107,7 @@ export function MessageField({
   const [dragging, setDragging] = useState(false);
   const connection = useConnection();
   const lists = hasFeature(connection, skillsFeature);
+  const startsLine = useReturnStartsLine();
   const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
   const suggestions = useSuggestions(
     field,
@@ -245,9 +247,12 @@ export function MessageField({
       if (!event.repeat && onAltArrowUp?.()) event.preventDefault();
       return;
     }
-    if (event.key !== "Enter" || event.shiftKey) return;
-    event.preventDefault();
-    if (!event.repeat) onSend(event.altKey);
+    submitOnReturn(
+      event,
+      startsLine,
+      () => onSend(false),
+      target && "session" in target ? () => onSend(true) : undefined,
+    );
   };
 
   return (
@@ -290,7 +295,7 @@ export function MessageField({
           retry={
             offline || !ready(connection)
               ? undefined
-              : (chip) => retryRecording(source, draft, chip)
+              : (chip) => (chip.paste ? paste.retry(chip) : retryRecording(source, draft, chip))
           }
           putIn={paste.putIn}
           disabled={readOnly}

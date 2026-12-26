@@ -684,6 +684,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
             val composer = machine.composerFor(result.id, checkNotNull(snapshot.cursor).epoch)
             val message =
                 if (draft.attachments.isNotEmpty()) error.sendFailure(draft) else error.message
+            error.markLost(draft)
             if (!composer.draft.empty || composer.reserved || composer.busy(Operation.SEND)) {
                 failure =
                     "$message The session already has a draft. Your first message is still in Start a session."

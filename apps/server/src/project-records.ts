@@ -65,6 +65,9 @@ export function deleteProjectRecords(
   run(`DELETE FROM attachments WHERE session_id IN (${ofProject})`);
   run(`DELETE FROM pending_subagent_reports WHERE parent_id IN (${ofProject})`);
   run(`DELETE FROM worktree_moves WHERE session_id IN (${ofProject})`);
+  run(`DELETE FROM settings WHERE name IN (
+    SELECT 'queue-quotes:' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${ofProject})
+  )`);
   run(`DELETE FROM queue_entries WHERE session_id IN (${ofProject})`);
   run(`DELETE FROM timeline_items WHERE session_id IN (${ofProject})`);
   run(

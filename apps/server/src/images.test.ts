@@ -1,6 +1,7 @@
 import { mkdirSync, renameSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
+  encodeMessage,
   errorCode,
   maxImagePageBytes,
   maxReadImageBytes,
@@ -24,6 +25,7 @@ import {
   folder,
   refusal,
   root,
+  socketPath,
   start,
   kinds,
   known,
@@ -33,7 +35,7 @@ import {
   useSessionServers,
   waitForTimeline,
 } from "./test-session-server.ts";
-import type { ProtocolClient } from "./test-support.ts";
+import { RawClient, type ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -233,6 +235,41 @@ test("an SVG of a reply is given to a client that asks for one, and only when it
   expect((await refusal(read("torn.svg"))).code).toBe(errorCode.invalidParams);
   expect((await refusal(read("words.svg"))).code).toBe(errorCode.invalidParams);
   expect((await refusal(read("large.svg"))).code).toBe(errorCode.tooLarge);
+});
+
+test("a drawing in Files needs an opt-in, a matching version and the same checks as a reply", async () => {
+  write(folder, "map.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const source = await file("map.svg");
+  const read = (source: ImageSource) => client.client.call("images.read", { source, svg: true });
+  expect(await code(source)).toBe(errorCode.invalidParams);
+  expect((await read(source)).mediaType).toBe("image/svg+xml");
+  write(folder, "map.svg", '<svg xmlns="http://www.w3.org/2000/svg"><g/></svg>');
+  expect((await refusal(read(source))).code).toBe(errorCode.changed);
+  write(folder, "map.svg", "<svg><g></svg>");
+  expect((await refusal(read(await file("map.svg")))).code).toBe(errorCode.invalidParams);
+});
+
+test("without file-views an SVG can still be read for a reply but not for Files", async () => {
+  write(folder, "old.svg", '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const reply = await replied("![Drawing](old.svg)");
+  const old = await RawClient.connect(socketPath);
+  const read = (id: number, source: ImageSource) => {
+    old.write(
+      encodeMessage({ type: "request", id, method: "images.read", params: { source, svg: true } }),
+    );
+    return old.reply(id);
+  };
+  try {
+    old.hello();
+    expect(await read(1, { kind: "reply", ...reply, address: "old.svg" })).toMatchObject({
+      result: { mediaType: "image/svg+xml" },
+    });
+    expect(await read(2, await file("old.svg"))).toMatchObject({
+      error: { code: errorCode.invalidParams },
+    });
+  } finally {
+    old.destroy();
+  }
 });
 
 test("an address counts only where the Markdown gives it to an image or a link", () => {

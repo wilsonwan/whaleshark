@@ -12,6 +12,7 @@ test("every setting allows its own default", () => {
 
 describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
+    ["composer.returnKey", ["unknown", null, true]],
     ["reader.mode", ["Compact", null, 1]],
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
@@ -21,6 +22,7 @@ describe("a value that is not allowed", () => {
     ["dictation.computer", ["", 7, "a".repeat(513)]],
     ["computers.hidden", ["1", ["not an id"], [7]]],
     ["sidebar.pinnedFolders", [false, [null], ["x".repeat(513)]]],
+    ["keyboard.shortcuts", [[], null, "keys", { bad: 5 }, { bad: "a".repeat(65) }]],
     ["sidebar.order", ["forge", [1], Array.from({ length: 65 }, String), ["a".repeat(65)]]],
   ])("of %s is not read", (name, values) => {
     for (const value of values) expect(savedSettings[name].read(value)).toBeUndefined();

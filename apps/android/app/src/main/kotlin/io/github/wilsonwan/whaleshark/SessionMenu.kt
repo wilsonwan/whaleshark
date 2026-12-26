@@ -27,9 +27,12 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
+import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
+import io.github.wilsonwan.whaleshark.protocol.TitleWriter
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.protocol.sessionTitle
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -268,7 +271,20 @@ private fun ColumnScope.Main(
                     show()
                 }
             }
-            for (action in original.choices(section, target?.keeps == true)) {
+            val settings = target?.machine?.serverSettings?.current
+            if (
+                target != null &&
+                    SUGGEST_NAME in target.connection.features &&
+                    settings?.titleWriter == TitleWriter.Api
+            ) {
+                LaunchedEffect(target, settings.titleApi) {
+                    target.apiReady = false
+                    val state = target.machine.actions.titleApi(target.connection)
+                    target.apiReady = state is SessionResult.Success && state.value.canWriteTitles
+                }
+            }
+            val choices = original.choices(section, target?.keeps == true, target?.suggests == true)
+            for (action in choices) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
                 MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {
                     choose(action)

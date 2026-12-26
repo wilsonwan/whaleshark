@@ -141,7 +141,7 @@ export interface GitCommand {
   /** How long the call has, from `startedAt`, waiting, reading the version and running Git. */
   timeLimitMs: number;
   /** Filters each chunk before the output limit applies. */
-  filterStdout?: (chunk: Buffer) => Buffer;
+  filterStdout?: (chunk: Buffer) => Buffer | Promise<Buffer>;
   onStdout?: (chunk: Buffer) => void;
   /** The most bytes of standard output kept. */
   maxStdout: number;
@@ -450,9 +450,8 @@ function runGit(
     const chunks: Buffer[] = [];
     let kept = 0;
     const stderr = new Tail(maxStderrBytes);
-    child.stdout?.on("data", (data: Buffer) => {
+    const keep = (chunk: Buffer) => {
       if (ending !== undefined) return;
-      const chunk = command.filterStdout?.(data) ?? data;
       if (!chunk.length) return;
       command.onStdout?.(chunk);
       const room = command.maxStdout - kept;
@@ -467,6 +466,24 @@ function runGit(
       }
       if (command.overflow === "drop") return;
       end(command.overflow === "cut" ? "cut" : "overflow");
+    };
+    const read = async () => {
+      const filter = command.filterStdout;
+      if (!filter) {
+        child.stdout?.on("data", keep);
+        return;
+      }
+      if (!child.stdout) return;
+      const stdout: AsyncIterable<Buffer> = child.stdout;
+      for await (const data of stdout) {
+        if (ending !== undefined) break;
+        keep(await filter(data));
+      }
+    };
+    const output = read().catch((error: unknown) => {
+      if (ending !== undefined) return;
+      end("cut");
+      finish(() => reject(error));
     });
     const clone = command.clone;
     const decoder = clone && new StringDecoder("utf8");
@@ -494,22 +511,24 @@ function runGit(
       clone?.processes.remove(pid);
     });
     child.once("close", (code) => {
-      finish(() => {
-        const last = decoder?.end();
-        if (last) clone?.onStderr(last);
-        if (ending === "unrecorded")
-          reject(new MethodError(errorCode.failed, "Could not record the clone process."));
-        else if (ending === "timeout") reject(ended());
-        else if (ending === "overflow")
-          reject(new MethodError(errorCode.tooLarge, tooLargeMessage));
-        else
-          resolve({
-            code,
-            stdout: Buffer.concat(chunks),
-            cut: ending === "cut",
-            stderr: stderr.text(),
-          });
-      });
+      void output.then(() =>
+        finish(() => {
+          const last = decoder?.end();
+          if (last) clone?.onStderr(last);
+          if (ending === "unrecorded")
+            reject(new MethodError(errorCode.failed, "Could not record the clone process."));
+          else if (ending === "timeout") reject(ended());
+          else if (ending === "overflow")
+            reject(new MethodError(errorCode.tooLarge, tooLargeMessage));
+          else
+            resolve({
+              code,
+              stdout: Buffer.concat(chunks),
+              cut: ending === "cut",
+              stderr: stderr.text(),
+            });
+        }),
+      );
     });
   });
 }

@@ -1,4 +1,9 @@
-import { keepRunsFeature, manualWakeFeature, untilWoken } from "@whaleshark/protocol";
+import {
+  keepRunsFeature,
+  manualWakeFeature,
+  untilWoken,
+  suggestNameFeature,
+} from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
@@ -14,6 +19,7 @@ import {
   PinOff,
   SquareTerminal,
   Sun,
+  WandSparkles,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { contextLevel, contextPercent } from "../agent-line";
@@ -27,10 +33,28 @@ import { useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";
 import type { Outcome } from "./project-actions";
-import { hasFeature } from "./ready";
+import { useTitleApiState } from "./title-api-state";
+import { actAsRow } from "./open-actions";
+import { hasFeature, ready } from "./ready";
 import { ownerOf } from "./owner";
 import { families } from "./subagents";
 import { mondayAtNine, tomorrowAtNine } from "./time";
+
+function useNameWriter(source: SessionSource, session: Session) {
+  const connection = source.getConnection();
+  const settings = source.getState()?.settings ?? null;
+  const writer = settings?.titleWriter;
+  const available =
+    !!session.title && ready(connection) && hasFeature(connection, suggestNameFeature);
+  const { status } = useTitleApiState(
+    available && writer === "api" && settings?.titleApi
+      ? { source, settings, connection }
+      : undefined,
+  );
+  if (!available || writer === undefined) return false;
+  if (writer === "api") return status?.ok && status.value.canWriteTitles;
+  return source.canWriteTitles?.(writer?.agent ?? session.agent);
+}
 
 const hour = 3_600_000;
 
@@ -87,6 +111,7 @@ export function RowMenuItems({
   children?: ReactNode;
 }) {
   const { id } = session;
+  const suggest = useNameWriter(source, session);
   const listed = section === "needs-you" || section === "sessions";
   const own = !ownerOf(session, families(useSourceState()?.sessions));
   const item = (action: RowAction, call: () => Promise<Outcome<void>>) => ({
@@ -155,6 +180,11 @@ export function RowMenuItems({
       <MenuItem icon={<Pencil />} hint={renameKey} disabled={busy} onClick={onRename}>
         Rename
       </MenuItem>
+      {suggest && (
+        <MenuItem icon={<WandSparkles />} disabled={busy} onClick={() => actAsRow(id, "suggest")}>
+          Suggest a new name
+        </MenuItem>
+      )}
       {session.unread ? (
         <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
           Mark as read

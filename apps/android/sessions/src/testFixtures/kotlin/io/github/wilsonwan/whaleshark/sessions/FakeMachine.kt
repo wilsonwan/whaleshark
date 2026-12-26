@@ -341,7 +341,10 @@ class FakeMachine(
             "sideChats.delete" -> tell(sideChats.mark(id, "deleted", true))
             "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
             "sideChats.send" -> {
-                append(id, "user") { put("text", params.string("text")) }
+                append(id, "user") {
+                    put("text", params.string("text"))
+                    params["quotes"]?.let { put("quotes", it) }
+                }
                 sideChats.mark(id, "empty", false)
                 tell(sideChats.mark(id, "working", true))
             }

@@ -15,11 +15,13 @@ import {
   ExcerptChips,
   finishBeforeSend,
   joinExcerpts,
+  quoteLinks,
   sendHints,
   sendWaits,
   sideChatDraft,
   withExcerpts,
   type Excerpt,
+  useSendKey,
 } from "../composer";
 import { useSource, type Session } from "../sessions";
 import { SideConversation } from "../timeline";
@@ -39,6 +41,7 @@ const Quiet = ({ children }: { children: ReactNode }) => (
 
 export function SideChatView({ session }: { session: Session }) {
   const source = useSource();
+  const sendKey = useSendKey();
   const side = useSideChat(session.id);
   const { chat, failure, replaced, online } = side;
   const { id, project } = session;
@@ -72,7 +75,7 @@ export function SideChatView({ session }: { session: Session }) {
     if (Array.from(message).length > maxMessageLength)
       return side.refuse("This is too long for one message. Make it shorter.");
     draft.update({ text: "", excerpts: [] });
-    if (await side.ask(message)) return;
+    if (await side.ask(message, quoteLinks(excerpts))) return;
     const since = draft.read();
     draft.update({
       text: [text, since.text].filter(Boolean).join("\n"),
@@ -186,6 +189,7 @@ export function SideChatView({ session }: { session: Session }) {
                 />
               </div>
               <EndButton
+                sendKey={sendKey}
                 action={
                   open?.working
                     ? { kind: "stop", label: "Stop" }

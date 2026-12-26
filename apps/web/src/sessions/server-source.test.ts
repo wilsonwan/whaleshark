@@ -590,6 +590,10 @@ describe("agents and starting a session", () => {
     const agents = source.listAgents();
     expect(fake.requests[0]).toMatchObject({ method: "agents.list", params: {} });
     fake.reply({ outcome: "result", connection: 1, result: listed as never });
+    await agents;
+    expect(source.canWriteTitles?.("claudecode")).toBe(true);
+    expect(source.canWriteTitles?.("other")).toBe(false);
+    expect(source.canWriteTitles?.("missing")).toBe(false);
     expect(await agents).toEqual({
       ok: true,
       value: [
@@ -1700,11 +1704,30 @@ describe("the queue, models, compaction and the session's new fields", () => {
     expect(file.fake.requests[0]!.params).toEqual({
       source: { kind: "file", session: "s1", path: "public/map.png", version: "v1" },
     });
+    const drawing = await call((source) =>
+      source.readPicture("s1", { kind: "file", item: "v2", id: "map.SVG" }),
+    );
+    expect(drawing.fake.requests[0]!.params).toEqual({
+      source: { kind: "file", session: "s1", path: "map.SVG", version: "v2" },
+      svg: true,
+    });
     const cut = await call((source) =>
       source.readPicture("s1", { kind: "sent", item: "i1", id: "p1" }),
     );
     refuse(cut.fake, "changed", "The picture changed while it was read.");
     expect(await cut.result).toMatchObject({ ok: false, failure: { code: "changed" } });
+  });
+
+  test("a name waits for the title queue and keeps the writer's reason for a failure", async () => {
+    const { fake, result } = await call((source) => source.suggestName("s1", "Before"));
+    expect(fake.requests[0]).toMatchObject({
+      method: "sessions.suggestName",
+      params: { session: "s1", title: "Before" },
+      options: { timeoutMs: 135_000 },
+    });
+    const message = "The title writer did not answer.";
+    refuse(fake, "agent_unavailable", message);
+    expect(await result).toEqual({ ok: false, failure: { code: "agent_unavailable", message } });
   });
 
   test("set model sends both values, null for a default, with the slow-call timeout", async () => {

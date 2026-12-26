@@ -4,7 +4,7 @@ import { checkExit, type Repository, type Run } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
 import { hasSecretName, isPrivateKey } from "./secret-files.ts";
 
-const startBytes = 256;
+export const keyPrefixBytes = 256;
 const readsAtOnce = 32;
 const maxNewFileBytes = 32 * 1024 * 1024;
 
@@ -17,7 +17,12 @@ async function startsAsKey(file: Buffer) {
   if (handle === undefined) return false;
   try {
     if (!(await handle.stat()).isFile()) return false;
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(startBytes), 0, startBytes, 0);
+    const { buffer, bytesRead } = await handle.read(
+      Buffer.alloc(keyPrefixBytes),
+      0,
+      keyPrefixBytes,
+      0,
+    );
     return isPrivateKey(buffer.subarray(0, bytesRead).toString());
   } catch {
     return false;

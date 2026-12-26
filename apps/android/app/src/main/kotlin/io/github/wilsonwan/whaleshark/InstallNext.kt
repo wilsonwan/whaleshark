@@ -53,8 +53,9 @@ internal fun ServerView.whyNotInstalled(name: String): String? {
                 .takeIf { offer.replaces }
         offer != null && !offer.install ->
             if (offer.status in listOf(ServerStatus.CURRENT, ServerStatus.OLDER))
-                "The server’s files on $name are not complete. Remove the folder " +
-                    "~/.local/share/whaleshark/server there, then check again."
+                "The server’s files on $name are not complete. " +
+                    "Remove the folder whaleshark/server in your data folder there, then check again. " +
+                    "The data folder is ~/.local/share, or the one that XDG_DATA_HOME names."
             else offer.message
         asksSignIn -> "$name asks you to sign in before Whaleshark can be installed."
         said == null -> null

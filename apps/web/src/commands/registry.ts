@@ -76,6 +76,7 @@ import {
 } from "../shell/overlays";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
+import { acceptsFocus, refusal } from "./choices";
 import { matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export interface Command {
@@ -85,15 +86,16 @@ export interface Command {
   words?: readonly string[];
   /** Written as shown, such as "Ctrl+Alt+B". */
   shortcut?: string;
+  normalShortcut?: string;
   available: () => boolean;
   run: () => void;
-  press?: () => void;
+  press?: (event: KeyEventLike) => void;
   focusAfter?: () => HTMLElement | null;
 }
 
 const always = () => true;
 
-export const commands: readonly Command[] = [
+const definitions: readonly Command[] = [
   {
     id: "palette.open",
     title: "Command palette",
@@ -670,6 +672,23 @@ export const commands: readonly Command[] = [
   },
 ];
 
+function chosenShortcut(chosen: string | null | undefined, normal: string) {
+  if (chosen === null) return undefined;
+  return chosen && !refusal(chosen) ? chosen : normal;
+}
+
+export const commands: readonly Command[] = definitions.map((command) => {
+  const normalShortcut = command.shortcut;
+  if (!normalShortcut) return command;
+  return {
+    ...command,
+    normalShortcut,
+    get shortcut() {
+      return chosenShortcut(readSavedSetting("keyboard.shortcuts")[command.id], normalShortcut);
+    },
+  };
+});
+
 export function commandById(id: string): Command {
   const command = commands.find((candidate) => candidate.id === id);
   if (!command) throw new Error(`No command ${id}`);
@@ -683,12 +702,22 @@ export function runCommand(command: Command): boolean {
   return true;
 }
 
-export function commandForKey(event: KeyEventLike): Command | undefined {
+export function commandForKey(event: KeyEventLike, terminal?: boolean): Command | undefined {
+  if (event.getModifierState?.("AltGraph")) return undefined;
+  const choices = readSavedSetting("keyboard.shortcuts");
   const matching = (keys: KeyEventLike) =>
-    commands.find(({ shortcut }) => shortcut !== undefined && matchesShortcut(keys, shortcut));
+    commands.find((command) => {
+      if (!command.normalShortcut) return false;
+      const shortcut = chosenShortcut(choices[command.id], command.normalShortcut);
+      return (
+        shortcut !== undefined &&
+        (terminal === undefined || acceptsFocus(command.id, terminal)) &&
+        matchesShortcut(keys, shortcut)
+      );
+    });
   const unshifted = withoutShift(event);
   const command = matching(event) ?? (unshifted && matching(unshifted));
-  return command?.press ? { ...command, run: command.press } : command;
+  return command?.press ? { ...command, run: () => command.press?.(event) } : command;
 }
 
 /** True when every word typed appears in the text, ignoring case. */

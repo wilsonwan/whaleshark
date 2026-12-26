@@ -17,6 +17,7 @@ fun PullDetail.offers(action: ForgeOperation, thread: String? = null): Boolean {
         AGAIN,
         WITHDRAW -> viewer.canRequestReviews && (open || summary.state == "draft")
         EDIT -> viewer.canEdit
+        REVERT -> summary.state == "merged" && viewer.canRevert == true
         CLOSE -> open || summary.state == "draft"
         REOPEN -> summary.state == "closed"
         READY -> summary.state == "draft"
@@ -104,6 +105,8 @@ private fun ForgeForm.validate(view: Browser): String? {
     refusals.values.firstOrNull()?.let {
         return it
     }
+    if (action == REVERT && !forgeTitle(title))
+        return "Enter a non-blank title on one line, up to 256 characters."
     if (action == EDIT) {
         if (conflict || original != Original(pull)) return "Compare your edit with the latest PR."
         if (changedTitle == null && changedBody == null) return "Change the title or body."
@@ -136,6 +139,7 @@ internal fun ForgeForm.pullRequest(confirmation: Submission?): SessionCall<out F
                     action == WITHDRAW,
                 )
             COMMENT -> comment(n, body)
+            REVERT -> revertPullRequest(n, title, body, asDraft)
             EDIT -> editPull(n, checkNotNull(original).updatedAt, changedTitle, changedBody)
             CLOSE,
             REOPEN -> pullState(n, action == CLOSE)

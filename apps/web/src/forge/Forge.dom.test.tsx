@@ -349,6 +349,18 @@ describe("lists, search and items", () => {
     expect(message()).toMatch(/^Fix the failing checks on this pull request\./);
     expect(send).not.toHaveBeenCalled();
   });
+  test("Work on this skips fixing checks that only need approval", async () => {
+    const { forge } = setup();
+    const result = await forge.pullRequest({ number: 101 });
+    if (!result.ok) throw Error();
+    const { checks } = result.value.pullRequest;
+    checks.held = checks.counts.failed;
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(result);
+    await command("pullRequests");
+    await click(row(101));
+    await click(button(/Work on this/));
+    expect(screen.queryByRole("menuitem", { name: "Fix the failing checks" })).toBeNull();
+  });
   test("Work on this offers only fitting requests and fills the new session with the chosen one and a worktree on the branch", async () => {
     const { forge, send } = setup();
     const pull = forge.pullRequest.bind(forge);

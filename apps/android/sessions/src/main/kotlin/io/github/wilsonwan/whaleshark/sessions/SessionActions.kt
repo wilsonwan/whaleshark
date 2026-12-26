@@ -22,6 +22,8 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
+import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
@@ -94,6 +96,7 @@ import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
+import io.github.wilsonwan.whaleshark.protocol.suggestName
 import io.github.wilsonwan.whaleshark.protocol.switchAgent as agentSwitch
 import io.github.wilsonwan.whaleshark.protocol.titleApiState
 import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
@@ -463,7 +466,10 @@ class SessionActions(
         offset: Int = 0,
     ) =
         withContext(dispatcher) {
-            val call = readImage(source, version, offset, svg = source is ImageSource.Reply)
+            val svg =
+                source is ImageSource.Reply ||
+                    source is ImageSource.File && source.path.endsWith(".svg", ignoreCase = true)
+            val call = readImage(source, version, offset, svg = svg)
             client.call(call, writeOn = connection)
         }
 
@@ -656,6 +662,9 @@ class SessionActions(
                 client.call(call, writeOn = connection)
             } ?: Failure("The forge request timed out.", replyLost = true)
 
+        private fun places(quotes: List<QuoteLink>) =
+            if (QUOTE_PLACES in connection.features) quotes else emptyList()
+
         suspend fun send(
             session: String,
             text: String,
@@ -664,6 +673,7 @@ class SessionActions(
             again: Boolean = false,
             key: String? = null,
             replaces: String? = null,
+            quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
@@ -671,7 +681,7 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again, key, replaces),
+                    sendMessage(session, text, delivery, ids, again, key, replaces, places(quotes)),
                     writeOn = connection,
                     work = sending,
                 )
@@ -683,11 +693,12 @@ class SessionActions(
             entry: String,
             text: String,
             attachments: List<Attachment>,
+            quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
             return client.call(
-                editQueuedMessage(session, entry, text, attachments.map { it.id }),
+                editQueuedMessage(session, entry, text, attachments.map { it.id }, places(quotes)),
                 writeOn = connection,
             )
         }
@@ -723,8 +734,11 @@ class SessionActions(
 
         suspend fun <T> send(call: SessionCall<T>) = client.call(call, writeOn = connection)
 
-        suspend fun rename(session: String, title: String) =
-            client.call(renameSession(session, title), writeOn = connection)
+        suspend fun rename(session: String, title: String, expected: String? = null) =
+            client.call(renameSession(session, title, expected), writeOn = connection)
+
+        suspend fun suggest(session: String, title: String) =
+            client.call(suggestName(session, title), writeOn = connection)
 
         suspend fun pin(session: String, pinned: Boolean) =
             client.call(pinSession(session, pinned), writeOn = connection)

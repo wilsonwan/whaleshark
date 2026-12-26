@@ -54,6 +54,7 @@ import {
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
+  quotePlacesFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -397,7 +398,7 @@ export function createServerSource(
   const pendingReferences = new Set<string>();
   let getGeneration = 0;
   let epochAsked: string | undefined;
-  let names = new Map<string, string>();
+  let names = new Map<string, Agent>();
   const signInListeners = new Set<(event: EventData<"forge.signInChanged">) => void>();
   const setupListeners = new Set<(event: SetupEvent) => void>();
   let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
@@ -495,7 +496,7 @@ export function createServerSource(
   const sideChats = new Map<string, Set<(chat: EventData<"sideChats.changed">) => void>>();
   const kept = new KeptTimelines();
 
-  const nameOf = (agent: string) => names.get(agent) ?? agent;
+  const nameOf = (agent: string) => names.get(agent)?.name ?? agent;
 
   function touch(id: string) {
     used.delete(id);
@@ -1312,7 +1313,7 @@ export function createServerSource(
   }
 
   function nameAgents(agents: readonly Agent[]) {
-    names = new Map(agents.map((agent) => [agent.id, agent.name]));
+    names = new Map(agents.map((agent) => [agent.id, agent]));
     const renamed: Session[] = [];
     for (const session of sessions.values()) {
       const agentName = nameOf(session.agent);
@@ -1397,6 +1398,7 @@ export function createServerSource(
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
       : (method === "sessions.switchAgent" ||
+            method === "sessions.suggestName" ||
             method === "usage.report" ||
             method === "usage.limits" ||
             method === "usage.spendReset") &&
@@ -1584,6 +1586,7 @@ export function createServerSource(
     again,
     key,
     replaces,
+    quotes,
   ) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
@@ -1596,6 +1599,7 @@ export function createServerSource(
         ...(again && { again }),
         ...(key && { key }),
         ...(replaces !== undefined && { replaces }),
+        ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }),
       },
       sending && { trace: sending.trace },
     );
@@ -1803,10 +1807,20 @@ export function createServerSource(
     keep: (session, kept) => call("sessions.keep", { session, kept }, done),
     pin: (session) => call("sessions.pin", { session, pinned: true }, done),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
-    rename: (session, title) => {
+    canWriteTitles: (id) => {
+      const agent = names.get(id);
+      return agent?.state === "ready" && !!agent.canWriteTitles;
+    },
+    suggestName: (session, title) =>
+      call("sessions.suggestName", { session, title }, (result) => result.title, 135_000),
+    rename: (session, title, expected) => {
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
-      return call("sessions.rename", { session, title: checked.title }, done);
+      return call(
+        "sessions.rename",
+        { session, title: checked.title, ...(expected && { expected }) },
+        done,
+      );
     },
     snooze: (session, until) => call("sessions.snooze", { session, until }, done),
     wake: (session) => call("sessions.snooze", { session, until: null }, done),
@@ -1890,7 +1904,11 @@ export function createServerSource(
       for (;;) {
         const page = await call(
           "images.read",
-          { source, ...(kind === "reply" && { svg: true }), ...(after && { after }) },
+          {
+            source,
+            ...((kind === "reply" || (kind === "file" && /\.svg$/i.test(id))) && { svg: true }),
+            ...(after && { after }),
+          },
           (result) => result,
         );
         if (!page.ok) return page;
@@ -1995,7 +2013,12 @@ export function createServerSource(
       call("sessions.copy", { session, item }, (made) => made.session),
     openSideChat: (session, fresh) =>
       call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
-    askSideChat: (chat, text) => call("sideChats.send", { chat, text }, done),
+    askSideChat: (chat, text, quotes) =>
+      call(
+        "sideChats.send",
+        { chat, text, ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }) },
+        done,
+      ),
     stopSideChat: (chat) => call("sideChats.stop", { chat }, done),
     deleteSideChat: (chat) => call("sideChats.delete", { chat }, done),
     restoreSideChat: (chat) => call("sideChats.restore", { chat }, (result) => result.chat),

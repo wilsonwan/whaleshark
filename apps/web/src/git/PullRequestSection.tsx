@@ -47,13 +47,11 @@ function Checks({ checks }: { checks: LinkedPullRequest["checks"] }) {
       <ul aria-label={`Checks, ${items.length}`} className="max-h-40 overflow-y-auto py-1">
         {ordered.map((item, index) => {
           const name = plainText(item.name);
+          const held = item.result === "needs-action";
+          const state = held ? "Waits for your yes" : item.state;
           const url = githubAddress(item.url);
           return (
-            <li
-              key={index}
-              aria-label={`${name}, ${item.state}`}
-              className="flex justify-between gap-2"
-            >
+            <li key={index} aria-label={`${name}, ${state}`} className="flex justify-between gap-2">
               {url ? (
                 <a className="underline" href={url} target="_blank" rel="noreferrer">
                   {name}
@@ -61,7 +59,7 @@ function Checks({ checks }: { checks: LinkedPullRequest["checks"] }) {
               ) : (
                 <span>{name}</span>
               )}
-              <span className="text-muted">{item.state}</span>
+              <span className={held ? "text-appr-badge-fg" : "text-muted"}>{state}</span>
             </li>
           );
         })}

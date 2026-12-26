@@ -320,9 +320,9 @@ class ForgeStore(
 
     fun cancelForm(discard: Boolean = false) {
         val form = view.form
-        if (discard && form != null) {
+        if (form != null && (discard || form.action == ForgeOperation.REVERT)) {
             if (work.pending.value.any { it.conflicts(form.place) }) return
-            work.discard(form)
+            if (discard) work.discard(form)
         }
         leaveForm()
         view = view.copy(restoreThread = form?.key?.thread)
@@ -470,6 +470,15 @@ class ForgeStore(
                         ForgeOperation.AGAIN,
                         ForgeOperation.WITHDRAW ->
                             ForgeForm(key, reviewers = listOf(reviewer ?: return))
+                        ForgeOperation.REVERT -> {
+                            val title = "Revert \"${pull.summary.title}\""
+                            ForgeForm(
+                                key,
+                                title =
+                                    title.takeIf(::forgeTitle) ?: "Revert #${pull.summary.number}",
+                                body = "Reverts #${pull.summary.number}.",
+                            )
+                        }
                         ForgeOperation.LINE -> ForgeForm(key, commit = head, anchor = view.anchor)
                         ForgeOperation.MERGE ->
                             ForgeForm(
@@ -515,6 +524,8 @@ class ForgeStore(
                                 key,
                                 milestone = issue?.milestone?.number?.toString().orEmpty(),
                             )
+                        ForgeOperation.APPROVE_RUN ->
+                            ForgeForm(key, commit = checkNotNull(selected.run).summary.headCommit)
                         ForgeOperation.REMOVE -> {
                             if (issue?.subIssueItems?.none { it.number == child } != false) return
                             ForgeForm(key, related = child.toString())
@@ -573,7 +584,10 @@ class ForgeStore(
             }
             if (old.anchor != value.anchor && (value.anchor == null || value.anchor != view.anchor))
                 return
-            if (old.lines != value.lines && work.pending.value.any { it.conflicts(old.place) })
+            if (
+                (old.action == ForgeOperation.REVERT || old.lines != value.lines) &&
+                    work.pending.value.any { it.conflicts(old.place) }
+            )
                 return
             if (
                 value.lines.any { next ->
@@ -834,6 +848,22 @@ class ForgeStore(
             }
         }
         if (!visiting || !same && !dirty && !(stillEditing && failure != null)) return
+        if (change is Reverted && same) {
+            view =
+                view.copy(
+                    visit = view.visit + 1,
+                    item = change.number.toString(),
+                    expanded = null,
+                    overflow = false,
+                    inspected = null,
+                    restoreThread = null,
+                    selection = Selection(),
+                    notice = null,
+                    stale = false,
+                )
+            loadItem(true)
+            return
+        }
         val message =
             when (change) {
                 is CreatedIssue ->
@@ -844,7 +874,8 @@ class ForgeStore(
                         )
                         .joinToString("\n")
                 is AcceptedRun ->
-                    if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
+                    if (form.action == ForgeOperation.APPROVE_RUN) null
+                    else if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
                     else "Rerun request accepted."
                 is ReviewRequestsChanged -> null
                 is Updating -> "Updating the branch on GitHub."
@@ -1392,11 +1423,18 @@ class ForgeStore(
                         return@read
                     }
                     val pull =
-                        if ("review-requests" in connection?.features.orEmpty()) result.pull
-                        else
-                            result.pull.copy(
-                                viewer = result.pull.viewer.copy(canRequestReviews = false)
-                            )
+                        result.pull.copy(
+                            viewer =
+                                result.pull.viewer.copy(
+                                    canRequestReviews =
+                                        result.pull.viewer.canRequestReviews &&
+                                            "review-requests" in connection?.features.orEmpty(),
+                                    canRevert =
+                                        if (GITHUB_REVERT in connection?.features.orEmpty())
+                                            result.pull.viewer.canRevert
+                                        else false,
+                                )
+                        )
                     if (pull.summary.key != id) {
                         problem(Part.DETAIL, "The PR number changed.") { loadItem(true) }
                         return@read
@@ -1531,7 +1569,8 @@ class ForgeStore(
     fun check(check: ForgeCheck, then: CheckFollow = CheckFollow.NONE) {
         if (!canReadChild() || selected.runId != null) return
         val id = check.run ?: return
-        if (check.job == null || selected.pull?.checks?.contains(check) != true) return
+        if (check.job == null && check.result != "needs-action") return
+        if (selected.pull?.checks?.contains(check) != true) return
         retireProposal()
         view = view.copy(visit = view.visit + 1, question = null)
         cancel(Part.RUN, Part.LOG, Part.MATCHES)

@@ -345,6 +345,7 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
       details_url: url.replace("acme", "Acme") + long + "?pr=42#step:1",
     },
     { ...check, html_url: job.html_url.replace("/97/", "/" + long + "/") },
+    { ...check, conclusion: "action_required", html_url: run.html_url },
     { ...check, app: null },
     { ...check, details_url: job.html_url.replace("/97/", "/98/") },
     { ...check, app: { slug: "other" } },
@@ -381,6 +382,7 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
   });
   const { checks } = await gh.forge.readPullRequest(repository, 42, gh.request());
   expect(checks.counts.failed).toBe(items.length);
+  expect(checks.held).toBe(1);
   expect(checks.items[0]).toEqual({
     name: "build",
     state: "failed",
@@ -393,9 +395,98 @@ test("only unambiguous same-repository job links on workflow checks supply ids",
   });
   expect(checks.items[1]).toMatchObject({ url: "https://example.org", run: "97", job: long });
   expect(checks.items[2]).toMatchObject({ run: long, job: "23" });
+  expect(checks.items[3]).toMatchObject({ result: "needs-action", approvalRun: "97" });
   for (const value of checks.items.slice(3)) {
     expect(value).not.toHaveProperty("run");
     expect(value).not.toHaveProperty("job");
   }
   expect(gh.api()).toHaveLength(3);
+});
+
+test("a fork run shows every changed .github path and checks the head and permission again before approval", async () => {
+  const gh = standIn(root);
+  gh.forge.cache.signedInAs("me");
+  const fork = { full_name: "bay/widget" };
+  const held = { ...run, conclusion: "action_required", head_repository: fork, pull_requests: [] };
+  const pull = {
+    number: 42,
+    state: "open",
+    head: { sha: run.head_sha, repo: fork },
+    user: { login: "bay" },
+    changed_files: 101,
+  };
+  const pr = path + "/pulls/42";
+  const files = pr + "/files?per_page=100&page=";
+  const endpoint = runPath + "/approve";
+  const answers = {
+    ...detail,
+    [runPath]: { json: held },
+    [path + "/pulls?state=open&head=bay%3Atopic"]: { json: [pull] },
+    [pr]: { json: pull },
+    [files + 1]: {
+      json: Array.from({ length: 100 }, (_, i) => ({
+        status: "modified",
+        additions: 1,
+        deletions: 0,
+        filename: "docs/" + i,
+      })),
+    },
+    [files + 2]: {
+      json: [
+        {
+          additions: 1,
+          deletions: 0,
+          filename: ".github/new",
+          previous_filename: ".github/old",
+          status: "renamed",
+        },
+      ],
+    },
+    ["POST " + endpoint]: { status: 201, json: {} },
+  };
+  const read = () => gh.forge.readRun(repository, "97", gh.request());
+  const approve = (commit = run.head_sha) =>
+    gh.forge.approveRun(repository, "97", commit, { ...gh.request(), login: "me" });
+  gh.answer({}, answers);
+  expect(await read()).toMatchObject({
+    canRerun: false,
+    approval: {
+      login: "bay",
+      fork: "bay/widget",
+      number: 42,
+      files: [".github/new", ".github/old"],
+    },
+  });
+  await expect(approve("0".repeat(40))).rejects.toMatchObject({ code: "forge_conflict" });
+  gh.answer(
+    {},
+    { ...answers, [pr]: { json: { ...pull, head: { ...pull.head, sha: "0".repeat(40) } } } },
+  );
+  await expect(approve()).rejects.toMatchObject({ code: "forge_conflict" });
+  gh.answer({}, { ...answers, [path]: { json: { permissions: { push: false } } } });
+  expect((await read()).approval).toBeUndefined();
+  await expect(approve()).rejects.toMatchObject({ code: "forge_no_permission" });
+  for (const change of [
+    { event: "push" },
+    { head_repository: run.repository },
+    { conclusion: "success" },
+  ]) {
+    gh.answer({}, { ...answers, [runPath]: { json: { ...held, ...change } } });
+    expect((await read()).approval).toBeUndefined();
+    await expect(approve()).rejects.toMatchObject({ code: "forge_conflict" });
+  }
+  gh.answer(
+    {},
+    {
+      ...answers,
+      [pr]: [{ json: pull }, { json: { ...pull, head: { ...pull.head, sha: "0".repeat(40) } } }],
+    },
+  );
+  expect((await read()).approval).toBeUndefined();
+  gh.answer({}, { ...answers, [files + 2]: { json: [] } });
+  expect((await read()).approval).toBeUndefined();
+  expect(gh.api().some((call) => call.args[1] === endpoint)).toBe(false);
+  gh.answer({}, answers);
+  expect((await approve()).id).toBe("97");
+  expect(gh.api().filter((call) => call.args[1] === endpoint)).toHaveLength(1);
 });

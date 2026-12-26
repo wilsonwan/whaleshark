@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { preparePrivateFolder } from "../backup.ts";
-import { prepareIfPresent, pruneHourly, removeStored } from "../stored-files.ts";
+import { prepareIfPresent, pruneHourly, removeStored, StoredFileScan } from "../stored-files.ts";
 import type { SessionClock } from "../timeline.ts";
 
 const maxStoredBytes = 512 * 1024 ** 2;
@@ -92,14 +92,19 @@ export class Screenshots {
   }
 
   #prune(): void {
+    const scan = new StoredFileScan(this.#options, "screenshots");
     const { uid, clock, storedBytes = maxStoredBytes } = this.#options;
     if (!prepareIfPresent(this.#folder, uid, "screenshots folder")) return;
-    const newest = readdirSync(this.#folder)
+    const newest = scan
+      .entries(this.#folder)
       .filter((name) => safeName.test(name))
       .flatMap((session) =>
-        readdirSync(this.#folderOf(session)).map((name): Kept => {
+        scan.entries(this.#folderOf(session)).flatMap((name): Kept[] => {
           const file = join(this.#folderOf(session), name);
-          return { session, file, size: statSync(file).size, takenAt: Number.parseInt(name, 10) };
+          const info = scan.inspect(() => statSync(file));
+          return info
+            ? [{ session, file, size: info.size, takenAt: Number.parseInt(name, 10) }]
+            : [];
         }),
       )
       .sort((a, b) => b.takenAt - a.takenAt);
@@ -110,7 +115,8 @@ export class Screenshots {
       counts.set(session, count);
       bytes += size;
       const isYoung = clock.now() - takenAt < keepMs;
-      if (count > maxPerSession || bytes > storedBytes || !isYoung) this.#remove(file);
+      if (!isYoung || (scan.complete && (count > maxPerSession || bytes > storedBytes)))
+        this.#remove(file);
     }
   }
 }

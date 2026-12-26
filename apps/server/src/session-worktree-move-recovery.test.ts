@@ -14,6 +14,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { fullBelow, PatientDatabase, roomFrom } from "./full-disk.ts";
+import { migrations } from "./migrations.ts";
 import { git, pathWith, write, writeGitWrapper } from "./git-test-support.ts";
 import { MoveFiles } from "./git-move-files.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -22,6 +24,7 @@ import {
   atPhase,
   branches,
   env,
+  failure,
   head,
   inProject,
   moveRow,
@@ -107,6 +110,95 @@ describe("move guards and recovery", () => {
     expect(readFileSync(join(repo, "file0"), "utf8")).toBe("later");
     expect(git(env, repo, "show", ":file1")).toBe("later");
     expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+  });
+
+  async function fillingDisk(point: "snapshot" | "branch" | "destination" | "completion") {
+    const db = new PatientDatabase(":memory:");
+    for (const migration of migrations) migration.run(db);
+    let free = roomFrom;
+    db.watchDisk({ free: () => free, log: () => {}, fail: vi.fn() });
+    const scene = await open({ db });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "pending");
+    const fill = () => {
+      free = fullBelow - 1;
+    };
+    if (point === "snapshot") fill();
+    else if (point === "destination") {
+      db.function("fill_disk", () => {
+        fill();
+        return null;
+      });
+      db.exec(
+        "CREATE TRIGGER during_move AFTER UPDATE OF saved ON worktree_moves WHEN NEW.applied_index=1 BEGIN SELECT fill_disk(); END",
+      );
+    } else atPhase(scene, point === "branch" ? "saved" : "applied", fill);
+    const crash = () => {
+      expect(db.isFull()).toBe(true);
+      // PatientDatabase expects an open transaction to commit when space returns.
+      db.exec("ROLLBACK; BEGIN IMMEDIATE");
+      free = roomFrom;
+      db.exec("DROP TRIGGER IF EXISTS during_move");
+    };
+    return { scene, session, crash };
+  }
+
+  test("a buffered initial move leaves no orphaned recovery ref after a crash", async () => {
+    const { scene, session, crash } = await fillingDisk("snapshot");
+    const result = await failure(scene.call("sessions.moveToWorktree", { session }));
+    expect(result.code).toBe("storage_full");
+    crash();
+    expect(moveRow(scene)).toBeUndefined();
+    const next = await open({ db: scene.db });
+    await next.recovered;
+    expect(privateRefs()).toBe("");
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("pending");
+    await next.turnDone(session);
+  });
+
+  test.each(["destination", "branch"] as const)(
+    "a full disk while recording the %s leaves the source usable after a crash",
+    async (point) => {
+      const { scene, session, crash } = await fillingDisk(point);
+      const result = await failure(scene.call("sessions.moveToWorktree", { session }));
+      expect(result.code).toBe("storage_full");
+      expect(branches()).toEqual(["main"]);
+      expect(worktreeList()).toEqual([repo]);
+      if (point === "branch")
+        expect(
+          scene.db.prepare("SELECT applied_files FROM worktree_moves").get()?.applied_files,
+        ).toBe(0);
+      crash();
+      expect(moveRow(scene)?.phase).toBe("saved");
+      const next = await restartMove(scene);
+      await next.turnDone(session);
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("pending");
+      expect(worktreeList()).toEqual([repo]);
+      expect(branches()).toEqual(["main"]);
+      expect(privateRefs()).toBe("");
+      expect(moveRow(next)).toBeUndefined();
+    },
+  );
+
+  test("a buffered completion keeps the destination private until recovery", async () => {
+    const { scene, session, crash } = await fillingDisk("completion");
+    await expect(scene.call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+      code: "git_failed",
+      message: expect.stringContaining("pending"),
+    });
+    expect((await scene.data(session)).worktree).toBeNull();
+    expect(moveRow(scene)?.phase).toBe("applied");
+    await expect(scene.call("sessions.send", { session, text: "go" })).rejects.toMatchObject({
+      code: "session_busy",
+    });
+    const folder = worktreeList().find((path) => path !== repo)!;
+    crash();
+    expect(moveRow(scene)?.phase).toBe("applied");
+    const next = await restartMove(scene);
+    await next.turnDone(session);
+    expect(await next.details(session)).toMatchObject({ folder, state: "ready" });
+    expect(privateRefs()).toBe("");
+    expect(moveRow(next)).toBeUndefined();
   });
 
   test("an unavailable destination stays protected across two restarts and recovers without starting a turn", async () => {

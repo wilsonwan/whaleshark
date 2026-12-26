@@ -105,6 +105,28 @@ function orderOf(names: readonly string[], count = maxNames, length = maxNameLen
   };
 }
 
+function shortcuts() {
+  type Choices = Readonly<Record<string, string | null>>;
+  return {
+    kind: "shortcuts" as const,
+    initial: {} as Choices,
+    read: (value: unknown): Choices | undefined => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+      const entries = Object.entries(value);
+      if (
+        entries.length > maxNames ||
+        !entries.every(
+          ([name, keys]) =>
+            name.length <= maxNameLength &&
+            (keys === null || (typeof keys === "string" && keys.length <= maxNameLength)),
+        )
+      )
+        return undefined;
+      return value as Choices;
+    },
+  };
+}
+
 function computers() {
   return {
     kind: "computers" as const,
@@ -180,11 +202,16 @@ export const savedSettings = {
   "bottom.height": onDevice(pixels(120, 240)),
   /** Whether long lines of changes go on in the next line. */
   "changes.wrap": onDevice(yesNo(true)),
+  "files.markdown": onDevice(yesNo(false)),
+  "files.csv": onDevice(yesNo(false)),
+  "files.tsv": onDevice(yesNo(false)),
+  "files.svg": onDevice(yesNo(false)),
   "forge.width": onDevice(pixels(280, 400)),
   "automations.width": onDevice(pixels(280, 400)),
 
   "reader.mode": onDevice(oneOf(["Minimal", "Balanced", "Full"], "Balanced")),
   "reader.expandReasoning": onDevice(yesNo(false)),
+  "composer.returnKey": everywhere(oneOf(["send", "newline"], "send")),
   /** Whether the summary of a session shows beside its conversation, where there is room. */
   "session.summary": everywhere(yesNo(true)),
 
@@ -222,6 +249,7 @@ export const savedSettings = {
   "dictation.cloud": everywherePerComputer(yesNo(false)),
   "dictation.provider": everywherePerComputer(oneOf([...cloudProviders, null], null)),
   "dictation.sendRecordings": everywhere(yesNo(false)),
+  "keyboard.shortcuts": onDevice(shortcuts()),
   "dictation.shortcut": onDevice(oneOf(["auto", "toggle", "hold"], "auto")),
   /** The id the browser engine gives a microphone, or empty for the system's default. */
   "dictation.microphone": onDevice(text("")),

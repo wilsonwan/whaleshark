@@ -21,18 +21,15 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
-private const val MOST_SESSIONS = 50
-
 /**
- * The line comments that were not sent yet, by connection and session. They stay on this phone,
- * where each key in them is masked, for the sessions that were commented on last.
+ * The line comments that were not sent yet, by connection and session. They stay on this phone
+ * until they are sent or removed, with each key in them masked.
  */
 @Stable
 internal class KeptComments(
     scope: CoroutineScope? = null,
     context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
-    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val store = OrderedPreferences("line-comments", scope, context, io)
     private var all by mutableStateOf(emptyMap<String, List<LineComment>>())
@@ -46,21 +43,16 @@ internal class KeptComments(
                     file.all.map { (key, text) -> key to (text as? String)?.let(::read) }
                 }
                 .orEmpty()
-        val newest =
-            stored
-                .filter { it.second != null }
-                .sortedByDescending { it.second?.first }
-                .take(MOST_SESSIONS)
-                .associate { (key, row) -> key to row?.second.orEmpty() }
-        all = newest + all
-        val old = stored.map { it.first } - all.keys
-        if (old.isNotEmpty()) store.save { old.forEach(::remove) }
+        val kept = stored.mapNotNull { (key, comments) -> comments?.let { key to it } }.toMap()
+        all = kept + all
+        val unreadable = stored.map { it.first } - all.keys
+        if (unreadable.isNotEmpty()) store.save { unreadable.forEach(::remove) }
     }
 
     fun keep(machine: String, session: String, comments: List<LineComment>) {
         val key = key(machine, session)
         all = all + (key to comments)
-        val at = now()
+        val at = System.currentTimeMillis()
         store.save {
             if (comments.isEmpty()) remove(key) else putString(key, write(at, comments))
         }
@@ -91,25 +83,24 @@ private fun write(at: Long, comments: List<LineComment>) = buildJsonObject {
 }
     .toString()
 
-private fun read(text: String): Pair<Long, List<LineComment>>? =
+private fun read(text: String): List<LineComment>? =
     try {
         val stored = Json.parseToJsonElement(text).jsonObject
         fun JsonObject.of(name: String) = getValue(name).jsonPrimitive
-        stored.of("at").long to
-            stored.getValue("comments").jsonArray.map {
-                val row = it.jsonObject
-                LineComment(
-                    row.of("id").long,
-                    row.of("path").content,
-                    LinePlace(
-                        row.of("removed").boolean,
-                        row.of("line").long,
-                        row.of("code").content,
-                        row.of("row").content,
-                    ),
-                    row.of("text").content,
-                )
-            }
+        stored.getValue("comments").jsonArray.map {
+            val row = it.jsonObject
+            LineComment(
+                row.of("id").long,
+                row.of("path").content,
+                LinePlace(
+                    row.of("removed").boolean,
+                    row.of("line").long,
+                    row.of("code").content,
+                    row.of("row").content,
+                ),
+                row.of("text").content,
+            )
+        }
     } catch (_: IllegalArgumentException) {
         null
     } catch (_: NoSuchElementException) {

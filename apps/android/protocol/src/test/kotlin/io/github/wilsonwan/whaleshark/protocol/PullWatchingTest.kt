@@ -171,6 +171,13 @@ class PullWatchingTest {
             }
         }
         val checks = pull.obj("checks")
+        assertEquals(
+            1L,
+            read(pull.with("checks", checks.with("held", JsonPrimitive(1))))
+                .pullRequest!!
+                .checks
+                .held,
+        )
         val item = checks.objects("items").first()
         fun items(i: JsonObject, count: Int = 1) =
             read(pull.with("checks", checks.with("items", JsonArray(List(count) { i }))))

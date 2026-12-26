@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { submitOnReturn, useReturnStartsLine } from "./return-key";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationSession } from "../conversation";
 import {
   ongoingSound,
@@ -30,6 +31,7 @@ export function DictatedField({
   describedBy,
   placeholder,
   disabled,
+  note,
   onEnter,
   onOpen,
 }: {
@@ -39,10 +41,12 @@ export function DictatedField({
   describedBy?: string;
   placeholder: string;
   disabled: boolean;
+  note?: boolean;
   onEnter: () => void;
   /** Brings the field into view when it is folded away. */
   onOpen: () => void;
 }) {
+  const startsLine = useReturnStartsLine();
   const state = useSyncExternalStore(draft.subscribe, draft.read);
   const { dictation, insertion } = state;
   const hears = hearsMicrophone(dictation);
@@ -105,11 +109,7 @@ export function DictatedField({
             disabled={disabled}
             readOnly={!!activeRecording(draft)}
             onChange={(event) => draft.update({ text: event.target.value })}
-            onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              if (!event.repeat) onEnter();
-            }}
+            onKeyDown={(event) => submitOnReturn(event, !note && startsLine, onEnter)}
             className={cx(
               "field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent outline-none",
               typeLook,

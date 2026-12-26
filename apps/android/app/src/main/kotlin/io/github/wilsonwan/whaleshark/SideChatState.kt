@@ -205,7 +205,12 @@ internal class SideChatState(override val machine: MachineSessions, val session:
             try {
                 val target = chat?.takeUnless { it.deleted } ?: open(connection)
                 val sent = target?.let {
-                    machine.actions.sideChats.send(connection, it.id, written.message)
+                    machine.actions.sideChats.send(
+                        connection,
+                        it.id,
+                        written.message,
+                        written.excerpts.quoteLinks(),
+                    )
                 }
                 if (sent is SessionResult.Success) forgetReplaced()
                 else {
@@ -224,7 +229,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         draft =
             Draft(
                 listOf(written.text, since.text).filter { it.isNotEmpty() }.joinToString("\n"),
-                excerpts = (written.excerpts + since.excerpts).distinct(),
+                excerpts = (written.excerpts + since.excerpts).distinctExcerpts(),
             )
     }
 

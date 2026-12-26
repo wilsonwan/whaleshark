@@ -212,6 +212,12 @@ export class CutOffStore {
     return this.#turns.get(session) === "stopping";
   }
 
+  finishStop(session: string): void {
+    if (!this.isStopping(session) || this.#left.has(session) || this.#running.has(session)) return;
+    this.#turns.delete(session);
+    this.#write(session);
+  }
+
   setTurn(session: string, turn: CutTurn): void {
     this.#turns.set(session, turn);
     this.#write(session);

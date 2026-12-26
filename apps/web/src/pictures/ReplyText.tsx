@@ -94,6 +94,7 @@ export function ReplyText({
   return (
     <ReplyContext.Provider value={reply}>
       <Markdown
+        formulas
         text={text}
         streaming={streaming}
         reveal={reveal}

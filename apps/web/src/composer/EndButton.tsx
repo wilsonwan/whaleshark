@@ -51,7 +51,7 @@ function Icon({ shown, children }: { shown: boolean; children: ReactNode }) {
   );
 }
 
-function hintOf(action: EndAction): ReactNode {
+function hintOf(action: EndAction, sendKey: string): ReactNode {
   if (action.kind === "voice") return voiceLabel;
   if (action.kind === "stop") return action.label;
   const { label = "Send", reason, hint } = action;
@@ -60,7 +60,7 @@ function hintOf(action: EndAction): ReactNode {
     <span className="flex flex-col gap-1">
       <span className="flex items-center justify-between gap-2">
         {label}
-        <KeyHint>Enter</KeyHint>
+        <KeyHint>{sendKey}</KeyHint>
       </span>
       {action.alternate && (
         <span className="flex items-center justify-between gap-2">
@@ -87,9 +87,11 @@ function look(action: EndAction) {
 */
 export function EndButton({
   action: latest,
+  sendKey = "Enter",
   onPress,
 }: {
   action: EndAction;
+  sendKey?: string;
   onPress: (kind: EndAction["kind"]) => void;
 }) {
   const [held, setHeld] = useState<EndAction>();
@@ -121,7 +123,7 @@ export function EndButton({
   const label =
     action.kind === "voice" ? voiceLabel : (send?.working ?? action.label ?? ("Send" as const));
   return (
-    <Tooltip content={hintOf(action)}>
+    <Tooltip content={hintOf(action, sendKey)}>
       <BaseButton
         data-end-button={action.kind}
         aria-label={label}

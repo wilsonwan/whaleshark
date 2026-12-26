@@ -1,5 +1,6 @@
 import {
   attachmentSchema,
+  quotePlaceSchema,
   hideKeys,
   worktreeBaseSchema,
   type Attachment,
@@ -36,11 +37,12 @@ export interface SavedMessage {
   replaces?: { item: string; text: string; restoration?: string };
   /** Whether a key in it was masked. */
   hidden?: true;
+  pending?: { id: string; pasted: string }[];
   /**
    * `since` is when the server had the file, in milliseconds since the epoch. A file of a message
    * that was sent, which `again` tells, does not go away.
    */
-  files?: { file: DraftFile; since: number; again?: true }[];
+  files?: { file: DraftFile; since: number; again?: true; pasted?: string }[];
 }
 
 export const mostSavedDrafts = 100;
@@ -115,9 +117,17 @@ export function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerp
   if (typeof quote === "string")
     return [{ kind: "quote", source: "the conversation", text: quote }];
   return (Array.isArray(excerpts) ? (excerpts as unknown[]) : []).flatMap((row) => {
-    const { kind, source, text } = record(row) ?? {};
+    const { kind, source, text, place } = record(row) ?? {};
+    const parsed = quotePlaceSchema.safeParse(place);
     return typeof source === "string" && typeof text === "string"
-      ? [{ kind: isExcerptKind(kind) ? kind : "quote", source, text }]
+      ? [
+          {
+            kind: isExcerptKind(kind) ? kind : "quote",
+            source,
+            text,
+            ...(parsed.success && { place: parsed.data }),
+          },
+        ]
       : [];
   });
 }
@@ -159,10 +169,18 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
   const files = (Array.isArray(value.files) ? (value.files as unknown[]) : []).flatMap((row) => {
     const file = draftFileOf(record(row)?.file);
     const since = record(row)?.since;
+    const pasted = string(record(row)?.pasted);
     const again = record(row)?.again === true && { again: true as const };
-    return file && typeof since === "number" ? [{ file, since, ...again }] : [];
+    return file && typeof since === "number" ? [{ file, since, ...again, pasted }] : [];
   });
+  const pending = (Array.isArray(value.pending) ? (value.pending as unknown[]) : []).flatMap(
+    (row) => {
+      const { id, pasted } = record(row) ?? {};
+      return typeof id === "string" && typeof pasted === "string" && pasted ? [{ id, pasted }] : [];
+    },
+  );
   return {
+    pending,
     at: value.at,
     text: value.text,
     excerpts: excerptsOf(value),
@@ -188,6 +206,37 @@ export function readDraft(place: Place): { raw: string | null; saved: SavedDraft
 
 export const savedPlaces = drafts.places;
 
+export function onlyPasteCopiesChanged(previous: string | null, saved: SavedDraft) {
+  const before = previous && parse(previous);
+  if (!before || before.at !== saved.at) return false;
+  const withoutCopies = (draft: SavedDraft) =>
+    JSON.stringify(draft, (key, value: unknown) =>
+      key === "pending" || key === "pasted" ? undefined : value,
+    );
+  return withoutCopies(before) === withoutCopies(saved);
+}
+
+function pasteFiles(draft: Omit<SavedDraft, "at">) {
+  return [draft, ...(draft.kept ?? [])].flatMap(
+    (message) => message.files?.filter((row) => row.pasted) ?? [],
+  );
+}
+
+function dropPasteCopy(kept: string) {
+  for (const key of drafts.keys()) {
+    if (key === kept) continue;
+    const saved = parse(localStorage.getItem(key) ?? "");
+    if (!saved) continue;
+    const file = pasteFiles(saved)[0];
+    if (file) delete file.pasted;
+    else if (!saved.pending?.pop()) continue;
+    localStorage.setItem(key, JSON.stringify(saved));
+    checkedLengths.delete(key);
+    return true;
+  }
+  return false;
+}
+
 function dropOldest(kept: string) {
   const others = drafts
     .keys()
@@ -207,33 +256,46 @@ function dropOldest(kept: string) {
 function masked(message: SavedMessage): SavedMessage {
   const text = hideKeys(message.text);
   const excerpts = message.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
+  const files = message.files?.map((row) =>
+    row.pasted ? { ...row, pasted: hideKeys(row.pasted) } : row,
+  );
+  const pending = message.pending?.map((row) => ({ ...row, pasted: hideKeys(row.pasted) }));
   const hidden =
-    text !== message.text || excerpts?.some((row, i) => row.text !== message.excerpts?.[i]?.text);
+    pending?.some((row, i) => row.pasted !== message.pending?.[i]?.pasted) ||
+    files?.some((row, i) => row.pasted !== message.files?.[i]?.pasted) ||
+    text !== message.text ||
+    excerpts?.some((row, i) => row.text !== message.excerpts?.[i]?.text);
   const replaces = message.replaces && {
     ...message.replaces,
     text: hideKeys(message.replaces.text),
   };
-  return { ...message, replaces, text, excerpts, ...(hidden && { hidden: true }) };
+  return { ...message, files, pending, replaces, text, excerpts, ...(hidden && { hidden: true }) };
 }
 
 const checkedLengths = new Map<string, number>();
 
-function keepWithinLimits(key: string, length: number, isNew: boolean) {
+function needsCheck(key: string, length: number, isNew: boolean) {
   const checked = checkedLengths.get(key);
-  if (!isNew && checked !== undefined && length <= checked + uncheckedGrowth) return;
-  while (overLimit() && dropOldest(key));
+  return isNew || checked === undefined || length > checked + uncheckedGrowth;
+}
+
+function keepWithinLimits(key: string, length: number, isNew: boolean) {
+  if (!needsCheck(key, length, isNew)) return;
+  while (drafts.keys().length > mostSavedDrafts && dropOldest(key));
+  while (savedSize(drafts.keys()) > mostSavedCharacters && (dropPasteCopy(key) || dropOldest(key)));
   checkedLengths.set(key, length);
 }
 
-function overLimit() {
-  const keys = drafts.keys();
-  const size = keys.reduce((sum, key) => sum + (localStorage.getItem(key)?.length ?? 0), 0);
-  return keys.length > mostSavedDrafts || size > mostSavedCharacters;
+function savedSize(keys: string[], replaced?: string) {
+  return keys.reduce(
+    (sum, key) => sum + (key === replaced ? 0 : (localStorage.getItem(key)?.length ?? 0)),
+    0,
+  );
 }
 
 /**
  * Saves a draft with every key in it masked, or removes it for `null`, and gives what is now
- * stored, or undefined on failure. Only ordinary drafts make room when there is too much.
+ * stored in `raw` (undefined on failure). Only ordinary drafts are evicted.
  */
 export function writeDraft(place: Place, draft: Omit<SavedDraft, "at"> | null) {
   const key = drafts.keyOf(place);
@@ -241,25 +303,54 @@ export function writeDraft(place: Place, draft: Omit<SavedDraft, "at"> | null) {
     if (!draft) {
       drafts.write(place, null);
       checkedLengths.delete(key);
-      return null;
+      return { raw: null, omitted: false };
     }
-    const raw = JSON.stringify({
+    const saved = {
       ...masked({ ...draft, at: Date.now() }),
       kept: draft.kept?.map(masked),
-    });
+    };
+    let raw = JSON.stringify(saved);
     const isNew = localStorage.getItem(key) === null;
+    const pastes = pasteFiles(saved);
+    let omitted = false;
+    if ((pastes.length || saved.pending?.length) && needsCheck(key, raw.length, isNew)) {
+      const available = mostSavedCharacters - savedSize(drafts.keys(), key);
+      for (const row of pastes.sort((a, b) => b.pasted!.length - a.pasted!.length)) {
+        if (raw.length <= available) break;
+        row.pasted = undefined;
+        omitted = true;
+        raw = JSON.stringify(saved);
+      }
+      while (saved.pending?.length && raw.length > available) {
+        saved.pending.pop();
+        omitted = true;
+        raw = JSON.stringify(saved);
+      }
+    }
     for (;;) {
       try {
         localStorage.setItem(key, raw);
         break;
       } catch (error) {
+        if (pastes.length || saved.pending?.length) {
+          saved.pending = undefined;
+          omitted = true;
+          for (const row of pastes) row.pasted = undefined;
+          raw = JSON.stringify(saved);
+          localStorage.setItem(key, raw);
+          break;
+        }
+        if (dropPasteCopy(key)) continue;
         if (!dropOldest(key)) throw error;
       }
     }
     keepWithinLimits(key, raw.length, isNew);
-    return raw;
+    return { raw, omitted };
   } catch {
-    return undefined;
+    return {
+      raw: undefined,
+      omitted: !!draft?.pending?.length || (!!draft && pasteFiles(draft).length > 0),
+    };
   }
 }
 

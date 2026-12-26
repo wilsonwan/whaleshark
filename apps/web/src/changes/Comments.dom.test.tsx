@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { startWithEdits } from "../test/git";
+import { commentsOf } from "./comments";
 import { resetComments } from "./index";
 
 test("comments on lines wait, can be changed, removed and brought back, and go to the session in one message", async () => {
@@ -79,6 +80,32 @@ test("a comment that could not be sent stays with the reason, and what is typed 
   resetComments();
   await leave();
   within((await show()).file).getByText("Half a thought");
+});
+
+test("waiting comments survive reopening all 51 sessions", () => {
+  const sessions = Array.from({ length: 51 }, (_, index) => `s${index}`);
+  for (const session of sessions) {
+    const comments = commentsOf(session);
+    comments.open("a.ts", { side: "new", line: 1, code: "let a", at: "0:0:0" });
+    comments.write(`Check ${session}`);
+    comments.save();
+  }
+
+  resetComments();
+  for (const session of sessions) {
+    expect(commentsOf(session).waiting()).toMatchObject([{ text: `Check ${session}` }]);
+  }
+});
+
+test("only idle, saved sessions can leave the comment cache", () => {
+  const draft = commentsOf("draft");
+  draft.open("a.ts", { side: "new", line: 1, code: "let a", at: "0:0:0" });
+  draft.write("Still typing");
+  const first = commentsOf("first");
+  for (let index = 0; index < 50; index++) commentsOf(`s${index}`);
+
+  expect(commentsOf("draft").file("a.ts").open?.text).toBe("Still typing");
+  expect(commentsOf("first")).not.toBe(first);
 });
 
 test("long lines wrap at first, and turning that off is remembered", async () => {

@@ -307,6 +307,20 @@ class SessionRulesTest {
     }
 
     @Test
+    fun quotePlacesTravelApartFromTheText() {
+        val quotes = listOf(QuoteLink("a", 2, 0, 3))
+        val text = "> A\n\nWhy?"
+        val params = sendMessage("s", text, quotes = quotes).params
+        val edited = editQueuedMessage("s", "q", text, emptyList(), quotes)
+        assertEquals(params["quotes"], edited.params["quotes"])
+        val item = user.with("text", text).with("quotes", params.getValue("quotes"))
+        val message = item.item().content as ItemContent.User
+        assertEquals(text, message.text)
+        assertEquals(quotes, message.quotes)
+        assertTrue((user.item().content as ItemContent.User).quotes.isEmpty())
+    }
+
+    @Test
     fun largestMessagesFitOneFrame() {
         fun frame(call: SessionCall<*>) =
             encodeMessage(Request(MAX_SAFE_INTEGER, call.method.name, call.params)).size

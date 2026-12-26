@@ -350,12 +350,17 @@ internal fun readForgeCounts(f: Fields) =
 data class ForgeChecks(
     val summary: String,
     val counts: ForgeCounts,
-)
+    val held: Long? = null,
+) {
+    val waitsForApproval
+        get() = counts.failed > 0 && held == counts.failed
+}
 
 internal fun readForgeChecks(f: Fields) =
     ForgeChecks(
         summary = f.word("summary", "none", "pending", "passed", "failed"),
         counts = readForgeCounts(f.fields("counts")),
+        held = f.optional("held") { _, _ -> f.count("held") },
     )
 
 data class ForgePull(

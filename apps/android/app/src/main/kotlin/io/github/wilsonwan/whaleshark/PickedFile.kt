@@ -19,6 +19,13 @@ internal fun emptyFolder(cache: File, name: String): File =
         listFiles()?.forEach { it.deleteRecursively() }
     }
 
+internal fun pastedFile(text: String): PickedFile {
+    val bytes = text.encodeToByteArray()
+    return PickedFile("Pasted text.txt", bytes.size.toLong(), false, pasted = text) {
+        bytes.inputStream()
+    }
+}
+
 internal class PickedFile(
     val name: String,
     val size: Long,

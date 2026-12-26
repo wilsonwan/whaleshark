@@ -15,7 +15,15 @@ import {
   type KeptWhy,
 } from "./drafts";
 import { useLeaving } from "./leaving";
-import { arrivedAs, canChange, type Shown, type unsentFor } from "./unsent";
+import {
+  arrivedAs,
+  canChange,
+  placementKey,
+  restoreIndex,
+  type Removed,
+  type Shown,
+  type unsentFor,
+} from "./unsent";
 import { fullText, type UnsentMessage } from "./unsent-store";
 import { EditedRow, RemovedRow, rowTextLimit } from "./WaitingRow";
 
@@ -34,11 +42,6 @@ const asEntry = (message: UnsentMessage): QueueEntry => ({
   attachments: message.files,
   at: message.at,
 });
-
-interface Removed {
-  message: UnsentMessage;
-  after: readonly string[];
-}
 
 /** The messages that wait on this device, or that the server has not confirmed. */
 export function HeldMessages({
@@ -76,7 +79,7 @@ export function HeldMessages({
   }, [edited]);
 
   const loseEdit = (why: KeptWhy) => {
-    if (editing) keepEdit(draft, editing.draft, editing.message.text, why);
+    if (editing) keepEdit(draft, editing.draft, editing.message.text, why, editing.message.files);
     setEditing(undefined);
     setFailure(null);
   };
@@ -88,13 +91,13 @@ export function HeldMessages({
     if (editedIsGone) loseMessage();
   }, [editedIsGone]);
 
-  const rows: Shown[] = messages.filter(
+  const order = [...messages];
+  for (const removal of removals.toReversed()) {
+    order.splice(restoreIndex(order, removal), 0, removal.message);
+  }
+  const rows = order.filter(
     (message) => isRow(message) && !entries.some((entry) => arrivedAs(message, entry)),
   );
-  for (const { message, after } of removals.toReversed()) {
-    const next = after.map((key) => rows.findIndex((row) => row.key === key));
-    rows.splice(next.find((at) => at >= 0) ?? rows.length, 0, message);
-  }
   if (!rows.length) return null;
   const waits = rows.some(({ state }) => state === "waiting");
 
@@ -130,7 +133,7 @@ export function HeldMessages({
                 key={`removed ${key}`}
                 onUndo={() => {
                   drop(key);
-                  unsent.putBack(removal.message, removal.after);
+                  unsent.putBack(removal);
                   onChange();
                 }}
                 onEnd={() => drop(key)}
@@ -170,7 +173,10 @@ export function HeldMessages({
                   className="flex min-h-7 min-w-0 flex-1 cursor-text items-center rounded-row text-left"
                   onClick={() => {
                     if (editing) loseEdit({ failure: unsavedText });
-                    setEditing({ message: mine, draft: editDraft(mine.text, mine.files) });
+                    setEditing({
+                      message: mine,
+                      draft: editDraft(mine.text, mine.files, mine.excerpts),
+                    });
                   }}
                 >
                   {text}
@@ -205,8 +211,11 @@ export function HeldMessages({
                   label="Remove"
                   icon={<X />}
                   onClick={() => {
-                    const after = rows.slice(rows.indexOf(message) + 1).map((row) => row.key);
-                    setRemovals((all) => [...all, { message: mine, after }]);
+                    const index = order.indexOf(message);
+                    const keys = order.map(placementKey);
+                    const before = keys.slice(0, index);
+                    const after = keys.slice(index + 1);
+                    setRemovals((all) => [...all, { message: mine, before, after }]);
                     unsent.remove(key);
                     onDone();
                   }}

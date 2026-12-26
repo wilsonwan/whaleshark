@@ -171,6 +171,8 @@ internal fun ProjectPage(
     }
     val sources = machines.map { key(it.entry.id) { it.source() } }
     val now = sessionClock(sources)
+    val doors = LocalProjectDoors.current
+    val sessionsMenu = rowMenu(sources, now) { id, row, to -> doors?.place?.invoke(id, row, to) }
     val rows = remember(project, sources, now) { project.sessions(sources, now) }
     val place = if (several) project.address else data.path
     Page(
@@ -205,7 +207,7 @@ internal fun ProjectPage(
             sheet.error?.let { item("error") { Box(side) { MessageLine(it) } } }
             if (connection != null)
                 item("new-session") { NewSessionHere { projects.newSession(sheet.id) } }
-            projectSessions(rows, sources, now, several, sheet)
+            projectSessions(rows, sources, now, several, sheet, sessionsMenu)
             if (reachable.isNotEmpty())
                 item("start") {
                     Column { ProjectStart(sheet, reachable, keeping, several) }

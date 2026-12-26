@@ -14,11 +14,12 @@ import { withExcerpts, type Excerpt } from "./excerpts";
 export interface UnsentMessage {
   /** Made on this device. The server takes a message with the same key once. */
   key: string;
+  originalKey?: string;
   /** When the person sent it, in milliseconds since the epoch. */
   at: number;
   text: string;
   excerpts: readonly Excerpt[];
-  files: readonly DraftFile[];
+  files: readonly (DraftFile & { pasted?: string })[];
   delivery: Delivery;
   /**
    * `waiting` never left this device, `tried` may have reached the server, and `unsure` did not
@@ -70,7 +71,9 @@ function messageOf(value: unknown): UnsentMessage[] {
     return [];
   const files = (Array.isArray(row.files) ? (row.files as unknown[]) : []).flatMap((file) => {
     const parsed = draftFileOf(file);
-    return parsed ? [parsed] : [];
+    if (!parsed) return [];
+    const pasted = (file as Record<string, unknown>).pasted;
+    return [typeof pasted === "string" ? { ...parsed, pasted } : parsed];
   });
   const replaces = replacedOf(row.replaces);
   const again = Array.isArray(row.again)
@@ -79,6 +82,7 @@ function messageOf(value: unknown): UnsentMessage[] {
   return [
     {
       key: row.key,
+      ...(typeof row.originalKey === "string" && { originalKey: row.originalKey }),
       at: row.at,
       text: row.text,
       excerpts: excerptsOf(row),
@@ -98,13 +102,18 @@ function messageOf(value: unknown): UnsentMessage[] {
 function masked(message: UnsentMessage): UnsentMessage {
   const text = hideKeys(message.text);
   const excerpts = message.excerpts.map((row) => ({ ...row, text: hideKeys(row.text) }));
+  const files = message.files.map((file) =>
+    file.pasted ? { ...file, pasted: hideKeys(file.pasted) } : file,
+  );
   const hidden =
-    text !== message.text || excerpts.some((row, i) => row.text !== message.excerpts[i]!.text);
+    files.some((file, i) => file.pasted !== message.files[i]?.pasted) ||
+    text !== message.text ||
+    excerpts.some((row, i) => row.text !== message.excerpts[i]!.text);
   const replaces = message.replaces && {
     ...message.replaces,
     text: hideKeys(message.replaces.text),
   };
-  return { ...message, text, excerpts, replaces, ...(hidden && { hidden }) };
+  return { ...message, text, excerpts, files, replaces, ...(hidden && { hidden }) };
 }
 
 export function readUnsent(place: Place): { raw: string | null; messages: UnsentMessage[] } {
@@ -119,13 +128,20 @@ export function readUnsent(place: Place): { raw: string | null; messages: Unsent
 
 /** Keeps the messages with every key in them masked, and reports whether storage accepted them. */
 export function writeUnsent(place: Place, messages: readonly UnsentMessage[]) {
-  const raw = messages.length ? JSON.stringify(messages.map(masked)) : null;
-  try {
-    store.write(place, raw);
-    return { saved: true, raw };
-  } catch {
-    return { saved: false, raw: readUnsent(place).raw };
-  }
+  const rows = messages.map(masked);
+  const save = (raw: string | null) => {
+    try {
+      store.write(place, raw);
+      return { saved: true, raw };
+    } catch {
+      return { saved: false, raw: readUnsent(place).raw };
+    }
+  };
+  const result = save(rows.length ? JSON.stringify(rows) : null);
+  if (result.saved || !rows.some((row) => row.files.some((file) => file.pasted))) return result;
+  return save(
+    JSON.stringify(rows, (name, value: unknown) => (name === "pasted" ? undefined : value)),
+  );
 }
 
 export const unsentPlaces = store.places;

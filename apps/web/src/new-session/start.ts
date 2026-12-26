@@ -158,7 +158,7 @@ export async function startNewSession(
     if (source.forMachine && unchanged()) draft.update({ chips: [], text: "", failure: null });
   };
   if (failure && unchanged()) {
-    draft.update({ failure: failure.message, chips: uploaded(files, failure, original.chips) });
+    draft.update({ failure: failure.message, chips: uploaded(files, failure) });
     revision = draft.read();
   }
   if (mine !== attempt) {

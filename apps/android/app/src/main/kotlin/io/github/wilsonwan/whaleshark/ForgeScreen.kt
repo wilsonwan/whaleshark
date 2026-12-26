@@ -437,14 +437,15 @@ internal fun ForgeRow.description(time: TimeWords): String = buildString {
                 appendLine("$head into $base · By ${author?.login?:"ghost"}")
                 appendLine("Labels ${labels(labels,labelsMore)}")
                 appendLine("Assignees ${people(assignees,assigneesMore)}")
-                appendLine(
-                    "Review ${review?:"none"} · Checks ${checks.summary} · Mergeability $mergeable"
-                )
+                val status =
+                    if (checks.waitsForApproval) "Waits for your yes"
+                    else "Checks ${checks.summary}"
+                appendLine("Review ${review?:"none"} · $status · Mergeability $mergeable")
                 appendLine("$additions additions, $deletions deletions")
             }
         is ForgeRun ->
             with(row) {
-                appendLine("Run #$number $title · $status ${result.orEmpty()}")
+                appendLine("Run #$number $title · ${forgeState().words}")
                 appendLine("$workflow · ${branch.orEmpty()} · $event · ${actor?.login?:"ghost"}")
             }
     }

@@ -160,7 +160,7 @@ export class SideChats {
     return { chat: this.#shown(live) };
   }
 
-  send({ chat, text }: ParsedParams<"sideChats.send">): Result<"sideChats.send"> {
+  send({ chat, text, quotes }: ParsedParams<"sideChats.send">): Result<"sideChats.send"> {
     const live = this.#kept(chat);
     const { store, clock } = this.#options;
     const source = this.#usable(live.record.session);
@@ -171,7 +171,14 @@ export class SideChats {
     const now = clock.now();
     const record = { ...live.record, asked: true, working: true };
     live.timeline.commit(() => {
-      live.timeline.addUser(text, now);
+      live.timeline.addUser(
+        text,
+        now,
+        [],
+        undefined,
+        undefined,
+        store.quoteLinks(chat, text, quotes),
+      );
       store.update({ ...record, seq: live.timeline.seq });
     });
     live.record = { ...record, seq: live.timeline.seq };

@@ -359,8 +359,11 @@ internal fun LazyListScope.runItems(
                     "Created" to time.dated(createdAt),
                     startedAt?.let { "Started" to time.dated(it) },
                     "PRs" to
-                        (pullRequests.joinToString { "#$it" }.ifEmpty { "None" } +
-                            if (pullRequestsMore) ", more on GitHub" else ""),
+                        (pullRequests
+                            .joinToString { "#$it" }
+                            .ifEmpty {
+                                run.approval?.let { "#${it.number}" } ?: "None"
+                            } + if (pullRequestsMore) ", more on GitHub" else ""),
                 )
             )
         }

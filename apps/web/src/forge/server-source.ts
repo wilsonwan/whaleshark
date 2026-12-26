@@ -1,4 +1,10 @@
-import { methods, errorCode, type Params, type Result } from "@whaleshark/protocol";
+import {
+  forgeRevertFeature,
+  methods,
+  errorCode,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
 import type { DesktopServer } from "../desktop/server";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 import type { ForgeSource, Read, Write } from "./source";
@@ -41,6 +47,7 @@ export function createForgeServerSource(
     reply: (p) => request("forge.reply", { ...p, target }, true),
     resolveThread: (p) => request("forge.resolveThread", { ...p, target }, true),
     requestReviews: (p) => request("forge.requestReviews", { ...p, target }, true),
+    revertPullRequest: (p) => request("forge.revertPullRequest", { ...p, target }, true),
     setDraft: (p) => request("forge.setDraft", { ...p, target }, true),
     updateBranch: (p) => request("forge.updateBranch", { ...p, target }, true),
     merge: (p) => request("forge.merge", { ...p, target }, true),
@@ -56,6 +63,7 @@ export function createForgeServerSource(
     addSubIssue: (p) => request("forge.addSubIssue", { ...p, target }, true),
     removeSubIssue: (p) => request("forge.removeSubIssue", { ...p, target }, true),
     rerunRun: (p) => request("forge.rerunRun", { ...p, target }, true),
+    approveRun: (p) => request("forge.approveRun", { ...p, target }, true),
     cancelRun: (p) => request("forge.cancelRun", { ...p, target }, true),
     account: (p) => request("forge.account", { ...p, forge: "github" }),
     issues: (p) => request("forge.issues", { ...p, target }),
@@ -63,20 +71,13 @@ export function createForgeServerSource(
     pullRequests: (p) => request("forge.pullRequests", { ...p, target }),
     async pullRequest(p) {
       const reply = await request("forge.pullRequest", { ...p, target });
-      if (
-        !reply.ok ||
-        announces("review-requests") ||
-        !reply.value.pullRequest.viewer.canRequestReviews
-      )
-        return reply;
-      const { pullRequest } = reply.value;
-      return ok({
-        ...reply.value,
-        pullRequest: {
-          ...pullRequest,
-          viewer: { ...pullRequest.viewer, canRequestReviews: false },
-        },
-      });
+      if (!reply.ok) return reply;
+      const { repository, pullRequest } = reply.value;
+      const viewer = { ...pullRequest.viewer };
+      if (viewer.canRequestReviews && !announces("review-requests"))
+        viewer.canRequestReviews = false;
+      if (viewer.canRevert && !announces(forgeRevertFeature)) viewer.canRevert = false;
+      return ok({ repository, pullRequest: { ...pullRequest, viewer } });
     },
     comments: (p) => request("forge.comments", { ...p, target }),
     comment: (p) => request("forge.comment", { ...p, target }),

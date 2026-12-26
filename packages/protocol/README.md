@@ -783,6 +783,10 @@ the same record again, even if an earlier attempt reached the agent. The server
 never replays that attempt's message or files. A further switch replaces the
 pending record.
 
+### Quoted answers
+
+With `quote-places`, `sessions.send`, `sessions.editQueued` and `sideChats.send` can carry `quotes`, up to 64 places in the same session or side chat. Each names the answer by `item` and `seq` and covers the quote in `text` from `start` to just before `end`, counting UTF-16 units from zero, including the quote marks. The `user` item keeps the places that still exist. The agent gets the same text as before.
+
 ### Sending a message once
 
 A client that loses the connection after a `sessions.send` cannot know whether the message arrived. `sessions.send` takes an optional `key`, a UUID that the client makes for the message. A server that takes it announces `message-keys`.
@@ -936,6 +940,7 @@ A list holds at most 500 commands, and the server keeps the first 500. A command
 
 - A session's title can change after its first message without any action from the client.
 - A title is the text people see for a session, at most 100 characters, counted as code points, with no control character (U+0000 to U+001F, or U+007F) and no unpaired surrogate. It is empty while the session has none. The package's schema for `title` states no bound, so that it is never narrowed; a client shows a longer title cut.
+- With `suggest-name`, `sessions.suggestName` takes `session` and its current `title`. It writes and applies a name from recent messages and returns the new `title`. Both this call and `sessions.rename` with an optional `expected` title fail with `session_busy` if the name has changed.
 - `sessions.rename` takes `session` and `title`, at most 1,000 characters before trimming. It trims white space from the title, which must then be 1 to 100 characters within the rule above; otherwise it fails with `invalid_params`, with a message that does not repeat the title. The title is stored as the user's own, and is never replaced automatically. It works on any session, archived or not, in any state.
 
 ### Read marks
@@ -2030,6 +2035,7 @@ Each request includes `target`, the `repository` shown by the read and the `logi
 - With `review-requests`, an open pull request can have `viewer.canRequestReviews` and `requestedTeams` by slug. When allowed, use `forge.choices` with `reviewers: true` for people and repository teams. Pass `next` back as `cursor` for more names. `forge.requestReviews` takes the destination, `number`, `reviewers` by login and `teams` by slug (one to twenty in all). Set `remove` to take back those requests. On `accepted: true` refresh the pull request.
 - `forge.setLabels`, `forge.setAssignees` and `forge.setMilestone` each take `number` and the field they replace. Supply the complete set of up to 50 distinct existing `labels` by non-blank name (up to 100 characters), up to 10 distinct `assignees` by login (1 to 39 characters), or a `milestone` number. Empty lists and a null milestone clear the field. Never submit a partial summary as a complete set. The result returns that field with its full objects.
 - `forge.addSubIssue` and `forge.removeSubIssue` take a parent `number` and a different `child` issue number in the same repository. They return `subIssues` with `total` and `completed`.
+- With `github-run-approval`, a held fork run may include `approval` in `forge.run`. Show its `login`, `fork`, PR `number`, changed `.github` paths in `files` and the run’s `headCommit` before asking. Only a person may send `forge.approveRun` with that `run` id and `headCommit`. The reply contains the checked summary. Refresh for the new state.
 - `forge.rerunRun` takes `run` and the boolean `failedOnly`. `forge.cancelRun` takes `run` for ordinary cancellation. With `forge-confirmation`, send the confirmed attempt number as `expectedAttempt`. If a fresh read shows another attempt, the server returns `forge_conflict` before requesting cancellation. Pass the exact run id (1 to 40 positive decimal digits, no leading zero), never its displayed number. The returned `run` summary is read once on acceptance and may still show the previous state.
 
 A successful or uncertain change invalidates this repository’s cached reads. If a reply is lost or a later step fails, show the outcome and reload the item. Never replay the request automatically.
@@ -2045,6 +2051,7 @@ Include `target`, `repository`, `login` and `number` on every request. The same 
 - `forge.review` submits `commit`, `event` (`approve`, `request-changes` or `comment`), `body` and 0 to 50 line `comments` together. The returned `review` has `state` (`approved`, `changes-requested` or `commented`) and `submittedAt` in milliseconds. Every comment, reply and review body follows the 65,503-code-point limit, text rules and footer of `forge.addComment`. Only an approval can have an empty body, which posts just the footer.
 - `forge.resolveThread` takes `thread` and a boolean `resolved` and returns the `thread` with its `id` and `resolved` flag. Thread ids have the same format as comment ids. A missing or mismatched thread gives `forge_conflict`.
 - `forge.editPullRequest` takes `expectedUpdatedAt` in milliseconds and at least one of `title` and `body`, with the limits and conflict check of `forge.editIssue`. `forge.setDraft` takes a boolean `draft` and `forge.setPullRequestState` takes `state` (`open` or `closed`). Each returns the `pullRequest` summary.
+- With `github-revert`, `forge.revertPullRequest` takes `title`, `body` and `draft` when the merged pull request has `viewer.canRevert`. It returns the new pull request’s `number`.
 - `forge.updateBranch` takes `expectedHead`. On `accepted: true` the forge updates the branch in the background. Read again to see the result.
 - `forge.merge` takes `expectedHead` and `method` (`merge`, `squash` or `rebase`). With `forge-confirmation`, send the confirmed base branch name as `expectedBase`. A changed base gives `forge_conflict` before the merge request. For merge and squash only, optional `title` and `message` follow the edit limits. Edits and merge text get no footer. A confirmed merge returns `merged: true` and `commit` (null if absent). Display `merge_refused` as plain text, revealing directional characters. Unknown mergeability still permits a merge attempt.
 - `forge.setAutoMerge` takes `enabled`. Include both `method` and `expectedHead` when enabling and neither when disabling. The returned `autoMerge` has `enabled` and `method` (null when off).
@@ -2919,7 +2926,7 @@ A server that announces `image-read` gives the bytes of a picture that a session
 
 - A file is read under the rules of [Files](#files): only inside the session's working folder or its repository, never in a `.git` folder, and a link that leads outside is `outside_folder`.
 - The type comes from what is in the file, never from the name. Anything else is `invalid_params`.
-- An SVG drawing is given only for a `reply`, and only with `svg` `true`. An older server ignores that field and answers `invalid_params`, as it does for any other text. A drawing is at most 1 MiB, else `too_large`. It is `invalid_params` when it is not whole, valid XML in UTF-8, when it declares entities, when it holds data other than pictures and fonts, or when it has too much to draw, counting what it refers to each time it is drawn. One that does not state its size comes with a size written into it, so every client draws it alike.
+- An SVG drawing is given for a `reply` or, with `file-views`, a `file`, and only with `svg` `true`. An older server ignores that field and answers `invalid_params`, as it does for any other text. A drawing is at most 1 MiB, else `too_large`. It is `invalid_params` when it is not whole, valid XML in UTF-8, when it declares entities, when it holds data other than pictures and fonts, or when it has too much to draw, counting what it refers to each time it is drawn. One that does not state its size comes with a size written into it, so every client draws it alike.
 - A drawing can still hold scripts and addresses. A client gives it only to an image element, or to something else that runs no script and loads nothing, and never puts it into a page.
 - A picture over 10 MiB is `too_large`. A client asks for one page after the other, so other messages get through between two pages.
 - When the picture is no longer the one of `after`, or of `version`, the call fails with `changed`, and the client starts again. What the session does not hold is `not_found`.

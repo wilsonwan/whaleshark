@@ -1,4 +1,5 @@
 import { savedSettingsFeature } from "@whaleshark/protocol";
+import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
 import { joinExcerpts } from "./excerpts";
 import { HeldMessages } from "./HeldMessages";
@@ -41,7 +42,6 @@ import { learn } from "./learning";
 import { corrections, spanLimit, type Span } from "./spans";
 import { dismissPrediction, predictionOf, usePredictionDismissals } from "./prediction";
 import {
-  type Chip,
   backAgain,
   draftFor,
   sentBefore,
@@ -80,7 +80,7 @@ const sendLabels: Record<Delivery, SendLabel> = {
 };
 
 /**
-  Enter sends and Shift+Enter starts a new line. Alt+Enter takes the other delivery when
+  Alt+Enter takes the other delivery when
   both are possible. What the user typed and has not sent is kept per
   session. `children` are the rows on top of the box, above its own.
 */
@@ -97,6 +97,7 @@ export function Composer({
   children?: ReactNode;
 }) {
   const source = useSource();
+  const sendKey = useSendKey();
   const { draft, machine, text, excerpts, chips, taking, dictation, replaces } = useDraft(
     session.id,
     session.project,
@@ -229,11 +230,9 @@ export function Composer({
       again,
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     spans?: readonly Span[],
-    pastes?: readonly Chip[],
   ) => {
-    onSent();
     const at = Date.now();
-    unsent.add(
+    const saved = unsent.add(
       {
         key: newKey(),
         at,
@@ -278,12 +277,24 @@ export function Composer({
               end: span.end + shift,
             })),
           ].slice(-spanLimit),
-          chips: [...backAgain(uploaded(files, outcome.failure, pastes), again), ...current.chips],
+          chips: [...backAgain(uploaded(files, outcome.failure), again), ...current.chips],
           ...(replaces && !current.replaces && { replaces }),
           failure: outcome.failure.message,
         });
       },
     );
+    if (!saved) {
+      draft.update({
+        ...(!spans && { text, chips: uploaded(files), taking: null }),
+        failure: "The message could not be saved for sending. Free some space and try again.",
+      });
+      return;
+    }
+    if (spans) {
+      draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
+      field.current?.focus();
+    }
+    onSent();
     void unsent.send(source);
   };
 
@@ -298,8 +309,6 @@ export function Composer({
       draft.update({ failure });
       return;
     }
-    draft.update({ text: "", excerpts: [], chips: [], failure: null, replaces: undefined });
-    field.current?.focus();
     const trim = text.indexOf(current);
     deliver(
       { text: current, delivery, excerpts, files, replaces, again: sentBefore(chips) },
@@ -310,7 +319,6 @@ export function Composer({
           end: Math.min(current.length, span.end - trim),
         }))
         .filter((span) => span.start < span.end),
-      chips.filter((chip) => chip.paste),
     );
   };
 
@@ -502,7 +510,7 @@ export function Composer({
             {stoppable && sendable && (
               <IconButton label={stopLabel} icon={<Square />} onClick={stop} />
             )}
-            <EndButton action={end} onPress={press} />
+            <EndButton sendKey={sendKey} action={end} onPress={press} />
           </>
         }
       />

@@ -9,7 +9,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 internal fun picked(name: String, release: () -> Unit = {}) =
     PickedFile(name, 1L, false, release) { byteArrayOf(42).inputStream() }
@@ -18,6 +20,7 @@ internal fun MessageInput.add(vararg files: PickedFile) =
     attach(checkNotNull(attachmentTarget()), files.toList(), emptyList())
 
 class UploadDraftTest {
+    @get:Rule val phone = TemporaryFolder()
     private lateinit var fake: FakeMachine
     private lateinit var machine: MachineSessions
     private val composer
@@ -52,6 +55,34 @@ class UploadDraftTest {
             )
         machine.selected.value = "s"
         testScheduler.runCurrent()
+    }
+
+    @Test
+    fun savedPasteSurvivesRestartAndCanUploadAgainAfterExpiry() = runTest {
+        open()
+        val long = "x".repeat(5001)
+        input.type(TextFieldValue(long, TextRange(long.length)))
+        testScheduler.runCurrent()
+        val files = DraftFiles { phone.root }
+        val key = DraftKey("test", "s")
+        val saved = input.draft.saved().files.single()
+        for (since in listOf(saved.since, 0L)) {
+            files.write(SavedDraft(key, "Explain", files = listOf(saved.copy(since = since))))
+            val restored = Drafts(files)
+            restored.load()
+            val draft = restored[key]
+            val chip = draft.chips.single()
+            assertEquals(long, chip.pasted)
+            if (since == 0L) {
+                assertFalse(draft.sendable)
+                machine.drafts[key] = draft
+                input.retry(checkNotNull(input.attachmentTarget()), chip)
+                testScheduler.runCurrent()
+                assertEquals(2, uploads.size)
+                assertArrayEquals(long.encodeToByteArray(), fake.uploaded.last())
+                assertTrue(draft.sendable)
+            } else assertNotNull(chip.ready)
+        }
     }
 
     @Test

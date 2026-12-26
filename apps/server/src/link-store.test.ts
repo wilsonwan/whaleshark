@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { maxSessionLinks } from "@whaleshark/protocol";
+import { z } from "zod";
+import { maxSessionLinks, pullRequestSchema } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { LinkStore, type NewIssueLink, type NewPullLink } from "./link-store.ts";
 import { migrations } from "./migrations.ts";
@@ -57,6 +58,42 @@ const issue = (number: number): NewIssueLink => ({
   linkedBy: "person",
   linkedAt: number,
   checkedAt: 1,
+});
+
+test("the previous reader can open a saved held check without a job", () => {
+  const { links } = setup();
+  const item = {
+    name: "build",
+    state: "failed" as const,
+    url: null,
+    result: "needs-action" as const,
+  };
+  links.savePull(
+    "s",
+    pull(1, {
+      checks: {
+        ...checks,
+        summary: "failed",
+        held: 1,
+        counts: { ...checks.counts, failed: 1 },
+        items: [{ ...item, approvalRun: "97" }],
+      },
+    }),
+    "named",
+  );
+  const saved = links.pulls("s")[0]!.pullRequest;
+  expect(saved.checks).toMatchObject({ held: 1, items: [{ approvalRun: "97" }] });
+  const schema = pullRequestSchema.shape.checks;
+  const { approvalRun: _approvalRun, ...fields } = schema.shape.items.element.shape;
+  const previousItem = z
+    .object(fields)
+    .refine(({ run, job }) => (run === undefined) === (job === undefined));
+  const previous = pullRequestSchema.extend({
+    checks: schema.omit({ held: true }).extend({ items: z.array(previousItem).max(100) }),
+  });
+  const old = previous.parse(saved);
+  expect(old.checks.items).toEqual([item]);
+  expect(old.checks).not.toHaveProperty("held");
 });
 
 test("linking the same pull request again updates it, whatever the case of its repository", () => {

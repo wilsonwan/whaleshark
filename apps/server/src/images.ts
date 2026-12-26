@@ -220,7 +220,7 @@ export class Images {
       case "reply":
         return this.#reply(source, after, svg);
       case "file":
-        return this.#file(source, after);
+        return this.#file(source, after, svg);
       case "change":
         return this.#change(source, after);
       case "proof":
@@ -282,8 +282,9 @@ export class Images {
   async #file(
     { session, path, version }: Source<"file">,
     after: ImageStart | undefined,
+    drawings: boolean | undefined,
   ): Promise<ImagePage> {
-    const page = await this.#options.files.readImage(session, () => path, after);
+    const page = await this.#options.files.readImage(session, () => path, after, { drawings });
     if (page.version !== version) throw changed();
     return page;
   }

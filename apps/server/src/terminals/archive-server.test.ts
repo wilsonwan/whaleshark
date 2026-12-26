@@ -48,7 +48,7 @@ describe("the terminals of an archived session", () => {
     await createTerminal(client, { session: archived as string });
     const ofKept = await createTerminal(client, { session: kept as string });
     await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
     db.prepare("UPDATE sessions SET archived_at = 1 WHERE id = ?").run(archived as string);
     db.close();
 

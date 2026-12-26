@@ -2,9 +2,16 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { errorCode, maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
-import { appFailures, failed, type Outcome, type Session } from "../sessions";
+import {
+  expiredAttachmentText,
+  appFailures,
+  failed,
+  type Outcome,
+  type Session,
+} from "../sessions";
 import {
   agentWith,
+  createAgentSource,
   allCapabilities,
   deferred,
   done,
@@ -13,6 +20,7 @@ import {
   startApp,
 } from "../test/agents";
 import { session } from "../test/sessions";
+import { renderApp } from "../test/app";
 import {
   changeLeftText,
   draftFor,
@@ -333,6 +341,127 @@ test("what is sent without a connection waits in order, also over a restart, and
   expect(source.send).toHaveBeenCalledTimes(2);
 });
 
+async function offlinePaste(quoted = false) {
+  const { source, user } = start([session("a"), session("b")]);
+  await openSession();
+  if (quoted)
+    act(() =>
+      sessionDraft(source, "a").update({
+        excerpts: [{ kind: "quote", source: "You", text: "a quote" }],
+      }),
+    );
+  await user.click(field());
+  await user.paste("x".repeat(quoted ? maxMessageLength - 7 : 5001));
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  act(() => source.disconnect());
+  await user.type(field(), "Explain");
+  return { source, user };
+}
+
+test.each([true, false])(
+  "paste safety when the outbox can store metadata: %s",
+  async (metadata) => {
+    const { user } = await offlinePaste();
+    const writeItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+      if (key.startsWith("whaleshark.unsent.") && (!metadata || value.length > 5000))
+        throw new DOMException("Full", "QuotaExceededError");
+      writeItem(key, value);
+    });
+    await user.keyboard("{Enter}");
+    if (metadata) {
+      const saved = readUnsent({ machine: "local", session: "a" }).messages[0];
+      expect(saved?.text).toBe("Explain");
+      expect(saved?.files[0]?.id).toBeTruthy();
+      expect(saved?.files[0]?.pasted).toBeUndefined();
+    } else {
+      expect(field().value).toBe("Explain");
+      expect(rows()).toHaveLength(0);
+      expect(screen.getByText(/could not be saved/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Pasted text" })).toBeTruthy();
+    }
+  },
+);
+
+test("paste safety leaves original attachments in an unchanged waiting message", async () => {
+  const { user, source } = await offlinePaste();
+  await user.keyboard("{Enter}");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await openSession("b");
+  expect(sessionDraft(source, "a").read().text.length).toBe(0);
+});
+
+test("paste safety counts the quote in the waiting editor", async () => {
+  const { user } = await offlinePaste(true);
+  await user.keyboard("{Enter}");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.click(screen.getByRole("button", { name: "Pasted text" }));
+  await user.click(screen.getByRole("button", { name: "Put in the message" }));
+  expect(editField().value.length).toBe(7);
+  expect(screen.getByRole("button", { name: "Pasted text" })).toBeTruthy();
+});
+
+test("paste safety keeps the storage warning after upload failure", async () => {
+  const { source } = start();
+  await openSession();
+  vi.spyOn(source, "upload").mockResolvedValue(failed("Full"));
+  fireEvent.paste(field(), { clipboardData: { files: [], getData: () => "x".repeat(2100000) } });
+  await screen.findByRole("group", { name: /Pasted text.*failed/ });
+  expect(sessionDraft(source, "a").read().note).toContain("not enough space");
+});
+
+test("paste recovery masks keys in offline uploads", async () => {
+  const { source, user } = start();
+  await openSession();
+  const key = "ghp_" + "a1B2".repeat(9);
+  await user.click(field());
+  await user.paste("x".repeat(5001) + " " + key);
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  act(() => source.disconnect());
+  await write(user, "Explain");
+  expect(JSON.stringify(localStorage)).not.toContain(key);
+  const saved = readUnsent({ machine: "local", session: "a" }).messages[0];
+  expect(saved?.hidden).toBe(true);
+  expect(saved?.files[0]?.pasted).toContain("ghp_••••••••a1B2");
+});
+
+test("paste recovery bounds the waiting editor offline", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  expect(editField().maxLength).toBe(field().maxLength);
+});
+
+test("paste recovery returns an expired offline upload after restart", async () => {
+  const first = start();
+  await openSession();
+  const text = "x".repeat(5001);
+  await first.user.click(field());
+  await first.user.paste(text);
+  await screen.findByRole("group", { name: /Pasted text.*ready/ });
+  act(() => first.source.disconnect());
+  await write(first.user, "Explain");
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const source = createAgentSource({
+    sessions: [session("a")],
+    agents: [steers],
+    features: [messageKeysFeature],
+  });
+  source.send.mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
+  renderApp({ source });
+  await openSession();
+  await waitFor(() => expect(field().value).toBe("Explain"));
+  const chip = sessionDraft(source, "a").read().chips[0];
+  expect(chip?.state).toBe("gone");
+  expect(chip?.paste?.text).toBe(text);
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(source.send).toHaveBeenCalledOnce();
+});
+
 test("a held message pastes inline offline and can take a pasted file after reconnecting", async () => {
   const { user, source } = start();
   await openSession();
@@ -374,6 +503,61 @@ test("a waiting message is changed in its row, and a removed one comes back to i
 
 const editField = () =>
   screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit the waiting message" });
+
+test("undo keeps a waiting message ahead of an edited one", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " more");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect.soft(rows().map((row) => row.textContent)).toEqual(["Removed·Undo", "Two more"]);
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect.soft(rows().map((row) => row.textContent)).toEqual(["One", "Two more"]);
+  await act(async () => source.reconnect());
+  await waitFor(() => expect(source.send).toHaveBeenCalledTimes(2));
+  expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One", "Two more"]);
+});
+
+test.each([{ before: [] }, { before: ["First"] }])(
+  "undo keeps a waiting message ahead of a new one with $before before it",
+  async ({ before }) => {
+    const { user, source } = start();
+    await openSession();
+    act(() => source.disconnect());
+    for (const text of before) await write(user, text);
+    await write(user, "One");
+    await user.click(within(rows()[before.length]!).getByRole("button", { name: "Remove" }));
+    await write(user, "Two");
+    expect.soft(rows().map((row) => row.textContent)).toEqual([...before, "Removed·Undo", "Two"]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const expected = [...before, "One", "Two"];
+    expect.soft(rows().map((row) => row.textContent)).toEqual(expected);
+    await act(async () => source.reconnect());
+    await waitFor(() => expect(source.send).toHaveBeenCalledTimes(expected.length));
+    expect(source.send.mock.calls.map((call) => call[1])).toEqual(expected);
+  },
+);
+
+test("undo keeps a waiting message behind one still sending in the conversation", async () => {
+  const { user, source } = start();
+  await openSession();
+  source.send.mockImplementationOnce(async () => {
+    source.disconnect();
+    return failed(appFailures.connection_lost);
+  });
+  await write(user, "One");
+  await write(user, "Two");
+  expect(rows().map((row) => row.textContent)).toEqual(["Two"]);
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => source.reconnect());
+  await waitFor(() => expect(source.send).toHaveBeenCalledTimes(3));
+  expect(source.send.mock.calls.slice(1).map((call) => call[1])).toEqual(["One", "Two"]);
+});
 
 test("switching rows keeps the unsaved change in the box", async () => {
   const { user, source } = start();

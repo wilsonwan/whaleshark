@@ -24,9 +24,11 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
+import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
@@ -58,6 +60,7 @@ import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
+import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
@@ -69,6 +72,7 @@ import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
+import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
@@ -163,18 +167,23 @@ internal class ProtocolSession(
             SAY_INSTEAD,
             SIDE_CHATS,
             FILE_NAMES,
+            FILE_VIEWS,
             GO_ON,
             SESSIONS_GO_ON,
             GOING_BACK,
+            QUOTE_PLACES,
             KEEP_RUNS,
             MANUAL_WAKE,
+            SUGGEST_NAME,
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
             "forge-confirmation",
+            GITHUB_REVERT,
             NEW_FOLDER,
             "review-requests",
             GITHUB_REPOSITORIES,
+            "github-run-approval",
             SHARED_PROJECTS,
             PROJECT_PLACES,
             PROJECT_CHOICES,

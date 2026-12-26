@@ -12,6 +12,7 @@ import { Revealed } from "../ui/Revealed";
 import { cx } from "../ui/classes";
 import { ArrivingContext, ArrivingText } from "./ArrivingText";
 import { CitationIcon } from "./CitationIcon";
+import { Formula } from "./Formula";
 import { CodeBlock } from "./CodeBlock";
 import { type FileName, namedPieces } from "./file-names";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
@@ -97,6 +98,8 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
         ) : (
           text(node.value, index)
         );
+      case "formula":
+        return <Formula key={index} value={node.value} display={node.display} />;
       case "break":
         return <br key={index} />;
       case "softbreak":
@@ -158,7 +161,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
 function plain(nodes: readonly Inline[]): string {
   return nodes
     .map((node) =>
-      node.type === "text" || node.type === "code"
+      node.type === "formula" || node.type === "text" || node.type === "code"
         ? node.value
         : node.type === "image" || node.type === "picture"
           ? node.text
@@ -311,12 +314,14 @@ const firstWords = 80;
 export const Markdown = memo(function Markdown({
   text,
   streaming = false,
+  formulas = false,
   breaks = false,
   reveal = false,
   Picture,
   FileLink,
 }: {
   text: string;
+  formulas?: boolean;
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
   breaks?: boolean;
   reveal?: boolean;
@@ -327,7 +332,7 @@ export const Markdown = memo(function Markdown({
   /** Draws the words that may name a file. Without it, they are plain words. */
   FileLink?: ComponentType<FileLinkProps>;
 }) {
-  const tree = useMemo(() => parseMarkdown(text), [text]);
+  const tree = useMemo(() => parseMarkdown(text, formulas, streaming), [text, formulas, streaming]);
   const [arriving, setArriving] = useState(text.length <= firstWords);
   useEffect(() => setArriving(true), []);
   return (

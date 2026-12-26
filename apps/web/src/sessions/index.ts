@@ -48,7 +48,7 @@ export {
 } from "./data";
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
 export { moved, putBack, type Removed, removedFrom } from "./queue-order";
-export { arrivedAt, openSessionAt, useShownPlace } from "./shown-place";
+export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
 export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
@@ -104,3 +104,4 @@ export {
   type MissionRow,
   type Missions,
 } from "./mission-store";
+export { useTitleApiState, type ApiStatus } from "./title-api-state";

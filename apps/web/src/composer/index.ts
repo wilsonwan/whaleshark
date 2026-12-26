@@ -14,7 +14,7 @@ export {
   sessionDraft,
   uploaded,
 } from "./drafts";
-export { joinExcerpts, withExcerpts, type Excerpt } from "./excerpts";
+export { joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";
@@ -40,3 +40,4 @@ export {
 export { WaitingForConnection } from "./WaitingForConnection";
 export { OfferedPrompt } from "./PromptForm";
 export { offerPrompt } from "./saved-prompts";
+export { useModifiedReturn, useSendKey } from "./return-key";

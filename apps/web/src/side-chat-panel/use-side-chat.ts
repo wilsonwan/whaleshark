@@ -1,6 +1,6 @@
-import type { SideChat } from "@whaleshark/protocol";
+import { quotePlacesFeature, type QuoteLink, type SideChat } from "@whaleshark/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useConnection, useSource, type Outcome } from "../sessions";
+import { hasFeature, useConnection, useSource, type Outcome } from "../sessions";
 
 /** How long Undo stays after a new side chat took the place of the one before. */
 export const undoTime = 8000;
@@ -110,9 +110,13 @@ export function useSideChat(session: string) {
         if (call === calls.current && latest.current.chat === state.chat) send();
       };
     },
-    async ask(text: string) {
+    async ask(text: string, quotes: QuoteLink[]) {
       if (id === undefined) return false;
-      const asked = fail(await source.askSideChat(id, text));
+      const asked = fail(
+        await (quotes.length && hasFeature(connection, quotePlacesFeature)
+          ? source.askSideChat(id, text, quotes)
+          : source.askSideChat(id, text)),
+      );
       if (asked) setState(({ replaced: _, ...now }) => now);
       return asked;
     },

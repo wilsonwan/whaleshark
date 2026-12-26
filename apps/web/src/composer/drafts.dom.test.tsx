@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { pendingAttachmentKeepMs, type Attachment } from "@whaleshark/protocol";
+import { maxMessageLength, pendingAttachmentKeepMs, type Attachment } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { ok, type Outcome } from "../sessions";
 import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
@@ -13,6 +13,7 @@ import {
   followDrafts,
   goneAttachmentText,
   hiddenKeyText,
+  keepEdit,
   newSessionKey,
   resetDrafts,
 } from "./drafts";
@@ -34,11 +35,196 @@ function fromAnotherWindow(id: string, change: (draft: Draft) => void) {
     );
 }
 
+describe("paste recovery", () => {
+  const paste = (text: string) => ({ id: "paste", text, lines: 1, start: 0, end: 0, into: "" });
+  const quote = { kind: "quote", source: "You", text: "a quote" } as const;
+  test.each(["uploading", "failed"] as const)(
+    "a paste survives restart when its upload state is %s",
+    (state) => {
+      const text = "x".repeat(150000);
+      const chip = { file, paste: paste(text) };
+      a().update({
+        text: "Explain",
+        chips: [
+          state === "uploading"
+            ? { ...chip, state, controller: new AbortController() }
+            : { ...chip, state, message: "Full" },
+        ],
+      });
+      reload();
+      const back = a().read().chips[0];
+      expect(back?.state).toBe("failed");
+      expect(back?.paste?.text).toBe(text);
+    },
+  );
+
+  test("making room does not restore a paste removed in the open draft", () => {
+    a().update({
+      text: "Explain",
+      chips: [
+        {
+          state: "ready",
+          file,
+          since: Date.now(),
+          paste: paste("x".repeat(mostSavedCharacters - 1000)),
+        },
+      ],
+    });
+    draftFor("c", machine).update({ text: "y".repeat(2000) });
+    a().remove(a().read().chips[0]!);
+    expect(a().read().chips).toHaveLength(0);
+  });
+
+  test("paste safety makes room from pending copies before other drafts", () => {
+    draftFor("b", machine).update({ text: "first" });
+    a().update({
+      text: "Explain",
+      chips: [
+        {
+          state: "failed",
+          file,
+          message: "Full",
+          paste: paste("x".repeat(mostSavedCharacters - 1000)),
+        },
+      ],
+    });
+    draftFor("c", machine).update({ text: "y".repeat(2000) });
+    reload();
+    expect(draftFor("b", machine).read().text).toBe("first");
+    expect(a().read().text).toBe("Explain");
+    expect(a().read().chips).toHaveLength(0);
+  });
+
+  test("a pending paste cannot evict an earlier message", () => {
+    draftFor("b", machine).update({ text: "y".repeat(2000) });
+    a().update({
+      text: "Explain",
+      chips: [
+        {
+          state: "failed",
+          file,
+          message: "Full",
+          paste: paste("x".repeat(mostSavedCharacters - 1000)),
+        },
+      ],
+    });
+    reload();
+    expect(draftFor("b", machine).read().text.length).toBe(2000);
+  });
+
+  test("a later draft makes room by dropping a paste copy first", () => {
+    draftFor("b", machine).update({ text: "first" });
+    a().update({
+      chips: [
+        {
+          state: "ready",
+          file,
+          since: Date.now(),
+          paste: paste("x".repeat(mostSavedCharacters - 1000)),
+        },
+      ],
+    });
+    draftFor("c", machine).update({ text: "y".repeat(2000) });
+    reload();
+    expect(draftFor("b", machine).read().text).toBe("first");
+    expect(a().read().chips[0]?.file).toEqual(file);
+    expect(a().read().chips[0]?.paste).toBeUndefined();
+  });
+
+  test("making room drops a kept paste copy on disk but leaves it available in the open box", () => {
+    draftFor("b", machine).update({ text: "first" });
+    const text = "x".repeat(mostSavedCharacters - 1000);
+    a().update({
+      text: "Explain",
+      chips: [{ state: "ready", file, since: Date.now(), paste: paste(text) }],
+    });
+    a().exchange();
+    draftFor("c", machine).update({ text: "y".repeat(2000) });
+    const stored = new Draft({ machine, session: "a" }).read().kept[0];
+    expect(stored?.files?.[0]?.file).toEqual(file);
+    expect(stored?.files?.[0]?.pasted).toBeUndefined();
+    expect(new Draft({ machine, session: "b" }).read().text).toBe("first");
+    a().exchange(a().read().kept[0]);
+    expect(a().read().chips[0]?.paste?.text).toBe(text);
+    expect(a().read().note).toContain("not enough space");
+  });
+
+  test("inline words from an abandoned edit cannot displace other drafts", () => {
+    draftFor("b", machine).update({ text: "first" });
+    const edit = new Draft();
+    edit.update({ text: "x".repeat(mostSavedCharacters + 1) });
+    keepEdit(a(), edit, "", { failure: "gone" });
+    reload();
+    expect(draftFor("b", machine).read().text).toBe("first");
+  });
+
+  test("recovering words respects the destination quote", () => {
+    a().update({ excerpts: [quote] });
+    const edit = new Draft();
+    edit.update({ chips: [{ state: "ready", file, paste: paste("x".repeat(maxMessageLength)) }] });
+    keepEdit(a(), edit, "", { failure: "gone" });
+    expect(a().read().chips).toHaveLength(1);
+  });
+
+  test("putting a paste back leaves room for a quote", async () => {
+    const { user } = startApp({ sessions: [session("a")] });
+    await openSession();
+    act(() =>
+      a().update({
+        excerpts: [quote],
+        chips: [{ state: "ready", file, paste: paste("x".repeat(maxMessageLength)) }],
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Pasted text" }));
+    await user.click(screen.getByRole("button", { name: "Put in the message" }));
+    expect(a().read().chips).toHaveLength(1);
+  });
+});
+
 describe("after the app starts again", () => {
+  test("recovering a waiting edit keeps a paste that cannot fit attached", () => {
+    const text = "x".repeat(mostSavedCharacters + 1);
+    const paste = { id: "paste", text, lines: 1, start: 0, end: 0, into: "" };
+    const edit = new Draft();
+    edit.update({ chips: [{ state: "ready", file, since: Date.now(), paste }] });
+    draftFor("b", machine).update({ text: "another" });
+    keepEdit(a(), edit, "", { failure: "Gone" });
+    reload();
+    expect(draftFor("b", machine).read().text).toBe("another");
+    expect(a().read().chips[0]?.file).toEqual(file);
+  });
+
+  test("a saved paste keeps its text before and after the upload expires", () => {
+    const text = "x".repeat(5001) + "\r\nend";
+    const paste = { id: "paste", text, lines: 2, start: 0, end: 0, into: "" };
+    a().update({ text: "Explain", chips: [{ state: "ready", file, since: Date.now(), paste }] });
+    reload();
+    expect(a().read().chips[0]?.paste?.text).toBe(text);
+    expect(a().read().chips[0]?.state).toBe("ready");
+    vi.useFakeTimers({ now: Date.now() + pendingAttachmentKeepMs, toFake: ["Date"] });
+    onTestFinished(restoreRealTimers);
+    reload();
+    expect(a().read().chips[0]?.paste).toMatchObject({ text, lines: 2 });
+    expect(a().read().chips[0]?.state).toBe("gone");
+  });
+
+  test("a saved paste masks keys without saving the selection context", () => {
+    const key = "ghp_" + "a1B2".repeat(9);
+    const paste = { id: "paste", text: key, lines: 1, start: 0, end: 0, into: "private" };
+    a().update({ chips: [{ state: "ready", file, since: Date.now(), paste }] });
+    expect(localStorage.getItem(storageKey())).not.toContain(key);
+    expect(localStorage.getItem(storageKey())).not.toContain("private");
+    reload();
+    expect(a().read().failure).toBe(hiddenKeyText);
+    expect(a().read().chips[0]?.paste?.text).toBe("ghp_••••••••a1B2");
+  });
+
   test("a message has its text, excerpts and files, and a new session its issue and base", () => {
     a().update({
       text: "Look at @src/a.ts",
-      excerpts: [{ kind: "quote", source: "You", text: "Said before" }],
+      excerpts: [
+        { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
+      ],
       chips: [{ state: "ready", file, since: Date.now() }],
     });
     draftFor("a", "other").update({ text: "elsewhere" });
@@ -49,7 +235,9 @@ describe("after the app starts again", () => {
     reload();
     expect(a().read()).toMatchObject({
       text: "Look at @src/a.ts",
-      excerpts: [{ kind: "quote", source: "You", text: "Said before" }],
+      excerpts: [
+        { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
+      ],
       chips: [{ state: "ready", file }],
       failure: null,
     });
@@ -195,6 +383,21 @@ describe("what is let go", () => {
     expect(savedPlaces()).toContainEqual({ machine, session: "long" });
   });
 
+  test("a rejected paste copy leaves the question and other drafts stored", () => {
+    draftFor("b", machine).update({ text: "another" });
+    const quota = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new Error("Full");
+    });
+    onTestFinished(() => quota.mockRestore());
+    const paste = { id: "paste", text: "x".repeat(5001), lines: 1, start: 0, end: 0, into: "" };
+    a().update({ text: "Explain", chips: [{ state: "ready", file, since: Date.now(), paste }] });
+    expect(a().read().note).toContain("not enough space");
+    expect(a().read().chips[0]?.paste).toBe(paste);
+    reload();
+    expect(a().read().text).toBe("Explain");
+    expect(draftFor("b", machine).read().text).toBe("another");
+  });
+
   test("a letter reads no other draft, and a draft that grew a lot checks the limits again", () => {
     for (let i = 0; i < 20; i++) draftFor(`s${i}`, machine).update({ text: `draft ${i}` });
     a().update({ text: "H" });
@@ -283,6 +486,41 @@ describe("in the conversation", () => {
     expect(sending()).toBeNull();
     await user.keyboard("{Enter}");
     expect(localStorage.getItem(storageKey())).toBeNull();
+  });
+
+  test("a reopened paste can be previewed and put in the message", async () => {
+    const text = "x".repeat(5001);
+    const paste = { id: "paste", text, lines: 1, start: 0, end: 0, into: "" };
+    a().update({ chips: [{ state: "ready", file, since: Date.now(), paste }] });
+    reload();
+    const { user } = start();
+    await openSession();
+    await user.click(screen.getByRole("button", { name: "Pasted text" }));
+    expect(screen.getByRole("dialog").textContent).toContain(text);
+    await user.click(screen.getByRole("button", { name: "Put in the message" }));
+    expect(field().value).toBe(text);
+  });
+
+  test("an expired saved paste can be uploaded again before sending the question", async () => {
+    const text = "x".repeat(5001);
+    const paste = { id: "paste", text, lines: 1, start: 0, end: 0, into: "" };
+    a().update({ text: "Explain", chips: [{ state: "ready", file, since: 0, paste }] });
+    reload();
+    const { source, user } = start();
+    const reply = deferred<Outcome<Attachment>>();
+    const upload = vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openSession();
+    await user.click(field());
+    await user.keyboard("{Enter}");
+    expect(source.send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(new Draft({ machine, session: "a" }).read().chips[0]?.paste?.text).toBe(text);
+    await act(async () => reply.resolve(ok({ ...file, id: "new" })));
+    await screen.findByRole("group", { name: /Pasted text.*ready/ });
+    expect(new TextDecoder().decode(upload.mock.calls[0]![1])).toBe(text);
+    await user.click(field());
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "Explain", "start", ["new"]);
   });
 
   test("a file the server let go of says so, and the message goes without it", async () => {

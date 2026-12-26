@@ -33,8 +33,7 @@ export interface FileComments {
 
 const none: FileComments = { waiting: [], open: null };
 const storageKey = "whaleshark.comments";
-/** The sessions whose waiting comments are stored. Those written longest ago go first. */
-export const mostStoredSessions = 50;
+const mostCachedSessions = 50;
 const longestQuotedLine = 400;
 
 const byPlace = (a: LineComment, b: LineComment) =>
@@ -137,22 +136,23 @@ function stored(): Stored {
 
 function store(session: string, comments: readonly LineComment[]) {
   const { [session]: _, ...others } = stored();
-  const kept = Object.entries(others).slice(-(mostStoredSessions - 1));
   const masked = comments.map((comment) => ({
     ...comment,
     code: hideKeys(comment.code),
     text: hideKeys(comment.text),
   }));
-  const next = Object.fromEntries(comments.length ? [...kept, [session, masked]] : kept);
+  const next = comments.length ? { ...others, [session]: masked } : others;
   try {
     localStorage.setItem(storageKey, JSON.stringify(next));
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
 /** The comments on a session's changes that wait to be sent, stored with every key masked. */
 export class SessionComments {
+  #saved = true;
   #waiting: readonly LineComment[];
   #open: OpenComment | null = null;
   #removed: LineComment | null = null;
@@ -174,6 +174,10 @@ export class SessionComments {
 
   waiting = () => this.#waiting;
   removed = () => this.#removed;
+
+  canReload() {
+    return this.#saved && !this.#open && !this.#removed && this.#listeners.size === 0;
+  }
 
   file(path: string): FileComments {
     const known = this.#files.get(path);
@@ -262,7 +266,7 @@ export class SessionComments {
   }
 
   #changed() {
-    store(this.#session, this.#waiting);
+    this.#saved = store(this.#session, this.#waiting);
     this.#announce();
   }
 
@@ -275,11 +279,13 @@ export class SessionComments {
 const sessions = new Map<string, SessionComments>();
 
 export function commentsOf(session: string): SessionComments {
-  let comments = sessions.get(session);
-  if (!comments) {
-    comments = new SessionComments(session);
-    sessions.set(session, comments);
+  const comments = sessions.get(session) ?? new SessionComments(session);
+  sessions.delete(session);
+  for (const [id, cached] of sessions) {
+    if (sessions.size < mostCachedSessions) break;
+    if (cached.canReload()) sessions.delete(id);
   }
+  sessions.set(session, comments);
   return comments;
 }
 

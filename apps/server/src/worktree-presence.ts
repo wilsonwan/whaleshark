@@ -66,15 +66,18 @@ export interface MadeWorktree {
 /**
  * The folder Git keeps its record of a worktree in, when the worktree at `folder` is a linked
  * worktree of `repository` marked with `id`, and the record names `folder` in turn; otherwise null,
- * also when it cannot be read.
+ * also when it cannot be read unless checking for removal.
  */
 export async function linkedRecord(
   worktree: MadeWorktree,
   files: PresenceFiles = systemPresenceFiles,
+  purpose: "presence" | "removal" = "presence",
 ): Promise<string | null> {
   try {
     if (!(await files.isFolder(worktree.folder))) return null;
-    const link = await files.readStart(join(worktree.folder, ".git"), maxLinkFileBytes);
+    const path = join(worktree.folder, ".git");
+    if (purpose === "removal" && (await files.isFolder(path))) return null;
+    const link = await files.readStart(path, maxLinkFileBytes);
     const named = /^gitdir: (.+)\n?$/.exec(link.toString("utf8"))?.[1];
     if (named === undefined) return null;
     const record = await files.realPath(resolve(worktree.folder, named));
@@ -86,7 +89,7 @@ export async function linkedRecord(
     const mark = await files.readStart(join(record, markFile), maxMarkBytes);
     return mark.toString("utf8") === worktree.id ? record : null;
   } catch (error) {
-    if (isSystemError(error)) return null;
+    if (isSystemError(error) && (purpose === "presence" || error.code === "ENOENT")) return null;
     throw error;
   }
 }

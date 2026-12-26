@@ -67,7 +67,7 @@ test("pi and opencode each accept a maximum escaped prompt without logging the r
   const sessions: string[] = [];
   for (const _ of agents) sessions.push(await startSession(client, "fake", project));
   await stop(server);
-  const db = new DatabaseSync(join(dataDir, "server.db"));
+  const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
   try {
     const store = new SessionStore(db);
     for (const session of sessions) {

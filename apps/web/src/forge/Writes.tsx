@@ -225,6 +225,7 @@ export function Writes({
             snapshot.run.headCommit !== run.headCommit ||
             snapshot.run.canCancel !== run.canCancel ||
             snapshot.run.canRerun !== run.canRerun ||
+            JSON.stringify(snapshot.run.approval) !== JSON.stringify(run.approval) ||
             snapshot.run.result !== run.result))
       ) {
         entry.notice = "Nothing sent. The item changed. Check the latest version.";
@@ -246,6 +247,18 @@ export function Writes({
         (result.ok || failure?.confirmed || failure?.uncertain || conflict || partial)
       ) {
         for (const cancel of reads ?? []) cancel();
+      }
+      if (submitted?.form === "revertPullRequest" && result.ok && "number" in result.value) {
+        const sameDraft = unchanged();
+        if (sameDraft) entry.drafts.delete(submitted.form);
+        if (canSend() && sameDraft)
+          showView({
+            ...view,
+            origin: undefined,
+            item: String(result.value.number),
+            repository: repo,
+          });
+        return;
       }
       const refreshList = conflict && !issue && !run && !pull;
       const version = readVersion?.();
@@ -307,7 +320,9 @@ export function Writes({
         blocked ||
         refreshList ||
         (after !== undefined && !after.ok);
-      if (report && conflict && latest) latest.conflict = true;
+      if (report && submitted?.form === "revertPullRequest" && !result.ok && conflict)
+        entry.notice = result.failure.message;
+      else if (report && conflict && latest) latest.conflict = true;
       if (!here()) return;
       if (refreshList) return reload();
       if (!after) return;
@@ -481,7 +496,7 @@ export function Writes({
             </>
           }
         >
-          <p className="whitespace-pre-wrap">
+          <p className="wrap-anywhere text-pretty whitespace-pre-wrap">
             <Revealed controls text={question?.explanation ?? ""} />
           </p>
         </Dialog>
@@ -572,6 +587,39 @@ export function Writes({
                       Remove #{child}
                     </Button>
                   ))}
+              {run?.approval && (
+                <Slot to="primary">
+                  <Button
+                    variant="primary"
+                    disabled={disabled}
+                    onClick={() => {
+                      const approval = run.approval!;
+                      ask({
+                        question: "Let run #" + run.number + " start?",
+                        explanation: [
+                          "@" +
+                            approval.login +
+                            " · " +
+                            approval.fork +
+                            " · PR #" +
+                            approval.number,
+                          "Commit · " + run.headCommit,
+                          "",
+                          approval.files.length ? "Changes in .github" : "No changes in .github.",
+                          ...approval.files,
+                          "",
+                          "This run uses your repository’s minutes and may do what its workflows allow.",
+                        ].join("\n"),
+                        success: "",
+                        send: () =>
+                          forge.approveRun({ ...checks, run: run.id, headCommit: run.headCommit }),
+                      });
+                    }}
+                  >
+                    Let it run
+                  </Button>
+                </Slot>
+              )}
               {run?.canRerun && (
                 <Button disabled={disabled} onClick={() => rerun(false)}>
                   Rerun all jobs

@@ -116,6 +116,8 @@ private fun PullLink.pullStatus() =
     when {
         state == "merged" -> LinkStatus("Merged", LinkTone.MERGED, LinkIcon.MERGED)
         state == "closed" -> LinkStatus("Closed", LinkTone.CLOSED, LinkIcon.CLOSED)
+        checks.held != null && checks.held == checks.counts.failed ->
+            LinkStatus("Waits for your yes", LinkTone.WAITING, LinkIcon.PULL)
         checks.summary == "failed" -> LinkStatus("Checks failed", LinkTone.FAILED, LinkIcon.FAILED)
         conflict == true -> LinkStatus("Conflicts", LinkTone.FAILED, LinkIcon.FAILED)
         reviewRequested -> LinkStatus("Waits for your review", LinkTone.WAITING, LinkIcon.PULL)

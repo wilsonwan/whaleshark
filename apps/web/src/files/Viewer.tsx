@@ -16,6 +16,7 @@ import { highlight, highlightedNow } from "../markdown";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
+import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
 import { UpdateAfter } from "../connection";
@@ -109,6 +110,11 @@ function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
   );
 }
 
+function RawFallback({ store }: { store: FilesStore }) {
+  useLayoutEffect(() => store.showRaw(true), [store]);
+  return null;
+}
+
 export interface FilePictureProps {
   session: string;
   path: string;
@@ -131,6 +137,7 @@ export function Viewer({
   Picture: ComponentType<FilePictureProps>;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
+  const { control, shown } = useFileView(file, store);
   const hidden = file.kind === "text" ? null : <p className="px-2">{hiddenDiffText[file.kind]}</p>;
   const copy = async () => {
     try {
@@ -145,16 +152,19 @@ export function Viewer({
       aria-label={plainText(file.path)}
       data-file-viewer=""
       tabIndex={0}
-      className="flex min-h-0 flex-[2] flex-col  text-small"
+      className="@container flex min-h-0 flex-[2] flex-col text-small"
     >
       <div className="action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1">
         <strong title={plainText(file.path)} className="min-w-0 flex-1 truncate">
           <PathText text={file.path} />
         </strong>
+        {control}
         {copyFailed ? "Could not copy path" : null}
         {file.crlf ? "CRLF" : null}
         {file.version !== undefined ? (
-          <span className="text-muted">{fileSize(file.size)}</span>
+          <span className={control ? "text-muted @max-[24rem]:hidden" : "text-muted"}>
+            {fileSize(file.size)}
+          </span>
         ) : null}
         <IconButton
           className="row-action"
@@ -192,7 +202,17 @@ export function Viewer({
         ) : (
           hidden
         )
-      ) : file.version !== undefined ? (
+      ) : file.version === undefined ? null : shown === "svg" ? (
+        <Picture
+          key={file.version}
+          session={session}
+          path={file.path}
+          version={file.version}
+          otherwise={<RawFallback store={store} />}
+        />
+      ) : shown ? (
+        <Shown file={file} store={store} format={shown} />
+      ) : (
         <>
           {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
           <Lines file={file} store={store} />
@@ -200,7 +220,7 @@ export function Viewer({
             <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
           ) : null}
         </>
-      ) : null}
+      )}
     </section>
   );
 }

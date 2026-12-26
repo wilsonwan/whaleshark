@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 const val START_ANEW = "start-anew"
 const val MANUAL_WAKE = "manual-wake"
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
+const val SUGGEST_NAME = "suggest-name"
 const val KEEP_RUNS = "keep-runs"
 
 fun fitsTitleInput(input: String) =
@@ -22,10 +23,20 @@ fun sessionTitle(input: String): String? {
     }
 }
 
-fun renameSession(session: String, title: String) =
+fun suggestName(session: String, title: String) =
+    SessionCall(
+        SessionMethods.suggestName,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("title", requireNotNull(sessionTitle(title)))
+        },
+    )
+
+fun renameSession(session: String, title: String, expected: String? = null) =
     SessionCall(
         SessionMethods.rename,
         buildJsonObject {
+            expected?.let { put("expected", requireNotNull(sessionTitle(it))) }
             put("session", entityId(session))
             put("title", requireNotNull(sessionTitle(title)))
         },

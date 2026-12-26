@@ -268,6 +268,68 @@ describe("issue and run writes", () => {
     await confirm();
     expect(remove).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
   });
+  test("a run from an older server has no way to approve", async () => {
+    const forge = setup();
+    const result = await forge.run({ run: "1005" });
+    if (!result.ok) throw new Error();
+    delete result.value.run.approval;
+    vi.spyOn(forge, "run").mockResolvedValue(result);
+    await command("runs");
+    await click(row(1005));
+    expect(region().textContent).toContain("Waits for your yes");
+    expect(region().textContent).not.toContain("Let it run");
+  });
+
+  test("only a reviewed fork commit can start, with no success notice", async () => {
+    const forge = setup();
+    const result = await forge.run({ run: "1002" });
+    if (!result.ok) throw new Error();
+    const approval = {
+      login: "bay",
+      fork: "bay/widget",
+      number: 42,
+      files: [".github/workflows/build.yml"],
+    };
+    const held = {
+      ...result.value.run,
+      result: "needs-action" as const,
+      canRerun: false,
+      approval,
+    };
+    const read = vi.spyOn(forge, "run").mockResolvedValue(ok({ ...result.value, run: held }));
+    const send = vi.spyOn(forge, "approveRun").mockResolvedValue(ok({ run: held }));
+    await command("runs");
+    await click(row(1002));
+    expect(region().textContent).toContain("Waits for your yes");
+    for (const word of ["PR #42", "@bay", "bay/widget", ...approval.files])
+      expect(region().textContent).toContain(word);
+    await press("Let it run");
+    const dialog = screen.getByRole("dialog");
+    for (const word of [
+      "@bay",
+      "bay/widget",
+      "Commit · " + held.headCommit,
+      ...approval.files,
+      "minutes",
+      "workflows allow",
+    ])
+      expect(dialog.textContent).toContain(word);
+    expect(send).not.toHaveBeenCalled();
+    const newer = { ...held, headCommit: "b".repeat(40), approval: { ...approval, files: [] } };
+    read.mockResolvedValue(ok({ ...result.value, run: newer }));
+    await confirm();
+    expect(send).not.toHaveBeenCalled();
+    await press("Let it run");
+    expect(screen.getByRole("dialog").textContent).toContain("No changes in .github.");
+    await confirm();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      run: "1002",
+      headCommit: newer.headCommit,
+    });
+    expect(region().textContent).not.toContain("accepted");
+  });
+
   test("a failed run reruns by its opaque id once per click, and cancel asks with workflow and attempt, never on dismissal", async () => {
     const forge = await open(1002);
     const result = await forge.run({ run: "1002" });
@@ -488,6 +550,97 @@ describe("pull request actions", () => {
         item: String(number),
       }),
     );
+  test("Revert opens the new draft in the same project without a confirmation", async () => {
+    const forge = setup();
+    await act(async () =>
+      showView({
+        kind: "forge",
+        project: "p1",
+        machine: "local",
+        tab: "pullRequests",
+        item: "104",
+        origin: { session: "s", url: "https://github.com/example/p1/pull/104" },
+      }),
+    );
+    const send = vi.spyOn(forge, "revertPullRequest");
+    await press("Revert");
+    const form = within(dialog());
+    expect(form.getByLabelText<HTMLInputElement>("Title").value).toBe(
+      'Revert "Update the sidebar 104"',
+    );
+    expect(form.getByLabelText<HTMLTextAreaElement>("Description").value).toBe("Reverts #104.");
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "  " } });
+    const submit = form.getByRole("button", { name: "Create pull request" });
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "Undo" } });
+    fireEvent.change(form.getByLabelText("Description"), { target: { value: "Try later" } });
+    await click(form.getByRole("checkbox", { name: "Draft" }));
+    await click(submit);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      ...destination,
+      number: 104,
+      title: "Undo",
+      body: "Try later",
+      draft: true,
+    });
+    expect(currentView(getHistory())).toMatchObject({ item: "160", project: "p1" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button("Ready for review").hasAttribute("disabled")).toBe(false);
+  });
+  test("Revert uses the number when the original title would be too long", async () => {
+    const forge = await open(104);
+    const result = await forge.pullRequest({ number: 104 });
+    if (!result.ok) throw Error(result.failure.message);
+    const pull = { ...result.value.pullRequest, title: "a".repeat(256) };
+    expect(newPullEdit("revertPullRequest", pull).draft.title).toBe("Revert #104");
+  });
+  test("a pending revert locks the fields and stays open until the new pull opens", async () => {
+    const forge = await open(104);
+    const held = deferred<Outcome<Reply<"revertPullRequest">>>();
+    const send = vi.spyOn(forge, "revertPullRequest").mockReturnValue(held.promise);
+    await press("Revert");
+    const form = within(dialog());
+    await click(form.getByText("Create pull request"));
+    const title = form.getByLabelText<HTMLInputElement>("Title");
+    const body = form.getByLabelText<HTMLTextAreaElement>("Description");
+    const draft = form.getByRole("checkbox", { name: "Draft" });
+    expect(title.readOnly).toBe(true);
+    expect(body.readOnly).toBe(true);
+    expect(draft.hasAttribute("data-disabled")).toBe(true);
+    fireEvent.change(body, { target: { value: "later" } });
+    await click(draft);
+    fireEvent.keyDown(title, { key: "Escape" });
+    expect(dialog().contains(title)).toBe(true);
+    expect(form.queryByRole("button", { name: "Close" })).toBeNull();
+    const cancel = form.getByRole("button", { name: "Cancel" });
+    expect(cancel.hasAttribute("disabled")).toBe(true);
+    await click(cancel);
+    await act(async () => held.resolve(ok({ number: 105 })));
+    expect(send).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(currentView(getHistory())).toMatchObject({ item: "105" });
+  });
+  test("a late revert reply does not move you from another pull", async () => {
+    const forge = await open(104);
+    const held = deferred<Outcome<Reply<"revertPullRequest">>>();
+    const send = vi.spyOn(forge, "revertPullRequest").mockReturnValue(held.promise);
+    await press("Revert");
+    await click(within(dialog()).getByText("Create pull request"));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ draft: false }));
+    await show(101);
+    await act(async () => held.resolve(ok({ number: 160 })));
+    expect(currentView(getHistory())).toMatchObject({ item: "101" });
+  });
+  test("a conflict keeps the revert open on the original pull", async () => {
+    const forge = await open(104);
+    vi.spyOn(forge, "revertPullRequest").mockResolvedValue(
+      failed("GitHub found conflicts.", "forge_conflict"),
+    );
+    await press("Revert");
+    await click(within(dialog()).getByText("Create pull request"));
+    expect(within(dialog()).getByRole("alert").textContent).toBe("GitHub found conflicts.");
+    expect(currentView(getHistory())).toMatchObject({ item: "104" });
+  });
   async function open(n = 100) {
     const forge = setup();
     await show(n);
@@ -1097,7 +1250,10 @@ describe("forms", () => {
       if (mode === "closed") names.push("Reopen");
       for (const name of ["Merge", "Set automatic merging", "Update branch", "Convert to draft"])
         expect(screen.queryByRole("button", { name })).toBeNull();
-      if (mode === "merged") expect(screen.queryByText(/^(Close|Reopen)$/)).toBeNull();
+      if (mode === "merged") {
+        expect(screen.queryByText(/^(Close|Reopen)$/)).toBeNull();
+        expect(screen.queryByText("Revert")).toBeNull();
+      }
       if (mode !== "draft") {
         names.splice(names.indexOf("Review"), 1);
         expect(screen.queryByRole("button", { name: "Review", hidden: true })).toBeNull();

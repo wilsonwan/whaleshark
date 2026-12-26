@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
-  readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -23,11 +23,13 @@ import { preparePrivateFolder } from "../backup.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
 import type { FilmSink } from "../devices/devices.ts";
 import type { ScreenSize } from "../devices/scrcpy-stream.ts";
+import { isSystemError } from "../exit.ts";
 import {
   createPartial,
   prepareIfPresent,
   pruneHourly,
   removeStored,
+  StoredFileScan,
   writeBytes,
 } from "../stored-files.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -323,7 +325,8 @@ export class Recordings {
 
   /** The files of a recording of that session, which stay where they are until `forget`. */
   take(session: string, id: string): TakenRecording | undefined {
-    const kept = this.#read(session, id);
+    const scan = new StoredFileScan(this.#options, "recordings");
+    const kept = scan.inspect(() => this.#read(session, id));
     if (!kept) return undefined;
     const { width, height, size, duration, sentences } = kept;
     const poster = this.#fileOf(kept, "poster");
@@ -543,43 +546,54 @@ export class Recordings {
       const about = aboutSchema.parse(
         JSON.parse(readFileSync(this.#fileOf({ session, id }, "about"), "utf8")),
       );
-      return existsSync(this.#fileOf({ session, id }, "video"))
-        ? { ...about, id, session }
-        : undefined;
-    } catch {
+      statSync(this.#fileOf({ session, id }, "video"));
+      return { ...about, id, session };
+    } catch (error) {
+      if (isSystemError(error) && error.code !== "ENOENT") throw error;
       return undefined;
     }
   }
 
   #prune(): void {
+    const scan = new StoredFileScan(this.#options, "recordings");
     const { uid, clock, storedBytes = maxStoredBytes } = this.#options;
     if (!prepareIfPresent(this.#folder, uid, "recordings folder")) return;
-    const files = readdirSync(this.#folder)
+    const files = scan
+      .entries(this.#folder)
       .filter((name) => safeName.test(name))
       .flatMap((session) =>
-        readdirSync(this.#folderOf(session)).map((name) => ({
+        scan.entries(this.#folderOf(session)).map((name) => ({
           session,
           name,
           id: name.slice(0, name.length - extname(name).length),
         })),
       );
-    const newest = files
-      .filter(({ name }) => extname(name) === endings.about)
-      .flatMap(({ session, id }) => this.#read(session, id) ?? [])
-      .sort((a, b) => b.endedAt - a.endedAt);
     const spared = new Set<string>();
+    const newest: Kept[] = [];
+    for (const { session, id, name } of files) {
+      if (extname(name) !== endings.about) continue;
+      const recording = scan.inspect(() => this.#read(session, id) ?? "invalid");
+      if (recording === undefined) spared.add(id);
+      else if (recording !== "invalid") newest.push(recording);
+    }
+    newest.sort((a, b) => b.endedAt - a.endedAt);
     const counts = new Map<string, number>();
     let bytes = 0;
     for (const { session, id, size, endedAt } of newest) {
       const count = (counts.get(session) ?? 0) + 1;
       counts.set(session, count);
       bytes += size;
-      if (count <= maxPerSession && bytes <= storedBytes && clock.now() - endedAt < keepMs)
-        spared.add(id);
+      const fits = count <= maxPerSession && bytes <= storedBytes;
+      if (clock.now() - endedAt < keepMs && (!scan.complete || fits)) spared.add(id);
     }
     for (const [session, { id, state }] of this.#running) {
       if (state === "open" || state === "closing") spared.add(id);
-      else if (state === "written" && !spared.has(id)) this.#running.delete(session);
+      else if (
+        state === "written" &&
+        !spared.has(id) &&
+        (scan.complete || files.some((file) => file.id === id))
+      )
+        this.#running.delete(session);
     }
     for (const { session, name, id } of files)
       if (!spared.has(id)) this.#remove(join(this.#folderOf(session), name));

@@ -18,6 +18,10 @@ data class Anchor(val path: String, val side: String, val line: Int, val startLi
 
 data class ReviewLine(val anchor: Anchor, val body: String)
 
+const val GITHUB_REVERT = "github-revert"
+
+data class Reverted(val number: Int) : ForgeChange
+
 data class ChangedPull(val pullRequest: ForgePull) : ForgeChange
 
 data class ReviewReceipt(val state: String, val submittedAt: Long)
@@ -68,6 +72,7 @@ object PullWrites {
     val editPullRequest = SessionMethod("forge.editPullRequest", ::changed)
     val requestReviews =
         SessionMethod("forge.requestReviews") { ReviewRequestsChanged(it.confirm("accepted")) }
+    val revertPullRequest = SessionMethod("forge.revertPullRequest") { Reverted(it.itemNumber()) }
     val setDraft = SessionMethod("forge.setDraft", ::changed)
     val updateBranch = SessionMethod("forge.updateBranch") { Updating(it.confirm("accepted")) }
     val merge =
@@ -95,6 +100,7 @@ object PullWrites {
             resolveThread,
             editPullRequest,
             requestReviews,
+            revertPullRequest,
             setDraft,
             updateBranch,
             merge,
@@ -193,6 +199,12 @@ fun ForgeDestination.requestReviews(
         names("reviewers", reviewers, 39)
         names("teams", teams, 100)
         put("remove", remove)
+    }
+
+fun ForgeDestination.revertPullRequest(number: Int, title: String, body: String, draft: Boolean) =
+    call(PullWrites.revertPullRequest, number) {
+        description(title, body, "body")
+        put("draft", draft)
     }
 
 fun ForgeDestination.setDraft(number: Int, draft: Boolean) =

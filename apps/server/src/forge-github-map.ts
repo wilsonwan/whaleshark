@@ -267,6 +267,7 @@ export function checkBucket(state: string) {
 
 export function checkCounts(data: Node): UnlinkedPull["checks"] {
   const counts = { passed: 0, failed: 0, pending: 0, skipped: 0 };
+  let held = 0;
   const last = nodes(data.commits, 1)[0];
   if (!last) invalid();
   const rollup = record(last.commit).statusCheckRollup;
@@ -280,11 +281,13 @@ export function checkCounts(data: Node): UnlinkedPull["checks"] {
         if (typeof state !== "string") invalid();
         const bucket = checkBucket(state);
         counts[bucket] = count(counts[bucket] + count(amount));
+        if (state === "ACTION_REQUIRED") held += count(amount);
       }
     }
   }
   return {
     counts,
+    ...(held && { held }),
     summary: counts.failed
       ? "failed"
       : counts.pending
@@ -423,6 +426,7 @@ export function pullDetail(
       canEdit: flag(data.viewerCanUpdate),
       canRequestReviews:
         (write || flag(data.viewerDidAuthor)) && (pull.state === "open" || pull.state === "draft"),
+      ...(write && repo.isArchived !== true && pull.state === "merged" && { canRevert: true }),
       canMerge: write && pull.state === "open",
       canReview:
         !flag(data.viewerDidAuthor) &&

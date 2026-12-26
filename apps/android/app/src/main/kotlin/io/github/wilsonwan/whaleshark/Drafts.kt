@@ -33,7 +33,13 @@ internal class Draft(
         Draft(text, attempted, chips = next, excerpts = excerpts, returned = returned)
 
     fun withExcerpts(next: List<Excerpt>) =
-        Draft(text, attempted, chips = chips, excerpts = next.distinct(), returned = returned)
+        Draft(
+            text,
+            attempted,
+            chips = chips,
+            excerpts = next.distinctExcerpts(),
+            returned = returned,
+        )
 
     /** What goes to the agent. */
     val message
@@ -103,12 +109,18 @@ internal class Draft(
         return Draft(
             listOf(text.trimEnd(), other.text).filter { it.isNotEmpty() }.joinToString("\n\n"),
             chips = chips + added,
-            excerpts = (excerpts + other.excerpts).distinct(),
+            excerpts = (excerpts + other.excerpts).distinctExcerpts(),
             returned = if (undoable) other.withChips(added) else other.returned,
         )
     }
 
-    fun saved() = SavedText(text, chips.mapNotNull { it.saved }, excerpts)
+    fun saved() =
+        SavedText(
+            text,
+            chips.mapNotNull { it.saved },
+            excerpts,
+            chips.mapNotNull { if (it.saved == null) it.pasted else null },
+        )
 }
 
 /** An earlier message that the box changes: one that was [sent], or one that waits in the queue. */
@@ -313,10 +325,9 @@ internal class Drafts(
             back
                 .filterNot { it.empty }
                 .associate { saved ->
-                    val chips =
-                        if (saved.edits == null) saved.files.map(::UploadChip)
-                        else saved.files.map { UploadChip(it.attachment) }
-                    saved.key to Draft(saved.text, chips = chips, excerpts = saved.excerpts)
+                    saved.key to
+                        SavedText(saved.text, saved.files, saved.excerpts, saved.pending)
+                            .draft(queued = saved.edits != null)
                 } + entries
         edits =
             back
@@ -362,13 +373,14 @@ internal class Drafts(
         hidden: Boolean,
         kept: List<KeptMessage>,
     ): SavedDraft {
-        val (text, files, excerpts) = draft.saved()
+        val (text, files, excerpts, pending) = draft.saved()
         return SavedDraft(
             key,
             text,
             origins[key],
             files,
             hidden = hidden,
+            pending = pending,
             edits = edits(key),
             excerpts = excerpts,
             aside = asides[key]?.saved(),

@@ -1,0 +1,143 @@
+import { eventKey, parseShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
+
+const terminalOnly = ["terminal.next", "terminal.previous"];
+const inTerminal = [
+  ...terminalOnly,
+  "layout.bottom",
+  "layout.tools",
+  "settings.open",
+  "files.show",
+  "files.search",
+  "git.show",
+  "terminal.new",
+];
+
+export function acceptsFocus(id: string, terminal: boolean) {
+  return terminal ? inTerminal.includes(id) : !terminalOnly.includes(id);
+}
+
+export const browserKeys = [
+  { keys: "Alt+Left", name: "Back in browser", action: "back" },
+  { keys: "Alt+Right", name: "Forward in browser", action: "forward" },
+  { keys: "F5", name: "Reload browser", action: "reload" },
+  { keys: "Ctrl+R", name: "Reload browser", action: "reload" },
+  { keys: "Ctrl+L", name: "Browser address", action: "address" },
+] as const;
+
+export function acceptsNative(id: string, place: "browser" | "page") {
+  return (
+    acceptsFocus(id, false) &&
+    !id.startsWith("forge.") &&
+    (place === "page" || !id.startsWith("history."))
+  );
+}
+
+export function overlap(a: string, b: string) {
+  return [true, false].some((terminal) => acceptsFocus(a, terminal) && acceptsFocus(b, terminal));
+}
+
+const labels: Record<string, string> = {
+  arrowleft: "Left",
+  arrowright: "Right",
+  arrowup: "Up",
+  arrowdown: "Down",
+  pageup: "PageUp",
+  pagedown: "PageDown",
+  home: "Home",
+  end: "End",
+  insert: "Insert",
+  delete: "Delete",
+  backspace: "Backspace",
+  " ": "Space",
+  enter: "Enter",
+  tab: "Tab",
+};
+
+export function recordedKeys(
+  event: KeyEventLike,
+  inUse: readonly string[] = [],
+): string | undefined {
+  const keys = writtenKeys(event);
+  const plain = withoutShift(event);
+  if (!keys || !plain || inUse.includes(keys)) return keys;
+  const fallback = writtenKeys(plain);
+  return fallback && inUse.includes(fallback) ? fallback : keys;
+}
+
+function writtenKeys(event: KeyEventLike) {
+  const key = eventKey(event);
+  if (!key || ["control", "alt", "shift", "meta", "altgraph"].includes(key)) return;
+  const label = Object.hasOwn(labels, key) ? labels[key] : key.toUpperCase();
+  return [
+    event.metaKey && "Meta",
+    event.ctrlKey && "Ctrl",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+    label,
+  ]
+    .filter(Boolean)
+    .join("+");
+}
+
+const reserved = new Set([
+  "Alt+F4",
+  "Alt+Tab",
+  "Alt+Shift+Tab",
+  "Alt+Space",
+  "Ctrl+Alt+Delete",
+  "Ctrl+Shift+Escape",
+  "Ctrl+W",
+  "Ctrl+Q",
+  "Ctrl+Shift+W",
+  "Ctrl+F4",
+  "Ctrl+Tab",
+  "Ctrl+Shift+Tab",
+  "Ctrl+0",
+  "Ctrl++",
+  "Ctrl+Shift++",
+  "Ctrl+Shift+=",
+  "Ctrl+=",
+  "Ctrl+-",
+  "Ctrl+Shift+I",
+  "F2",
+  "Shift+F10",
+  "F11",
+  "F12",
+]);
+
+export function refusal(keys: string, event?: KeyEventLike) {
+  if (event?.getModifierState?.("AltGraph")) return "Keep AltGr for writing.";
+  if (keys.startsWith("Meta+") || reserved.has(keys))
+    return "This shortcut is reserved by the system or the app.";
+  if (
+    !/^(Ctrl\+)?(Alt\+)?(Shift\+)?([!-~]|F([1-9]|1\d|2[0-4])|Left|Right|Up|Down|PageUp|PageDown|Home|End|Insert|Delete|Backspace|Space|Enter|Tab)$/.test(
+      keys,
+    )
+  )
+    return "Choose a different key. This one isn’t supported.";
+  const { ctrl, alt, key } = parseShortcut(keys);
+  if (
+    (!ctrl && !alt && !/^f\d+$/.test(key)) ||
+    (ctrl &&
+      !alt &&
+      [
+        "a",
+        "c",
+        "v",
+        "x",
+        "z",
+        "y",
+        "insert",
+        "arrowleft",
+        "arrowright",
+        "arrowup",
+        "arrowdown",
+        "delete",
+        "home",
+        "end",
+      ].includes(key)) ||
+    ["enter", "tab", " ", "backspace"].includes(key) ||
+    keys === "Alt+Up"
+  )
+    return "Keep this key for writing. Try another shortcut.";
+}

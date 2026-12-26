@@ -75,6 +75,14 @@ test("many steps of one setting go out as one message with the last", async () =
   expect(sent(server)).toEqual([[["readAloud.speed", 1.4]]]);
 });
 
+test("the Return key choice follows the person between computers", async () => {
+  const server = await connect([setting("composer.returnKey", "newline")]);
+  expect(readSavedSetting("composer.returnKey")).toBe("newline");
+  writeSavedSetting("composer.returnKey", "send");
+  await quiet();
+  expect(sent(server)).toEqual([[["composer.returnKey", "send"]]]);
+});
+
 test("nothing is sent while nothing changes", async () => {
   const server = await connect([setting("theme", "dark")]);
   await act(() => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
@@ -259,4 +267,13 @@ test("after Got it, neither the next connection nor another computer tells again
   await connect([setting("theme", "dark", now + 60_000)], "forge");
   expect(readSavedSetting("theme")).toBe("dark");
   expect(told()).toBeNull();
+});
+
+test("a connected computer cannot replace shortcuts or receive the ones chosen here", async () => {
+  const server = await connect([setting("keyboard.shortcuts", { "session.new": "Alt+J" })]);
+  expect(readSavedSetting("keyboard.shortcuts")).toEqual({});
+  writeSavedSetting("keyboard.shortcuts", { "session.new": "Ctrl+J" });
+  writeSavedSetting("theme", "dark");
+  await quiet();
+  expect(sent(server)).toEqual([[["theme", "dark"]]]);
 });

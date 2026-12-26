@@ -334,14 +334,14 @@ private fun ColumnScope.Body(
                         if (chat?.costsMore == true) Words(COSTS_MORE)
                     }
             else ->
-                CompositionLocalProvider(
-                    LocalSideChat provides null,
-                    LocalAsk provides
-                        { text ->
-                            state.ask(Excerpt(ExcerptKind.QUOTE, agent, text))
-                        },
-                ) {
-                    SideConversation(timeline, chat.working, agent)
+                CompositionLocalProvider(LocalSideChat provides null) {
+                    SideConversation(
+                        timeline,
+                        chat.working,
+                        agent,
+                        link as? MachineState.Connected,
+                        state::ask,
+                    )
                 }
         }
     }

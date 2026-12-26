@@ -121,6 +121,7 @@ test("all session and project calls strip only the owning prefix", async () => {
     pin: [],
     unpin: [],
     rename: ["title"],
+    suggestName: ["title"],
     snooze: [999],
     wake: [],
     archive: [],
@@ -327,6 +328,25 @@ test("each directory resumes its own cursor, resyncs gaps, and keeps stale rows 
   expect(state().sessions[0]).toBe(first);
   expect(state().sessions[1]?.id).toBe(forgeId + "/replacement");
   expect(state().archivedCount).toBeNull();
+});
+
+test("a suggestion and Undo use the id on the owning computer", async () => {
+  const { source, b } = await live();
+  const owner = source.forMachine(forgeId);
+  const pending = owner.suggestName(key, "Before");
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "sessions.suggestName",
+    params: { session: raw, title: "Before" },
+  });
+  b.replyTo("sessions.suggestName", result({ title: "After" }));
+  expect(await pending).toEqual(ok("After"));
+  const undo = owner.rename(key, "Before", "After");
+  expect(b.requests.at(-1)).toMatchObject({
+    method: "sessions.rename",
+    params: { session: raw, title: "Before", expected: "After" },
+  });
+  b.replyTo("sessions.rename", result({}));
+  expect(await undo).toEqual(ok(undefined));
 });
 
 test("a links request goes to the session's own machine with its id there", async () => {
@@ -606,6 +626,35 @@ test("translate timeline references but keep the server's item ids and unknown i
   expect(b.requests[0]?.params).toEqual({ session: raw });
   expect(a.requests).toEqual([]);
 });
+
+test.each([true, false])(
+  "quotes use the other computer's features (supported: %s)",
+  async (supported) => {
+    const { source, b } = await live();
+    b.setState(connectedState(2, "1", supported ? ["quote-places"] : [], forgeId));
+    directory(b, "e1", 2);
+    await tick();
+    const quotes = [{ item: "answer", seq: 1, start: 0, end: 3 }];
+    const text = "> A\n\nWhy?";
+    const sent = source.send(
+      forgeId + "/" + raw,
+      text,
+      "start",
+      [],
+      undefined,
+      undefined,
+      undefined,
+      quotes,
+    );
+    expect(b.requests.find((r) => r.method === "sessions.send")?.params).toEqual({
+      session: raw,
+      text,
+      ...(supported && { quotes }),
+    });
+    b.replyTo("sessions.send", result({}, 2));
+    expect((await sent).ok).toBe(true);
+  },
+);
 
 test("a missing awaited start is reported even when it never reached the merged array", async () => {
   const { source, b } = await live();

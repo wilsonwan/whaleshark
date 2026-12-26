@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history";
@@ -5,7 +6,7 @@ import { connectedState } from "../test/server";
 import { renderApp, toggleSidebar } from "../test/app";
 import { hour, project, session, T0, useFakeClock } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
-import { createMockSource } from "./mock";
+import { createMockSource, sampleSettings } from "./mock";
 
 beforeEach(() => useFakeClock());
 afterEach(() => {
@@ -13,8 +14,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function start() {
+async function start(settings = sampleSettings) {
   const source = createMockSource({
+    settings,
     projects: [project("p1")],
     sessions: [
       session("a", { title: "Fix the build" }),
@@ -54,6 +56,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Subagents",
     "Pin",
     "Rename",
+    "Suggest a new name",
     "Mark as unread",
     "Snooze",
     "Archive",
@@ -64,6 +67,75 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Details",
   ]);
   expect(items().filter((name) => row.includes(name!))).toEqual(row);
+});
+
+test("a suggestion replaces the name once and Undo puts it back without asking again", async () => {
+  const { user, source } = await start();
+  const suggest = vi.spyOn(source, "suggestName");
+  await choose(user, "Suggest a new name");
+  expect(await main().findByText("Update the tests")).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(await main().findByText("Fix the build")).toBeTruthy();
+  expect(suggest).toHaveBeenCalledExactlyOnceWith("a", "Fix the build");
+  suggest.mockResolvedValue({ ok: false, failure: { message: "Writer timed out." } });
+  await choose(user, "Suggest a new name");
+  expect(await screen.findByText("Writer timed out.")).toBeTruthy();
+  expect(main().getByText("Fix the build")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test.each(["openai", "anthropic"] as const)(
+  "an API writer needs a usable connection for %s",
+  async (kind) => {
+    const { user, source } = await start({
+      ...sampleSettings,
+      titleWriter: "api",
+      titleApi: { kind, address: "https://example.com", model: "small" },
+    });
+    const state = vi.spyOn(source, "titleApiState");
+    const suggest = vi.spyOn(source, "suggestName");
+    await user.click(menuButton());
+    await screen.findByRole("menu");
+    await waitFor(() => expect(state).toHaveBeenCalled());
+    if (kind === "openai")
+      expect(await screen.findByRole("menuitem", { name: "Suggest a new name" })).toBeTruthy();
+    else expect(items()).not.toContain("Suggest a new name");
+    expect(suggest).not.toHaveBeenCalled();
+  },
+);
+
+test("an older server offers Rename alone", async () => {
+  const { user, source } = await start();
+  const status = {
+    source: "server" as const,
+    state: connectedState(1),
+    machine: "local",
+    live: true,
+    tooOld: false,
+  };
+  source.getConnection = () => status;
+  await user.click(menuButton());
+  await screen.findByRole("menu");
+  expect(items()).toContain("Rename");
+  expect(items()).not.toContain("Suggest a new name");
+});
+
+test("the session menu hides suggestions without a writer", async () => {
+  const { user, source } = await start();
+  source.canWriteTitles = () => false;
+  await user.click(menuButton());
+  await screen.findByRole("menu");
+  expect(items()).not.toContain("Suggest a new name");
+});
+
+test("the session menu follows a changed shortcut and leaves out a removed one", async () => {
+  const { user } = await start();
+  await user.click(menuButton());
+  await screen.findByRole("menu");
+  act(() => writeSavedSetting("keyboard.shortcuts", { "session.sideChat": "Alt+J" }));
+  expect(items()).toContain("Side chatAlt+J");
+  act(() => writeSavedSetting("keyboard.shortcuts", { "session.sideChat": null }));
+  expect(items()).toContain("Side chat");
 });
 
 test("Rename turns the title in the header into a field, and focus returns to the menu", async () => {

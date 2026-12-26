@@ -182,6 +182,8 @@ import {
   sessionsKeepResultSchema,
   sessionsQueueParamsSchema,
   sessionsQueueResultSchema,
+  sessionsSuggestNameParamsSchema,
+  sessionsSuggestNameResultSchema,
   sessionsRenameParamsSchema,
   sessionsRenameResultSchema,
   sessionsSendParamsSchema,
@@ -396,6 +398,10 @@ export const methods = {
   "sessions.restoreQueued": {
     params: sessionsRestoreQueuedParamsSchema,
     result: sessionsRestoreQueuedResultSchema,
+  },
+  "sessions.suggestName": {
+    params: sessionsSuggestNameParamsSchema,
+    result: sessionsSuggestNameResultSchema,
   },
   /** Sets a session's title, as the user's own. */
   "sessions.rename": { params: sessionsRenameParamsSchema, result: sessionsRenameResultSchema },

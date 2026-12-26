@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { setupUser, useFastClock } from "../test/fast-clock";
@@ -604,4 +605,46 @@ test("sample sharing starts off, stays marked across tab switches until Space tu
   expect(screen.getByText("Sharing stopped.")).toBeTruthy();
   await user.click(button("Close browser"));
   expect(document.activeElement).toBe(address());
+});
+
+test("an open browser receives new shortcuts immediately", async () => {
+  const { request } = await startView();
+  request.mockClear();
+  act(() => writeSavedSetting("keyboard.shortcuts", { "session.new": "Ctrl+J" }));
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "bindings",
+      bindings: expect.arrayContaining([
+        expect.objectContaining({ ctrl: true, key: "j", code: "KeyJ" }),
+      ]),
+    }),
+  );
+});
+
+test("a browser control taken over by the sidebar runs only the sidebar in the address field and page", async () => {
+  const { request, emit, field } = await startView(start);
+  emit(shown);
+  request.mockClear();
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      "layout.sidebar": "Ctrl+R",
+      "terminal.next": "Ctrl+J",
+    }),
+  );
+  const registration = request.mock.calls
+    .map(([call]) => call)
+    .find((call) => call.action === "bindings") as {
+    action: string;
+    bindings: { key: string; ctrl: boolean }[];
+  };
+  const keys = registration.bindings;
+  expect(keys.some((k) => k.ctrl && k.key === "j")).toBe(false);
+  const sidebar = () => screen.queryByRole("complementary", { name: "Sidebar" });
+  expect(sidebar()).toBeTruthy();
+  fireEvent.keyDown(field, { key: "r", ctrlKey: true });
+  expect(sidebar()).toBeNull();
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
+  emit({ ...shown, shortcut: keys.findIndex((k) => k.ctrl && k.key === "r") });
+  expect(sidebar()).toBeTruthy();
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
 });

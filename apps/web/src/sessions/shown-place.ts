@@ -7,6 +7,7 @@ import { openSession } from "./open";
 export interface ShownPlace {
   session: string;
   seq: number;
+  answer?: string;
 }
 
 let wanted: ShownPlace | null = null;
@@ -28,6 +29,10 @@ function subscribe(listener: () => void) {
 export function openSessionAt(source: SessionSource, session: Session, seq: number) {
   set({ session: session.id, seq });
   openSession(source, session);
+}
+
+export function showAnswer(session: string, seq: number, answer: string) {
+  set({ session, seq, answer });
 }
 
 export function useShownPlace(session: string): ShownPlace | null {

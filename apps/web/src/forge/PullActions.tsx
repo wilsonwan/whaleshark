@@ -11,6 +11,10 @@ import {
 import type { LineSelection } from "../diff";
 import { MessageSquareDashed } from "lucide-react";
 import { splitId } from "../sessions";
+import { Revealed } from "../ui/Revealed";
+import { Dialog } from "../ui/Dialog";
+import { Checkbox } from "../ui/Checkbox";
+import { TitleField, BodyField } from "./Fields";
 import { Button } from "../ui/Button";
 import { registerWrites, repositoryKey } from "./navigation";
 import { asksYou } from "./row-words";
@@ -51,6 +55,7 @@ export const PullTools = createContext<{
 
 const labels = {
   pullComment: ["Post comment", "Comment posted."],
+  revertPullRequest: ["Create pull request", ""],
   editPullRequest: ["Save", "Pull request saved."],
   review: ["Submit review", "Review submitted."],
   lineComment: ["Add single comment", "Line comment posted."],
@@ -154,12 +159,14 @@ export function PullActions({
     if (form && !edit) choose(undefined);
   }, [form, edit]);
   function save(next: PullEdit) {
+    if (next.form === "revertPullRequest" && entry.pending) return;
     ask(undefined);
     entry.drafts.set(next.form, next);
     update();
   }
   function start(next: PullForm) {
     if (disabled || entry.pending || !current() || asking) return;
+    if (next === "revertPullRequest") entry.notice = undefined;
     const method = next === "merge" ? work!.methods.get(repo) : undefined;
     if (
       !entry.drafts.has(next) &&
@@ -186,6 +193,7 @@ export function PullActions({
     choose(next);
   }
   function dismiss(discard = false) {
+    if (form === "revertPullRequest" && entry.pending) return;
     ask(undefined);
     if (discard && form) entry.drafts.delete(form);
     choose(undefined);
@@ -355,6 +363,11 @@ export function PullActions({
               <Button disabled={disabled} onClick={() => start("pullComment")}>
                 Comment
               </Button>
+              {p.state === "merged" && p.viewer.canRevert && (
+                <Button disabled={disabled} onClick={() => start("revertPullRequest")}>
+                  Revert
+                </Button>
+              )}
               {p.viewer.canEdit && (
                 <Button disabled={disabled} onClick={() => start("editPullRequest")}>
                   Edit
@@ -431,7 +444,51 @@ export function PullActions({
               </Button>
             </p>
           )}
-          {edit && (
+          {edit?.form === "revertPullRequest" ? (
+            <Dialog
+              open
+              title={`Revert #${p.number}`}
+              showClose={!entry.pending}
+              onOpenChange={(open) => {
+                if (!open) dismiss(true);
+              }}
+              footer={
+                <>
+                  <Button disabled={!!entry.pending} onClick={() => dismiss(true)}>
+                    Cancel
+                  </Button>
+                  <Button variant="primary" disabled={disabled || !request} onClick={submit}>
+                    {primary}
+                  </Button>
+                </>
+              }
+            >
+              <TitleField
+                readOnly={!!entry.pending}
+                title={edit.draft.title}
+                change={(title) => save({ ...edit, draft: { ...edit.draft, title } })}
+              />
+              <BodyField
+                label="Description"
+                readOnly={!!entry.pending}
+                comment={false}
+                body={edit.draft.body}
+                change={(body) => save({ ...edit, draft: { ...edit.draft, body } })}
+              />
+              <Checkbox
+                label="Draft"
+                disabled={!!entry.pending}
+                checked={!!edit.draft.asDraft}
+                onCheckedChange={(asDraft) => save({ ...edit, draft: { ...edit.draft, asDraft } })}
+              />
+              {entry.notice && (
+                <p role="alert" className="text-error">
+                  <Revealed controls text={entry.notice} />
+                </p>
+              )}
+            </Dialog>
+          ) : null}
+          {edit && edit.form !== "revertPullRequest" && (
             <FormPlace comment={edit.form === "pullComment"}>
               <div
                 ref={editor}

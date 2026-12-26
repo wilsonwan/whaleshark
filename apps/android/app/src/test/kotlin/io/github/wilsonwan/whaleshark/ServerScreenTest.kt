@@ -510,13 +510,16 @@ class ServerScreenTest : ShellFixture() {
             view(ServerFailure("unpack failed (exit 2). No", step = Step.UNPACK, exit = 2), none)
                 .whyNotInstalled("office"),
         )
-        assertTrue(
-            view(offer = offer(ServerStatus.CURRENT))
-                .copy(progress = Progress())
-                .whyNotInstalled("office")
-                .orEmpty()
-                .startsWith("The server’s files on office are not complete.")
-        )
+        for (status in listOf(ServerStatus.CURRENT, ServerStatus.OLDER)) {
+            val broken = view(offer = offer(status)).copy(progress = Progress())
+            assertEquals(
+                "The server’s files on office are not complete. " +
+                    "Remove the folder whaleshark/server in your data folder there, then check again. " +
+                    "The data folder is ~/.local/share, or the one that XDG_DATA_HOME names.",
+                broken.whyNotInstalled("office"),
+            )
+            assertEquals(InstallNext.CHECK, broken.installNext())
+        }
         val unable = view().copy(release = null, progress = Progress())
         assertNull(unable.installNext())
         assertTrue(unable.whyNotInstalled("office").orEmpty().contains("no server to install"))

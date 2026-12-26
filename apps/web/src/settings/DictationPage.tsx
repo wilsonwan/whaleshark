@@ -1,9 +1,9 @@
+import { useCommandShortcut } from "../commands";
 import { dictationDevices, type DictationDevice, type DictationModel } from "@whaleshark/protocol";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   deviceLine,
   dictationMessage,
-  dictationShortcut,
   downloadNews,
   shortcutModeLabels,
   shortcutModeLines,
@@ -393,6 +393,7 @@ function MicrophoneRow() {
 }
 
 function ShortcutRow() {
+  const dictationShortcut = useCommandShortcut("session.dictate");
   const [mode, setMode] = useSavedSetting("dictation.shortcut");
   return (
     <SettingsRow
@@ -400,7 +401,7 @@ function ShortcutRow() {
       description={shortcutModeLines[mode]}
       control={(id) => (
         <div className="flex items-center gap-2">
-          <KeyHint>{dictationShortcut}</KeyHint>
+          {dictationShortcut && <KeyHint>{dictationShortcut}</KeyHint>}
           <SegmentedControl
             aria-labelledby={id}
             options={modeOptions}

@@ -802,6 +802,7 @@ class SessionExamplesTest {
                     p["fast"]?.jsonPrimitive?.boolean,
                     p["ultracode"]?.jsonPrimitive?.boolean,
                 )
+            "sessions.suggestName" -> suggestName(session(), p.str("title"))
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.keep" -> keepSession(session(), p.flag("kept"))
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
@@ -1068,6 +1069,7 @@ class SessionExamplesTest {
                 "forge.editPullRequest",
                 "forge.requestReviews",
                 "forge.setDraft",
+                "forge.revertPullRequest",
                 "forge.updateBranch",
                 "forge.merge",
                 "forge.setAutoMerge",
@@ -1082,6 +1084,7 @@ class SessionExamplesTest {
                 "forge.addSubIssue",
                 "forge.removeSubIssue",
                 "forge.rerunRun",
+                "forge.approveRun",
                 "forge.cancelRun",
                 "forge.account",
                 "forge.issues",
@@ -1150,6 +1153,7 @@ class SessionExamplesTest {
                 "sessions.sendQueued",
                 "sessions.restoreQueued",
                 "sessions.answer",
+                "sessions.suggestName",
                 "sessions.rename",
                 "sessions.keep",
                 "sessions.pin",
@@ -1426,6 +1430,7 @@ class SessionExamplesTest {
                                     "projects.clone" -> "clone"
                                     "sessions.worktree" -> "sessionFolder"
                                     "sessions.copy" -> "session"
+                                    "sessions.suggestName" -> "title"
                                     "devices.openBuild",
                                     "devices.start",
                                     "devices.create",
@@ -1696,6 +1701,7 @@ class SessionExamplesTest {
                 "forge.editPullRequest",
                 "forge.requestReviews",
                 "forge.setDraft",
+                "forge.revertPullRequest",
                 "forge.updateBranch",
                 "forge.merge",
                 "forge.setAutoMerge",
@@ -1710,6 +1716,7 @@ class SessionExamplesTest {
                 "forge.addSubIssue",
                 "forge.removeSubIssue",
                 "forge.rerunRun",
+                "forge.approveRun",
                 "forge.cancelRun",
                 "forge.account",
                 "forge.issues",
@@ -1809,6 +1816,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.editPullRequest",
         "forge.requestReviews",
         "forge.setDraft",
+        "forge.revertPullRequest",
         "forge.updateBranch",
         "forge.merge",
         "forge.setAutoMerge",
@@ -1823,6 +1831,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.addSubIssue",
         "forge.removeSubIssue",
         "forge.rerunRun",
+        "forge.approveRun",
         "forge.cancelRun" -> {
             val r = p.obj("repository")
             val d =
@@ -1862,6 +1871,8 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.requestReviews" ->
                     d.requestReviews(number(), names("reviewers"), names("teams"), p.flag("remove"))
                 "forge.setDraft" -> d.setDraft(number(), p.flag("draft"))
+                "forge.revertPullRequest" ->
+                    d.revertPullRequest(number(), p.str("title"), p.str("body"), p.flag("draft"))
                 "forge.updateBranch" -> d.updateBranch(number(), p.str("expectedHead"))
                 "forge.merge" ->
                     d.merge(
@@ -1899,6 +1910,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.setAssignees" -> d.assignees(number(), names("assignees"))
                 "forge.setMilestone" -> d.milestone(number(), n("milestone"))
                 "forge.rerunRun" -> d.rerun(p.str("run"), p.flag("failedOnly"))
+                "forge.approveRun" -> d.approveRun(p.str("run"), p.str("headCommit"))
                 "forge.cancelRun" -> d.cancel(p.str("run"), p.num("expectedAttempt"))
                 else -> d.child(number(), p.num("child").toInt(), name == "forge.removeSubIssue")
             }

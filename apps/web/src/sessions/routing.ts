@@ -79,7 +79,8 @@ export function routed(
     keep: (id, kept) => entity(id, (s, key) => s.keep(key, kept)),
     pin: (id) => entity(id, (s, key) => s.pin(key)),
     unpin: (id) => entity(id, (s, key) => s.unpin(key)),
-    rename: (id, title) => entity(id, (s, key) => s.rename(key, title)),
+    suggestName: (id, title) => entity(id, (s, key) => s.suggestName(key, title)),
+    rename: (id, ...args) => entity(id, (s, key) => s.rename(key, ...args)),
     snooze: (id, until) => entity(id, (s, key) => s.snooze(key, until)),
     wake: (id) => entity(id, (s, key) => s.wake(key)),
     goOn: (id, on) => entity(id, (s, key) => s.goOn(key, on)),
@@ -171,7 +172,7 @@ export function routed(
         const chat = await s.openSideChat(key, fresh);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
-    askSideChat: (id, text) => entity(id, (s, key) => s.askSideChat(key, text)),
+    askSideChat: (id, ...args) => entity(id, (s, key) => s.askSideChat(key, ...args)),
     stopSideChat: (id) => entity(id, (s, key) => s.stopSideChat(key)),
     deleteSideChat: (id) => entity(id, (s, key) => s.deleteSideChat(key)),
     restoreSideChat: (id) =>

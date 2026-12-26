@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.*
@@ -18,7 +19,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 class ForgeScreenTest : ShellFixture() {
-    private suspend fun TestScope.browser(reviewRequests: Boolean = false): FakeMachine {
+    private suspend fun TestScope.browser(
+        reviewRequests: Boolean = false,
+        revert: Boolean = false,
+    ): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -32,6 +36,7 @@ class ForgeScreenTest : ShellFixture() {
                 ),
             )
         if (reviewRequests) fake.features += "review-requests"
+        if (revert) fake.features += GITHUB_REVERT
         fake.connect()
         supply(fake)
         openSavedMachine()
@@ -1444,6 +1449,41 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun forkRunShowsTheFilesBeforeSendingTheShownCommit() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("run")
+        val run = page.getValue("run").jsonObject
+        val held = run.changed {
+            putJsonArray("pullRequests") {}
+            put("status", "completed")
+            put("result", "needs-action")
+            put("canCancel", false)
+            putJsonObject("approval") {
+                put("login", "bay")
+                put("fork", "bay/widget")
+                put("number", 42)
+                putJsonArray("files") { add(".github/workflows/build.yml") }
+            }
+        }
+        fake.forge.enqueue("run", page.changed { put("run", held) }, page)
+        tap("forge-RUNS")
+        flush()
+        loaded("forge-row-1001")
+        tap("forge-row-1001")
+        flush()
+        compose.onNodeWithText("#42").assertExists()
+        op("write-APPROVE_RUN")
+        for (word in listOf("@bay", "bay/widget", ".github/workflows/build.yml", "minutes")) compose
+            .onNodeWithText(word, substring = true)
+            .assertExists()
+        assertTrue(fake.params("forge.approveRun").isEmpty())
+        tap("confirm")
+        flush()
+        assertEquals(run["headCommit"], fake.params("forge.approveRun").single()["headCommit"])
+        tag("write-APPROVE_RUN").assertDoesNotExist()
+    }
+
+    @Test
     fun cancellationAndRerunsShowAcceptanceForUnchangedSummary() = runTest {
         val fake = browser()
         val page = fake.forge.example("run")
@@ -1887,6 +1927,48 @@ class ForgeScreenTest : ShellFixture() {
         tag("write-submit").assertIsNotEnabled()
         tag("write-title").assertTextContains("Changed")
         assertTrue(fake.params("forge.editIssue").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w599dp-h1000dp")
+    fun revertUsesOneFormAndOpensTheDraft() = runTest {
+        val fake = browser(revert = true)
+        val result = fake.forge.example("pullRequest")
+        val pull = result.getValue("pullRequest").jsonObject
+        val merged = pull.changed {
+            put("state", "merged")
+            put("viewer", pull.getValue("viewer").jsonObject.changed { put("canRevert", true) })
+        }
+        val created = pull.changed {
+            put("number", 43)
+            put("title", "Undo")
+        }
+        fake.forge.enqueue(
+            "pullRequest",
+            result.changed { put("pullRequest", merged) },
+            result.changed { put("pullRequest", created) },
+        )
+        fake.forge.enqueue("revertPullRequest", fake.forge.example("revertPullRequest"))
+        loaded("forge-row-42")
+        tap("forge-row-42")
+        loaded("forge-title")
+        op("write-REVERT")
+        tag("write-body").assertTextContains("Reverts #42.")
+        fill("title", "Undo")
+        tag("write-draft").performScrollTo().performClick()
+        val gate = fake.hold("forge.revertPullRequest")
+        tap("write-submit")
+        flush()
+        tag("write-title").assertIsNotEnabled()
+        tag("write-body").assertIsNotEnabled()
+        tag("write-draft").assertIsNotEnabled()
+        tag("write-dismiss").assertIsNotEnabled()
+        gate.complete(Unit)
+        flush()
+        val sent = fake.params("forge.revertPullRequest").single()
+        assertEquals(JsonPrimitive(true), sent["draft"])
+        assertEquals(JsonPrimitive("Undo"), sent["title"])
+        assertEquals(JsonPrimitive(43), fake.params("forge.pullRequest").last()["number"])
     }
 
     private fun TestScope.pullScreen(fake: FakeMachine, canReview: Boolean = false) {
@@ -2526,11 +2608,18 @@ class ForgeScreenTest : ShellFixture() {
         fake.failNext("forge.resolveThread", "forge_forbidden", "Denied")
         detailTag(resolve)
         flush()
-        tag(reply).assertIsNotEnabled()
+        compose.waitUntil(10000) {
+            compose
+                .onAllNodes(hasTestTag(reply) and isNotEnabled())
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
         tag(resolve).assertIsNotEnabled()
         gate.complete(Unit)
         flush()
-        tag(reply).assertIsEnabled()
+        compose.waitUntil(10000) {
+            compose.onAllNodes(hasTestTag(reply) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         detailTag(reply)
         fill("body", "Original")
         fake.failNext("forge.reply", "forge_failed", "The change may have happened.")

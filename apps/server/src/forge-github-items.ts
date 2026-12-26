@@ -26,7 +26,7 @@ import {
   reviewDecision,
   time,
 } from "./forge-github-map.ts";
-import { checkJob, runResult } from "./forge-github-runs-map.ts";
+import { checkLink, runResult } from "./forge-github-runs-map.ts";
 import type { GhRunner } from "./forge-run.ts";
 import { MethodError } from "./method-error.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -134,22 +134,28 @@ function check(node: Node, path: string, scrub: ForgeRequest["scrub"]): Check {
     result: done ? nullable(word.toLowerCase(), runResult) : null,
     startedAt: nullable(startedAt, time),
     completedAt: done ? nullable(completedAt, time) : null,
-    ...checkJob(path, nullable(checkSuite, record)?.app, url, detailsUrl),
+    ...checkLink(
+      path,
+      nullable(checkSuite, record)?.app,
+      url,
+      detailsUrl,
+      word === "ACTION_REQUIRED",
+    ),
   };
 }
 
 const checkOrder = { failed: 0, pending: 1, passed: 2, skipped: 2 };
 
 function checksOf(data: Node, path: string, scrub: ForgeRequest["scrub"]): Checks {
-  const { counts, summary } = checkCounts(data);
+  const checks = checkCounts(data);
+  const { counts } = checks;
   const rollup = record(nodes(data.commits, 1)[0]?.commit).statusCheckRollup;
   const items = rollup
     ? nodes(record(rollup).contexts, checksAtOnce).map((node) => check(node, path, scrub))
     : [];
   const total = counts.passed + counts.failed + counts.pending + counts.skipped;
   return {
-    counts,
-    summary,
+    ...checks,
     items: items.toSorted((a, b) => checkOrder[a.state] - checkOrder[b.state]),
     truncated: total > items.length,
   };

@@ -377,6 +377,24 @@ class NewSessionTest {
     }
 
     @Test
+    fun expiredPasteCanRetryAfterTheFirstSendFails() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val machine = owner(fake)
+        val input = machine.newSession.input
+        input.edit("Explain")
+        input.add(pastedFile("x".repeat(5001)))
+        testScheduler.runCurrent()
+        fake.failNext("sessions.send", "not_found", "No attachment has the id \"upload-1\"")
+        machine.tap()
+        testScheduler.runCurrent()
+        val back = machine.drafts[DraftKey(machine.machineId, "s-3")]
+        assertTrue(back.chips.single().state is ChipState.Failed)
+        assertFalse(back.sendable)
+    }
+
+    @Test
     fun firstSendMovesTheSubmittedAttachmentsOnlyAfterCreation() = runTest {
         for (occupied in listOf(true, false)) {
             val fake = FakeMachine(backgroundScope)

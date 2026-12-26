@@ -51,6 +51,7 @@ internal enum class RowAction(val label: String, val icon: ImageVector) {
     KEEP("Keep in the list", LineIcons.messagesSquare),
     RELEASE("Take out of the list", LineIcons.messagesSquare),
     RENAME("Rename", LineIcons.pencil),
+    SUGGEST("Suggest a new name", LineIcons.wandSparkles),
     READ("Mark as read", LineIcons.circleCheck),
     UNREAD("Mark as unread", LineIcons.circleDot),
     SNOOZE("Snooze", LineIcons.clock),
@@ -60,19 +61,28 @@ internal enum class RowAction(val label: String, val icon: ImageVector) {
 }
 
 /** [keeps] says whether the server can put the session of a run among the person's own. */
-internal fun SessionRow.choices(section: Section, keeps: Boolean = false) = buildList {
+internal fun SessionRow.choices(
+    section: Section,
+    keeps: Boolean = false,
+    suggest: Boolean = false,
+) = buildList {
     if ((owner as? MissionOf)?.let { it.part == null && it.session == id } == true) {
         add(if (session.unread) RowAction.READ else RowAction.UNREAD)
         return@buildList
     }
     if (keeps && run?.session == id) add(if (run.kept) RowAction.RELEASE else RowAction.KEEP)
-    addAll(session.choices(section, own = owner == null))
+    addAll(session.choices(section, own = owner == null, suggest = suggest))
 }
 
-internal fun EntityData.Session.choices(section: Section, own: Boolean = true) = buildList {
+internal fun EntityData.Session.choices(
+    section: Section,
+    own: Boolean = true,
+    suggest: Boolean = false,
+) = buildList {
     if (own && section != Section.SNOOZED && section != Section.ARCHIVED)
         add(if (pinnedAt == null) RowAction.PIN else RowAction.UNPIN)
     add(RowAction.RENAME)
+    if (suggest) add(RowAction.SUGGEST)
     add(if (unread) RowAction.READ else RowAction.UNREAD)
     if (own && section == Section.SESSIONS) add(RowAction.SNOOZE)
     if (section == Section.SNOOZED) add(RowAction.WAKE)
@@ -89,6 +99,23 @@ internal class RowTarget(
 ) {
     val manualWake = MANUAL_WAKE in connection.features
     val keeps = KEEP_RUNS in connection.features
+    var apiReady by mutableStateOf(false)
+
+    val suggests: Boolean
+        get() {
+            if (SUGGEST_NAME !in connection.features || sessionTitle(row.session.title) == null)
+                return false
+            val agent =
+                when (val writer = machine.serverSettings.current?.titleWriter) {
+                    TitleWriter.Api -> return apiReady
+                    is TitleWriter.Chosen -> writer.agent
+                    TitleWriter.Session -> row.session.agent
+                    TitleWriter.Unknown,
+                    null -> return false
+                }
+            return titleAgentProblem(machine.agents.agent(connection, agent)) == null
+        }
+
     var used = false
 }
 
@@ -98,12 +125,14 @@ internal class JustDone(
     val epoch: String,
     val action: RowAction,
     val inside: Boolean,
+    val suggested: String? = null,
 )
 
 /** What takes this action back, for the actions that offer it. */
 internal val RowAction.undo
     get() =
         when (this) {
+            RowAction.SUGGEST -> RowAction.RENAME
             RowAction.PIN -> RowAction.UNPIN
             RowAction.UNPIN -> RowAction.PIN
             RowAction.SNOOZE -> RowAction.WAKE
@@ -114,6 +143,7 @@ internal val RowAction.undo
 internal val JustDone.text
     get() =
         when (action) {
+            RowAction.SUGGEST -> "Session renamed"
             RowAction.PIN -> "Session pinned"
             RowAction.UNPIN -> "Session unpinned"
             RowAction.SNOOZE -> "Session snoozed"
@@ -128,10 +158,14 @@ internal class RowActions(
 
     fun busy(id: String) = id in pending
 
+    var failedAction by mutableStateOf<RowAction?>(null)
+        private set
+
     var failure by mutableStateOf<String?>(null)
         private set
 
     fun dismissFailure() {
+        failedAction = null
         failure = null
     }
 
@@ -152,6 +186,8 @@ internal class RowActions(
         choose(
             RowTarget(machine, connection, last.epoch, last.row, section),
             back,
+            title = last.row.session.title,
+            expected = last.suggested,
             undoing = true,
         )
     }
@@ -163,6 +199,7 @@ internal class RowActions(
         until: Long? = null,
         inside: Boolean = false,
         undoing: Boolean = false,
+        expected: String? = null,
         finished: (succeeded: Boolean) -> Unit = {},
     ) {
         val id = target.row.id
@@ -175,13 +212,15 @@ internal class RowActions(
             val time = now()
             if (
                 session.section(time) != target.section ||
-                    action !in row.choices(target.section, target.keeps)
+                    action !in row.choices(target.section, target.keeps, target.suggests)
             )
                 return false
             return when (action) {
                 RowAction.ARCHIVE -> !session.running
                 RowAction.RENAME ->
-                    session.title == target.row.session.title && sessionTitle(title) != null
+                    session.title == (expected ?: target.row.session.title) &&
+                        sessionTitle(title) != null
+                RowAction.SUGGEST -> session.title == target.row.session.title
                 RowAction.SNOOZE ->
                     if (until == UNTIL_WOKEN) target.manualWake
                     else
@@ -209,7 +248,8 @@ internal class RowActions(
                             RowAction.UNPIN -> pin(id, action == RowAction.PIN)
                             RowAction.KEEP,
                             RowAction.RELEASE -> keep(id, action == RowAction.KEEP)
-                            RowAction.RENAME -> rename(id, title)
+                            RowAction.RENAME -> rename(id, title, expected)
+                            RowAction.SUGGEST -> suggest(id, target.row.session.title)
                             RowAction.READ -> markRead(id)
                             RowAction.UNREAD -> markUnread(id)
                             RowAction.SNOOZE -> snooze(id, until)
@@ -219,13 +259,18 @@ internal class RowActions(
                         }
                     }
                 if (result is SessionResult.Failure) {
+                    failedAction = action
                     val verb = if (action == RowAction.WAKE) "wake" else action.label.lowercase()
                     failure =
-                        "Could not $verb \"${target.row.isolatedTitle}\". ${result.displayMessage()}"
+                        if (action == RowAction.SUGGEST) result.displayMessage().oneLine()
+                        else
+                            "Could not $verb \"${target.row.isolatedTitle}\". ${result.displayMessage()}"
                 } else if (result is SessionResult.Success) {
                     succeeded = true
-                    if (action.undo != null && !undoing)
-                        done = JustDone(target.row, target.epoch, action, inside)
+                    if (action == RowAction.SUGGEST && action == failedAction) dismissFailure()
+                    val suggested = result.value as? String
+                    if (action.undo != null && !undoing && suggested != target.row.session.title)
+                        done = JustDone(target.row, target.epoch, action, inside, suggested)
                     else if (done?.row?.id == id) done = null
                 }
             } finally {

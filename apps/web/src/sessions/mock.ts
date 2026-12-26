@@ -31,6 +31,7 @@ import {
   maxSnoozeMs,
   untilWoken,
   newProjectsFolder,
+  type QuoteLink,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
   turnedOffText,
@@ -917,6 +918,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     fields: Partial<Session>,
     attachments?: readonly Attachment[],
     from?: QueueEntry["from"],
+    quotes?: QuoteLink[],
   ) {
     back.settle(entry.id);
     const { wentBack: _wentBack, ...rest } = entry;
@@ -927,6 +929,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       kind: "user",
       text,
       ...(from && { from }),
+      ...(quotes && { quotes }),
       ...(attachments?.length && { attachments }),
       time: Date.now(),
     });
@@ -978,6 +981,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     _again?: boolean,
     _key?: string,
     replaces?: string,
+    quotes?: QuoteLink[],
   ): Promise<Outcome<void>> {
     if (replaces !== undefined)
       return back
@@ -1002,7 +1006,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const now = Date.now();
     const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
     if (betweenTurns(entry) || (entry.state !== "working" && entry.state !== "needs-you")) {
-      beginTurn(entry, text, fresh, attachments);
+      beginTurn(entry, text, fresh, attachments, undefined, quotes);
       return done;
     }
     if (delivery === "start") {
@@ -1133,8 +1137,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
-  function rename(id: string, title: string) {
+  function rename(id: string, title: string, expected?: string) {
     return gated("rename", id, (entry) => {
+      if (expected !== undefined && expected !== entry.title)
+        return Promise.resolve(failed<void>("The session name has changed."));
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return change(entry, { title: checked.title });
@@ -1951,6 +1957,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       ),
     pin: (id) => pin(id, true),
     unpin: (id) => pin(id, false),
+    canWriteTitles: (id) =>
+      agents.some((agent) => agent.id === id && agent.state === "ready" && agent.canWriteTitles),
+    suggestName: async (id, title) => {
+      const next = "Update the tests";
+      const result = await gated("suggest a new name for", id, (entry) =>
+        entry.title === title
+          ? change(entry, { title: next })
+          : Promise.resolve(failed("The session name has changed.")),
+      );
+      return result.ok ? ok(next) : result;
+    },
     rename,
     snooze: (id, until) => snooze(id, until),
     wake: (id) => snooze(id, null),

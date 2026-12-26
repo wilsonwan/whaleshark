@@ -9,11 +9,13 @@ type Answer = (method: string, params: Fields) => unknown;
 
 function setup(answer?: Answer) {
   const clock = new TestClock();
+  const protection: boolean[] = [];
   const lists: (readonly BackgroundWork[])[] = [];
   const asked: [string, Fields][] = [];
   const open = new Map<string, { thread: string; process: string }>();
   const background = new CodexBackground({
     clean: plainText,
+    protectFiles: (running: boolean) => protection.push(running),
     clock,
     report: (works) => lists.push(works),
     async request(method, params) {
@@ -36,6 +38,7 @@ function setup(answer?: Answer) {
     clock,
     asked,
     lists,
+    protection,
     last: () => lists.at(-1),
     start: (id: string, thread = "main") => {
       open.set(id, { thread, process: `p-${id}` });
@@ -95,7 +98,30 @@ test("without the experimental list nothing is known, and a turn without command
   start("dev");
   await background.turnEnded();
   expect(lists).toEqual([]);
-  expect(await background.stopAll(3000)).toBe(true);
+  expect(await background.stopAll(3000)).toBe(false);
+});
+
+test("unlisted commands protect files until the last command ends or Codex closes", async () => {
+  const { background, start, end, protection, lists } = setup(() => {
+    throw new Error("Method not found");
+  });
+  start("dev");
+  start("test", "child");
+  await background.turnEnded();
+  expect(protection).toEqual([true]);
+  expect(lists).toEqual([]);
+  end("dev");
+  expect(protection).toEqual([true]);
+  background.notification("thread/closed", { threadId: "child" });
+  expect(protection).toEqual([true, false]);
+  start("watch");
+  await background.turnEnded();
+  end("watch");
+  expect(protection).toEqual([true, false, true, false]);
+  start("build");
+  await background.turnEnded();
+  background.close();
+  expect(protection.slice(-2)).toEqual([true, false]);
 });
 
 test("a command that ends before the list arrives does not come back", async () => {
@@ -144,6 +170,11 @@ test("a stop of all clears every thread, and says when something is left", async
   ]);
   end("dev", "failed");
   end("tests", "failed");
+  let settled = false;
+  void all.then(() => (settled = true));
+  await new Promise(setImmediate);
+  expect(settled).toBe(false);
+  end("unlisted", "failed");
   expect(await all).toBe(true);
   start("deaf");
   await background.turnEnded();

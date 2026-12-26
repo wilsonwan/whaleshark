@@ -92,7 +92,8 @@ internal fun checksLine(pull: PullDetail, finishedSince: Long? = null): PullStat
             ?.let { finishedWords(it, now) }
     }
     val checks = pull.checks
-    val failed = checks.filter { it.state == "failed" }
+    val held = checks.filter { it.result == "needs-action" }
+    val failed = checks.filter { it.state == "failed" && it.result != "needs-action" }
     val pending = checks.count { it.state == "pending" }
     val total = checks.size
     return when {
@@ -105,6 +106,12 @@ internal fun checksLine(pull: PullDetail, finishedSince: Long? = null): PullStat
                 finished
                     ?: failed.singleOrNull()?.took()?.let { "${failed.single().name}, after $it" }
                     ?: failed.joinToString { it.name },
+            )
+        held.isNotEmpty() ->
+            PullStatusLine(
+                taskState("completed", "needs-action"),
+                "Waits for your yes",
+                held.joinToString { it.name },
             )
         pending > 0 ->
             PullStatusLine(
@@ -500,7 +507,8 @@ private fun LogEnding(store: ForgeStore, job: String) {
 /** A check inside the opened checks line: its mark and name, opening its run. */
 @Composable
 internal fun CheckRow(check: ForgeCheck, tag: String, enabled: Boolean, open: (() -> Unit)?) {
-    val state = checkState(check.state)
+    val held = check.result == "needs-action"
+    val state = if (held) taskState("completed", check.result) else checkState(check.state)
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = 44.dp)
@@ -523,8 +531,8 @@ internal fun CheckRow(check: ForgeCheck, tag: String, enabled: Boolean, open: ((
             fontSize = 14.sp,
         )
         Text(
-            check.took() ?: state.words,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (held) state.words else check.took() ?: state.words,
+            color = if (held) state.tint() else MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 13.sp,
         )
     }
@@ -586,7 +594,7 @@ internal fun LazyListScope.overviewItems(
 ) {
     val sorted =
         pull.checks.sortedBy { if (it.state == "failed") 0 else if (it.state == "passed") 2 else 1 }
-    val failed = sorted.filter { it.state == "failed" }
+    val failed = sorted.filter { it.state == "failed" && it.result != "needs-action" }
     item(key = "status-card", contentType = "card") {
         val now = remember(pull) { System.currentTimeMillis() }
         val open = folded["checks"] ?: false
@@ -602,7 +610,9 @@ internal fun LazyListScope.overviewItems(
                 val first = failed.firstOrNull { it.run != null && it.job != null }
                 sorted.forEachIndexed { i, check ->
                     if (check.state != "passed" || passedOpen) {
-                        val inApp = check.run != null && check.job != null
+                        val inApp =
+                            check.run != null &&
+                                (check.job != null || check.result == "needs-action")
                         CheckRow(
                             check,
                             if (inApp) "check-$i" else "check-url-$i",
