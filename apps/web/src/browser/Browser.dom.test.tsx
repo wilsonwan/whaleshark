@@ -274,7 +274,7 @@ const addressField = () =>
 
 async function startView(begin: typeof startPane | typeof start = startPane) {
   let notify!: (event: unknown) => void;
-  const request = vi.fn(async (args: { action: string }) =>
+  const request = vi.fn(async (args: { action: string }): Promise<unknown> =>
     args.action === "list" ? { ...snapshot, ...views } : args.action === "load",
   );
   const { user } = await begin(
@@ -288,7 +288,16 @@ async function startView(begin: typeof startPane | typeof start = startPane) {
     views.session,
   );
   const emit = (event: unknown) => act(() => notify(event));
-  return { user, request, emit, field: addressField() };
+  function bindings() {
+    const registration = request.mock.calls
+      .map(([call]) => call)
+      .findLast((call) => call.action === "bindings") as {
+      action: string;
+      bindings: { key: string; ctrl: boolean; release: boolean; commandF?: boolean }[];
+    };
+    return registration.bindings;
+  }
+  return { user, request, emit, field: addressField(), bindings };
 }
 
 test("the toolbar is off without a page, and shows a page's title with its hidden characters marked", async () => {
@@ -350,13 +359,20 @@ test("the keys and buttons of the toolbar act on the page that shows", async () 
 });
 
 test("a dialog over the page takes its place, and its shortcuts wait until the dialog closes", async () => {
-  const { user, request, emit, field } = await startView(start);
-  emit(shown);
+  const { user, request, emit, field, bindings } = await startView(start);
+  emit(searchable);
+  const reload = bindings().findIndex((key) => key.key === "f5");
+  const find = bindings().findIndex((key) => key.commandF);
+  expect(reload).toBeGreaterThanOrEqual(0);
+  expect(find).toBeGreaterThanOrEqual(0);
   field.focus();
   await user.keyboard("{Control>}k{/Control}");
   await waitFor(() => expect(request).toHaveBeenCalledWith({ ...cmd("place"), rect: null }));
   request.mockClear();
-  emit({ ...shown, shortcut: 2 });
+  emit({ ...searchable, shortcut: reload });
+  emit({ ...searchable, shortcut: find });
+  fireEvent.keyDown(field, { key: "f", ctrlKey: true });
+  expect(screen.queryByLabelText("Find on page")).toBeNull();
   fireEvent.keyDown(field, { key: "F5" });
   expect(request).not.toHaveBeenCalledWith(cmd("reload"));
   await user.keyboard("{Escape}");
@@ -622,7 +638,7 @@ test("an open browser receives new shortcuts immediately", async () => {
 });
 
 test("a browser control taken over by the sidebar runs only the sidebar in the address field and page", async () => {
-  const { request, emit, field } = await startView(start);
+  const { request, emit, field, bindings } = await startView(start);
   emit(shown);
   request.mockClear();
   act(() =>
@@ -631,13 +647,7 @@ test("a browser control taken over by the sidebar runs only the sidebar in the a
       "terminal.next": "Ctrl+J",
     }),
   );
-  const registration = request.mock.calls
-    .map(([call]) => call)
-    .find((call) => call.action === "bindings") as {
-    action: string;
-    bindings: { key: string; ctrl: boolean }[];
-  };
-  const keys = registration.bindings;
+  const keys = bindings();
   expect(keys.some((k) => k.ctrl && k.key === "j")).toBe(false);
   const sidebar = () => screen.queryByRole("complementary", { name: "Sidebar" });
   expect(sidebar()).toBeTruthy();
@@ -647,4 +657,94 @@ test("a browser control taken over by the sidebar runs only the sidebar in the a
   emit({ ...shown, shortcut: keys.findIndex((k) => k.ctrl && k.key === "r") });
   expect(sidebar()).toBeTruthy();
   expect(request).not.toHaveBeenCalledWith(cmd("reload"));
+});
+
+const findField = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Find on page" });
+const searchable = { ...shown, find: true };
+
+test("find on a forwarded page counts matches, moves both ways and returns focus on Escape", async () => {
+  const { user, request, emit, field } = await startView(start);
+  emit(searchable);
+  field.focus();
+  await user.keyboard("{Control>}f{/Control}");
+  const input = findField()!;
+  expect(document.activeElement).toBe(input);
+  request.mockResolvedValueOnce({ current: 1, total: 3 });
+  fireEvent.change(input, { target: { value: "walk" } });
+  expect(await screen.findByText("1 of 3")).toBeTruthy();
+  const find = { ...cmd("find"), text: "walk" };
+  expect(request).toHaveBeenCalledWith({ ...find, direction: "start" });
+  request.mockResolvedValueOnce({ current: 2, total: 3 });
+  await user.keyboard("{Enter}");
+  expect(request).toHaveBeenCalledWith({ ...find, direction: "next" });
+  expect(screen.getByText("2 of 3")).toBeTruthy();
+  request.mockResolvedValueOnce({ current: 1, total: 3 });
+  await user.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(request).toHaveBeenCalledWith({ ...find, direction: "previous" });
+  expect(screen.getByText("1 of 3")).toBeTruthy();
+  await user.keyboard("{Meta>}f{/Meta}");
+  expect(input.selectionEnd! - input.selectionStart!).toBe(4);
+  await user.keyboard("{Escape}");
+  expect(findField()).toBeNull();
+  expect(request).toHaveBeenCalledWith({ ...find, text: "", direction: "start" });
+  expect(request).toHaveBeenCalledWith(cmd("focus"));
+});
+
+test("the native page opens find and late counts cannot replace a new search", async () => {
+  const { request, emit, bindings } = await startView();
+  emit(searchable);
+  const shortcut = bindings().findIndex((b) => b.ctrl && b.key === "f" && b.release && b.commandF);
+  emit({ ...searchable, shortcut });
+  const input = findField()!;
+  expect(document.activeElement).toBe(input);
+  const old = deferred<unknown>();
+  request.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ current: 0, total: 0 });
+  fireEvent.change(input, { target: { value: "walk" } });
+  fireEvent.change(input, { target: { value: "walks" } });
+  await act(async () => old.resolve({ current: 1, total: 2 }));
+  expect(screen.getByText("No matches")).toBeTruthy();
+  expect(button("Next match").disabled).toBe(true);
+  fireEvent.change(input, { target: { value: "" } });
+  expect(screen.queryByText("No matches")).toBeNull();
+  emit({ ...searchable, shortcut: "escape" });
+  expect(findField()).toBeNull();
+  expect(request).toHaveBeenCalledWith(cmd("focus"));
+});
+
+test("only a live page with find takes the shortcut in its bar", async () => {
+  const { emit, field } = await startView();
+  for (const page of [shown, { ...searchable, state: "loading" }]) {
+    emit(page);
+    expect(fireEvent.keyDown(field, { key: "f", ctrlKey: true })).toBe(true);
+  }
+  emit(searchable);
+  expect(fireEvent.keyDown(forward(), { key: "f", ctrlKey: true })).toBe(true);
+  expect(fireEvent.keyDown(field, { key: "f", ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(findField()).toBeNull();
+  fireEvent.keyDown(field, { key: "f", metaKey: true });
+  expect(findField()).toBeTruthy();
+  emit({ ...searchable, load: 4 });
+  expect(findField()).toBeNull();
+});
+
+test("the find buttons follow the count and closing clears the highlights", async () => {
+  const { user, field, emit, request } = await startView();
+  emit(searchable);
+  fireEvent.keyDown(field, { key: "f", ctrlKey: true });
+  const input = findField()!;
+  request.mockResolvedValueOnce({ current: 1, total: 2 });
+  fireEvent.change(input, { target: { value: "walk" } });
+  expect(await screen.findByText("1 of 2")).toBeTruthy();
+  request.mockResolvedValueOnce({ current: 2, total: 2 });
+  await user.click(button("Next match"));
+  expect(request).toHaveBeenCalledWith({ ...cmd("find"), text: "walk", direction: "next" });
+  expect(screen.getByText("2 of 2")).toBeTruthy();
+  request.mockResolvedValueOnce({ current: 3, total: 2 });
+  await user.click(button("Previous match"));
+  expect(request).toHaveBeenCalledWith({ ...cmd("find"), text: "walk", direction: "previous" });
+  expect(screen.queryByText("3 of 2")).toBeNull();
+  await user.click(button("Close find"));
+  expect(findField()).toBeNull();
+  expect(request).toHaveBeenCalledWith({ ...cmd("find"), text: "", direction: "start" });
+  expect(request).toHaveBeenCalledWith(cmd("focus"));
 });

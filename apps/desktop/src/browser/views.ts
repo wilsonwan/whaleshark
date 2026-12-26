@@ -64,6 +64,10 @@ interface View {
   title: string;
   timer?: ReturnType<typeof setTimeout>;
   wc?: WebContents;
+  search?: {
+    request: number;
+    finish: (result?: { current: number; total: number }) => void;
+  };
   shown?: WebContentsView;
   presses?: ReturnType<typeof newWindows>;
   placement?: ReturnType<typeof placeView>;
@@ -138,6 +142,7 @@ export function browsers(
       filming: row.film && !row.film.ending ? true : undefined,
       address: row.address,
       title: row.title,
+      find: active || undefined,
       back: active && !!historyAddress(row, -1),
       forward: active && !!historyAddress(row, 1),
     };
@@ -375,6 +380,7 @@ export function browsers(
   function end(row: View, state: State) {
     const id = key(row.target);
     if (live.get(id) !== row) return;
+    stopFind(row);
     live.delete(id);
     row.withdraw?.();
     clearTimeout(row.reading?.timer);
@@ -412,7 +418,14 @@ export function browsers(
   function sync() {
     for (const row of live.values()) if (!current(row)) end(row, "offline");
   }
+  function stopFind(row: View) {
+    if (!row.search) return;
+    row.search.finish();
+    row.search = undefined;
+    if (row.wc && !row.wc.isDestroyed()) row.wc.stopFindInPage("clearSelection");
+  }
   function start(row: View, url: string) {
+    stopFind(row);
     row.reading?.cancel();
     row.document = undefined;
     row.action?.navigation(url);
@@ -491,6 +504,10 @@ export function browsers(
         if (!row.pending) row.action?.cancel();
       },
     );
+    wc.on("found-in-page", (_event, result) => {
+      if (result.finalUpdate && result.requestId === row.search?.request && current(row))
+        row.search.finish({ current: result.activeMatchOrdinal, total: result.matches });
+    });
     wc.on("render-process-gone", () => end(row, "failed"));
     wc.on("destroyed", () => end(row, "failed"));
     wc.on("did-start-navigation", (event) => {
@@ -696,6 +713,36 @@ export function browsers(
         if (count === 8 && data.actions === true) share(row, agent.data, true);
       }
       return;
+    }
+    if (action === "find") {
+      if (
+        !row ||
+        row.view !== view ||
+        row.load !== load ||
+        count !== 8 ||
+        typeof text !== "string" ||
+        text.length > 4096
+      )
+        return;
+      const { direction } = data;
+      if (direction !== "start" && direction !== "next" && direction !== "previous") return;
+      if (!text) return stopFind(row);
+      const wc = row.wc;
+      if (
+        !wc ||
+        row.state === "loading" ||
+        !allowed(row, row.address) ||
+        !allowed(row, wc.getURL())
+      )
+        return;
+      row.search?.finish();
+      const request = wc.findInPage(text, {
+        findNext: direction === "start",
+        forward: direction !== "previous",
+      });
+      return new Promise<{ current: number; total: number } | undefined>((finish) => {
+        row.search = { request, finish };
+      });
     }
     if (typeof action !== "string") return;
     if (!["place", "focus", "back", "forward", "reload", "dismiss"].includes(action))
