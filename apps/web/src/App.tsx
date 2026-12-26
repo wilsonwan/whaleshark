@@ -59,7 +59,7 @@ import { SettingsWindow } from "./settings/SettingsWindow";
 import { ReadAloudProvider, deviceSpeech, createPlayer, webAudioOutput } from "./read-aloud";
 import { finishGettingStarted, useLinuxSetupGate, useStartGate } from "./start";
 import { CleanupOverlay } from "./worktrees/CleanupDialog";
-import { useOverlays } from "./shell/overlays";
+import { closeFirstTalk, useOverlays } from "./shell/overlays";
 import { CrashBoundary } from "./shell/CrashBoundary";
 import { showToolsTab } from "./shell";
 import { Shell } from "./shell/Shell";
@@ -220,6 +220,7 @@ function AppContent({
   useEffect(
     () =>
       background?.onClosed(() => {
+        closeFirstTalk();
         void finishOngoing();
         readAloud.player.stop();
         moveDevicesOut(null);

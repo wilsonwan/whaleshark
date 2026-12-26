@@ -255,6 +255,7 @@ describe("the machines bridge", () => {
       keyCommand: vi.fn(async () => ({ command: "let in" })),
       storeProblem: vi.fn(() => null),
       device: vi.fn(() => ({ name: "studio", key: "key" })),
+      cancelJoin: vi.fn(),
       join: vi.fn(async () => ({ state: "no-access" as const })),
       setHubWay: vi.fn(),
     } satisfies Machines;
@@ -294,10 +295,12 @@ describe("the machines bridge", () => {
     expect(machines.keyCommand).toHaveBeenCalledWith("x");
     expect(send(machinesChannels.storeProblem, own)).toBeNull();
     expect(send(machinesChannels.device, own)).toEqual({ name: "studio", key: "key" });
-    expect(await send(machinesChannels.join, own, { id: "x" }, "try")).toEqual({
+    expect(await send(machinesChannels.join, own, { id: "x" }, "try", "one")).toEqual({
       state: "no-access",
     });
-    expect(machines.join).toHaveBeenCalledWith({ id: "x" }, "try");
+    expect(machines.join).toHaveBeenCalledWith({ id: "x" }, "try", "one");
+    send(machinesChannels.cancelJoin, own, "x", "one");
+    expect(machines.cancelJoin).toHaveBeenCalledWith("x", "one");
     send(machinesChannels.connect, own, "a");
     send(machinesChannels.disconnect, own, "b");
     send(machinesChannels.retry, own, "c");
@@ -334,6 +337,7 @@ describe("the machines bridge", () => {
       machinesChannels.storeProblem,
       machinesChannels.device,
       machinesChannels.join,
+      machinesChannels.cancelJoin,
       machinesChannels.connect,
       machinesChannels.disconnect,
       machinesChannels.retry,
