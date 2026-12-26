@@ -866,7 +866,9 @@ class SessionExamplesTest {
                     p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
                 )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
-            "sessions.delete" -> deleteSession(session())
+            "sessions.privateFiles" -> privateFiles(session())
+            "sessions.delete" ->
+                deleteSession(session(), "deleteFiles" in p && p.flag("deleteFiles"))
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
                 archivedSessions(
@@ -1255,6 +1257,7 @@ class SessionExamplesTest {
                 "sessions.keep",
                 "sessions.unsent",
                 "sessions.pin",
+                "sessions.privateFiles",
                 "sessions.delete",
                 "sessions.archive",
                 "sessions.archived",
@@ -1357,6 +1360,9 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is PrivateFiles -> compareFields(raw["folder"], result)
+                    is DeleteResult ->
+                        assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(

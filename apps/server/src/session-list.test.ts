@@ -736,6 +736,17 @@ describe("archiving", () => {
   });
 });
 
+test("no new session can take the folder during cleanup, even when cleanup fails", async () => {
+  const { sessions, start } = setup();
+  await expect(
+    sessions.whileClearingFolder(projectId, async () => {
+      expect(refusalOf(start).code).toBe("session_busy");
+      throw new Error("Could not remove the folder");
+    }),
+  ).rejects.toThrow("Could not remove the folder");
+  expect(start()).toBeTruthy();
+});
+
 test("only an archived session can be deleted and deletion frees its queue after a restart", async () => {
   const h = setup({ maxQueued: 1 });
   const id = h.start();

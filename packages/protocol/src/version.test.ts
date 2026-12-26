@@ -128,6 +128,7 @@ describe("compatibility", () => {
       "session-move",
       "session-move-history",
       "delete-session",
+      "delete-session-files",
       "missions",
       "mission-edits",
       "mcp-edits",

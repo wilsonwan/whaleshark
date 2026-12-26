@@ -2684,6 +2684,23 @@ export class Sessions implements ToolSessions {
     this.releaseProject(project, deleted.sessions);
   }
 
+  async whileClearingFolder<T>(project: string, clear: () => Promise<T>) {
+    this.#refuseProjectRemoval(project);
+    this.#removing.add(project);
+    try {
+      return await clear();
+    } finally {
+      this.#removing.delete(project);
+    }
+  }
+
+  archivedProject(id: string) {
+    const { record } = this.#get(id);
+    if (record.archivedAt === null)
+      throw new MethodError(errorCode.notAllowed, "Archive the session before deleting it.");
+    return record.project;
+  }
+
   deleteArchived(id: string) {
     this.#refuseClaim(id);
     const root = this.#get(id);
@@ -2710,8 +2727,7 @@ export class Sessions implements ToolSessions {
     for (const start of this.#starting)
       if (tree.has(start.parent) || start.child === id)
         throw new MethodError(errorCode.sessionBusy, "A subagent is still starting.");
-    if (root.record.archivedAt === null)
-      throw new MethodError(errorCode.notAllowed, "Archive the session before deleting it.");
+    this.archivedProject(id);
     const owner = this.#owner(id);
     if (this.#removing.has(root.record.project) || this.#removals.has(owner.record.id))
       throw changeInProgress();

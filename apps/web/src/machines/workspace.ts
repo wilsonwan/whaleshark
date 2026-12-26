@@ -22,6 +22,7 @@ import {
   manualWakeFeature,
   suggestNameFeature,
   deleteSessionFeature,
+  privateFilesFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -90,6 +91,7 @@ function sampleConnection(id: string, name: string): MachineState {
       manualWakeFeature,
       suggestNameFeature,
       deleteSessionFeature,
+      privateFilesFeature,
       sessionMoveFeature,
       moveHistoryFeature,
       sayInsteadFeature,

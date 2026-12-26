@@ -8,13 +8,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { Params } from "@whaleshark/protocol";
+import { encodeMessage, type Params } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { testGitEnvironment, writeGitWrapper } from "./git-test-support.ts";
 import {
   connect,
   dataDir,
   entityData,
+  socketPath,
   stop,
   folder,
   home,
@@ -23,7 +24,7 @@ import {
   start,
   useSessionServers,
 } from "./test-session-server.ts";
-import type { ProtocolClient } from "./test-support.ts";
+import { RawClient, type ProtocolClient } from "./test-support.ts";
 import { firstTools } from "./tools/first-tools.ts";
 
 vi.setConfig({ testTimeout: 60000 });
@@ -193,7 +194,8 @@ test("deleting a session without a folder removes its empty place and keeps one 
     const path = join(dataDir, "without-folder", project);
     if (file) writeFileSync(join(path, file), "keep");
     await client.client.call("sessions.archive", { session: session.id, archived: true });
-    await client.client.call("sessions.delete", { session: session.id });
+    const deleted = await client.client.call("sessions.delete", { session: session.id });
+    expect(deleted).toEqual(file ? { keptPath: path } : {});
     return { project, path };
   };
   const empty = await remove();
@@ -204,6 +206,109 @@ test("deleting a session without a folder removes its empty place and keeps one 
   const full = await remove("notes");
   expect(readdirSync(full.path)).toEqual(["notes"]);
   expect((await entityData(client, "project", full.project)).withoutFolder).toBe(true);
+});
+
+test("an older client keeps files and gets the original empty reply", async () => {
+  const client = await connected();
+  const { session } = await client.client.call("sessions.start", {
+    project: "no-folder",
+    agent: "fake",
+  });
+  const path = join(dataDir, "without-folder", session.data.project);
+  writeFileSync(join(path, "notes"), "kept");
+  await client.client.call("sessions.archive", { session: session.id, archived: true });
+  const old = await RawClient.connect(socketPath);
+  try {
+    old.hello();
+    old.write(
+      encodeMessage({
+        type: "request",
+        id: 1,
+        method: "sessions.delete",
+        params: { session: session.id },
+      }),
+    );
+    expect(await old.reply(1)).toEqual({ type: "reply", id: 1, result: {} });
+    expect(readdirSync(path)).toEqual(["notes"]);
+  } finally {
+    old.destroy();
+  }
+});
+
+test("only the private folder is counted and removed, including hidden files but not link targets", async () => {
+  const client = await connected();
+  const { session } = await client.client.call("sessions.start", {
+    project: "no-folder",
+    agent: "fake",
+  });
+  const params = { session: session.id };
+  const path = join(dataDir, "without-folder", session.data.project);
+  mkdirSync(join(path, "nested"));
+  writeFileSync(join(path, "nested", ".notes"), "hello");
+  writeFileSync(join(path, "second"), "123");
+  writeFileSync(join(folder, "outside"), "untouched");
+  symlinkSync(folder, join(path, "link"));
+  symlinkSync(join(folder, "outside"), join(path, "file"));
+  await refusal(client.client.call("sessions.delete", { ...params, deleteFiles: true }));
+  expect(existsSync(path)).toBe(true);
+  await client.client.call("sessions.archive", { ...params, archived: true });
+  expect(await client.client.call("sessions.privateFiles", params)).toEqual({
+    folder: { path, bytes: 8, shared: false },
+  });
+  expect(await client.client.call("sessions.delete", { ...params, deleteFiles: true })).toEqual({});
+  expect(existsSync(path)).toBe(false);
+  expect(existsSync(join(folder, "outside"))).toBe(true);
+});
+
+test.each(["root", "folder"])("leaves a linked private %s alone", async (location) => {
+  const client = await connected();
+  const { session } = await client.client.call("sessions.start", {
+    project: "no-folder",
+    agent: "fake",
+  });
+  const params = { session: session.id };
+  const parent = join(dataDir, "without-folder");
+  const path = join(parent, session.data.project);
+  const outside = location === "root" ? join(folder, session.data.project) : folder;
+  if (location === "root") mkdirSync(outside);
+  writeFileSync(join(outside, "notes"), "outside");
+  const replaced = location === "root" ? parent : path;
+  rmSync(replaced, { recursive: true });
+  symlinkSync(folder, replaced);
+  await client.client.call("sessions.archive", { ...params, archived: true });
+  expect(await client.client.call("sessions.privateFiles", params)).toEqual({
+    folder: { path, shared: false },
+  });
+  expect(await client.client.call("sessions.delete", { ...params, deleteFiles: true })).toEqual({
+    keptPath: path,
+  });
+  expect(existsSync(join(outside, "notes"))).toBe(true);
+});
+
+test("a shared private folder and a promoted project are not eligible for deletion", async () => {
+  const client = await connected();
+  const { session } = await client.client.call("sessions.start", {
+    project: "no-folder",
+    agent: "fake",
+  });
+  const params = { session: session.id };
+  const { session: second } = await client.client.call("sessions.start", {
+    project: session.data.project,
+    agent: "fake",
+  });
+  await client.client.call("sessions.archive", { ...params, archived: true });
+  expect(await client.client.call("sessions.privateFiles", params)).toMatchObject({
+    folder: { shared: true },
+  });
+  await refusal(client.client.call("sessions.delete", { ...params, deleteFiles: true }));
+  await client.client.call("sessions.delete", params);
+  await create(client, { session: second.id, name: "Saved" });
+  const other = { session: second.id };
+  await client.client.call("sessions.archive", { ...other, archived: true });
+  expect(await client.client.call("sessions.privateFiles", other)).toEqual({});
+  await refusal(client.client.call("sessions.delete", { ...other, deleteFiles: true }));
+  await client.client.call("sessions.delete", other);
+  expect(existsSync(join(home, "projects", "Saved"))).toBe(true);
 });
 
 test("after a restart the private folder still belongs to its session and can be made permanent", async () => {

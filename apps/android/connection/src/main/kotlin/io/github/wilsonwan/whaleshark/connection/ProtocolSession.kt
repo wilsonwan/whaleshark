@@ -75,6 +75,7 @@ import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
@@ -233,6 +234,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DELETE_SESSION,
         SESSION_MOVE,
         SESSION_MOVE_HISTORY,
+        PRIVATE_FILES,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
         GITHUB_SIGN_IN,

@@ -265,7 +265,24 @@ object SessionMethods {
     val unsent = SessionMethod("sessions.unsent") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
-    val delete = SessionMethod("sessions.delete") { Unit }
+    val privateFiles =
+        SessionMethod("sessions.privateFiles") {
+            if ("folder" !in it.json) null
+            else
+                with(it.fields("folder")) {
+                    PrivateFiles(
+                        text("path", Limits.MAX_PATH_LENGTH),
+                        if ("bytes" in json) count("bytes") else null,
+                        boolean("shared"),
+                    )
+                }
+        }
+    val delete =
+        SessionMethod("sessions.delete") {
+            DeleteResult(
+                if ("keptPath" in it.json) it.text("keptPath", Limits.MAX_PATH_LENGTH) else null
+            )
+        }
     val archive = SessionMethod("sessions.archive") { Unit }
     val archived = SessionMethod("sessions.archived", ::readArchived)
     val get = SessionMethod("sessions.get", ::readSessions)
@@ -476,6 +493,7 @@ object SessionMethods {
                 pin,
                 unsent,
                 keep,
+                privateFiles,
                 delete,
                 archive,
                 archived,

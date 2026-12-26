@@ -3288,7 +3288,14 @@ const sessionsMarkRead = {
   result: [{}],
 };
 
-const sessionsDelete = { params: [{ session: otherSessionId }], result: [{}] };
+const privateFiles = {
+  params: [{ session: otherSessionId }],
+  result: [{ folder: { path: "/data/without-folder/work", bytes: 125, shared: false } }],
+};
+const sessionsDelete = {
+  params: [{ session: otherSessionId }, { session: otherSessionId, deleteFiles: true as const }],
+  result: [{}, { keptPath: "/data/without-folder/work" }],
+};
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
 const archivedSession = (seq: number, id: string, title: string, at: number) =>
@@ -7248,6 +7255,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.delete", 1035, sessionsDelete.params),
+    ...requests("sessions.privateFiles", 1038, privateFiles.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -7471,6 +7479,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
     ...replies(1035, sessionsDelete.result),
+    ...replies(1038, privateFiles.result),
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...Object.values(moveExamples).flatMap((examples, index) =>
@@ -8659,6 +8668,7 @@ export const methodExamples: Record<
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
   "sessions.delete": sessionsDelete,
+  "sessions.privateFiles": privateFiles,
   "sessions.archive": sessionsArchive,
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,

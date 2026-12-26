@@ -180,6 +180,8 @@ import {
   sessionsGetResultSchema,
   sessionsMarkReadParamsSchema,
   sessionsMarkReadResultSchema,
+  oneSessionSchema,
+  privateFilesResultSchema,
   sessionsDeleteParamsSchema,
   sessionsDeleteResultSchema,
   sessionsMarkUnreadParamsSchema,
@@ -421,6 +423,10 @@ export const methods = {
   /** Snoozes a session until a time, or wakes it. */
   "sessions.goOn": { params: sessionsGoOnParamsSchema, result: sessionsGoOnResultSchema },
   "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
+  "sessions.privateFiles": {
+    params: oneSessionSchema,
+    result: privateFilesResultSchema,
+  },
   "sessions.delete": {
     params: sessionsDeleteParamsSchema,
     result: sessionsDeleteResultSchema,

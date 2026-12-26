@@ -1497,6 +1497,59 @@ async function checkTerminal() {
   pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
 }
 
+export const smokeGitFile = "long-filename-".repeat(9) + "notes.txt";
+
+async function checkGitButtons() {
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "G",
+      code: "KeyG",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+    }),
+  );
+  const action = (verb: string) =>
+    document.querySelector<HTMLButtonElement>(
+      `aside[aria-label="Tools"] button[aria-label="${verb} ${smokeGitFile}"]`,
+    );
+  await until(() => !!action("Stage"), "the long file in Git");
+  await untilStill();
+  const viewport = action("Stage")!.closest<HTMLElement>('[data-viewport][aria-label="Files"]')!;
+  const pane = viewport.closest<HTMLElement>("aside")!;
+  const inner = pane.firstElementChild as HTMLElement;
+  const width = pane.style.width;
+  const innerWidth = inner.style.width;
+  try {
+    pane.style.width = inner.style.width = `${inner.offsetWidth + 375 - viewport.clientWidth}px`;
+    for (const verb of ["Stage", "Unstage"]) {
+      await until(() => !!action(verb) && !action(verb)!.disabled, `${verb} to be available`);
+      const button = action(verb)!;
+      const area = viewport.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      if (
+        viewport.clientWidth !== 375 ||
+        viewport.scrollWidth > 375 ||
+        rect.left < area.left ||
+        rect.right > area.right ||
+        getComputedStyle(button).opacity === "0" ||
+        !button.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        )
+      )
+        throw new Error(`${verb} is not visible and clickable in the 375px Git list`);
+      button.click();
+    }
+    await until(() => !!action("Stage"), "the file to return to Changes");
+  } finally {
+    pane.style.width = width;
+    inner.style.width = innerWidth;
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Tools pane"][aria-pressed="true"]')
+      ?.click();
+  }
+}
+
 async function checkSession(step: SmokeChannel["step"]) {
   step("New session");
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
@@ -1559,6 +1612,8 @@ async function checkSession(step: SmokeChannel["step"]) {
   await withSummary(checkCompaction);
   step("Agent tools");
   await checkAgentTools();
+  step("Git");
+  await checkGitButtons();
   step("Terminal");
   await checkTerminal();
 }

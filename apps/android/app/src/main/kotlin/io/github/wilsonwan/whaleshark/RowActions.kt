@@ -175,6 +175,8 @@ internal class RowActions(
 
     fun busy(id: String) = id in pending
 
+    var fileNotice by mutableStateOf<String?>(null)
+
     var failedAction by mutableStateOf<RowAction?>(null)
         private set
 
@@ -225,6 +227,7 @@ internal class RowActions(
         inside: Boolean = false,
         undoing: JustDone? = null,
         expected: String? = null,
+        deleteFiles: Boolean = false,
         finished: (succeeded: Boolean) -> Unit = {},
     ) {
         val id = target.row.id
@@ -322,9 +325,15 @@ internal class RowActions(
                                 }
                                 failure ?: restored
                             }
-                            RowAction.DELETE -> send(deleteSession(id))
                             RowAction.WAKE ->
                                 send(snoozeSession(id, null, undoing?.until?.takeIf { checked }))
+                            RowAction.DELETE ->
+                                send(
+                                    deleteSession(
+                                        id,
+                                        deleteFiles && PRIVATE_FILES in target.connection.features,
+                                    )
+                                )
                         }
                     }
                 if (result is SessionResult.Failure) {
@@ -339,6 +348,13 @@ internal class RowActions(
                             "Could not $verb \"${affected.isolatedTitle}\". ${result.displayMessage()}"
                 } else if (result is SessionResult.Success) {
                     succeeded = true
+                    if (action == RowAction.DELETE)
+                        fileNotice =
+                            (result.value as? DeleteResult)?.keptPath?.let { path ->
+                                if (deleteFiles)
+                                    "Could not delete all files. Some may already be gone. Check $path"
+                                else "Files kept at $path"
+                            }
                     if (action == RowAction.SUGGEST && action == failedAction) dismissFailure()
                     val suggested = result.value as? String
                     if (

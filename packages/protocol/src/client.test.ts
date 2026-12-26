@@ -189,6 +189,7 @@ describe("client connection", () => {
           "manual-wake",
           "suggest-name",
           "delete-session",
+          "delete-session-files",
           "session-move",
           "session-move-history",
           "missions",
