@@ -7,10 +7,10 @@ import { useSource, type Agent } from "../sessions";
 import { Line } from "../schedules";
 
 /** The agent and model new sessions start with here, and the agents there are. */
-export function useStartingAgent() {
+export function useStartingAgent(page = "missions") {
   const source = useSource();
   const { list, reload } = useOfferedAgents(source);
-  useListAgentsWhenShown(source, "missions");
+  useListAgentsWhenShown(source, page);
   const agents = list.status === "listed" ? list.agents : null;
   const preset = usePreset(source, agents);
   const choice = agents && startingChoice(agents, undefined, preset);

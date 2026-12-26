@@ -212,7 +212,10 @@ function AppContent({
   const target = defaultMachine(state?.filter, state?.machines);
   const newTarget = useNewMachine();
   const open =
-    view.kind === "schedules" || view.kind === "mission" || (view.kind === "forge" && view.machine)
+    view.kind === "webhooks" ||
+    view.kind === "schedules" ||
+    view.kind === "mission" ||
+    (view.kind === "forge" && view.machine)
       ? view.machine
       : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const notice = useAppNotice(source, forge, desktop, open);

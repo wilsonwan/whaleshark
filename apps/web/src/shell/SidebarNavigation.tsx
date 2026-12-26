@@ -1,5 +1,7 @@
 import { Button } from "@base-ui/react/button";
-import { Anvil, CalendarClock, type LucideIcon } from "lucide-react";
+import { useWebhooksEntry } from "./webhooks-entry";
+import { Fragment } from "react";
+import { Anvil, Webhook, CalendarClock, type LucideIcon } from "lucide-react";
 import { commandById, runCommand } from "../commands/registry";
 import type { ReactNode } from "react";
 import { useReviewCount } from "../forge";
@@ -33,31 +35,45 @@ export const sidebarEntryLooks: Record<
   },
 };
 
+const pageLooks = {
+  ...sidebarEntryLooks,
+  webhooks: {
+    name: "Webhooks",
+    icon: Webhook,
+    command: "webhooks.open",
+    shows: (view: View) => view.kind === "webhooks",
+  },
+};
 export function SidebarNavigation({ view }: { view: View }) {
   const { run, inOne } = useOpenRuns(view);
+  const webhooks = useWebhooksEntry(view);
   const waits = run?.state === "needs-you";
   const entries = useSidebarEntries().filter(
     ({ id, shown }) => shown || (id === "automations" && waits),
   );
-  if (!entries.length) return null;
+  const beside = entries.some(({ id }) => id === "automations");
+  if (!entries.length && !webhooks) return null;
   return (
     <nav aria-label="Pages" className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 flex-col">
       {entries.map(({ id }) =>
         id === "forge" ? (
           <ForgeEntry key={id} view={view} />
         ) : id === "automations" ? (
-          <Entry
-            key={id}
-            id={id}
-            view={view}
-            open={inOne}
-            says={run && runWords[run.state]}
-            end={run && <Dot look={waits ? "asks" : "working"} />}
-          />
+          <Fragment key={id}>
+            <Entry
+              id={id}
+              view={view}
+              open={inOne}
+              says={run && runWords[run.state]}
+              end={run && <Dot look={waits ? "asks" : "working"} />}
+            />
+            {webhooks && <Entry id="webhooks" view={view} />}
+          </Fragment>
         ) : (
           <Entry key={id} id={id} view={view} />
         ),
       )}
+      {webhooks && !beside && <Entry id="webhooks" view={view} />}
     </nav>
   );
 }
@@ -80,18 +96,18 @@ function ForgeEntry({ view }: { view: View }) {
 function Entry({
   id,
   view,
-  open = sidebarEntryLooks[id].shows(view),
+  open = pageLooks[id].shows(view),
   says,
   end,
 }: {
-  id: SidebarEntryId;
+  id: keyof typeof pageLooks;
   view: View;
   open?: boolean;
   /** What `end` shows, in words. */
   says?: string;
   end?: ReactNode;
 }) {
-  const { name, icon: Icon, command } = sidebarEntryLooks[id];
+  const { name, icon: Icon, command } = pageLooks[id];
   return (
     <Button
       aria-current={open ? "page" : undefined}

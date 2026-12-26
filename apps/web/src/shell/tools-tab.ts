@@ -57,6 +57,7 @@ export function hideToolsPane() {
 
 const ownPane: ReadonlySet<View["kind"]> = new Set([
   "forge",
+  "webhooks",
   "schedules",
   "missions",
   "mission",

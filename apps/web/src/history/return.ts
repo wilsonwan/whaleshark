@@ -19,6 +19,7 @@ const fieldsOf = {
   "coming-soon": ["feature"],
   session: ["id"],
   project: ["id"],
+  webhooks: ["machine"],
   schedules: ["machine"],
   missions: [],
   mission: ["machine", "id"],
@@ -53,7 +54,7 @@ function reachable(view: View, state: SourceState | undefined) {
     return state?.projects.some(({ id, sharedKey }) =>
       [id, `shared:${sharedKey}`].includes(view.id),
     );
-  if (view.kind === "schedules" || view.kind === "mission")
+  if (view.kind === "webhooks" || view.kind === "schedules" || view.kind === "mission")
     return state?.machines.some(({ id }) => id === view.machine);
   if (view.kind === "forge" && view.project)
     return state?.projects.some(({ id }) => id === view.project);

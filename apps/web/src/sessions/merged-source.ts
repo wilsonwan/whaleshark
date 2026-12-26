@@ -425,6 +425,7 @@ export function mergedSource(
     return {
       ...bind(scoped, id),
       canWriteTitles: (agent) => part?.source.canWriteTitles?.(agent) ?? false,
+      webhooks: part?.source.webhooks,
       schedules: part?.source.schedules,
       missions: part?.source.missions,
       favorites: part?.source.favorites,

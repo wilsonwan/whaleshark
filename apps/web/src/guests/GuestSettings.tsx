@@ -1,5 +1,5 @@
 import type { GuestAudience, GuestsOutside } from "@whaleshark/protocol";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { GuideLink } from "../help";
 import { sessionTitle, useSourceState } from "../sessions";
 import { SettingsGroup, SettingsRow } from "../settings";
@@ -12,6 +12,7 @@ import { GuestList } from "./GuestList";
 import type { Guest } from "./links";
 import { guide, linksSetting } from "./words";
 
+type Access = { letIn: (to: GuestAudience, name?: string) => void; retry: () => void };
 type Act = (act: () => Promise<{ problem: string } | { value: unknown }>) => Promise<void>;
 
 /** Who may look in on sessions, on the page of the hub that serves them. */
@@ -47,7 +48,13 @@ export function GuestSettings() {
       {state.on ? (
         <>
           {state.outside ? (
-            <Outside now={now} outside={state.outside} name={nameOf(used) ?? "the hub"} act={act} />
+            <Outside
+              count={picture.guests.length}
+              outside={state.outside}
+              name={nameOf(used) ?? "the hub"}
+              letIn={(to, name) => void act(() => links.letIn(to, name))}
+              retry={() => void act(() => links.lookAgain())}
+            />
           ) : null}
           <All now={now} />
           {state.outside?.signedIn ? <SignOut now={now} act={act} /> : null}
@@ -57,64 +64,70 @@ export function GuestSettings() {
   );
 }
 
-function Outside({
-  now: { links, picture },
+export function Outside({
+  count,
+  webhooks = false,
   outside,
   name,
-  act,
+  letIn,
+  retry,
 }: {
-  now: GuestsNow;
+  count?: number;
+  webhooks?: boolean;
   outside: GuestsOutside;
   name: string;
-  act: Act;
-}) {
+} & Access) {
+  const audience = useId();
   const [asked, setAsked] = useState<Exclude<GuestAudience, "here">>();
   const wasJoined = outside.signedIn || outside.name !== undefined || outside.to !== "here";
   const choose = (to: GuestAudience) => {
     if (to === "here" || wasJoined) {
       setAsked(undefined);
-      if (to !== outside.to) void act(() => links.letIn(to));
+      if (to !== outside.to) letIn(to);
     } else setAsked(to);
   };
   return (
     <div className="flex flex-col gap-3 px-3.5 py-2">
-      <span id="guest-audience" className="text-ui">
-        Who can open them
+      <span id={audience} className="text-ui">
+        {webhooks ? "Who can reach the hub" : "Who can open them"}
       </span>
       <RadioGroup
-        aria-labelledby="guest-audience"
+        aria-labelledby={audience}
         value={asked ?? outside.to}
         onValueChange={choose}
         options={[
           { value: "here", label: `On ${name}` },
           { value: "network", label: "My Tailscale network" },
-          { value: "anyone", label: "Anyone with the link" },
+          { value: "anyone", label: webhooks ? "Anyone with the address" : "Anyone with the link" },
         ]}
       />
-      {picture.guests.length && asked === undefined ? (
+      {count && asked === undefined ? (
         <p className="text-small text-muted">Another choice ends the links below.</p>
       ) : null}
       {asked ? (
         <div className="flex flex-col items-start gap-2 text-ui">
           <p>
             A small program of about 7 MB is then fetched to {name}. It joins your own Tailscale
-            network as a device of its own, and is open only while a guest link lives.
+            network as a device of its own, and is open only while{" "}
+            {webhooks ? "webhooks and at least one webhook are on." : "a guest link lives."}
             {asked === "anyone"
-              ? " Strangers can then reach the door of the page, but they see nothing without a link."
+              ? webhooks
+                ? " Anyone can send a request. Each delivery needs a signature."
+                : " Strangers can then reach the door of the page, but they see nothing without a link."
               : ""}
           </p>
           <Button
             variant="primary"
             onClick={() => {
               setAsked(undefined);
-              void act(() => links.letIn(asked));
+              letIn(asked);
             }}
           >
             Go on
           </Button>
         </div>
       ) : (
-        <Way outside={outside} links={links} act={act} />
+        <Way outside={outside} letIn={letIn} retry={retry} />
       )}
     </div>
   );
@@ -129,13 +142,11 @@ const tones: Partial<Record<GuestsOutside["is"], string>> = {
 /** How the way in from outside stands, with the one thing that the person can do for it. */
 function Way({
   outside: { to, is, text, link, confirm, name, notes },
-  links,
-  act,
+  letIn,
+  retry,
 }: {
   outside: GuestsOutside;
-  links: GuestsNow["links"];
-  act: Act;
-}) {
+} & Access) {
   const said = is === "on" && name !== undefined ? `Open at ${name}` : text;
   return (
     <div className="flex flex-col items-start gap-2 empty:hidden">
@@ -148,10 +159,10 @@ function Way({
         <>
           <code className="font-code text-code select-text wrap-anywhere">{confirm}</code>
           <span className="flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => void act(() => links.letIn(to, confirm))}>
+            <Button variant="primary" onClick={() => letIn(to, confirm)}>
               Use this name
             </Button>
-            <Button onClick={() => void act(() => links.letIn("here"))}>Not now</Button>
+            <Button onClick={() => letIn("here")}>Not now</Button>
           </span>
         </>
       ) : null}
@@ -160,9 +171,7 @@ function Way({
           Open Tailscale
         </ButtonLink>
       ) : null}
-      {is === "stopped" ? (
-        <Button onClick={() => void act(() => links.lookAgain())}>Try again</Button>
-      ) : null}
+      {is === "stopped" ? <Button onClick={retry}>Try again</Button> : null}
       {notes.map((note) => (
         <p
           key={note.text}

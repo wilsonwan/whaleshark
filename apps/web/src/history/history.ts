@@ -7,6 +7,7 @@ export type View =
   | { kind: "settings" }
   | { kind: "usage" }
   | { kind: "coming-soon"; feature: ComingSoonFeature }
+  | { kind: "webhooks"; machine: string; id?: string }
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "missions" }
   | { kind: "mission"; machine: string; id: string }
@@ -59,6 +60,8 @@ export function sameView(a: View, b: View) {
       a.origin?.session === b.origin?.session &&
       a.origin?.url === b.origin?.url
     );
+  if (a.kind === "webhooks")
+    return b.kind === "webhooks" && a.machine === b.machine && a.id === b.id;
   if (a.kind === "schedules")
     return b.kind === "schedules" && a.machine === b.machine && a.id === b.id;
   if (a.kind === "project") return b.kind === "project" && a.id === b.id;

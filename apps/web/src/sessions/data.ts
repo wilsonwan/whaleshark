@@ -488,6 +488,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
   forgeSignIn: (...args: T) => ForgeSignInSource | null;
+  webhooks?: import("../webhooks").Webhooks;
   schedules?: import("../schedules/source").Schedules;
   missions?: import("./mission-store").Missions;
   /** Absent from a source whose favorite models stay in the browser. */
