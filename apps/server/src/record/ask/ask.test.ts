@@ -313,6 +313,89 @@ test("since takes a version and the last change of version", async () => {
   expect(unknown.err).toContain("0.0.1, 0.0.2");
 });
 
+function uploadConnectionFailure(record: Recorder, start: number) {
+  const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+  record.add(
+    "app_connect",
+    { "error.type": "timeout" },
+    { trace, span: "0000000000000001", start, end: start + 1000 },
+  );
+}
+
+test("a connection failure uploaded after an update cannot move the update earlier", async () => {
+  const old = open("0.0.1");
+  work(old, "server_run", {}, 100);
+  await old.close();
+  const start = now;
+  now += hour;
+  const update = now;
+  const record = open("0.0.2");
+  const run = record.start("server_run");
+  now += 1000;
+  uploadConnectionFailure(record, start);
+  run.end();
+  await record.close();
+  now += 1;
+  expect(json("summary", "--since", "0.0.2")).toMatchObject({
+    since: iso(start),
+    failures: [{ operation: "app_connect" }],
+  });
+  expect(json("summary", "--since", "update")).toMatchObject({ since: iso(update), failures: [] });
+});
+
+test("since update keeps failures recorded after recording resumes before a restart", async () => {
+  const record = open();
+  record.start("server_run");
+  record.keep(false);
+  await record.flushed();
+  record.keep(true);
+  const attempt = now;
+  now += hour;
+  const first = now;
+  work(record, "git", push, 600, { "error.type": "timeout" });
+  await record.close();
+  now += hour;
+  const restart = open();
+  const run = restart.start("server_run");
+  uploadConnectionFailure(restart, attempt);
+  run.end();
+  await restart.close();
+  now += 1;
+  expect(json("summary", "--since", "update")).toMatchObject({
+    since: iso(first),
+    failures: [{ operation: "git" }],
+  });
+});
+
+test("since update leaves out failures before a rollback and ignores restarts", async () => {
+  const first = now;
+  const old = open("0.0.1");
+  work(old, "server_run", {}, 100);
+  await old.close();
+  now += hour;
+  const next = open("0.0.2");
+  const run = next.start("server_run");
+  work(next, "git", push, 600, { "error.type": "timeout" });
+  run.end();
+  await next.close();
+  now += hour;
+  const rollback = now;
+  for (let index = 0; index < 2; index++) {
+    const record = open("0.0.1");
+    work(record, "server_run", {}, 100);
+    await record.close();
+    now += hour;
+  }
+  expect(json("summary", "--since", "0.0.1")).toMatchObject({
+    since: iso(first),
+    failures: [{ operation: "git" }],
+  });
+  expect(json("summary", "--since", "update")).toMatchObject({
+    since: iso(rollback),
+    failures: [],
+  });
+});
+
 test("damaged lines are left out and counted, and pieces put aside are read", async () => {
   const record = open("0.0.1", 2000);
   for (let index = 0; index < 10; index++) {

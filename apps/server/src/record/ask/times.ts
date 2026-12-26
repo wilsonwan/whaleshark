@@ -1,4 +1,4 @@
-import type { Recording } from "./recording.ts";
+import type { RecordedEvent, Recording } from "./recording.ts";
 
 const units = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 const duration = /^(\d{1,4})([mhd])$/;
@@ -26,6 +26,23 @@ function firstStarts(recording: Recording): { version: string; time: number }[] 
   return [...first].map(([version, time]) => ({ version, time })).sort((a, b) => a.time - b.time);
 }
 
+function lastUpdate(recording: Recording): number | undefined {
+  let start: RecordedEvent | undefined;
+  for (let index = recording.events.length - 1; index >= 0; index--) {
+    const event = recording.events[index]!;
+    if (event.name !== "server_run.started" || event.version === undefined) continue;
+    if (start && start.version !== event.version) return start.time;
+    start = event;
+  }
+  if (!start) return firstStarts(recording).at(-1)?.time;
+  const { version, time } = start;
+  const first = recording.events.find((event) => event.version === version);
+  const span = recording.spans.find(
+    (entry) => entry.version === version && !entry.operation.startsWith("app_"),
+  );
+  return Math.min(first?.time ?? time, span?.start ?? time);
+}
+
 /** The time that a person or a script named, in milliseconds since 1970, or what is wrong with it. */
 export function timeOf(
   text: string,
@@ -34,10 +51,8 @@ export function timeOf(
 ): number | { error: string } {
   const back = durationMs(text);
   if (back !== undefined) return now - back;
-  if (text === "update") {
-    const last = firstStarts(recording).at(-1);
-    return last?.time ?? { error: "The record does not say which version ran." };
-  }
+  if (text === "update")
+    return lastUpdate(recording) ?? { error: "The record does not say which version ran." };
   if (isoShape.test(text)) {
     const time = Date.parse(text);
     if (!Number.isNaN(time)) return time;
