@@ -41,7 +41,7 @@ const stateNames: Record<string, string> = {
   cancelled: "Cancelled",
   skipped: "Skipped",
   "timed-out": "Timed out",
-  "needs-action": "Needs action",
+  "needs-action": "Waits for your yes",
   neutral: "Neutral",
 };
 const stateTones: Record<string, string> = {
@@ -54,6 +54,7 @@ const stateTones: Record<string, string> = {
   failed: linkColors.closed,
   "timed-out": linkColors.closed,
   running: "text-working",
+  "needs-action": "text-appr-badge-fg",
 };
 /** The state of an item as a word. An open pull request has none: it wants to merge. */
 export function StateWord({ row }: { row: Row }) {

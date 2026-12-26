@@ -27,6 +27,7 @@ import type { Row } from "./navigation";
 import { isReady, stateWords } from "./row-words";
 
 export function resultTone(result: string | null) {
+  if (result === "needs-action") return "text-appr-badge-fg";
   return result === "passed" || result === "approved"
     ? linkColors.open
     : result === "failed" || result === "timed-out" || result === "changes-requested"

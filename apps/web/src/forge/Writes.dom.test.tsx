@@ -268,6 +268,68 @@ describe("issue and run writes", () => {
     await confirm();
     expect(remove).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 2, child: 6 });
   });
+  test("a run from an older server has no way to approve", async () => {
+    const forge = setup();
+    const result = await forge.run({ run: "1005" });
+    if (!result.ok) throw new Error();
+    delete result.value.run.approval;
+    vi.spyOn(forge, "run").mockResolvedValue(result);
+    await command("runs");
+    await click(row(1005));
+    expect(region().textContent).toContain("Waits for your yes");
+    expect(region().textContent).not.toContain("Let it run");
+  });
+
+  test("only a reviewed fork commit can start, with no success notice", async () => {
+    const forge = setup();
+    const result = await forge.run({ run: "1002" });
+    if (!result.ok) throw new Error();
+    const approval = {
+      login: "bay",
+      fork: "bay/widget",
+      number: 42,
+      files: [".github/workflows/build.yml"],
+    };
+    const held = {
+      ...result.value.run,
+      result: "needs-action" as const,
+      canRerun: false,
+      approval,
+    };
+    const read = vi.spyOn(forge, "run").mockResolvedValue(ok({ ...result.value, run: held }));
+    const send = vi.spyOn(forge, "approveRun").mockResolvedValue(ok({ run: held }));
+    await command("runs");
+    await click(row(1002));
+    expect(region().textContent).toContain("Waits for your yes");
+    for (const word of ["PR #42", "@bay", "bay/widget", ...approval.files])
+      expect(region().textContent).toContain(word);
+    await press("Let it run");
+    const dialog = screen.getByRole("dialog");
+    for (const word of [
+      "@bay",
+      "bay/widget",
+      "Commit · " + held.headCommit,
+      ...approval.files,
+      "minutes",
+      "workflows allow",
+    ])
+      expect(dialog.textContent).toContain(word);
+    expect(send).not.toHaveBeenCalled();
+    const newer = { ...held, headCommit: "b".repeat(40), approval: { ...approval, files: [] } };
+    read.mockResolvedValue(ok({ ...result.value, run: newer }));
+    await confirm();
+    expect(send).not.toHaveBeenCalled();
+    await press("Let it run");
+    expect(screen.getByRole("dialog").textContent).toContain("No changes in .github.");
+    await confirm();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      run: "1002",
+      headCommit: newer.headCommit,
+    });
+    expect(region().textContent).not.toContain("accepted");
+  });
+
   test("a failed run reruns by its opaque id once per click, and cancel asks with workflow and attempt, never on dismissal", async () => {
     const forge = await open(1002);
     const result = await forge.run({ run: "1002" });

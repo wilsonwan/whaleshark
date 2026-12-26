@@ -15,7 +15,8 @@ import {
 } from "./forge-github-issue.ts";
 import { comment, commentBody, invalid, number, sameRepository, time } from "./forge-github-map.ts";
 import { GitHubReads } from "./forge-github-reads.ts";
-import { readRunSummary } from "./forge-github-runs.ts";
+import { approvalTarget } from "./forge-github-approval.ts";
+import { readRunSummary, runAccess } from "./forge-github-runs.ts";
 import { validRunId } from "./forge-github-runs-map.ts";
 import type { Mutation } from "./forge-run.ts";
 import { changedDestination, checkLogin } from "./forge-write.ts";
@@ -341,6 +342,38 @@ export abstract class GitHubWrites extends GitHubReads {
     request: ForgeWriteRequest,
   ) {
     return this.#run(repo, id, failedOnly ? "rerun-failed-jobs" : "rerun", request);
+  }
+
+  async approveRun(
+    repo: ForgeRepository,
+    id: string,
+    headCommit: string,
+    request: ForgeWriteRequest,
+  ) {
+    const path = pathOf(repo);
+    const { summary, write, source } = await runAccess(this.runner, path, id, request);
+    if (!write)
+      throw new MethodError(
+        errorCode.forgeNoPermission,
+        "This GitHub sign-in may not let the run start.",
+      );
+    if (
+      summary.headCommit !== headCommit ||
+      !(await approvalTarget(this.runner, path, request, summary, source))
+    )
+      throw new MethodError(
+        errorCode.forgeConflict,
+        "The run or pull request changed. Check the latest commit before you let it run.",
+      );
+    await this.runner.api(
+      request,
+      "approveRun",
+      path + "/actions/runs/" + id + "/approve",
+      () => undefined,
+      undefined,
+      this.mutation(repo, request, "POST", 201, true),
+    );
+    return summary;
   }
 
   cancelRun(

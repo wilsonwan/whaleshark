@@ -47,6 +47,7 @@ internal val announcedFeatures =
         "new-folder",
         "review-requests",
         "github-repositories",
+        "github-run-approval",
         "shared-projects",
         "project-places",
         "project-choices",

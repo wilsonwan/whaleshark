@@ -54,6 +54,7 @@ export interface ForgeRepository {
 }
 
 export interface Check {
+  approvalRun?: string;
   run?: string;
   job?: string;
   name: string;
@@ -65,6 +66,7 @@ export interface Check {
 }
 
 export interface Checks {
+  held?: number;
   summary: "none" | "pending" | "passed" | "failed";
   counts: Record<Check["state"], number>;
   items: Check[];
@@ -301,6 +303,12 @@ export interface Forge {
     repository: ForgeRepository,
     runId: string,
     input: { failedOnly: boolean },
+    request: ForgeWriteRequest,
+  ): Promise<ForgeRunSummary>;
+  approveRun(
+    repository: ForgeRepository,
+    run: string,
+    headCommit: string,
     request: ForgeWriteRequest,
   ): Promise<ForgeRunSummary>;
   cancelRun(

@@ -67,6 +67,7 @@ function fixture() {
     addSubIssue: async () => issue.subIssues!,
     removeSubIssue: async () => issue.subIssues!,
     rerunRun: async () => run,
+    approveRun: async () => run,
     cancelRun: async () => run,
     addLineComment: async () => issue.commentPage.items[0]!,
     reply: async () => issue.commentPage.items[0]!,
@@ -183,6 +184,7 @@ test("each write reaches the selected forge once on the request used to check th
     "addSubIssue",
     "removeSubIssue",
     "rerunRun",
+    "approveRun",
     "cancelRun",
     "addLineComment",
     "reply",
@@ -217,6 +219,7 @@ test("each write reaches the selected forge once on the request used to check th
     await write["forge.addSubIssue"]({ ...item, child: 1 });
     await write["forge.removeSubIssue"]({ ...item, child: 1 });
     await write["forge.rerunRun"]({ ...destination, run: "1", failedOnly: true });
+    await write["forge.approveRun"]({ ...destination, run: "1", headCommit: "a".repeat(40) });
     await write["forge.cancelRun"]({ ...destination, run: "1" });
     const commit = "a".repeat(40);
     await write["forge.lineComment"]({

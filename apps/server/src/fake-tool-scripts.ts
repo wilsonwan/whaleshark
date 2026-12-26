@@ -363,6 +363,13 @@ export const toolScripts: Record<string, ToolScript> = {
     );
   },
 
+  async "tools-forge-approval"(player, tools) {
+    await tools.call("find_tools", { query: "ci_logs ci_approve" });
+    await tools.call("ci_logs", { run: "97" });
+    await tools.call("ci_approve", { run: "97", headCommit: "a".repeat(40) });
+    await player.emit(done);
+  },
+
   async "tools-forge-write"(player, tools) {
     for (const query of ["issue", "pull_request", "ci_rerun"])
       await tools.call("find_tools", { query });

@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { runPath } from "../apps/server/src/forge-runs-test-support";
+import { runPath, detail, path, run } from "../apps/server/src/forge-runs-test-support";
 import {
   answers,
   changes,
@@ -25,7 +25,7 @@ import { connectDesktop, live } from "./desktop-support";
 
 useSessionServers();
 
-test("the desktop creates an issue, comments once and requests a rerun of only failed jobs", async () => {
+test("the desktop creates an issue, comments once, reruns failed jobs and lets a fork run start", async () => {
   const { gh, env } = prepare();
   gh.answer({}, answers);
   await start("sessions", { ...env, TMPDIR: root, WHALESHARK_TERMINAL_HOST: "detached" });
@@ -61,6 +61,51 @@ test("the desktop creates an issue, comments once and requests a rerun of only f
       { method: "POST", endpoint: runPath + "/rerun-failed-jobs", body: null },
     ]);
     expect(gh.api().filter((call) => call.args[1] === runPath)).toHaveLength(1);
+    const fork = { full_name: "bay/widget" };
+    gh.answer(
+      {},
+      {
+        ...answers,
+        ...detail,
+        [runPath]: { json: { ...run, conclusion: "action_required", head_repository: fork } },
+        [path + "/pulls/42"]: {
+          json: {
+            number: 42,
+            state: "open",
+            user: { login: "bay" },
+            head: { repo: fork, sha: run.head_sha },
+            changed_files: 1,
+          },
+        },
+        [path + "/pulls/42/files?per_page=100&page=1"]: {
+          json: [
+            {
+              filename: ".github/workflows/build.yml",
+              status: "added",
+              additions: 1,
+              deletions: 0,
+            },
+          ],
+        },
+        ["POST " + runPath + "/approve"]: { status: 201, json: {} },
+      },
+    );
+    const shown = await forge.run({ run: "97", refresh: true });
+    if (!shown.ok) throw Error(shown.failure.message);
+    expect(shown.value.run.approval).toEqual({
+      login: "bay",
+      fork: "bay/widget",
+      number: 42,
+      files: [".github/workflows/build.yml"],
+    });
+    expect(
+      await forge.approveRun({ ...destination, run: "97", headCommit: shown.value.run.headCommit }),
+    ).toMatchObject({ ok: true });
+    expect(changes(gh).at(-1)).toEqual({
+      method: "POST",
+      endpoint: runPath + "/approve",
+      body: null,
+    });
   } finally {
     desktop.close();
   }

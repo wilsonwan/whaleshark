@@ -46,6 +46,9 @@ On an open pull request of yours or one you can write to, press **Ask for a revi
 reviewers, choose people or teams, then press it again to notify them on GitHub. Beside a name,
 press **Take back** while you wait or **Ask again** after a review.
 
+When a check says **Waits for your yes**, open the run and choose **Let it run** if you have write access.
+Check who sent it, the fork and the changes in `.github` first, as a new commit needs a new yes.
+
 In the desktop app, **PRs**, **Issues** and **Runs** are lists. What waits for you comes first, then
 what is yours, then the rest, and at the end what was merged or closed last. Each filter that is on
 stands under the search. Press it to clear it.

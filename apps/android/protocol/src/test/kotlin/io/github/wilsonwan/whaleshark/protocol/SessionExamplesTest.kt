@@ -1084,6 +1084,7 @@ class SessionExamplesTest {
                 "forge.addSubIssue",
                 "forge.removeSubIssue",
                 "forge.rerunRun",
+                "forge.approveRun",
                 "forge.cancelRun",
                 "forge.account",
                 "forge.issues",
@@ -1715,6 +1716,7 @@ class SessionExamplesTest {
                 "forge.addSubIssue",
                 "forge.removeSubIssue",
                 "forge.rerunRun",
+                "forge.approveRun",
                 "forge.cancelRun",
                 "forge.account",
                 "forge.issues",
@@ -1829,6 +1831,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
         "forge.addSubIssue",
         "forge.removeSubIssue",
         "forge.rerunRun",
+        "forge.approveRun",
         "forge.cancelRun" -> {
             val r = p.obj("repository")
             val d =
@@ -1907,6 +1910,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.setAssignees" -> d.assignees(number(), names("assignees"))
                 "forge.setMilestone" -> d.milestone(number(), n("milestone"))
                 "forge.rerunRun" -> d.rerun(p.str("run"), p.flag("failedOnly"))
+                "forge.approveRun" -> d.approveRun(p.str("run"), p.str("headCommit"))
                 "forge.cancelRun" -> d.cancel(p.str("run"), p.num("expectedAttempt"))
                 else -> d.child(number(), p.num("child").toInt(), name == "forge.removeSubIssue")
             }

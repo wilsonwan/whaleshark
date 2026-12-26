@@ -524,6 +524,8 @@ class ForgeStore(
                                 key,
                                 milestone = issue?.milestone?.number?.toString().orEmpty(),
                             )
+                        ForgeOperation.APPROVE_RUN ->
+                            ForgeForm(key, commit = checkNotNull(selected.run).summary.headCommit)
                         ForgeOperation.REMOVE -> {
                             if (issue?.subIssueItems?.none { it.number == child } != false) return
                             ForgeForm(key, related = child.toString())
@@ -872,7 +874,8 @@ class ForgeStore(
                         )
                         .joinToString("\n")
                 is AcceptedRun ->
-                    if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
+                    if (form.action == ForgeOperation.APPROVE_RUN) null
+                    else if (form.action == ForgeOperation.CANCEL) "Cancellation request accepted."
                     else "Rerun request accepted."
                 is ReviewRequestsChanged -> null
                 is Updating -> "Updating the branch on GitHub."
@@ -1566,7 +1569,8 @@ class ForgeStore(
     fun check(check: ForgeCheck, then: CheckFollow = CheckFollow.NONE) {
         if (!canReadChild() || selected.runId != null) return
         val id = check.run ?: return
-        if (check.job == null || selected.pull?.checks?.contains(check) != true) return
+        if (check.job == null && check.result != "needs-action") return
+        if (selected.pull?.checks?.contains(check) != true) return
         retireProposal()
         view = view.copy(visit = view.visit + 1, question = null)
         cancel(Part.RUN, Part.LOG, Part.MATCHES)

@@ -71,18 +71,32 @@ function Row({
 function CheckLine({ check, repository }: { check: Check; repository: string }) {
   const { view } = useForge();
   const { rerunFailed, disabled } = useContext(ItemEdits);
-  const Icon = checkIcons[check.state];
+  const held = check.result === "needs-action";
+  const approvalRun = check.approvalRun ?? check.run;
+  const Icon = held ? NeedsYou : checkIcons[check.state];
   const href = githubAddress(check.url);
   const took = elapsed(check.startedAt, check.completedAt);
   return (
     <li className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2 text-small">
-        <Icon aria-label={check.state} className={"size-3.5 shrink-0 " + checkTones[check.state]} />
+        <Icon
+          aria-label={held ? "Waits for your yes" : check.state}
+          className={"size-3.5 shrink-0 " + (held ? "text-appr-badge-fg" : checkTones[check.state])}
+        />
         <span className="min-w-0 flex-1 truncate">
           <Revealed controls text={check.name} />
         </span>
-        {took && <span className="shrink-0 text-muted">{took}</span>}
-        {check.run && check.job ? (
+        {held && <span className="text-appr-badge-fg">Waits for your yes</span>}
+        {!held && took && <span className="shrink-0 text-muted">{took}</span>}
+        {held && approvalRun ? (
+          <Button
+            size="small"
+            variant="quiet"
+            onClick={() => showView({ ...listFor(view, "runs"), repository, item: approvalRun })}
+          >
+            Open run
+          </Button>
+        ) : check.run && check.job ? (
           <Button
             size="small"
             variant="quiet"
@@ -100,7 +114,7 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
             </a>
           )
         )}
-        {check.state === "failed" && check.run && rerunFailed && (
+        {!held && check.state === "failed" && check.run && rerunFailed && (
           <Button
             size="small"
             variant="quiet"
@@ -112,7 +126,7 @@ function CheckLine({ check, repository }: { check: Check; repository: string }) 
           </Button>
         )}
       </div>
-      {check.state === "failed" && check.job && <Excerpt job={check.job} />}
+      {!held && check.state === "failed" && check.job && <Excerpt job={check.job} />}
     </li>
   );
 }
@@ -161,9 +175,11 @@ function Checks({
   repository: string;
   fix?: () => void;
 }) {
-  const { passed, failed, pending, skipped } = checks.counts;
-  const total = passed + failed + pending + skipped;
-  const [open, setOpen] = useState(failed > 0);
+  const { passed, failed: unsuccessful, pending, skipped } = checks.counts;
+  const held = checks.held ?? checks.items.filter((c) => c.result === "needs-action").length;
+  const failed = Math.max(0, unsuccessful - held);
+  const total = passed + unsuccessful + pending + skipped;
+  const [open, setOpen] = useState(unsuccessful > 0);
   const [showPassed, setShowPassed] = useState(false);
   if (!total && !checks.items.length) return null;
   const items = checks.items.slice(0, 100);
@@ -175,19 +191,27 @@ function Checks({
     ? total === 1
       ? "1 check failed"
       : `${failed} of ${total} checks failed`
-    : pending
-      ? `${pending} of ${total} checks running`
-      : total === 1
-        ? "1 check passed"
-        : `All ${total} checks passed`;
-  const Icon = failed ? CircleX : pending ? CircleDot : CircleCheck;
-  const tone = failed ? checkTones.failed : pending ? checkTones.pending : checkTones.passed;
+    : held
+      ? "Waits for your yes"
+      : pending
+        ? `${pending} of ${total} checks running`
+        : total === 1
+          ? "1 check passed"
+          : `All ${total} checks passed`;
+  const Icon = failed ? CircleX : held ? NeedsYou : pending ? CircleDot : CircleCheck;
+  const tone = failed
+    ? checkTones.failed
+    : held
+      ? "text-appr-badge-fg"
+      : pending
+        ? checkTones.pending
+        : checkTones.passed;
   return (
     <Row
       icon={<Icon aria-hidden className={tone} />}
       title={title}
       detail={
-        finished && last > 0 ? (
+        !held && finished && last > 0 ? (
           <span title={date(last)}>Finished {agoText(last, Date.now())}</span>
         ) : undefined
       }
@@ -212,6 +236,7 @@ function Checks({
           <p className="flex gap-2 text-small text-muted">
             {passed > 0 && <span className={checkTones.passed}>{passed} passed</span>}
             {failed > 0 && <span className={checkTones.failed}>{failed} failed</span>}
+            {held > 0 && <span className="text-appr-badge-fg">{held} waiting</span>}
             {pending > 0 && <span>{pending} pending</span>}
             {skipped > 0 && <span>{skipped} skipped</span>}
           </p>

@@ -63,6 +63,7 @@ export function createForgeServerSource(
     addSubIssue: (p) => request("forge.addSubIssue", { ...p, target }, true),
     removeSubIssue: (p) => request("forge.removeSubIssue", { ...p, target }, true),
     rerunRun: (p) => request("forge.rerunRun", { ...p, target }, true),
+    approveRun: (p) => request("forge.approveRun", { ...p, target }, true),
     cancelRun: (p) => request("forge.cancelRun", { ...p, target }, true),
     account: (p) => request("forge.account", { ...p, forge: "github" }),
     issues: (p) => request("forge.issues", { ...p, target }),

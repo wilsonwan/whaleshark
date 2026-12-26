@@ -17,10 +17,22 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeThread
 import io.github.wilsonwan.whaleshark.protocol.PullDetail
 import io.github.wilsonwan.whaleshark.protocol.PullViewer
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ForgeOverviewTest {
+    @Test
+    fun heldRowsAnnounceTheApproval() {
+        val time = TimeWords(ZoneOffset.UTC, hours24 = false)
+        val checks = ForgeChecks("failed", ForgeCounts(0, 1, 0, 0), held = 1)
+        assertTrue(pull(1).copy(checks = checks).description(time).contains("Waits for your yes"))
+        assertTrue(
+            run("completed", "needs-action").description(time).contains("Waits for your yes")
+        )
+    }
+
     private fun pull(
         number: Int,
         author: String = "someone",
@@ -133,11 +145,15 @@ class ForgeOverviewTest {
         assertEquals("Assigned to you", ForgeOverview.group(issue(4, "me", listOf("me")), read()))
         assertEquals("Yours", ForgeOverview.group(issue(5, "me"), read()))
         assertEquals("Other open", ForgeOverview.group(issue(6, "you"), read()))
+        assertEquals(
+            "Waits for your yes",
+            ForgeOverview.group(run("completed", "needs-action"), read()),
+        )
         assertEquals("Running", ForgeOverview.group(run("queued", null), read()))
         assertEquals("Failed", ForgeOverview.group(run("completed", "timed-out"), read()))
         assertEquals("Earlier", ForgeOverview.group(run("completed", "passed"), read()))
         assertEquals(
-            listOf("Running", "Failed", "Earlier"),
+            listOf("Waits for your yes", "Running", "Failed", "Earlier"),
             ForgeOverview.groups(ForgeTab.RUNS),
         )
     }
@@ -215,6 +231,14 @@ class ForgeOverviewTest {
         val failing = detail(pull(1, checks = "failed"), listOf("passed", "failed", "passed"))
         assertEquals("1 of 3 checks failed", checksLine(failing).title)
         assertEquals("check 1", checksLine(failing).detail)
+        val held =
+            failing.copy(
+                checks =
+                    failing.checks.map {
+                        if (it.state == "failed") it.copy(result = "needs-action") else it
+                    }
+            )
+        assertEquals("Waits for your yes", checksLine(held).title)
         val passing = checksLine(detail(pull(1), listOf("passed", "passed")))
         assertEquals("All 2 checks passed", passing.title)
         assertEquals("", passing.detail)

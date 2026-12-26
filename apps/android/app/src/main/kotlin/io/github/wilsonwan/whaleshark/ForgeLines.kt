@@ -43,7 +43,11 @@ internal fun taskState(status: String, result: String?): ForgeState =
                 "failed" -> ForgeState(LineIcons.circleX, "Failed", ColorTokens.statusError)
                 "timed-out" -> ForgeState(LineIcons.circleX, "Timed out", ColorTokens.statusError)
                 "needs-action" ->
-                    ForgeState(LineIcons.circleAlert, "Needs action", ColorTokens.statusApprBadgeFg)
+                    ForgeState(
+                        LineIcons.circleAlert,
+                        "Waits for your yes",
+                        ColorTokens.statusApprBadgeFg,
+                    )
                 "cancelled" -> ForgeState(LineIcons.circleX, "Cancelled", null)
                 "skipped" -> ForgeState(LineIcons.circle, "Skipped", null)
                 else -> ForgeState(LineIcons.circle, "Done", null)

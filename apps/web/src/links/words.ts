@@ -73,7 +73,8 @@ const watchWords: Readonly<Record<string, string>> = {
 
 export function pullFacts(pull: SessionPullLink): Fact[] {
   const { state, checks, conflict, review, reviewRequested, ready, watch } = pull;
-  const { failed, pending } = checks.counts;
+  const { pending } = checks.counts;
+  const failed = checks.counts.failed - (checks.held ?? 0);
   const facts: (Fact | false | undefined | null)[] = [];
   if (state === "merged") facts.push({ text: "Merged", tone: "quiet" });
   else if (state === "closed") facts.push({ text: "Closed", tone: "quiet" });
@@ -81,7 +82,8 @@ export function pullFacts(pull: SessionPullLink): Fact[] {
     facts.push(
       state === "draft" && { text: "Draft", tone: "quiet" },
       conflict && { text: "Conflicts", tone: "failed" },
-      checks.summary === "failed" && {
+      !!checks.held && { text: "Waits for your yes", tone: "attention" },
+      failed > 0 && {
         text: failed === 1 ? "1 check failed" : `${failed} checks failed`,
         tone: "failed",
       },
@@ -106,6 +108,8 @@ export function pullState(pull: SessionPullLink): Fact {
   const { state, checks, conflict, review, reviewRequested, ready } = pull;
   if (state === "merged") return { text: "Merged", tone: "quiet" };
   if (state === "closed") return { text: "Closed", tone: "quiet" };
+  if (checks.held && checks.held === checks.counts.failed)
+    return { text: "Waits for your yes", tone: "attention" };
   if (checks.summary === "failed") return { text: "Checks failed", tone: "failed" };
   if (conflict) return { text: "Conflicts", tone: "failed" };
   if (review === "changes-requested") return { text: "Changes asked for", tone: "attention" };

@@ -244,7 +244,7 @@ export class Missions {
     const of = `It is #${pull.number}.`;
     if (pull.state === "merged" && was.state !== "merged") this.#tell(member, "merged", of);
     else if (pull.state === "closed" && was.state !== "closed") this.#tell(member, "closed", of);
-    else if (pull.checks === "failed" && was.checks !== "failed")
+    else if (pull.failed > (pull.held ?? 0) && was.failed <= (was.held ?? 0))
       this.#tell(member, "checks-failed", of);
   }
 

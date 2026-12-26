@@ -205,10 +205,11 @@ internal fun LeftOutLine(work: GitWork) {
 }
 
 /** Where the checks stand, in one line. */
-internal fun checksWords(summary: String, counts: CheckCounts): String {
+internal fun checksWords(summary: String, counts: CheckCounts, held: Long? = null): String {
+    if (held != null && held == counts.failed) return "Waits for your yes"
     val total = with(counts) { passed + failed + pending + skipped }
     return when (summary) {
-        "failed" -> "${counts.failed} of $total checks failed"
+        "failed" -> "${counts.failed - (held ?: 0)} of $total checks failed"
         "pending" -> "Checks running: ${counts.pending} of $total"
         "passed" ->
             when {
@@ -224,7 +225,9 @@ internal fun checksWords(summary: String, counts: CheckCounts): String {
 @Composable
 internal fun PullLine(pull: LinkedPull, open: (() -> Unit)?) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val state = checkState(pull.checks.summary)
+    val held = pull.checks.held != null && pull.checks.held == pull.checks.counts.failed
+    val state =
+        if (held) taskState("completed", "needs-action") else checkState(pull.checks.summary)
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -252,8 +255,8 @@ internal fun PullLine(pull: LinkedPull, open: (() -> Unit)?) {
                 tint = state.color?.let { LocalWhalesharkColors.current[it] } ?: muted,
             )
             Text(
-                checksWords(pull.checks.summary, pull.checks.counts),
-                color = muted,
+                checksWords(pull.checks.summary, pull.checks.counts, pull.checks.held),
+                color = if (held) state.tint() else muted,
                 style = MaterialTheme.typography.bodySmall,
             )
         }

@@ -31,6 +31,7 @@ export interface PullPlace {
   number: number;
   state: PullRequest["state"];
   checks: PullRequest["checks"]["summary"];
+  waiting?: boolean;
   head: string;
   base: string;
   checkedAt: number;
@@ -80,10 +81,13 @@ function waitsForPerson({ details }: Pick<PullPlace, "details">) {
   return details.review === "changes-requested" || !!details.reviewRequested;
 }
 
-export function urgencyOf(pull: Pick<PullPlace, "state" | "checks" | "details">): Urgency {
+export function urgencyOf(
+  pull: Pick<PullPlace, "state" | "checks" | "details" | "waiting">,
+): Urgency {
   const { checks, details } = pull;
   if (!isOpen(pull)) return "done";
-  if (checks === "failed" || details.mergeable === "conflicting") return "failed";
+  if (details.mergeable === "conflicting") return "failed";
+  if (checks === "failed") return pull.waiting ? "attention" : "failed";
   if ((pull.state === "open" && details.mergeable === "clean") || waitsForPerson(pull))
     return "attention";
   return checks === "pending" ? "running" : "open";

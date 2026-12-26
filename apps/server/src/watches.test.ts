@@ -262,36 +262,61 @@ test("one state read covers both check kinds and submitted lines on older review
   expect(data.comments[2]).toMatchObject({ line: 3, path: "src/file", at: Date.parse(date) });
   expect(data.comments[3]?.path).toBeUndefined();
 });
-test("a failure after the first page displaces a pass and uses the same commit", async () => {
+test("a watched check keeps its approval link and wakes only if it later fails", async () => {
   const gh = standIn(root);
-  const passed = Array.from({ length: 100 }, (_, i) => ({
-    ...failedStatus,
-    id: "p" + i,
-    state: "SUCCESS",
-  }));
-  const counts = {
-    checkRunCountsByState: [
-      { state: "SUCCESS", count: 100 },
-      { state: "FAILURE", count: 1 },
-    ],
-    totalCount: 101,
+  const held = {
+    ...failedRun,
+    conclusion: "ACTION_REQUIRED",
+    url: "https://github.com/acme/widget/actions/runs/97",
   };
-  gh.answer(state(passed, {}, { ...counts, pageInfo: { hasNextPage: true, endCursor: "next" } }), {
-    WatchChecks: repo({
-      nameWithOwner: "acme/widget",
-      object: {
-        oid: sha,
-        statusCheckRollup: { contexts: { ...connection([failedRun]), ...counts } },
-      },
-    }),
+  gh.answer(state([held], {}, { checkRunCountsByState: [{ state: "ACTION_REQUIRED", count: 1 }] }));
+  const refresh = () => gh.forge.watchState(repository, 42, null, gh.request());
+  const reading = await refresh();
+  const w = empty();
+  expect(observe(w, reading, true)).toBe(0);
+  expect(reading.pull.checks).toMatchObject({
+    held: 1,
+    items: [{ result: "needs-action", approvalRun: "97" }],
   });
-  const data = await gh.forge.watchState(repository, 42, null, gh.request());
-  expect(gh.api()).toHaveLength(2);
-  expect(JSON.parse(gh.api()[1]!.input).variables.oid).toBe(sha);
-  expect(data.pull.checks.truncated).toBe(true);
-  expect(data.checks).toHaveLength(100);
-  expect(data.checks[0]?.state).toBe("failed");
+  gh.answer(state([failedRun]));
+  expect(observe(w, await refresh(), true)).toBe(1);
+  expect(w.events).toMatchObject([{ kind: "failure", id: "check" }]);
 });
+
+test.each(["SUCCESS", "ACTION_REQUIRED"])(
+  "a failure after a page of %s takes priority on the same commit",
+  async (stateName) => {
+    const gh = standIn(root);
+    const first = Array.from({ length: 100 }, (_, i) => ({
+      ...failedRun,
+      id: "p" + i,
+      conclusion: stateName,
+    }));
+    const counts = {
+      checkRunCountsByState: [
+        { state: stateName, count: 100 },
+        { state: "FAILURE", count: 1 },
+      ],
+      totalCount: 101,
+    };
+    gh.answer(state(first, {}, { ...counts, pageInfo: { hasNextPage: true, endCursor: "next" } }), {
+      WatchChecks: repo({
+        nameWithOwner: "acme/widget",
+        object: {
+          oid: sha,
+          statusCheckRollup: { contexts: { ...connection([failedRun]), ...counts } },
+        },
+      }),
+    });
+    const data = await gh.forge.watchState(repository, 42, null, gh.request());
+    expect(gh.api()).toHaveLength(2);
+    expect(JSON.parse(gh.api()[1]!.input).variables.oid).toBe(sha);
+    expect(data.pull.checks.truncated).toBe(true);
+    expect(data.checks).toHaveLength(100);
+    expect(data.checks[0]?.id).toBe("check");
+    expect(data.missing).toBe(false);
+  },
+);
 test("after a thousand contexts missing failures are reported without a guessed result", async () => {
   const gh = standIn(root);
   const group = (page: number) =>

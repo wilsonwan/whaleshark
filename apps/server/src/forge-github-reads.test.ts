@@ -158,12 +158,13 @@ test("a null rollup means no checks and unknown states make the row unreadable",
         statusContextCountsByState: [],
       },
     });
-  gh.answer(search([row(null), runs("FAILURE"), runs("FUTURE_STATE")]));
+  gh.answer(search([row(null), runs("FAILURE"), runs("ACTION_REQUIRED"), runs("FUTURE_STATE")]));
   const page = await gh.forge.listPullRequests(repository, {}, null, 30, gh.request());
   expect(page.unreadable).toBe(1);
   expect(page.items.map((p) => p.checks)).toEqual([
     { summary: "none", counts: { passed: 0, failed: 0, pending: 0, skipped: 0 } },
     { summary: "failed", counts: { passed: 0, failed: 2, pending: 0, skipped: 0 } },
+    { summary: "failed", held: 2, counts: { passed: 0, failed: 2, pending: 0, skipped: 0 } },
   ]);
 });
 
@@ -421,9 +422,10 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
     [endpoint + "1"]: checks(Array(100).fill(passed)),
     [endpoint + "2"]: checks(Array(100).fill(passed)),
     [endpoint + "3"]: checks([
-      ...Array(48).fill(passed),
+      ...Array(47).fill(passed),
       { name: "pending", status: "queued" },
       { ...passed, name: points(201), conclusion: "failure" },
+      { ...passed, name: "Waiting", conclusion: "action_required" },
     ]),
   });
   const result = await gh.forge.readPullRequestFull(repository, 42, gh.request());
@@ -436,10 +438,19 @@ test("the last 100 commits, checks across three pages and unresolved threads fro
     commitsTotal: 400,
     mergeMethods: ["merge", "squash"],
     viewer: { canEdit: true, canReview: true, canMerge: true },
-    checks: { summary: "failed", truncated: true, counts: { failed: 1, pending: 1, passed: 248 } },
+    checks: {
+      summary: "failed",
+      truncated: true,
+      held: 1,
+      counts: { failed: 2, pending: 1, passed: 247 },
+    },
     threadsMore: true,
   });
-  expect(result.checks.items.slice(0, 2).map((c) => c.name)).toEqual([points(200), "pending"]);
+  expect(result.checks.items.slice(0, 3).map((c) => c.name)).toEqual([
+    points(200),
+    "Waiting",
+    "pending",
+  ]);
   expect(result.checks.items).toHaveLength(100);
   expect(result.commits).toHaveLength(100);
   expect(result.commits[0]).toMatchObject({ headline: points(300), id: sha, author });

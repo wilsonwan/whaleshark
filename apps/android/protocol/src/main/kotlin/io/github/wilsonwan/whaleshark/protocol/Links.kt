@@ -83,7 +83,7 @@ sealed interface SessionLink {
         get() = key.number
 }
 
-data class LinkChecks(val summary: String, val counts: CheckCounts)
+data class LinkChecks(val summary: String, val counts: CheckCounts, val held: Long? = null)
 
 /** [position] counts from 1 at the bottom of the stack. */
 data class StackPlace(val id: String, val position: Long, val size: Long)
@@ -176,7 +176,14 @@ private fun readPull(f: Fields) =
             head = ref("head"),
             base = ref("base"),
             urgency = linkState(text("urgency", MAX_WORD_LENGTH)),
-            checks = with(fields("checks")) { LinkChecks(checkState("summary"), checkCounts()) },
+            checks =
+                with(fields("checks")) {
+                    LinkChecks(
+                        checkState("summary"),
+                        checkCounts(),
+                        optional("held") { _, _ -> count("held") },
+                    )
+                },
             conflict = orNull("conflict") { _, _ -> boolean("conflict") },
             review = orNull("review") { _, _ -> text("review", MAX_WORD_LENGTH) },
             reviewRequested = boolean("reviewRequested"),

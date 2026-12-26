@@ -135,6 +135,7 @@ type Operation =
   | "issueLabels"
   | "addComment"
   | "rerunRun"
+  | "approveRun"
   | "cancelRun"
   | (typeof browserReads)[number]
   | "account"
@@ -690,7 +691,12 @@ function milliseconds(header?: string) {
 function missingMessage(operation: Operation, mutation?: Mutation) {
   if (operation === "readJob" || operation === "downloadLog")
     return "GitHub has no such job or log, or this sign-in cannot see it.";
-  if (operation === "readRun" || operation === "rerunRun" || operation === "cancelRun")
+  if (
+    operation === "readRun" ||
+    operation === "rerunRun" ||
+    operation === "approveRun" ||
+    operation === "cancelRun"
+  )
     return "GitHub has no such run, or this sign-in cannot see it.";
   if (operation === "createIssue" || operation === "issueLabels" || operation === "readRepository")
     return "GitHub has no such repository, or this sign-in cannot see it.";

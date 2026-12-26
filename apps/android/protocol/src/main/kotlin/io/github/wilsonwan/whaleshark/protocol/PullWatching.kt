@@ -40,6 +40,7 @@ data class LinkedChecks(
     val counts: CheckCounts,
     val items: List<LinkedCheck>,
     val truncated: Boolean,
+    val held: Long? = null,
 )
 
 data class LinkedPull(
@@ -137,6 +138,7 @@ private fun Fields.linkedChecks(): LinkedChecks {
             }
         },
         boolean("truncated"),
+        optional("held") { _, _ -> count("held") },
     )
 }
 

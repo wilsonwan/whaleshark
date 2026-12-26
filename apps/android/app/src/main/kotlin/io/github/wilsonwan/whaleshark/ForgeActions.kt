@@ -288,6 +288,20 @@ internal fun ForgeActions(store: ForgeStore, view: Browser, active: () -> Boolea
                             if (form.body.isNotEmpty())
                                 appendLine("The comment posts first.\n${form.body}")
                         }
+                ForgeOperation.APPROVE_RUN ->
+                    buildString {
+                        val approval = checkNotNull(view.selection.run?.approval)
+                        appendLine("@${approval.login} · ${approval.fork} · PR #${approval.number}")
+                        appendLine("Head · ${form.commit}")
+                        if (approval.files.isEmpty()) appendLine("No changes in .github.")
+                        else {
+                            appendLine("Changes in .github")
+                            approval.files.forEach { appendLine(it) }
+                        }
+                        append(
+                            "This run uses your repository’s minutes and may do what its workflows allow."
+                        )
+                    }
                 ForgeOperation.REMOVE ->
                     "Remove #${form.related} from the sub-issues of #${form.number}? This removes the link and leaves #${form.related}'s state unchanged."
                 else ->
@@ -857,6 +871,7 @@ internal fun Browser.mainControls(controls: List<ForgeControl>): List<ForgeContr
             listOfNotNull(
                 find(ForgeOperation.ALL).takeIf { find(ForgeOperation.FAILED) != null },
                 find(ForgeOperation.FAILED)
+                    ?: find(ForgeOperation.APPROVE_RUN)
                     ?: find(ForgeOperation.CANCEL)
                     ?: find(ForgeOperation.ALL),
             )
@@ -905,6 +920,7 @@ internal val ForgeOperation.icon
             ForgeOperation.REMOVE -> LineIcons.x
             ForgeOperation.ALL,
             ForgeOperation.FAILED -> LineIcons.refreshCw
+            ForgeOperation.APPROVE_RUN -> LineIcons.check
             ForgeOperation.CANCEL -> LineIcons.square
             ForgeOperation.WITHDRAW -> LineIcons.x
             ForgeOperation.AGAIN,

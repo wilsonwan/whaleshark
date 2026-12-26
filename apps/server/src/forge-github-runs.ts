@@ -10,6 +10,7 @@ import { record } from "./forge-github-fields.ts";
 import { count, invalid, nullable } from "./forge-github-map.ts";
 import { jobHeader, runSummary, step, validRunId } from "./forge-github-runs-map.ts";
 import { redact, type GhRunner } from "./forge-run.ts";
+import { approvalDetails } from "./forge-github-approval.ts";
 import { RunSize } from "./forge-run-size.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -82,12 +83,33 @@ export function listRuns(
 
 const pageSize = 25;
 
-export function readRunSummary(runner: GhRunner, path: string, id: string, request: ForgeRequest) {
+function runRecord(runner: GhRunner, path: string, id: string, request: ForgeRequest) {
   return runner.api(request, "readRun", path + "/actions/runs/" + id, (json) => {
     const value = runSummary(json, path);
     if (value.id !== id) invalid();
-    return value;
+    return { summary: value, source: record(json).head_repository };
   });
+}
+
+export async function readRunSummary(
+  runner: GhRunner,
+  path: string,
+  id: string,
+  request: ForgeRequest,
+) {
+  return (await runRecord(runner, path, id, request)).summary;
+}
+
+export async function runAccess(runner: GhRunner, path: string, id: string, request: ForgeRequest) {
+  if (!validRunId(id)) throw new MethodError(errorCode.invalidParams, "Use a positive run id.");
+  const run = await runRecord(runner, path, id, request);
+  const write = await runner.api(
+    request,
+    "readRun",
+    path,
+    (json) => nullable(record(json).permissions, record)?.push === true,
+  );
+  return { ...run, write };
 }
 
 export async function readRun(
@@ -97,21 +119,18 @@ export async function readRun(
   id: string,
   request: ForgeRequest,
 ) {
-  if (!validRunId(id)) throw new MethodError(errorCode.invalidParams, "Use a positive run id.");
   const endpoint = path + "/actions/runs/" + id;
-  const summary = await readRunSummary(runner, path, id, request);
-  const write = await runner.api(
-    request,
-    "readRun",
-    path,
-    (json) => nullable(record(json).permissions, record)?.push === true,
-  );
+  const { summary, write, source } = await runAccess(runner, path, id, request);
+  const approval = write
+    ? await approvalDetails(runner, path, request, summary, source)
+    : undefined;
   const completed = summary.status === "completed";
   const run: ForgeRun = {
     ...summary,
     jobs: [],
     jobsMore: 0,
-    canRerun: write && completed,
+    canRerun: write && completed && summary.result !== "needs-action",
+    ...(approval && { approval }),
     canCancel: write && !completed,
   };
   const jobs = endpoint + "/attempts/" + summary.attempt + "/jobs?per_page=" + pageSize + "&page=";

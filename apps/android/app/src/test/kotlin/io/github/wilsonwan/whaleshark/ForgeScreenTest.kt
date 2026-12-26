@@ -1449,6 +1449,41 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun forkRunShowsTheFilesBeforeSendingTheShownCommit() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("run")
+        val run = page.getValue("run").jsonObject
+        val held = run.changed {
+            putJsonArray("pullRequests") {}
+            put("status", "completed")
+            put("result", "needs-action")
+            put("canCancel", false)
+            putJsonObject("approval") {
+                put("login", "bay")
+                put("fork", "bay/widget")
+                put("number", 42)
+                putJsonArray("files") { add(".github/workflows/build.yml") }
+            }
+        }
+        fake.forge.enqueue("run", page.changed { put("run", held) }, page)
+        tap("forge-RUNS")
+        flush()
+        loaded("forge-row-1001")
+        tap("forge-row-1001")
+        flush()
+        compose.onNodeWithText("#42").assertExists()
+        op("write-APPROVE_RUN")
+        for (word in listOf("@bay", "bay/widget", ".github/workflows/build.yml", "minutes")) compose
+            .onNodeWithText(word, substring = true)
+            .assertExists()
+        assertTrue(fake.params("forge.approveRun").isEmpty())
+        tap("confirm")
+        flush()
+        assertEquals(run["headCommit"], fake.params("forge.approveRun").single()["headCommit"])
+        tag("write-APPROVE_RUN").assertDoesNotExist()
+    }
+
+    @Test
     fun cancellationAndRerunsShowAcceptanceForUnchangedSummary() = runTest {
         val fake = browser()
         val page = fake.forge.example("run")

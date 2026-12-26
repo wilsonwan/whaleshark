@@ -889,6 +889,41 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun aHeldCheckOpensItsRunWithoutAJob() = runTest {
+        with(Fixture(this)) {
+            val checks =
+                script
+                    .example("pullRequest")
+                    .getValue("pullRequest")
+                    .jsonObject
+                    .getValue("checks")
+                    .jsonObject
+            val item = checks.getValue("items").jsonArray.single().jsonObject
+            pull {
+                put(
+                    "checks",
+                    checks.patch {
+                        putJsonArray("items") {
+                            add(
+                                JsonObject(item - "run" - "job").patch {
+                                    put("result", "needs-action")
+                                    put("approvalRun", "1001")
+                                }
+                            )
+                        }
+                    },
+                )
+            }
+            open(ForgeTab.PULLS, "42")
+            store.check(view.selection.pull!!.checks.single())
+            flush()
+            assertEquals("1001", view.selection.run!!.summary.id)
+            assertNull(view.selection.requestedJob)
+            assertTrue(calls("log").isEmpty())
+        }
+    }
+
+    @Test
     fun checkUsesExactPairAndKeepsMissingJob() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")
@@ -2737,7 +2772,13 @@ class ForgeStoreTest {
                 return@with
             }
             if (
-                action in listOf(ForgeOperation.CANCEL, ForgeOperation.ALL, ForgeOperation.FAILED)
+                action in
+                    listOf(
+                        ForgeOperation.APPROVE_RUN,
+                        ForgeOperation.CANCEL,
+                        ForgeOperation.ALL,
+                        ForgeOperation.FAILED,
+                    )
             ) {
                 val run = script.example("run")
                 if (action != ForgeOperation.CANCEL)
@@ -2747,8 +2788,18 @@ class ForgeStoreTest {
                             put(
                                 "run",
                                 getRun(run).patch {
-                                    put("canRerun", true)
-                                    put("result", "failed")
+                                    if (action == ForgeOperation.APPROVE_RUN) {
+                                        put("result", "needs-action")
+                                        putJsonObject("approval") {
+                                            put("login", "bay")
+                                            put("fork", "bay/widget")
+                                            put("number", 42)
+                                            putJsonArray("files") {}
+                                        }
+                                    } else {
+                                        put("canRerun", true)
+                                        put("result", "failed")
+                                    }
                                 },
                             )
                         },
@@ -2786,6 +2837,7 @@ class ForgeStoreTest {
                 else
                     ForgeForm(
                         FormKey(store.place()!!, action),
+                        commit = view.selection.run?.summary?.headCommit,
                         related = child?.toString().orEmpty(),
                     )
             flush()

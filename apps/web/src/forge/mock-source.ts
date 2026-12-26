@@ -171,10 +171,11 @@ export function createMockForgeSource(
       workflow: "CI",
       branch: "main",
       headCommit,
-      event: "push",
+      event: n === 5 ? "pull_request" : "push",
       actor: author,
       status,
-      result: status === "completed" ? (n % 2 ? "passed" : "failed") : null,
+      result:
+        n === 5 ? "needs-action" : status === "completed" ? (n % 2 ? "passed" : "failed") : null,
       startedAt: status === "queued" ? null : epoch - n * 1000,
       pullRequests: [99 + n],
       pullRequestsMore: false,
@@ -556,6 +557,13 @@ export function createMockForgeSource(
       return ok({ subIssues: recount(number) });
     },
     rerunRun: ({ run, failedOnly }) => changeRun(run, false, failedOnly),
+    approveRun: ({ run, headCommit }) => {
+      const old = runs.get(run);
+      if (old?.result !== "needs-action" || old.headCommit !== headCommit) return conflict();
+      const next: ForgeRunSummary = { ...old, status: "queued", result: null };
+      runs.set(run, next);
+      return ok({ run: next });
+    },
     cancelRun: ({ run, expectedAttempt }) => {
       if (expectedAttempt !== undefined && runs.get(run)?.attempt !== expectedAttempt)
         return conflict();
@@ -683,9 +691,17 @@ export function createMockForgeSource(
             repository,
             run: {
               ...row,
-              jobs: [jobOf(row)],
+              jobs: row.result === "needs-action" ? [] : [jobOf(row)],
+              ...(row.result === "needs-action" && {
+                approval: {
+                  login: "bay",
+                  fork: "bay/widget",
+                  number: 104,
+                  files: [".github/workflows/build.yml"],
+                },
+              }),
               jobsMore: 0,
-              canRerun: row.status === "completed",
+              canRerun: row.status === "completed" && row.result !== "needs-action",
               canCancel: row.status !== "completed",
             },
           })
@@ -842,6 +858,7 @@ export function createMockForgeSource(
     addSubIssue: checked("addSubIssue"),
     removeSubIssue: checked("removeSubIssue"),
     rerunRun: checked("rerunRun"),
+    approveRun: checked("approveRun"),
     cancelRun: checked("cancelRun"),
     account: checked("account"),
     issues: checked("issues"),

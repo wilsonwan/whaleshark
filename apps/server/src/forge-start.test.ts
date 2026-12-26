@@ -146,6 +146,25 @@ test("the body budget includes a marker for a new or previous cut", async () => 
   }
 });
 
+test("work names failures without treating a held run as a failure", async () => {
+  const gh = standIn(root);
+  const held = { status: "completed", conclusion: "action_required", name: "Waiting" };
+  for (const mixed of [false, true]) {
+    const checks = mixed ? [held, { ...held, conclusion: "failure", name: "Build" }] : [held];
+    gh.answer(none, {
+      StartItem: detail(pull),
+      [`repos/acme/widget/commits/${sha}/check-runs?per_page=100&page=1`]: {
+        json: { total_count: checks.length, check_runs: checks },
+      },
+    });
+    const item = await gh.forge.readStartItem(repository, "pullRequest", 42, gh.request());
+    const { text } = startText(repository, item);
+    expect(text).toContain(mixed ? "Failed: Build" : "Checks: Waits for your yes");
+    expect(text).not.toContain("Waiting");
+    if (!mixed) expect(text).not.toContain("Failed:");
+  }
+});
+
 test("maximal quoted fields, branch pairs and tildes fit with both fences and omission markers", async () => {
   const gh = standIn(root);
   const large = {

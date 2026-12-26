@@ -6,6 +6,7 @@ import {
   pullRequestSchema,
   pullRequestSummarySchema,
   type LinkedPullRequest,
+  type PullRequestSummary,
 } from "@whaleshark/protocol";
 import type { ForgeRepository, PullDetails } from "./forge.ts";
 import {
@@ -57,6 +58,7 @@ export const linkColumns = `(SELECT json_group_array(json_object('id', l.id, 'fo
     'linkedAt', l.linked_at, 'linkedBy', l.linked_by, 'checkedAt', l.checked_at,
     'number', l.number, 'state', l.state, 'head', l.head, 'base', l.base,
     'checks', json_extract(l.checks, '$.summary'), 'details', json(l.details),
+    'held', json_extract(l.checks, '$.held'),
     'summary', json(l.summary), 'watch', json(lw.summary)))
     FROM session_pull_requests l LEFT JOIN pull_request_watches lw ON lw.link = l.id
     WHERE l.session_id = s.id) AS pulls,
@@ -91,6 +93,7 @@ export function pullPlace(link: StoredPullRequest): PullPlace & { link: StoredPu
     number,
     state,
     checks: checks.summary,
+    waiting: !!checks.held && checks.held === checks.counts.failed,
     head,
     base,
     linkedBy,
@@ -106,14 +109,20 @@ function storedCheckout(value: unknown, branch: unknown): Checkout {
 
 export function pullSummaries(row: Record<string, unknown>): PullSummaries {
   const pulls = JSON.parse(String(row.pulls)) as (PullPlace & {
-    summary: object;
+    summary: PullRequestSummary;
+    held?: number;
     watch: unknown;
   })[];
+  for (const pull of pulls) if (pull.held) pull.waiting = pull.held === pull.summary.failed;
   const main = mainPull(pulls, storedCheckout(row.checkout, row.worktree_branch));
   const links = linksSummary(pulls, Number(row.issues));
   return {
     pullRequest: main
-      ? pullRequestSummarySchema.parse({ ...main.summary, watch: main.watch })
+      ? pullRequestSummarySchema.parse({
+          ...main.summary,
+          ...(main.held && { held: main.held }),
+          watch: main.watch,
+        })
       : null,
     ...(links && { links: { ...links, state: links.state && linkWordSchema.parse(links.state) } }),
   };

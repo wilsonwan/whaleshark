@@ -22,7 +22,7 @@ export type LinkRepository = z.output<typeof repository>;
 
 const kind = z.enum(["pullRequest", "issue"]);
 const { url, title, state, head, base, linkedBy, checkedAt } = pullRequestSchema.shape;
-const checks = pullRequestSchema.shape.checks.pick({ summary: true, counts: true });
+const checks = pullRequestSchema.shape.checks.pick({ summary: true, counts: true, held: true });
 
 const linked = { repository, number, url, title, linkedBy, linkedAt: safeCount(), checkedAt };
 
