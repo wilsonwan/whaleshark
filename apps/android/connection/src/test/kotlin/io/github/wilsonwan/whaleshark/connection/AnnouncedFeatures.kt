@@ -107,6 +107,7 @@ internal val announcedFeatures =
         "device-phones",
         "device-pair",
         "device-tools",
+        "cancel-upload",
         "message-keys",
         "skills",
     )

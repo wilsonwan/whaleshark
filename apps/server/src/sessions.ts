@@ -1836,7 +1836,7 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
     this.#refuseHanded(entry, "changed");
     const revision = entry.revision ?? 0;
-    this.#checkRevision(entry, params.revision ?? 0);
+    this.#checkRevision(entry, params.revision);
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
     const now = this.#clock.now();
@@ -1985,8 +1985,8 @@ export class Sessions implements ToolSessions {
     return entry;
   }
 
-  #checkRevision(entry: QueuedEntry, expected: number | undefined) {
-    if (expected !== undefined && expected !== (entry.revision ?? 0))
+  #checkRevision(entry: QueuedEntry, expected = 0) {
+    if (expected !== (entry.revision ?? 0))
       throw new MethodError(errorCode.conflict, "This queued message has changed.");
   }
 

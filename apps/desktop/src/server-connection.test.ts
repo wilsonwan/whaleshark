@@ -553,13 +553,40 @@ describe("what this app cannot read", () => {
 describe("uploads", () => {
   const params = { name: "notes.txt", size: 1 };
 
-  async function start() {
+  async function start(features: string[] = []) {
     const { connection, last } = setup();
     const socket = last();
-    socket.hello();
+    socket.hello(undefined, undefined, features);
     await settle();
     return { connection, socket };
   }
+
+  test.each([true, false])("recording uploads with audio support %s", async (supported) => {
+    const { connection, socket } = await start(supported ? ["audio-attachments"] : []);
+    const file = { name: "Recording.wav", size: 1, audio: true };
+    const bytes = Uint8Array.of(1);
+    for (const data of [bytes.buffer, async () => bytes]) {
+      const reply = connection.upload(file, data, 1, "local");
+      await settle();
+      const request = socket.requests().at(-1)!;
+      expect(request.params).toEqual({
+        name: file.name,
+        size: file.size,
+        transfer: expect.any(Number) as number,
+        ...(supported && { audio: true }),
+      });
+      const attachment = {
+        id: "a1",
+        name: file.name,
+        size: file.size,
+        ...(supported
+          ? { kind: "audio", mediaType: "audio/wav", durationMs: 1000 }
+          : { kind: "file", mediaType: null }),
+      };
+      socket.send({ type: "reply", id: request.id, result: { attachment } });
+      expect(await reply).toMatchObject({ outcome: "result", result: { attachment } });
+    }
+  });
 
   test("an unreadable upload drops just its own request", async () => {
     const { connection, socket } = await start();
@@ -629,7 +656,7 @@ describe("uploads", () => {
   });
 
   test("an upload waits for the carrier to drain and dropping it stops further frames", async () => {
-    const { connection, socket } = await start();
+    const { connection, socket } = await start(["cancel-upload"]);
     socket.unsent = maxUploadUnsentBytes;
     const upload = (id: number) =>
       connection.upload(params, new Uint8Array([id]).buffer, id, "local");
@@ -640,12 +667,17 @@ describe("uploads", () => {
     connection.dropUpload(1, "local");
     connection.dropUpload(2, "other");
     expect(await first).toMatchObject({ outcome: "failure" });
+    const { transfer } = attachmentsUploadParamsSchema.parse(socket.requests()[0]!.params);
+    expect(socket.requests().slice(2)).toMatchObject([
+      { method: "attachments.cancelUpload", params: { transfer } },
+    ]);
     socket.unsent = 0;
     socket.events.drained!();
     await settle();
     expect(socket.frames.map(({ data }) => [...data])).toEqual([[2]]);
     connection.pageReset();
     expect(await second).toMatchObject({ outcome: "failure" });
+    expect(socket.requests()).toHaveLength(3);
   });
 
   test("a stalled upload times out and cannot resume on drain", async () => {

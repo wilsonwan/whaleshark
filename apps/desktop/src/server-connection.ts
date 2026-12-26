@@ -854,8 +854,8 @@ export class ServerConnection {
     try {
       const result = await attempt.client.upload(
         read
-          ? { name: parsed.data.name, size: parsed.data.size, read }
-          : { name: parsed.data.name, bytes: new Uint8Array(bytes as ArrayBuffer) },
+          ? { ...parsed.data, read }
+          : { ...parsed.data, bytes: new Uint8Array(bytes as ArrayBuffer) },
         { signal: upload.signal },
       );
       return { outcome: "result", machine, connection, result };

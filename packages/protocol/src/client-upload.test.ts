@@ -226,6 +226,7 @@ describe("upload", () => {
     fake.carrierSendsEverything();
     await flush();
     expect(fake.frames()).toHaveLength(4);
+    expect(fake.requests().map(({ method }) => method)).toEqual(["attachments.upload"]);
   });
 
   test("a signal already aborted rejects without sending anything", async () => {
