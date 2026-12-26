@@ -8,11 +8,15 @@ import {
   webhookTimeoutMs,
 } from "@whaleshark/protocol";
 import { beforeEach, afterEach, test, expect, vi } from "vite-plus/test";
+import { memoryDatabase } from "../../test-connection.ts";
+import { Store } from "../store.ts";
 import { systemSessionClock } from "../../timeline.ts";
+import { hookBodyTimeoutMs, maxHookUploadBytes } from "../../guests/program/wire.ts";
 import { plainLauncher } from "../../guests/test-launcher.ts";
 import { rawGuest, closed, TestGuest } from "../../guests/test-guest.ts";
 import { Device } from "../../guests/way/device.ts";
 import {
+  playHooks,
   playedSource,
   playedWay,
   wayName,
@@ -23,6 +27,7 @@ import { WebhookWay, type Delivery, type WebhookWayOptions } from "./index.ts";
 
 const hook = "abcdefghijklmnopqrstuv";
 const path = `/hook/${hook}`;
+let db: ReturnType<typeof memoryDatabase>;
 let folder: string;
 let options: WebhookWayOptions;
 let way: WebhookWay;
@@ -38,7 +43,9 @@ beforeEach(() => {
   status = 202;
   launcher = plainLauncher();
   tailscale = playedWay(() => undefined, Date.now);
+  db = memoryDatabase();
   options = {
+    store: new Store(db),
     home: folder,
     dataDir: folder,
     log: (line) => log.push(line),
@@ -60,6 +67,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   way.stop();
+  db.close();
   rmSync(folder, { recursive: true, force: true });
 });
 
@@ -75,11 +83,13 @@ test("only the hub with the switch and a waiting webhook listens", async () => {
   expect(await way.start()).toMatchObject({ on: false, closed: expect.stringContaining("hub") });
   options.isHub = () => true;
   options.waiting = () => false;
-  expect(await way.start("anyone")).toMatchObject({ on: true, outside: { is: "ready" } });
+  way.choose("anyone");
+  expect(await way.start()).toMatchObject({ on: false, outside: { is: "ready" } });
   expect(launcher.pids).toEqual([]);
   expect(tailscale.ways).toEqual([]);
   options.waiting = () => true;
-  await way.start("here");
+  way.choose("here");
+  await way.start();
   const client = await local();
   expect(launcher.pids).toHaveLength(1);
   options.waiting = () => false;
@@ -136,7 +146,7 @@ test("the only route takes raw bytes and the two senders' headers", async () => 
   expect(log.join("")).not.toContain("private");
 });
 
-test("an exact body fits, bigger bodies with and without lengths and long headers stop inside", async () => {
+test("an exact body fits, bigger bodies arrive in bounded pieces and long headers stop inside", async () => {
   const client = await local();
   const body = "a".repeat(maxWebhookBodyBytes);
   expect((await client.post(path, body)).status).toBe(202);
@@ -144,12 +154,97 @@ test("an exact body fits, bigger bodies with and without lengths and long header
   for (const headers of [{}, { "Transfer-Encoding": "chunked" }]) {
     const other = new TestGuest(client.port);
     expect((await other.post(path, body + "!", headers)).status).toBe(413);
+    const [first, last] = got.splice(1);
+    expect(first?.body.length).toBe(maxWebhookBodyBytes);
+    expect(first?.overflow?.more).toBe(true);
+    expect(last?.overflow?.stream).toBe(first?.overflow?.stream);
+    expect(last?.overflow?.more).toBe(false);
+    expect(last?.body.toString()).toBe("!");
   }
   expect(
     (await client.post(path, "", { "X-Long": "a".repeat(maxWebhookHeaderBytes) })).status,
   ).toBe(413);
   expect(got).toHaveLength(1);
 });
+
+async function beginBody(port: number, length: number) {
+  const peer = await rawGuest(port);
+  peer.socket.write(
+    `POST ${path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${length}\r\n\r\n`,
+  );
+  return peer;
+}
+
+test("a declared body over 25 MiB is refused before any body bytes arrive", async () => {
+  const client = await local();
+  expect(maxHookUploadBytes).toBe(25 * 1024 * 1024);
+  const peer = await beginBody(client.port, maxHookUploadBytes + 1);
+  await closed(peer.socket);
+  expect(peer.heard()).toContain("413");
+  expect(got).toEqual([]);
+});
+
+test("one oversized check waits for each answer while ordinary deliveries continue", async () => {
+  let answer!: () => void;
+  const receive = options.receive;
+  options.receive = async (delivery) => {
+    const result = receive(delivery);
+    if (delivery.overflow?.more)
+      await new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+    return result;
+  };
+  way = new WebhookWay(options);
+  const client = await local();
+  const uploading = client.post(path, "x".repeat(2 * maxWebhookBodyBytes + 1));
+  await vi.waitFor(() => expect(got).toHaveLength(1), { timeout: 3000 });
+  const other = await beginBody(client.port, maxWebhookBodyBytes + 1);
+  await closed(other.socket);
+  expect(other.heard()).toContain("413");
+  const chunked = new TestGuest(client.port);
+  expect(
+    (
+      await chunked.post(path, "x".repeat(maxWebhookBodyBytes + 1), {
+        "Transfer-Encoding": "chunked",
+      })
+    ).status,
+  ).toBe(413);
+  expect((await client.post(path, "{}")).status).toBe(202);
+  expect(got.map((d) => d.body.length)).toEqual([maxWebhookBodyBytes, 2]);
+  answer();
+  await vi.waitFor(() => expect(got).toHaveLength(3), { timeout: 3000 });
+  expect(got[2]?.overflow?.more).toBe(true);
+  answer();
+  expect((await uploading).status).toBe(413);
+  expect(got[3]?.overflow?.more).toBe(false);
+}, 10000);
+
+test("disconnecting releases the oversized slot and cancels the server stream", async () => {
+  const client = await local();
+  const peer = await beginBody(client.port, maxHookUploadBytes);
+  peer.socket.write(Buffer.alloc(maxWebhookBodyBytes + 1));
+  await vi.waitFor(() => expect(got).toHaveLength(1), { timeout: 3000 });
+  const stream = got[0]?.overflow?.stream;
+  expect(stream?.aborted).toBe(false);
+  peer.socket.destroy();
+  await vi.waitFor(() => expect(stream?.aborted).toBe(true));
+  expect((await client.post(path, "x".repeat(maxWebhookBodyBytes + 1))).status).toBe(413);
+  expect(got.at(-1)?.overflow?.more).toBe(false);
+});
+
+test("an unfinished body loses the connection and the check after thirty seconds", async () => {
+  const client = await local();
+  const at = performance.now();
+  const peer = await beginBody(client.port, maxHookUploadBytes);
+  peer.socket.write(Buffer.alloc(maxWebhookBodyBytes + 1));
+  await closed(peer.socket);
+  const elapsed = performance.now() - at;
+  expect(hookBodyTimeoutMs).toBe(30000);
+  expect(elapsed).toBeGreaterThanOrEqual(hookBodyTimeoutMs - 100);
+  expect(elapsed).toBeLessThan(hookBodyTimeoutMs + 2000);
+  expect(got[0]?.overflow?.stream.aborted).toBe(true);
+}, 36000);
 
 test("a refusal has the same empty answer for any id and a failure stays private", async () => {
   const client = await local();
@@ -194,7 +289,8 @@ test("four connections from one address stay open until the fifth replaces the f
 test("choosing a network before the first webhook defers sign-in until it is needed", async () => {
   tailscale.network.isSignedIn = false;
   options.waiting = () => false;
-  await way.start("network");
+  way.choose("network");
+  await way.start();
   await way.start();
   expect(tailscale.ways).toHaveLength(0);
   options.waiting = () => true;
@@ -219,48 +315,16 @@ test("a partial request ends ten seconds after arrival", async () => {
   expect(got).toEqual([]);
 }, 16000);
 
-function playHooks() {
-  let visit = 0;
-  let to = "";
-  tailscale.network.play = (order, program) => {
-    if (order.kind === "close" && order.connection === 1) {
-      program.say({
-        kind: "visited",
-        hooks: true,
-        n: visit,
-        got: Buffer.from(program.textOf(1)).toString("base64"),
-      });
-      return true;
-    }
-    if (!order.hooks) return false;
-    if (order.kind === "open") {
-      to = order.to;
-      program.say({ kind: "opened", hooks: true, n: order.n, to, name: wayName, port: 8443 });
-    } else if (order.kind === "look")
-      program.say({ kind: "serves", hooks: true, n: order.n, to, port: 8443, exact: true });
-    else if (order.kind === "visit") {
-      visit = order.n;
-      program.say({
-        kind: "connection",
-        hooks: true,
-        connection: 1,
-        address: "100.64.0.2",
-        own: true,
-      });
-      program.bytes(1, Buffer.from(order.ask, "base64"));
-    }
-    return true;
-  };
-}
-
 test("the confirmed port proves itself before accepting an outside POST", async () => {
-  playHooks();
-  await way.start("network");
+  playHooks(tailscale);
+  way.choose("network");
   await vi.waitFor(() => expect(way.state.outside?.confirm).toBe(wayName));
   const program = tailscale.ways[0] as PlayedWay;
   expect(program.orderOf("open")).toEqual([]);
-  await expect(way.start("network", "another.kite.ts.net")).rejects.toThrow();
-  await way.start("network", wayName);
+  expect(() => way.choose("network", "another.kite.ts.net")).toThrow();
+  way.choose("network", wayName);
+  expect(way.origin).toBeUndefined();
+  await way.start();
   await vi.waitFor(() => expect(way.origin).toBe(wayAt(8443)));
   expect(webhookMethods["webhooks.status"].result.parse(way.state)).toEqual(way.state);
   expect(got).toEqual([]);
@@ -280,7 +344,8 @@ test("the confirmed port proves itself before accepting an outside POST", async 
   program.runs({ name: "new.kite.ts.net" });
   await vi.waitFor(() => expect(way.state.outside?.confirm).toBe("new.kite.ts.net"));
   expect(way.origin).toBeUndefined();
-  await way.start("here");
+  way.choose("here");
+  await way.start();
   expect(program.killed).toBe(true);
 });
 
@@ -303,7 +368,8 @@ test("repeated wrong signatures block that address before another call to receiv
 
 test("a restored public choice must still prove the device", async () => {
   tailscale.network.proof = { ...tailscale.network.proof, read: "worked" };
-  way = new WebhookWay({ ...options, choice: { to: "anyone", name: wayName } });
+  options.store.change({ to: "anyone", name: wayName });
+  way = new WebhookWay(options);
   await way.start();
   await vi.waitFor(() => expect(way.state.outside?.is).toBe("stopped"));
   expect(tailscale.ways[0]?.kinds()).toEqual(["prove"]);
@@ -311,7 +377,7 @@ test("a restored public choice must still prove the device", async () => {
 });
 
 test("a guest and a webhook can join and leave one running device separately", async () => {
-  playHooks();
+  playHooks(tailscale);
   const heard: string[] = [];
   const join = () =>
     options.device.join(
@@ -328,9 +394,10 @@ test("a guest and a webhook can join and leave one running device separately", a
   let guest = join();
   try {
     await vi.waitFor(() => expect(heard).toEqual(["state"]));
-    await way.start("anyone");
+    way.choose("anyone");
+    await way.start();
     await vi.waitFor(() => expect(way.state.outside?.confirm).toBe(wayName));
-    await way.start("anyone", wayName);
+    way.choose("anyone", wayName);
     await vi.waitFor(() => expect(way.origin).toBe(wayAt(8443)));
     const program = tailscale.ways[0] as PlayedWay;
     expect(tailscale.ways).toHaveLength(1);
@@ -393,7 +460,8 @@ test("a device offering the guest port for webhooks never receives a visit", asy
     });
     return true;
   };
-  way = new WebhookWay({ ...options, choice: { to: "network", name: wayName } });
+  options.store.change({ to: "network", name: wayName });
+  way = new WebhookWay(options);
   await way.start();
   await vi.waitFor(() => expect(tailscale.ways[0]?.killed).toBe(true));
   expect(tailscale.ways[0]?.orderOf("visit")).toEqual([]);

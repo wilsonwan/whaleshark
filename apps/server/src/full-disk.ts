@@ -47,6 +47,7 @@ export class PatientDatabase extends MeasuredDatabase {
   #disk: DiskWatch | undefined;
   #timer: NodeJS.Timeout | undefined;
   #waiting = false;
+  readonly #spaceChanges = new Set<() => void>();
   #nested = false;
   #stops?: PendingStops;
 
@@ -61,6 +62,11 @@ export class PatientDatabase extends MeasuredDatabase {
 
   saveStops(ids: string[]): boolean {
     return !this.#waiting || (this.#stops?.save(ids) ?? false);
+  }
+
+  onSpaceChange(changed: () => void) {
+    this.#spaceChanges.add(changed);
+    return () => this.#spaceChanges.delete(changed);
   }
 
   watchDisk(disk: DiskWatch): void {
@@ -133,6 +139,7 @@ export class PatientDatabase extends MeasuredDatabase {
     this.#waiting = true;
     this.#timer = setInterval(() => this.#look(), lookIntervalMs).unref();
     this.#disk?.log("The disk is full, so the server keeps what it would write in memory");
+    for (const changed of this.#spaceChanges) changed();
   }
 
   #commitWaiting(): void {
@@ -151,6 +158,7 @@ export class PatientDatabase extends MeasuredDatabase {
     }
     super.exec("PRAGMA cache_spill = ON");
     this.#disk?.log("The disk has room again, and what waited is written");
+    for (const changed of this.#spaceChanges) changed();
   }
 }
 

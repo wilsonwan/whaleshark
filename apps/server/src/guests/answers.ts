@@ -50,6 +50,7 @@ export const answerSchema: z.ZodType<Answer> = z.discriminatedUnion("kind", [
     kind: z.literal("delivery"),
     connection: count(2 ** 32 - 1),
     hook: webhookIdSchema,
+    more: z.boolean().optional(),
     headers: z
       .record(z.string().regex(/^x-[a-z0-9-]+$/), z.string())
       .refine(
