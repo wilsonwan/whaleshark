@@ -170,6 +170,7 @@ describe("client connection", () => {
           "keep-runs",
           "manual-wake",
           "suggest-name",
+          "delete-session",
           "missions",
           "start-anew",
           "computer-use",

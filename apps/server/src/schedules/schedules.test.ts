@@ -807,6 +807,20 @@ test("enabling counts from now, editing another field preserves the due time and
   expect(read(id).enabled).toBe(false);
 });
 
+test("an archived target or creator stays until the automation is deleted", async () => {
+  const { schedules, create, sessions, start } = setup();
+  const session = start();
+  const target = await create(self(session));
+  const made = await create(task, session);
+  await sessions.archive({ session, archived: true });
+  expect(() => sessions.deleteArchived(session)).toThrow("An automation writes");
+  schedules.delete(target);
+  expect(() => sessions.deleteArchived(session)).toThrow("made an automation");
+  schedules.delete(made);
+  sessions.deleteArchived(session);
+  expect(sessions.read({ sessions: [session] }).missing).toEqual([session]);
+});
+
 test("a missing creator, model or agent fails at launch without replacing it or disabling the schedule", async () => {
   const { agent, db, clock, create, run, start, read, sessions } = setup();
   const creator = start();

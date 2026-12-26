@@ -104,6 +104,7 @@ import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
 import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
+import { deleteSessionRecords } from "./project-records.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -386,7 +387,7 @@ export interface SessionsOptions {
     Pick<BuildsOptions, "readBuild" | "buildBytes"> &
     Pick<ProofsOptions, "readPicture" | "proofBytes">;
   /** Told the number of archived sessions at load and at each change of it. */
-  archivedCount?: (count: number) => void;
+  archivedCount?: (count: number, deletedSession?: string) => void;
   /** How guests may watch a session now, or undefined when none may. */
   shared?: (id: string) => { links: number; watching: number } | undefined;
   away?: AwayWork;
@@ -2557,6 +2558,72 @@ export class Sessions implements ToolSessions {
 
   /** Forgets the sessions of a removed project, which the caller deleted from the database. */
   forgetProject(project: string, deleted: { sessions: readonly string[]; archived: number }) {
+    this.#forgetSessions(deleted);
+    this.releaseProject(project, deleted.sessions);
+  }
+
+  deleteArchived(id: string) {
+    this.#refuseClaim(id);
+    const root = this.#get(id);
+    const tree = new Set(this.#tree(id));
+    for (const key of tree) {
+      const live = this.#find(key);
+      if (live && worksOrRuns(live) && key === id)
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Wait for the session to finish or stop it before deleting it.",
+        );
+      if (
+        this.#options.away?.running(key) ||
+        (live &&
+          (worksOrRuns(live) || live.timeline.hasRunningSubagent() || live.stoppingSubagents.size))
+      )
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "A subagent is still working. Wait for it to finish or stop it.",
+        );
+      if (this.#claims.has(key) || this.#stopping.has(key) || live?.switching.size || live?.opening)
+        throw changeInProgress();
+    }
+    for (const start of this.#starting)
+      if (tree.has(start.parent) || start.child === id)
+        throw new MethodError(errorCode.sessionBusy, "A subagent is still starting.");
+    if (root.record.archivedAt === null)
+      throw new MethodError(errorCode.notAllowed, "Archive the session before deleting it.");
+    const owner = this.#owner(id);
+    if (this.#removing.has(root.record.project) || this.#removals.has(owner.record.id))
+      throw changeInProgress();
+    if (
+      owner.record.worktree &&
+      (owner === root
+        ? [...this.#store.worktreeUsers(id)].some((key) => key !== id)
+        : !this.#store.descendants(id, true).next().done)
+    )
+      throw new MethodError(
+        errorCode.notAllowed,
+        "Another session still uses this session’s worktree.",
+      );
+    const { db } = this.#options;
+    const { deleted, linked } = inTransaction(db, () => deleteSessionRecords(db, id));
+    this.#forgetSessions(deleted, id);
+    for (const key of linked) {
+      const live = this.#find(key);
+      if (live) {
+        live.record = {
+          ...live.record,
+          ...(live.record.startedBy === id && { startedBy: null }),
+          ...(live.record.parent === id && { parent: null }),
+        };
+        this.#put(live);
+      } else if (this.#options.directory.get("session", key)) this.#put(this.#get(key));
+    }
+    return { ...deleted, project: root.record.project };
+  }
+
+  #forgetSessions(
+    deleted: { sessions: readonly string[]; archived: number },
+    deletedSession?: string,
+  ) {
     for (const id of deleted.sessions) {
       const live = this.#find(id);
       if (live) {
@@ -2579,11 +2646,11 @@ export class Sessions implements ToolSessions {
     }
     const gone = new Set(deleted.sessions);
     this.#commands.clearWhere((id) => gone.has(id));
+    this.#queuedEverywhere = this.#store.queuedCount();
     this.#options.directory.forgetSessions(deleted.sessions);
-    if (deleted.archived) this.#countArchived(-deleted.archived);
+    if (deleted.archived) this.#countArchived(-deleted.archived, deletedSession);
     this.#continues.schedule();
     this.#scheduleWake();
-    this.releaseProject(project, deleted.sessions);
   }
 
   /** The adapter gets the answer after the reply, once the answer is committed. */
@@ -2971,8 +3038,9 @@ export class Sessions implements ToolSessions {
       const now = await plan(cut.later);
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
       const after = now && (await this.#changeFiles(live, now));
+      let removed: string[] = [];
       live.timeline.commit(() => {
-        const changed = this.#cut(
+        const cutResult = this.#cut(
           live,
           {
             ...cut,
@@ -2980,8 +3048,10 @@ export class Sessions implements ToolSessions {
           },
           false,
         );
-        this.#store.updateSession({ ...live.record, ...changed, seq: live.timeline.seq });
+        removed = cutResult.removed;
+        this.#store.updateSession({ ...live.record, ...cutResult.changed, seq: live.timeline.seq });
       });
+      this.#options.attachments.removeFiles(removed);
       this.#readAgain(live);
       this.#options.log(`Session ${session} went back to an earlier message`);
       return {};
@@ -3018,8 +3088,9 @@ export class Sessions implements ToolSessions {
       const now = await plan(wentBack);
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
       if (now) await this.#changeFiles(live, now);
+      let removed: string[] = [];
       live.timeline.commit(() => {
-        this.#points.comeBack(session, wentBack.at, this);
+        removed = this.#points.comeBack(session, wentBack.at, this);
         live.timeline.jump();
         const { state, title, ...head } = wentBack.session;
         const next = {
@@ -3037,6 +3108,7 @@ export class Sessions implements ToolSessions {
         this.#points.setWentBack(session, undefined);
       });
       this.#files?.discarded(session);
+      this.#options.attachments.removeFiles(removed);
       this.#readAgain(live);
       this.#options.log(`Session ${session} undid going back`);
       return {};
@@ -3096,13 +3168,14 @@ export class Sessions implements ToolSessions {
   }
 
   /** Runs inside a commit of the session's timeline, and gives what changes in its record. */
-  #cut(live: Live, { from, head, files }: Cut, sent: boolean): Partial<SessionRecord> {
+  #cut(live: Live, { from, head, files }: Cut, sent: boolean, keep: readonly string[] = []) {
     const { record } = live;
     const { id } = record;
     const before = record.wentBack;
     const worked = this.#points.changedFiles(id, from);
     const at = before?.at ?? live.timeline.seq;
-    if (before && live.timeline.seq > before.at) this.#points.drop(id, before.at);
+    const removed =
+      before && live.timeline.seq > before.at ? this.#points.drop(id, before.at, keep) : [];
     this.#points.leave(id, from);
     // What to do instead answered a request that leaves the conversation here.
     this.#cutOff.clearInstead(id);
@@ -3151,7 +3224,7 @@ export class Sessions implements ToolSessions {
     };
     this.#points.setHead({ ...record, ...changed, seq: live.timeline.seq });
     this.#points.setWentBack(id, wentBack);
-    return changed;
+    return { changed, removed };
   }
 
   /** What was shown of the turns that left. */
@@ -3457,9 +3530,9 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Unarchived session ${id}`);
   }
 
-  #countArchived(change: number): void {
+  #countArchived(change: number, deletedSession?: string): void {
     this.#archivedCount += change;
-    this.#options.archivedCount?.(this.#archivedCount);
+    this.#options.archivedCount?.(this.#archivedCount, deletedSession);
   }
 
   #checkCap(count = 1): void {
@@ -4176,6 +4249,7 @@ export class Sessions implements ToolSessions {
         )
         .slice(0, maxEarlierAgents);
       active();
+      let removed: string[] = [];
       latest.timeline.commit(() => {
         const item = latest.timeline.addNow(
           randomUUID(),
@@ -4191,10 +4265,11 @@ export class Sessions implements ToolSessions {
           seq: item.seq,
           pendingHandover: giveSummary === false ? undefined : item.seq,
         });
-        this.#points.forgetLeft(session);
+        removed = this.#points.forgetLeft(session);
         for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
       });
       if (latest.record.wentBack) this.#files?.discarded(session);
+      this.#options.attachments.removeFiles(removed);
       latest.record = {
         ...latest.record,
         agent,
@@ -5276,10 +5351,10 @@ export class Sessions implements ToolSessions {
   ): void {
     const { id, reference: old, copyOf, wentBack } = live.record;
     const taken = reference !== undefined && (copyOf ?? wentBack) !== undefined;
-    inTransaction(this.#options.db, () => {
+    const removed = inTransaction(this.#options.db, () => {
       this.#store.setReference(id, reference);
-      if (taken) this.#points.forgetLeft(id);
-      else if (reference === undefined) {
+      if (taken) return this.#points.forgetLeft(id);
+      if (reference === undefined) {
         const gone = old ?? copyOf?.reference;
         if (gone !== undefined) this.#points.forgetReference(id, gone);
         if (copyOf) this.#points.setHead({ ...live.record, copyOf: undefined }, false);
@@ -5287,6 +5362,7 @@ export class Sessions implements ToolSessions {
     });
     if (copyOf) for (const resume of live.turn?.copyWaiters ?? []) resume();
     if (taken && wentBack) this.#files?.discarded(id);
+    if (removed) this.#options.attachments.removeFiles(removed);
     live.record = {
       ...live.record,
       reference,
@@ -5842,11 +5918,19 @@ export class Sessions implements ToolSessions {
     const parent = next.parent ? this.#get(next.parent) : undefined;
     live.timeline.beginTurn();
     let run: Turn["run"];
+    let removed: string[] = [];
     let cutOff: Turn["cutOff"];
     let messageSeq: number | undefined;
     Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
       if (cut) {
-        Object.assign(next, this.#cut(live, cut, true), { state: next.state });
+        const result = this.#cut(
+          live,
+          cut,
+          true,
+          input.kind === "message" ? ids(input.attachments) : [],
+        );
+        removed = result.removed;
+        Object.assign(next, result.changed, { state: next.state });
         firstSeq = live.timeline.seq + 1;
       } else if (next.wentBack && !next.wentBack.sent) {
         next.wentBack = { ...next.wentBack, sent: true };
@@ -5961,7 +6045,10 @@ export class Sessions implements ToolSessions {
       if (this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
     });
     live.record = next;
-    if (cut) this.#forgetShown(live);
+    if (cut) {
+      this.#options.attachments.removeFiles(removed);
+      this.#forgetShown(live);
+    }
     this.#files?.turnStarted(
       next.id,
       firstSeq,
@@ -6647,7 +6734,10 @@ export class Sessions implements ToolSessions {
   worktreeOf(
     sessionId: string,
     removed: "allowed" | "refused",
-  ): { project: string; worktree: SessionWorktree } {
+  ): { project: string; worktree: SessionWorktree; detached?: boolean } {
+    const tree = this.#store.detachedWorktree(sessionId);
+    if (tree && tree.state !== "creating")
+      return { project: tree.project, worktree: { ...tree, state: tree.state }, detached: true };
     const { record } = this.#get(sessionId);
     if (record.worktree === null) {
       throw new MethodError(errorCode.notFound, "This session has no worktree");
@@ -6667,9 +6757,9 @@ export class Sessions implements ToolSessions {
     remove: (project: string, worktree: SessionWorktree, close: () => Promise<void>) => Promise<T>,
     terminals: "close" | "preserve" = "close",
   ): Promise<T> {
-    sessionId = this.#get(sessionId).record.worktree?.owner ?? sessionId;
-    const { project, worktree } = this.worktreeOf(sessionId, "refused");
-    const users = [...this.#store.worktreeUsers(sessionId)];
+    const { project, worktree, detached } = this.worktreeOf(sessionId, "refused");
+    sessionId = worktree.owner ?? sessionId;
+    const users = detached ? [] : [...this.#store.worktreeUsers(sessionId)];
     for (const id of users) this.#refuseClaim(id);
     if (users.some((id) => turnRuns(this.#data(this.#get(id)).state))) {
       throw new MethodError(
@@ -6693,7 +6783,8 @@ export class Sessions implements ToolSessions {
         }
       });
       if (result.removed) {
-        this.#setWorktreeState(this.#get(sessionId), "removed");
+        if (detached) this.#store.setWorktreeState(worktree.id, "removed", this.#clock.now());
+        else this.#setWorktreeState(this.#get(sessionId), "removed");
         for (const id of users)
           if (terminals === "close") await this.#options.closeTerminals?.(id, true);
       }

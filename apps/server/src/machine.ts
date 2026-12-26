@@ -208,11 +208,11 @@ export class Machine {
     return () => clearInterval(timer);
   }
 
-  setArchivedSessions(count: number): void {
+  setArchivedSessions(count: number, deletedSession?: string): void {
     if (this.#hostName === undefined)
       throw new Error("Start the machine before counting its sessions");
     this.#archivedSessions = count;
-    this.#put(this.#hostName);
+    this.#put(this.#hostName, deletedSession);
   }
 
   setAwakeProblem(problem: AwakeProblem | undefined): void {
@@ -239,7 +239,7 @@ export class Machine {
     }
   }
 
-  #put(hostName: string): MachineEntity {
+  #put(hostName: string, deletedSession?: string): MachineEntity {
     const entity = this.#options.directory.put({
       kind: "machine",
       id: this.id,
@@ -248,6 +248,7 @@ export class Machine {
         hostName,
         icon: this.#icon,
         ...(this.#detectedIcon && { detectedIcon: this.#detectedIcon }),
+        ...(deletedSession && { deletedSession }),
         ...(this.#archivedSessions !== undefined && { archivedSessions: this.#archivedSessions }),
         ...(this.#awakeProblem && { awakeProblem: this.#awakeProblem }),
         ...(this.#serverId && { serverId: this.#serverId }),

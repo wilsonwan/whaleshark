@@ -3125,6 +3125,7 @@ const sessionsMarkRead = {
   result: [{}],
 };
 
+const sessionsDelete = { params: [{ session: otherSessionId }], result: [{}] };
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
 const archivedSession = (seq: number, id: string, title: string, at: number) =>
@@ -6925,6 +6926,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.keep", 1015, sessionsKeep.params),
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
+    ...requests("sessions.delete", 1035, sessionsDelete.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -7139,6 +7141,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1025, sessionsGoOn.result),
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
+    ...replies(1035, sessionsDelete.result),
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...replies(1070, sessionsGet.result),
@@ -8316,6 +8319,7 @@ export const methodExamples: Record<
   "sessions.keep": sessionsKeep,
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
+  "sessions.delete": sessionsDelete,
   "sessions.archive": sessionsArchive,
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,

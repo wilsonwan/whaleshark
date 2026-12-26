@@ -25,7 +25,7 @@ import type { SessionClock } from "./timeline.ts";
 import { linkedRecord } from "./worktree-presence.ts";
 import { directBranch, type WorktreeCheck } from "./worktrees.ts";
 
-export type Candidate = StoredWorktree & { session: string; lastUsed: number };
+export type Candidate = StoredWorktree & { session: string; lastUsed: number; detached?: boolean };
 export type Plan = Result<"worktrees.cleanupPlan">;
 export type Proposal = Plan["proposed"][number];
 export type Merge = Extract<Proposal, { why: "merged" }>["evidence"];

@@ -163,6 +163,7 @@ internal fun SessionItem(
     /** The title of the session of another computer that the row stands below. */
     starter: String? = null,
     reason: String? = null,
+    fromArchive: Boolean = false,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -181,7 +182,7 @@ internal fun SessionItem(
     val busy = machine?.rowActions?.busy(row.id) == true
     val target = {
         if (machine != null && connection != null && epoch != null)
-            RowTarget(machine, connection, epoch, row, section)
+            RowTarget(machine, connection, epoch, row, section, fromArchive)
         else null
     }
     val sides =

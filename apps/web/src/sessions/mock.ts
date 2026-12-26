@@ -2000,6 +2000,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     wake: (id) => snooze(id, null),
     goOn,
     archive: (id) => archive(id, true),
+    deleteSession: (id) =>
+      gated("delete", id, (entry) => {
+        if (entry.archivedAt === null)
+          return refusal("Archive the session before deleting it.", errorCode.notAllowed);
+        publish({ removedSessions: [id] });
+        return done;
+      }),
     unarchive: (id) => archive(id, false),
     markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
     markUnread,

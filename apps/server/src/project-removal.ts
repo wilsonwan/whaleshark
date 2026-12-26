@@ -8,7 +8,12 @@ import {
 import type { Attachments } from "./attachments/attachments.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
-import { deleteProjectRecords, isRemovedProject, projectSessionIds } from "./project-records.ts";
+import {
+  type DeletedProjectRecords,
+  deleteProjectRecords,
+  isRemovedProject,
+  projectSessionIds,
+} from "./project-records.ts";
 import type { Projects } from "./projects.ts";
 import type { Recordings } from "./recordings/recordings.ts";
 import type { Schedules } from "./schedules/schedules.ts";
@@ -139,12 +144,7 @@ export class ProjectRemovals {
       const deleted = inTransaction(db, () => deleteProjectRecords(db, id, this.#options.now()));
       sessions.forgetProject(id, deleted);
       this.#options.projects.forget(id);
-      this.#options.attachments.removeFiles(deleted.attachments);
-      sessions.pages.removeFiles(deleted.pages);
-      sessions.builds.removeSessions(deleted.sessions);
-      sessions.proofs.removeSessions(deleted.sessions);
-      this.#options.screenshots.removeSessions(deleted.sessions);
-      this.#options.recordings.removeSessions(deleted.sessions);
+      this.removeFiles(deleted);
       try {
         this.#options.variables.remove(id);
       } catch {
@@ -158,6 +158,15 @@ export class ProjectRemovals {
       sessions.releaseProject(id, ids);
       throw error;
     }
+  }
+
+  removeFiles(deleted: DeletedProjectRecords) {
+    this.#options.attachments.removeFiles(deleted.attachments);
+    this.#options.sessions.pages.removeFiles(deleted.pages);
+    this.#options.sessions.builds.removeSessions(deleted.sessions);
+    this.#options.sessions.proofs.removeSessions(deleted.sessions);
+    this.#options.screenshots.removeSessions(deleted.sessions);
+    this.#options.recordings.removeSessions(deleted.sessions);
   }
 
   async #removeWorktrees(project: string): Promise<Candidate[]> {
@@ -200,8 +209,8 @@ export class ProjectRemovals {
   #worktrees(project: string): Candidate[] {
     return this.#options.db
       .prepare(
-        `SELECT session_id, folder, branch FROM worktrees
-        WHERE project_id = ? AND session_id IS NOT NULL AND state IN ('ready', 'missing')
+        `SELECT coalesce(session_id, id) AS session_id, folder, branch FROM worktrees
+        WHERE project_id = ? AND state IN ('ready', 'missing')
         ORDER BY created, id`,
       )
       .all(project)

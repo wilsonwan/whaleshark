@@ -59,6 +59,16 @@ async function search(user: ReturnType<typeof renderApp>["user"], query: string)
     .map((option) => option.textContent);
 }
 
+test("the sample computers offer deletion in the archive", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(screen.getByRole("button", { name: /^Archived/ }));
+  const session = await screen.findByRole("button", { name: /^Prototype the command palette/ });
+  fireEvent.contextMenu(session);
+  expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeDefined();
+});
+
 test("while the sidebar is limited, the palette offers the other choices and the settings still cover every connection", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });

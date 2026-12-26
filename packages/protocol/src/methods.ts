@@ -175,6 +175,8 @@ import {
   sessionsGetResultSchema,
   sessionsMarkReadParamsSchema,
   sessionsMarkReadResultSchema,
+  sessionsDeleteParamsSchema,
+  sessionsDeleteResultSchema,
   sessionsMarkUnreadParamsSchema,
   sessionsMarkUnreadResultSchema,
   sessionsUnsentParamsSchema,
@@ -414,6 +416,10 @@ export const methods = {
   /** Snoozes a session until a time, or wakes it. */
   "sessions.goOn": { params: sessionsGoOnParamsSchema, result: sessionsGoOnResultSchema },
   "sessions.snooze": { params: sessionsSnoozeParamsSchema, result: sessionsSnoozeResultSchema },
+  "sessions.delete": {
+    params: sessionsDeleteParamsSchema,
+    result: sessionsDeleteResultSchema,
+  },
   "sessions.archive": { params: sessionsArchiveParamsSchema, result: sessionsArchiveResultSchema },
   /** Marks a session read, or read up to the timeline `seq` the client has shown. */
   "sessions.markRead": {

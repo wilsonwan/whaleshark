@@ -226,6 +226,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.keep`           | `session`: a session's id. `kept`: a boolean.                                                     | An empty object. See [Sessions of automations](#sessions-of-automations).                                                         |
 | `sessions.snooze`         | `session`: a session's id. `until`: a time, or `null`.                                            | An empty object. See [Snoozes](#snoozes).                                                                                         |
 | `sessions.goOn`           | `session`: a session's id. `on`: a boolean.                                                       | An empty object. See [Snoozes](#snoozes).                                                                                         |
+| `sessions.delete`         | `session` is an archived session's id.                                                            | An empty object. See [Archiving](#archiving).                                                                                     |
 | `sessions.archive`        | `session`: a session's id. `archived`: a boolean.                                                 | An empty object. See [Archiving](#archiving).                                                                                     |
 | `sessions.markRead`       | `session`: a session's id. `seq`, optional: an integer from 0 to 2^53 - 1.                        | An empty object. See [Read marks](#read-marks).                                                                                   |
 | `sessions.markUnread`     | `session`: a session's id.                                                                        | An empty object. See [Read marks](#read-marks).                                                                                   |
@@ -986,6 +987,8 @@ Each session has one read mark, on the server, which every client sees: `unread`
 - An archived session never runs a turn: a `sessions.send` unarchives it first, and a `sessions.compact` fails with `session_archived`.
 - The server holds at most 2,000 sessions that are not archived. Archived sessions do not count, and have no cap apart from the disk.
 - Archiving or unarchiving is a session change like any other: the session comes in `directory.changed` with its `archivedAt`, followed by the machine with its new `archivedSessions`. A client that holds an archived session keeps or drops it as it needs. A reset leaves out archived sessions. An older client, which does not know `archivedAt`, keeps showing an archived session until its next reset.
+
+With `delete-session`, `sessions.delete` removes one archived session. The machine change carries its id in `deletedSession` with the new archive count. Clients drop that session and ignore older replies for it. A cursor from before the deletion gets a reset.
 
 ### Listing archived sessions
 

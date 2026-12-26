@@ -4,6 +4,7 @@ import type { ConversationPoint } from "../adapter.ts";
 import type { Builds } from "../builds/builds.ts";
 import type { Proofs } from "../proofs/proofs.ts";
 import type { SessionRecord } from "../session-store.ts";
+import { sentAttachments, deleteUnshared } from "../attachments/store.ts";
 import type { Folder } from "./file-points.ts";
 
 /** What the agent knew and did in one turn, and the files before and after it. */
@@ -277,7 +278,7 @@ export class PointStore {
     session: string,
     at: number,
     files: { builds: Pick<Builds, "keptIds">; proofs: Pick<Proofs, "missing"> },
-  ): void {
+  ): string[] {
     const cards = this.db
       .prepare(`SELECT seq, body, json_extract(body, '$.kind') AS kind
         FROM left_items WHERE session_id = ? AND kind IN ('proof', 'build') AND json_extract(body, '$.state') = 'ready'`)
@@ -294,7 +295,7 @@ export class PointStore {
         WHERE session_id = ? AND seq = ?`)
         .run(session, Number(row.seq));
     }
-    this.drop(session, at);
+    const removed = this.drop(session, at);
     this.db
       .prepare(`INSERT INTO timeline_items (${itemColumns})
         SELECT session_id, seq, id, rev, open, body,
@@ -305,10 +306,12 @@ export class PointStore {
       .prepare("UPDATE turn_points SET left_at = NULL WHERE session_id = ? AND left_at > 0")
       .run(session);
     this.db.prepare("DELETE FROM left_items WHERE session_id = ?").run(session);
+    return removed;
   }
 
   /** What left is gone for good. */
-  forgetLeft(session: string): void {
+  forgetLeft(session: string): string[] {
+    const sent = sentAttachments(this.db, session, "left_items");
     this.db
       .prepare(`${keepMessageKeys} FROM left_items
         WHERE session_id = ? AND json_extract(body, '$.kind') = 'user'`)
@@ -324,16 +327,21 @@ export class PointStore {
     this.db
       .prepare("UPDATE sessions SET went_back = NULL, copy_of = NULL WHERE id = ?")
       .run(session);
+    return deleteUnshared(this.db, sent);
   }
 
-  /** Takes the items and turns after a `seq` away for good. */
-  drop(session: string, at: number): void {
+  /** Takes the items and turns after a `seq` away for good, but not the attachments in `keep`. */
+  drop(session: string, at: number, keep: readonly string[] = []): string[] {
+    const sent = sentAttachments(this.db, session, "timeline_items", at).filter(
+      (id) => !keep.includes(id),
+    );
     this.db
       .prepare(`${keepMessageKeys} FROM timeline_items
         WHERE session_id = ? AND seq > ? AND json_extract(body, '$.kind') = 'user'`)
       .run(session, at);
     this.db.prepare("DELETE FROM timeline_items WHERE session_id = ? AND seq > ?").run(session, at);
     this.db.prepare("DELETE FROM turn_points WHERE session_id = ? AND turn > ?").run(session, at);
+    return deleteUnshared(this.db, sent);
   }
 
   /** Whether the agent did something from one `seq` on that may have changed files. */

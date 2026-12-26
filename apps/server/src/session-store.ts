@@ -814,15 +814,24 @@ export class SessionStore {
     return row === undefined ? undefined : storedWorktree(row);
   }
 
+  detachedWorktree(id: string): StoredWorktree | undefined {
+    const row = this.db
+      .prepare(`SELECT ${worktreeColumns} FROM worktrees
+      WHERE id = ?1 AND session_id IS NULL AND state IN ('ready', 'missing')
+      AND NOT EXISTS (SELECT 1 FROM sessions WHERE worktree_id = ?1)`)
+      .get(id);
+    return row && storedWorktree(row);
+  }
+
   listWorktrees(project: string, before?: { at: number; id: string }) {
     return this.db
-      .prepare(`SELECT w.id, w.session_id AS session, s.title, w.branch, w.state, w.folder, w.created
-      FROM worktrees w JOIN sessions s ON s.id=w.session_id
-      WHERE w.project_id=? AND w.session_id IS NOT NULL
+      .prepare(`SELECT w.id, w.session_id AS session, coalesce(s.title, 'Deleted session') AS title, w.branch, w.state, w.folder, w.created
+      FROM worktrees w LEFT JOIN sessions s ON s.id=w.session_id
+      WHERE w.project_id=? AND (w.session_id IS NOT NULL OR w.state IN ('ready', 'missing'))
       AND (w.created,w.id)<(?,?) ORDER BY w.created DESC,w.id DESC LIMIT 21`)
       .all(project, before?.at ?? Number.MAX_SAFE_INTEGER, before?.id ?? "~") as {
       id: string;
-      session: string;
+      session: string | null;
       title: string;
       branch: string;
       state: string;

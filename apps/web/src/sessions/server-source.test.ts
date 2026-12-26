@@ -392,6 +392,35 @@ describe("projects", () => {
   });
 });
 
+test("a deletion on another client drops just that session and its archive count", async () => {
+  const { fake, source } = await connected();
+  fake.subscribed(1, {
+    epoch: "e1",
+    seq: 3,
+    reset: true,
+    entities: [
+      projectEntity("p1", "One", 1),
+      sessionEntity("s1", 2, { archivedAt: 1 }),
+      sessionEntity("s2", 3),
+    ],
+  });
+  await flush();
+  const listener = vi.fn();
+  source.subscribe(listener);
+  fake.changed(1, "e1", 3, 4, [
+    {
+      kind: "machine",
+      id: "machine-1",
+      seq: 4,
+      data: { name: "forge", deletedSession: "s1", archivedSessions: 0 },
+    },
+  ]);
+  expect(source.getState()?.sessions.map((row) => row.id)).toEqual(["s2"]);
+  expect(listener).toHaveBeenCalledWith(
+    expect.objectContaining({ removedSessions: ["s1"], archivedCount: 0 }),
+  );
+});
+
 describe("a removed project", () => {
   test("its tombstone drops the project and its sessions, and keeps the others", async () => {
     const { fake, source } = await connected();

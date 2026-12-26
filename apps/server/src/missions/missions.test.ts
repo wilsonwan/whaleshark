@@ -1039,6 +1039,18 @@ test("retrying a project archive finishes putting away a worker that was switchi
   for (const key of [chief, session]) expect(h.data(key).archivedAt).toBeNull();
 });
 
+test("a project can resume after an archived session of a part is deleted", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  await h.end(session);
+  await h.ask("sessions.archive", { session, archived: true });
+  h.sessions.deleteArchived(session);
+  expect((await h.ask("missions.get", { id })).mission.session).toBe(chief);
+  expect(await launchPart(h, chief, part!)).not.toBe(session);
+});
+
 test("after a restart the coordinator hears what it missed", async () => {
   const db = memoryDatabase();
   onTestFinished(() => db.close());

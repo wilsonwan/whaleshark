@@ -1,8 +1,10 @@
-import { existsSync, readdirSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DirectoryChanged } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { searchFileName } from "./search/index-file.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import {
   agentPids,
@@ -71,6 +73,103 @@ function changesSince(client: ProtocolClient, from: number): DirectoryChanged[] 
       event.name === "directory.changed" ? [event.data as DirectoryChanged] : [],
     );
 }
+
+test("deleting one archived conversation keeps the folder, branch, worktree and other sessions", async () => {
+  repository();
+  await startTerminalServer(serverEnvironment());
+  const client = await connect();
+  const other = await connect();
+  const project = await addProject(await terminalClient(), folder);
+  const session = await startIn(client, project, "Keep work");
+  const keep = await startIn(client, project);
+  const tree = await client.client.call("sessions.worktree", { session });
+  const { attachment } = await client.client.upload({
+    name: "sample.txt",
+    bytes: Buffer.from("example"),
+  });
+  await client.client.call("sessions.send", {
+    session,
+    text: "default",
+    attachments: [attachment.id],
+  });
+  await vi.waitFor(
+    async () => {
+      const { sessions } = await client.client.call("sessions.get", { sessions: [session] });
+      expect(sessions[0]?.data.state).toBe("done");
+    },
+    { timeout: 30000 },
+  );
+  await client.client.call("sessions.archive", { session, archived: true });
+  const files = ["proofs", "recordings"].map((name) => join(dataDir, name, session));
+  for (const path of files) {
+    mkdirSync(path, { recursive: true });
+    write(path, "example", "test");
+  }
+  files.push(join(dataDir, "attachments", attachment.id));
+  mkdirSync(join(dataDir, "model-defaults"), { recursive: true });
+  write(join(dataDir, "model-defaults"), session + ".json", "{}");
+  files.push(join(dataDir, "model-defaults", session + ".json"));
+  const kept = [
+    ["instead:" + session, "Another way"],
+    ["turn-recovery:" + session, "{}"],
+    ["restored/" + session, "0"],
+    ["merged/" + session, "0"],
+    ["autoArchive/" + session, "null"],
+    ["discarded-message:" + JSON.stringify([session, "message"]), session],
+  ] as const;
+  const written = new DatabaseSync(join(dataDir, "server.db"));
+  for (const row of kept)
+    written.prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)").run(...row);
+  written.close();
+  expect(files.every((path) => existsSync(path))).toBe(true);
+  expect((await client.client.call("sessions.search", { query: "default" })).places).toMatchObject([
+    { session },
+  ]);
+  const index = new DatabaseSync(join(dataDir, searchFileName), { readOnly: true });
+  const from = other.events.length;
+  try {
+    const indexed = index.prepare("SELECT number FROM sessions WHERE id = ?");
+    const number = indexed.get(session)!.number!;
+    const texts = index.prepare("SELECT 1 FROM texts WHERE session = ?");
+    expect(texts.get(number)).toBeDefined();
+    await delay(500);
+    await client.client.call("sessions.delete", { session });
+    await vi.waitFor(
+      () => {
+        expect(indexed.get(session)).toBeUndefined();
+        expect(texts.get(number)).toBeUndefined();
+      },
+      { timeout: 5000 },
+    );
+  } finally {
+    index.close();
+  }
+  await vi.waitFor(() =>
+    expect(changesSince(other, from).flatMap((event) => event.entities)).toContainEqual(
+      expect.objectContaining({
+        kind: "machine",
+        data: expect.objectContaining({ deletedSession: session, archivedSessions: 0 }),
+      }),
+    ),
+  );
+  expect(await other.client.call("sessions.get", { sessions: [session, keep] })).toMatchObject({
+    missing: [session],
+    sessions: [{ id: keep }],
+  });
+  expect((await client.client.call("sessions.search", { query: "default" })).places).toEqual([]);
+  for (const path of files) expect(existsSync(path)).toBe(false);
+  expect(existsSync(join(tree.folder, "a.txt"))).toBe(true);
+  expect(existsSync(join(folder, "a.txt"))).toBe(true);
+  expect(
+    count("SELECT count(*) AS n FROM worktrees WHERE folder=? AND session_id IS NULL", tree.folder),
+  ).toBe(1);
+  expect(count("SELECT count(*) AS n FROM attachments WHERE id=?", attachment.id)).toBe(0);
+  for (const [name] of kept)
+    expect(count("SELECT count(*) AS n FROM settings WHERE name=?", name)).toBe(0);
+  expect(await refusal(client.client.call("timeline.fetch", { session }))).toMatchObject({
+    code: "not_found",
+  });
+});
 
 test("removing a project stops and deletes what it owns, keeps usage and work at risk, and converges", async () => {
   repository();

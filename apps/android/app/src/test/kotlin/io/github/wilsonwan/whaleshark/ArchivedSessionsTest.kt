@@ -49,6 +49,28 @@ class ArchivedSessionsTest {
     }
 
     @Test
+    fun deletingTheLastRowDoesNotLeaveAnotherPage() = runTest {
+        start(listOf(archived("last", 1)))
+        archives.open()
+        testScheduler.runCurrent()
+        assertEquals("last", rows.single().id)
+        fake.change(
+            buildJsonObject {
+                put("kind", "machine")
+                put("id", "m")
+                putJsonObject("data") {
+                    put("name", "Fake")
+                    put("archivedSessions", 0)
+                    put("deletedSession", "last")
+                }
+            }
+        )
+        testScheduler.runCurrent()
+        assertTrue(rows.isEmpty())
+        assertFalse(archives.more)
+    }
+
+    @Test
     fun pagesBoundBothStoresProtectSelectionAndReloadBothDirections() = runTest {
         start((1..551).map { archived("id$it", it) })
         archives.open()

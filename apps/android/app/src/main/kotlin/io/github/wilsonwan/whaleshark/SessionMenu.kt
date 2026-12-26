@@ -58,6 +58,7 @@ internal enum class MenuStep(val title: String?) {
     MAIN(null),
     ARCHIVE("Archive this session and its subagents?"),
     ANEW("Start the agent anew"),
+    DELETE("Delete session?"),
     RENAME("Rename"),
     FOLDER("Make it a folder"),
     SNOOZE("Snooze"),
@@ -159,6 +160,7 @@ internal fun SessionMenu(
                             if (phone.askArchive && target?.archiveWarning() != null)
                                 go(MenuStep.ARCHIVE)
                             else submit(it)
+                        RowAction.DELETE -> go(MenuStep.DELETE)
                         RowAction.RENAME -> go(MenuStep.RENAME)
                         RowAction.SNOOZE -> go(MenuStep.SNOOZE)
                         null -> go(MenuStep.DETAILS)
@@ -208,6 +210,18 @@ internal fun SessionMenu(
                     }
                 }
             MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
+            MenuStep.DELETE ->
+                Rows {
+                    Text(
+                        "Delete “${original.isolatedTitle}”? This cannot be undone. Files in the folder stay."
+                    )
+                    Row(Modifier.align(Alignment.End), Arrangement.spacedBy(8.dp)) {
+                        Action("Cancel", "cancel-delete") { back() }
+                        Action("Delete", "confirm-delete", enabled = enabled, look = Look.FILLED) {
+                            submit(RowAction.DELETE)
+                        }
+                    }
+                }
             MenuStep.RENAME ->
                 Rename(original.session.title, enabled) { submit(RowAction.RENAME, it) }
             MenuStep.SNOOZE ->
@@ -341,7 +355,7 @@ private fun ColumnScope.Main(
                     target.apiReady = state is SessionResult.Success && state.value.canWriteTitles
                 }
             }
-            val choices = original.choices(section, target?.keeps == true, target?.suggests == true)
+            val choices = original.choices(section, target)
             for (action in choices) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
                 MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {

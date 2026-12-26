@@ -440,6 +440,15 @@ class DirectoryStore(private val scope: CoroutineScope) {
                     (existing.seq > entity.seq || read && existing.seq == entity.seq)
             )
                 continue
+            (entity.data as? EntityData.Machine)?.deletedSession?.let { id ->
+                val key = EntityKey("session", id)
+                next.remove(key)
+                work.remove(key)
+                unreadSince.remove(id)
+                archived.remove(id)
+                released = maxOf(released, entity.seq)
+                if (!reset) archiveRevision++
+            }
             if (entity.data is EntityData.RemovedSchedule) {
                 next.remove(entity.key)
                 continue

@@ -182,6 +182,30 @@ test("each session without a folder has its own empty place and can move into an
   );
 });
 
+test("deleting a session without a folder removes its empty place and keeps one with files", async () => {
+  const client = await connected();
+  const remove = async (file?: string) => {
+    const { session } = await client.client.call("sessions.start", {
+      project: "no-folder",
+      agent: "fake",
+    });
+    const { project } = session.data;
+    const path = join(dataDir, "without-folder", project);
+    if (file) writeFileSync(join(path, file), "keep");
+    await client.client.call("sessions.archive", { session: session.id, archived: true });
+    await client.client.call("sessions.delete", { session: session.id });
+    return { project, path };
+  };
+  const empty = await remove();
+  expect(existsSync(empty.path)).toBe(false);
+  expect(await client.client.call("projects.remove", { id: empty.project })).toMatchObject({
+    kept: { count: 0 },
+  });
+  const full = await remove("notes");
+  expect(readdirSync(full.path)).toEqual(["notes"]);
+  expect((await entityData(client, "project", full.project)).withoutFolder).toBe(true);
+});
+
 test("after a restart the private folder still belongs to its session and can be made permanent", async () => {
   const server = await start();
   const before = await connect();

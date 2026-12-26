@@ -166,3 +166,33 @@ export class AttachmentStore {
     return this.#all.all().map(attachmentOf);
   }
 }
+
+export function sentAttachments(
+  db: DatabaseSync,
+  session: string,
+  table: "timeline_items" | "left_items",
+  after = 0,
+): string[] {
+  return db
+    .prepare(`SELECT json_extract(file.value, '$.id') AS id
+    FROM ${table} item, json_each(item.body, '$.attachments') file
+    WHERE item.session_id = ? AND item.seq > ? AND json_extract(item.body, '$.kind') = 'user'`)
+    .all(session, after)
+    .map((row) => String(row.id));
+}
+
+export function deleteUnshared(db: DatabaseSync, sent: string[]): string[] {
+  if (!sent.length) return [];
+  return db
+    .prepare(`DELETE FROM attachments WHERE state = 'sent' AND id IN (
+      SELECT value FROM json_each(?)
+      EXCEPT SELECT json_extract(file.value, '$.id')
+        FROM timeline_items item, json_each(item.body, '$.attachments') file
+        WHERE json_extract(item.body, '$.kind') = 'user'
+      EXCEPT SELECT json_extract(file.value, '$.id')
+        FROM left_items item, json_each(item.body, '$.attachments') file
+        WHERE json_extract(item.body, '$.kind') = 'user'
+    ) RETURNING id`)
+    .all(JSON.stringify(sent))
+    .map((row) => String(row.id));
+}

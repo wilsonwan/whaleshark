@@ -42,6 +42,7 @@ import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
+  deleteSessionFeature,
   keepRunsFeature,
   startAnewFeature,
   manualWakeFeature,
@@ -182,6 +183,7 @@ export const supportedFeatures: readonly string[] = [
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  deleteSessionFeature,
   missionsFeature,
   startAnewFeature,
   computerUseFeature,
@@ -305,6 +307,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
@@ -416,6 +419,7 @@ export const serverFeatures: readonly string[] = [
   keepRunsFeature,
   manualWakeFeature,
   suggestNameFeature,
+  deleteSessionFeature,
   missionsFeature,
   startAnewFeature,
   computerUseFeature,
