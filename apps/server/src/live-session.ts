@@ -1,5 +1,6 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
+  QuoteLink,
   Result,
   SessionContext,
   SessionHold,
@@ -35,6 +36,7 @@ export type GivenInput =
       origin?: QueuedEntry["origin"];
       report?: string;
       key?: string;
+      quotes?: QuoteLink[];
       text: string;
       attachments: readonly StoredAttachment[];
     }

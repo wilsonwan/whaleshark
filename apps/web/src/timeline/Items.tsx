@@ -35,7 +35,7 @@ import {
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt } from "../composer";
 import { AgentSwitchLine } from "./AgentSwitchLine";
-import { AskContext, sourceOf } from "./selection";
+import { AskContext, QuoteAction, sourceOf } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
 import { NewsLine, NewsText } from "./NewsLine";
@@ -53,6 +53,46 @@ function watchLabel(id?: string) {
   return id && /^[1-9][0-9]{0,9}$/.test(id) && Number(id) <= 2 ** 31 - 1
     ? "From watching #" + id
     : "From watching a pull request";
+}
+
+function SentMessage({ item }: { item: UserMessage }) {
+  const action = useContext(QuoteAction);
+  const { text, quotes } = item;
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (const link of quotes ?? []) {
+    const go = link.seq < item.seq && action(link);
+    if (
+      !go ||
+      link.start < start ||
+      link.end <= link.start ||
+      link.end > text.length ||
+      !text.startsWith("> ", link.start)
+    )
+      continue;
+    const before = text.slice(start, link.start);
+    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks />);
+    const words = text.slice(link.start, link.end).replace(/^> /gm, "");
+    parts.push(
+      <button
+        key={link.start}
+        type="button"
+        title="Go to answer"
+        onClick={go}
+        className="border-l-2 border-line-strong pl-3 text-left whitespace-pre-wrap text-muted hover:border-current hover:text-primary"
+      >
+        {words}
+      </button>,
+    );
+    start = link.end;
+  }
+  if (!start) return <Markdown text={text} breaks />;
+  return (
+    <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
+      {parts}
+      {start < text.length && <Markdown text={text.slice(start)} breaks />}
+    </div>
+  );
 }
 
 function UserMessageView({ item, now }: MessageProps<UserMessage>) {
@@ -88,7 +128,7 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
           ) : notes ? (
             <SentNotes sent={notes} />
           ) : (
-            item.text && <Markdown text={item.text} breaks />
+            item.text && <SentMessage item={item} />
           )}
         </div>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
@@ -151,7 +191,12 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
           aria-label="Quote reply"
           className="rounded-mark p-1 hover:bg-hover hover:text-primary"
           onClick={(event) =>
-            ask({ kind: "quote", source: sourceOf(event.currentTarget), text: item.text })
+            ask({
+              kind: "quote",
+              source: sourceOf(event.currentTarget),
+              text: item.text,
+              ...(item.kind === "agent" && { place: { item: item.id, seq: item.seq } }),
+            })
           }
         >
           <Reply className="size-3.5" />
@@ -185,6 +230,7 @@ function AgentMessageView({
     <article
       aria-label={item.author}
       data-item={item.id}
+      data-answer={item.seq}
       className="group flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body className="conversation-text min-w-0">
@@ -350,10 +396,10 @@ export const TimelineEntry = memo(function TimelineEntry({
       data-seq={item.seq}
       data-target={target ? "" : undefined}
       className={cx(
-        "min-w-0 rounded-card outline-2 outline-offset-4 outline-transparent transition-[outline-color] duration-(--motion-panel)",
+        "min-w-0 rounded-card outline-2 outline-offset-4 transition-[outline-color] duration-(--motion-panel)",
         tight && "-mt-[12px]",
         inWork && "work-step",
-        target && "outline-accent-border",
+        target ? "outline-accent-border" : "outline-transparent",
       )}
     >
       {content}

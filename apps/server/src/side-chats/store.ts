@@ -1,7 +1,9 @@
 import type { DatabaseSync, SQLOutputValue, StatementSync } from "node:sqlite";
+import type { QuoteLink } from "@whaleshark/protocol";
 import type { UsageSoFar } from "../adapter.ts";
 import {
   catchUp,
+  quoteLinks,
   pageOf,
   type StoredItem,
   type StoredPage,
@@ -46,6 +48,7 @@ const items = "SELECT body FROM side_chat_items WHERE chat_id = ?";
 export class SideChatStore implements TimelineStore {
   readonly db: DatabaseSync;
   #insertItem: StatementSync;
+  #itemKind: StatementSync;
   #updateItem: StatementSync;
   #page: StatementSync;
   #changed: StatementSync;
@@ -53,6 +56,9 @@ export class SideChatStore implements TimelineStore {
 
   constructor(db: DatabaseSync) {
     this.db = db;
+    this.#itemKind = db.prepare(
+      "SELECT seq,json_extract(body,'$.kind') AS kind FROM side_chat_items WHERE chat_id=? AND id=?",
+    );
     this.#insertItem = db.prepare(
       "INSERT INTO side_chat_items (chat_id, seq, id, rev, open, body) VALUES (?, ?, ?, ?, ?, ?)",
     );
@@ -127,6 +133,10 @@ export class SideChatStore implements TimelineStore {
       .prepare("SELECT min(turn_seq) AS first FROM usage WHERE session_id = ?")
       .get(session);
     return Math.min(0, Number(row?.first ?? 0)) - 1;
+  }
+
+  quoteLinks(chat: string, text: string, links?: QuoteLink[]) {
+    return quoteLinks(this.#itemKind, chat, text, links);
   }
 
   openItems(chat: string): StoredItem[] {

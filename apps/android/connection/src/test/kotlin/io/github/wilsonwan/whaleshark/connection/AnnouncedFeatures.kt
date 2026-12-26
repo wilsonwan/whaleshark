@@ -34,6 +34,7 @@ internal val announcedFeatures =
         "go-on",
         "sessions-go-on",
         "going-back",
+        "quote-places",
         "keep-runs",
         "manual-wake",
         "agent-fields",

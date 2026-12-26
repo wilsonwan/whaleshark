@@ -15,6 +15,7 @@ import {
   ExcerptChips,
   finishBeforeSend,
   joinExcerpts,
+  quoteLinks,
   sendHints,
   sendWaits,
   sideChatDraft,
@@ -74,7 +75,7 @@ export function SideChatView({ session }: { session: Session }) {
     if (Array.from(message).length > maxMessageLength)
       return side.refuse("This is too long for one message. Make it shorter.");
     draft.update({ text: "", excerpts: [] });
-    if (await side.ask(message)) return;
+    if (await side.ask(message, quoteLinks(excerpts))) return;
     const since = draft.read();
     draft.update({
       text: [text, since.text].filter(Boolean).join("\n"),

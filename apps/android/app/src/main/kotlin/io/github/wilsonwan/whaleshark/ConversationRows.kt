@@ -40,7 +40,7 @@ internal data class ConversationRow(
 internal val ConversationRow.isAnswer
     get() = part == RowPart.ITEM && item.content is ItemContent.Agent
 
-private fun ConversationRow.holds(id: String) =
+internal fun ConversationRow.holds(id: String) =
     item.id == id ||
         steps.any { it.id == id } ||
         markdown?.revisions.orEmpty().any { (part) -> part == id }

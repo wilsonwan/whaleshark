@@ -35,7 +35,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { waitingTogether } from "../requests";
-import { arrivedAt, useConnection, useShownPlace, useSource, type Session } from "../sessions";
+import { useConnection, useShownPlace, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
@@ -49,7 +49,7 @@ import { openedPulls, withPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
 import { createRowGrouper, type RowGroup } from "./row-groups";
 import { hasCard, RowGroupView } from "./RowGroupView";
-import { AskContext } from "./selection";
+import { AskContext, QuoteAction } from "./selection";
 import {
   firstRow,
   lastRow,
@@ -62,11 +62,11 @@ import {
 import { SelectionBar } from "./SelectionBar";
 import { foldEarlier, groupNews } from "./news";
 import { groupWork, itemsOf, type StepRow } from "./work";
+import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { useFeed, useSubagentStop } from "./use-feed";
 import type { TimelineItem } from "./model";
 
 const intentWindow = 250;
-const targetShownMs = 2000;
 const targetMargin = 48;
 const requestMargin = 16;
 const screensAhead = 5;
@@ -227,10 +227,14 @@ export function Timeline({
           ),
     [items, requestId],
   );
+  const { revealed, quoteAction } = useQuoteAction(session.id, view);
   const rows = useMemo(
     () =>
-      withRequest(readerRows(joinRequests(items, together ?? []), mode, active, names), requestSeq),
-    [items, together, mode, active, names, requestSeq],
+      withRequest(
+        readerRows(joinRequests(items, together ?? []), mode, active, names, revealed),
+        requestSeq,
+      ),
+    [items, together, mode, active, names, requestSeq, revealed],
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
@@ -541,12 +545,7 @@ export function Timeline({
     };
   }, [follow, recordAnchor, loadIfNearTop, noteView]);
 
-  const [target, setTarget] = useState<number | null>(null);
-  useEffect(() => {
-    if (target === null) return;
-    const timer = setTimeout(() => setTarget(null), targetShownMs);
-    return () => clearTimeout(timer);
-  }, [target]);
+  const [target, setTarget] = useTarget();
   const scrollTo = (seq: number, margin: number) => {
     const element = scroller.current;
     const entry = entryAt(content.current, seq);
@@ -591,19 +590,12 @@ export function Timeline({
   useLayoutEffect(() => {
     if (isPlaceFolded) setEarlierShown(true);
   }, [isPlaceFolded]);
-  const askedFrom = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (!place || !loaded || view.loadingOlder) return;
-    if (isPlaceFolded) return;
-    const { from, hasOlder } = view.timeline;
-    if (hasOlder && from > place.seq && askedFrom.current !== from) {
-      askedFrom.current = from;
-      loadTo(place.seq);
-      return;
-    }
-    askedFrom.current = null;
-    arrivedAt(place);
-    const shownAt = seqShown(content.current, place.seq);
+  useArrival(session.id, view, loadTo, isPlaceFolded, (seq, answer) => {
+    const shownAt = answer
+      ? entryAt(content.current, seq)
+        ? seq
+        : undefined
+      : seqShown(content.current, seq);
     if (shownAt !== undefined) goTo(shownAt);
   });
 
@@ -782,23 +774,25 @@ export function Timeline({
                 <SessionFolderProvider value={folder}>
                   <KeepInPlaceContext.Provider value={keepInPlace}>
                     <ScrollRootContext.Provider value={scrollRoot}>
-                      <AskContext.Provider value={ask}>
-                        <ReadingSession.Provider value={reading}>
-                          <PicturesSession.Provider value={session.id}>
-                            <SubagentStopContext.Provider value={stop}>
-                              <SendAgainProvider value={again}>
-                                <WaitingStepsProvider value={waiting}>
-                                  <MessageActionsContext.Provider value={actions}>
-                                    <CitationIcons.Provider value={citations}>
-                                      {groups.map(showGroup)}
-                                    </CitationIcons.Provider>
-                                  </MessageActionsContext.Provider>
-                                </WaitingStepsProvider>
-                              </SendAgainProvider>
-                            </SubagentStopContext.Provider>
-                          </PicturesSession.Provider>
-                        </ReadingSession.Provider>
-                      </AskContext.Provider>
+                      <QuoteAction.Provider value={quoteAction}>
+                        <AskContext.Provider value={ask}>
+                          <ReadingSession.Provider value={reading}>
+                            <PicturesSession.Provider value={session.id}>
+                              <SubagentStopContext.Provider value={stop}>
+                                <SendAgainProvider value={again}>
+                                  <WaitingStepsProvider value={waiting}>
+                                    <MessageActionsContext.Provider value={actions}>
+                                      <CitationIcons.Provider value={citations}>
+                                        {groups.map(showGroup)}
+                                      </CitationIcons.Provider>
+                                    </MessageActionsContext.Provider>
+                                  </WaitingStepsProvider>
+                                </SendAgainProvider>
+                              </SubagentStopContext.Provider>
+                            </PicturesSession.Provider>
+                          </ReadingSession.Provider>
+                        </AskContext.Provider>
+                      </QuoteAction.Provider>
                     </ScrollRootContext.Provider>
                   </KeepInPlaceContext.Provider>
                 </SessionFolderProvider>

@@ -6,7 +6,8 @@ import { WorkingIndicator } from "./Items";
 import { rowKey } from "./keep-rows";
 import { readerRows } from "./reader";
 import { StepView, WorkView } from "./Rows";
-import { AskContext } from "./selection";
+import { useTarget, useQuoteAction, useArrival } from "./use-place";
+import { AskContext, QuoteAction } from "./selection";
 import { SelectionBar } from "./SelectionBar";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
@@ -33,7 +34,7 @@ export function SideConversation({
   /** What shows in place of the messages while there are none. */
   children?: ReactNode;
 }) {
-  const { view, said, loadOlder } = useFeed(chat);
+  const { view, said, loadOlder, loadTo } = useFeed(chat);
   const { items, hasOlder } = view.timeline;
   const folder = useSessionFolder(session);
   const agent = useMemo(
@@ -71,6 +72,15 @@ export function SideConversation({
   useLayoutEffect(() => {
     if (scroller) scroller.scrollTop = 0;
   }, [scroller, asked?.id]);
+  const [target, setTarget] = useTarget();
+  const { quoteAction } = useQuoteAction(chat, view);
+  useArrival(chat, view, loadTo, false, (seq) => {
+    const row = scroller?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+    if (!row || !scroller) return;
+    scroller.scrollTop +=
+      row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 48;
+    setTarget(seq);
+  });
   const last = rows.at(-1);
   const newest = items.at(-1);
   const writing = newest?.kind === "agent" && newest.streaming;
@@ -96,25 +106,33 @@ export function SideConversation({
             <SessionFolderProvider value={folder}>
               <KeepInPlaceContext.Provider value={keepInPlace}>
                 <ScrollRootContext.Provider value={scroller}>
-                  <AskContext.Provider value={ask}>
-                    {rows.map((row) =>
-                      row.kind === "work" ? (
-                        <WorkView
-                          key={rowKey(row)}
-                          row={row}
-                          {...look}
-                          now={today}
-                          working={working}
-                          newest={row === last}
-                          since={since}
-                          toggled={toggled}
-                          onToggle={toggle}
-                        />
-                      ) : row.kind === "entry" || row.kind === "files" ? (
-                        <StepView key={rowKey(row)} row={row} {...look} now={today} />
-                      ) : null,
-                    )}
-                  </AskContext.Provider>
+                  <QuoteAction.Provider value={quoteAction}>
+                    <AskContext.Provider value={ask}>
+                      {rows.map((row) =>
+                        row.kind === "work" ? (
+                          <WorkView
+                            key={rowKey(row)}
+                            row={row}
+                            {...look}
+                            now={today}
+                            working={working}
+                            newest={row === last}
+                            since={since}
+                            toggled={toggled}
+                            onToggle={toggle}
+                          />
+                        ) : row.kind === "entry" || row.kind === "files" ? (
+                          <StepView
+                            target={row.kind === "entry" && row.item.seq === target}
+                            key={rowKey(row)}
+                            row={row}
+                            {...look}
+                            now={today}
+                          />
+                        ) : null,
+                      )}
+                    </AskContext.Provider>
+                  </QuoteAction.Provider>
                 </ScrollRootContext.Provider>
               </KeepInPlaceContext.Provider>
             </SessionFolderProvider>

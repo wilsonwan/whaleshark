@@ -22,6 +22,17 @@ const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
 const entry = { id: "e1", kind: "follow-up", text: "Then run the suite", at: 1765451101000 };
 
 describe("sessions.send delivery", () => {
+  test("a quote carries a bounded place apart from the text", () => {
+    const link = { item: "a", seq: 1, start: 0, end: 3 };
+    const sent = { session, text: "> A\n\nWhy?", quotes: [link] };
+    expect(sessionsSendParamsSchema.parse(sent)).toEqual(sent);
+    for (const quotes of [
+      [{ ...link, seq: -1 }],
+      [{ ...link, item: "" }],
+      Array.from({ length: 65 }, () => link),
+    ])
+      expect(sessionsSendParamsSchema.safeParse({ ...sent, quotes }).success).toBe(false);
+  });
   test("is optional, and has no default", () => {
     expect(sessionsSendParamsSchema.parse({ session, text: "x" })).toEqual({ session, text: "x" });
   });

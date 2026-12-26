@@ -142,6 +142,26 @@ const command: AdapterEvent = {
 };
 const done: AdapterEvent = { type: "turn-ended", outcome: "done" };
 
+test("a question in a side chat links only to answers in that chat", async () => {
+  const { session, agent, ask, open, items, send } = setup();
+  const chat = await open(await session());
+  await send(chat.id);
+  agent.report(says("Because."));
+  agent.report(done);
+  await tick();
+  const answer = (await items(chat.id)).at(-1)!;
+  const link = { item: answer.id, seq: answer.seq, start: 0, end: 9 };
+  const text = "> Because\n\n> A\n\nWhen?";
+  await ask("sideChats.send", {
+    chat: chat.id,
+    text,
+    quotes: [link, { item: "gone", seq: 1, start: 11, end: 14 }],
+  });
+  await tick();
+  expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "user", text, quotes: [link] });
+  expect(agent.last().turns.at(-1)?.endsWith(text)).toBe(true);
+});
+
 test("a side chat is a copy held to the reading tools, and the session never sees it", async () => {
   const { agent, ask, open, send, items, session, grants } = setup();
   const id = await session();

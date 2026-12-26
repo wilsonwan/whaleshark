@@ -207,6 +207,7 @@ internal fun Conversation(
         onDispose {}
     }
     val shownSnapshot by rememberUpdatedState(state)
+    var marked by rememberMarkedAnswer(store)
     val shownRows by rememberUpdatedState(rows)
     LaunchedEffect(store, machine.place) {
         val place = machine.place?.takeIf { it.session == store.session } ?: return@LaunchedEffect
@@ -214,9 +215,15 @@ internal fun Conversation(
         withFrameNanos {}
         val loaded = store.loadPlace(place.seq) { shownSnapshot }
         val index = shownRows.indexOf(place.item, place.seq)
-        if (loaded && index >= 0) {
+        val found =
+            !place.mark ||
+                shownSnapshot.items.any {
+                    it.seq == place.seq && it.id == place.item && it.content is ItemContent.Agent
+                }
+        if (loaded && index >= 0 && found) {
             following = false
             list.scrollToItem(index, place.above)
+            if (place.mark) marked = place.item
         }
         machine.place = null
     }
@@ -313,7 +320,7 @@ internal fun Conversation(
     if (state.cursor == null && state.items.isEmpty()) return
     val cache =
         remember(store, state.cursor?.epoch) {
-            MarkdownCache({ parseMarkdown(it, pictures = true) })
+            MarkdownCache(pictures = true)
         }
     var seen by rememberSaveable(state.cursor?.epoch) { mutableLongStateOf(0) }
     LaunchedEffect(list, state.cursor?.epoch) {
@@ -400,12 +407,7 @@ internal fun Conversation(
     ShowVisuals(visuals)
     val running = works || session.state == SessionState.NEEDS_YOU
     val closing = remember(rows, running) { rows.closingAnswers(running) }
-    val ask =
-        remember(controls, session.archivedAt, agent) {
-            controls
-                ?.takeIf { session.archivedAt == null }
-                ?.let { { text: String -> it.ask(Excerpt(ExcerptKind.QUOTE, agent, text)) } }
-        }
+    val ask = controls?.takeIf { session.archivedAt == null }
     val goingBack = machine.goingBack(store.session)
     val switched =
         remember(state.items) { state.items.lastOrNull { it.content is ItemContent.AgentSwitch } }
@@ -452,7 +454,7 @@ internal fun Conversation(
                     },
                 ) { row ->
                     Box(
-                        if (row.key != arriving) Modifier
+                        if (row.key != arriving) row.answerMark(marked)
                         else Modifier.arrives(list, row.key) { controls?.sent = null }
                     ) {
                         val pictures =
@@ -466,61 +468,77 @@ internal fun Conversation(
                             }
                         CompositionLocalProvider(
                             LocalSessionPictures provides pictures,
-                            LocalAsk provides ask,
                             LocalMessageActions provides actions,
                         ) {
-                            ConversationItem(
+                            QuoteActions(
                                 row,
                                 agent,
-                                cache,
-                                visuals,
-                                { grown -> keep(row.key, grown) },
-                                open,
-                                book?.own,
-                                { machine.links.visit(store.session, it) },
-                                subagents,
-                                {
-                                    if (mendable != null && mendable.id == row.item.id)
-                                        if (mendable.end.untrusted)
-                                            UntrustedActions(
-                                                machine,
-                                                session.project,
-                                                store.session,
-                                                mendable.message,
-                                                connected,
-                                            )
-                                        else
-                                            SignedOutActions(
-                                                machine,
-                                                session.agent,
-                                                store.session,
-                                                mendable.message,
-                                                connected,
-                                            )
+                                state,
+                                source,
+                                ask?.let { it::ask },
+                                { link ->
+                                    machine.place =
+                                        SessionPlace(
+                                            store.session,
+                                            link.item,
+                                            link.seq,
+                                            mark = true,
+                                        )
                                 },
-                                { end ->
-                                    val last = failedEnd?.takeIf { it.id == row.item.id }
-                                    if (last == null) FailedTurn(end)
-                                    else
-                                        FailedTurn(
-                                            end,
-                                            session.limitAction == LimitAction.CONTINUE,
-                                        ) {
-                                            FailedActions(
-                                                machine,
-                                                store.session,
-                                                session,
-                                                end,
-                                                last,
-                                                connected,
-                                            )
-                                        }
-                                },
-                                rememberSpeech(machine.machineId, store.session, row),
-                                row.key in closing,
                             ) {
-                                if (near && !page.snapshot.detached)
-                                    list.requestScrollToItem(counted(page))
+                                ConversationItem(
+                                    row,
+                                    agent,
+                                    cache,
+                                    visuals,
+                                    { grown -> keep(row.key, grown) },
+                                    open,
+                                    book?.own,
+                                    { machine.links.visit(store.session, it) },
+                                    subagents,
+                                    {
+                                        if (mendable != null && mendable.id == row.item.id)
+                                            if (mendable.end.untrusted)
+                                                UntrustedActions(
+                                                    machine,
+                                                    session.project,
+                                                    store.session,
+                                                    mendable.message,
+                                                    connected,
+                                                )
+                                            else
+                                                SignedOutActions(
+                                                    machine,
+                                                    session.agent,
+                                                    store.session,
+                                                    mendable.message,
+                                                    connected,
+                                                )
+                                    },
+                                    { end ->
+                                        val last = failedEnd?.takeIf { it.id == row.item.id }
+                                        if (last == null) FailedTurn(end)
+                                        else
+                                            FailedTurn(
+                                                end,
+                                                session.limitAction == LimitAction.CONTINUE,
+                                            ) {
+                                                FailedActions(
+                                                    machine,
+                                                    store.session,
+                                                    session,
+                                                    end,
+                                                    last,
+                                                    connected,
+                                                )
+                                            }
+                                    },
+                                    rememberSpeech(machine.machineId, store.session, row),
+                                    row.key in closing,
+                                ) {
+                                    if (near && !page.snapshot.detached)
+                                        list.requestScrollToItem(counted(page))
+                                }
                             }
                         }
                     }

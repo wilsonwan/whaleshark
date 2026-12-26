@@ -1,3 +1,5 @@
+import { maxQuoteLinks, type QuoteLink } from "@whaleshark/protocol";
+
 const kinds = {
   quote: {
     write: ({ text }: Excerpt) =>
@@ -27,6 +29,7 @@ export interface Excerpt {
   kind: ExcerptKind;
   /** Where the words are from, as a person would say it. */
   source: string;
+  place?: Pick<QuoteLink, "item" | "seq">;
   text: string;
 }
 
@@ -47,3 +50,17 @@ export const withExcerpts = (excerpts: readonly Excerpt[], text: string) =>
   [...excerpts.map((excerpt) => kinds[excerpt.kind].write(excerpt)), text]
     .filter(Boolean)
     .join("\n\n");
+
+export function quoteLinks(excerpts: readonly Excerpt[]) {
+  const links: QuoteLink[] = [];
+  let start = 0;
+  for (const excerpt of excerpts) {
+    const words = kinds[excerpt.kind].write(excerpt);
+    if (!words) continue;
+    const end = start + words.length;
+    if (excerpt.kind === "quote" && excerpt.place) links.push({ ...excerpt.place, start, end });
+    if (links.length === maxQuoteLinks) break;
+    start = end + 2;
+  }
+  return links;
+}

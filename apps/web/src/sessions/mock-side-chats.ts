@@ -88,12 +88,18 @@ export function mockSideChats(
       chats.set(chat.id, chat);
       return Promise.resolve(ok(chat));
     },
-    askSideChat(id, text) {
+    askSideChat(id, text, quotes) {
       const chat = kept(id);
       if (!chat) return Promise.resolve(gone());
       if (chat.working)
         return Promise.resolve(failed("The side chat is still answering.", errorCode.sessionBusy));
-      write(id, { id: `question-${++made}`, kind: "user", text, time: Date.now() });
+      write(id, {
+        id: `question-${++made}`,
+        kind: "user",
+        text,
+        ...(quotes && { quotes }),
+        time: Date.now(),
+      });
       change(chat, { working: true, empty: false });
       answers.set(
         id,

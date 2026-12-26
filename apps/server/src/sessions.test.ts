@@ -60,6 +60,119 @@ describe("starting and sending", () => {
     expect(await sessions.sessionPoints({ session })).toMatchObject({ points: [{ copy: true }] });
   });
 
+  test.each(["start", "queue", "steer"] as const)(
+    "a quote keeps the answer with the sent message, outside the agent input (%s)",
+    async (delivery) => {
+      const { running, report, clock, sessions, items, last } = setup();
+      const session = await running();
+      report({ type: "item-added", key: "a", content: message("Answer", false) });
+      clock.advance(batchMs);
+      const { id: item, seq } = items(session).at(-1)!;
+      const quotes = [{ item, seq, start: 0, end: 8 }];
+      const text = "> Answer\n\nWhy?";
+      if (delivery === "start") report({ type: "turn-ended", outcome: "done" });
+      await tick();
+      sessions.send({ session, text, quotes, delivery });
+      if (delivery === "queue") {
+        const entry = sessions.queue({ session }).entries[0]!.id;
+        sessions.unqueue({ session, entry });
+        sessions.restoreQueued({ session, entry });
+        sessions.editQueued({ session, entry, text });
+        report({ type: "turn-ended", outcome: "done" });
+      }
+      await tick();
+      if (delivery === "steer") {
+        const steer = last().steers.at(-1)!;
+        expect(steer.text).toBe(text);
+        report({ type: "message-taken", key: steer.key });
+      } else expect(last().turns.at(-1)).toBe(text);
+      expect(items(session).at(-1)).toMatchObject({ kind: "user", text, quotes });
+    },
+  );
+
+  test("a quote added while editing the queue keeps its place until its words change", async () => {
+    const { running, clock, report, sessions, items } = setup();
+    const session = await running();
+    report({ type: "item-added", key: "a", content: message("A", false) });
+    clock.advance(batchMs);
+    const { id: item, seq } = items(session).at(-1)!;
+    const quotes = [{ item, seq, start: 0, end: 3 }];
+    for (const changed of [false, true]) {
+      sessions.send({ session, text: "Why?", delivery: "queue" });
+      const entry = sessions.queue({ session }).entries.at(-1)!.id;
+      sessions.editQueued({ session, entry, text: "> A\n\nWhy?", quotes });
+      sessions.editQueued({ session, entry, text: changed ? "> B\n\nWhy?" : "> A\n\nWhen?" });
+    }
+    for (const changed of [false, true]) {
+      report({ type: "turn-ended", outcome: "done" });
+      await tick();
+      const sent = items(session).at(-1);
+      if (changed) expect(sent).not.toHaveProperty("quotes");
+      else expect(sent).toMatchObject({ quotes });
+    }
+  });
+
+  test("adding a quote above a queued quote moves the earlier link with its words", async () => {
+    const { running, clock, report, sessions, items } = setup();
+    const session = await running();
+    report({ type: "item-added", key: "a", content: message("A", false) });
+    report({ type: "item-added", key: "b", content: message("B", false) });
+    clock.advance(batchMs);
+    const [a, b] = items(session).filter((item) => item.kind === "agent");
+    const old = { item: a!.id, seq: a!.seq, start: 0, end: 3 };
+    const added = { item: b!.id, seq: b!.seq, start: 0, end: 3 };
+    sessions.send({ session, delivery: "queue", text: "> A\n\nWhy?", quotes: [old] });
+    const entry = sessions.queue({ session }).entries[0]!.id;
+    sessions.editQueued({ session, entry, text: "> B\n\n> A\n\nWhen?", quotes: [added] });
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    expect(items(session).at(-1)).toMatchObject({ quotes: [added, { ...old, start: 5, end: 8 }] });
+  });
+
+  test.each([true, false])(
+    "removing the first queued quote moves only an unambiguous link (same words: %s)",
+    async (same) => {
+      const { running, clock, report, sessions, items } = setup();
+      const session = await running();
+      report({ type: "item-added", key: "a", content: message("A B", false) });
+      clock.advance(batchMs);
+      const { id: item, seq } = items(session).at(-1)!;
+      const first = { item, seq, start: 0, end: 3 };
+      sessions.send({
+        session,
+        delivery: "queue",
+        text: same ? "> B\n\n> B\n\nWhy?" : "> A\n\n> B\n\nWhy?",
+        quotes: same ? [first] : [first, { item, seq, start: 5, end: 8 }],
+      });
+      const entry = sessions.queue({ session }).entries[0]!.id;
+      sessions.editQueued({ session, entry, text: "> B\n\nWhen?" });
+      report({ type: "turn-ended", outcome: "done" });
+      await tick();
+      if (same) expect(items(session).at(-1)).not.toHaveProperty("quotes");
+      else expect(items(session).at(-1)).toMatchObject({ quotes: [first] });
+    },
+  );
+
+  test("a missing or mismatched answer leaves the text alone", async () => {
+    const { running, report, sessions, items } = setup();
+    const session = await running();
+    report({ type: "item-added", key: "a", content: message("A", false) });
+    report({ type: "turn-ended", outcome: "done" });
+    await tick();
+    const answer = items(session).find((item) => item.kind === "agent")!;
+    const text = "> A\n\n> B\n\n> A\n\nWhy?";
+    const valid = { item: answer.id, seq: answer.seq, start: 10, end: 13 };
+    sessions.send({
+      session,
+      text,
+      quotes: [
+        { item: answer.id, seq: answer.seq + 1, start: 0, end: 3 },
+        { item: "gone", seq: answer.seq, start: 5, end: 8 },
+        valid,
+      ],
+    });
+    expect(items(session).at(-1)).toMatchObject({ kind: "user", text, quotes: [valid] });
+  });
   test("a start puts an idle session in the directory, and a send makes it working with the user's message", async () => {
     const { sessions, directory, clock, items, opened } = setup();
     const { session } = sessions.start({ project: projectId, agent: "test" });

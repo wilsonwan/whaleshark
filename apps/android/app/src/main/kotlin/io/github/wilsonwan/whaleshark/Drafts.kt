@@ -33,7 +33,13 @@ internal class Draft(
         Draft(text, attempted, chips = next, excerpts = excerpts, returned = returned)
 
     fun withExcerpts(next: List<Excerpt>) =
-        Draft(text, attempted, chips = chips, excerpts = next.distinct(), returned = returned)
+        Draft(
+            text,
+            attempted,
+            chips = chips,
+            excerpts = next.distinctExcerpts(),
+            returned = returned,
+        )
 
     /** What goes to the agent. */
     val message
@@ -103,7 +109,7 @@ internal class Draft(
         return Draft(
             listOf(text.trimEnd(), other.text).filter { it.isNotEmpty() }.joinToString("\n\n"),
             chips = chips + added,
-            excerpts = (excerpts + other.excerpts).distinct(),
+            excerpts = (excerpts + other.excerpts).distinctExcerpts(),
             returned = if (undoable) other.withChips(added) else other.returned,
         )
     }

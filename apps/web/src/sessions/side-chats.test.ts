@@ -26,6 +26,22 @@ function connected() {
   return { fake, source };
 }
 
+test.each([true, false])(
+  "only a server that knows quote places gets them in a side chat (%s)",
+  (supported) => {
+    const { fake, source } = connected();
+    fake.setState(connectedState(2, "1", supported ? ["quote-places"] : []));
+    const quotes = [{ item: "a", seq: 1, start: 0, end: 3 }];
+    const text = "> A\n\nWhy?";
+    void source.askSideChat("c1", text, quotes);
+    expect(fake.requests.find((request) => request.method === "sideChats.send")?.params).toEqual({
+      chat: "c1",
+      text,
+      ...(supported && { quotes }),
+    });
+  },
+);
+
 test("each side chat call reaches the server with the chat's id", async () => {
   const { fake, source } = connected();
   const opened = source.openSideChat("s1");

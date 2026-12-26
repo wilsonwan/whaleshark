@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,14 +14,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.sessions.TimelineRetry
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
@@ -40,7 +45,15 @@ private class SideRows(val snapshot: TimelineSnapshot, before: Set<String> = emp
 
 /** The questions and answers of a side chat. It stays at its end while the person is there. */
 @Composable
-internal fun SideConversation(store: TimelineStore, works: Boolean, agent: String) {
+internal fun SideConversation(
+    store: TimelineStore,
+    works: Boolean,
+    agent: String,
+    source: Connected?,
+    ask: (Excerpt) -> Unit,
+) {
+    var marked by rememberMarkedAnswer(store)
+    var wanted by remember(store) { mutableStateOf<QuoteLink?>(null) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val near = with(LocalDensity.current) { 48.dp.roundToPx() }
@@ -56,7 +69,8 @@ internal fun SideConversation(store: TimelineStore, works: Boolean, agent: Strin
             .flowOn(Dispatchers.Default)
             .conflate()
             .collect { next ->
-                if (atEnd() || next.asked > page.asked) list.requestScrollToItem(0)
+                if (wanted == null && (atEnd() || next.asked > page.asked))
+                    list.requestScrollToItem(0)
                 page = next
             }
     }
@@ -67,12 +81,24 @@ internal fun SideConversation(store: TimelineStore, works: Boolean, agent: Strin
             snapshotFlow { list.canScrollForward }.collect { if (!it) store.loadOlder() }
     }
     val rows = remember(page, works) { page.rows.shown(connected = false, works).asReversed() }
+    val shownSnapshot by rememberUpdatedState(state)
+    val shown by rememberUpdatedState(rows)
+    val working by rememberUpdatedState(works)
+    LaunchedEffect(store, wanted) {
+        val link = wanted ?: return@LaunchedEffect
+        if (store.loadPlace(link.seq) { shownSnapshot }) {
+            withFrameNanos {}
+            val index = shown.indexOfFirst { it.isAnswer && it.holds(link.item) }
+            if (index >= 0 && shownSnapshot.hasAnswer(link)) {
+                list.scrollToItem(index + if (working) 1 else 0)
+                marked = link.item
+            }
+        }
+        wanted = null
+    }
     val closing = remember(rows, works) { rows.asReversed().closingAnswers(works) }
     val folder = LocalSessionFolder.current.path
-    val cache =
-        remember(store, state.cursor?.epoch) {
-            MarkdownCache({ parseMarkdown(it, pictures = false) })
-        }
+    val cache = remember(store, state.cursor?.epoch) { MarkdownCache() }
     Column(Modifier.fillMaxSize()) {
         state.problem?.let { problem ->
             SlimLine(problem.message, "Try again", "retry-side-chat") {
@@ -114,13 +140,17 @@ internal fun SideConversation(store: TimelineStore, works: Boolean, agent: Strin
                         if (it.part == RowPart.ITEM) it.item.content::class else it.part
                     },
                 ) { row ->
-                    ConversationItem(
-                        row,
-                        agent,
-                        cache,
-                        open = { opened = it },
-                        lastAnswer = row.key in closing,
-                    )
+                    QuoteActions(row, agent, state, source, ask, { wanted = it }) {
+                        Box(row.answerMark(marked)) {
+                            ConversationItem(
+                                row,
+                                agent,
+                                cache,
+                                open = { opened = it },
+                                lastAnswer = row.key in closing,
+                            )
+                        }
+                    }
                 }
             }
         }

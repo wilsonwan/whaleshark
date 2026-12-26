@@ -783,6 +783,10 @@ the same record again, even if an earlier attempt reached the agent. The server
 never replays that attempt's message or files. A further switch replaces the
 pending record.
 
+### Quoted answers
+
+With `quote-places`, `sessions.send`, `sessions.editQueued` and `sideChats.send` can carry `quotes`, up to 64 places in the same session or side chat. Each names the answer by `item` and `seq` and covers the quote in `text` from `start` to just before `end`, counting UTF-16 units from zero, including the quote marks. The `user` item keeps the places that still exist. The agent gets the same text as before.
+
 ### Sending a message once
 
 A client that loses the connection after a `sessions.send` cannot know whether the message arrived. `sessions.send` takes an optional `key`, a UUID that the client makes for the message. A server that takes it announces `message-keys`.

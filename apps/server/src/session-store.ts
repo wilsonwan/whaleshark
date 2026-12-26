@@ -3,6 +3,9 @@ import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   type LinksSummary,
+  quoteLinksSchema,
+  maxQuoteLinks,
+  type QuoteLink,
   type PullRequestSummary,
   maxArchivedPageSessions,
   untilWoken,
@@ -514,7 +517,7 @@ export class SessionStore {
     );
     this.#cutAt = db.prepare("SELECT cut_at FROM sessions WHERE id = ?");
     this.#itemKind = db.prepare(
-      "SELECT json_extract(body, '$.kind') AS kind FROM timeline_items WHERE session_id = ? AND id = ?",
+      "SELECT seq, json_extract(body, '$.kind') AS kind FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     this.#item = db.prepare(
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
@@ -908,6 +911,19 @@ export class SessionStore {
     );
   }
 
+  saveQueueLinks(session: string, id: string, links: QuoteLink[]) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
+      .run(queueLinksKey(session, id), JSON.stringify(links));
+  }
+
+  #takeQueueLinks(session: string, id: string) {
+    const value = this.db
+      .prepare("DELETE FROM settings WHERE name = ? RETURNING value")
+      .get(queueLinksKey(session, id))?.value;
+    return typeof value === "string" ? quoteLinksSchema.parse(JSON.parse(value)) : undefined;
+  }
+
   /** Adds an entry at the end of a session's queue, and grows its queue version. */
   appendEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
     this.#addEntry(sessionId, entry);
@@ -925,7 +941,10 @@ export class SessionStore {
   }
 
   /** Replaces the text of an entry in its place, as the person's own, and grows its queue version. */
-  editEntry(sessionId: string, id: string, text: string): void {
+  editEntry(sessionId: string, id: string, text: string, quotes?: QuoteLink[]): void {
+    const links = this.#takeQueueLinks(sessionId, id);
+    const kept = links ? editedQuotes(this.entryText(sessionId, id), links, text, quotes) : quotes;
+    if (kept?.length) this.saveQueueLinks(sessionId, id, kept);
     this.db
       .prepare(
         "UPDATE queue_entries SET text = ?, schedule_id = NULL, job_id = NULL, watch_number = NULL WHERE session_id = ? AND id = ?",
@@ -961,9 +980,10 @@ export class SessionStore {
   }
 
   /** Removes an entry from a session's queue, and grows its queue version. */
-  removeEntry(sessionId: string, id: string): void {
+  removeEntry(sessionId: string, id: string) {
     this.#deleteEntry.run(sessionId, id);
     this.#bumpQueue.run(sessionId);
+    return this.#takeQueueLinks(sessionId, id);
   }
 
   /**
@@ -1028,6 +1048,15 @@ export class SessionStore {
       .prepare("SELECT child_id FROM timeline_items WHERE session_id = ? AND id = ?")
       .get(session, item)?.child_id;
     return typeof child === "string" ? child : undefined;
+  }
+
+  quoteLinks(session: string, text: string, links?: QuoteLink[]) {
+    return quoteLinks(this.#itemKind, session, text, links);
+  }
+
+  replacementQuotes(session: string, item: string, text: string, added?: QuoteLink[]) {
+    const before = readItem(this.#item.get(session, item));
+    return before?.kind === "user" ? editedQuotes(before.text, before.quotes, text, added) : added;
   }
 
   itemKind(sessionId: string, id: string): string | undefined {
@@ -1192,4 +1221,71 @@ export class SessionStore {
   commandsRan(sessionId: string, before = Number.MAX_SAFE_INTEGER): boolean {
     return this.#commandsRan.get(sessionId, before)?.ran === 1;
   }
+}
+
+function queueLinksKey(session: string, id: string) {
+  return "queue-quotes:" + JSON.stringify([session, id]);
+}
+
+export function quoteLinks(
+  itemKind: StatementSync,
+  session: string,
+  text: string,
+  links?: QuoteLink[],
+) {
+  let after = 0;
+  const kept = links?.filter(({ item, seq, start, end }) => {
+    if (
+      start < after ||
+      end <= start ||
+      end > text.length ||
+      (start && text.slice(start - 2, start) !== "\n\n") ||
+      (end !== text.length && text.slice(end, end + 2) !== "\n\n") ||
+      !text
+        .slice(start, end)
+        .split("\n")
+        .every((line) => line.startsWith("> "))
+    )
+      return false;
+    after = end;
+    const row = itemKind.get(session, item);
+    return row?.kind === "agent" && row.seq === seq;
+  });
+  return kept?.length ? kept : undefined;
+}
+
+function quoteStarts(text: string, from = 0) {
+  const starts = new Map<string, number[]>();
+  for (const block of text.slice(from).split("\n\n")) {
+    if (block.startsWith("> ")) {
+      const positions = starts.get(block);
+      if (positions) positions.push(from);
+      else starts.set(block, [from]);
+    }
+    from += block.length + 2;
+  }
+  return starts;
+}
+
+function editedQuotes(
+  previous: string | undefined,
+  links: QuoteLink[] | undefined,
+  text: string,
+  added: QuoteLink[] = [],
+) {
+  if (!previous || !links?.length) return added;
+  const offset = added.length ? added[added.length - 1]!.end + 2 : 0;
+  const before = quoteStarts(previous);
+  const after = quoteStarts(text, offset);
+  const result = [...added];
+  for (const link of links) {
+    if (result.length === maxQuoteLinks) break;
+    const words = previous.slice(link.start, link.end);
+    const old = before.get(words);
+    const next = after.get(words);
+    if (!old || !next || old.length !== next.length) continue;
+    const start = next[old.indexOf(link.start)];
+    if (start !== undefined) result.push({ ...link, start, end: start + words.length });
+  }
+  return result.sort((a, b) => a.start - b.start);
 }

@@ -22,6 +22,8 @@ import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
+import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
@@ -656,6 +658,9 @@ class SessionActions(
                 client.call(call, writeOn = connection)
             } ?: Failure("The forge request timed out.", replyLost = true)
 
+        private fun places(quotes: List<QuoteLink>) =
+            if (QUOTE_PLACES in connection.features) quotes else emptyList()
+
         suspend fun send(
             session: String,
             text: String,
@@ -664,6 +669,7 @@ class SessionActions(
             again: Boolean = false,
             key: String? = null,
             replaces: String? = null,
+            quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
@@ -671,7 +677,7 @@ class SessionActions(
             val sending = client.measure(AppOperation.SEND, session)
             return client
                 .call(
-                    sendMessage(session, text, delivery, ids, again, key, replaces),
+                    sendMessage(session, text, delivery, ids, again, key, replaces, places(quotes)),
                     writeOn = connection,
                     work = sending,
                 )
@@ -683,11 +689,12 @@ class SessionActions(
             entry: String,
             text: String,
             attachments: List<Attachment>,
+            quotes: List<QuoteLink> = emptyList(),
         ): SessionResult<Unit> {
             if (!validMessage(text, attachments.isNotEmpty())) return invalidText
             if (!validAttachments(attachments)) return Failure("Check the message attachments.")
             return client.call(
-                editQueuedMessage(session, entry, text, attachments.map { it.id }),
+                editQueuedMessage(session, entry, text, attachments.map { it.id }, places(quotes)),
                 writeOn = connection,
             )
         }

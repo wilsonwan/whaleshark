@@ -54,6 +54,7 @@ import {
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
+  quotePlacesFeature,
 } from "@whaleshark/protocol";
 import type {
   DesktopServer,
@@ -1584,6 +1585,7 @@ export function createServerSource(
     again,
     key,
     replaces,
+    quotes,
   ) => {
     const sending = measuring.start("app_send", session);
     const reply = await ask(
@@ -1596,6 +1598,7 @@ export function createServerSource(
         ...(again && { again }),
         ...(key && { key }),
         ...(replaces !== undefined && { replaces }),
+        ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }),
       },
       sending && { trace: sending.trace },
     );
@@ -1995,7 +1998,12 @@ export function createServerSource(
       call("sessions.copy", { session, item }, (made) => made.session),
     openSideChat: (session, fresh) =>
       call("sideChats.open", fresh ? { session, fresh } : { session }, ({ chat }) => chat),
-    askSideChat: (chat, text) => call("sideChats.send", { chat, text }, done),
+    askSideChat: (chat, text, quotes) =>
+      call(
+        "sideChats.send",
+        { chat, text, ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }) },
+        done,
+      ),
     stopSideChat: (chat) => call("sideChats.stop", { chat }, done),
     deleteSideChat: (chat) => call("sideChats.delete", { chat }, done),
     restoreSideChat: (chat) => call("sideChats.restore", { chat }, (result) => result.chat),

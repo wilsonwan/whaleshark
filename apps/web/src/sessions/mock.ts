@@ -31,6 +31,7 @@ import {
   maxSnoozeMs,
   untilWoken,
   newProjectsFolder,
+  type QuoteLink,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
   turnedOffText,
@@ -917,6 +918,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     fields: Partial<Session>,
     attachments?: readonly Attachment[],
     from?: QueueEntry["from"],
+    quotes?: QuoteLink[],
   ) {
     back.settle(entry.id);
     const { wentBack: _wentBack, ...rest } = entry;
@@ -927,6 +929,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       kind: "user",
       text,
       ...(from && { from }),
+      ...(quotes && { quotes }),
       ...(attachments?.length && { attachments }),
       time: Date.now(),
     });
@@ -978,6 +981,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     _again?: boolean,
     _key?: string,
     replaces?: string,
+    quotes?: QuoteLink[],
   ): Promise<Outcome<void>> {
     if (replaces !== undefined)
       return back
@@ -1002,7 +1006,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const now = Date.now();
     const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
     if (betweenTurns(entry) || (entry.state !== "working" && entry.state !== "needs-you")) {
-      beginTurn(entry, text, fresh, attachments);
+      beginTurn(entry, text, fresh, attachments, undefined, quotes);
       return done;
     }
     if (delivery === "start") {

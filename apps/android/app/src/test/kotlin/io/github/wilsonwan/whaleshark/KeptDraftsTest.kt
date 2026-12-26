@@ -211,7 +211,7 @@ class KeptDraftsTest {
     @Test
     fun whatStoodInTheBoxBeforeAnEditComesBackAlsoAfterTheAppWasClosed() {
         val drafts = load()
-        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before")
+        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2))
         drafts[inSession] = Draft("mine", attachments = listOf(file("a")), excerpts = listOf(quote))
         assertTrue(drafts.beginEdit(inSession, "one", Draft("queued")))
         assertFalse(drafts.canEdit(inSession))
@@ -266,12 +266,13 @@ class KeptDraftsTest {
     @Test
     fun excerptsAreKeptAndAKeyInThemIsNotWritten() {
         val key = "ghp_" + "a1B2".repeat(9)
-        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before")
+        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2))
         val drafts = load()
         drafts[inSession] = Draft().withExcerpts(listOf(quote, quote.copy(text = key)))
         saveUntil(drafts) { kept().isNotEmpty() }
         assertFalse(key in kept().single())
         val again = load()
+        assertEquals(quote, again[inSession].excerpts.first())
         assertEquals(
             listOf("before", "ghp_••••••••a1B2"),
             again[inSession].excerpts.map { it.text },

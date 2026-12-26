@@ -109,6 +109,16 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
   const running = await startIn(client, project);
   await client.client.call("sessions.send", { session: running, text: "slow" });
   await waitForAgentItem(client, running);
+  const answer = (await client.client.call("timeline.fetch", { session: running })).items.find(
+    (item) => item.kind === "agent",
+  )!;
+  await client.client.call("sessions.send", {
+    session: running,
+    delivery: "queue",
+    text: "> A\n\nWhy?",
+    quotes: [{ item: answer.id, seq: answer.seq, start: 0, end: 3 }],
+  });
+  expect(count("SELECT count(*) AS n FROM settings WHERE name LIKE 'queue-quotes:%'")).toBe(1);
   const pids = agentPids(server, running);
   expect(pids.length).toBeGreaterThan(0);
 
@@ -142,6 +152,7 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
 
   for (const table of ["sessions", "worktrees", "word_list_terms"])
     expect(count(`SELECT count(*) AS n FROM ${table} WHERE project_id = ?`, project)).toBe(0);
+  expect(count("SELECT count(*) AS n FROM settings WHERE name LIKE 'queue-quotes:%'")).toBe(0);
   for (const table of ["timeline_items", "queue_entries"])
     expect(count(`SELECT count(*) AS n FROM ${table}`)).toBe(0);
   expect(count("SELECT count(*) AS n FROM usage WHERE project_id = ?", project)).toBeGreaterThan(0);

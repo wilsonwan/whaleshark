@@ -274,7 +274,13 @@ internal class ComposerState(
                         null
             return connection != null &&
                 write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
-                    editQueued(id, entry, sent.message, sent.attachments)
+                    editQueued(
+                        id,
+                        entry,
+                        sent.message,
+                        sent.attachments,
+                        sent.excerpts.quoteLinks(),
+                    )
                 }
         }
         val row = session()?.takeIf(::ready) ?: return false

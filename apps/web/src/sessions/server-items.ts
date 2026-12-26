@@ -15,6 +15,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
       return {
         ...fields,
         kind: "user",
+        ...(item.quotes && { quotes: item.quotes }),
         ...(item.turn && { turn: item.turn }),
         text: item.text,
         ...(item.from && { from: item.from }),

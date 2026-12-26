@@ -459,6 +459,27 @@ const kept = () =>
     .filter(Boolean)
     .flatMap((ref) => git(env, folder, "ls-tree", "--name-only", ref).split("\n").filter(Boolean));
 
+test.each([true, false])("editing keeps the surviving quote (remove first: %s)", async (remove) => {
+  const { client, session } = await begin("remember one");
+  const answer = known(await timeline(client, session)).find((item) => item.kind === "agent")!;
+  const quotes = [{ item: answer.id, seq: answer.seq, start: 0, end: 5 }];
+  const text = remove ? "> x\n\n> one\n\nWhy?" : "> one\n\nWhy?";
+  const original = remove
+    ? [
+        { item: answer.id, seq: answer.seq, start: 0, end: 3 },
+        { item: answer.id, seq: answer.seq, start: 5, end: 10 },
+      ]
+    : quotes;
+  const from = client.events.length;
+  await client.client.call("sessions.send", { session, text, quotes: original });
+  await waitForState(client, session, "done", from);
+  const replaces = await message(client, session, text);
+  await client.client.call("sessions.send", { session, replaces, text: "> one\n\nWhen?" });
+  expect(
+    known(await timeline(client, session)).findLast((item) => item.kind === "user"),
+  ).toMatchObject({ quotes });
+});
+
 test("a message sent in the place of an earlier one takes what came after it away", async () => {
   const { client, session } = await begin("remember one", "write app.ts two", "remember three");
   const replaces = await message(client, session, "write app.ts two");

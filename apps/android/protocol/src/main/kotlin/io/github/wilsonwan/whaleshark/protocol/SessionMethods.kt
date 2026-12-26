@@ -650,7 +650,25 @@ fun moveQueuedMessage(session: String, entry: String, before: String?) =
         },
     )
 
-fun editQueuedMessage(session: String, entry: String, text: String, attachments: List<String>) =
+internal fun quotePlaces(quotes: List<QuoteLink>) =
+    JsonArray(
+        quotes.map {
+            buildJsonObject {
+                put("item", itemId(it.item))
+                put("seq", it.seq)
+                put("start", it.start)
+                put("end", it.end)
+            }
+        }
+    )
+
+fun editQueuedMessage(
+    session: String,
+    entry: String,
+    text: String,
+    attachments: List<String>,
+    quotes: List<QuoteLink> = emptyList(),
+) =
     SessionCall(
         SessionMethods.editQueued,
         buildJsonObject {
@@ -659,6 +677,7 @@ fun editQueuedMessage(session: String, entry: String, text: String, attachments:
             put("session", entityId(session))
             put("entry", entry)
             put("text", text)
+            if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             if (attachments.isNotEmpty()) {
                 require(validAttachmentIds(attachments))
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))
@@ -677,6 +696,7 @@ fun sendMessage(
     again: Boolean = false,
     key: String? = null,
     replaces: String? = null,
+    quotes: List<QuoteLink> = emptyList(),
 ) =
     SessionCall(
         SessionMethods.send,
@@ -689,6 +709,7 @@ fun sendMessage(
             }
             if (again) put("again", true)
             if (key != null) put("key", key)
+            if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             if (replaces != null) put("replaces", itemId(replaces))
             put("session", entityId(session))
             put("text", text)

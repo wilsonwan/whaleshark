@@ -2,6 +2,7 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  QuoteLink,
   ChangedEntries,
   ModelsRefresh,
   Agent as ProtocolAgent,
@@ -610,6 +611,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     key?: string,
     /** The person's earlier message it takes the place of, with all that came after it. */
     replaces?: string,
+    quotes?: QuoteLink[],
   ) => Promise<Outcome<void>>;
   /** What can be done from the person's messages. None from a server that cannot go back. */
   sessionPoints: (session: string) => Promise<Outcome<readonly SessionPoint[]>>;
@@ -673,7 +675,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     `fetchTimeline` and `subscribeTimeline`.
   */
   openSideChat: (session: string, fresh?: boolean) => Promise<Outcome<SideChat>>;
-  askSideChat: (chat: string, text: string) => Promise<Outcome<void>>;
+  askSideChat: (chat: string, text: string, quotes?: QuoteLink[]) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;
   /** Brings a deleted one back, in the place of a newer one of its session. */

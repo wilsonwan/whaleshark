@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   itemContentSchema,
   type ApprovalSubject,
+  type QuoteLink,
   type Attachment,
   type ItemContent,
 } from "@whaleshark/protocol";
@@ -52,9 +53,11 @@ export function userContent(
   text: string,
   attachments: readonly Attachment[],
   sender?: string,
+  quotes?: QuoteLink[],
 ): ItemContent {
   return {
     kind: "user",
+    ...(quotes && { quotes }),
     text,
     ...(attachments.length > 0 && { attachments: [...attachments] }),
     ...(sender !== undefined && { from: { session: sender } }),
@@ -233,8 +236,9 @@ export class Timeline {
     attachments: readonly Attachment[] = [],
     turn?: Extract<ItemContent, { kind: "user" }>["turn"],
     id?: string,
+    quotes?: QuoteLink[],
   ): void {
-    const content = userContent(text, attachments, this.#sender);
+    const content = userContent(text, attachments, this.#sender, quotes);
     if (turn && content.kind === "user") content.turn = turn;
     const entry = this.#entry(undefined, content, now);
     if (id !== undefined) entry.id = id;

@@ -49,7 +49,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.awaitCancellation
 
 /** Puts words into the message box, or null where there is none to take them. */
-internal val LocalAsk = staticCompositionLocalOf<((String) -> Unit)?> { null }
+internal val LocalAsk = staticCompositionLocalOf<((String, String?) -> Unit)?> { null }
 
 private class SelectionBarProvider : TextContextMenuProvider {
     var shown by mutableStateOf<TextContextMenuDataProvider?>(null)
@@ -111,7 +111,13 @@ private fun SelectionBar(words: Rect, selection: SelectionState) {
                         "ask-selection",
                         MaterialTheme.colorScheme.primary,
                     ) {
-                        take(ask)
+                        val first = selection.selectedTexts.firstOrNull()
+                        val part =
+                            first
+                                ?.getStringAnnotations(ANSWER_PART, 0, first.length)
+                                ?.firstOrNull()
+                                ?.item
+                        take { ask(it, part) }
                     }
                 if (aside != null)
                     BarAction(
