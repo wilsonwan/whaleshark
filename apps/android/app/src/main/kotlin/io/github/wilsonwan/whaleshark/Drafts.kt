@@ -13,6 +13,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal const val SIDE_CHAT_PREFIX = "side-chat:"
+
 /**
  * With a [request], the words are what to do instead of it or about a proof, and are never kept on
  * the phone.
@@ -263,6 +265,12 @@ internal class Drafts(
     /** Whether a message for a new session is being written, on any connection. */
     val writesNew
         get() = entries.any { (key, draft) -> key.session == null && !draft.empty }
+
+    fun waitingSessions(machine: String) =
+        (entries.keys + asides.keys + later.keys + outbox.places(machine))
+            .filter { it.machine == machine && it.request == null }
+            .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX) }
+            .distinct()
 
     fun origin(key: DraftKey) = origins[key]
 

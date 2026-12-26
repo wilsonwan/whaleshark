@@ -984,3 +984,36 @@ test("a turn checks upstream eligibility before calling the forge", async () => 
     else expect(gh.calls(), kind).toEqual([]);
   }
 });
+
+test("polling a tree finds both merges and archives without a client", async () => {
+  const { session, start, db, gh, clock, answers, refresh, handlers, call, failed } = await setup();
+  const child = await start();
+  db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(session, child);
+  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  await refresh();
+  await refresh(false, child);
+  expect(db.prepare("SELECT state FROM session_pull_requests").all()).toEqual([
+    { state: "open" },
+    { state: "open" },
+  ]);
+  await handlers["settings.update"]({ archiveAfterMerge: "now" }, call);
+  gh.answer(none, {
+    ...answers,
+    [pulls + "/42"]: { json: { ...pull, state: "closed", merged_at: "today" } },
+  });
+  clock.advance(300000);
+  await vi.waitFor(
+    () => {
+      clock.advance(0);
+      expect(db.prepare("SELECT state FROM session_pull_requests").all()).toEqual([
+        { state: "merged" },
+        { state: "merged" },
+      ]);
+      expect(
+        db.prepare("SELECT count(*) AS n FROM sessions WHERE archived_at IS NOT NULL").get()?.n,
+      ).toBe(2);
+    },
+    { timeout: 10000 },
+  );
+  expect(failed).toEqual([]);
+});

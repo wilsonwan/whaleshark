@@ -134,6 +134,7 @@ data class SettingsChange(
     val branchNaming: BranchNaming? = null,
     val branchInstructions: String? = null,
     val continueAfterLimit: Boolean? = null,
+    val archiveAfterMerge: String? = null,
     val snoozeUntilLimit: Boolean? = null,
     val promptSuggestions: Boolean? = null,
     val keepAwake: Boolean? = null,
@@ -194,6 +195,7 @@ data class SettingsChange(
         branchNaming?.let { put("branchNaming", it.wire) }
         branchInstructions?.let { put("branchInstructions", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
+        archiveAfterMerge?.let { put("archiveAfterMerge", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
         promptSuggestions?.let { put("promptSuggestions", it) }
         keepAwake?.let { put("keepAwake", it) }

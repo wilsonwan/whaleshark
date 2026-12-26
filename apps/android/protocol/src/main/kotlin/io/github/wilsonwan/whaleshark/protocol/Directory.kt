@@ -167,6 +167,7 @@ sealed interface EntityData {
         val branchNaming: BranchNaming? = null,
         val branchInstructions: String? = null,
         val continueAfterLimit: Boolean? = null,
+        val archiveAfterMerge: String? = null,
         val snoozeUntilLimit: Boolean? = null,
         val promptSuggestions: Boolean? = null,
         val keepAwake: Boolean? = null,
@@ -386,6 +387,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
                         },
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
+                    archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
                     promptSuggestions = data.optional("promptSuggestions", ::readBoolean),
                     keepAwake = data.optional("keepAwake", ::readBoolean),

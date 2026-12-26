@@ -209,6 +209,7 @@ import {
 import { isOpen, type Checkout, type LinkKey, type LinkKind } from "./link-state.ts";
 import { type LinkMode, type NewIssueLink, type NewPullLink } from "./link-store.ts";
 import { WorktreePresence, worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
+import { archiveActivity, restored, wroteAgain, recordMerge } from "./merge-archive.ts";
 import { session, turnRuns } from "./session-entity.ts";
 import {
   type Live,
@@ -400,6 +401,7 @@ export interface SessionsOptions {
   modeChanged?: (id: string) => void;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
+  sideChatWorking?: (session: string) => boolean;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
@@ -1709,6 +1711,8 @@ export class Sessions implements ToolSessions {
       watch: watch?.number,
     };
     inTransaction(this.#options.db, () => {
+      if (!source && !schedule && !job && !watch && !told)
+        wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
@@ -2115,6 +2119,8 @@ export class Sessions implements ToolSessions {
       : { archivedAt: null, archiveGroup: null };
     const publish = inTransaction(this.#options.db, () => {
       for (const live of affected) this.#store.updateSession({ ...live.record, ...change });
+      if (!archived)
+        for (const live of affected) restored(this.#options.db, live.record.id, this.#clock.now());
       inArchiveTransaction?.();
       if (archived) for (const live of affected) clearWatches(this.#options.db, live.record.id);
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
@@ -2140,6 +2146,54 @@ export class Sessions implements ToolSessions {
     const close = this.#options.closeTerminals;
     if (archived && close) await Promise.all(affected.map((live) => close(live.record.id)));
     return {};
+  }
+
+  canArchiveAfterMerge(session: string, cutoff: number, unsent: ReadonlySet<string>) {
+    const { db, mission } = this.#options;
+    if (this.#closed) return false;
+    for (const id of this.#tree(session)) {
+      const live = this.#sessions.get(id);
+      if (!live) continue;
+      const { record } = live;
+      if (
+        record.lastActivity > cutoff ||
+        record.pinnedAt !== null ||
+        record.continueAt !== null ||
+        record.pendingHandover !== undefined ||
+        mission?.(id, record.parent) ||
+        turnRuns(record.state) ||
+        live.turn ||
+        live.hold ||
+        live.replacing ||
+        live.switching.size ||
+        live.background.running.length ||
+        openRequests(live).length ||
+        live.queue.length ||
+        this.#removed.get(id)?.canUndo ||
+        this.#options.sideChatWorking?.(id) ||
+        this.#options.away?.running(id) ||
+        unsent.has(id) ||
+        this.#claims.has(id) ||
+        this.#stopping.has(id) ||
+        this.#schedules?.hasDelivery(id) ||
+        sessionWatches(db, id).length
+      )
+        return false;
+      if (
+        db
+          .prepare(`SELECT 1 WHERE
+        EXISTS(SELECT 1 FROM settings WHERE name=? AND (value='-1' OR CAST(value AS INTEGER)>?))
+        OR EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND (creator=? OR json_extract(definition,'$.target.session')=?))
+        OR EXISTS(SELECT 1 FROM terminal_jobs WHERE session=? AND told=0 AND suppressed=0)
+        OR (SELECT json_extract(body,'$.time') FROM timeline_items WHERE session_id=? ORDER BY seq DESC LIMIT 1)>?
+        OR EXISTS(SELECT 1 FROM pending_subagent_reports WHERE parent_id=?)
+        OR EXISTS(SELECT 1 FROM session_pull_requests p LEFT JOIN settings m ON m.name='merged/'||p.session_id
+        WHERE p.session_id=? AND (p.state<>'merged' OR coalesce(CAST(m.value AS INTEGER),p.checked_at)>?))`)
+          .get("restored/" + id, cutoff, id, id, id, id, cutoff, id, id, cutoff)
+      )
+        return false;
+    }
+    return true;
   }
 
   *#tree(id: string) {
@@ -5313,6 +5367,7 @@ export class Sessions implements ToolSessions {
       (key) => live.timeline.subagentItem(key),
     );
     const runs = live.background.running.length > 0;
+    if (ran && !runs) archiveActivity(this.#options.db, live.record.id, this.#clock.now());
     if (ran !== runs && live.idleTimer !== undefined) this.#startIdle(live);
     this.#keepBackground(live);
     this.#put(live);
@@ -5834,6 +5889,8 @@ export class Sessions implements ToolSessions {
       }
       if (input.kind === "message") {
         const turn = { model: next.model, effort: next.thinkingLevel };
+        if (!input.origin && !input.automatic && !entry)
+          wroteAgain(this.#options.db, next.id, live.record.archivedAt !== null);
         this.#store.finishReport(input.report);
         this.#options.attachments.send(ids(input.attachments), now);
         next.continueAt = null;
@@ -6227,6 +6284,7 @@ export class Sessions implements ToolSessions {
 
   #changeQueue(live: Live, changed: Partial<SessionRecord> = {}): void {
     const queue = this.#store.queue(live.record.id);
+    archiveActivity(this.#options.db, live.record.id, this.#clock.now());
     this.#queuedEverywhere += queue.length - live.queue.length;
     live.queue = queue;
     live.record = {
@@ -6406,9 +6464,14 @@ export class Sessions implements ToolSessions {
       delivery.check,
     );
   }
+  onMerged?: () => void;
   publishLinks(id: string) {
     const live = this.#get(id);
-    if (this.#syncLinks(live)) this.#put(live);
+    recordMerge(this.#options.db, id, this.#clock.now(), live.record.links?.pulls ?? 0);
+    if (this.#syncLinks(live)) {
+      this.#put(live);
+      this.onMerged?.();
+    }
   }
   #syncLinks(live: Live) {
     const { pullRequest, links, search } = this.#store.links.summaries(live.record.id);
@@ -7027,6 +7090,7 @@ export class Sessions implements ToolSessions {
     live.hold = undefined;
     if (this.#closed) return;
     this.#put(live);
+    archiveActivity(this.#options.db, live.record.id, this.#clock.now());
     this.#options.log(`Ended the hold of session ${live.record.id}`);
     if (live.adapter !== undefined && live.turn === undefined) this.#startIdle(live);
   }

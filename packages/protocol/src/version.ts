@@ -60,6 +60,7 @@ export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
 
 export const forgeSinceLookFeature = "forge-since-look";
+export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
@@ -185,6 +186,7 @@ export const supportedFeatures: readonly string[] = [
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
+  archiveAfterMergeFeature,
 ];
 
 /**
@@ -418,6 +420,7 @@ export const serverFeatures: readonly string[] = [
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
+  archiveAfterMergeFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

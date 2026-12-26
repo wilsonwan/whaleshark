@@ -107,6 +107,64 @@ class UnsentMessagesTest {
     }
 
     @Test
+    fun aSideChatDraftProtectsTheOwningSession() = runTest {
+        open(MESSAGE_KEYS, ARCHIVE_AFTER_MERGE)
+        val chat = SideChatState(owner, "s")
+        chat.draft = Draft("Why?")
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rest()
+        assertEquals(
+            unsentSessions("test", listOf("s")).params,
+            machine.params("sessions.unsent").last(),
+        )
+        chat.draft = Draft()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rest()
+        assertEquals(
+            unsentSessions("test", emptyList()).params,
+            machine.params("sessions.unsent").last(),
+        )
+    }
+
+    @Test
+    fun aDraftProtectsItsSessionUntilClearedOrSent() = runTest {
+        open(MESSAGE_KEYS, ARCHIVE_AFTER_MERGE)
+        fun checkDraft(text: String, sessions: List<String>) {
+            controls.draft = Draft(text)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            rest()
+            assertEquals(
+                unsentSessions("test", sessions).params,
+                machine.params("sessions.unsent").last(),
+            )
+        }
+        checkDraft("a reply", listOf("s"))
+        checkDraft("", emptyList())
+        checkDraft("another", listOf("s"))
+        assertTrue(controls.send(owner.connection, controls.draft, "fake", SendAction.SEND))
+        rest()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rest()
+        assertEquals(
+            unsentSessions("test", emptyList()).params,
+            machine.params("sessions.unsent").last(),
+        )
+    }
+
+    @Test
+    fun tellsTheServerWhichSessionsHaveMessagesWaitingOnReconnect() = runTest {
+        open(MESSAGE_KEYS, ARCHIVE_AFTER_MERGE)
+        away()
+        write("one")
+        machine.hold("sessions.send")
+        back()
+        assertEquals(
+            unsentSessions("test", listOf("s")).params,
+            machine.params("sessions.unsent").last(),
+        )
+    }
+
+    @Test
     fun reconnectingDuringAnEditStillRequiresSavingBeforeDelivery() = runTest {
         open()
         away()

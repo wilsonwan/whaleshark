@@ -58,6 +58,9 @@ export const maxAwakeProblemLength = 32;
 /** The longest project name, in characters. */
 export const maxProjectNameLength = 100;
 
+export const archiveAfterMergeSchema = z.enum(["off", "now", "day", "week"]);
+export type ArchiveAfterMerge = z.infer<typeof archiveAfterMergeSchema>;
+
 export const subagentSettings = {
   subagentDepth: z.int().min(1).max(8),
   subagentsRunning: z.int().min(1).max(16),
@@ -705,6 +708,7 @@ export const entityKinds = {
       subagentsRunning: subagentSettings.subagentsRunning.optional(),
       subagentFailures: subagentSettings.subagentFailures.optional(),
       continueAfterLimit: z.boolean().optional(),
+      archiveAfterMerge: archiveAfterMergeSchema.optional(),
       snoozeUntilLimit: z.boolean().optional(),
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),

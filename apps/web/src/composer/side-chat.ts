@@ -1,12 +1,12 @@
 import { composerOf } from "./focus";
 import { showSession, type Session, type SessionSource } from "../sessions";
 import { openSideChat } from "../side-chat";
-import { sessionDraft } from "./drafts";
+import { sessionDraft, sideChatPrefix } from "./drafts";
 import { joinExcerpts, type Excerpt } from "./excerpts";
 
 /** What is written in a session's side chat and not sent. It outlasts the chat. */
 export function sideChatDraft(source: SessionSource, session: Pick<Session, "id" | "project">) {
-  const draft = sessionDraft(source, `side-chat:${session.id}`);
+  const draft = sessionDraft(source, sideChatPrefix + session.id);
   draft.belongsTo(session.project);
   return draft;
 }

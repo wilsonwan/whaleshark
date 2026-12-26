@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.connection
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
+import io.github.wilsonwan.whaleshark.protocol.ARCHIVE_AFTER_MERGE
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
@@ -177,6 +178,7 @@ internal class ProtocolSession(
             START_ANEW,
             COMPUTER_USE,
             AGENT_UPDATES,
+            ARCHIVE_AFTER_MERGE,
             Guests.FEATURE,
             GUEST_NOTICES,
             Guests.LOANS,

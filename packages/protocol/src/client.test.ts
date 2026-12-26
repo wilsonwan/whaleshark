@@ -174,6 +174,7 @@ describe("client connection", () => {
           "start-anew",
           "computer-use",
           "agent-updates",
+          "archive-after-merge",
           ...(preview ? ["clientRequests", "browserPreview"] : []),
         ],
         app: { name: "test-client", version: "1.2.3" },

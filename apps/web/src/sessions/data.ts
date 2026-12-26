@@ -7,6 +7,7 @@ import type {
   ChangedEntries,
   ModelsRefresh,
   Agent as ProtocolAgent,
+  ArchiveAfterMerge,
   BranchNamingChoice,
   KnownEvent,
   ListedRepository,
@@ -88,6 +89,7 @@ export interface MachineSettings {
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
   promptSuggestions?: boolean;
+  archiveAfterMerge?: ArchiveAfterMerge;
   keepAwake?: boolean;
   keepRecord?: boolean;
   /**
@@ -124,6 +126,7 @@ export type SettingsChange = {
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
   | { promptSuggestions: boolean }
+  | { archiveAfterMerge: ArchiveAfterMerge }
   | { keepAwake: boolean }
   | { keepRecord: boolean }
   | { allowPortForwardStreams: boolean }
@@ -544,6 +547,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   */
   /** Puts a session of an automation among the person's sessions, or takes it out again. */
   keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
+  reportUnsent?: (device: string, sessions: string[]) => Promise<Outcome<void>>;
   pin: (id: string) => Promise<Outcome<void>>;
   unpin: (id: string) => Promise<Outcome<void>>;
   canWriteTitles?: (agent: string) => boolean;

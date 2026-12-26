@@ -114,3 +114,7 @@ export function useTargets(own: Own): SettingsTarget[] {
 export function useDeliveryChoice() {
   return useTargets(false).some(({ connection }) => hasFeature(connection, savedSettingsFeature));
 }
+
+export function useMergeArchive() {
+  return useTargets(false).some(({ settings }) => settings?.archiveAfterMerge !== undefined);
+}

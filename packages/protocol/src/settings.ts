@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { titleApiSchema, type TitleApi } from "./title-api.ts";
 import {
+  archiveAfterMergeSchema,
+  type ArchiveAfterMerge,
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   agentPreferencesSchema,
@@ -76,6 +78,7 @@ export type SettingsValues = {
   subagentsRunning?: number;
   subagentFailures?: number;
   continueAfterLimit?: boolean;
+  archiveAfterMerge?: ArchiveAfterMerge;
   snoozeUntilLimit?: boolean;
   worktreeSweep?: boolean;
   worktreeIdleDays?: number;
@@ -142,6 +145,7 @@ export const settingsUpdateParamsSchema = z
     subagentsRunning: subagentSettings.subagentsRunning.optional(),
     subagentFailures: subagentSettings.subagentFailures.optional(),
     continueAfterLimit: z.boolean().optional(),
+    archiveAfterMerge: archiveAfterMergeSchema.optional(),
     snoozeUntilLimit: z.boolean().optional(),
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
@@ -173,6 +177,7 @@ export const settingsUpdateParamsSchema = z
       params.subagentsRunning !== undefined ||
       params.subagentFailures !== undefined ||
       params.continueAfterLimit !== undefined ||
+      params.archiveAfterMerge !== undefined ||
       params.snoozeUntilLimit !== undefined ||
       params.worktreeSweep !== undefined ||
       params.worktreeIdleDays !== undefined ||

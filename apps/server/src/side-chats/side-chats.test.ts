@@ -650,3 +650,34 @@ test("a side chat's process counts for the session it came from", async () => {
   expect((await ask("computer.use", {})).sessions).toMatchObject([{ session: id }]);
   recorder.remove(process.pid);
 });
+test.each(["now", "day"])(
+  "a working side chat protects the session and starts the wait again (%s)",
+  async (when) => {
+    const { db, agent, session, open, send, ask, clock } = setup();
+    const id = await session();
+    const day = 86400000;
+    db.prepare(`INSERT INTO session_pull_requests (session_id,forge,host,owner,name,number,url,title,state,head,base,head_commit,checks,linked_by,linked_at,checked_at)
+ VALUES (?,'github','github.com','team','app',42,NULL,'Fix','merged','topic','main',?,'{"summary":"none","counts":{"passed":0,"failed":0,"pending":0,"skipped":0},"items":[],"truncated":false}','branch',?,?)`).run(
+      id,
+      "a".repeat(40),
+      clock.time,
+      clock.time,
+    );
+    clock.jump(3 * day);
+    await send((await open(id)).id);
+    const archived = () =>
+      db.prepare("SELECT archived_at FROM sessions WHERE id=?").get(id)?.archived_at;
+    await ask("settings.update", { archiveAfterMerge: when });
+    clock.advance(0);
+    expect(archived()).toBeNull();
+    agent.report(done);
+    await tick();
+    if (when === "day") {
+      clock.jump(day - 60001);
+      clock.advance(60000);
+      expect(archived()).toBeNull();
+    }
+    clock.advance(60000);
+    expect(archived()).not.toBeNull();
+  },
+);

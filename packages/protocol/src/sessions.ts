@@ -461,6 +461,12 @@ export const sessionsRenameParamsSchema = z.object({
 
 export const sessionsRenameResultSchema = z.object({});
 
+export const sessionsUnsentParamsSchema = z.object({
+  device: entityIdSchema,
+  sessions: z.array(entityIdSchema).max(10000),
+});
+export const sessionsUnsentResultSchema = z.object({});
+
 export const sessionsPinParamsSchema = z.object({
   session: entityIdSchema,
   pinned: z.boolean(),

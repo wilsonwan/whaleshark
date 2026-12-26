@@ -122,6 +122,7 @@ import { activeSender, maxQueued, Sessions } from "./sessions.ts";
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
+import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
@@ -394,6 +395,7 @@ function serverHandlers(
     log: parts.log,
     changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.archiveAfterMerge !== undefined) mergeArchive.changed();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
       if (params.promptSuggestions === false) sessions.withdrawSuggestions();
@@ -677,6 +679,7 @@ function serverHandlers(
     modeChanged: (id) => browser.withdrawControl(id),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
+    sideChatWorking: (id) => sideChats?.working(id) ?? false,
     closeTerminals: async (id, removal) => {
       await Promise.all([
         closeSessionTerminals(terminals, id, parts.log, removal),
@@ -900,6 +903,7 @@ function serverHandlers(
     recovered: () => {
       schedules.resumeMoves(true);
       cleanup.start();
+      mergeArchive.start();
     },
     db: parts.db,
     sessions,
@@ -967,6 +971,16 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
   });
+  const mergeArchive = new MergeArchive({
+    db: parts.db,
+    clock: sessionClock,
+    sessions,
+    choice: () => settings.values.archiveAfterMerge,
+    refresh: (session) => pullRequests.after(session, "turn", { ended: "all" }),
+    fail: parts.fail,
+  });
+  sessions.onMerged = () => mergeArchive.changed();
+  parts.onStop(async () => mergeArchive.close());
   const cleanup = new WorktreeCleanup({
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
@@ -1528,6 +1542,7 @@ function serverHandlers(
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
     "sessions.rename": (params) => sessions.rename(params),
+    "sessions.unsent": (params) => mergeArchive.unsent(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),

@@ -623,3 +623,12 @@ test("a branch that is pushed only to another remote than that of the project is
   const nested = { ...upstream, name: "team/fork/one" };
   expect(pushedBase(repository({ upstream: nested }), {}, "team/fork").base).toBe("one");
 });
+
+test("a remote child prevents automatic archiving of its parent", async () => {
+  const h = world();
+  const eligible = () =>
+    h.lamp.sessions.canArchiveAfterMerge(h.lamp.caller, h.lamp.clock.time, new Set());
+  expect(eligible()).toBe(true);
+  await h.start();
+  expect(eligible()).toBe(false);
+});

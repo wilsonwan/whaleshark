@@ -164,6 +164,7 @@ class FakeMachine(
                         put("branchNaming", "prefix")
                         put("branchInstructions", "")
                         put("continueAfterLimit", false)
+                        put("archiveAfterMerge", "off")
                         put("snoozeUntilLimit", false)
                         put("promptSuggestions", true)
                         put("keepAwake", true)
@@ -1059,6 +1060,7 @@ class FakeMachine(
                 )
             "sessions.archived" -> return ok(archived(params))
             "sessions.search" -> return ok(places(params.string("query")))
+            "sessions.unsent" -> return ok()
             "sessions.get" -> {
                 val ids = params.getValue("sessions").jsonArray
                 fun entry(id: JsonElement) = entries[EntityKey("session", id.jsonPrimitive.content)]

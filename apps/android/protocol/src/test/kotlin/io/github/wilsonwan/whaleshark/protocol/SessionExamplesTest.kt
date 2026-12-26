@@ -840,6 +840,11 @@ class SessionExamplesTest {
             "sessions.suggestName" -> suggestName(session(), p.str("title"))
             "sessions.rename" -> renameSession(session(), p.str("title"))
             "sessions.keep" -> keepSession(session(), p.flag("kept"))
+            "sessions.unsent" ->
+                unsentSessions(
+                    p.str("device"),
+                    p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
+                )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
@@ -1202,6 +1207,7 @@ class SessionExamplesTest {
                 "sessions.suggestName",
                 "sessions.rename",
                 "sessions.keep",
+                "sessions.unsent",
                 "sessions.pin",
                 "sessions.archive",
                 "sessions.archived",
@@ -2061,6 +2067,7 @@ private val changeKeys =
         "branchNaming",
         "branchInstructions",
         "continueAfterLimit",
+        "archiveAfterMerge",
         "snoozeUntilLimit",
         "promptSuggestions",
         "keepAwake",
@@ -2108,6 +2115,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
             },
         branchInstructions = text("branchInstructions"),
         continueAfterLimit = flag("continueAfterLimit"),
+        archiveAfterMerge = text("archiveAfterMerge"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),
         promptSuggestions = flag("promptSuggestions"),
         keepAwake = flag("keepAwake"),

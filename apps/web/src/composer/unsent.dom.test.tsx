@@ -1,5 +1,11 @@
+import { sideChatDraft } from "./side-chat";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { errorCode, maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
+import {
+  archiveAfterMergeFeature,
+  errorCode,
+  maxMessageLength,
+  messageKeysFeature,
+} from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import {
@@ -1015,3 +1021,66 @@ test.each([false, true])(
     if (newTurn) expect(screen.getByText(/Send again/)).toBeTruthy();
   },
 );
+
+test("only a server that can archive gets the sessions with unsent messages", async () => {
+  const { user, source } = start();
+  const report = vi.fn(async () => done());
+  Object.assign(source, { reportUnsent: report });
+  await openSession();
+  act(() => source.reconnect());
+  expect(report).not.toHaveBeenCalled();
+  act(() => source.reconnect([messageKeysFeature, archiveAfterMergeFeature]));
+  const reply = deferred<Outcome<void>>();
+  source.send.mockReturnValueOnce(reply.promise);
+  await write(user, "Please check");
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), ["a"]);
+  await act(async () => reply.resolve(done()));
+  await waitFor(() => expect(report).toHaveBeenLastCalledWith(expect.any(String), []));
+});
+
+test("a draft protects the session until cleared or sent", async () => {
+  const { source, user } = start();
+  const report = vi.fn(async () => done());
+  Object.assign(source, { reportUnsent: report });
+  await openSession();
+  act(() => source.reconnect([messageKeysFeature, archiveAfterMergeFeature]));
+  await user.type(field(), "another reply");
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), ["a"]);
+  await user.clear(field());
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), []);
+  await user.type(field(), "go");
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), ["a"]);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(report).toHaveBeenLastCalledWith(expect.any(String), []));
+});
+
+test("a side chat draft reports the owning session", async () => {
+  const { source } = start();
+  const report = vi.fn(async () => done());
+  Object.assign(source, { reportUnsent: report });
+  await openSession();
+  act(() => source.reconnect([messageKeysFeature, archiveAfterMergeFeature]));
+  const draft = sideChatDraft(source, session("a"));
+  act(() => draft.update({ text: "Why?" }));
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), ["a"]);
+  act(() => draft.update({ text: "" }));
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), []);
+});
+
+test("keeping a message protects the session until the last kept message is removed", async () => {
+  const { source } = start();
+  const report = vi.fn(async () => done());
+  Object.assign(source, { reportUnsent: report });
+  await openSession();
+  act(() => source.reconnect([messageKeysFeature, archiveAfterMergeFeature]));
+  const draft = sessionDraft(source, "a");
+  act(() => {
+    draft.update({ text: "Send later" });
+    draft.exchange();
+  });
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), ["a"]);
+  act(() => {
+    draft.removeKept(draft.read().kept[0]!);
+  });
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), []);
+});

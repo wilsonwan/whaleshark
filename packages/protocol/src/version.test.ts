@@ -111,6 +111,7 @@ describe("compatibility", () => {
       "start-anew",
       "computer-use",
       "agent-updates",
+      "archive-after-merge",
     ]);
   });
 

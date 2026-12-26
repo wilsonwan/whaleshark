@@ -90,7 +90,11 @@ const toolAgent = z.strictObject({
   thinkingLevel: thinkingLevelIdSchema.meta({ maxLength: maxThinkingLevelIdLength }).nullable(),
 });
 
-const { keepRecord: _, ...settingsForAgents } = settingsUpdateParamsSchema.shape;
+const {
+  keepRecord: _,
+  archiveAfterMerge: _archive,
+  ...settingsForAgents
+} = settingsUpdateParamsSchema.shape;
 
 const values = z
   .strictObject({

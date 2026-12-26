@@ -27,7 +27,7 @@ internal fun Connected.offersSideChat(session: EntityData.Session, agent: Agent?
 /** The side chat of a [session] and its message box, which keeps what is written in it. */
 internal class SideChatState(override val machine: MachineSessions, val session: String) :
     Dictated {
-    private val key = DraftKey(machine.machineId, "side-chat:$session")
+    private val key = DraftKey(machine.machineId, SIDE_CHAT_PREFIX + session)
 
     var showRequested by mutableStateOf(false)
 

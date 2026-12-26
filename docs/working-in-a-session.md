@@ -584,3 +584,7 @@ shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the
 The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
 without a timer. Choose **Wake now** to bring it back, or write to it. An archived session is not
 deleted.
+
+In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
+week after all its pull requests have merged and work has stopped. This is off at first and leaves
+alone pinned sessions, sessions of a project and sessions you bring back and write in again.
