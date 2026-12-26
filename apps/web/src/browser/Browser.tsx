@@ -92,9 +92,9 @@ export function Browser({ session }: { session: Session | null }) {
   const local = session.machine === "local" && !desktop.linux;
   return (
     <Pane
-      key={route}
+      key={session.id + ":" + route}
+      current={session}
       browser={browser}
-      agent={session.agent}
       actions={
         browser === sample ||
         (status.source === "server" &&

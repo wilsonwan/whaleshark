@@ -6,7 +6,7 @@ import {
   type Attachment,
   type WorktreeBase,
 } from "@whaleshark/protocol";
-import { isExcerptKind, type Excerpt } from "./excerpts";
+import { pictureSource, withNotes, isExcerptKind, type Excerpt } from "./excerpts";
 
 export interface Place {
   machine: string;
@@ -19,7 +19,7 @@ export interface StartedFrom {
   number: number;
 }
 
-export type DraftFile = Attachment & { restoredBy?: string };
+export type DraftFile = Attachment & { restoredBy?: string; note?: string };
 
 export interface SavedDraft extends SavedMessage {
   kept?: readonly SavedMessage[];
@@ -139,13 +139,37 @@ export function draftFileOf(value: unknown): DraftFile | undefined {
   return restoredBy ? { ...file.data, restoredBy } : file.data;
 }
 
+export function restoreNotes(excerpts: readonly Excerpt[], files: DraftFile[]) {
+  return excerpts.filter(({ kind, source, text }) => {
+    if (kind !== "comments") return true;
+    const file = files.find((file) => file.kind === "image" && source === pictureSource(file.id));
+    if (!file) return true;
+    const prefix = file.name + " · ";
+    if (!text.startsWith(prefix)) return true;
+    file.note = text.slice(prefix.length);
+    return false;
+  });
+}
+
 export function replacedOf(value: unknown): SavedDraft["replaces"] {
   const { item, text, restoration } = record(value) ?? {};
   if (typeof item !== "string" || typeof text !== "string") return;
   return { item, text, restoration: string(restoration) };
 }
 
-function parse(raw: string): SavedDraft | null {
+function parse(raw: string) {
+  const draft = parseStored(raw);
+  if (!draft) return null;
+  for (const message of [draft, ...(draft.kept ?? [])]) {
+    message.excerpts = restoreNotes(
+      message.excerpts ?? [],
+      message.files?.map((row) => row.file) ?? [],
+    );
+  }
+  return draft;
+}
+
+function parseStored(raw: string): SavedDraft | null {
   let value: Record<string, unknown> | undefined;
   try {
     value = record(JSON.parse(raw));
@@ -227,7 +251,7 @@ function dropPasteCopy(kept: string) {
     if (key === kept) continue;
     const raw = localStorage.getItem(key);
     if (raw === null) continue;
-    const saved = parse(raw);
+    const saved = parseStored(raw);
     if (!saved) continue;
     const file = pasteFiles(saved)[0];
     if (file) delete file.pasted;
@@ -246,7 +270,7 @@ function dropOldest(kept: string) {
     .flatMap((key) => {
       const raw = localStorage.getItem(key);
       if (raw === null) return [];
-      const draft = parse(raw);
+      const draft = parseStored(raw);
       return draft?.kept?.length ? [] : [{ key, raw, after: null, at: draft?.at ?? 0 }];
     });
   const oldest = others.reduce<(typeof others)[number] | undefined>(
@@ -284,18 +308,29 @@ function storeWithRoom(key: string, raw: string) {
   }
 }
 
+export function savedExcerpts(words: readonly Excerpt[], files: readonly DraftFile[]) {
+  const all = withNotes(words, files);
+  const excerpts = all.map((row) => ({ ...row, text: hideKeys(row.text) }));
+  return { excerpts, masked: excerpts.some((row, i) => row.text !== all[i]!.text) };
+}
+
 function masked(message: SavedMessage): SavedMessage {
   const text = hideKeys(message.text);
-  const excerpts = message.excerpts?.map((row) => ({ ...row, text: hideKeys(row.text) }));
-  const files = message.files?.map((row) =>
-    row.pasted ? { ...row, pasted: hideKeys(row.pasted) } : row,
+  const { excerpts, masked } = savedExcerpts(
+    message.excerpts ?? [],
+    message.files?.map((row) => row.file) ?? [],
   );
+  const files = message.files?.map((row) => ({
+    ...row,
+    file: { ...row.file, note: undefined },
+    pasted: row.pasted && hideKeys(row.pasted),
+  }));
   const pending = message.pending?.map((row) => ({ ...row, pasted: hideKeys(row.pasted) }));
   const hidden =
     pending?.some((row, i) => row.pasted !== message.pending?.[i]?.pasted) ||
     files?.some((row, i) => row.pasted !== message.files?.[i]?.pasted) ||
     text !== message.text ||
-    excerpts?.some((row, i) => row.text !== message.excerpts?.[i]?.text);
+    masked;
   const replaces = message.replaces && {
     ...message.replaces,
     text: hideKeys(message.replaces.text),

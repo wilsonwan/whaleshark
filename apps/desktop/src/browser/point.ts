@@ -1,0 +1,271 @@
+import { nativeImage, type WebContents } from "electron";
+import { inAppWorld } from "../page-view";
+import { controls } from "./controls";
+
+type Box = { x: number; y: number; width: number; height: number };
+
+// Electron runs this source in the isolated world, without module bindings.
+export function inspectPage(
+  actions: ReturnType<typeof controls>,
+  point?: { x: number; y: number },
+  verify = false,
+) {
+  const key = Symbol.for("whaleshark.picture");
+  const world = globalThis as typeof globalThis & {
+    [key]?: { stop: () => void; current: () => boolean };
+  };
+  let watch: ((root: Document | ShadowRoot) => void) | undefined;
+  if (point || verify) {
+    if (!world[key]?.current()) return "changed" as const;
+  } else {
+    world[key]?.stop();
+    const viewport = [innerWidth, innerHeight, scrollX, scrollY].join();
+    const scrolls = new AbortController();
+    function stop() {
+      scrolls.abort();
+      observer.disconnect();
+      delete world[key];
+    }
+    const observer = new MutationObserver(stop);
+    watch = (root) => {
+      root.addEventListener("scroll", stop, { capture: true, signal: scrolls.signal });
+      observer.observe(root, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributes: true,
+      });
+    };
+    world[key] = {
+      stop,
+      current: () => viewport === [innerWidth, innerHeight, scrollX, scrollY].join(),
+    };
+  }
+  function box(rect: DOMRect) {
+    const x = Math.max(0, rect.left / innerWidth),
+      y = Math.max(0, rect.top / innerHeight);
+    const width = Math.min(1, rect.right / innerWidth) - x,
+      height = Math.min(1, rect.bottom / innerHeight) - y;
+    return width > 0 && height > 0 ? { x, y, width, height } : null;
+  }
+  function privateElement(node: Element) {
+    return (
+      node.matches(
+        "[data-private],[data-secret],input,textarea,select,option,iframe,frame,object,embed,[contenteditable],[role=textbox],[role=searchbox],[role=combobox]",
+      ) ||
+      (node instanceof HTMLElement && node.isContentEditable) ||
+      ["disc", "circle", "square"].includes(
+        getComputedStyle(node).getPropertyValue("-webkit-text-security"),
+      )
+    );
+  }
+  if (!point) {
+    const masks: Box[] = [];
+    const roots: (Document | ShadowRoot)[] = [document];
+    let remaining = 10000;
+    for (const root of roots) {
+      watch?.(root);
+      const nodes = root.querySelectorAll("*");
+      remaining -= nodes.length;
+      if (remaining < 0) return null;
+      for (const node of nodes) {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+        if (!privateElement(node)) continue;
+        const bounds = box(node.getBoundingClientRect());
+        if (bounds) masks.push(bounds);
+        if (
+          node instanceof HTMLElement &&
+          (node.isContentEditable ||
+            node.matches("[contenteditable],[role=textbox],[role=searchbox]"))
+        ) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const words = box(range.getBoundingClientRect());
+          if (words) masks.push(words);
+        }
+        if (masks.length > 512) return null;
+      }
+    }
+    return { masks, width: innerWidth, height: innerHeight, scrollX, scrollY };
+  }
+  const x = point.x * innerWidth,
+    y = point.y * innerHeight;
+  let at = document.elementFromPoint(x, y);
+  if (!at) return null;
+  for (;;) {
+    for (let node: Element | null = at; node; node = node.parentElement)
+      if (privateElement(node)) return null;
+    const child: Element | null | undefined = at.shadowRoot?.elementFromPoint(x, y);
+    if (!child || child === at) break;
+    at = child;
+  }
+  const element =
+    at.closest("button,a[href],[role=button],[role=link],[role=tab],h1,h2,h3,h4,h5,h6,svg") ?? at;
+  const bounds = box(element.getBoundingClientRect());
+  if (!bounds) return null;
+  const clean = (value: string, length: number) =>
+    Array.from(
+      value
+        .slice(0, length * 2)
+        .replace(/[\p{C}\p{Z}]+/gu, " ")
+        .trim(),
+    )
+      .slice(0, length)
+      .join("");
+  const role = clean(
+    element.getAttribute("role") || actions.role(element) || element.localName,
+    32,
+  );
+  let words = "";
+  const walker = document.createTreeWalker(
+    element,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (
+          node instanceof Element &&
+          (privateElement(node) ||
+            node.matches("script,style,template,noscript,[hidden],[aria-hidden=true]"))
+        )
+          return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    },
+  );
+  const range = document.createRange();
+  for (let i = 0; i < 500 && words.length < 256; i++) {
+    const child = walker.nextNode();
+    if (!child) break;
+    if (
+      !(child instanceof Text) ||
+      !child.parentElement?.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    )
+      continue;
+    range.selectNodeContents(child);
+    if (box(range.getBoundingClientRect())) words += " " + child.substringData(0, 256);
+  }
+  const path: string[] = [];
+  for (let node: Element | null = element; node && path.length < 4; node = node.parentElement) {
+    if (/^[\w-]{1,60}$/.test(node.id)) {
+      path.unshift("#" + CSS.escape(node.id));
+      break;
+    }
+    let index = 1;
+    for (let prior = node.previousElementSibling; prior; prior = prior.previousElementSibling)
+      index++;
+    path.unshift(CSS.escape(node.localName.slice(0, 32)) + ":nth-child(" + index + ")");
+  }
+  return {
+    ...bounds,
+    role,
+    text: clean(
+      words.trim() || element.getAttribute("aria-label") || element.getAttribute("alt") || "",
+      120,
+    ),
+    selector: path.join(" > "),
+  };
+}
+
+function inspect(wc: WebContents, point?: { x: number; y: number }, verify = false) {
+  const code = `(${inspectPage.toString()})((${controls.toString()})("",false),${JSON.stringify(point)},${verify})`;
+  return inAppWorld(wc, code) as Promise<ReturnType<typeof inspectPage>>;
+}
+
+interface DomNode {
+  nodeId: number;
+  nodeName: string;
+  attributes?: string[];
+  shadowRootType?: string;
+  shadowRoots?: DomNode[];
+  children?: DomNode[];
+}
+
+async function shadowMasks(wc: WebContents, width: number, height: number) {
+  const { root } = (await wc.debugger.sendCommand("DOM.getDocument", {
+    depth: -1,
+    pierce: true,
+  })) as { root: DomNode };
+  const fields: number[] = [];
+  function visit(node: DomNode, closed: boolean, insideField = false) {
+    const field =
+      closed &&
+      (["INPUT", "TEXTAREA", "SELECT", "IFRAME", "OBJECT", "EMBED"].includes(node.nodeName) ||
+        node.attributes?.some(
+          (name, i, attrs) =>
+            i % 2 === 0 &&
+            (["contenteditable", "data-secret", "data-private"].includes(name) ||
+              (name === "role" && ["textbox", "searchbox", "combobox"].includes(attrs[i + 1]!))),
+        ));
+    if (field || (insideField && node.nodeName === "#text")) fields.push(node.nodeId);
+    for (const child of node.children ?? []) visit(child, closed, insideField || field);
+    for (const child of node.shadowRoots ?? [])
+      if (child.shadowRootType !== "user-agent")
+        visit(child, closed || child.shadowRootType === "closed", insideField || field);
+  }
+  visit(root, false);
+  if (fields.length > 512) throw Error("Too many fields");
+  const bounds = await Promise.all(
+    fields.map(async (nodeId) => {
+      const { quads } = (await wc.debugger.sendCommand("DOM.getContentQuads", { nodeId })) as {
+        quads: number[][];
+      };
+      if (!Array.isArray(quads)) throw Error("Missing field bounds");
+      return quads;
+    }),
+  );
+  return bounds.flat().map((quad) => {
+    if (quad.length !== 8 || !quad.every(Number.isFinite)) throw Error("Missing field bounds");
+    const xs = quad.filter((_, i) => i % 2 === 0),
+      ys = quad.filter((_, i) => i % 2 === 1);
+    const x = Math.max(0, Math.min(...xs) / width),
+      y = Math.max(0, Math.min(...ys) / height);
+    return {
+      x,
+      y,
+      width: Math.min(1, Math.max(...xs) / width) - x,
+      height: Math.min(1, Math.max(...ys) / height) - y,
+    };
+  });
+}
+
+export async function picture(wc: WebContents) {
+  const before = await inspect(wc);
+  if (!before || before === "changed" || !before.masks) return;
+  const own = !wc.debugger.isAttached();
+  if (own) wc.debugger.attach("1.3");
+  try {
+    const shadows = () => shadowMasks(wc, before.width, before.height);
+    const extra = await shadows();
+    const image = await wc.capturePage();
+    if (
+      image.isEmpty() ||
+      JSON.stringify(extra) !== JSON.stringify(await shadows()) ||
+      JSON.stringify(before) !== JSON.stringify(await inspect(wc, undefined, true))
+    )
+      return;
+    return maskedPicture(image, [...before.masks, ...extra]);
+  } finally {
+    if (own && wc.debugger.isAttached()) wc.debugger.detach();
+  }
+}
+
+function maskedPicture(image: Electron.NativeImage, masks: Box[]) {
+  const { width, height } = image.getSize();
+  const pixels = image.toBitmap();
+  if (pixels.length !== width * height * 4) return;
+  for (const box of masks) {
+    if (box.width <= 0 || box.height <= 0) continue;
+    const left = Math.max(0, Math.floor(box.x * width) - 2);
+    const right = Math.min(width, Math.ceil((box.x + box.width) * width) + 2);
+    const bottom = Math.min(height, Math.ceil((box.y + box.height) * height) + 2);
+    for (let y = Math.max(0, Math.floor(box.y * height) - 2); y < bottom; y++)
+      pixels.fill(255, 4 * (y * width + left), 4 * (y * width + right));
+  }
+  const safe = nativeImage.createFromBitmap(pixels, { width, height });
+  return "data:image/jpeg;base64," + safe.toJPEG(90).toString("base64");
+}
+
+export function pointedAt(wc: WebContents, x: unknown, y: unknown) {
+  if (typeof x === "number" && x >= 0 && x <= 1 && typeof y === "number" && y >= 0 && y <= 1)
+    return inspect(wc, { x, y });
+}

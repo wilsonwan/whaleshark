@@ -82,7 +82,10 @@ async function upload(
   if (bytes.byteLength !== info.size) return fail("The file changed while it was being read.");
   const outcome = await source.upload(info.name, bytes, signal);
   if (!outcome.ok) return fail(outcome.failure.message);
-  draft.finish(chip, { state: "ready", file: outcome.value });
+  draft.finish(chip, {
+    state: "ready",
+    file: info.note ? { ...outcome.value, note: info.note } : outcome.value,
+  });
 }
 
 export function addFiles(
@@ -91,11 +94,13 @@ export function addFiles(
   files: Iterable<File>,
   capabilities: AgentCapabilities,
   paste?: PastedText,
+  note?: string,
 ) {
   if (!capabilities.images && !capabilities.files) return "The agent does not take attachments.";
   const errors: string[] = [];
   for (const file of files) {
     const info: FileInfo = {
+      ...(note && { note }),
       name: file.name,
       size: file.size,
       kind: fileKind(file.type),

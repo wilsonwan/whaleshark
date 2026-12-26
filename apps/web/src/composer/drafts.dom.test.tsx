@@ -1,11 +1,24 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { maxMessageLength, pendingAttachmentKeepMs, type Attachment } from "@whaleshark/protocol";
+import {
+  maxMessageLength,
+  pendingAttachmentKeepMs,
+  type Attachment,
+  attachmentSchema,
+} from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { ok, type Outcome } from "../sessions";
 import { agentWith, allCapabilities, deferred, openSession, startApp } from "../test/agents";
 import { session } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
-import { mostSavedCharacters, mostSavedDrafts, savedPlaces, uncheckedGrowth } from "./draft-store";
+import { readUnsent, writeUnsent, fullText } from "./unsent-store";
+import { withExcerpts } from "./excerpts";
+import {
+  excerptsOf,
+  mostSavedCharacters,
+  mostSavedDrafts,
+  savedPlaces,
+  uncheckedGrowth,
+} from "./draft-store";
 import {
   Draft,
   draftFor,
@@ -145,6 +158,33 @@ describe("paste recovery", () => {
     expect(draftFor("b", machine).read().text).toBe("first");
     expect(a().read().chips[0]?.file).toEqual(file);
     expect(a().read().chips[0]?.paste).toBeUndefined();
+  });
+
+  test("dropping a paste copy preserves a page note beside it", () => {
+    const image = {
+      id: "two",
+      kind: "image" as const,
+      name: "note-1.jpg",
+      size: 3,
+      mediaType: "image/jpeg" as const,
+      note: "Move up",
+    };
+    a().update({
+      chips: [
+        { state: "ready", file: image, since: Date.now() },
+        {
+          state: "ready",
+          file,
+          since: Date.now(),
+          paste: paste("x".repeat(mostSavedCharacters - 2000)),
+        },
+      ],
+    });
+    expect(a().read().note).toBeUndefined();
+    draftFor("c", machine).update({ text: "y".repeat(3000) });
+    reload();
+    expect(a().read().chips[0]?.file).toEqual(image);
+    expect(a().read().chips[1]?.paste).toBeUndefined();
   });
 
   test("making room drops a kept paste copy on disk but leaves it available in the open box", () => {
@@ -347,6 +387,24 @@ describe("after the app starts again", () => {
     a().update({ text: "new" });
     reload();
     expect(a().read().text).toBe("new");
+  });
+
+  test("a page note stays with the saved image and masks keys like the message", () => {
+    const key = "ghp_" + "a1B2".repeat(9);
+    const image = {
+      ...file,
+      kind: "image" as const,
+      name: "note-1.jpg",
+      mediaType: "image/jpeg" as const,
+      note: "Move " + key,
+    };
+    a().update({ chips: [{ state: "ready", file: image, since: Date.now() }] });
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+    reload();
+    expect(a().read()).toMatchObject({
+      chips: [{ file: { note: "Move ghp_••••••••a1B2" } }],
+      failure: hiddenKeyText,
+    });
   });
 
   test("a key is masked in what is stored, and the person is told", () => {
@@ -881,3 +939,39 @@ test.each(["edit", "recording"] as const)(
     expect(screen.queryByText(/Keep for later|Kept messages/u)).toBeNull();
   },
 );
+
+test("earlier readers get the note as comments in drafts and pending messages", () => {
+  const image = {
+    ...file,
+    kind: "image" as const,
+    mediaType: "image/jpeg" as const,
+    name: "note-1.jpg",
+    note: "Move up\n\nFrom the page: Buy",
+  };
+  const place = { machine, session: "a" };
+  a().update({ chips: [{ state: "ready", file: image, since: Date.now() }] });
+  const pending = {
+    key: "one",
+    at: 1,
+    state: "waiting" as const,
+    delivery: "start" as const,
+    text: "",
+    files: [image],
+    excerpts: [],
+  };
+  const { raw } = writeUnsent(place, [pending]);
+  const draft = JSON.parse(localStorage.getItem(storageKey())!);
+  const [waiting] = JSON.parse(raw!);
+  for (const [message, attachment] of [
+    [draft, draft.files[0].file],
+    [waiting, waiting.files[0]],
+  ]) {
+    expect(attachmentSchema.parse(attachment).name).toBe(image.name);
+    expect(withExcerpts(excerptsOf(message), message.text)).toBe("note-1.jpg · " + image.note);
+  }
+  reload();
+  expect(a().read()).toMatchObject({ excerpts: [], chips: [{ file: image }] });
+  const [restored] = readUnsent(place).messages;
+  expect(restored).toMatchObject({ excerpts: [], files: [image] });
+  expect(fullText(restored!)).toBe(fullText(pending));
+});
