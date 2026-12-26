@@ -6,7 +6,7 @@ import {
   sharedProjectsFeature,
   projectRelocationFeature,
 } from "@whaleshark/protocol";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { ready } from "../sessions";
 import { openAddProject, openSettings } from "../shell";
@@ -192,6 +192,23 @@ test("a failed clone that was to bring a project shows once, and is tried again 
   await user.click(page.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(asked(laptop, "projects.bring")).toHaveLength(1));
   expect(asked(laptop, "projects.clone")).toEqual([]);
+});
+
+test("the input method can accept and cancel candidates before saving a folder name", async () => {
+  const { user, office, menu, page } = await start({ office: [project("p1", "atlas", atlas)] });
+  await menu("atlas", "Rename");
+  const field = page.getByRole("textbox", { name: "Folder name" });
+  await user.clear(field);
+  await user.type(field, "東京");
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ["Enter", "Escape"]) {
+      fireEvent.keyDown(field, { key, ...init });
+      expect(asked(office, "projects.rename")).toEqual([]);
+      expect(document.activeElement).toBe(field);
+    }
+  }
+  await user.keyboard("駅{Enter}");
+  expect(asked(office, "projects.rename")).toEqual([{ id: "p1", name: "東京駅" }]);
 });
 
 test("a new name goes to every connected computer that has the project", async () => {

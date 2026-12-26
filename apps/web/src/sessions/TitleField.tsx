@@ -45,12 +45,13 @@ export function TitleField({
         if (end < caret) input.setRangeText("", end, caret, "end");
       }}
       onKeyDown={(event) => {
+        if (event.key === "Escape") event.stopPropagation();
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           finish(true);
         } else if (event.key === "Escape") {
           event.preventDefault();
-          event.stopPropagation();
           finish(false);
         }
       }}
