@@ -153,7 +153,7 @@ export class Schedules {
     this.#store.save({
       ...schedule,
       enabled: false,
-      updatedAt: this.#clock.now(),
+      updatedAt: Math.max(this.#clock.now(), schedule.updatedAt + 1),
       nextDueAt: null,
       disabledReason,
     });
@@ -297,7 +297,7 @@ export class Schedules {
     changes: Partial<Pick<Schedule, "name" | "enabled" | "prompt" | "trigger" | "target">>,
   ): Schedule {
     const now = this.#clock.now();
-    const schedule = { ...old, ...changes, updatedAt: now };
+    const schedule = { ...old, ...changes, updatedAt: Math.max(now, old.updatedAt + 1) };
     if (script !== undefined && script !== old.check?.script) schedule.check = scriptCheck(script);
     const { time } = schedule.trigger;
     if (schedule.enabled && (changes.enabled || changes.trigger)) checkFuture(time, now);

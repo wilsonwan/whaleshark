@@ -641,7 +641,9 @@ test("archiving disables the creator's schedules atomically, a person can re-ena
   await expect(sessions.archive({ session, archived: true })).rejects.toThrow("full");
   expect(db.prepare("SELECT archived_at FROM sessions").get()?.archived_at).toBeNull();
   db.exec("DROP TRIGGER refuse");
+  const beforeArchive = read(id).updatedAt;
   await sessions.archive({ session, archived: true });
+  expect(read(id).updatedAt).toBeGreaterThan(beforeArchive);
   expect(read(id)).toMatchObject({
     enabled: false,
     disabledReason: "the session that made it was archived",
@@ -1414,11 +1416,13 @@ test("missing folders, archived and deleted sessions cannot run checks", async (
   await sessions.archive({ session, archived: true });
   expect(await run(id)).toMatchObject({ outcome: "skipped", reason: "the session is archived" });
   db.prepare("DELETE FROM sessions WHERE id=?").run(session);
+  const beforeFailure = read(id).updatedAt;
   expect(await run(id)).toMatchObject({
     outcome: "failed",
     reason: "its session no longer exists",
   });
   expect(read(id).enabled).toBe(false);
+  expect(read(id).updatedAt).toBeGreaterThan(beforeFailure);
   expect(existsSync(join(folder, "marker"))).toBe(false);
   rmSync(folder, { recursive: true });
   expect(await run(await create({ ...task, script: text }))).toMatchObject({
@@ -1824,10 +1828,9 @@ test("a move after a positive check delivers its original report once on restart
 });
 
 test("an update made from an older reading is refused and changes nothing", async () => {
-  const { schedules, clock } = setup();
+  const { schedules } = setup();
   const { schedule } = await schedules.create(task);
   const { id, updatedAt } = schedule;
-  clock.advance(minute);
   const { schedule: second } = await schedules.update({
     id,
     name: "Second",
