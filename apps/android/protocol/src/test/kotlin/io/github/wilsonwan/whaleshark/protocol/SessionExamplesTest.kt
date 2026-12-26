@@ -1858,6 +1858,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                     d.merge(
                         number(),
                         p.str("expectedHead"),
+                        p.str("expectedBase"),
                         p.str("method"),
                         value("title"),
                         value("message"),
@@ -1889,7 +1890,7 @@ private fun forgeParams(name: String, p: JsonObject): SessionCall<*> {
                 "forge.setAssignees" -> d.assignees(number(), names("assignees"))
                 "forge.setMilestone" -> d.milestone(number(), n("milestone"))
                 "forge.rerunRun" -> d.rerun(p.str("run"), p.flag("failedOnly"))
-                "forge.cancelRun" -> d.cancel(p.str("run"))
+                "forge.cancelRun" -> d.cancel(p.str("run"), p.num("expectedAttempt"))
                 else -> d.child(number(), p.num("child").toInt(), name == "forge.removeSubIssue")
             }
         }

@@ -593,7 +593,8 @@ export function Writes({
                         question: `Cancel run #${run.number}?`,
                         explanation: `${run.workflow} · Attempt ${run.attempt}. Cancellation requests a stop.`,
                         success: "Cancellation request accepted.",
-                        send: () => forge.cancelRun({ ...checks, run: run.id }),
+                        send: () =>
+                          forge.cancelRun({ ...checks, run: run.id, expectedAttempt: run.attempt }),
                       })
                     }
                   >

@@ -303,11 +303,17 @@ export abstract class GitHubWrites extends GitHubReads {
     id: string,
     action: "rerun" | "rerun-failed-jobs" | "cancel",
     request: ForgeWriteRequest,
+    expectedAttempt?: number,
   ) {
     if (!validRunId(id)) throw new MethodError(errorCode.invalidParams, "Use a positive run id.");
     const path = pathOf(repo);
     const endpoint = path + "/actions/runs/" + id;
     const cancel = action === "cancel";
+    if (expectedAttempt !== undefined) {
+      const current = await readRunSummary(this.runner, path, id, request);
+      if (current.attempt !== expectedAttempt)
+        throw new MethodError(errorCode.forgeConflict, "The run attempt changed.");
+    }
     await this.runner.api(
       request,
       cancel ? "cancelRun" : "rerunRun",
@@ -337,7 +343,12 @@ export abstract class GitHubWrites extends GitHubReads {
     return this.#run(repo, id, failedOnly ? "rerun-failed-jobs" : "rerun", request);
   }
 
-  cancelRun(repo: ForgeRepository, id: string, request: ForgeWriteRequest) {
-    return this.#run(repo, id, "cancel", request);
+  cancelRun(
+    repo: ForgeRepository,
+    id: string,
+    expectedAttempt: number | undefined,
+    request: ForgeWriteRequest,
+  ) {
+    return this.#run(repo, id, "cancel", request, expectedAttempt);
   }
 }

@@ -165,6 +165,7 @@ internal class ProtocolSession(
             AGENT_FIELDS,
             GITHUB_SIGN_IN,
             GITHUB_TOOL,
+            "forge-confirmation",
             NEW_FOLDER,
             "review-requests",
             GITHUB_REPOSITORIES,

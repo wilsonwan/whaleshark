@@ -188,6 +188,7 @@ export function pullRequestFor(
       }
       return check(form, {
         ...choice,
+        expectedBase: p.base,
         ...(method !== "rebase" && title && { title }),
         ...(method !== "rebase" && body && { message: body }),
       });

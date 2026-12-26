@@ -436,6 +436,7 @@ export const forgeMethods = {
       .extend({
         method: mergeMethod,
         expectedHead: headCommit,
+        expectedBase: pullRequestSchema.shape.base.optional(),
         title: title.optional(),
         message: description.optional(),
       })
@@ -511,7 +512,10 @@ export const forgeMethods = {
   "forge.addSubIssue": write(subIssue, counts),
   "forge.removeSubIssue": write(subIssue, counts),
   "forge.rerunRun": write(changeRun.extend({ failedOnly: z.boolean() }), accepted),
-  "forge.cancelRun": write(changeRun, accepted),
+  "forge.cancelRun": write(
+    changeRun.extend({ expectedAttempt: forgeRunSummarySchema.shape.attempt.optional() }),
+    accepted,
+  ),
   "forge.runs": {
     params: list.extend({ filter: runFilter.optional() }),
     result: page.extend({ items: z.array(forgeRunSummarySchema).max(50) }),
