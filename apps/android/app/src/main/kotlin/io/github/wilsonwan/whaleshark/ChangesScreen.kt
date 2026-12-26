@@ -95,6 +95,7 @@ internal fun ChangesPage(
         changes.returning = null
     }
     val comments = changes.comments
+    val draft = comments.open?.takeIf { it.changes == null }
     val page = rememberCoroutineScope()
     val done = { if (page.isActive) close(null) }
     ForgetsRemoved(comments)
@@ -132,6 +133,13 @@ internal fun ChangesPage(
                     }
                 }),
     ) {
+        if (
+            draft != null &&
+                changes.files[draft.path]?.items.orEmpty().none {
+                    it is ReviewLine && it.place == draft.place
+                }
+        )
+            CommentField(comments, draft)
         if (history) CommitList(changes, commits, list) else ChangesList(machine, changes, list)
     }
 }
@@ -228,7 +236,7 @@ private fun reviewMenu(
         MenuEntry(
                 "Add to message",
                 LineIcons.messageSquare,
-                enabled = !changes.comments.busy,
+                enabled = !changes.comments.busy && changes.comments.open == null,
                 tag = "comments-add",
             ) {
                 changes.comments.addToMessage(close)

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { DiffView, type Hunk, type LineComments } from "../diff";
 import { CurrentMatch } from "./Find";
 import { Button } from "../ui/Button";
@@ -9,6 +9,7 @@ import {
   useFileComments,
   type LineComment,
   type OpenComment,
+  type Section,
   type SessionComments,
 } from "./comments";
 
@@ -35,14 +36,25 @@ function Waiting({ comment, comments }: { comment: LineComment; comments: Sessio
   );
 }
 
-function Editor({ open, comments }: { open: OpenComment; comments: SessionComments }) {
+export function Editor({
+  open,
+  comments,
+  detached = false,
+}: {
+  open: OpenComment;
+  comments: SessionComments;
+  detached?: boolean;
+}) {
+  useLayoutEffect(() => {
+    if (!detached) return comments.showEditor(open);
+  }, [comments, open, detached]);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (document.activeElement?.hasAttribute("data-changes-find")) return;
+    if (detached || document.activeElement?.hasAttribute("data-changes-find")) return;
     const element = field.current;
     element?.focus();
     element?.setSelectionRange(element.value.length, element.value.length);
-  }, []);
+  }, [detached]);
   return (
     <InView>
       <div className="flex flex-col gap-2">
@@ -85,6 +97,7 @@ export function CommentedDiffs({
   path,
   file,
   changes,
+  section,
   comments,
   wrap,
   split,
@@ -98,22 +111,29 @@ export function CommentedDiffs({
     | { hunks: readonly Hunk[]; linesOmitted?: number }
     | { hunks?: never; instead: ReactNode }
   )[];
+  section?: Section;
   comments: SessionComments;
   wrap: boolean;
   split: boolean;
 }) {
   const match = useContext(CurrentMatch);
-  const { waiting, open } = useFileComments(comments, path);
+  const { waiting, open, sections } = useFileComments(comments, path);
   const lines = useMemo(() => {
     const all = changes.map((change) => change.hunks ?? []);
+    const other = section === "staged" ? sections?.unstaged : sections?.staged;
+    const belongs = (comment: OpenComment) =>
+      !section ||
+      !other ||
+      (comment.section ?? "unstaged") === section ||
+      !placeComments([comment], [other]).size;
     const written = placeComments(
-      waiting.filter((comment) => comment.id !== open?.id),
+      waiting.filter((comment) => comment.id !== open?.id && belongs(comment)),
       all,
     );
-    const writing = placeComments(open ? [open] : [], all);
+    const writing = placeComments(open && belongs(open) ? [open] : [], all);
     return changes.map((_, change): LineComments => ({
       choose: ({ hunk, row, ...line }) =>
-        comments.open(path, { ...line, at: placeKey(change, hunk, row) }),
+        comments.open(path, { ...line, section, at: placeKey(change, hunk, row) }),
       below: (hunk, row) => {
         const at = placeKey(change, hunk, row);
         return (
@@ -128,7 +148,7 @@ export function CommentedDiffs({
         );
       },
     }));
-  }, [changes, waiting, open, comments, path]);
+  }, [changes, waiting, open, comments, path, section, sections]);
   return (
     <div className="@container flex flex-col gap-1">
       {changes.map((change, index) =>

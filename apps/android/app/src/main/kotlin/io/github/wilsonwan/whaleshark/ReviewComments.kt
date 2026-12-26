@@ -168,8 +168,7 @@ internal class ReviewComments(
      * Puts all that wait into the message box, for a person who wants to write more around them.
      */
     fun addToMessage(done: () -> Unit): Job? {
-        if (busy) return null
-        save()
+        if (busy || open != null) return null
         val comments = waiting
         if (comments.isEmpty()) return null
         val key = DraftKey(machine.machineId, session)

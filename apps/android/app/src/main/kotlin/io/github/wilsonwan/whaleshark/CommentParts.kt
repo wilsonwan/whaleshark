@@ -117,7 +117,7 @@ internal fun WaitingComment(
         Modifier.fillMaxWidth()
             .heightIn(min = touchTarget)
             .testTag("comment-${comment.id}")
-            .clickable(onClickLabel = "Change") { comments.edit(comment) }
+            .clickable(enabled = !comments.busy, onClickLabel = "Change") { comments.edit(comment) }
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = reviewSide, vertical = 10.dp),
         Arrangement.spacedBy(10.dp),

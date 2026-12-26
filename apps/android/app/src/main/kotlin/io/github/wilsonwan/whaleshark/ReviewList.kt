@@ -64,7 +64,7 @@ internal fun LazyListScope.review(
     list: LazyListState,
 ) {
     val comments = changes.comments
-    val paths = entries.map { it.path }.toSet()
+    val paths = entries.readablePaths()
     val lost = comments.waiting.filter { it.path !in paths }
     if (lost.isNotEmpty()) item("lost", "lost") { LostComments(comments, lost) }
     for ((index, entry) in entries.withIndex()) {
@@ -267,8 +267,13 @@ private fun LineWithComments(
     digits: Int,
     placed: Map<String, List<LineComment>>,
 ) {
-    val open = comments.open?.takeIf { it.path == path && it.place.at == line.place.at }
     val waiting = placed[line.place.at].orEmpty()
+    val open =
+        comments.open?.takeIf { draft ->
+            draft.path == path &&
+                if (draft.changes == null) draft.place == line.place
+                else waiting.any { it.id == draft.changes.id }
+        }
     if (open == null && waiting.isEmpty())
         return CodeLine(line, digits) { comments.start(path, line.place) }
     Column {

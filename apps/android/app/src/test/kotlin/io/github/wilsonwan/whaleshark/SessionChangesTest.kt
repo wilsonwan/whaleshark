@@ -362,9 +362,36 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun waitingCommentsCannotBeEditedDuringSend() = runTest {
+        val fake = oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Ready")
+        val reply = fake.hold("sessions.send")
+        tap("comments-send")
+        settle()
+        tag("comments-send").assertTextEquals("Sending…")
+        tag("comment-1").assertIsNotEnabled()
+        reply.complete(Unit)
+        awaitNode(hasTestTag("conversation")).assertExists()
+    }
+
+    @Test
+    fun anOpenDraftBlocksAddingCommentsToAMessage() = runTest {
+        oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Ready")
+        awaitNode(line("Line 1, removed: return 0;")).performClick()
+        settle()
+        tag("comment-field").performTextInput("Draft")
+        openMenu()
+        tag("comments-add").assertIsNotEnabled()
+    }
+
+    @Test
     fun savingCommentsShowsSavingAndDisablesBothActions() = runTest {
         startSavingComments()
         tag("comments-send").assertTextEquals("Saving…").assertIsNotEnabled()
+        tag("comment-1").assertIsNotEnabled()
         openMenu()
         tag("comments-add").assertIsNotEnabled()
     }
@@ -465,6 +492,38 @@ class SessionChangesTest : ShellFixture() {
         menu("git-refresh")
         tag("comment-1").assertTextContains("src/cart.ts, line 2")
         tag("comments-send").assertExists()
+    }
+
+    @Test
+    fun aDraftCanBeCancelledAfterItsFileDisappears() = runTest {
+        val files = oneFile().files
+        openFiles()
+        write("Line 2, added: return a;", "Ready")
+        awaitNode(line("Line 1, removed: return 0;")).performClick()
+        settle()
+        tag("comment-field").performTextInput("Draft")
+        files.status = files.status()
+        menu("git-refresh")
+        awaitNode(hasText("No changes"))
+        tag("comment-field").assert(hasText("Draft"))
+        tap("comment-cancel")
+        settle()
+        tag("comments-send").assertTextEquals("Send 1 comment").assertIsEnabled()
+    }
+
+    @Test
+    fun aConflictReplacesTheOldLinesCountsAndSeenControl() = runTest {
+        val files = oneFile().files
+        openFiles()
+        write("Line 2, added: return a;", "Keep this")
+        awaitTag("seen-0")
+        files.status = files.status(files.conflicted("src/cart.ts"), operation = "merge")
+        menu("git-refresh")
+        repeat(4) { settle() }
+        tag("change-0").assertContentDescriptionEquals("cart.ts, Conflict, in src")
+        compose.onNode(line("Line 2, added: return a;")).assertDoesNotExist()
+        tag("seen-0").assertDoesNotExist()
+        tag("comment-1").assertTextContains("src/cart.ts, line 2")
     }
 
     @Test

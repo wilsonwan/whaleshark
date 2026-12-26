@@ -3,7 +3,10 @@ import { useCallback, useSyncExternalStore } from "react";
 import { withExcerpts } from "../composer";
 import { placed, type Hunk } from "../diff";
 
+export type Section = "staged" | "unstaged";
+
 export interface LinePlace {
+  section?: Section;
   side: "old" | "new";
   /** Null when the change does not say where in the file it is. */
   line: number | null;
@@ -26,7 +29,10 @@ export interface OpenComment extends LinePlace {
   id?: number;
 }
 
+type Sections = Partial<Record<Section, readonly Hunk[]>>;
+
 export interface FileComments {
+  sections?: Sections;
   waiting: readonly LineComment[];
   open: OpenComment | null;
 }
@@ -134,8 +140,28 @@ function stored(): Stored {
   }
 }
 
-function store(session: string, comments: readonly LineComment[]) {
-  const { [session]: _, ...others } = stored();
+function merge(
+  latest: readonly LineComment[],
+  before: readonly LineComment[],
+  waiting: readonly LineComment[],
+) {
+  const merged = new Map(latest.map((row) => [row.id, row]));
+  const local = new Map(waiting.map((row) => [row.id, row]));
+  for (const row of before) {
+    const current = merged.get(row.id);
+    const edited = local.get(row.id);
+    const unchanged = current?.text === hideKeys(row.text);
+    if (edited && (edited !== row || unchanged)) merged.set(row.id, edited);
+    else if (!edited && unchanged) merged.delete(row.id);
+    local.delete(row.id);
+  }
+  for (const row of local.values()) if (!merged.has(row.id)) merged.set(row.id, row);
+  return [...merged.values()];
+}
+
+function store(session: string, before: readonly LineComment[], waiting: readonly LineComment[]) {
+  const { [session]: latest = [], ...others } = stored();
+  const comments = merge(latest, before, waiting);
   const masked = comments.map((comment) => ({
     ...comment,
     code: hideKeys(comment.code),
@@ -144,18 +170,21 @@ function store(session: string, comments: readonly LineComment[]) {
   const next = comments.length ? { ...others, [session]: masked } : others;
   try {
     localStorage.setItem(storageKey, JSON.stringify(next));
-    return true;
+    return comments;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /** The comments on a session's changes that wait to be sent, stored with every key masked. */
 export class SessionComments {
   #saved = true;
+  #baseline: readonly LineComment[];
   #waiting: readonly LineComment[];
+  #inline: OpenComment | null = null;
   #open: OpenComment | null = null;
   #removed: LineComment | null = null;
+  #sections = new Map<string, Sections>();
   #files = new Map<string, FileComments>();
   #listeners = new Set<() => void>();
   #session: string;
@@ -163,6 +192,7 @@ export class SessionComments {
   constructor(session: string) {
     this.#session = session;
     this.#waiting = stored()[session] ?? [];
+    this.#baseline = this.#waiting;
   }
 
   subscribe = (listener: () => void) => {
@@ -173,6 +203,17 @@ export class SessionComments {
   };
 
   waiting = () => this.#waiting;
+  draft = () => this.#open;
+  detached = () => (this.#inline === this.#open ? null : this.#open);
+
+  showEditor(open: OpenComment) {
+    this.#inline = open;
+    this.#announce();
+    return () => {
+      this.#inline = null;
+      this.#announce();
+    };
+  }
   saved = () => this.#saved;
   removed = () => this.#removed;
 
@@ -180,12 +221,29 @@ export class SessionComments {
     return this.#saved && !this.#open && !this.#removed && this.#listeners.size === 0;
   }
 
+  showSection(path: string, section: Section, hunks: readonly Hunk[]) {
+    const update = (next: Sections) => {
+      if (next.staged || next.unstaged) this.#sections.set(path, next);
+      else this.#sections.delete(path);
+      if ((this.#files.get(path) ?? none) === none) return;
+      this.#files.delete(path);
+      for (const listener of this.#listeners) listener();
+    };
+    update({ ...this.#sections.get(path), [section]: hunks });
+    return () => {
+      const next = { ...this.#sections.get(path) };
+      delete next[section];
+      update(next);
+    };
+  }
+
   file(path: string): FileComments {
     const known = this.#files.get(path);
     if (known) return known;
     const waiting = this.#waiting.filter((comment) => comment.path === path);
     const open = this.#open?.path === path ? this.#open : null;
-    const file = waiting.length || open ? { waiting, open } : none;
+    const file =
+      waiting.length || open ? { waiting, open, sections: this.#sections.get(path) } : none;
     this.#files.set(path, file);
     return file;
   }
@@ -227,7 +285,9 @@ export class SessionComments {
 
   undoRemove() {
     if (!this.#removed) return;
-    this.#waiting = [...this.#waiting, this.#removed];
+    const removed = this.#removed;
+    if (!this.#waiting.some((row) => row.id === removed.id))
+      this.#waiting = [...this.#waiting, removed];
     this.#removed = null;
     this.persist();
   }
@@ -236,6 +296,21 @@ export class SessionComments {
     if (!this.#removed) return;
     this.#removed = null;
     this.#announce();
+  }
+
+  ready() {
+    if (this.#open) return null;
+    const latest = stored()[this.#session] ?? [];
+    const current = merge(latest, this.#baseline, this.#waiting);
+    if (
+      current.length === this.#waiting.length &&
+      current.every((row, i) => row === this.#waiting[i])
+    )
+      return current.length ? current : null;
+    this.#waiting = current;
+    if (this.#saved) this.#baseline = current;
+    this.#announce();
+    return null;
   }
 
   sent(comments: readonly LineComment[]) {
@@ -260,15 +335,20 @@ export class SessionComments {
       const changed = { ...before, text };
       this.#waiting = this.#waiting.map((comment) => (comment === before ? changed : comment));
     } else {
-      const last = Math.max(0, ...this.#waiting.map((comment) => comment.id));
-      this.#waiting = [...this.#waiting, { ...place, id: last + 1, text }];
+      const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+      this.#waiting = [...this.#waiting, { ...place, id: (high! >>> 11) * 2 ** 32 + low!, text }];
     }
     this.#removed = null;
     this.persist();
   }
 
   persist() {
-    this.#saved = store(this.#session, this.#waiting);
+    const saved = store(this.#session, this.#baseline, this.#waiting);
+    this.#saved = saved !== null;
+    if (saved) {
+      this.#baseline = saved;
+      this.#waiting = saved;
+    }
     this.#announce();
   }
 
