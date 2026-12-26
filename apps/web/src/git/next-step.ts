@@ -26,6 +26,7 @@ export function nextStep(
   differs: boolean | null,
 ): NextStep | null {
   const { branch, head, upstream } = repository;
+  if (repository.noRemote) return nothingToCommit(repository) ? null : "commit";
   if (!nothingToCommit(repository))
     return branch !== null && canReachRemote(repository, state.reading)
       ? "commit-and-push"

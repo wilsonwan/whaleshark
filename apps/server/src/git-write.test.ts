@@ -26,6 +26,8 @@ import {
   vi,
 } from "vite-plus/test";
 import { maxStatusOutputBytes } from "./git-status.ts";
+import { standIn } from "./forge-test-support.ts";
+import { creationProgress } from "./github-creation.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -172,8 +174,8 @@ function open(folder = repo, options: SceneOptions = {}) {
     >;
   };
   return {
-    logs,
     writer,
+    logs,
     target,
     projectFor,
     sessionIn,
@@ -1309,3 +1311,60 @@ describe("the log", () => {
     expect(text).not.toContain(root);
   });
 });
+
+test.each(["create", "clear"])(
+  "GitHub timeouts before push keep the failed step: %s",
+  async (step) => {
+    write(repo, "file", "hello");
+    commitAll(env, repo);
+    const { writer, target } = open();
+    const gh = standIn(root);
+    const params = { target, owner: "sam", name: "garden", private: true };
+    if (step === "clear") {
+      const progress = creationProgress(root, join(repo, ".git"), params);
+      progress.save("R_1");
+      gh.answer(
+        { code: 1 },
+        {
+          "repos/sam/garden": {
+            json: {
+              owner: { login: "sam" },
+              name: "garden",
+              private: true,
+              node_id: "R_1",
+              description: progress.marker,
+            },
+          },
+          "PATCH repos/sam/garden": { wait: "forever", json: {} },
+        },
+      );
+    } else {
+      gh.answer(
+        { code: 1 },
+        {
+          RepositoryOwners: {
+            json: {
+              data: {
+                viewer: {
+                  login: "sam",
+                  organizations: { nodes: [], pageInfo: { hasNextPage: false } },
+                },
+              },
+            },
+          },
+          "user/repos": { wait: "forever", json: {} },
+        },
+      );
+    }
+    const result = failure(
+      writer.putOnGitHub(params, { github: gh.forge, dataDir: root, request: gh.request }),
+    );
+    await gh.waitFor(2);
+    gh.clock.advance(30000);
+    const error = await result;
+    expect(error.code).toBe(errorCode.timedOut);
+    expect(error.message).toContain("GitHub did not answer within 30 seconds.");
+    if (step === "clear") expect(error.message).toContain("Created sam/garden. Could not clear");
+    expect(error.message).not.toContain("push");
+  },
+);

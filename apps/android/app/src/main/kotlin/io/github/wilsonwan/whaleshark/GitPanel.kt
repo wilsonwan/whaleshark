@@ -98,7 +98,15 @@ internal fun gitMenu(changes: SessionChanges): List<MenuEntry> {
             .takeIf { work.offersPull },
         entry(GitStep.FETCH, LineIcons.cloud),
         entry(GitStep.PULL, LineIcons.arrowDown).takeIf { repository.upstream != null },
-        entry(GitStep.PUSH, LineIcons.arrowUp).takeIf { repository.branch != null },
+        if (work.offersGitHub)
+            MenuEntry(
+                "Put on GitHub",
+                LineIcons.arrowUp,
+                enabled = free && repository.head != null && work.refusal(GitStep.PUSH) == null,
+                tag = "git-github",
+                act = work::openGitHub,
+            )
+        else entry(GitStep.PUSH, LineIcons.arrowUp).takeIf { repository.branch != null },
         MenuEntry("Refresh", LineIcons.refreshCw, divided = true, tag = "git-refresh") {
             changes.load()
         },
@@ -145,6 +153,13 @@ internal fun GitPanel(
 ) {
     val work = changes.work
     val repository = changes.status?.repository ?: return
+    work.owners?.let {
+        PanelColumn(room, 12.dp) {
+            Problem(machine, work)
+            GitHubForm(work, it, repository.root)
+        }
+        return
+    }
     val trouble = repository.trouble()
     val next = work.next
     val running = work.running
@@ -362,4 +377,54 @@ internal fun PullForm(machine: MachineSessions, changes: SessionChanges, detail:
             replacing = false
             work.propose()
         }
+}
+
+@Composable
+private fun GitHubForm(work: GitWork, owners: List<String>, root: String) {
+    var owner by remember(owners) { mutableStateOf(owners.first()) }
+    var name by
+        remember(root) {
+            mutableStateOf(
+                root
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .replace(Regex("[^a-zA-Z0-9._-]+"), "-")
+                    .take(100)
+            )
+        }
+    var public by remember { mutableStateOf(false) }
+    val free = work.running == null
+    BackHandler(enabled = free, onBack = work::closeGitHub)
+    Caption("Owner")
+    for (login in owners) {
+        ChoiceChip(login, "github-owner-$login", owner == login, free) { owner = login }
+    }
+    val valid = name.matches(Regex("[a-zA-Z0-9._-]{1,100}")) && name != "." && name != ".."
+    FormText(
+        "Name",
+        "github-name",
+        name,
+        !valid,
+        free,
+        note = "Use up to 100 letters, numbers, dots, dashes or underscores.".takeUnless { valid },
+        keyboard =
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+            ),
+    ) {
+        name = it
+    }
+    SwitchRow("Public", "github-public", public, enabled = free) { public = it }
+    Caption(if (public) "Everyone can read all files and their history." else "Private")
+    Action(
+        if (free) "Put on GitHub" else "Pushing…",
+        "github-put",
+        Modifier.fillMaxWidth(),
+        enabled = free && valid,
+        look = Look.FILLED,
+    ) {
+        work.putFolder(owner, name, !public)
+    }
+    Action("Cancel", "github-cancel", enabled = free, onClick = work::closeGitHub)
 }

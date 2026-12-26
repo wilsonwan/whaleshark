@@ -123,3 +123,48 @@ test("one repository is looked up by its name, also a public one of others", asy
     message: "GitHub has no such repository, or this sign-in cannot see it.",
   });
 });
+
+test("eligible owners include later pages and explain missing organisation access", async () => {
+  const gh = standIn(root);
+  const pageOf = (login: string, endCursor: string | null) => ({
+    json: {
+      data: {
+        viewer: {
+          login: "sam",
+          organizations: {
+            nodes: [{ login, viewerCanCreateRepositories: true }],
+            pageInfo: { hasNextPage: endCursor !== null, endCursor },
+          },
+        },
+      },
+    },
+  });
+  gh.answer({ code: 1 }, { RepositoryOwners: [pageOf("team", "next"), pageOf("garden", null)] });
+  expect(await gh.forge.repositoryOwners(gh.request())).toEqual({
+    owners: [{ login: "sam" }, { login: "team" }, { login: "garden" }],
+  });
+  expect(JSON.parse(gh.api()[1]!.input)).toMatchObject({ variables: { after: "next" } });
+  gh.answer({ status: 403, code: 1, json: { message: "Forbidden" } });
+  await expect(gh.forge.repositoryOwners(gh.request())).rejects.toThrow("GH_TOKEN with read:org");
+  gh.env.GH_TOKEN = "";
+  await expect(gh.forge.repositoryOwners(gh.request())).rejects.toThrow(
+    "GITHUB_TOKEN with read:org",
+  );
+  gh.env.GITHUB_TOKEN = "";
+  await expect(gh.forge.repositoryOwners(gh.request())).rejects.toThrow(
+    "gh auth refresh -h github.com -s read:org",
+  );
+  gh.answer({ code: 4, json: {} });
+  await expect(gh.forge.repositoryOwners(gh.request())).rejects.toMatchObject({
+    code: "forge_signed_out",
+  });
+});
+
+test("a GraphQL scope error on an HTTP success explains how to grant organisation access", async () => {
+  const gh = standIn(root);
+  gh.answer({
+    status: 200,
+    json: { errors: [{ type: "INSUFFICIENT_SCOPES", message: "Missing scope" }] },
+  });
+  await expect(gh.forge.repositoryOwners(gh.request())).rejects.toThrow("GH_TOKEN with read:org");
+});

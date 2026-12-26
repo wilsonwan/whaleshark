@@ -542,3 +542,13 @@ describe("writing pull request text", () => {
       ).toEqual({ outcome: "error", code, message });
   });
 });
+
+test("only a connected computer advertising repository creation offers it for its session", async () => {
+  const { fake, source } = await connected();
+  expect(source.supportsGitHubCreation()).toBe(false);
+  fake.setState(connectedState(2, "1", ["put-on-github"], "laptop"));
+  expect(source.supportsGitHubCreation()).toBe(true);
+  fake.setState(connectedState(3));
+  expect(source.supportsGitHubCreation()).toBe(false);
+  source.close();
+});

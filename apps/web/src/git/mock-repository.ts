@@ -231,6 +231,7 @@ export function statusOf(repository: MockRepository): GitStatus {
     folder: repository.folder,
     repository: {
       root: repository.root,
+      ...(repository.remote === null ? { noRemote: true } : {}),
       branch: repository.branch,
       head: repository.head,
       upstream: upstream && {

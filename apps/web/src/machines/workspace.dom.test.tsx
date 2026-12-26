@@ -489,6 +489,16 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
     { target: { session: raw } },
     { target: { project: raw } },
   ]);
+  const fields = { owner: "sam", name: "garden", private: true };
+  void git.owners(key);
+  void git.putOnGitHub(key, fields);
+  expect(b.requests.find((r) => r.method === "git.repositoryOwners")?.params).toEqual({
+    target: { session: raw },
+  });
+  expect(b.requests.find((r) => r.method === "git.putOnGitHub")?.params).toEqual({
+    target: { session: raw },
+    ...fields,
+  });
   const commit = "a".repeat(40);
   void git.commits(key, 50);
   void git.baseFiles(key, commit);

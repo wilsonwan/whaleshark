@@ -54,6 +54,8 @@ export type GitAction =
   | "startBranch"
   | "fetch"
   | "pull"
+  | "owners"
+  | "putOnGitHub"
   | "push";
 
 export type GitCall =
@@ -64,9 +66,10 @@ export type GitCall =
       params: { force?: boolean };
     }
   | { action: "generate"; session: string; params: Comparison }
+  | { action: "putOnGitHub"; session: string; params: import("./source").RepositoryFields }
   | { action: "publish"; session: string; params: PublishFields }
   | {
-      action: "branches" | "status" | "fetch" | "pull" | "push";
+      action: "branches" | "owners" | "status" | "fetch" | "pull" | "push";
       session: string;
       params: Record<string, never>;
     }
@@ -376,6 +379,17 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     pull: (session) =>
       run<PullResult>({ action: "pull", session, params: {} }, (repository) => {
         const outcome = pull(repository);
+        return outcome.ok ? ok({ ...withStatus(repository), ...outcome.value }) : outcome;
+      }),
+    supportsGitHubCreation: () => true,
+    owners: (session) =>
+      run({ action: "owners", session, params: {} }, () =>
+        ok({ owners: [{ login: "sam" }, { login: "team" }] }),
+      ),
+    putOnGitHub: (session, params) =>
+      run<PushResult>({ action: "putOnGitHub", session, params }, (repository) => {
+        repository.remote = "origin";
+        const outcome = push(repository);
         return outcome.ok ? ok({ ...withStatus(repository), ...outcome.value }) : outcome;
       }),
     push: (session) =>

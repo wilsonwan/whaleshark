@@ -14,7 +14,7 @@ import type { Transfers } from "./connection.ts";
 import { DownloadCancelled } from "./dictation/downloads.ts";
 import { GitHubToolNeeded, type GitHubTool } from "./forge-github-tool.ts";
 import type { GitHub } from "./forge-github.ts";
-import { configFolders, diagnosticText } from "./forge-run.ts";
+import { configFolders, diagnosticText, tokenVariable } from "./forge-run.ts";
 import type { ForgeRequest } from "./forge.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
@@ -74,7 +74,7 @@ interface Program {
 }
 
 function tokenRefusal(env: AgentEnvironment) {
-  const variable = ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => env[name]);
+  const variable = tokenVariable(env);
   return (
     variable &&
     new MethodError(

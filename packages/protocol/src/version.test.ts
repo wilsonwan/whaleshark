@@ -44,6 +44,7 @@ describe("compatibility", () => {
       "git-auto-stage",
       "git-init",
       "git-status-pages",
+      "put-on-github",
       "review-requests",
       "pull-chains",
       "github-repositories",

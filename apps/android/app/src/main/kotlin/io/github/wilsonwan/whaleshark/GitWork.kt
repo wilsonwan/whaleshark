@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.GitRepository
 import io.github.wilsonwan.whaleshark.protocol.GitWritten
 import io.github.wilsonwan.whaleshark.protocol.LinkedPull
 import io.github.wilsonwan.whaleshark.protocol.MAX_STAGED_PATHS
+import io.github.wilsonwan.whaleshark.protocol.PUT_ON_GITHUB
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.PublishedPull
 import io.github.wilsonwan.whaleshark.protocol.PullCommit
@@ -37,6 +38,8 @@ import io.github.wilsonwan.whaleshark.protocol.gitUnstage
 import io.github.wilsonwan.whaleshark.protocol.gitWriteMessage
 import io.github.wilsonwan.whaleshark.protocol.proposePullRequest
 import io.github.wilsonwan.whaleshark.protocol.publishPullRequest
+import io.github.wilsonwan.whaleshark.protocol.putOnGitHub
+import io.github.wilsonwan.whaleshark.protocol.repositoryOwners
 import io.github.wilsonwan.whaleshark.protocol.validBranchName
 import io.github.wilsonwan.whaleshark.protocol.validCommitMessage
 import io.github.wilsonwan.whaleshark.protocol.validPullBody
@@ -309,6 +312,7 @@ internal class GitWork(
     val pushes: Boolean
         get() {
             val repository = repository ?: return false
+            if (offersGitHub) return false
             val read = reading
             return repository.branch != null &&
                 (repository.upstream != null ||
@@ -553,8 +557,37 @@ internal class GitWork(
         }
     }
 
+    val offersGitHub: Boolean
+        get() =
+            repository?.noRemote == true &&
+                machine.connection?.features?.contains(PUT_ON_GITHUB) == true
+
+    var owners by mutableStateOf<List<String>?>(null)
+        private set
+
+    fun openGitHub() {
+        if (running != null || !offersGitHub || refusal(GitStep.PUSH) != null) return
+        run(GitStep.PUSH, { send(repositoryOwners(target)) }) { owners = it }
+    }
+
+    fun closeGitHub() {
+        owners = null
+        problem = null
+    }
+
+    fun putFolder(owner: String, name: String, private: Boolean) {
+        if (running != null || refusal(GitStep.PUSH) != null || owners?.contains(owner) != true)
+            return
+        run(GitStep.PUSH, { send(putOnGitHub(target, owner, name, private)) }) {
+            closeGitHub()
+            changes.take(it.status)
+            readPull()
+        }
+    }
+
     /** Does [step]. A commit can be pushed right after it, with [thenPush]. */
     fun start(step: GitStep, thenPush: Boolean = false) {
+        if (step == GitStep.PUSH && offersGitHub) return openGitHub()
         if (running != null) return
         problem = refusal(step)?.let { GitProblem("$it.") }
         if (problem != null) return

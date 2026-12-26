@@ -79,6 +79,7 @@ class ScriptedFiles {
         vararg entries: JsonObject,
         folder: String = "/work/app",
         root: String = "/work/app",
+        noRemote: Boolean = false,
         branch: String = "main",
         upstream: JsonObject? = null,
         operation: String? = null,
@@ -86,6 +87,7 @@ class ScriptedFiles {
         put("folder", folder)
         putJsonObject("repository") {
             put("root", root)
+            if (noRemote) put("noRemote", true)
             put("branch", branch)
             put("head", "a".repeat(40))
             put("upstream", upstream ?: JsonNull)

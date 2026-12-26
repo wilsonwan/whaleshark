@@ -6,6 +6,7 @@ const changing = [
   "git.pull",
   "git.push",
   "git.switchBranch",
+  "git.putOnGitHub",
   "git.startBranch",
   "pullRequests.publish",
   "sessions.moveToWorktree",

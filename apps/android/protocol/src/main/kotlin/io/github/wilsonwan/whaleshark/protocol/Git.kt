@@ -11,6 +11,7 @@ const val GIT_STATUS_PAGES = "git-status-pages"
 const val GIT_INIT = "git-init"
 const val GIT_COMMITS = "git-commits"
 const val GIT_AUTO_STAGE = "git-auto-stage"
+const val PUT_ON_GITHUB = "put-on-github"
 
 data class BranchCommit(val id: String, val subject: String, val at: Long)
 
@@ -64,6 +65,7 @@ data class GitRepository(
     val complete: Boolean,
     val truncated: Boolean,
     val unlisted: Long,
+    val noRemote: Boolean? = null,
 )
 
 data class StatusCursor(val group: Long, val path: String)
@@ -193,6 +195,7 @@ private fun readRepository(f: Fields): GitRepository {
         f.boolean("complete"),
         f.boolean("truncated"),
         f.count("unlisted"),
+        f.optional("noRemote") { _, _ -> f.boolean("noRemote") },
     )
 }
 
@@ -311,6 +314,11 @@ object GitWrites {
             }
         }
     val switchBranch = SessionMethod("git.switchBranch", ::written)
+    val putOnGitHub = SessionMethod("git.putOnGitHub", ::written)
+    val owners =
+        SessionMethod("git.repositoryOwners") { f ->
+            f.list("owners", min = 1) { it.bounded("login", 39) }
+        }
     val startBranch =
         SessionMethod("git.startBranch") {
             it.bounded("branch", Limits.MAX_PATH_LENGTH)
@@ -420,5 +428,19 @@ fun gitBranchChanges(session: String, commit: String? = null) =
         buildJsonObject {
             fileTarget(FileTarget.Session(session))
             if (commit != null) put("commit", commit)
+        },
+    )
+
+fun repositoryOwners(target: FileTarget) =
+    SessionCall(GitWrites.owners, buildJsonObject { fileTarget(target) })
+
+fun putOnGitHub(target: FileTarget, owner: String, name: String, private: Boolean) =
+    SessionCall(
+        GitWrites.putOnGitHub,
+        buildJsonObject {
+            fileTarget(target)
+            put("owner", owner)
+            put("name", name)
+            put("private", private)
         },
     )

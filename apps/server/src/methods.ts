@@ -764,6 +764,7 @@ function serverHandlers(
     targets: gitTargets,
     log: parts.log,
   });
+  const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
     runGit,
     clock: sessionClock,
@@ -1636,11 +1637,17 @@ function serverHandlers(
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),
     "git.commit": (params) => gitWriter.commit(params),
+    "git.repositoryOwners": () => gitHub.repositoryOwners(forges.request()),
+    "git.putOnGitHub": async (params) => {
+      const result = await gitWriter.putOnGitHub(params, publication);
+      if (params.target.session) pullRequests.after(params.target.session, "push");
+      return result;
+    },
     "git.stop": ({ run }, call) => gitWriter.stop(run, call.transfers),
     "git.fetch": (params, call) => gitWriter.fetch(params, call.transfers),
     "git.pull": (params, call) => gitWriter.pull(params, call.transfers),
     "git.push": async (params, call) => {
-      const result = await gitWriter.push(params, call.transfers);
+      const result = await gitWriter.push(params, call.transfers, publication);
       if (params.target.session) pullRequests.after(params.target.session, "push");
       return result;
     },

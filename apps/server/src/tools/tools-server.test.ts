@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { errorCode, type KnownItem, type VisualCheckResult } from "@whaleshark/protocol";
+import { methods, errorCode, type KnownItem, type VisualCheckResult } from "@whaleshark/protocol";
 import {
   afterAll,
   afterEach,
@@ -315,6 +315,26 @@ describe("on one server", () => {
   });
 
   describe("the checks", () => {
+    test("only the app can ask to put a folder on GitHub", async () => {
+      const client = await connect();
+      const { token, session } = await startWithToolsMessage(client, project);
+      const { client: mcp, sessionId } = await mcpClient(url, token);
+      const method = "git.putOnGitHub";
+      const params = methods[method].params.parse({
+        target: { session },
+        owner: "sam",
+        name: "garden",
+        private: true,
+      });
+      await expect(mcp.callTool({ name: method, arguments: params })).rejects.toThrow(
+        "Unknown tool",
+      );
+      const direct = await send(port, {
+        headers: { ...json(token), "mcp-session-id": sessionId },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 7, method, params }),
+      });
+      expect(direct.body).toContain('"code":-32601');
+    });
     test("an agent finds no tool for guest links, and none of its calls makes one", async () => {
       const client = await connect();
       const { token, session } = await startWithToolsMessage(client, project);
