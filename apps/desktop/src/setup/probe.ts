@@ -305,7 +305,10 @@ export function checkChange(
         ? "This app has no newer server for it. Update this app."
         : "The server is newer than this app. Update this app.",
     );
-  const older = tooOld(state) || (version(installed) && compare(installed, info.version) < 0);
+  const older =
+    tooOld(state) ||
+    (installed === info.version && version(running) && compare(running, info.version) < 0) ||
+    (version(installed) && compare(installed, info.version) < 0);
   if (update ? !older : (!!installed && !canRepair(info, state, replace)) || tooOld(state))
     throw new SetupError("The installed server changed. Check again.");
 }

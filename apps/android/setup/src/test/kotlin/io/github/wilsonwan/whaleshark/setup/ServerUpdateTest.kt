@@ -106,6 +106,64 @@ class ServerUpdateTest : SetupFixture() {
         assertFalse("hurry" in scripts.calls || "cancel" in scripts.calls)
     }
 
+    @Test
+    fun finishRestartWhenOnlyTheInstalledServerIsCurrent() = loopback {
+        computer()
+        scripts.probe = facts(fixtureRelease.version)
+        open()
+        looked()
+        update.update()
+        assertEquals(listOf("stage", "install"), scripts.calls.filter { it != "probe" })
+    }
+
+    @Test
+    fun aMissingStageIsDownloadedAgainBeforeInstalling() = loopback {
+        computer(busy = true)
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        stage<UpdateStage.Waiting> { it.keepOpen }
+        scripts.before = { command, _ ->
+            if (command == "install")
+                scripts.failure =
+                    if (scripts.calls.count { it == "install" } <= 2) "install" to MISSING_STAGE
+                    else null
+        }
+        serverBusy = false
+        assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        assertEquals(
+            listOf("stage", "install", "stage", "install", "stage", "install"),
+            scripts.calls.filter { it in listOf("stage", "install") },
+        )
+    }
+
+    @Test
+    fun confirmingAnAgentDoesNotStopNewTerminalWork() = loopback {
+        computer(state = "working")
+        open()
+        looked()
+        update.update()
+        stage<UpdateStage.Waiting>()
+        assertEquals(true, update.busy())
+        serverBusy = true
+        update.updateNow(setOf("s"))
+        assertFalse("hurry" in scripts.calls)
+    }
+
+    @Test
+    fun terminalWorkAfterAnIdleCheckBlocksUpdateNow() = loopback {
+        computer()
+        open()
+        looked()
+        update.update()
+        stage<UpdateStage.Waiting>()
+        assertEquals(false, update.busy())
+        serverBusy = true
+        update.updateNow()
+        assertFalse("hurry" in scripts.calls)
+    }
+
     @Test fun updateNowCannotHurryAReplacement() = replacement(true)
 
     @Test fun cancelCannotStopAReplacement() = replacement(false)

@@ -47,6 +47,7 @@ export interface BackgroundOptions {
   folder: string;
   /** What Windows starts at sign-in. Without it, nothing is started then. */
   program?: string;
+  entry?: string;
   /** Puts an icon next to the clock until the returned function is called. */
   showIcon: () => () => void;
   /** Whether the person wants to quit, after they read what stops. */
@@ -201,7 +202,7 @@ export class Background {
     if (!program) return true;
     const entry = ["/v", entryName];
     if (!on && (await this.#registry("query", signInKey, ...entry))?.exitCode === 1) return true;
-    const command = `"${program}" --${backgroundSwitch}`;
+    const command = `"${this.#options.entry ?? program}" --${backgroundSwitch}`;
     const run = on
       ? await this.#registry("add", signInKey, ...entry, "/t", "REG_SZ", "/d", command, "/f")
       : await this.#registry("delete", signInKey, ...entry, "/f");

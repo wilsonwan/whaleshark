@@ -41,7 +41,12 @@ import {
   trackedSpawn,
   until,
 } from "../apps/desktop/src/ssh/test-support";
-import { probeScript, scripts, rollbackScript } from "../apps/desktop/src/setup/scripts";
+import {
+  probeScript,
+  scripts,
+  rollbackScript,
+  updateCodes,
+} from "../apps/desktop/src/setup/scripts";
 import { parseProbe, localVersions } from "../apps/desktop/src/setup/probe";
 import { runRemote, localRollback, type Step, type RemoteRun } from "../apps/desktop/src/setup/run";
 import { rollbackResult } from "../apps/desktop/src/setup/rollback";
@@ -965,4 +970,14 @@ case "$next" in
 esac`,
   );
   expect((await f.stage()).code).toBe(0);
+});
+
+test("an expired stage removed by a failed download asks the app to stage again", async () => {
+  expect((await f.stage()).code).toBe(0);
+  const old = new Date(Date.now() - 3800_000);
+  utimesSync(join(f.program, ".stage-" + run), old, old);
+  f.remote({ FETCH_EXIT: "1" });
+  const second = scripts(f.release, "x64", "aaaaaaaabbbb");
+  expect((await f.invoke("stage", second.stage)).code).not.toBe(0);
+  expect((await f.install()).code).toBe(updateCodes.missingStage);
 });

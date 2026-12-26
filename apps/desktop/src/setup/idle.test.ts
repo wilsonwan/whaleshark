@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { sessionsGoOnFeature } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { platformFor } from "../platform";
@@ -898,5 +899,20 @@ test.each([true, "unavailable"] as const)(
     await finish(installed);
     expect((await retry).ok).toBe(true);
     expect(setup.jobs()).toEqual([]);
+  },
+);
+
+test.each(["probe", "install"] as const)(
+  "a finished %s releases its sign-in listener",
+  async (action) => {
+    const { setup, spawned, finish, facts } = await remoteSetup();
+    const signal = f.registry.target(entry.id)!.signInSignal;
+    const before = getEventListeners(signal, "abort").length;
+    const job = setup.invoke(action, entry.id);
+    await advance();
+    await finish(facts);
+    await job;
+    expect(getEventListeners(signal, "abort")).toHaveLength(before);
+    spawned[0]!.child.end(0);
   },
 );

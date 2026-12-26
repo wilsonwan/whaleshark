@@ -2,7 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import type { ServerConnection } from "../server-connection";
+import { backoffWait, sshBackoff, type ServerConnection } from "../server-connection";
 import { plainText } from "../ssh/text";
 import { doorAddresses, firstAddress, type DoorAddress } from "./door-addresses";
 import { Door, doorPort, type DoorState } from "./door";
@@ -189,6 +189,7 @@ export class LinuxPhones {
   #work: Promise<unknown> = Promise.resolve();
   #stop: (() => void)[];
   #listeners = new Set<(state: PhonesState) => void>();
+  #retry?: ReturnType<typeof setTimeout>;
   #timer?: ReturnType<typeof setInterval>;
   #looks = 0;
   #seen = "";
@@ -246,15 +247,28 @@ export class LinuxPhones {
   async #connection(state: ServerConnection["state"]): Promise<void> {
     const number = state.state === "connected" ? state.connection : undefined;
     if (number === this.#number) return;
+    clearTimeout(this.#retry);
     this.#number = number;
     this.#count = undefined;
     if (number === undefined) {
       this.#settle();
       return;
     }
+    await this.#subscribe(number, 0);
+  }
+
+  async #subscribe(number: number, failures: number) {
     if (!this.#options.connection.openPhones) return;
     const reply = await this.#options.connection.request("phones.subscribe", {});
-    if (this.#closed || reply.outcome !== "result" || this.#number !== number) return;
+    if (this.#closed || this.#number !== number) return;
+    if (reply.outcome !== "result") {
+      if (reply.outcome === "error" && reply.code === "unknown_method") return;
+      this.#retry = setTimeout(
+        () => void this.#subscribe(number, failures + 1),
+        backoffWait(failures + 1, Math.random(), sshBackoff),
+      );
+      return;
+    }
     this.#count ??= (reply.result as { phones: unknown[] }).phones.length;
     this.#settle();
   }
@@ -579,6 +593,7 @@ export class LinuxPhones {
 
   close(): void {
     this.#closed = true;
+    clearTimeout(this.#retry);
     clearInterval(this.#timer);
     for (const stop of this.#stop) stop();
     this.#listeners.clear();

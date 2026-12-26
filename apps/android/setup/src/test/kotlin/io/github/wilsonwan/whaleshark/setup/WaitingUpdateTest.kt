@@ -576,7 +576,11 @@ class WaitingUpdateTest : SetupFixture() {
     fun aSecondSessionDuringVerificationRestartsTheWait() = loopback {
         live()
         change(2, "working")
-        peer.answer = { Reply.Success(it.id, directory(2, "working")) }
+        val original = peer.answer
+        peer.answer = {
+            if (it.method == "server.activity") original(it)
+            else Reply.Success(it.id, directory(2, "working"))
+        }
         verifyWaiting({ setup.hurryWaiting(interrupt = setOf("s")) }) {
             change(3, "working", "second")
         }

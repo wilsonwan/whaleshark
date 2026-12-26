@@ -1,7 +1,7 @@
 import { isReleaseVersion, releaseKind } from "../../../../scripts/release-manifest";
 import { gone, type MachineRegistry } from "../ssh/machines";
 import { localMachine, type ConnectionState } from "../server-state";
-import { serverBusy, serverIdle, type Reply, type Setup } from "./actions";
+import { serverBusy, serverIdle, type ActivityCheck, type Reply, type Setup } from "./actions";
 import type { LeftVersion } from "./left-version";
 import { compare, tooOld, version } from "./probe";
 
@@ -158,13 +158,33 @@ class ServerUpdate {
     return setup.invoke("update", id, idle ? "now" : "idle");
   }
 
+  #checked?: ActivityCheck;
+
+  async stops() {
+    const { directory } = this.target.connection;
+    const checked = { revision: directory.revision, sessions: directory.busySessions };
+    const busy = await busyThere(this.target);
+    this.#checked = { ...checked, busy };
+    return busy;
+  }
+
   hurry() {
     const { setup } = this.#options;
     const { id } = this.target;
-    return setup.updating(id) ? setup.invoke("update", id, "now") : setup.hurryHanded(id);
+    const checked = this.#checked;
+    this.#checked = undefined;
+    const { directory } = this.target.connection;
+    if (
+      checked &&
+      (checked.revision !== directory.revision ||
+        directory.busySessions.some((id) => !checked.sessions.includes(id)))
+    )
+      return { ok: false as const, message: "The work changed. Check again." };
+    return setup.hurry(id, checked);
   }
 
   cancel() {
+    this.#checked = undefined;
     const { setup } = this.#options;
     const { id } = this.target;
     return setup.updating(id) ? setup.invoke("cancelUpdate", id) : setup.cancelHanded(id);
@@ -383,7 +403,7 @@ export class ServerUpdates {
     }
     if (action === "hurryUpdate") return server.hurry();
     if (action === "cancelUpdate") return server.cancel();
-    const busy = await busyThere(server.target);
+    const busy = await server.stops();
     return { ok: true, ...(busy !== undefined && { busy }) };
   }
 }

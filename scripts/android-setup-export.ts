@@ -120,6 +120,7 @@ internal const val CANNOT_START = ${cannotStart}
 internal const val UPDATE_CHANGED = ${updateCodes.changed}
 internal const val UPDATE_NOT_TAKEN = ${updateCodes.notTaken}
 internal const val UPDATE_TOO_LATE = ${updateCodes.tooLate}
+internal const val MISSING_STAGE = ${updateCodes.missingStage}
 internal val cancelUpdateInput = ${updateTemplate(cancelUpdateScript)}
 internal val hurryUpdateInput = ${updateTemplate(hurryUpdateScript)}
 ${constants.join("\n")}
