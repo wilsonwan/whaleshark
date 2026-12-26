@@ -3,7 +3,7 @@ import { opendir, realpath, rmdir, unlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol";
-import { PatientDatabase, storageFull } from "./full-disk.ts";
+import { requireDurableWrite, storageFull } from "./full-disk.ts";
 import { sqliteResultCode } from "./database.ts";
 import {
   MoveFiles,
@@ -104,10 +104,6 @@ const displacementSchema = z.object({
   prepared: z.string().nullable(),
 });
 const leftoversSchema = z.array(z.number());
-
-function requireDurableWrite(db: DatabaseSync) {
-  if (db instanceof PatientDatabase && db.isFull()) throw storageFull();
-}
 
 function safeError(error: unknown) {
   if (!(error instanceof MethodError)) return unsafe();

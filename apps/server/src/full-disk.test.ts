@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { freeSpace, fullBelow, PatientDatabase, roomFrom } from "./full-disk.ts";
+import {
+  requireDurableWrite,
+  freeSpace,
+  fullBelow,
+  PatientDatabase,
+  roomFrom,
+} from "./full-disk.ts";
 import { inTransaction } from "./session-store.ts";
 
 vi.mock("node:fs", async (original) => {
@@ -139,4 +145,21 @@ test("the space reserved for stops is reused only after the waiting writes commi
   expect(db.isFull()).toBe(false);
   expect(names(written)).toEqual(["cod"]);
   expect(readFileSync(file)).toEqual(reserved);
+});
+
+test("a move cannot rely on a record that is waiting for space", () => {
+  free = 0;
+  expect(() =>
+    inTransaction(db, () => {
+      add("ray");
+      requireDurableWrite(db);
+    }),
+  ).toThrow("disk is full");
+  expect(names(db)).toEqual([]);
+  free = roomFrom;
+  inTransaction(db, () => {
+    requireDurableWrite(db);
+    add("ray");
+  });
+  expect(names(written)).toEqual(["ray"]);
 });

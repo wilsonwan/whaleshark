@@ -25,7 +25,7 @@ import type {
   Entity,
   EventData,
   MachineEntity,
-  RequestMethodName,
+  MethodName,
   Params,
   ProofPicture,
   Result,
@@ -445,7 +445,7 @@ export function createServerSource(
   const connectionListeners = new Set<() => void>();
   const unanswered = new Set<() => void>();
 
-  function ask<M extends RequestMethodName>(
+  function ask<M extends MethodName>(
     method: M,
     params: Params<M>,
     options?: RequestOptions,
@@ -453,7 +453,7 @@ export function createServerSource(
     return onMachine<M>(() => server.request(method, params, options));
   }
 
-  function onMachine<M extends RequestMethodName>(
+  function onMachine<M extends MethodName>(
     run: () => Promise<RequestOutcome<M>>,
   ): Promise<RequestOutcome<M>> {
     if (closed || state.state === "no-machine")
@@ -1419,7 +1419,7 @@ export function createServerSource(
     if (!stateSeen) applyState(first);
   });
 
-  async function call<M extends RequestMethodName, T>(
+  async function call<M extends MethodName, T>(
     method: M,
     params: Params<M>,
     value: (result: Result<M>) => T,

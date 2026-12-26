@@ -2,7 +2,7 @@ import { accessNumberExamples } from "./access-examples.ts";
 import type { AgentVariable } from "./agent-variables.ts";
 import type { AgentPreferences } from "./directory.ts";
 import type { MessageType } from "./messages.ts";
-import type { EventName, MethodName, RequestMethodName } from "./methods.ts";
+import type { EventName, MethodName } from "./methods.ts";
 import { nextTimes } from "./schedule-time.ts";
 import type { Schedule } from "./schedules.ts";
 
@@ -5633,7 +5633,7 @@ const attachmentRefusals = [
   refusal(864, "invalid_params", "The transfer 1 is already open on this connection"),
 ];
 
-function requests(method: RequestMethodName, firstId: number, params: readonly unknown[]) {
+function requests(method: MethodName, firstId: number, params: readonly unknown[]) {
   return params.map((value, index) => ({
     type: "request",
     id: firstId + index,
@@ -7078,7 +7078,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sideChats.delete", 8430, ofSideChat),
     ...requests("sideChats.restore", 8440, ofSideChat),
     ...Object.entries(moveExamples).flatMap(([name, examples], index) =>
-      requests(name as RequestMethodName, 33000 + index * 20, examples.params),
+      requests(name as MethodName, 33000 + index * 20, examples.params),
     ),
     ...requests("sessions.points", 8450, goingBackExamples["sessions.points"].params),
     ...requests("sessions.goBack", 8460, goingBackExamples["sessions.goBack"].params),
@@ -8337,7 +8337,7 @@ const filesLocate = {
 };
 
 export const methodExamples: Record<
-  RequestMethodName,
+  MethodName,
   { params: readonly unknown[]; result: readonly unknown[] }
 > = {
   ping: { params: [{}], result: [{}] },

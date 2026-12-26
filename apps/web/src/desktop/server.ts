@@ -6,13 +6,13 @@ import {
   agentSettingsAccessSchema,
   agentAnswerScopeSchema,
   eventDataSchema,
-  isRequestMethodName,
+  isMethodName,
   methods,
   maxFileBytes,
   maxDataBytes,
   transferSchema,
   type KnownEvent,
-  type RequestMethodName,
+  type MethodName,
   type MethodSpec,
   type Params,
   type Result,
@@ -61,7 +61,7 @@ export type MachineState = (
 ) & { socket: string; machine: string };
 
 /** The outcome of a request. `invalid` is a reply through the bridge that the page cannot read. */
-export type RequestOutcome<M extends RequestMethodName = RequestMethodName> =
+export type RequestOutcome<M extends MethodName = MethodName> =
   | { outcome: "result"; connection: number; result: Result<M> }
   | { outcome: "error"; code: string; message: string }
   | {
@@ -99,7 +99,7 @@ export interface DesktopServer {
   install?: () => Promise<InstallResult>;
   /** The current state. A state the page cannot read comes back as `unavailable`. */
   getState(): Promise<ServerState>;
-  request<M extends RequestMethodName>(
+  request<M extends MethodName>(
     method: M,
     params: Params<M>,
     options?: RequestOptions,
@@ -296,10 +296,7 @@ function omitUnknownAccessModes(value: unknown) {
 }
 
 /** Reads the outcome of a request for a method, checking a result against the method's schema. */
-export function readOutcome<M extends RequestMethodName>(
-  method: M,
-  value: unknown,
-): RequestOutcome<M> {
+export function readOutcome<M extends MethodName>(method: M, value: unknown): RequestOutcome<M> {
   const outcome = record(value);
   if (!outcome || machineOf(value) === undefined) return invalidOutcome;
   switch (outcome.outcome) {
@@ -590,7 +587,7 @@ export function readServers(
 
   function part(link: Link): DesktopServer {
     const changes = link.changes;
-    async function send<M extends RequestMethodName>(
+    async function send<M extends MethodName>(
       method: M,
       dispatch: (link: Link, connection: number) => unknown,
     ): Promise<RequestOutcome<M>> {
@@ -639,7 +636,7 @@ export function readServers(
           method === "browser.announce" ||
           method === "browser.filmEnded" ||
           method === "pages.read" ||
-          !isRequestMethodName(method)
+          !isMethodName(method)
         )
           return Promise.resolve(invalidOutcome);
         return send(method, (link, connection) =>

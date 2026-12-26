@@ -11,7 +11,7 @@ import {
   maxConnectionUploads,
   uploadTimeLimitMs,
   describeIssue,
-  isRequestMethodName,
+  isMethodName,
   methods,
   hubReachFeature,
   phoneDoorFeature,
@@ -23,7 +23,7 @@ import {
   type ConnectionEnd,
   type Hello,
   type KnownEvent,
-  type RequestMethodName,
+  type MethodName,
   type MethodSpec,
   type Params,
   type Result,
@@ -654,7 +654,7 @@ export class ServerConnection {
   }
 
   async #request(method: unknown, params: unknown, options?: unknown): Promise<RequestOutcome> {
-    if (typeof method !== "string" || !isRequestMethodName(method)) {
+    if (typeof method !== "string" || !isMethodName(method)) {
       return {
         outcome: "error",
         machine: this.#machine,
@@ -778,14 +778,10 @@ export class ServerConnection {
           ? options.signal
           : undefined;
       const trace = (options as { trace?: unknown } | undefined)?.trace;
-      const call = attempt.client.call(
-        method as RequestMethodName,
-        parsed.data as Params<RequestMethodName>,
-        {
-          signal,
-          ...(readTrace(trace) && { trace: trace as string }),
-        },
-      );
+      const call = attempt.client.call(method as MethodName, parsed.data as Params<MethodName>, {
+        signal,
+        ...(readTrace(trace) && { trace: trace as string }),
+      });
       call.then(
         (result) => settle({ outcome: "result", connection, machine, result }),
         (error: unknown) => settle(callOutcome(error, machine)),

@@ -36,17 +36,21 @@ export async function joined(
   const device = holder(undefined, own);
   const keys = join(home, ".ssh/authorized_keys");
   writeFileSync(keys, `restrict,pty ssh-ed25519 ${device.sshKey}\n`, { mode: 0o600 });
-  const server = startTestServer(setup, ["run", "--data-dir", data], {
-    env: { ...env, HOME: home, [sshPortVariable]: String(own.port) },
-  });
-  await server.waitForLog(/^Listening on /m);
-  const app = await connectProtocolClient(join(data, "server.sock"));
-  ends.push(() => app.close());
+  async function launch() {
+    const server = startTestServer(setup, ["run", "--data-dir", data], {
+      env: { ...env, HOME: home, [sshPortVariable]: String(own.port) },
+    });
+    await server.waitForLog(/^Listening on /m);
+    const app = await connectProtocolClient(join(data, "server.sock"));
+    ends.push(() => app.close());
+    return { server, app };
+  }
+  const { server, app } = await launch();
   const hub = await serverId(hubApp);
   await chooseHub(app, hub);
   const computer = await joins(hubApp, app, name);
   await app.client.call("hub.reach", { hub, on: true });
-  return { app, computer, own, device, home, server };
+  return { app, computer, own, device, home, server, data, launch };
 }
 
 export async function reachable(app: ProtocolClient, ...computers: string[]): Promise<void> {

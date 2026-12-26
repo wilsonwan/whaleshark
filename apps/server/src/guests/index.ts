@@ -92,6 +92,7 @@ export interface HubForGuests {
 export interface GuestsOptions {
   db: DatabaseSync;
   directory: Directory;
+  checkComputerMove?: (id: string) => void;
   sessions: Pick<Sessions, "check" | "subscribe" | "fetch" | "sharedChanged">;
   /** The folders of a session, and the person's own one. */
   around: (session: string) => Surroundings;
@@ -396,6 +397,7 @@ export class Guests {
       return;
     }
     sessions.check(session);
+    this.#options.checkComputerMove?.(session);
     if (!isOpen(directory, session)) throw new MethodError(errorCode.notFound, noSessionText);
   }
 

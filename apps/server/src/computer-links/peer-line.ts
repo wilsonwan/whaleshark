@@ -1,3 +1,4 @@
+import { MoveStream, moveGreeting } from "./move-stream.ts";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { osReason } from "../exit.ts";
 import {
@@ -68,6 +69,10 @@ export interface PeerLineOptions {
 
 /** `lost` when the line broke, so that nobody knows whether the other computer did it. */
 export type PeerAnswer = { text: string } | { error: string } | { lost: "away" | "broke" | "late" };
+type OpenAttempt = (
+  question: Parameters<typeof openLineToHub>[0],
+  options: { signal: AbortSignal; connectSeconds?: number },
+) => Promise<{ state: PeerState; wasOpen: boolean }>;
 type Question = Pick<Extract<Asked, { do: "ask" }>, "tool" | "claim" | "input">;
 
 /** The connection of this computer to one whose work its agents may ask for. */
@@ -86,7 +91,51 @@ export class PeerLine {
   readonly #calls = new Map<number, (answer: PeerAnswer) => void>();
   #lastCall = 0;
   #version = 0;
+  #moves = false;
   #isStopped = false;
+
+  get supportsMoves() {
+    if (this.#state === "old") return false;
+    return this.#state === "open" ? this.#moves : undefined;
+  }
+
+  async transfer(signal: AbortSignal, run: (stream: MoveStream) => Promise<void>) {
+    let opened = false;
+    await this.#route(
+      signal,
+      (question, options) =>
+        new Promise((resolve, reject) => {
+          const stop = new AbortController();
+          const { clock, start } = this.#options;
+          const late = clock.setTimeout(() => stop.abort(), openMs);
+          openLineToHub(
+            question,
+            moveGreeting,
+            {
+              opened: (child, rest) => {
+                clock.clearTimeout(late);
+                opened = true;
+                child.stdout.pause();
+                const stream = new MoveStream(child.stdout, child.stdin, rest, signal);
+                void run(stream)
+                  .finally(() => {
+                    stream.close();
+                    stop.abort();
+                  })
+                  .then(() => resolve({ state: "open", wasOpen: true }), reject);
+              },
+              ended: (why) => {
+                clock.clearTimeout(late);
+                if (!opened) resolve({ state: why ?? "unreachable", wasOpen: false });
+              },
+            },
+            { ...options, start, signal: AbortSignal.any([signal, stop.signal]) },
+          );
+        }),
+      () => opened,
+    );
+    if (!opened) throw new Error("The computer could not be reached.");
+  }
 
   constructor(options: PeerLineOptions) {
     this.#options = options;
@@ -238,26 +287,37 @@ export class PeerLine {
   }
 
   async #try(signal: AbortSignal): Promise<void> {
+    const { state, mayPass } = await this.#route(
+      signal,
+      this.#open.bind(this),
+      () => !!this.#child,
+    );
+    this.#over(signal, state, mayPass);
+  }
+
+  async #route(signal: AbortSignal, open: OpenAttempt, opened: () => boolean) {
     const { way, computer, hubWay } = this.#options;
     let state: PeerState = "unreachable";
     let mayPass = false;
     if (way.addresses.length)
       ({ state, mayPass } = await atEachAddress(
         way,
-        (address, connectSeconds) => this.#open({ way, address, word }, { signal, connectSeconds }),
+        (address, connectSeconds) => open({ way, address, word }, { signal, connectSeconds }),
         signal,
       ));
-    if (signal.aborted || this.#isStopped) return;
-    if (!this.#child && elsewhere.includes(state)) {
+    if (!signal.aborted && !this.#isStopped && !opened() && elsewhere.includes(state)) {
       const entrance = await hubWay.open(computer, signal);
       if (entrance) {
-        const address = { address: "127.0.0.1", port: entrance.port };
-        const through = { ...way, worked: undefined };
-        ({ state } = await this.#open({ way: through, address, word }, { signal }));
-        entrance.close();
+        try {
+          const address = { address: "127.0.0.1", port: entrance.port };
+          const through = { ...way, worked: undefined };
+          ({ state } = await open({ way: through, address, word }, { signal }));
+        } finally {
+          entrance.close();
+        }
       }
     }
-    this.#over(signal, state, mayPass);
+    return { state, mayPass };
   }
 
   /** Resolves with why the line did not open, or after it was open with how it ended. */
@@ -285,8 +345,10 @@ export class PeerLine {
           openedAt = clock.now();
           this.#child = child;
           this.#version = said.link;
+          this.#moves = !!said.moves;
           this.#say("open");
-        } else if (said.is === "at") this.#options.way.told?.(said.addresses);
+        } else if (said.is === "here" && said.moves) this.#moves = true;
+        else if (said.is === "at") this.#options.way.told?.(said.addresses);
         else if (said.is === "answer") this.#calls.get(said.id)?.({ text: said.text });
         else if (said.is === "refusal") this.#calls.get(said.id)?.({ error: said.error });
         else if (said.is === "news" || said.is === "told") this.#options.said(said);

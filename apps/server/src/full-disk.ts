@@ -1,6 +1,6 @@
 import { statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { StatementSync } from "node:sqlite";
+import type { StatementSync, DatabaseSync } from "node:sqlite";
 import { errorCode, type MethodName } from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
 import { PendingStops } from "./pending-stops.ts";
@@ -174,6 +174,9 @@ const bringing = [
   "sessions.compact",
   "sessions.editQueued",
   "sessions.moveToWorktree",
+  "sessions.startMove",
+  "sessions.expectMove",
+  "sessions.reclaimMove",
   "sessions.suggestName",
   "sessions.rename",
   "sessions.send",
@@ -182,6 +185,10 @@ const bringing = [
   "settings.update",
   "titleApi.setKey",
 ] as const satisfies readonly MethodName[];
+
+export function requireDurableWrite(db: DatabaseSync) {
+  if (db instanceof PatientDatabase && db.isFull()) throw storageFull();
+}
 
 export function storageFull() {
   return new MethodError(

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
@@ -28,6 +29,7 @@ class PlayedSsh extends EventEmitter {
 
 let clock: TestClock;
 let started: PlayedSsh[];
+let entrance: { port: number; close: () => void } | undefined;
 let askedHub: number;
 let ended: number;
 let network: string;
@@ -37,6 +39,7 @@ beforeEach(() => {
   clock = new TestClock();
   started = [];
   askedHub = 0;
+  entrance = undefined;
   ended = 0;
   network = "home";
   line = new PeerLine({
@@ -47,7 +50,7 @@ beforeEach(() => {
     hubWay: {
       open: async () => {
         askedHub++;
-        return undefined;
+        return entrance;
       },
     },
     network: () => network,
@@ -151,4 +154,55 @@ test.each<[string, boolean, () => void]>([
   await settle();
   expect(line.state).toBe("unreachable");
   expect(line.hasMoved).toBe(mayBe);
+});
+
+test("a transfer uses another ssh and lets the agent keep asking", async () => {
+  const ssh = await opens();
+  expect(line.supportsMoves).toBe(false);
+  ssh.says({ is: "here", moves: true });
+  await settle();
+  expect(line.supportsMoves).toBe(true);
+  const sent = line.transfer(new AbortController().signal, async (stream) => {
+    await stream.send("start");
+    expect(await stream.read(z.literal("ready"))).toBe("ready");
+  });
+  await settle();
+  expect(started).toHaveLength(2);
+  const second = started[1]!;
+  let received = "";
+  second.stdin.on("data", (chunk: Buffer) => {
+    received += chunk.toString();
+  });
+  second.stdout.write(hubTakeLine("open"));
+  await settle();
+  expect(received).toBe('M"start"\n');
+  second.stdout.write('"ready"\n');
+  await sent;
+  expect(line.state).toBe("open");
+  const answer = line.ask({ tool: "session_list", claim: {}, input: {} }, 100);
+  ssh.says({ is: "answer", id: 1, text: "ok" });
+  expect(await answer).toEqual({ text: "ok" });
+});
+
+test("the hub keeps the second SSH connection open until the transfer ends", async () => {
+  await opens();
+  let closed = false;
+  entrance = {
+    port: 2345,
+    close: () => {
+      closed = true;
+    },
+  };
+  const sent = line.transfer(new AbortController().signal, async (stream) => {
+    expect(await stream.read(z.literal("ready"))).toBe("ready");
+    expect(closed).toBe(false);
+  });
+  await settle();
+  started[1]!.end();
+  await settle();
+  expect(askedHub).toBe(1);
+  started[2]!.stdout.write(hubTakeLine("open") + '"ready"\n');
+  await sent;
+  expect(closed).toBe(true);
+  expect(line.state).toBe("open");
 });

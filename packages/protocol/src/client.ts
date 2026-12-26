@@ -35,7 +35,7 @@ import {
   methods,
   type EventData,
   type EventName,
-  type RequestMethodName,
+  type MethodName,
   type Params,
   type Result,
 } from "./methods.ts";
@@ -186,7 +186,7 @@ export interface CallOptions {
 }
 
 interface PendingCall {
-  method: RequestMethodName;
+  method: MethodName;
   resolve(result: Record<string, unknown>): void;
   reject(error: CallError): void;
 }
@@ -314,7 +314,7 @@ export class ClientConnection {
   }
 
   /** Calls a method and resolves with its result, or rejects with a CallError. */
-  call<M extends RequestMethodName>(
+  call<M extends MethodName>(
     method: M,
     params: Params<M> = {} as Params<M>,
     options: CallOptions = {},

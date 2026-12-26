@@ -1,3 +1,4 @@
+import { SessionMovePacking } from "./session-move-packing.ts";
 import { recordHandlers } from "./record/handlers.ts";
 import { record } from "./record/index.ts";
 import { RecordReceiver } from "./record/receiver.ts";
@@ -86,6 +87,7 @@ const phonesHandlers = (parts: ServerParts, options?: Partial<HandlerOptions>): 
     dictation: fakeDictation,
     tools: firstTools(),
     phones: loopbackPhones(parts),
+    movePacking: (options) => new SessionMovePacking(options),
     guestLauncher: plainLauncher(),
     guestsOutside: noWay,
     sessionClock: clockOfTest(),
@@ -952,6 +954,27 @@ export const testSetups: Record<string, ServerSetup> = {
   phones: {
     migrations,
     handlers: (parts) => phonesHandlers(parts),
+    hostName: systemHostName,
+  },
+  "phones-move": {
+    migrations,
+    handlers: (parts) =>
+      phonesHandlers(parts, {
+        adapters: [
+          fakeAdapterWith({ onTurn: (text) => writeFileSync(join(parts.home, "prompt"), text) }),
+        ],
+        movePacking: (options) =>
+          new (class extends SessionMovePacking {
+            override async finish(id: string) {
+              const session = await super.finish(id);
+              if (existsSync(join(parts.home, "cut"))) {
+                parts.log("Committed before replying");
+                await untilReleased(join(parts.home, "release"));
+              }
+              return session;
+            }
+          })(options),
+      }),
     hostName: systemHostName,
   },
   "phones-agents": {

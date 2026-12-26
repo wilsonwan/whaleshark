@@ -92,6 +92,7 @@ async function fakeTitle(
 }
 
 export interface FakeOptions {
+  onTurn?: (text: string) => void;
   clock?: SessionClock;
   /** Overrides whether scripted turns sleep between chunks; inherits `WHALESHARK_FAKE_PACED` when omitted. */
   paced?: boolean;
@@ -289,8 +290,10 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
         );
       }
       return {
-        startTurn: (text, attachments) =>
-          agent.write(`${JSON.stringify({ type: "turn", text, attachments })}\n`),
+        startTurn: (text, attachments) => {
+          options.onTurn?.(text);
+          return agent.write(`${JSON.stringify({ type: "turn", text, attachments })}\n`);
+        },
         compact: () => agent.write(`${JSON.stringify({ type: "compact" })}\n`),
         stopSubagent: (key) =>
           new Promise((resolve) => {
