@@ -11,6 +11,7 @@ export {
   hiddenKeyText,
   keepWords,
   machineOf,
+  newSessionKey,
   sessionDraft,
   uploaded,
 } from "./drafts";

@@ -282,7 +282,7 @@ function JoinedRow({
         {isOpen && (
           <ProjectComputers
             entry={entry}
-            row={(project) => <ProjectRow project={project} ofEntry />}
+            row={(project) => <ProjectRow key={project.id} project={project} ofEntry />}
           />
         )}
       </div>

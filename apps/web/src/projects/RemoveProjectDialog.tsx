@@ -73,11 +73,19 @@ export function RemoveJoinedDialog({
 }) {
   const root = useSource();
   const [first] = entry.projects;
-  const [isOnSeveral] = useState(entry.projects.length > 1);
-  if (isOnSeveral) return <RemoveFromComputers entry={entry} onClose={onClose} />;
+  const [original, setOriginal] = useState(entry.projects.length === 1 ? first : undefined);
+  if (!original) return <RemoveFromComputers entry={entry} onClose={onClose} />;
+  if (
+    entry.projects.length !== 1 ||
+    first?.machine !== original.machine ||
+    first.id !== original.id
+  ) {
+    setOriginal(undefined);
+    return null;
+  }
   return (
-    <SourceProvider source={root.forMachine?.(first!.machine) ?? root}>
-      <RemoveProjectDialog project={first!} onClose={onClose} />
+    <SourceProvider source={root.forMachine?.(first.machine) ?? root}>
+      <RemoveProjectDialog project={first} onClose={onClose} />
     </SourceProvider>
   );
 }

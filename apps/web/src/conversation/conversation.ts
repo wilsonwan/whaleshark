@@ -60,6 +60,7 @@ export interface ConversationState {
 }
 
 export interface ConversationOptions {
+  controls?: Pick<ConversationState, "muted" | "paused">;
   ears: Ears;
   transcriber: Transcriber;
   mouth: Mouth;
@@ -97,12 +98,13 @@ export function createConversation(options: ConversationOptions) {
   const sound = createSoundFeed();
   let state: ConversationState = {
     phase: options.running ? "working" : "listening",
-    muted: false,
-    paused: false,
+    muted: options.controls?.muted ?? false,
+    paused: options.controls?.paused ?? false,
     ended: false,
     note: null,
   };
   let running = options.running;
+  let waiting = false;
   let activity = makeActivity();
   let close: (() => void) | undefined;
   let opening = 0;
@@ -147,7 +149,7 @@ export function createConversation(options: ConversationOptions) {
     awaiting ? "listening" : running || blockedBy ? "working" : "listening";
 
   function wantsEars() {
-    return !state.ended && !state.muted && !state.paused && !blockedBy;
+    return !state.ended && !state.muted && !state.paused && !waiting && !blockedBy;
   }
 
   /** Says it, or keeps it until what the person is saying turns out to be nothing. */
@@ -402,6 +404,12 @@ export function createConversation(options: ConversationOptions) {
       } else if (state.phase !== "speaking") set({ phase: restingPhase() });
       if (state.note === clickNote) set({ note: null });
       void listen();
+    },
+    setWaiting(value: boolean) {
+      if (waiting === value || state.ended) return;
+      waiting = value;
+      if (waiting) shut();
+      else void listen();
     },
     mute() {
       if (state.muted || state.ended) return;
