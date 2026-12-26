@@ -133,6 +133,28 @@ test("a question is answered in the panel, which keeps the chat while another se
   expect(await screen.findByText(sideReply)).toBeTruthy();
 });
 
+test("a chat that finishes while reopening accepts another question", async () => {
+  const { user, source } = await start();
+  const first = await source.openSideChat("a");
+  if (!first.ok) throw new Error(first.failure.message);
+  await source.askSideChat(first.value.id, "Why?");
+  const snapshot = await source.openSideChat("a");
+  expect(snapshot).toMatchObject({ value: { working: true } });
+  const opening = deferred<void>();
+  vi.spyOn(source, "openSideChat").mockImplementationOnce(async () => {
+    await opening.promise;
+    return snapshot;
+  });
+  await shortcut();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  await act(async () => opening.resolve());
+  const side = within(await panel());
+  await side.findByText(sideReply);
+  expect(side.queryByRole("button", { name: "Send" })).toBeTruthy();
+  await user.type(await box(), "When?{Enter}");
+  expect(await side.findByText("When?")).toBeTruthy();
+});
+
 test("an answer can be stopped, and nothing more is asked until then", async () => {
   const { user, source } = await start();
   const ask = vi.spyOn(source, "askSideChat");

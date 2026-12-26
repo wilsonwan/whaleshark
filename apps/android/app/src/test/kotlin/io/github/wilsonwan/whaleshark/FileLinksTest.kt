@@ -1,9 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -102,6 +108,69 @@ class FileLinksTest : ShellFixture(ConversationClock.rule()) {
         settle()
         tag("file-title").assertTextEquals("docs/note")
         compose.onNodeWithText("second").assertExists()
+    }
+
+    private suspend fun TestScope.checkLookup(first: String, final: String? = null) {
+        val fake = FakeMachine(backgroundScope)
+        fake.finds()
+        fake.connect()
+        val worker = StandardTestDispatcher(testScheduler)
+        val machine = MachineSessions(fake, "office", app.scope, MutableStateFlow(null), worker)
+        val folder = SessionFolder("/demo", { NamedFiles(machine, "s1") }) {}
+        val cache = MarkdownCache(worker = worker)
+        val source = mutableStateOf(MarkdownSource("a", listOf("a" to 1L), first, final != null))
+        val activity = compose.activity
+        compose.runOnUiThread {
+            activity.setContent {
+                WhalesharkTheme {
+                    CompositionLocalProvider(LocalSessionFolder provides folder) {
+                        Markdown(source.value, cache) {}
+                    }
+                }
+            }
+        }
+        settle()
+        if (final != null) {
+            shows(first)
+            source.value = MarkdownSource("a", listOf("a" to 2L), final, false)
+            settle()
+        }
+        machine.cancel()
+        assertEquals(
+            listOf(listOf("index.ts", "src/orders/index.ts")),
+            fake.params("files.locate").map { call ->
+                call.getValue("names").jsonArray.map { it.jsonPrimitive.content }
+            },
+        )
+    }
+
+    @Test
+    fun lookupIncludesBothParagraphs() = runTest {
+        checkLookup("See index.ts.\n\nIn src/orders/index.ts.")
+    }
+
+    @Test
+    fun lookupIncludesTheFinalUpdate() = runTest {
+        checkLookup("See index.ts.", "See index.ts in src/orders/index.ts.")
+    }
+
+    @Test
+    fun aShortNameUsesThePathInItsOwnAnswer() = runTest {
+        val pay = "src/pay/index.ts"
+        val orders = "src/orders/index.ts"
+        val fake =
+            answer("First index.ts in $pay.") {
+                finds(pay to pay, orders to orders, "index.ts" to pay)
+            }
+        settle()
+        shows("First index.ts in $pay.")
+        fake.locatedFiles["index.ts"] = orders
+        fake.write("s1", "Next index.ts in $orders.")
+        settle()
+        shows("Next index.ts in $orders.")
+        compose.onNodeWithText("Next index.ts in $orders.").performFirstLinkClick()
+        settle()
+        assertEquals(orders, fake.params("files.read").last().string("path"))
     }
 
     @Test

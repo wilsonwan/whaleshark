@@ -534,7 +534,7 @@ private fun rememberSessionFolder(
     return remember(folder, sessions, id, opensFiles) {
         SessionFolder(
             folder,
-            sessions?.namedFiles(id),
+            sessions?.let { { NamedFiles(it, id) } },
             if (sessions == null || !opensFiles) null
             else
                 { file ->

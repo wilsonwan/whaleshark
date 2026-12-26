@@ -43,7 +43,7 @@ function ReplyPicture({ address, label, name, children }: PictureProps) {
 }
 
 function ReplyFile(props: FileLinkProps) {
-  return <NamedFile session={useContext(ReplyContext)!.session} {...props} />;
+  return <NamedFile reply={useContext(ReplyContext)!} {...props} />;
 }
 
 function picturesIn(blocks: readonly Block[]): { address: string; name: string }[] {

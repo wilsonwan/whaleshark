@@ -292,6 +292,26 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun aChatThatFinishesWhileReopeningAcceptsAnotherQuestion() = runTest {
+        val fake = show()
+        openFromMenu()
+        askAside("Which port?")
+        tag("stop-side-chat").assertExists()
+        tag("close-side-chat").performClick()
+        settle()
+        val opening = fake.hold("sideChats.open")
+        openFromMenu()
+        fake.answerAside("side-1", "Port 4100.")
+        settle()
+        opening.complete(Unit)
+        repeat(3) { settle() }
+        await(hasText("Port 4100."))
+        tag("stop-side-chat").assertDoesNotExist()
+        askAside("And then?")
+        assertEquals(2, fake.count("sideChats.send"))
+    }
+
+    @Test
     fun aNewOneCanBeUndoneAndADeletedOneToo() = runTest {
         val fake = show()
         openFromMenu()

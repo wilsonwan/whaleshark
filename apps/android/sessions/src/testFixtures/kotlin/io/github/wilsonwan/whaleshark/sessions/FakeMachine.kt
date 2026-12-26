@@ -1019,8 +1019,13 @@ class FakeMachine(
         if (call.method.startsWith("sideChats."))
             return if (SIDE_CHATS in features) ok(aside(call, params))
             else refused("unknown_method")
-        if (id != null && sideChats[id] != null && call.method == "timeline.subscribe")
-            return ok(subscription(id, params["cursor"]?.jsonObject))
+        if (id != null && call.method == "timeline.subscribe") {
+            val chat = sideChats[id]
+            if (chat != null) {
+                if (chat["empty"] == JsonPrimitive(false)) tell(chat)
+                return ok(subscription(id, params["cursor"]?.jsonObject))
+            }
+        }
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
             return ok(forge.answer(call.method, params))
         if (call.method.startsWith("schedules.")) {

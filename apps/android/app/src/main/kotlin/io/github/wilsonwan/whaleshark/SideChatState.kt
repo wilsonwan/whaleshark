@@ -90,6 +90,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
             machine.composer?.let(machine.dictation::leave)
             place?.let { machine.drafts.belongsTo(key, Origin(it.project)) }
             follow()
+            if (connection == null) chat?.let { launch { read(it.id) } }
         }
         if (connection != null && chat?.deleted != true) ready(connection)
     }
@@ -110,13 +111,10 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     private fun follow() {
         changes =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    machine.link.events.collect { event ->
-                        val next = readSideChatEvent(event) ?: return@collect
-                        if (next.id == chat?.id && !taking) chat = next
-                    }
+                machine.link.events.collect { event ->
+                    val next = readSideChatEvent(event) ?: return@collect
+                    if (next.id == chat?.id && !taking) chat = next
                 }
-                chat?.let { read(it.id) }
             }
     }
 
@@ -145,6 +143,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
                         return open(it)
                     }
                 failure = result.displayMessage()
+                if (open && timeline == null) chat?.let { read(it.id) }
                 null
             }
             is SessionResult.Success -> {

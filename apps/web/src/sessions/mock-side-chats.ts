@@ -136,6 +136,8 @@ export function mockSideChats(
     watchSideChat(id, listener) {
       const set = watchers.get(id) ?? new Set();
       watchers.set(id, set.add(listener));
+      const chat = chats.get(id);
+      if (chat && !chat.empty) listener(chat);
       return () => {
         set.delete(listener);
       };

@@ -60,3 +60,20 @@ test("many names go in several requests, and an older server is asked only once 
   await settle();
   expect(locate).toHaveBeenCalledTimes(2);
 });
+
+test("answers share the first lookup on an older server and try again after reconnecting", async () => {
+  const locate = vi.fn(async (names: string[]) => ok(names));
+  locate.mockResolvedValueOnce(failed("Too old", "unknown_method"));
+  const server = { connection: null };
+  const first = new NamedFiles(locate, server);
+  const second = new NamedFiles(locate, server);
+  first.want("a.ts", 1);
+  second.want("b.ts", 1);
+  await settle();
+  expect(locate).toHaveBeenCalledTimes(1);
+  first.want("a.ts", 2);
+  second.want("b.ts", 2);
+  await settle();
+  expect(first.pathOf("a.ts")).toBe("a.ts");
+  expect(second.pathOf("b.ts")).toBe("b.ts");
+});

@@ -3,8 +3,13 @@ import type { Outcome } from "../sessions";
 const askAgainAfterMs = 10_000;
 export const mostNamesAtOnce = 100;
 
+export interface LocatorState {
+  connection: number | null;
+  support?: Promise<boolean>;
+}
+
 /**
- * The files of one session's folder that texts name. Names wanted in the same moment are asked for
+ * The files named in one answer. Names wanted in the same moment are asked for
  * together. A name that meant no file is asked for again when a text wants it later. A server that
  * is too old to say is asked no more on the same connection.
  */
@@ -14,10 +19,13 @@ export class NamedFiles {
   readonly #asking = new Set<string>();
   #waiting = new Set<string>();
   #listeners = new Set<() => void>();
-  #connection: number | null = null;
-  #off = false;
+  readonly #server: LocatorState;
 
-  constructor(locate: (names: string[]) => Promise<Outcome<readonly (string | null)[]>>) {
+  constructor(
+    locate: (names: string[]) => Promise<Outcome<readonly (string | null)[]>>,
+    server: LocatorState = { connection: null },
+  ) {
+    this.#server = server;
     this.#locate = locate;
   }
 
@@ -33,11 +41,11 @@ export class NamedFiles {
   }
 
   want(name: string, connection: number) {
-    if (connection !== this.#connection) {
-      this.#connection = connection;
-      this.#off = false;
+    if (connection !== this.#server.connection) {
+      this.#server.connection = connection;
+      delete this.#server.support;
     }
-    if (this.#off || this.#asking.has(name)) return;
+    if (this.#asking.has(name)) return;
     const known = this.#found.get(name);
     if (known && (known.path !== null || Date.now() - known.at < askAgainAfterMs)) return;
     if (this.#waiting.size === 0) queueMicrotask(() => void this.#ask());
@@ -46,18 +54,21 @@ export class NamedFiles {
 
   async #ask() {
     const names = [...this.#waiting];
-    const connection = this.#connection;
     this.#waiting = new Set();
     for (const name of names) this.#asking.add(name);
-    for (let from = 0; from < names.length && !this.#off; from += mostNamesAtOnce) {
+    for (let from = 0; from < names.length; from += mostNamesAtOnce) {
       const some = names.slice(from, from + mostNamesAtOnce);
-      const reply = await this.#locate(some);
+      if (this.#server.support && !(await this.#server.support)) break;
+      const pending = this.#locate(some);
+      this.#server.support ??= pending.then(
+        (reply) => reply.ok || reply.failure.code !== "unknown_method",
+      );
+      const reply = await pending;
       if (reply.ok) {
         const at = Date.now();
         some.forEach((name, i) => this.#found.set(name, { path: reply.value[i] ?? null, at }));
         for (const listener of this.#listeners) listener();
-      } else if (reply.failure.code === "unknown_method" && connection === this.#connection)
-        this.#off = true;
+      }
     }
     for (const name of names) this.#asking.delete(name);
   }

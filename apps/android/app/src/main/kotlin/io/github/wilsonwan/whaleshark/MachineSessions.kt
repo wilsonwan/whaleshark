@@ -189,10 +189,6 @@ internal class MachineSessions(
 
     fun goingBack(id: String) = returns.getOrPut(id) { GoingBackState(this, id) }
 
-    private val fileNames = mutableMapOf<String, NamedFiles>()
-
-    fun namedFiles(id: String) = fileNames.getOrPut(id) { NamedFiles(this, id) }
-
     /** Each session's dismissed prediction, by the turn it came with. */
     val dismissedPredictions = mutableStateMapOf<String, String>()
     var terminalDrawings: TerminalDrawings = connectBotDrawings
