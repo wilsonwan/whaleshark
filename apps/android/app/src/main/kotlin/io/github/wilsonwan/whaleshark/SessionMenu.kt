@@ -166,12 +166,15 @@ internal fun SessionMenu(
                 Rows {
                     val time = rememberTimeWords()
                     SheetGroup {
-                        for (choice in Snooze.entries) SheetRow(
-                            choice.label(time),
-                            "snooze-${choice.name}",
-                            opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
-                            height = menuRow,
-                        )
+                        for (choice in Snooze.entries) {
+                            if (choice == Snooze.MANUAL && target?.manualWake != true) continue
+                            SheetRow(
+                                choice.label(time),
+                                "snooze-${choice.name}",
+                                opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
+                                height = menuRow,
+                            )
+                        }
                     }
                 }
             MenuStep.DETAILS ->

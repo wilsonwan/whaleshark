@@ -32,6 +32,7 @@ import {
   maxQueryWords,
   maxSessionQueue,
   maxSnoozeMs,
+  untilWoken,
   permissionModes,
   requestDetailsSchema,
   type ArchivedPlace,
@@ -1854,7 +1855,7 @@ export class Sessions implements ToolSessions {
     return {};
   }
 
-  /** Snoozes until a time after now and at most 366 days after now, or wakes the session. */
+  /** Snoozes for up to 366 days or until woken, or wakes the session. */
   snooze(params: ParsedParams<"sessions.snooze">): Result<"sessions.snooze"> {
     const live = this.#get(params.session);
     const { until } = params;
@@ -1895,7 +1896,7 @@ export class Sessions implements ToolSessions {
   }
 
   #snooze(live: Live, until: number, now: number) {
-    if (until <= now || until > now + maxSnoozeMs) {
+    if (until !== untilWoken && (until <= now || until > now + maxSnoozeMs)) {
       throw new MethodError(
         errorCode.invalidParams,
         "A session is snoozed until a time after now and at most 366 days after now",

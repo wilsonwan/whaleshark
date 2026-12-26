@@ -35,6 +35,7 @@ internal val announcedFeatures =
         "sessions-go-on",
         "going-back",
         "keep-runs",
+        "manual-wake",
         "agent-fields",
         "github-sign-in",
         "github-tool",

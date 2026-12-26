@@ -1,5 +1,6 @@
 import {
   archivedPlaceSchema,
+  untilWoken,
   type Session,
   type TimelineItem,
   type Tool,
@@ -65,7 +66,7 @@ export function summary(server: Conversation, caller: string, row: Session) {
     model: data.model == null ? data.model : scrub(data.model),
     unread: data.unread,
     pinned: data.pinnedAt != null,
-    snoozedUntil: data.snoozedUntil,
+    snoozedUntil: data.snoozedUntil === untilWoken ? "manual" : data.snoozedUntil,
     worktree: data.worktree && { ...data.worktree, branch: scrub(data.worktree.branch) },
     startedBy: data.startedBy,
     lastActivity: data.lastActivity,

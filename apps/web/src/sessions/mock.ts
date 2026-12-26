@@ -29,6 +29,7 @@ import {
   maxPagesPerSession,
   maxPageVersions,
   maxSnoozeMs,
+  untilWoken,
   newProjectsFolder,
   sessionsSendParamsSchema,
   sessionsStopSubagentParamsSchema,
@@ -1077,7 +1078,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return gated(until === null ? "wake" : "snooze", id, (entry) => {
       if (until === null) return change(entry, { snoozedUntil: null });
       const now = Date.now();
-      if (until <= now || until > now + maxSnoozeMs) {
+      if (until !== untilWoken && (until <= now || until > now + maxSnoozeMs)) {
         return refusal(
           "A session is snoozed until a time after now and at most 366 days after now",
           errorCode.invalidParams,

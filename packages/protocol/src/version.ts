@@ -38,7 +38,7 @@ import { recordReceiverFeature } from "./record-receiver.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature } from "./project-places.ts";
 import { sharedProjectsFeature } from "./shared-projects.ts";
-import { keepRunsFeature, startAnewFeature } from "./sessions.ts";
+import { keepRunsFeature, startAnewFeature, manualWakeFeature } from "./sessions.ts";
 import { sideChatsFeature } from "./side-chats.ts";
 import { terminalReadFeature } from "./terminals.ts";
 import { savedSettingsFeature } from "./settings-sync.ts";
@@ -139,6 +139,7 @@ export const supportedFeatures: readonly string[] = [
   projectChoicesFeature,
   goingBackFeature,
   keepRunsFeature,
+  manualWakeFeature,
   missionsFeature,
   startAnewFeature,
 ];
@@ -331,6 +332,7 @@ export const serverFeatures: readonly string[] = [
   projectChoicesFeature,
   goingBackFeature,
   keepRunsFeature,
+  manualWakeFeature,
   missionsFeature,
   startAnewFeature,
 ];

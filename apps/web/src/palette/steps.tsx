@@ -14,6 +14,7 @@ import {
   type JoinedProject,
   type Project,
   ready,
+  type SessionSource,
   type SourceState,
 } from "../sessions";
 import { actOnOpenSession } from "../sessions/open-actions";
@@ -172,9 +173,9 @@ const modes: { mode: Mode; title: string; Icon: typeof Sun }[] = [
   { mode: "dark", title: "Dark", Icon: Moon },
 ];
 
-export function snoozeChoiceList(): Choice[] {
+export function snoozeChoiceList(source: SessionSource | undefined): Choice[] {
   const now = Date.now();
-  return snoozeChoices.map((choice) => ({
+  return snoozeChoices(source).map((choice) => ({
     key: "snooze:" + choice.label,
     title: choice.label,
     icon: <Clock aria-hidden className={iconClass} strokeWidth={1.75} />,

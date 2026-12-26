@@ -67,6 +67,7 @@ class KeptListsTest {
             list(
                     "a" to session("First", SessionLine(SessionLineKind.entries.first(), "Done.")),
                     "b" to session("Second", request = SessionRequest("r", "permission", 5, 1)),
+                    "c" to session("Later").copy(snoozedUntil = UNTIL_WOKEN),
                 )
                 .forTheList()
         lists.write("m", kept)

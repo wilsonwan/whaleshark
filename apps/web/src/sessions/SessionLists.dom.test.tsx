@@ -2,10 +2,11 @@ import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { maxTitleLength } from "@whaleshark/protocol";
+import { maxTitleLength, untilWoken, manualWakeFeature } from "@whaleshark/protocol";
 import { newSessionView, renderApp } from "../test/app";
-import { connectedState } from "../test/server";
+import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
+import { snoozeChoices } from "./RowMenu";
 import { noticeTime } from "./ActionNotice";
 import type { RowAction, SessionSource, SourceMachine, SourceState } from "./data";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
@@ -623,6 +624,72 @@ describe("session cards", () => {
     startCards(studio, ["whaleshark", "whaleshark"]);
     act(() => writeSavedSetting("sidebar.grouping", "project"));
     expect(headings()).toEqual(["Needs you", "whaleshark on studio"]);
+  });
+
+  test("manual wake needs support on every selected computer", () => {
+    const root: SessionSource = createMockSource({ projects, sessions: [] });
+    const remote = createMockSource({ projects, sessions: [] });
+    root.forMachine = (machine) => (machine === "other" ? remote : root);
+    const first = session("first");
+    const other = session("second", { machine: "other" });
+    remote.getConnection = () => studio.connection;
+    expect(snoozeChoices(root, [first]).at(-1)?.label).toBe("Until I wake it");
+    expect(snoozeChoices(root, [other]).at(-1)?.label).toBe("Until Monday at 09:00");
+    expect(snoozeChoices(root, [first, other])).toHaveLength(4);
+    remote.getConnection = () => ({
+      source: "server",
+      state: connectedState(1, "1", [manualWakeFeature]),
+      machine: "other",
+      live: true,
+      tooOld: false,
+    });
+    expect(snoozeChoices(root, [first, other]).at(-1)?.label).toBe("Until I wake it");
+  });
+
+  test.each([false, true])("the server advertises manual wake: %s", async (supported) => {
+    const fake = fakeServer(connectedState(1, "1", supported ? [manualWakeFeature] : []));
+    const source = sourceOf(fake);
+    await flush();
+    fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [sessionEntity("s1", 1)] });
+    await flush();
+    const { user } = renderApp({ source });
+    const item = card("Title s1");
+    await user.hover(item);
+    await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
+    await screen.findByRole("menuitem", { name: "Until Monday at 09:00" });
+    const manual = screen.queryByRole("menuitem", { name: "Until I wake it" });
+    if (!supported) {
+      expect(manual).toBeNull();
+      return;
+    }
+    expect(manual).toBe(screen.getAllByRole("menuitem").at(-1));
+    await user.click(manual!);
+    expect(fake.requests.find(({ method }) => method === "sessions.snooze")?.params).toEqual({
+      session: "s1",
+      until: untilWoken,
+    });
+    await act(async () => fake.replyTo("sessions.snooze", result({})));
+  });
+
+  test("the last choice hides the session until Wake now", async () => {
+    const { source, user } = startCards();
+    const item = card("Restore");
+    await user.hover(item);
+    await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
+    const manual = await screen.findByRole("menuitem", { name: "Until I wake it" });
+    expect(screen.getAllByRole("menuitem").at(-1)).toBe(manual);
+    await user.click(manual);
+    await waitFor(() =>
+      expect(source.getState()!.sessions.find((s) => s.id === "plain")?.snoozedUntil).toBe(
+        untilWoken,
+      ),
+    );
+    expect(screen.queryByRole("button", { name: /^Restore,/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+    expect(card("Restore").textContent).toContain("Until you wake it");
+    fireEvent.contextMenu(card("Restore"));
+    await user.click(await screen.findByRole("menuitem", { name: "Wake now" }));
+    await waitFor(() => expect(titles("Sessions")).toContain("Restore"));
   });
 
   test("session card actions snooze and archive without opening the session", async () => {

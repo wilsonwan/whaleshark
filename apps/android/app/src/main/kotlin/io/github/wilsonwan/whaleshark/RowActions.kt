@@ -14,7 +14,8 @@ internal enum class Snooze {
     HOUR,
     THREE,
     TOMORROW,
-    MONDAY;
+    MONDAY,
+    MANUAL;
 
     fun label(words: TimeWords) =
         when (this) {
@@ -22,11 +23,13 @@ internal enum class Snooze {
             THREE -> "For 3 hours"
             TOMORROW -> "Until tomorrow at ${words.clock(MORNING)}"
             MONDAY -> "Until Monday at ${words.clock(MORNING)}"
+            MANUAL -> "Until I wake it"
         }
 
     fun until(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Long {
         val date = now.atZone(zone).toLocalDate()
         return when (this) {
+            MANUAL -> return UNTIL_WOKEN
             HOUR -> now.plusSeconds(3600)
             THREE -> now.plusSeconds(10800)
             TOMORROW -> date.plusDays(1).atTime(MORNING).atZone(zone).toInstant()
@@ -84,6 +87,7 @@ internal class RowTarget(
     val row: SessionRow,
     val section: Section,
 ) {
+    val manualWake = MANUAL_WAKE in connection.features
     val keeps = KEEP_RUNS in connection.features
     var used = false
 }
@@ -179,9 +183,11 @@ internal class RowActions(
                 RowAction.RENAME ->
                     session.title == target.row.session.title && sessionTitle(title) != null
                 RowAction.SNOOZE ->
-                    until != null &&
-                        until in 0..MAX_SAFE_INTEGER &&
-                        until - time in 1..ProtocolLimits.MAX_SNOOZE_MS
+                    if (until == UNTIL_WOKEN) target.manualWake
+                    else
+                        until != null &&
+                            until in 0..MAX_SAFE_INTEGER &&
+                            until - time in 1..ProtocolLimits.MAX_SNOOZE_MS
                 else -> true
             }
         }

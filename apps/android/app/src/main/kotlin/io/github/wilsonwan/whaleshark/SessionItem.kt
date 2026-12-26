@@ -41,6 +41,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.UNTIL_WOKEN
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -160,7 +161,13 @@ internal fun SessionItem(
                 }
             }
             val watched = isWatched(SessionAt(source.id, row.id))
+            val wake =
+                "Until you wake it"
+                    .takeIf {
+                        section == Section.SNOOZED && row.session.snoozedUntil == UNTIL_WOKEN
+                    }
             val label = buildString {
+                if (wake != null) append("$wake, ")
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
                 if (starter != null) append(", started by $starter")
@@ -204,7 +211,7 @@ internal fun SessionItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Headline(row, found?.time ?: row.at, now, stale, watched)
+                    Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,
@@ -252,8 +259,7 @@ internal fun SessionItem(
 @Composable
 private fun Headline(
     row: SessionRow,
-    at: Long,
-    now: Long,
+    time: String,
     stale: Boolean,
     watched: Boolean,
 ) {
@@ -281,7 +287,7 @@ private fun Headline(
             ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
         EndMark(
             row.mark,
-            ago(at, now),
+            time,
             still = stale,
             Modifier.padding(start = 12.dp),
         )

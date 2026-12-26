@@ -1,6 +1,7 @@
 import { AlarmClock, Archive, MailOpen, Pin, PinOff, X } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSubmenu } from "../ui/Menu";
+import { useSource } from "./data";
 import type { Session } from "./model";
 import { snoozeChoices } from "./RowMenu";
 import { countSessions, type SelectionAction } from "./selection";
@@ -17,8 +18,8 @@ function pinning({ applicable }: SelectionActionsProps) {
     : ({ action: "unpin", label: "Unpin", icon: <PinOff /> } as const);
 }
 
-function SnoozeItems({ act }: Pick<SelectionActionsProps, "act">) {
-  return snoozeChoices.map((choice) => (
+function SnoozeItems({ act, applicable }: Pick<SelectionActionsProps, "act" | "applicable">) {
+  return snoozeChoices(useSource(), applicable.snooze).map((choice) => (
     <MenuItem key={choice.label} onClick={() => act("snooze", choice.until(Date.now()))}>
       {choice.label}
     </MenuItem>
@@ -42,7 +43,7 @@ export function SelectionMenuItems(props: SelectionActionsProps) {
         Mark as read
       </MenuItem>
       <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={off("snooze")}>
-        <SnoozeItems act={act} />
+        <SnoozeItems act={act} applicable={applicable} />
       </MenuSubmenu>
       <MenuItem icon={<Archive />} disabled={off("archive")} onClick={() => act("archive")}>
         Archive
@@ -84,7 +85,7 @@ export function SelectionBar({
         align="end"
         trigger={<IconButton label="Snooze" icon={<AlarmClock />} disabled={off("snooze")} />}
       >
-        <SnoozeItems act={act} />
+        <SnoozeItems act={act} applicable={applicable} />
       </Menu>
       <IconButton
         label="Archive"

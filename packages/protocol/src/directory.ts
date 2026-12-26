@@ -633,7 +633,7 @@ export const entityKinds = {
           })
           .nullable()
           .optional(),
-        /** When it wakes, in milliseconds since the epoch. Absent from older servers: read as null. */
+        /** Wake time in epoch milliseconds, or `untilWoken` for no timer. Read absence as null. */
         snoozedUntil: safeCount().nullable().optional(),
         /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
         archivedAt: safeCount().nullable().optional(),
