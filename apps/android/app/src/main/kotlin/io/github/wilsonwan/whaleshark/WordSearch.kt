@@ -14,13 +14,14 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 private val typing = 250.milliseconds
 private val slow = 800.milliseconds
+private val retry = 2.seconds
 
 internal data class SearchedComputer(
     val id: String,
@@ -118,31 +119,37 @@ internal class WordSearch {
                 late = true
                 for ((computer, part) in waiting) answers.remove(computer.id to part)
             }
-            waiting
-                .map { question ->
-                    launch {
-                        answers[question.first.id to question.second] = question.ask(words)
-                        question.first.hold()
-                        waiting -= question
-                    }
+            for (question in waiting) launch {
+                var found = question.update(words)
+                waiting -= question
+                if (waiting.isEmpty()) {
+                    clock.cancel()
+                    answered = words
                 }
-                .joinAll()
-            clock.cancel()
+                while (!found.complete) {
+                    delay(retry)
+                    found = question.update(words, found)
+                }
+            }
         }
-        answered = words
     }
 
-    private suspend fun Question.ask(words: String): Found {
+    private suspend fun Question.update(words: String, previous: Found? = null): Found {
         val (computer, part) = this
         val actions = computer.sessions.actions
-        return when (part) {
-            Part.ARCHIVED ->
-                actions.archived(computer.connection, null, words).found { Found(it.sessions) }
-            Part.INSIDE ->
-                actions.searchConversations(computer.connection, words).found {
-                    Found(it.sessions, it.places, complete = it.complete)
-                }
-        }
+        val found =
+            when (part) {
+                Part.ARCHIVED ->
+                    actions.archived(computer.connection, null, words).found { Found(it.sessions) }
+                Part.INSIDE ->
+                    actions.searchConversations(computer.connection, words).found {
+                        Found(it.sessions, it.places, complete = it.complete)
+                    }
+            }
+        if (found.failed && previous != null) return previous
+        answers[computer.id to part] = found
+        computer.hold()
+        return found
     }
 
     private fun <T> SessionResult<T>.found(read: (T) -> Found) =

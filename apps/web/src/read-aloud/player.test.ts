@@ -359,3 +359,36 @@ test("a cloud voice is asked for by its service, and a stop also ends a reading 
   expect(stopped).toEqual(["r1"]);
   expect(asked).toEqual([]);
 });
+
+test("a device that stays paused on cancel can read the next reply", async () => {
+  let paused = false;
+  const speech = {
+    getVoices: () => [{ voiceURI: "here", localService: true }],
+    speak(utterance: SpeechSynthesisUtterance) {
+      if (!paused) utterance.onstart?.(new Event("start") as SpeechSynthesisEvent);
+    },
+    cancel: vi.fn(),
+    pause() {
+      paused = true;
+    },
+    resume() {
+      paused = false;
+    },
+  } as unknown as SpeechSynthesis;
+  vi.stubGlobal("SpeechSynthesisUtterance", class {});
+  try {
+    const { player } = setup(fakeSource().source, speech);
+    const request = { target, units, from: deviceVoice, voice: "here", speed: 1 };
+    player.play(request);
+    await flush();
+    expect(player.state().status).toBe("playing");
+    player.pause();
+    player.stop();
+    player.play({ ...request, target: { ...target, item: "i2" } });
+    await flush();
+    expect(player.state().status).toBe("playing");
+    player.stop();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

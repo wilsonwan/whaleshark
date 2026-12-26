@@ -312,4 +312,51 @@ class WordSearchTest : ConversationFixture() {
         settle()
         text("message 240").assertIsDisplayed()
     }
+
+    @Test
+    fun onlyUnfinishedSearchesAreRepeatedWhileOpen() = runTest {
+        val office = fake()
+        val attic = fake()
+        office.searchComplete = false
+        show("office" to office, "attic" to attic)
+        type("garden")
+        val reading = compose.onNodeWithText("Older conversations on office are still being read")
+        reading.assertExists()
+        compose.onNodeWithTag("inside-old").assertDoesNotExist()
+        office.publish("old", said(2, "Draw the garden"))
+        office.searchComplete = true
+        compose.mainClock.advanceTimeBy(2500)
+        repeat(3) { settle() }
+        reading.assertDoesNotExist()
+        compose.onNodeWithTag("inside-old").assertIsDisplayed()
+        office.searchComplete = false
+        type("upload")
+        type("")
+        compose.mainClock.advanceTimeBy(3000)
+        repeat(3) { settle() }
+        assertEquals(
+            listOf("garden", "garden", "upload"),
+            office.params("sessions.search").map { it.word() },
+        )
+        assertEquals(listOf("garden", "upload"), attic.params("sessions.search").map { it.word() })
+    }
+
+    @Test
+    fun aFailedRefreshKeepsMatchesAndTriesAgain() = runTest {
+        val office = fake()
+        office.searchComplete = false
+        show("office" to office)
+        type("upload")
+        compose.onNodeWithTag("inside-open").assertIsDisplayed()
+        office.failNext("sessions.search", "timeout", "Timed out")
+        compose.mainClock.advanceTimeBy(2500)
+        repeat(3) { settle() }
+        compose.onNodeWithTag("inside-open").assertIsDisplayed()
+        office.publish("old", said(2, "Check the upload"))
+        office.searchComplete = true
+        compose.mainClock.advanceTimeBy(2500)
+        repeat(3) { settle() }
+        compose.onNodeWithTag("inside-old").assertIsDisplayed()
+        compose.onNodeWithTag("search-note").assertDoesNotExist()
+    }
 }

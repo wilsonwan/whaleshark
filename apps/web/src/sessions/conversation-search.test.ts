@@ -1,5 +1,5 @@
 import { conversationSearchFeature } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { connectedState, fakeServer, result, sessionEntity } from "../test/server";
 import { searchParts, type InsideAnswer } from "./conversation-search";
 import type { ArchivePart } from "./merged-archive";
@@ -21,12 +21,12 @@ async function computer(name: string, features = [conversationSearchFeature]) {
     ready: () => true,
     retired: new AbortController().signal,
   };
-  const found = (time: number) =>
+  const found = (time: number, complete = true) =>
     server.replyTo(
       "sessions.search",
       result({
         epoch: name,
-        complete: true,
+        complete,
         sessions: [sessionEntity("s1", 2, { archivedAt: 5 })],
         places: [
           { session: "s1", item: "i4", seq: 4, time, line: [{ text: "found", found: true }] },
@@ -81,4 +81,59 @@ test("a computer that cannot answer says so", async () => {
   } as never);
   await settle();
   expect(answers.at(-1)).toMatchObject({ name: "alpha", state: "failed" });
+});
+
+test("an open search picks up older conversations and stops refreshing when complete or closed", async () => {
+  const { server, part, found } = await computer("alpha");
+  const answers: InsideAnswer[] = [];
+  const search = searchParts([part]);
+  const incomplete = () =>
+    server.replyTo(
+      "sessions.search",
+      result({
+        epoch: "alpha",
+        complete: false,
+        sessions: [],
+        places: [],
+      }),
+    );
+  vi.useFakeTimers();
+  try {
+    const stop = search("found", (from) => answers.push(from));
+    incomplete();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(answers.at(-1)).toMatchObject({ complete: false });
+    found(10);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(answers.at(-1)).toMatchObject({ complete: true, places: [{ seq: 4 }] });
+    stop();
+    const close = search("other", () => {});
+    incomplete();
+    await vi.advanceTimersByTimeAsync(0);
+    close();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(server.requests.filter(({ method }) => method === "sessions.search")).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a timed out refresh keeps visible matches and retries the incomplete search", async () => {
+  const { server, part, found } = await computer("alpha");
+  const answers: InsideAnswer[] = [];
+  vi.useFakeTimers();
+  const stop = searchParts([part])("found", (from) => answers.push(from));
+  try {
+    found(10, false);
+    await vi.advanceTimersByTimeAsync(2500);
+    server.replyTo("sessions.search", { outcome: "failure", reason: "timeout" });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(answers.at(-1)).toMatchObject({ complete: false, places: [{ time: 10 }] });
+    found(20);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answers.at(-1)).toMatchObject({ complete: true, places: [{ time: 20 }] });
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
 });
