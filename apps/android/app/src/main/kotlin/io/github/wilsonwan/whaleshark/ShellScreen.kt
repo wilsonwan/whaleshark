@@ -1633,6 +1633,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
+                                                                                { over = BROWSER },
                                                                                 back,
                                                                             )
                                                                     route == BROWSER ->

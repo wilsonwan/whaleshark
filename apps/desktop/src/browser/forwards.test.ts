@@ -1256,6 +1256,7 @@ test.each([true, false])(
     const first = choose("00080")!;
     expect(first.preview).toBe(false);
     expect(first.url.href).toBe("http://127.0.0.1:43889/");
+    expect(choose("http://[::1]:43889/")).toBeUndefined();
     expect(choose("https://localhost:43889/a?x#b")?.url.href).toBe("https://127.0.0.1:43889/a?x#b");
     for (const text of ["http://127.0.0.1/", "43889", "0", "65536", "-1", " 80", "000080"])
       expect(choose(text)).toBeUndefined();
@@ -1297,6 +1298,8 @@ test("local choices stop when another session reserves their port and cannot ope
     expect(f.forwards.select(local, 7, value)).toBeUndefined();
   expect(f.forwards.select(local, 7, "1")?.url.port).toBe("1");
   expect(f.forwards.select(local, 7, "65535")?.url.port).toBe("65535");
+  const ipv6 = "http://[::1]:5173/path";
+  expect(f.forwards.select(local, 7, ipv6)?.url.href).toBe(ipv6);
   const choice = f.forwards.select(local, 7, "5173")!;
   expect(choice.current()).toBe(true);
   await f.request({ ...create, session: "s/2", remote: 5173 });
@@ -1356,3 +1359,27 @@ test.each([true, false])(
     expect(f.forwards.select(target, 1, "80")?.preview).toBe(true);
   },
 );
+
+test("SSH sends IPv6 loopback to the multiplex client and keeps IPv4 on a separate listener", async () => {
+  const f = await fixture(false);
+  writeFileSync(f.control, "");
+  const id = await f.request({ ...create, ipv6: true });
+  expect(id).toBeDefined();
+  await f.client();
+  const { args } = f.spawned[1]!;
+  expect(args.slice(args.indexOf("-W"), args.indexOf("-W") + 2)).toEqual(["-W", "[::1]:80"]);
+  expect(await f.request(create)).not.toBe(id);
+  expect(await f.request({ ...create, ipv6: true })).toBe(id);
+  const { rows } = await f.list();
+  expect(rows).toHaveLength(2);
+  const first = rows[0]!;
+  expect(first.ipv6).toBe(true);
+  await f.request({ ...target, action: "open", id, generation: first.generation });
+  expect(f.open).toHaveBeenCalledWith(target, 1, "http://127.0.0.1:" + first.local);
+});
+
+test("the desktop reports when a connection needs server forwarding even with an older server", async () => {
+  const f = await fixture(false, true, [], entities, true);
+  expect(f.connection.state).toMatchObject({ state: "connected", forwardByServer: true });
+  expect((await f.list()).reason).toBe("update");
+});

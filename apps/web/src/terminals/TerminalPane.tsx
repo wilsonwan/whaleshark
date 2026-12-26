@@ -240,6 +240,7 @@ function SessionTerminals({
           <Screen
             key={selected.id + ":" + selected.createdAt}
             list={list}
+            session={session}
             record={selected}
             port={live ? port : undefined}
             menu={menu}

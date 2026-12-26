@@ -300,6 +300,7 @@ function Forwards({
             {snapshot.rows.map((row) => (
               <MenuItem key={row.id} onClick={() => setFocus(row.id)}>
                 Port {row.remote}
+                {row.ipv6 && " (IPv6)"}
               </MenuItem>
             ))}
           </Menu>
@@ -327,6 +328,7 @@ function Forwards({
               <div className="flex items-center justify-between gap-2">
                 <span className="font-code wrap-anywhere">
                   <Revealed text={snapshot.name} />:{remote}
+                  {row.ipv6 && " (IPv6)"}
                   {row.local && ` → 127.0.0.1:${row.local}`}
                 </span>
               </div>

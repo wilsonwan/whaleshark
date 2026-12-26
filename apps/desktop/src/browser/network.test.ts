@@ -7,7 +7,7 @@ import { requests, restrictHeaders, guard, pin } from "./network";
 const origin = "http://127.0.0.1:5173";
 test.each([
   "0",
-  "http://[::1]:80",
+  "http://[::2]:80",
   "ftp://127.0.0.1",
   "https://localhost:",
   "http://localhost:0",
@@ -188,4 +188,27 @@ test("only the guest load warning is filtered, and normal warning delivery resum
   } finally {
     emit.mockRestore();
   }
+});
+
+test("IPv6 loopback pages keep HTTP and WebSocket requests on their exact origin", async () => {
+  const local = "http://[::1]:5173";
+  expect(address(local, true)?.origin).toBe(local);
+  expect(destination(local + "/page", local)).toBe(true);
+  expect(destination("ws://[::1]:5173/", local, true)).toBe(true);
+  expect(destination(origin, local)).toBe(false);
+  expect(destination(local, origin)).toBe(false);
+  expect(destination("http://[::1]:5174/", local)).toBe(false);
+  const p = {
+    getPreloadScripts: () => [],
+    setProxy: vi.fn(),
+    forceReloadProxyConfig: vi.fn(),
+    resolveProxy: (url: string) =>
+      [local, "ws://[::1]:5173"].includes(url) ? "DIRECT" : "PROXY 127.0.0.1:4321",
+  };
+  await pin(p as unknown as Session, local, 4321);
+  expect(p.setProxy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      proxyBypassRules: "<-loopback>,http://[::1]:5173,ws://[::1]:5173",
+    }),
+  );
 });

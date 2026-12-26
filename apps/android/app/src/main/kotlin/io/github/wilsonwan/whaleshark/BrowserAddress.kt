@@ -1,12 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.connection.PageOrigin
+import java.net.URI
 
 private const val LAST_PORT = 65_535
 
 private val written =
     Regex(
-        """(?:(https?)://)?(\[::1]|[^/:?#\s@\[\]\\]+)(?::(\d{1,5}))?([/?#]\S*)?""",
+        """(?:(https?)://)?(\[::1?]|[^/:?#\s@\[\]\\]+)(?::(\d{1,5}))?([/?#]\S*)?""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -32,13 +33,13 @@ internal fun webAddress(text: String): WebAddress {
     val (scheme, name, number, rest) = match.destructured
     val secure = scheme.equals("https", ignoreCase = true)
     val onlyPort = scheme.isEmpty() && number.isEmpty() && name.all { it in '0'..'9' }
-    val host = if (onlyPort) "localhost" else name.lowercase()
+    val host = if (onlyPort) "localhost" else name.lowercase().removeSuffix(".")
     val port =
         (if (onlyPort) name else number).ifEmpty { if (secure) "443" else "80" }.toIntOrNull()
     if (port == null || port !in 1..LAST_PORT) return WebAddress.Unreadable
     val path = if (rest.startsWith('/')) rest else "/$rest"
     return when {
-        host in setOf("localhost", "0.0.0.0", "[::1]", "127.0.0.1") ->
+        host in setOf("localhost", "0.0.0.0", "[::]", "[::1]", "127.0.0.1") ->
             if (secure) WebAddress.Encrypted
             else
                 WebAddress.Here(
@@ -48,5 +49,22 @@ internal fun webAddress(text: String): WebAddress {
         scheme.isEmpty() && '.' !in host -> WebAddress.Unreadable
         else ->
             WebAddress.Web(if (scheme.isEmpty()) "https://${text.trim()}" else text.trim(), host)
+    }
+}
+
+internal data class TerminalAddress(val url: String, val inSession: Boolean)
+
+internal fun terminalAddress(text: String, canForward: Boolean): TerminalAddress? {
+    if (!text.startsWith("http://", true) && !text.startsWith("https://", true)) return null
+    when (webAddress(text)) {
+        is WebAddress.Here,
+        WebAddress.Encrypted -> return TerminalAddress(text, canForward)
+        is WebAddress.Web -> return TerminalAddress(text, false)
+        WebAddress.Unreadable -> {
+            val address = runCatching { URI(text) }.getOrNull() ?: return null
+            if (address.host == null || address.userInfo != null) return null
+            if (address.port != -1 && address.port !in 1..LAST_PORT) return null
+            return TerminalAddress(text, false)
+        }
     }
 }
