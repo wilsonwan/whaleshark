@@ -4,8 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { restoreRealTimers } from "../test/timers";
 import { SourceProvider } from "../sessions";
 import { createMockSource } from "../test/sessions";
+import { userItem } from "../test/timeline";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
-import { SendAgainProvider, type SendAgain } from "./send-again";
+import { sendAgain, SendAgainProvider, type SendAgain } from "./send-again";
 
 const why = "The agent stopped: its service is too busy right now.";
 const raw = "529 overloaded_error";
@@ -68,6 +69,32 @@ test("a usage limit says when it ends and offers to go on then", async () => {
   expect(buttons()).toEqual(["Details", "Try again", "Go on then"]);
   await user.click(screen.getByRole("button", { name: "Go on then" }));
   expect(goOn).toHaveBeenCalledWith(true);
+});
+
+test("a subagent can retry but cannot go on when the limit ends", () => {
+  const child = { id: "child", parent: "top", project: "p", archivedAt: null };
+  const limit = { resetsAt: now + hour };
+  const again = sendAgain(
+    { send: vi.fn(), goOn: vi.fn() },
+    child,
+    [
+      userItem(1),
+      {
+        id: "e",
+        kind: "turn-end",
+        seq: 2,
+        rev: 2,
+        time: now,
+        outcome: "failed",
+        error: raw,
+        limit,
+      },
+    ],
+    true,
+  );
+  expect(again).toBeTruthy();
+  show(<LimitEnd id="e" error={raw} resetsAt={limit.resetsAt} />, again ?? {});
+  expect(buttons()).toEqual(["Details", "Try again"]);
 });
 
 test("going on after the limit can be taken back", async () => {

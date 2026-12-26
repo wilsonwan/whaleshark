@@ -561,6 +561,34 @@ describe("the other items", () => {
     expect(run.drops).toEqual([]);
   });
 
+  test("a late plan cannot replace or clear the next turn's plan", () => {
+    const run = start();
+    run.end("completed");
+    run.mapping.turnStarting();
+    run.mapping.turnStarted("next");
+    const update = (turnId: string, step?: string) =>
+      run.note("turn/plan/updated", {
+        threadId: thread,
+        turnId,
+        plan: step ? [{ step, status: "pending" }] : [],
+      });
+    update("next", "New work");
+    update(turn, "Old work");
+    update(turn);
+    expect(run.events).toEqual([
+      { type: "turn-ended", outcome: "done" },
+      { type: "plan", steps: [{ text: "New work", state: "todo" }] },
+    ]);
+  });
+
+  test("a plan waits for confirmation of its turn", () => {
+    const run = start(undefined, "starting");
+    run.note("turn/plan/updated", { threadId: thread, turnId: turn, plan: [] });
+    expect(run.events).toEqual([]);
+    run.mapping.turnStarted(turn);
+    expect(run.events).toEqual([{ type: "plan", steps: [] }]);
+  });
+
   test("a subagent's plan is not the session's", () => {
     const run = start();
     run.note("turn/plan/updated", {

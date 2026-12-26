@@ -353,6 +353,7 @@ export class CodexMapping {
 
   #map(method: string, params: unknown): void {
     switch (method) {
+      case "turn/plan/updated":
       case "model/rerouted":
       case "thread/tokenUsage/updated":
         return this.#turnUpdate(method, params);
@@ -389,13 +390,6 @@ export class CodexMapping {
         return this.#errorReported(params);
       case "turn/completed":
         return this.#turnCompleted(params);
-      case "turn/plan/updated": {
-        if (!isFields(params) || params.threadId !== this.#thread) return;
-        const plan = codexPlan(params);
-        return plan
-          ? this.#sink.report(plan)
-          : this.#sink.drop("a plan from Codex that cannot be read");
-      }
       default: {
         countCodexDrop("method", method);
         if (unshownNotifications.has(method)) return;
@@ -535,6 +529,12 @@ export class CodexMapping {
     const thread = boundedId(params.threadId);
     const turn = boundedId(params.turnId);
     if (!thread || !turn || !this.#isCurrent(thread, turn, method, params)) return;
+    if (method === "turn/plan/updated") {
+      const plan = codexPlan(params);
+      return plan
+        ? this.#sink.report(plan)
+        : this.#sink.drop("a plan from Codex that cannot be read");
+    }
     if (method === "model/rerouted") {
       this.#usageModel = this.#shownText(params.toModel) ?? null;
       const model = this.#usageModel && this.#sink.clean.line(this.#usageModel);
