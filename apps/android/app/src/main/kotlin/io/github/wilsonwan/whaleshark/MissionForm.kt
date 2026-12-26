@@ -81,7 +81,7 @@ internal fun NewMission(
         goBack,
         busy = book.starting,
         failure = book.startProblem,
-        computers = able.takeIf { it.size > 1 }.orEmpty(),
+        computers = able.takeIf { list -> list.any { it.id != source.id } }.orEmpty(),
         move = ::move,
     ) { plan ->
         book.start(plan) { started(source.id, it.id) }
