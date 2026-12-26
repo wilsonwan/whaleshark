@@ -26,7 +26,13 @@ import { setupUser } from "./fast-clock";
 
 export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
 export { file, folder, repo, type FolderTree, type TreeFolder } from "../sessions/mock";
-export { sampleSettings, sideReply, type MockOptions, type MockSource } from "../sessions/mock";
+export {
+  sampleAgents,
+  sampleSettings,
+  sideReply,
+  type MockOptions,
+  type MockSource,
+} from "../sessions/mock";
 export { createWorkspace } from "../machines/workspace";
 export { resetToolTabs } from "../shell";
 export { openSettings } from "../shell/overlays";

@@ -28,10 +28,10 @@ const request = receive.params.parse(methodExamples["sessions.expectMove"].param
 const move = start.params.parse(methodExamples["sessions.startMove"].params[0]);
 const destination = { computer: move.computer, name: "Lamp" };
 
-test("move calls have examples but neither side offers them yet", () => {
+test("the app offers moves independently of the server", () => {
   expect(sessionMoveFeature).toBe("session-move");
-  for (const features of [serverFeatures, supportedFeatures])
-    expect(features).not.toContain(sessionMoveFeature);
+  expect(supportedFeatures).toContain(sessionMoveFeature);
+  expect(serverFeatures).not.toContain(sessionMoveFeature);
   for (const name of Object.keys(sessionMoveMethods)) expect(isMethodName(name)).toBe(false);
   expect(isMethodName("sessions.moveToWorktree")).toBe(true);
   expect([maxSessionMoveBytes, maxSessionMoves, sessionMoveTicketMs]).toEqual([

@@ -7,6 +7,8 @@ import {
   maxUploadUnsentBytes,
   protocolMajor,
   supportedFeatures,
+  methodExamples,
+  sessionMoveMethods,
   uploadTimeLimitMs,
   type VisualCheckResult,
 } from "@whaleshark/protocol";
@@ -273,6 +275,26 @@ describe("requests", () => {
       code: "invalid_params",
     });
     expect(last().requests()).toEqual([]);
+  });
+
+  test("the desktop sends all five move requests and reads their replies", async () => {
+    const { connection, last } = await connected();
+    for (const method of Object.keys(sessionMoveMethods) as (keyof typeof sessionMoveMethods)[]) {
+      const example = methodExamples[method];
+      const request = connection.request(method, example.params[0]);
+      await settle();
+      const sent = last().requests().at(-1)!;
+      expect(sent).toMatchObject({ method, params: example.params[0] });
+      last().send({
+        type: "reply",
+        id: sent.id,
+        result: sessionMoveMethods[method].result.parse(example.result[0]),
+      });
+      expect(await request).toMatchObject({
+        outcome: "result",
+        result: sessionMoveMethods[method].result.parse(example.result[0]),
+      });
+    }
   });
 
   test("a request cut by a lost connection gives connection_lost", async () => {

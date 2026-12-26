@@ -1,0 +1,304 @@
+import { maxSessionMoveBytes } from "@whaleshark/protocol";
+import { useEffect, useState, useSyncExternalStore, useEffectEvent } from "react";
+import { sizeText } from "../composer";
+import { formatSize } from "../dictation";
+import { useLinked } from "../hub";
+import { useMachinesStore } from "../machines";
+import { isPermissionMode } from "../permissions";
+import {
+  useSource,
+  type Agent,
+  type SourceState,
+  type SessionSource,
+  type Session,
+  splitId,
+} from "../sessions";
+import { openAddProject, openSettings } from "../shell";
+import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
+import { Dialog, DialogClose } from "../ui/Dialog";
+import { RadioGroup } from "../ui/RadioGroup";
+import { Select } from "../ui/Select";
+import { beginMove, destination, otherMachines, type Inspection } from "./move";
+
+const nothing = () => undefined;
+const idle = () => nothing;
+const count = (n: number, what: string) => n + " " + what + (n === 1 ? "" : "s");
+export const moveSize = (bytes: number) => (bytes < 1e6 ? sizeText(bytes) : formatSize(bytes));
+function Summary({
+  inspection,
+  code,
+  bytes,
+}: {
+  inspection: Inspection;
+  code: boolean;
+  bytes: number;
+}) {
+  const { repository: repo, stays } = inspection;
+  const changes =
+    code && repo
+      ? [
+          count(repo.commits, "commit") + " not pushed",
+          count(repo.changed + repo.untracked, "changed file"),
+        ]
+      : [];
+  const left = [
+    repo &&
+      repo.ignored !== 0 &&
+      (repo.ignored === null ? "ignored files" : count(repo.ignored, "ignored file")),
+    stays.terminals && count(stays.terminals, "terminal"),
+    stays.previews && count(stays.previews, "preview"),
+    stays.background && count(stays.background, "background task"),
+    stays.sideChats && count(stays.sideChats, "side chat"),
+    stays.guestLinks && count(stays.guestLinks, "guest link"),
+    stays.automations && count(stays.automations, "automation"),
+  ].filter(Boolean);
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <p aria-live="polite">
+        <strong>{code ? "The conversation and your code" : "The conversation"}</strong>
+        {code ? <br /> : " · "}
+        {changes.length > 0 && changes.join(", ") + ", "}
+        <span className="whitespace-nowrap">{moveSize(bytes)}</span>
+      </p>
+      <p className="text-muted">
+        {repo &&
+          (code
+            ? "Your code arrives in a new worktree. "
+            : "You start in a new worktree from the default branch. ")}
+        The original session is archived here. Go back stops at the move.
+      </p>
+      {!!left.length && <p className="text-muted">Staying here · {left.join(", ")}</p>}
+      <p className="text-muted">
+        The agent’s memory stays here. It gets a summary with your next message.
+      </p>
+    </div>
+  );
+}
+
+function Agents({
+  source,
+  report,
+}: {
+  source: SessionSource;
+  report: (agents: readonly Agent[]) => void;
+}) {
+  const listed = useEffectEvent(report);
+  useEffect(() => {
+    let current = true;
+    void source.listAgents().then((result) => {
+      if (current) listed(result.ok ? result.value.filter((agent) => agent.state === "ready") : []);
+    });
+    return () => {
+      current = false;
+    };
+  }, [source]);
+  return null;
+}
+
+export interface MoveChoices {
+  computer: string;
+  folder?: string;
+  agent?: string;
+  code: boolean;
+}
+
+export function MoveDialog({
+  initial,
+  session,
+  state,
+  close,
+  submit,
+  focus,
+}: {
+  session: Session;
+  state: SourceState;
+  close: () => void;
+  initial?: MoveChoices;
+  submit: (choices: MoveChoices, run: () => Promise<string | undefined>) => void;
+  focus: () => HTMLElement | null;
+}) {
+  const source = useSource();
+  const linked = useLinked();
+  const links = useSyncExternalStore(linked?.subscribe ?? idle, linked?.picture ?? nothing);
+  const sample = !!useMachinesStore()?.sample;
+  const [inspection, setInspection] = useState<Inspection | string>();
+  const [choice, choose] = useState(initial?.computer);
+  const [folder, setFolder] = useState(initial?.folder);
+  const [agent, setAgent] = useState(initial?.agent);
+  const [include, setInclude] = useState(initial?.code ?? true);
+  const [lists, setLists] = useState(new Map<SessionSource, readonly Agent[]>());
+  const { id, model, thinkingLevel, mode } = session;
+  const origin = state.machines.find((m) => m.id === session.machine)?.serverId;
+  const project = state.projects.find((p) => p.id === session.project);
+  const local = splitId(id)?.id;
+  useEffect(() => {
+    let current = true;
+    void source.inspectMove(id).then((result) => {
+      if (current)
+        setInspection(
+          !result.ok
+            ? result.failure.message
+            : result.value.state === "refused"
+              ? result.value.message
+              : result.value,
+        );
+    });
+    return () => {
+      current = false;
+    };
+  }, [source, id]);
+  const options = otherMachines(state, session).map((machine) => {
+    const target = source.forMachine?.(machine.id);
+    const match =
+      origin && project
+        ? destination(origin, machine, project, state.projects, links?.states, sample)
+        : { reason: "Not connected" };
+    const agents = target && lists.get(target);
+    const reason =
+      match.reason ??
+      (!agents ? "Checking agents…" : !agents.length ? "No agent ready" : undefined);
+    return { machine, target, agents, ...match, reason };
+  });
+  const selected = choice
+    ? options.find((o) => o.machine.serverId === choice && !o.reason)
+    : (options.find((o) => !o.reason && o.agents?.some((a) => a.id === session.agent)) ??
+      options.find((o) => !o.reason));
+  const computer = selected?.machine.serverId;
+  const folders = selected?.folders ?? [];
+  const place = folders.length === 1 ? folders[0]?.id : folders.find((p) => p.id === folder)?.id;
+  const agents = selected?.agents ?? [];
+  const same = agents.some((a) => a.id === session.agent);
+  const chosen = same ? session.agent : agents.find((a) => a.id === agent)?.id;
+  const info = typeof inspection === "object" ? inspection : undefined;
+  const repo = info?.repository;
+  const code = !!repo && !repo.problem && include;
+  const bytes = (info?.bytes ?? 0) + (code ? repo.bytes : 0);
+  const over = bytes > maxSessionMoveBytes;
+  const move =
+    info && !over && place && chosen && origin && computer && local
+      ? () =>
+          submit({ computer, folder: place, agent: chosen, code }, () =>
+            beginMove(source, session, computer, {
+              session: local,
+              computer: origin,
+              project: place,
+              code,
+              bytes,
+              wanted: {
+                agent: chosen,
+                mode: mode && isPermissionMode(mode) ? mode : "ask",
+                model: same ? model : null,
+                thinkingLevel: same ? thinkingLevel : null,
+              },
+            }),
+          )
+      : undefined;
+  return (
+    <Dialog
+      open
+      title="Move to another computer"
+      finalFocus={() => focus() ?? true}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button variant="primary" disabled={!move} onClick={move}>
+            Move
+          </Button>
+        </>
+      }
+    >
+      {!inspection ? (
+        <p role="status">Checking the session…</p>
+      ) : typeof inspection === "string" ? (
+        <p role="alert">{inspection}</p>
+      ) : (
+        <>
+          <h3 className="font-medium">Computer</h3>
+          <RadioGroup
+            aria-label="Computer"
+            value={selected?.machine.id ?? null}
+            onValueChange={(value) => {
+              choose(options.find((o) => o.machine.id === value)?.machine.serverId);
+              setFolder(undefined);
+              setAgent(undefined);
+            }}
+            options={options.map(({ machine, reason }) => ({
+              value: machine.id,
+              label: machine.name,
+              description: reason ?? null,
+              disabled: !!reason,
+            }))}
+          />
+          {options.map(({ target, machine, folders, action }) => {
+            if (folders && target && !lists.has(target))
+              return (
+                <Agents
+                  key={machine.id}
+                  source={target}
+                  report={(agents) => setLists((before) => new Map(before).set(target, agents))}
+                />
+              );
+            if (!action) return null;
+            return (
+              <button
+                key={machine.id}
+                type="button"
+                className="self-start text-accent hover:underline"
+                onClick={() => {
+                  close();
+                  if (action === "link") openSettings("hub");
+                  else openAddProject("elsewhere", machine.id);
+                }}
+              >
+                {action === "link" ? "Link them" : "Add the folder there"} · {machine.name}
+              </button>
+            );
+          })}
+          {folders.length > 1 && (
+            <Select
+              aria-label="Folder"
+              placeholder="Choose a folder"
+              value={place ?? null}
+              onValueChange={setFolder}
+              items={folders.map((p) => ({ value: p.id, label: p.path }))}
+            />
+          )}
+          {selected && !same && (
+            <Select
+              aria-label="Agent"
+              placeholder="Choose an agent"
+              value={chosen ?? null}
+              onValueChange={setAgent}
+              items={agents.map((a) => ({ value: a.id, label: a.name }))}
+            />
+          )}
+          {repo && (
+            <Checkbox
+              className="mt-2"
+              label="Include my code"
+              disabled={!!repo.problem}
+              description={repo.problem}
+              checked={code}
+              onCheckedChange={setInclude}
+            />
+          )}
+          <Summary inspection={inspection} code={code} bytes={bytes} />
+          {over && (
+            <p role="alert" className="text-error">
+              The limit is 1 GB.{" "}
+              {code && inspection.bytes <= maxSessionMoveBytes
+                ? "Leave out your code to move this session."
+                : "The conversation is too large to move."}
+            </p>
+          )}
+        </>
+      )}
+    </Dialog>
+  );
+}

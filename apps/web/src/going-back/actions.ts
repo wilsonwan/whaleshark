@@ -2,6 +2,7 @@ import type { SessionPoint } from "@whaleshark/protocol";
 import { createContext, useEffect, useMemo, useState } from "react";
 import { composerOf, editSent, focusComposer, sessionDraft } from "../composer";
 import {
+  moving,
   connectionId,
   useConnection,
   useSource,
@@ -37,7 +38,7 @@ export function useMessageActions(
     points: ReadonlyMap<string, SessionPoint>;
   }>();
   const { id, state, agent } = session;
-  const archived = session.archivedAt !== null;
+  const archived = session.archivedAt !== null || moving(session);
   const back = session.wentBack !== undefined;
   useEffect(() => {
     if (connection === null || newest === undefined) return;

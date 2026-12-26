@@ -671,6 +671,10 @@ export type ParsedParams<M extends RequestMethodName> = z.output<(typeof methods
 
 export type Result<M extends RequestMethodName> = z.output<(typeof methods)[M]["result"]>;
 
+export function isRequestMethodName(name: string): name is RequestMethodName {
+  return Object.hasOwn(methods, name);
+}
+
 export function isMethodName(name: string): name is MethodName {
   return Object.hasOwn(serverMethods, name);
 }

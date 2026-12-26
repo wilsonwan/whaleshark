@@ -1,3 +1,4 @@
+import { MoveDialogs } from "../session-move";
 import { AwayBar, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen, useOverlays } from "./overlays";
@@ -864,7 +865,7 @@ export function Shell({
       <HelpDialogs />
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
-        {layout}
+        <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>
       </WorktreeDialogs>
     </PageProvider>
   );

@@ -22,7 +22,7 @@ import {
   preamble,
   protocolMajor,
   type CallOptions,
-  type MethodName,
+  type RequestMethodName,
   type Params,
   type ClientOptions,
   type Hello,
@@ -590,7 +590,11 @@ export async function connectProtocolClient(
   await client.ready.catch((error: unknown) => describeClosure(server, error));
   if (server) {
     const call = client.call.bind(client);
-    client.call = <M extends MethodName>(method: M, params?: Params<M>, options?: CallOptions) =>
+    client.call = <M extends RequestMethodName>(
+      method: M,
+      params?: Params<M>,
+      options?: CallOptions,
+    ) =>
       call(method, params, options).catch((error: unknown) => {
         if (!(error instanceof CallError) || options?.signal?.reason === error) throw error;
         return describeClosure(server, error);

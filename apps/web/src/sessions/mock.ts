@@ -1,3 +1,6 @@
+import { newKey } from "./message-key";
+import { mockMoves } from "./mock-moves";
+import { mockNetwork, type MockComputer } from "./mock-network";
 import { createMockForgeSource } from "../forge/mock-source";
 import { mockMissions, type MockMission } from "./mock-missions";
 import { mockSchedules } from "../schedules/mock";
@@ -108,7 +111,7 @@ import {
 import { moved, putBack, removedFrom, type Removed } from "./queue-order";
 import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
 import type { SearchInside } from "./conversation-search";
-import type { ContextFigure, Project, Session, SessionState } from "./model";
+import { moving, type ContextFigure, type Project, type Session, type SessionState } from "./model";
 import {
   alreadySentText,
   leftQueueText,
@@ -213,6 +216,7 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  computer?: MockComputer;
   /** The missions there are at first. */
   missions?: readonly MockMission[];
   /**
@@ -985,6 +989,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     replaces?: string,
     quotes?: QuoteLink[],
   ): Promise<Outcome<void>> {
+    const current = findAny(session);
+    if (current && moving(current))
+      return refusal("This session is moving.", errorCode.sessionBusy);
     if (replaces !== undefined)
       return back
         .replace(session, replaces)
@@ -1925,7 +1932,30 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     folders,
     () => state.projects.length >= maxProjects,
   );
+  const { closeMoves, ...moves } = mockMoves(
+    options.computer ?? { network: mockNetwork(), id: newKey(), name: "Local" },
+    {
+      projectExists: (id) => state.projects.some((p) => p.id === id),
+      sessions: () => state.sessions,
+      agents,
+      put: (sessions) => publish({ sessions }),
+      write,
+      copy: (row) => ({
+        row,
+        links: linked.read(row.id),
+        items: timeline(row.id).items,
+        queue: queueOf(row.id),
+      }),
+      receive: ({ row, items, queue, links }) => {
+        if (links) linked.receive(row.id, links);
+        for (const item of items) write(row.id, item);
+        queues.set(row.id, queue);
+      },
+      archive: (id) => void archive(id, true),
+    },
+  );
   return {
+    ...moves,
     forge(project) {
       let forge = forges.get(project);
       if (!forge) {
@@ -1961,6 +1991,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     close() {
       for (const player of players.values()) player.stop();
       for (const id of holdTimers.keys()) cancelExpiry(id);
+      closeMoves();
       closeSideChats();
       listeners.clear();
     },

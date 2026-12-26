@@ -1,0 +1,49 @@
+# Move a session to another computer
+
+You started on your laptop and want to go on at your desk. You can take the conversation and your
+code with you, even the changes you have not committed.
+
+1. Connect the app to both computers. On the [Hub page](hub.md#let-your-computers-work-for-each-other),
+   let the laptop use other computers and let the one at your desk take work. The hub puts them in
+   touch. It cannot read the conversation or the code.
+2. Let the turn and any subagents finish. Answer any open question. In the session menu choose
+   **Move to another computer…** and choose the computer.
+3. If the project is missing, add its folder there first. If there are several copies, choose one.
+   If your agent is not ready there, choose one that is.
+4. Check what goes along and choose **Move**. You can close the app. To change your mind, choose
+   **Stop** before the other computer has the session.
+
+You can move up to two sessions at once on a computer. A subagent, a session that belongs to a
+coordinator, one another computer asked for, or one a guest can write to cannot move.
+
+## What goes along
+
+The conversation includes the steps, pictures, attachments, saved pages and proofs, finished
+subagents, queued messages, title and links to issues and pull requests. The agent, model and
+thinking level stay the same where possible. Permissions can go down. You can raise them there.
+
+On the desktop, draft text, quotes and pasted text follow you. Files you attached to the draft
+stay in the old draft. Attach them again on the other computer.
+
+In a Git project you get a new worktree. It has your commits, staged and unstaged changes and new
+files. The branch keeps its name if it is free. Nothing is pushed. Files Git ignores, such as
+`.env`, stay behind. If you leave out the code, you start from the remote’s default branch instead.
+Outside Git you start in the project folder already there.
+
+## What stays
+
+The old session is archived. Its folder, worktree and branch stay as they were. A line in each
+conversation opens the other one. **Go back** stops at the move.
+
+Terminals, previews, running work, side chats, guest links and automations that continue the session
+stay with the old one. The agent starts fresh. It gets a summary when you send your next message.
+
+## If the move stops
+
+The conversation and code arrive together. If the move fails, the session is still here. Check the
+connection and free space, then choose **Try again**. If the move is over 1 GB or there is too
+little room, you can leave out the code.
+
+If the first computer cannot tell whether the session arrived, bring both computers back online.
+It checks again by itself. **Use it here again** lets you go on sooner, but you might then have
+two copies. Changes in one will not reach the other.

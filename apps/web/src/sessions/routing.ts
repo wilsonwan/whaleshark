@@ -85,6 +85,18 @@ export function routed(
     wake: (id) => entity(id, (s, key) => s.wake(key)),
     goOn: (id, on) => entity(id, (s, key) => s.goOn(key, on)),
     archive: (id) => entity(id, (s, key) => s.archive(key)),
+    inspectMove: (id) => entity(id, (s, key) => s.inspectMove(key)),
+    expectMove: (params) =>
+      entity(params.project, (s, project) => s.expectMove({ ...params, project })),
+    startMove: async (params) => {
+      const result = await entity(params.session, (s, session) =>
+        s.startMove({ ...params, session }),
+      );
+      flush();
+      return result;
+    },
+    stopMove: (id) => entity(id, (s, key) => s.stopMove(key)),
+    reclaimMove: (id) => entity(id, (s, key) => s.reclaimMove(key)),
     deleteSession: (id) => entity(id, (s, key) => s.deleteSession(key)),
     unarchive: (id) => entity(id, (s, key) => s.unarchive(key)),
     markRead: (id) => entity(id, (s, key) => s.markRead(key)),
