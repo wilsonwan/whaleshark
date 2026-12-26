@@ -683,6 +683,7 @@ function serverHandlers(
       modeChanged: (id) => linkedWork.awaySessions.modeChanged(id),
     },
     workerCeiling: (id) => missions.workerCeiling(id),
+    checkWorkerStart: (id) => missions.checkWorkerStart(id),
     mission: (id, parent) => missions.of(id, parent),
     beforePullChange: (id) => missions.beforePullChange(id),
     brief: (id, isNew) => missions.brief(id, isNew),

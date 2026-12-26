@@ -6,6 +6,7 @@ import { missionLimits, type ParsedParams, type Result } from "@whaleshark/proto
 import type { AdapterEvent } from "../adapter.ts";
 import { readServerId } from "../machine.ts";
 import { migrations } from "../migrations.ts";
+import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
 import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { tick } from "../tools/test-secrets.ts";
@@ -434,14 +435,24 @@ test("the card of finished work reaches the coordinator with its item, to ask th
   expect(h.agentOf(chief).turns.at(-1)).toContain(
     `It shows “The basket” (item ${card.id}).\nIt can be tried.`,
   );
-  await h.result(
+  const { ask } = await h.result<{ ask: string }>(
     "mission_ask",
-    { kind: "look", text: "The basket", session, item: card.id },
+    {
+      kind: "look",
+      text: "The basket",
+      session,
+      item: card.id,
+      blocks: true,
+      choices: ["Ship", "Wait"],
+    },
     chief,
   );
   expect((await h.ask("missions.get", { id })).asks).toMatchObject([
     { kind: "look", session, item: card.id },
   ]);
+  await h.end(chief);
+  await h.ask("missions.answer", { id, ask });
+  expect(h.agentOf(chief).turns.at(-1)).toBe("“The basket”\n\nLooks good");
 });
 
 test("news waits while the coordinator works, and never longer than a minute for a pause", async () => {
@@ -1194,30 +1205,38 @@ test("a pull request, and what waits, stands in the short state of the project",
   expect(short()).toMatchObject({ newDecisions: 0 });
 });
 
-test("a coordinator that failed is told the news again later, and more seldom each time", async () => {
-  const h = setup();
-  const { chief } = await begin(h);
-  const [one] = await addParts(h, chief, "One");
-  const session = await launchPart(h, chief, one!);
-  const fail = async () => {
-    h.report(chief, { type: "turn-ended", outcome: "failed", error: "No connection" });
-    await settle();
-  };
-  const turns = () =>
-    h.agent.opened.flatMap(({ options, turns }) => (options.sessionId === chief ? turns : []));
-  await fail();
-  await h.end(session, "Done.");
-  await h.wake(4 * 60_000);
-  expect(turns()).toHaveLength(1);
-  await h.wake(60_000);
-  expect(turns()).toHaveLength(2);
-  await fail();
-  await h.result("mission_tell", { text: "One more" }, session);
-  await h.wake(9 * 60_000);
-  expect(turns()).toHaveLength(2);
-  await h.wake(60_000);
-  expect(turns()).toHaveLength(3);
-});
+test.each([true, false])(
+  "a failed coordinator retries with backoff, more news %s",
+  async (more) => {
+    const h = setup();
+    const { chief } = await begin(h);
+    const [one] = await addParts(h, chief, "One");
+    const session = await launchPart(h, chief, one!);
+    const fail = async () => {
+      h.report(chief, { type: "turn-ended", outcome: "failed", error: "No connection" });
+      await settle();
+    };
+    const turns = () =>
+      h.agent.opened.flatMap(({ options, turns }) => (options.sessionId === chief ? turns : []));
+    await fail();
+    await h.end(session, "Done.");
+    await h.wake(4 * 60_000);
+    expect(turns()).toHaveLength(1);
+    await h.wake(60_000);
+    expect(turns()).toHaveLength(2);
+    await fail();
+    if (more) await h.result("mission_tell", { text: "One more" }, session);
+    await h.wake(9 * 60_000);
+    expect(turns()).toHaveLength(2);
+    await h.wake(60_000);
+    expect(turns()).toHaveLength(3);
+    expect(turns().at(-1)).toContain("Done.");
+    if (more) expect(turns().at(-1)).toContain("One more");
+    await h.end(chief);
+    await h.wake(60 * 60_000);
+    expect(turns()).toHaveLength(3);
+  },
+);
 
 test("the tables of projects come with their migration and leave the sessions as they are", () => {
   const db = memoryDatabase();
@@ -1335,4 +1354,232 @@ test("accepting a coordinator question without text clears it for phones catchin
   await h.ask("missions.answer", { id, ask });
   await h.wake(1000);
   expect(await latest()).toMatchObject({ id: question!.id, ended: true });
+});
+
+function watchedProject() {
+  const db = new PatientDatabase(":memory:");
+  for (const migration of migrations) migration.run(db);
+  db.exec("INSERT INTO projects(id,name,path,trust) VALUES('p','API','/srv/api','trusted')");
+  const h = setup({ db });
+  onTestFinished(async () => {
+    await h.sessions.close();
+    db.close();
+  });
+  let free = Infinity;
+  db.watchDisk({ free: () => free, log: () => {}, fail: vi.fn() });
+  return {
+    h,
+    db,
+    fill: () => {
+      free = 0;
+    },
+  };
+}
+
+test("a full disk refuses project edits even after preparation", async () => {
+  const { h, db, fill } = watchedProject();
+
+  const { id, chief } = await begin(h);
+  const { ask } = await h.result<{ ask: string }>("mission_ask", { text: "Continue?" }, chief);
+  const file = { id, name: "shop.md", text: "First" };
+  await h.ask("missions.writeFile", file);
+  fill();
+  expect((await h.request("missions.writeFile", { ...file, text: "Second" })).error?.code).toBe(
+    "storage_full",
+  );
+  expect((await h.ask("missions.readFile", { id, name: file.name })).text).toBe("First");
+  expect((await h.request("missions.update", { id, worker: agent })).error?.code).toBe(
+    "storage_full",
+  );
+  expect((await h.request("missions.answer", { id, ask, text: "Go" })).error?.code).toBe(
+    "storage_full",
+  );
+  expect(h.sessions.queue({ session: chief }).entries).toEqual([]);
+  expect((await h.ask("missions.get", { id })).asks).toHaveLength(1);
+  for (const method of [
+    "missions.create",
+    "missions.update",
+    "missions.archive",
+    "missions.writeFile",
+    "missions.answer",
+    "missions.keepDecision",
+  ]) {
+    const handlers = refuseWhenFull({ [method]: vi.fn() }, () => db.isFull());
+    expect(() => handlers[method]!()).toThrow(/disk is full/);
+  }
+});
+
+test.each([true, false])("an older app approves work with no words, blocks %s", async (blocks) => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const { ask } = await h.result<{ ask: string }>(
+    "mission_ask",
+    { kind: "look", text: "Cart", blocks },
+    chief,
+  );
+  await h.end(chief);
+  await h.ask("missions.answer", { id, ask });
+  await h.wake();
+  expect(h.chat(chief)).toHaveLength(blocks ? 2 : 1);
+  if (blocks) {
+    expect(h.chat(chief).at(-1)).not.toHaveProperty("news");
+    expect(h.agentOf(chief).turns.at(-1)).toBe("“Cart”\n\nLooks good");
+  }
+});
+
+test("every running session holds its part against starts and resumes", async () => {
+  const h = setup();
+  const { chief } = await begin(h, { maxSessions: 2 });
+  const [part] = await addParts(h, chief, "Shop");
+  const first = await launchPart(h, chief, part!);
+  await h.end(first);
+  const second = await launchPart(h, chief, part!);
+  const resume = (session: string) => h.call("session_send", { session, text: "More" }, chief);
+  const busy = { error: expect.stringMatching(/^session_busy/) };
+  expect(await resume(first)).toMatchObject(busy);
+  await h.end(second);
+  await h.result("session_send", { session: first, text: "More" }, chief);
+  expect(await resume(second)).toMatchObject(busy);
+  expect(await h.call("mission_start_session", { part, text: "Again" }, chief)).toMatchObject(busy);
+});
+
+test("a batch of parts fits as a whole or changes nothing", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const store = new MissionStore(h.db);
+  for (let i = 1; i < missionLimits.parts; i++)
+    store.savePart(id, {
+      id: String(i).padStart(22, "0"),
+      title: "One",
+      detail: "",
+      note: "",
+      state: "next",
+      updatedAt: 0,
+    });
+  const before = store.parts(id);
+  const parts = [{ title: "Extra" }, { title: "Too many" }];
+  expect(await h.call("mission_part", { parts }, chief)).toMatchObject({
+    error: expect.stringMatching(/^limit_reached/),
+  });
+  expect(store.parts(id)).toEqual(before);
+  await h.result(
+    "mission_part",
+    { parts: [...parts, { part: before[0]!.id, state: "dropped" }] },
+    chief,
+  );
+  expect(store.parts(id)).toHaveLength(missionLimits.parts);
+});
+
+test("changes to one part build on earlier changes in the batch", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  await h.result(
+    "mission_part",
+    {
+      parts: [
+        { part, title: "Changed" },
+        { part, note: "Later" },
+      ],
+    },
+    chief,
+  );
+  expect((await h.ask("missions.get", { id })).parts[0]).toMatchObject({
+    title: "Changed",
+    note: "Later",
+  });
+});
+
+test.each(["chat", "another project"])(
+  "a busy part refuses a second worker from %s",
+  async (from) => {
+    const h = setup();
+    const { chief } = await begin(h);
+    const [part] = await addParts(h, chief, "Shop");
+    const first = await launchPart(h, chief, part!);
+    await h.end(first);
+    const second = await launchPart(h, chief, part!);
+    const message = { session: first, text: "Again" };
+    if (from === "chat")
+      expect((await h.request("sessions.send", message)).error?.code).toBe("session_busy");
+    else
+      expect(await h.call("session_send", message, (await begin(h)).chief)).toMatchObject({
+        error: expect.stringMatching(/^session_busy/),
+      });
+    expect(h.data(first).state).toBe("done");
+    expect(h.data(second).state).toBe("working");
+  },
+);
+
+test("a queued approval follows a retried final worker message", async () => {
+  const h = setup();
+  const { chief, id } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const worker = await launchPart(h, chief, part!);
+  await h.end(chief);
+  await h.end(worker, "All finished");
+  await h.wake();
+  const { ask } = await h.result<{ ask: string }>(
+    "mission_ask",
+    { kind: "look", text: "Cart", blocks: true },
+    chief,
+  );
+  await h.ask("missions.answer", { id, ask, text: "Looks good" });
+  expect(h.sessions.queue({ session: chief }).entries).toHaveLength(1);
+  h.report(chief, { type: "turn-ended", outcome: "failed", error: "Offline" });
+  await settle();
+  await h.wake(5 * 60_000);
+  expect(h.data(chief).state).toBe("working");
+  expect(h.chat(chief).at(-1)?.text).toContain("All finished");
+  await h.end(chief);
+  expect(h.chat(chief).at(-1)?.text).toContain("Looks good");
+  expect(h.sessions.queue({ session: chief }).entries).toHaveLength(0);
+});
+
+test.each(["mission_decide", "mission_ask", "close", "mission_reached"] as const)(
+  "a full disk refuses %s",
+  async (tool) => {
+    const { h, fill } = watchedProject();
+    const { id, chief } = await begin(h);
+    const { ask } = await h.result<{ ask: string }>("mission_ask", { text: "Ready?" }, chief);
+    await h.result("mission_part", { parts: [{ title: "Shop", state: "done" }] }, chief);
+    const before = await h.ask("missions.get", { id });
+    fill();
+    const inputs = {
+      mission_decide: { what: "Kites", differs: false },
+      mission_ask: { text: "Name?" },
+      close: { close: ask },
+      mission_reached: { how: "Ready" },
+    };
+    expect(
+      await h.call(tool === "close" ? "mission_ask" : tool, inputs[tool], chief),
+    ).toMatchObject({
+      error: expect.stringMatching(/^storage_full/),
+    });
+    expect(await h.ask("missions.get", { id })).toEqual(before);
+  },
+);
+
+test("a full disk leaves an archived project and its sessions archived", async () => {
+  const { h, fill } = watchedProject();
+  const { id, chief } = await begin(h);
+  await h.end(chief);
+  await h.ask("missions.archive", { id, archived: true });
+  fill();
+  expect((await h.request("missions.archive", { id, archived: false })).error?.code).toBe(
+    "storage_full",
+  );
+  expect(h.sessions.isArchived(chief)).toBe(true);
+  expect((await h.ask("missions.get", { id })).mission.archivedAt).not.toBeNull();
+});
+
+test("a full disk refuses to archive a project and its sessions", async () => {
+  const { h, fill } = watchedProject();
+  const { id, chief } = await begin(h);
+  await h.end(chief);
+  fill();
+  expect((await h.request("missions.archive", { id, archived: true })).error?.code).toBe(
+    "storage_full",
+  );
+  expect(h.sessions.isArchived(chief)).toBe(false);
 });

@@ -8,7 +8,7 @@ import { showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
-import { friendsSource, missionId } from "../test/missions";
+import { friends, friendsSource, missionId } from "../test/missions";
 
 beforeEach(() => useFakeClock());
 afterEach(restoreRealTimers);
@@ -86,12 +86,20 @@ test("a permission of any session is answered beside the chat", async () => {
 });
 
 test("finished work opens in the review that its session has", async () => {
-  const { user, source } = await open();
+  const { mission } = friends();
+  mission.asks![0]!.blocks = true;
+  const source = friendsSource({ missions: [mission] });
+  const { user } = await open({ source });
+  const call = vi.spyOn(source.missions!, "call");
   expect(await screen.findByText(/^Before and after · Pairing a phone · waiting/)).toBeTruthy();
   await user.click(button("Look"));
   const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
   await user.click(review.getByRole("button", { name: "Take it" }));
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
+  expect(call).toHaveBeenCalledWith(
+    "missions.answer",
+    expect.objectContaining({ text: "Looks good" }),
+  );
   expect((await source.fetchTimeline("pairing")).items.at(-1)).toMatchObject({ kind: "user" });
 });
 
@@ -492,4 +500,36 @@ test.each(["Goal", "Rules"])("a stale %s edit stays open and shows a conflict", 
   );
   expect(await screen.findByText(/changed elsewhere/)).toBeTruthy();
   expect(screen.getByDisplayValue("Desktop")).toBeTruthy();
+});
+
+test.each([true, false])("approval answers only blocking work, blocks %s", async (blocks) => {
+  const { mission } = friends();
+  const ask = mission.asks![0]!;
+  ask.blocks = blocks;
+  const source = friendsSource({ missions: [mission] });
+  const call = vi.spyOn(source.missions!, "call");
+  const { user } = await open({ source });
+  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  expect(call).toHaveBeenCalledWith("missions.answer", {
+    id: missionId,
+    ask: ask.id,
+    ...(blocks && { text: "Looks good" }),
+  });
+});
+
+test.each(["Goal", "Rules", "Memory"])("the %s stays locked until save finishes", async (name) => {
+  const app = await open();
+  const { user, source } = app;
+  if (name === "Goal") {
+    await user.click(await screen.findByRole("button", { name: "Project menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  } else {
+    await tab(app, /^Rules/);
+    await user.click(await screen.findByRole("button", { name: "Change " + name }));
+  }
+  const field = await screen.findByRole("textbox", { name });
+  await user.type(field, " More");
+  vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
+  await user.click(button("Save"));
+  expect(field.matches(":disabled")).toBe(true);
 });

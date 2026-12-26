@@ -127,3 +127,21 @@ test("a new project stays open when its SSH computer is disconnected and reconne
   await waitFor(() => expect(current.missions!.snapshot().rows.size).toBe(1));
   expect(await sidebar().findByRole("button", { name: "Kite school" })).toBeTruthy();
 });
+
+test("a new project keeps its words when changing computers", async () => {
+  const { user } = await onForge([]);
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  const field = (name: string) => screen.getByRole("textbox", { name });
+  await user.type(field("Title"), "Shop");
+  await user.type(field("Goal"), "Sell kites");
+  await user.click(button("Models, limits and rules"));
+  await user.clear(field("Rules"));
+  await user.type(field("Rules"), "Ask first");
+  await user.click(screen.getByRole("combobox", { name: "Computer" }));
+  await user.click(await screen.findByRole("option", { name: "Forge" }));
+  for (const value of ["Shop", "Sell kites", "Ask first"])
+    expect(screen.getByDisplayValue(value)).toBeTruthy();
+  await user.click(button("Start"));
+  expect(await screen.findByText("Choose a folder to work in.")).toBeTruthy();
+});

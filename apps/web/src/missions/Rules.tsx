@@ -76,6 +76,7 @@ function Words({
           "field-sizing-content max-h-120 min-h-28 w-full resize-y px-3 py-2 text-small",
         )}
         value={written}
+        disabled={disabled}
         onChange={(event) => write(event.target.value)}
       />
       {count > limit && (
@@ -92,7 +93,7 @@ function Words({
         >
           Save
         </Button>
-        <Button size="small" variant="quiet" onClick={() => write(undefined)}>
+        <Button size="small" variant="quiet" disabled={disabled} onClick={() => write(undefined)}>
           Cancel
         </Button>
       </div>

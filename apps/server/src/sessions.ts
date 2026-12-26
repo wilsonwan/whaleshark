@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
-import { linkOf, newsOf } from "./missions/link.ts";
+import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -401,6 +401,7 @@ export interface SessionsOptions {
   shared?: (id: string) => { links: number; watching: number } | undefined;
   away?: AwayWork;
   workerCeiling?: (id: string) => PermissionMode | undefined;
+  checkWorkerStart?: (id: string) => void;
   /** The mission of a session, or of the parent it is a subagent of. */
   mission?: (id: string, parent: string | null | undefined) => Session["data"]["mission"];
   beforePullChange?: (session: string) => (() => void) | undefined;
@@ -1569,6 +1570,7 @@ export class Sessions implements ToolSessions {
    */
   send(
     params: ParsedParams<"sessions.send"> & {
+      [missionAnswer]?: () => void;
       [jobDelivery]?: JobDelivery;
       [watchDelivery]?: WatchDelivery;
       [cutting]?: () => Cut;
@@ -1677,6 +1679,7 @@ export class Sessions implements ToolSessions {
       archivedAt: null,
     };
     if (live.turn === undefined && !waiting) {
+      this.#options.checkWorkerStart?.(params.session);
       this.#options.attachments.requireFiles(attachments);
       const automatic =
         (live.record.state === "idle" || cut?.start === true) && !live.record.titleByUser;
@@ -1695,6 +1698,7 @@ export class Sessions implements ToolSessions {
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
+          ...(params[missionAnswer] && { accepted: params[missionAnswer] }),
           ...(told && { automatic: "mission", ...told }),
         },
         {
@@ -1748,6 +1752,7 @@ export class Sessions implements ToolSessions {
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
       this.#store.finishReport(source?.push?.id);
+      params[missionAnswer]?.();
       schedule?.accepted();
       job?.accepted();
       watch?.accepted(entry.id);

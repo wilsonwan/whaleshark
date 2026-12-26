@@ -1939,3 +1939,27 @@ test("a session cannot acquire a new automation while its project is being remov
   await expect(create(self(session))).rejects.toMatchObject({ code: "session_busy" });
   await sessions.close();
 });
+
+test("a timed claim waits for disk space and runs once", async () => {
+  const db = new PatientDatabase(":memory:");
+  for (const migration of migrations) migration.run(db);
+  const { create, clock, rows, schedules, sessions } = setup(db);
+  onTestFinished(async () => {
+    await sessions.close();
+    db.close();
+  });
+  const id = await create({ ...task, trigger: once(clock.now() + minute) });
+  let free = 0;
+  db.watchDisk({ free: () => free, log: () => {}, fail: vi.fn() });
+  clock.advance(minute);
+  expect(rows(id)).toEqual([]);
+  expect(schedules.earliest()).toBeGreaterThan(clock.now());
+  expect(() => schedules.runNow(id, "tool")).toThrow(/disk is full/);
+  await expect(schedules.update({ id, name: "Lost" })).rejects.toThrow(/disk is full/);
+  expect(schedules.get(id).schedule.name).toBe(task.name);
+  free = Infinity;
+  clock.advance(minute);
+  await tick();
+  expect(rows(id)).toHaveLength(1);
+  expect(rows(id)[0]?.manual).toBe(false);
+});

@@ -145,6 +145,7 @@ internal class AutomationFormFile(folder: () -> File) {
         put("enabled", draft.enabled)
         put("base", draft.base)
         put("typed", draft.typed)
+        draft.zoneChosen?.let { put("zoneChosen", it) }
         draft.time?.let { time ->
             putJsonObject("time") {
                 put("kind", time.kind.name)
@@ -258,6 +259,7 @@ internal class AutomationFormFile(folder: () -> File) {
                 row.flag("typed") == true,
                 row.flag("hidden") == true,
                 readTarget("targetBefore"),
+                if ("zoneChosen" in row) row.flag("zoneChosen") else null,
             )
     }
 }
