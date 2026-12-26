@@ -79,6 +79,7 @@ type WriteMethod =
   | "git.push"
   | "git.branches"
   | "git.switchBranch"
+  | "git.createBranch"
   | "git.putOnGitHub"
   | "git.startBranch";
 
@@ -107,6 +108,7 @@ const limits: Readonly<Record<WriteMethod, { ms: number; timedOut?: string }>> =
   },
   "git.branches": { ms: stageTimeLimitMs },
   "git.switchBranch": { ms: stageTimeLimitMs },
+  "git.createBranch": { ms: stageTimeLimitMs },
   "git.startBranch": { ms: stageTimeLimitMs },
 };
 
@@ -381,10 +383,11 @@ export class GitWriter {
   }
 
   switchBranch(
-    params: ParsedParams<"git.switchBranch">,
+    params: ParsedParams<"git.switchBranch"> | ParsedParams<"git.createBranch">,
     sessions: Pick<Sessions, "protectSource">,
   ): Promise<Result<"git.switchBranch">> {
-    return this.#write("git.switchBranch", params.target, async (scene) => {
+    const method = "remote" in params ? "git.switchBranch" : "git.createBranch";
+    return this.#write(method, params.target, async (scene) => {
       const { root, gitDir } = scene.repository;
       return sessions.protectSource(
         root,
@@ -394,6 +397,12 @@ export class GitWriter {
           const changed = new Set<string>();
           const before = await statusBefore(scene, (path) => changed.add(path.toString()));
           checkNoOperation(before);
+          if (!("remote" in params)) {
+            if (!isBranchName(params.name))
+              throw new MethodError(errorCode.invalidBranch, "Invalid branch name.");
+            await createLocalBranch(scene, params.name);
+            return { status: await statusAfter(scene) };
+          }
           const { name, remote } = params;
           const choice = (await branchChoices(scene, false)).find(
             (branch) => branch.name === name && branch.remote === remote,
@@ -458,7 +467,7 @@ export class GitWriter {
       const wanted = branchNaming(this.#options.branchNaming()).fallback(params.hint);
       for (const branch of suffixed(wanted)) {
         if (await branchExists(scene, branch)) continue;
-        await git(scene, ["switch", "--quiet", "--no-track", "--create", branch]);
+        await createLocalBranch(scene, branch);
         return { branch, status: await statusAfter(scene) };
       }
       throw new MethodError(
@@ -1000,6 +1009,17 @@ async function pushBranch(
     }
   }
   return { remote: name(remote), branch: name(branch) };
+}
+
+async function createLocalBranch(scene: Scene, branch: string) {
+  await git(scene, [
+    "switch",
+    "--quiet",
+    "--no-track",
+    "--no-recurse-submodules",
+    "--create",
+    branch,
+  ]);
 }
 
 async function git(

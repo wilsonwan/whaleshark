@@ -918,6 +918,7 @@ class SessionExamplesTest {
             "git.pull" -> gitPull(target(), p["run"]?.jsonPrimitive?.content)
             "git.push" -> gitPush(target(), p["run"]?.jsonPrimitive?.content)
             "git.branches" -> gitBranches(target())
+            "git.createBranch" -> gitCreateBranch(target(), p.str("name"))
             "git.switchBranch" ->
                 gitSwitchBranch(target(), p.str("name"), p["remote"]?.jsonPrimitive?.contentOrNull)
             "git.repositoryOwners" -> repositoryOwners(target())
@@ -1287,6 +1288,7 @@ class SessionExamplesTest {
                 "git.push",
                 "git.branches",
                 "git.switchBranch",
+                "git.createBranch",
                 "git.repositoryOwners",
                 "git.putOnGitHub",
                 "git.startBranch",

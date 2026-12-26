@@ -22,9 +22,11 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GitBranch
 import io.github.wilsonwan.whaleshark.protocol.gitBranches
+import io.github.wilsonwan.whaleshark.protocol.validBranchName
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
 @Composable
@@ -64,6 +66,24 @@ internal fun BranchName(machine: MachineSessions, changes: SessionChanges, curre
     Sheet("Switch branch", { open = false }, tall = true) {
         val search = rememberTextFieldState()
         SheetSearch(search, "Search branches", "branch-search")
+        val name = search.text.toString()
+        val offer =
+            branches != null &&
+                GIT_CREATE_BRANCH in connection.features &&
+                name.isNotEmpty() &&
+                name != current &&
+                branches.orEmpty().none { it.label == name }
+        val warning =
+            when {
+                !offer -> null
+                !validBranchName(name) -> "Invalid branch name"
+                branches.orEmpty().any {
+                    it.remote == null &&
+                        (it.name.startsWith("$name/") || name.startsWith("${it.name}/"))
+                } -> "Name conflicts with a local branch"
+                else -> null
+            }
+        if (warning != null) Caption(warning, Modifier.padding(horizontal = 16.dp))
         val matches = branches.orEmpty().filter { it.label.contains(search.text.trim(), true) }
         val problem = if (choosing) work.problem?.message else failure
         val lines = remember(problem) { problem?.lines().orEmpty() }
@@ -92,7 +112,14 @@ internal fun BranchName(machine: MachineSessions, changes: SessionChanges, curre
                     work.switchBranch(branch) { open = false }
                 }
             }
-            if (branches != null && matches.isEmpty())
+            if (offer && warning == null)
+                item {
+                    Option("New branch ${fileLabel(name).text}", "create-branch", false, enabled) {
+                        choosing = true
+                        work.createBranch(name) { open = false }
+                    }
+                }
+            else if (warning == null && branches != null && matches.isEmpty())
                 item { Caption("No matching branches", Modifier.padding(16.dp)) }
         }
     }

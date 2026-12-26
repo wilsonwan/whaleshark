@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { desktopEntry } from "./desktop-entry";
 
@@ -55,6 +55,45 @@ test("refresh gives the new path to the copy that starts the app at login, and t
   expect(readFileSync(login, "utf8")).toBe(own);
   expect(existsSync(path)).toBe(false);
 });
+test.each([
+  ["", "/opt/old.AppImage", "\\s"],
+  ["", '"/opt/old.AppImage"', "\\s"],
+  [" ", "/opt/old.AppImage", " "],
+  ["\t ", '"/opt/old.AppImage"', "\\t"],
+])(
+  "refresh preserves login spacing and arguments in Exec=%s%s%s--test",
+  (space, old, separator) => {
+    const login = join(home, ".config/autostart/whaleshark.desktop");
+    mkdirSync(dirname(login), { recursive: true });
+    const text = (program: string) =>
+      `[Desktop Entry]\nX-Whaleshark-Entry=1\nExec=${space}${program}${separator}--test %U\n`;
+    writeFileSync(login, text(old));
+    run("refresh", image);
+    expect(readFileSync(login, "utf8")).toBe(text(`"${image}"`));
+  },
+);
+
+test("refresh replaces only the unquoted login program and preserves arguments and line endings", () => {
+  const login = join(home, ".config/autostart/whaleshark.desktop");
+  mkdirSync(dirname(login), { recursive: true });
+  const text = (program: string, marker: string) =>
+    `[Desktop Entry]\r\n${marker}\r\nExec=${program}\t--flag "two words" %U\r\n[Desktop Action Open]\r\nExec=/other\r\n`;
+  const old = "/opt/Whaleshark.AppImage";
+  const marker = "X-Whaleshark-Entry=1";
+  writeFileSync(login, text(old, marker));
+  run("refresh", image);
+  expect(readFileSync(login, "utf8")).toBe(text(`"${image}"`, marker));
+  for (const other of [
+    text(old, ""),
+    text(old, "") + marker,
+    text(old, marker).replace("Exec=" + old, "Name=Other"),
+  ]) {
+    writeFileSync(login, other);
+    run("refresh", image);
+    expect(readFileSync(login, "utf8")).toBe(other);
+  }
+});
+
 test("refresh replaces an icon that differs from the packaged one", () => {
   const installed = join(home, "share/icons/hicolor/512x512/apps/whaleshark.png");
   run("install", image);

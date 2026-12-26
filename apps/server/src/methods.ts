@@ -1801,6 +1801,7 @@ function serverHandlers(
     },
     "git.writeMessage": (params) => commitTexts.write(params),
     "git.branches": (params) => gitWriter.branches(params),
+    "git.createBranch": (params) => gitWriter.switchBranch(params, sessions),
     "git.switchBranch": (params) => gitWriter.switchBranch(params, sessions),
     "git.startBranch": (params) => gitWriter.startBranch(params),
     "links.list": (params) => pullRequests.list(params),

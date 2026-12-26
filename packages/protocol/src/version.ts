@@ -78,6 +78,7 @@ export const gitInitFeature = "git-init";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
+export const gitCreateBranchFeature = "git-create-branch";
 export const putOnGitHubFeature = "put-on-github";
 export const gitFoldersFeature = "git-folders";
 export const queueRevisionsFeature = "queue-revisions";
@@ -126,6 +127,7 @@ export const supportedFeatures: readonly string[] = [
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
+  gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "git-auto-stage",
@@ -246,6 +248,7 @@ export const androidAppName = "whaleshark-android";
  * `git-init`: it can start Git in a working folder.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
@@ -369,6 +372,7 @@ export const serverFeatures: readonly string[] = [
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
+  gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
   "git-auto-stage",

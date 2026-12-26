@@ -1,6 +1,7 @@
 import {
   errorCode,
   gitSwitchFeature,
+  gitCreateBranchFeature,
   type Params,
   type Result,
   putOnGitHubFeature,
@@ -55,6 +56,7 @@ type GitMethod =
   | "git.writeMessage"
   | "git.branches"
   | "git.switchBranch"
+  | "git.createBranch"
   | "git.startBranch"
   | "git.stop"
   | "git.fetch"
@@ -67,6 +69,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let machine = "";
   let connection: number | null = null;
   let stateSeen = false;
+  let createBranch = false;
   let switching = false;
   let creation = false;
   let several = false;
@@ -79,6 +82,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     const next = state.state === "connected" ? state.connection : null;
     autoStage = state.state === "connected" && state.features.includes("git-auto-stage");
     stops = state.state === "connected" && state.features.includes("git-stop");
+    createBranch = state.state === "connected" && state.features.includes(gitCreateBranchFeature);
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
     checksPush = state.state === "connected" && state.features.includes(gitPushExpectedFeature);
@@ -170,10 +174,21 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     unstage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.unstage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     writeMessage: (session, staged) => call("git.writeMessage", { session, staged }, 135_000),
+    canCreateBranch: () => createBranch,
     canSwitch: () => switching,
     branches: (session) => call("git.branches", { target: { session } }),
-    switchBranch: (session, { name, remote }) =>
-      call("git.switchBranch", { target: { session }, name, remote }, gitWriteTimeoutsMs.stage),
+    switchBranch: (session, branch) =>
+      "create" in branch
+        ? call(
+            "git.createBranch",
+            { target: { session }, name: branch.create },
+            gitWriteTimeoutsMs.stage,
+          )
+        : call(
+            "git.switchBranch",
+            { target: { session }, name: branch.name, remote: branch.remote },
+            gitWriteTimeoutsMs.stage,
+          ),
     startBranch: (session, hint) =>
       call("git.startBranch", { target: { session }, hint }, gitWriteTimeoutsMs.stage),
     commit: (session, message, all): Promise<Outcome<CommitResult>> =>

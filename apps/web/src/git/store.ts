@@ -40,7 +40,7 @@ import {
   type Moment,
 } from "./model";
 import type {
-  BranchChoice,
+  BranchTarget,
   GitRepository,
   GitSource,
   RepositoryFields,
@@ -157,7 +157,7 @@ export interface GitStore {
   /** Commits, pushes and opens the pull request, with a written title and description. */
   publishNow: () => Promise<void>;
   branches: () => ReturnType<GitSource["branches"]>;
-  switchBranch: (branch: BranchChoice) => Promise<Outcome<WriteResult> | null>;
+  switchBranch: (branch: BranchTarget) => Promise<Outcome<WriteResult> | null>;
   startBranch: () => Promise<void>;
   fetch: () => Promise<void>;
   pull: () => Promise<void>;
@@ -964,7 +964,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     switchBranch: async (branch) => {
       const outcome = await write(
         "switchBranch",
-        source.canSwitch() && writable() && !branch.inUse,
+        source.canSwitch() &&
+          writable() &&
+          ("create" in branch ? source.canCreateBranch() : !branch.inUse),
         () => source.switchBranch(session, branch),
         () => null,
       );

@@ -387,6 +387,8 @@ export const gitBranchesResultSchema = z.object({
 
 export const gitSwitchBranchParamsSchema = branchChoice.extend({ target: gitTargetSchema });
 
+export const gitCreateBranchParamsSchema = gitSwitchBranchParamsSchema.omit({ remote: true });
+
 export const gitStartBranchParamsSchema = z.object({
   target: gitTargetSchema,
   /** What the branch is for. The server makes the name from it. */

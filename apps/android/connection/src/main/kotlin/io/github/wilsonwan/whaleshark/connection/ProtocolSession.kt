@@ -41,6 +41,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_SIGN_IN
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
+import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_INIT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
@@ -165,6 +166,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         Computers.FEATURE,
         "project-icons",
         GIT_SWITCH,
+        GIT_CREATE_BRANCH,
         SESSION_LINKS,
         GIT_COMMITS,
         GIT_AUTO_STAGE,
