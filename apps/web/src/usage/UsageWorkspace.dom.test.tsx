@@ -259,6 +259,7 @@ test("Claude offers one confirmed reset per kind and spends the chosen kind's ha
     readAt: Date.now(),
     message: null,
     spendReset: true,
+    resetId: "r".repeat(36),
     limits: {
       plan: "Ultra",
       account: { key },
@@ -298,6 +299,7 @@ test("Claude offers one confirmed reset per kind and spends the chosen kind's ha
     expect(spend).toHaveBeenCalledWith({
       agent: "claudecode",
       accountKey: key,
+      resetId: entry.resetId,
       handle: "e".repeat(32),
     }),
   );

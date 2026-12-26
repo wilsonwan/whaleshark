@@ -126,6 +126,7 @@ describe("compatibility", () => {
       "computer-use",
       "agent-updates",
       "archive-after-merge",
+      "reset-id",
     ]);
   });
 

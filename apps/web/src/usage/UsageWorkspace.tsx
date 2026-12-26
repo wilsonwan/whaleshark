@@ -251,6 +251,7 @@ function Panel({
                 const result = await machine.source.spendReset({
                   agent: plan.agent,
                   accountKey,
+                  ...(plan.reading.entry.resetId && { resetId: plan.reading.entry.resetId }),
                   ...(handle && { handle }),
                 });
                 refreshAfterReset((n) => n + 1);

@@ -148,12 +148,17 @@ export function codexAccount(locate: CodexOptions["locate"], clock: SessionClock
       });
       return { ...codexLimits(reply, check.clean), observed, ...(account && { account }) };
     },
-    async spendReset(check: CheckOptions, accountKey?: string) {
+    async spendReset(
+      check: CheckOptions,
+      accountKey?: string,
+      _handle?: string,
+      requestId?: string,
+    ) {
       const { reply } = await request(
         check,
         "account/rateLimitResetCredit/consume",
         {
-          idempotencyKey: randomUUID(),
+          idempotencyKey: requestId ?? randomUUID(),
         },
         accountKey,
       ).catch(() => {

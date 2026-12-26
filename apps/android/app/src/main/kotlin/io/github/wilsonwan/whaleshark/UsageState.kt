@@ -8,8 +8,10 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.AccountLimits
 import io.github.wilsonwan.whaleshark.protocol.AgentLimits
+import io.github.wilsonwan.whaleshark.protocol.LimitCredit
 import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.protocol.LimitWindow
+import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.UsageFigures
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.protocol.UsagePriced
@@ -58,6 +60,7 @@ internal class Plan(
     val names: List<String>,
     val limits: AccountLimits,
     val current: Boolean,
+    val reading: Reading,
 )
 
 private const val HOUR = 3_600_000L
@@ -109,6 +112,9 @@ internal sealed interface UsageAnswer {
         val entries: List<AgentLimits>,
     ) : UsageAnswer {
         override val size = entries.size + 1
+        val resetting = entries.any {
+            it.state == LimitState.WAITING && it.limits != null && !it.spendReset
+        }
     }
 }
 
@@ -142,6 +148,71 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     /** The start of the bucket whose amounts the card shows instead of the whole range. */
     var day by mutableStateOf<Long?>(null)
     var filtering by mutableStateOf(false)
+    var account by mutableStateOf<String?>(null)
+
+    private class Attempt(val sessions: MachineSessions, val id: String) {
+        var pending by mutableStateOf(true)
+        var checked by mutableStateOf(false)
+        var notice by mutableStateOf<String?>(null)
+    }
+
+    private val attempts = mutableStateMapOf<String, Attempt>()
+
+    fun notice(plan: Plan) = attempts[plan.key]?.notice
+
+    fun unavailable(plan: Plan, source: UsageSource): String? {
+        val connection = source.connection ?: return "Not connected"
+        val entry = plan.reading.entry
+        val attempt = attempts[plan.key]
+        val question = UsageQuestion(source.sessions, null)
+        return when {
+            RESET_ID !in connection.features -> "Update the server to use resets"
+            entry.state == LimitState.WAITING -> "Updating limits…"
+            !entry.spendReset -> "Resets unavailable for this agent"
+            plan.limits.accountKey == null -> "Account not identified"
+            attempt?.pending == true -> "Using reset…"
+            !plan.current ||
+                answers[question]?.connection !== connection ||
+                failures[question]?.connection === connection -> "Refresh limits to use a reset"
+            entry.resetId == null ||
+                (attempt != null && (!attempt.checked || attempt.id == entry.resetId)) ->
+                "Waiting for updated limits"
+            else -> null
+        }
+    }
+
+    fun spend(plan: Plan, source: UsageSource, credit: ResetCredit) {
+        val sessions = source.sessions
+        val connection = source.connection ?: return
+        val question = UsageQuestion(sessions, null)
+        val answer = answers[question] as? UsageAnswer.Limits ?: return
+        if (unavailable(plan, source) != null || answer.entries.none { it === plan.reading.entry })
+            return
+        if (credit !in credits(plan, now()) || !credit.usable(plan)) return
+        val key = plan.limits.accountKey ?: return
+        val id = plan.reading.entry.resetId ?: return
+        val attempt = Attempt(sessions, id)
+        attempts[plan.key] = attempt
+        sessions.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val result = sessions.actions.spendReset(connection, plan.agent, key, id, credit.handle)
+            attempt.notice =
+                when (result) {
+                    is SessionResult.Success ->
+                        if (result.value.state == LimitState.OK) "Reset used."
+                        else "Reset used. Refresh limits to check the balance."
+                    is SessionResult.Failure ->
+                        if (result.replyLost || result.code == "timed_out")
+                            "Reset answer lost. Check the balance before trying again."
+                        else result.message
+                }
+            attempt.pending = false
+            asked.remove(sessions)
+            if (range == null && (machine == null || machine == source.id)) {
+                stop(sessions)
+                sessions.connection?.let { start(question, it, refresh = true) }
+            }
+        }
+    }
 
     private class Read(val question: UsageQuestion, val connection: Connected) {
         var scanning by mutableStateOf(false)
@@ -223,7 +294,12 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
             val before = asked.put(sessions, connection)
             if (!refresh && (reading || before === connection)) continue
             stop(sessions)
-            start(question, connection, refresh)
+            val checkBalance =
+                question.range == null &&
+                    attempts.values.any {
+                        it.sessions === sessions && !it.pending && !it.checked
+                    }
+            start(question, connection, refresh || checkBalance)
         }
     }
 
@@ -238,6 +314,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         for (sessions in reads.keys - live) stop(sessions)
         recent.filter { it.sessions !in live }.forEach(::forget)
         asked.keys.retainAll(live)
+        attempts.keys.removeAll { attempts[it]?.sessions !in live }
         if (machine !in machines) machine = null
     }
 
@@ -258,10 +335,18 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
             question.sessions.scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     val range = question.range
-                    val result =
-                        if (range == null) readLimits(question.sessions, connection, refresh)
-                        else readReport(read, range)
-                    if (reads[question.sessions] === read) finish(read, result)
+                    if (range != null) {
+                        val result = readReport(read, range)
+                        if (reads[question.sessions] === read) finish(read, result)
+                    } else {
+                        while (reads[question.sessions] === read) {
+                            val result = readLimits(question.sessions, connection, refresh)
+                            if (reads[question.sessions] !== read) break
+                            finish(read, result)
+                            if (result !is SessionResult.Success || !result.value.resetting) break
+                            delay(SCAN_PAUSE_MS)
+                        }
+                    }
                 } finally {
                     if (reads[question.sessions] === read) reads.remove(question.sessions)
                 }
@@ -281,6 +366,12 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
             is SessionResult.Success -> {
                 failures.remove(question)
                 answers[question] = result.value
+                val limits = result.value as? UsageAnswer.Limits
+                if (limits != null && !limits.resetting)
+                    for (attempt in attempts.values) if (
+                        attempt.sessions === question.sessions && !attempt.pending
+                    )
+                        attempt.checked = true
                 val onPage = view?.range
                 for (old in recent.filter { it.range != onPage }) {
                     if (kept <= MOST_KEPT) break
@@ -294,7 +385,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         sessions: MachineSessions,
         connection: Connected,
         refresh: Boolean,
-    ): SessionResult<UsageAnswer> =
+    ): SessionResult<UsageAnswer.Limits> =
         when (val result = sessions.actions.usageLimits(connection, refresh)) {
             is SessionResult.Failure -> result
             is SessionResult.Success ->
@@ -469,6 +560,21 @@ internal fun trends(
     return values.map { (agent, row) -> agent to row.toList() }
 }
 
+internal fun agentAmounts(
+    lines: List<Pair<String, List<Double>>>,
+    day: Int?,
+    tokens: Boolean,
+) =
+    lines
+        .map { (agent, values) ->
+            val value = if (day == null) values.sum() else values[day]
+            agent to if (tokens) value else Math.rint(value * 1e6) / 1e6
+        }
+        .sortedWith(
+            compareByDescending<Pair<String, Double>> { it.second }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { usageAgentName(it.first) }
+        )
+
 private fun period(window: LimitWindow) =
     when (window.lengthMs) {
         18_000_000L -> "5h"
@@ -560,34 +666,54 @@ internal fun accounts(readings: List<Reading>): List<Plan> {
                 best.names,
                 limits.copy(windows = ordered(limits.windows)),
                 best.reading.holds(),
+                best.reading,
             )
         }
         .sortedBy { usageAgentName(it.agent) }
 }
 
-/** How many resets of each kind the plan holds that have not expired, as words. */
-internal fun resets(plan: Plan, now: Long): List<String> {
-    val credits =
+internal data class ResetCredit(
+    val kind: String,
+    val batches: Map<Long?, Long>,
+    val handle: String?,
+) {
+    val count = batches.values.sum()
+    val name =
+        when (kind) {
+            "session" -> "5h"
+            "weekly" -> "weekly"
+            "fable" -> "Fable"
+            else -> "full"
+        }
+    val label =
+        "$count " + (if (kind == "full") "" else "$name ") + if (count == 1L) "reset" else "resets"
+
+    fun usable(plan: Plan) =
+        handle != null ||
+            (kind == "full" &&
+                plan.limits.banked == count &&
+                plan.limits.credits.orEmpty().none { it.handle != null })
+}
+
+internal fun credits(plan: Plan, now: Long): List<ResetCredit> {
+    val grants =
         plan.limits.credits
             ?: listOfNotNull(
                 plan.limits.banked
                     ?.takeIf { it > 0 && plan.agent != "claudecode" }
-                    ?.let { io.github.wilsonwan.whaleshark.protocol.LimitCredit("full", null, it) }
+                    ?.let { LimitCredit("full", null, it) }
             )
-    val counts = linkedMapOf<String, Long>()
-    for (credit in credits) {
-        if (credit.expiresAt != null && credit.expiresAt!! <= now) continue
-        counts[credit.kind] = (counts[credit.kind] ?: 0) + credit.count
-    }
+    val available =
+        grants
+            .filter { it.count > 0 && (it.expiresAt ?: Long.MAX_VALUE) > now }
+            .sortedBy { it.expiresAt ?: Long.MAX_VALUE }
+            .groupBy { it.kind }
     return listOf("session", "weekly", "fable", "full").mapNotNull { kind ->
-        val count = counts[kind] ?: return@mapNotNull null
-        val name =
-            when (kind) {
-                "full" -> ""
-                "session" -> "5h "
-                "weekly" -> "weekly "
-                else -> "Fable "
-            }
-        "$count ${name}reset" + if (count == 1L) "" else "s"
+        val group = available[kind] ?: return@mapNotNull null
+        ResetCredit(
+            kind,
+            group.groupBy { it.expiresAt }.mapValues { (_, batch) -> batch.sumOf { it.count } },
+            group.firstNotNullOfOrNull { it.handle },
+        )
     }
 }

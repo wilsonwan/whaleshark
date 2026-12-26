@@ -66,6 +66,7 @@ export const agentUpdatesFeature = "agent-updates";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeSinceLookFeature = "forge-since-look";
+export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
@@ -212,6 +213,7 @@ export const supportedFeatures: readonly string[] = [
   computerUseFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
+  resetIdFeature,
 ];
 
 /**
@@ -474,6 +476,7 @@ export const serverFeatures: readonly string[] = [
   computerUseFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
+  resetIdFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

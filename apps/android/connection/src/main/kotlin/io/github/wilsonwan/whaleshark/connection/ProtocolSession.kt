@@ -88,6 +88,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
+import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
@@ -191,6 +192,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         COMPUTER_USE,
         AGENT_UPDATES,
         ARCHIVE_AFTER_MERGE,
+        RESET_ID,
         Guests.FEATURE,
         GUEST_NOTICES,
         Guests.LOANS,

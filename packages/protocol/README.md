@@ -3150,6 +3150,11 @@ Only a person can request `usage.spendReset` with an `agent` that offers
 the reset was spent but the refresh failed. A `failed` error means the
 operation itself failed. Never retry a spend automatically.
 
+With `reset-id`, send the entry's single-use `resetId` and the account's
+`accountKey` with the confirmation. A spend invalidates that reading for
+all clients on the server, even if its answer is lost. Read limits again
+before offering another confirmation.
+
 An agent with `limitStop` can mark a failed `turn-end` with `limit` holding
 `resetsAt`. The session's `limitWait` gives that time and the action
 `continue`, `snooze` or `none`. With an unknown time the value is null for

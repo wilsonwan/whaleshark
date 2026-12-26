@@ -97,9 +97,9 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
     state: "ok",
     limits: { banked: 0 },
   });
-  expect(calls()).toHaveLength(3);
+  expect(calls()).toHaveLength(4);
   for (const [index, call] of calls().entries()) {
-    const spend = index === 1;
+    const spend = index === 2;
     expect(call).toMatchObject({
       folder: expect.stringContaining(home),
       permissions: 0o700,
@@ -125,6 +125,19 @@ test("reads in isolation alongside a session, spends once and reads afresh", asy
   expect(
     readFileSync(join(dataDir, "logs", "agents.log"), "utf8").includes("private account"),
   ).toBe(false);
+});
+
+test("a confirmed reset forwards the shared provider request ID", async () => {
+  const { adapter, env, cache } = setup();
+  const id = "8c3d4055-a87d-852f-8304-e303890c1351";
+  await adapter.spendReset!(
+    { clean: plainText, env, signal: new AbortController().signal },
+    undefined,
+    undefined,
+    id,
+  );
+  expect(calls()[0]?.params.idempotencyKey).toBe(id);
+  await cache.close();
 });
 
 test("signed out, Codex keeps the capabilities but cannot read or spend", async () => {

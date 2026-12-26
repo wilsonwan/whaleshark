@@ -1693,15 +1693,21 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
-    "usage.limits": async (params) => {
-      const { agents } = await limits.list(params.refresh);
+    "usage.limits": async (params, call) => {
+      const { agents } = await limits.list(params.refresh, call.transfers);
       return {
         agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
       };
     },
-    "usage.spendReset": async (params) =>
+    "usage.spendReset": async (params, call) =>
       planForClient(
-        await limits.spend(params.agent, params.accountKey, params.handle),
+        await limits.spend(
+          params.agent,
+          params.accountKey,
+          params.handle,
+          params.resetId,
+          call.transfers,
+        ),
         params.handle !== undefined,
       ),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),

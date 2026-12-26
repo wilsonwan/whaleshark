@@ -33,6 +33,7 @@ internal val announcedFeatures =
         "computer-use",
         "agent-updates",
         "archive-after-merge",
+        "reset-id",
         "guests",
         "guest-notices",
         "guest-loans",

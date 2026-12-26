@@ -975,6 +975,8 @@ class SessionExamplesTest {
             "schedules.runNow" -> runScheduleNow(p.str("id"))
             "schedules.runs" ->
                 listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
+            "usage.spendReset" ->
+                spendReset(p.str("agent"), p.str("accountKey"), p.str("resetId"), null)
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "computer.use" -> computerUse()
             "record.report" ->
@@ -1295,6 +1297,7 @@ class SessionExamplesTest {
                 "git.writeMessage",
                 "usage.report",
                 "usage.limits",
+                "usage.spendReset",
                 "computer.use",
                 "record.report",
                 "record.export",
@@ -1629,6 +1632,10 @@ class SessionExamplesTest {
                     is FoundPlaces,
                     is PageRead -> compareFields(raw, result)
                     is PageRecord -> compareFields(raw["page"], result)
+                    is AgentLimits -> {
+                        assertEquals(raw.str("agent"), result.agent)
+                        assertEquals(raw.obj("limits").num("banked"), result.limits?.banked)
+                    }
                     is UsageReport -> {
                         compareFigures(raw.obj("totals"), result.totals)
                         val rows = raw.objects("rows")

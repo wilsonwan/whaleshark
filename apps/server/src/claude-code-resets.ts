@@ -304,6 +304,7 @@ export class ClaudeResets {
     signal: AbortSignal,
     handle: string,
     claudeVersion: string | undefined,
+    confirmation?: string,
   ): Promise<void> {
     const userAgent = claudeCodeUserAgent(claudeVersion);
     if (!userAgent) throw new Error("Whaleshark could not read the installed Claude Code version.");
@@ -313,7 +314,7 @@ export class ClaudeResets {
     if (signIn.state === "signed-out") throw new Error(signInAgainText);
     const target = this.#handles.get(handle);
     if (!target || target.signIn !== signIn.key) throw new Error(chooseAgainText);
-    const requestId = this.#requests.get(handle) ?? randomUUID();
+    const requestId = this.#requests.get(handle) ?? confirmation ?? randomUUID();
     this.#requests.set(handle, requestId);
     let answer;
     try {

@@ -103,7 +103,12 @@ export interface AgentAdapter {
    * One attempt per explicit client request. `handle` names a reset from the adapter's last
    * reading, for an adapter that reports one per credit. Reject with a safe diagnostic for people.
    */
-  spendReset?(options: CheckOptions, accountKey?: string, handle?: string): Promise<void>;
+  spendReset?(
+    options: CheckOptions,
+    accountKey?: string,
+    handle?: string,
+    requestId?: string,
+  ): Promise<void>;
   /**
    * How the agent takes Whaleshark's tools: `http` when the adapter can hand its agent an HTTP MCP
    * server with a header. `http-after-proof` permits discovery only until the adapter verifies
