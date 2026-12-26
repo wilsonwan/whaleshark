@@ -76,6 +76,49 @@ class SameSettingsTest : ShellFixture() {
         )
 
     @Test
+    fun onlyTheChosenComputerThatOffersAgentUpdatesGetsTheSetting() = runTest {
+        val agents = buildJsonObject {
+            putJsonArray("agents") {
+                for (id in listOf("first", "second")) add(
+                    setupAgents("outdated", unattended = true, id = id)
+                        .getValue("agents")
+                        .jsonArray
+                        .single()
+                )
+            }
+        }
+        val forge = computer("updateAgents" to JsonPrimitive(false))
+        val kiln = computer("updateAgents" to JsonPrimitive(false))
+        forge.agents = agents
+        kiln.agents = agents
+        kiln.features += "agent-updates"
+        open("forge" to forge, "kiln" to kiln)
+        openSettings("agents")
+        flush()
+        tap("choose-connection")
+        tap("connection-forge")
+        flush()
+        loaded("agent-first")
+        tag("agents-update-all").assertDoesNotExist()
+        tag("update-agents").assertDoesNotExist()
+        tap("choose-connection")
+        tap("connection-kiln")
+        flush()
+        loaded("agents-update-all")
+        tag("update-agents").assertIsOff().performClick()
+        flush()
+        assertEquals(listOf(change("updateAgents" to true)), kiln.updates())
+        tap("agents-update-all")
+        flush()
+        assertEquals(
+            listOf("first", "second").map { change("agent" to it, "action" to "install") },
+            kiln.params("agents.setupStart"),
+        )
+        assertTrue(forge.params("agents.setupStart").isEmpty())
+        assertTrue(forge.updates().isEmpty())
+    }
+
+    @Test
     fun aSettingForAllComputersLeavesTheOneWithItsOwn() = runTest {
         val forge = computer("promptSuggestions" to JsonPrimitive(true))
         val kiln =

@@ -24,6 +24,7 @@ internal val announcedFeatures =
         "missions",
         "start-anew",
         "computer-use",
+        "agent-updates",
         "guests",
         "guest-notices",
         "guest-loans",

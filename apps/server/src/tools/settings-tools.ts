@@ -155,6 +155,7 @@ const values = z
     titleApi: true,
     projectsFolder: true,
     updateByItself: true,
+    updateAgents: true,
     scope: true,
     changed: true,
   })

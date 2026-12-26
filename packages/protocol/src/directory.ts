@@ -708,6 +708,7 @@ export const entityKinds = {
       keepRecord: z.boolean().optional(),
       /** Whether apps may update the server without being asked. Absent from older servers. */
       updateByItself: z.boolean().optional(),
+      updateAgents: z.boolean().optional(),
       /** Absent from older servers. */
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */

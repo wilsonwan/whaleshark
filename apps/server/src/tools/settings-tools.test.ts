@@ -51,6 +51,7 @@ const privateNames = [
   "allowPortForwardStreams",
   "agentPreferences",
   "updateByItself",
+  "updateAgents",
   "onlyModels",
   "titleWriter",
   "titleApi",
@@ -317,7 +318,9 @@ test.each(["default", "widened"])(
         await h.update({ branchPrefix: "new", worktreeSweep: true, [name]: values[name] }),
       ).toEqual(
         refusal(
-          ["titleApi", "projectsFolder", "keepRecord", "updateByItself"].includes(name)
+          ["titleApi", "projectsFolder", "keepRecord", "updateByItself", "updateAgents"].includes(
+            name,
+          )
             ? "invalid_input"
             : "not_allowed",
         ),

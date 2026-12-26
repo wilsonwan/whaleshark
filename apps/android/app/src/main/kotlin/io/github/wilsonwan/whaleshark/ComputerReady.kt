@@ -151,6 +151,7 @@ private fun Agents(sessions: MachineSessions, connection: Connected) {
             it.state == AgentState.MISSING && sessions.setups.installWords(it) == null
         }
     val shown = if (showsAll || found.isEmpty()) found + missing else found
+    UpdateAll(sessions.setups, connection, sessions.setups.updates(shown))
     for (agent in shown) key(agent.id) { AgentRow(sessions, agent, connection) }
     if (shown.size < listed.size)
         Action("More agents", "ready-more-agents", Modifier.padding(horizontal = 16.dp)) {

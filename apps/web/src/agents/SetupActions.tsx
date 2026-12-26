@@ -12,7 +12,7 @@ import type { Selection } from "./SetupDialog";
 
 export function InstallState({ words }: { words: string }) {
   return (
-    <span role="status" className="flex items-center gap-1.5 text-small text-muted">
+    <span role="status" className="flex items-center gap-1.5 text-small text-working">
       <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
       {words}
     </span>

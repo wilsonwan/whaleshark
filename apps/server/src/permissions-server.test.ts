@@ -111,6 +111,7 @@ const defaultSettings = {
   keepAwake: true,
   keepRecord: true,
   updateByItself: true,
+  updateAgents: false,
 };
 
 const sessionCount = async (client: ProtocolClient) =>

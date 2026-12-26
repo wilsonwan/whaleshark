@@ -101,6 +101,7 @@ describe("compatibility", () => {
       "missions",
       "start-anew",
       "computer-use",
+      "agent-updates",
     ]);
   });
 

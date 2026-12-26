@@ -172,6 +172,7 @@ sealed interface EntityData {
         val worktreeSweep: Boolean? = null,
         /** Null for a server that apps never update by themselves. */
         val updateByItself: Boolean? = null,
+        val updateAgents: Boolean? = null,
         val worktreeIdleDays: Int? = null,
         /** Null for a server that forwards no ports. */
         val allowPortForwardStreams: Boolean? = null,
@@ -389,6 +390,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     keepRecord = data.optional("keepRecord", ::readBoolean),
                     worktreeSweep = data.optional("worktreeSweep", ::readBoolean),
                     updateByItself = data.optional("updateByItself", ::readBoolean),
+                    updateAgents = data.optional("updateAgents", ::readBoolean),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),
                     worktreeIdleDays =

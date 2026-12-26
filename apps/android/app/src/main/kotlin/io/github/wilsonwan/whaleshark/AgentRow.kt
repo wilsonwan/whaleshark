@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.protocol.SetupAction.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
@@ -39,8 +40,9 @@ internal fun AgentStatus(agent: Agent, setups: AgentSetups) {
     Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
             if (busy != null) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = muted, strokeWidth = 2.dp)
-                Text(busy, Modifier.testTag("agent-busy-${agent.id}"), color = muted)
+                val working = LocalWhalesharkColors.current[ColorTokens.statusWorking]
+                CircularProgressIndicator(Modifier.size(14.dp), color = working, strokeWidth = 2.dp)
+                Text(busy, Modifier.testTag("agent-busy-${agent.id}"), color = working)
             } else {
                 Text(
                     status.words,

@@ -1,17 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { Reply, Result, SetupRun } from "@whaleshark/protocol";
 import type { AgentAdapter } from "../adapter.ts";
 import { Sessions } from "../sessions.ts";
-import { setupConnection, setupHandlers } from "../test-connection.ts";
+import { memoryDatabase, setupConnection, setupHandlers } from "../test-connection.ts";
 import { isRunning, waitUntilGone } from "../test-session-server.ts";
 import { TestClock } from "../test-sessions.ts";
 import { setupAdapter } from "./test-adapter.ts";
 
 type Peer = ReturnType<typeof setupConnection>;
+let db: ReturnType<typeof memoryDatabase>;
 let home: string;
 let clock: TestClock;
 let adapters: AgentAdapter[];
@@ -34,7 +35,9 @@ beforeEach(() => {
         : { state: "ready", version };
     },
   }));
+  db = memoryDatabase();
   handlers = setupHandlers({
+    db,
     adapters,
     home,
     dataDir: join(home, "data"),
@@ -300,3 +303,73 @@ test("a waiting update does not start under a session that began to work meanwhi
 test("an unknown run cannot be stopped", async () => {
   expect((await call(connect(), "Stop", { run: randomUUID() })).error?.code).toBe("not_found");
 });
+
+test.each([false, true])(
+  "daily updates wait for all turns and the app update, continue after failure and remember its version even with a full disk: %s",
+  async (full) => {
+    const peer = connect();
+    const other = connect();
+    const minute = 60_000;
+    const day = 1440 * minute;
+    for (const id of ["a", "b"]) writeFileSync(join(home, id), "old");
+    installer("a", 'echo tried >> "$HOME/tries"; echo unexpected; exit 1');
+    installer("b", 'echo new > "$HOME/b"');
+    installer("c", 'echo new > "$HOME/c"');
+    const busy = vi
+      .spyOn(Sessions.prototype, "hasRunningTurn")
+      .mockImplementation((id) => id === "c");
+    const tick = async (ms = minute) => {
+      clock.advance(ms);
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    try {
+      await tick(day);
+      expect(await listed(peer)).toEqual({ runs: [] });
+      peer.request(++request, "settings.update", { updateAgents: true });
+      await tick();
+      expect(await listed(peer)).toEqual({ runs: [] });
+      busy.mockReturnValue(false);
+      const job = join(home, ".local/share/whaleshark/server/.update");
+      mkdirSync(job, { recursive: true });
+      await tick();
+      expect(await listed(peer)).toEqual({ runs: [] });
+      rmSync(job, { recursive: true });
+      if (full)
+        db.exec(`CREATE TRIGGER full BEFORE INSERT ON settings
+      WHEN NEW.name = 'agentUpdateHistory' AND json_array_length(NEW.value,'$.failures') > 0
+      BEGIN SELECT RAISE(ABORT,'disk full'); END`);
+      await tick();
+      const first = (await listed(other)).runs[0]!;
+      expect(await ended(other, first.id)).toMatchObject({
+        agent: "a",
+        state: "failed",
+        reason: expect.any(String),
+      });
+      busy.mockReturnValue(true);
+      await tick();
+      expect((await listed(peer)).runs).toHaveLength(1);
+      busy.mockReturnValue(false);
+      await tick();
+      const second = (await listed(peer)).runs.find((run) => run.agent === "b")!;
+      expect(await ended(peer, second.id)).toMatchObject({ state: "succeeded" });
+      await tick();
+      expect(existsSync(join(home, "c"))).toBe(false);
+      writeFileSync(join(home, "b"), "old");
+      await tick(day - 5 * minute);
+      expect((await listed(peer)).runs).toMatchObject([
+        { agent: "a", state: "failed", log: "unexpected\n" },
+      ]);
+      expect(readFileSync(join(home, "b"), "utf8")).toBe("old");
+      await tick(2 * minute);
+      const next = (await listed(peer)).runs.find((run) => run.agent === "b")!;
+      expect(await ended(peer, next.id)).toMatchObject({ state: "succeeded" });
+      expect(readFileSync(join(home, "tries"), "utf8")).toBe("tried\n");
+      installer("a", 'echo new > "$HOME/a"');
+      expect(await ended(peer, (await press(peer, "a")).id)).toMatchObject({ state: "succeeded" });
+      await tick(11 * minute);
+      expect((await listed(peer)).runs).toEqual([]);
+    } finally {
+      busy.mockRestore();
+    }
+  },
+);

@@ -73,6 +73,7 @@ export const defaultSettings: SettingsValues = {
   keepAwake: true,
   keepRecord: true,
   updateByItself: true,
+  updateAgents: false,
 };
 
 interface ValueSchema<T> {
@@ -107,6 +108,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   keepAwake: z.boolean(),
   keepRecord: z.boolean(),
   updateByItself: z.boolean(),
+  updateAgents: z.boolean(),
 };
 
 const unloggedValues: ReadonlySet<keyof SettingsValues> = new Set([
@@ -163,6 +165,7 @@ const settingAccess: Record<Name, Rule> = {
   keepAwake: { access: "agent", confirm: true },
   keepRecord: { access: "person", confirm: false },
   updateByItself: { access: "person", confirm: false },
+  updateAgents: { access: "person", confirm: false },
 };
 
 export function settingChange(
