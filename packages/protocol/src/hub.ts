@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hubDeviceListSchema, deviceReportSchema, hubDeviceMethods } from "./hub-devices.ts";
 import {
   listedComputerSchema,
   listedUserSchema,
@@ -229,6 +230,7 @@ const addresses = listedComputerSchema.shape.addresses;
 
 /** A server answers these when it announces the `hub` feature. */
 export const hubMethods = {
+  ...hubDeviceMethods,
   /** Gives the state, and starts sending each change as `hub.changed`. */
   "hub.subscribe": { params: z.object({}), result: hubStateSchema },
   /** Asks a computer for the public half of its key for the chosen hub. It makes one if need be. */
@@ -325,9 +327,11 @@ export const hubMethods = {
     params: z.object({
       member: z.string().regex(/^[0-9a-f]{32}$/),
       notices: z.array(z.unknown()).max(maxHubBatch),
+      devices: deviceReportSchema.optional(),
     }),
     result: z.object({
       state: z.enum(["taken", "gone"]),
+      devices: hubDeviceListSchema.optional(),
       /** Where the hub can be reached now, unless it does not know. */
       addresses: addresses.optional(),
     }),

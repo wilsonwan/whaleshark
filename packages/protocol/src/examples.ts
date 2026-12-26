@@ -775,7 +775,48 @@ const hubKept = hubNotices.map((notice, index) => ({
   notice,
 }));
 const hubEpoch = "Zr0bT5yXv2Lk9Wd3Ha7Qm1";
+const approval = { key: phonePublicKey, name: "Pixel", device: "phone", by: "abcdef123456" };
+const deviceList = {
+  hub: kilnId,
+  seq: 2,
+  devices: [{ ...approval, at: 123 }],
+  removed: [{ key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", seq: 1 }],
+};
+const affected = [{ key: phonePublicKey, name: "Pixel", connected: true }];
+const receipt = { applied: 1, elsewhere: [] };
 const hubExamples = {
+  "hub.devices": {
+    params: [{}],
+    result: [
+      {
+        enabledFor: null,
+        affected: [],
+        list: deviceList,
+        computers: [{ computer: lampId, on: true, ...receipt }],
+      },
+      { enabledFor: kilnId, affected, computers: [] },
+    ],
+  },
+  "hub.approveDevice": { params: [approval], result: [{ seq: 2 }] },
+  "hub.removeDevice": {
+    params: [{ key: phonePublicKey }],
+    result: [{ seq: 3, keyElsewhere: true }],
+  },
+  "hub.switchDevices": {
+    params: [
+      { hub: kilnId, on: true },
+      { hub: kilnId, on: false },
+      { hub: kilnId, on: false, keep: [phonePublicKey] },
+    ],
+    result: [
+      { done: false, affected },
+      { done: true, affected: [] },
+    ],
+  },
+  "hub.deviceComputers": {
+    params: [{}],
+    result: [{ computers: [computerDescriptions[0]!.computer] }],
+  },
   "hub.subscribe": { params: [{}], result: hubStates },
   "hub.key": { params: [{ hub: kilnId }], result: [{ key: phonePublicKey }] },
   "hub.admit": {
@@ -813,10 +854,21 @@ const hubExamples = {
   "hub.take": {
     params: [
       { member: phoneId, notices: hubNotices },
+      {
+        member: phoneId,
+        notices: [],
+        devices: {
+          on: true,
+          wait: true,
+          description: computerDescriptions[1]!.computer,
+          ...receipt,
+        },
+      },
       { member: phoneId, notices: [] },
     ],
     result: [
       { state: "taken", addresses: [{ address: "192.168.1.20", port: 22 }] },
+      { state: "taken", devices: deviceList },
       { state: "taken" },
       { state: "gone" },
     ],

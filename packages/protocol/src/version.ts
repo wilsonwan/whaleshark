@@ -1,3 +1,4 @@
+import { hubDevicesFeature } from "./hub-devices.ts";
 import { sessionMoveFeature } from "./session-move.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
@@ -145,6 +146,7 @@ export const supportedFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubDevicesFeature,
   computerLinksFeature,
   recordFeature,
   diagnosticsFeature,
@@ -261,6 +263,7 @@ export const androidAppName = "whaleshark-android";
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
+ * `hub-devices`: the hub can approve and remove devices for computers that allow it.
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `hub-reach`: it takes `hub.reach`, and with `portForwardStreams` also in use, a client of the hub
  * may open streams to the SSH servers of the computers that joined.
@@ -400,6 +403,7 @@ export const serverFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubDevicesFeature,
   computerLinksFeature,
   hubReachFeature,
   imageReadFeature,

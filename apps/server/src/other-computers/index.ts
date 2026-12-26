@@ -36,6 +36,7 @@ export interface OtherComputersOptions {
 
 export function otherComputers(options: OtherComputersOptions): {
   handlers: OtherComputersHandlers;
+  current(): ListedComputer | null;
   shownChanged(): void;
   /** This computer's own SSH server, at the port at which other devices know it. */
   sshServer(signal: AbortSignal): Promise<SshServer | "blocked" | undefined>;
@@ -68,6 +69,10 @@ export function otherComputers(options: OtherComputersOptions): {
       },
     });
   return {
+    current: () => {
+      description?.refresh();
+      return description?.current ?? null;
+    },
     shownChanged: () => description?.shownChanged(),
     sshServer: async (signal) => description?.sshServer(signal),
     async addresses() {

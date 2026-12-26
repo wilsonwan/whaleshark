@@ -1,3 +1,4 @@
+export { InStepText } from "./InStepLine";
 export { InUseNow } from "./InUseNow";
 export { defaultPermissionMode, keepRecord, newSessionAgent } from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";

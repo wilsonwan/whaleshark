@@ -123,6 +123,7 @@ describe("client connection", () => {
           "github-run-approval",
           "hub",
           "hub-mcp",
+          "hub-devices",
           "computer-links",
           "record",
           "diagnostics",

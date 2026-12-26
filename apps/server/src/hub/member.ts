@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -75,6 +75,8 @@ export class Member {
   readonly #options: MemberOptions;
   readonly #outbox: Outbox;
   readonly #folder: string;
+  readonly #leavingFolder: string;
+  #leaving: AbortController | undefined;
   #hub: string | null = null;
   #isHub = false;
   #key: string | undefined;
@@ -91,6 +93,8 @@ export class Member {
   constructor(options: MemberOptions) {
     this.#options = options;
     this.#folder = join(options.dataDir, "hub");
+    this.#leavingFolder = join(options.dataDir, "hub-leaving");
+    rmSync(this.#leavingFolder, { recursive: true, force: true });
     this.#outbox = new Outbox(options.db);
     options.directory.observeSessions({
       log: options.log,
@@ -130,7 +134,40 @@ export class Member {
     this.#soon();
   }
 
+  withdrawDevices() {
+    const way = this.way;
+    if (!way || !this.#hasKeyFile()) return;
+    this.#endWithdrawal();
+    const folder = this.#leavingFolder;
+    renameSync(this.#folder, folder);
+    const leaving = new AbortController();
+    this.#leaving = leaving;
+    const signal = AbortSignal.any([leaving.signal, AbortSignal.timeout(10000)]);
+    const send = this.#options.deliver ?? deliverOverSsh;
+    void send({ ...way, folder }, [], signal, {
+      on: false,
+      applied: 0,
+      elsewhere: [],
+      description: null,
+    })
+      .catch((error: unknown) => {
+        if (!leaving.signal.aborted)
+          this.#options.log(`Could not withdraw this computer from the hub: ${osReason(error)}`);
+      })
+      .finally(() => {
+        if (this.#leaving === leaving) this.#endWithdrawal();
+      });
+  }
+
+  #endWithdrawal() {
+    if (!this.#leaving) return;
+    this.#leaving.abort();
+    this.#leaving = undefined;
+    rmSync(this.#leavingFolder, { recursive: true, force: true });
+  }
+
   stop(): void {
+    this.#endWithdrawal();
     this.#started = false;
     this.#cancel();
   }

@@ -22,6 +22,7 @@ const otherHome =
   "This server does not use its account's own home folder, so it cannot let phones in.";
 
 export function phoneHandlers(options: PhonesOptions | undefined): {
+  phones?: Phones;
   handlers: PhoneHandlers;
   connected?: NonNullable<Handlers["phoneConnected"]>;
   /** An app said hello on a connection. `phone` names the line it got in with, if there is one. */
@@ -34,6 +35,7 @@ export function phoneHandlers(options: PhonesOptions | undefined): {
   const phones = new Phones(options);
   phones.start();
   return {
+    phones,
     connected: (id, cut) => phones.connected(id, cut),
     greeted: (peer) => {
       if (peer.phone === undefined) greetedByHand(byHand, peer);

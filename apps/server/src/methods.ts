@@ -1350,6 +1350,7 @@ function serverHandlers(
   });
   parts.machine.follow(() => others.shownChanged());
   parts.onStop(async () => others.stop());
+  const deviceHandlers = hub.useDevices(phones.phones, () => others.current());
   hub.tellAddresses(() => others.addresses());
   others.onChanged(
     hub.serveReach({
@@ -1540,6 +1541,7 @@ function serverHandlers(
     ...phones.handlers,
     ...others.handlers,
     ...hub.handlers,
+    ...deviceHandlers,
     ...computerLinks.handlers,
     ...(transfers?.handlers ?? noMoves),
     offersSessionMoves: () => transfers !== undefined,

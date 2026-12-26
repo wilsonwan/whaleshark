@@ -1,10 +1,22 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
-import type { HubNotice, ParsedParams } from "@whaleshark/protocol";
+import {
+  maxFrameLength,
+  type HubDeviceList,
+  type DeviceReport,
+  type HubNotice,
+  type ParsedParams,
+} from "@whaleshark/protocol";
 import { isSystemError } from "../exit.ts";
 import { lineCommand } from "./line-command.ts";
-import { hubTakeLine, readHubAddresses, readHubTakeLine, type HubTakeState } from "./program.ts";
+import {
+  hubTakeLine,
+  readHubDevices,
+  readHubAddresses,
+  readHubTakeLine,
+  type HubTakeState,
+} from "./program.ts";
 import { SshErrors, type SshFailure } from "./ssh-errors.ts";
 
 /** How a computer reaches its hub, and the host keys it accepts there. */
@@ -16,6 +28,7 @@ type Address = Way["addresses"][number];
 
 /** The way with the folder that holds this computer's key for the hub. */
 export interface WayToHub extends Pick<Way, "user" | "addresses"> {
+  devices?: (list: HubDeviceList) => void;
   folder: string;
   /** Hears at which address the hub was. */
   worked?: ((address: Address) => void) | undefined;
@@ -155,7 +168,7 @@ function run(
     let output = "";
     const started = (child: ChildProcessWithoutNullStreams) => {
       child.stdout.setEncoding("utf8").on("data", (text: string) => {
-        output = (output + text).slice(-maxOutputBytes);
+        output = (output + text).slice(way.devices ? -maxFrameLength : -maxOutputBytes);
       });
       child.stdin.end(input);
     };
@@ -163,6 +176,10 @@ function run(
       const state = readHubTakeLine(output);
       const addresses = state === "taken" ? readHubAddresses(output) : undefined;
       if (addresses) way.told?.(addresses);
+      if (state === "taken" && way.devices) {
+        const list = readHubDevices(output);
+        if (list) way.devices(list);
+      }
       if (state) resolve(state === "invalid" ? "failed" : state);
       else resolve(code === 255 || code === null ? failure : "failed");
     };
@@ -265,8 +282,9 @@ export async function deliver(
   way: WayToHub,
   notices: readonly HubNotice[],
   signal: AbortSignal,
+  devices?: DeviceReport,
 ): Promise<Delivery> {
-  const input = `${JSON.stringify({ notices })}\n`;
+  const input = `${JSON.stringify({ notices, devices })}\n`;
   const { state: delivery } = await atEachAddress(
     way,
     async (address, connectSeconds) => {
