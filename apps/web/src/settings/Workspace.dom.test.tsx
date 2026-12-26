@@ -6,6 +6,7 @@ import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { deferred } from "../test/agents";
 import { project, session } from "../test/sessions";
 import { folder } from "../sessions/mock-folders";
 import { sampleBases } from "../sessions/mock-worktrees";
@@ -177,6 +178,28 @@ describe("Projects page", () => {
       const panel = within(await within(dialog).findByRole("group", { name: "Variables" }));
       return { source, user, panel };
     }
+
+    test("a variable's name and value stay unchanged while saving", async () => {
+      const { source, user, panel } = await showVariables([{ name: "MODE", value: "old" }]);
+      const reply = deferred<void>();
+      const save = source.setProjectVariables;
+      vi.spyOn(source, "setProjectVariables").mockImplementationOnce(async (...args) => {
+        await reply.promise;
+        return save(...args);
+      });
+      await user.click(panel.getByRole("button", { name: "Edit MODE" }));
+      const value = panel.getByLabelText<HTMLInputElement>("Value");
+      const name = panel.getByLabelText<HTMLInputElement>("Name");
+      await user.clear(value);
+      await user.type(value, "new");
+      await user.click(panel.getByRole("button", { name: "Save" }));
+      await user.type(value, "er");
+      await user.type(name, "_NEXT");
+      expect([value.value, name.value]).toEqual(["new", "MODE"]);
+      await act(async () => reply.resolve());
+      expect(panel.queryByRole("form")).toBeNull();
+      expect(panel.getByText("new")).toBeTruthy();
+    });
 
     test("a secret is kept until the value in its place is saved", async () => {
       const { source, user, panel } = await showVariables([{ name: "API_TOKEN", secret: true }]);

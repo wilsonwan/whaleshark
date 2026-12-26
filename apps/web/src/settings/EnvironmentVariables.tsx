@@ -220,7 +220,7 @@ export function EnvironmentVariables({
               Name
               <Input
                 value={draft.name}
-                readOnly={draft.editing !== null && "secret" in draft.editing}
+                readOnly={busy || (draft.editing !== null && "secret" in draft.editing)}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(event) => setDraft({ ...draft, name: event.target.value })}
@@ -231,6 +231,7 @@ export function EnvironmentVariables({
               <Input
                 type={draft.secret ? "password" : "text"}
                 value={draft.value}
+                readOnly={busy}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(event) => setDraft({ ...draft, value: event.target.value })}
