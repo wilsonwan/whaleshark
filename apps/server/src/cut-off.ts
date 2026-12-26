@@ -91,10 +91,15 @@ export const cutOffNotice = (cut: CutOff) =>
     maxNoticeLength,
   );
 
-const byAgent = new Set<string | undefined>(["agent", "thinking", "tool", "subagent", "request"]);
+const byAgent = new Set<string | undefined>(["agent", "thinking", "tool", "subagent"]);
+
+function agentRequest(item: CutItem) {
+  return item.kind === "request" && item.details?.kind !== "trust";
+}
 
 interface CutItem {
   seq?: number;
+  details?: { kind?: string };
   kind?: string;
   text?: string;
   startsTurn?: boolean;
@@ -122,14 +127,16 @@ export function lastTurn(
   const start = items.findLastIndex(({ kind, startsTurn }) => kind === "user" || startsTurn);
   const asked = items
     .slice(Math.max(start, 0))
-    .some(({ kind, outcome }) => kind === "request" && outcome === "cancelled");
+    .some((item) => agentRequest(item) && item.outcome === "cancelled");
   const from = items.findLastIndex(({ kind }) => kind === "user");
   const message = items[from];
   const isAnswered = items
     .slice(from)
     .some(
-      ({ kind, outcome }) =>
-        byAgent.has(kind) || (kind === "turn-end" && outcome !== "interrupted"),
+      (item) =>
+        byAgent.has(item.kind) ||
+        agentRequest(item) ||
+        (item.kind === "turn-end" && item.outcome !== "interrupted"),
     );
   if (!message || isAnswered) return { asked };
   const attachments = message.attachments?.map(({ id }) => id) ?? [];
@@ -176,6 +183,7 @@ export class CutOffStore {
   /** What was written down of what runs now. */
   #running = new Map<string, CutWork[]>();
   #turns = new Map<string, CutTurn>();
+  #instead = new Map<string, string>();
   #compacting = new Set<string>();
   /** The sessions whose last turn was begun because the server had crashed. */
   #wentOn = new Set<string>();
@@ -205,6 +213,10 @@ export class CutOffStore {
 
   /** Reads what the last run of the server left. */
   load(): void {
+    for (const row of this.#db
+      .prepare("SELECT name, value FROM settings WHERE name GLOB 'instead:*'")
+      .all())
+      this.#instead.set(String(row.name).slice("instead:".length), String(row.value));
     const rows = this.#db
       .prepare("SELECT session_id, works, went_on, turn FROM background_work")
       .all();
@@ -231,8 +243,24 @@ export class CutOffStore {
     }
   }
 
+  deferInstead(session: string, text: string): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)")
+      .run("instead:" + session, text);
+    this.#instead.set(session, text);
+  }
+
+  instead(session: string): string | undefined {
+    return this.#instead.get(session);
+  }
+
+  clearInstead(session: string): void {
+    if (this.#instead.delete(session))
+      this.#db.prepare("DELETE FROM settings WHERE name = ?").run("instead:" + session);
+  }
+
   get sessions(): string[] {
-    return [...new Set([...this.#left.keys(), ...this.#turns.keys()])];
+    return [...new Set([...this.#left.keys(), ...this.#turns.keys(), ...this.#instead.keys()])];
   }
 
   /** Whether something of the session would be cut off now, or was before and is not told yet. */
@@ -269,6 +297,7 @@ export class CutOffStore {
   }
 
   recoverStop(session: string): void {
+    this.clearInstead(session);
     const hadWork = this.#left.delete(session);
     if (this.#turns.get(session) === "goes-on") this.setTurn(session, "told");
     else if (hadWork) this.#write(session);
