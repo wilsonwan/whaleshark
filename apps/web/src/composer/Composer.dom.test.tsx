@@ -510,6 +510,36 @@ describe("the queue", () => {
     await screen.findByRole("list", { name: "Queued messages" });
   }
 
+  test("an older server's queue disappears only when the move succeeds", async () => {
+    const { source } = startQueue([queueEntry("f", "follow-up", "later")]);
+    await openQueue();
+    const target = { computer: crypto.randomUUID(), name: "Home" };
+    const queue = { count: 1, version: 1 };
+    act(() =>
+      source.put({
+        sessions: [
+          session("a", {
+            queue,
+            move: { ...target, step: "failed", reason: "failed", message: "Try again." },
+          }),
+        ],
+      }),
+    );
+    expect(list()).not.toBeNull();
+    act(() =>
+      source.put({
+        sessions: [
+          session("a", {
+            queue,
+            archivedAt: 1,
+            move: { ...target, step: "done", session: "next" },
+          }),
+        ],
+      }),
+    );
+    expect(list()).toBeNull();
+  });
+
   test("shows each kind of entry oldest first with its full text on hover, and the actions and waiting line the session's state and the field allow", async () => {
     const longRow = "x".repeat(rowTextLimit + 50);
     const longFull = `${"y".repeat(fullTextLimit)}tail`;

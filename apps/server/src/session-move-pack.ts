@@ -1,10 +1,60 @@
 import type { RunGit } from "./git-run.ts";
 import type { DatabaseSync } from "node:sqlite";
-import type { ParsedParams, PermissionMode, Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  type ParsedParams,
+  type PermissionMode,
+  type Result,
+} from "@whaleshark/protocol";
+import { isSystemError } from "./exit.ts";
+import { MethodError } from "./method-error.ts";
+
+export const moveProblems = [
+  "pack",
+  "send",
+  "unpack",
+  "repository",
+  "default_branch",
+  "history",
+  "space",
+  "connection",
+  "failed",
+] as const;
+export type MoveCause = (typeof moveProblems)[number];
+export const noHistory = () =>
+  new MoveProblem("The two projects have no commit in common. Choose another folder.", "history");
+const descriptions = {
+  pack: "The code could not be packed.",
+  send: "The session could not be sent.",
+  unpack: "The session could not be unpacked there.",
+  repository: "The repository there is damaged or cannot be read. Check it and try again.",
+  failed: "The move did not finish. Try again.",
+};
+export function moveFailure(
+  error: unknown,
+  kind: keyof typeof descriptions,
+  message: string = descriptions[kind],
+) {
+  if (error instanceof MoveProblem) return error;
+  if (
+    (isSystemError(error) && ["ENOSPC", "EDQUOT"].includes(error.code)) ||
+    (error instanceof MethodError && error.code === errorCode.storageFull)
+  )
+    return new MoveProblem("There is too little space. Free some space and try again.", "space");
+  return new MoveProblem(message, kind);
+}
+
+export const packingFailure = (error: unknown, code: boolean) =>
+  moveFailure(error, "pack", code ? undefined : "The conversation could not be packed.");
 
 /** Safe to show to the person. A retry needs their intervention. */
 export class MoveProblem extends Error {
   override readonly name = "MoveProblem";
+  readonly kind: MoveCause;
+  constructor(message: string, kind: MoveCause = "failed") {
+    super(message);
+    this.kind = kind;
+  }
 }
 
 type Inspection = Result<"sessions.inspectMove">;
@@ -26,6 +76,7 @@ export type MoveOffer = ParsedParams<"sessions.expectMove">;
 
 export interface MovePackingOptions {
   db: DatabaseSync;
+  choose: (wanted: MoveOffer["wanted"]) => Promise<MoveOffer["wanted"] | undefined>;
   agentName: (id: string) => string | undefined;
   log: (line: string) => void;
   git: RunGit;

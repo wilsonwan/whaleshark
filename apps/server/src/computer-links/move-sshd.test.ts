@@ -28,10 +28,32 @@ async function restart(machine: Joined) {
   Object.assign(machine, await machine.launch());
 }
 
+async function startMove(from: Joined, to: Joined, session: string, project: string, cut = false) {
+  const look = await from.app.client.call("sessions.inspectMove", { session });
+  if (look.state !== "ready") throw new Error(JSON.stringify(look));
+  const offer = await to.app.client.call("sessions.expectMove", {
+    session,
+    project,
+    computer: from.computer,
+    bytes: look.bytes,
+    code: true,
+    wanted: { agent: "fake", mode: "ask", model: null, thinkingLevel: null },
+  });
+  if (offer.state !== "ready") throw new Error(JSON.stringify(offer));
+  if (cut) write(to.home, "cut");
+  await from.app.client.call("sessions.startMove", {
+    session,
+    computer: to.computer,
+    ticket: offer.ticket,
+    compareHistory: true,
+    code: true,
+  });
+}
+
 describe.skipIf(withoutSshd)("Move over SSH", { timeout: 90000 }, () => {
   registerPhoneHooks();
   registerReachHooks();
-  test.each(["move", "cut after finish", "different repository", "restart"])(
+  test.each(["move", "return", "cut after finish", "different repository", "restart"])(
     "%s",
     async (scenario) => {
       const env = testGitEnvironment(root);
@@ -88,24 +110,7 @@ describe.skipIf(withoutSshd)("Move over SSH", { timeout: 90000 }, () => {
       await press(desk, hub, { takes: true });
       await linkTo(lamp, desk, hub);
       await lineOpens(lamp, desk);
-      const look = await lamp.app.client.call("sessions.inspectMove", { session });
-      if (look.state !== "ready") throw new Error(JSON.stringify(look));
-      const offer = await desk.app.client.call("sessions.expectMove", {
-        session,
-        project: target,
-        computer: lamp.computer,
-        bytes: look.bytes,
-        code: true,
-        wanted: { agent: "fake", mode: "ask", model: null, thinkingLevel: null },
-      });
-      if (offer.state !== "ready") throw new Error(JSON.stringify(offer));
-      if (scenario === "cut after finish") write(desk.home, "cut");
-      await lamp.app.client.call("sessions.startMove", {
-        session,
-        computer: desk.computer,
-        ticket: offer.ticket,
-        code: true,
-      });
+      await startMove(lamp, desk, session, target, scenario === "cut after finish");
       if (scenario === "cut after finish") {
         await desk.server.waitForLog(/Committed before replying/);
         desk.server.child.kill("SIGKILL");
@@ -120,13 +125,18 @@ describe.skipIf(withoutSshd)("Move over SSH", { timeout: 90000 }, () => {
       expect(snapshot(here)).toEqual(before);
       expect(readFileSync(join(here, ".env"), "utf8")).toBe("ignored");
       if (scenario === "different repository") {
+        expect((await lamp.app.client.call("sessions.queue", { session })).entries).toHaveLength(1);
         expect(await source()).toMatchObject({
           archivedAt: null,
-          move: { step: "failed", message: "The folder there is another repository." },
+          move: {
+            step: "failed",
+            message: "The two projects have no commit in common. Choose another folder.",
+          },
         });
         return;
       }
       if (scenario === "restart") await Promise.all([restart(lamp), restart(desk)]);
+      expect((await lamp.app.client.call("sessions.queue", { session })).entries).toEqual([]);
       const old = await source();
       expect(old.move).toMatchObject({ step: "done" });
       if (old.move?.step !== "done") throw new Error();
@@ -156,6 +166,29 @@ describe.skipIf(withoutSshd)("Move over SSH", { timeout: 90000 }, () => {
         checkMoveFamily({ db: received, dataDir: desk.data }, id, png);
       } finally {
         received.close();
+      }
+      if (scenario === "return") {
+        await press(desk, hub, { uses: true });
+        await press(lamp, hub, { takes: true });
+        await linkTo(desk, lamp, hub);
+        await lineOpens(desk, lamp);
+        await startMove(desk, lamp, id, project);
+        const result = async () =>
+          (await desk.app.client.call("sessions.get", { sessions: [id] })).sessions[0]!.data.move;
+        await expect
+          .poll(result, slow)
+          .toMatchObject({ step: expect.stringMatching(/done|failed/) });
+        const returned = await result();
+        expect(returned).toMatchObject({ step: "done" });
+        if (returned?.step !== "done") throw new Error();
+        const home = await lamp.app.client.call("sessions.worktree", { session: returned.session });
+        expect(home.sessionFolder.startsWith(join(lamp.data, "worktrees") + "/")).toBe(true);
+        expect(snapshot(home.sessionFolder).slice(1)).toEqual(before.slice(1));
+        expect((await desk.app.client.call("sessions.queue", { session: id })).entries).toEqual([]);
+        expect(
+          (await lamp.app.client.call("sessions.queue", { session: returned.session })).entries,
+        ).toMatchObject([{ text: "queue", held: true }]);
+        return;
       }
       const prompt = join(desk.home, "prompt");
       expect(existsSync(prompt)).toBe(false);

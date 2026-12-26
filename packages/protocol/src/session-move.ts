@@ -3,6 +3,7 @@ import { entityIdSchema, plainNameSchema } from "./names.ts";
 import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
 
+export const moveHistoryFeature = "session-move-history";
 export const sessionMoveFeature = "session-move";
 export const maxSessionMoveBytes = 1_000_000_000;
 export const sessionMoveTicketMs = 10 * 60 * 1000;

@@ -35,6 +35,8 @@ import { SessionMovePacking } from "./session-move-packing.ts";
 import { SessionStore } from "./session-store.ts";
 import { setup } from "./sessions-test-support.ts";
 import { memoryDatabase } from "./test-connection.ts";
+import { markFile } from "./worktree-presence.ts";
+import { worktreeFolder } from "./worktrees.ts";
 import { systemSessionClock } from "./timeline.ts";
 
 let root: string;
@@ -60,6 +62,7 @@ function machine(folder: string): MovePackingOptions {
     worktreeFolder: () => folder + "-trees",
     git: gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock }),
     now: () => Date.now(),
+    choose: async (wanted) => wanted,
     agentName: (id) => "Name " + id,
     log: vi.fn(),
     live: () => ({
@@ -639,13 +642,56 @@ async function roundTrip(code = true) {
   return new SessionStore(b.db).session(id)!;
 }
 
-test("only a shared root permits code, including when the sender omitted have", async () => {
+test.each([
+  [true, false],
+  [false, false],
+  [true, true],
+])("a depth-one clone shares a commit with its source (code %s, ahead %s)", async (code, ahead) => {
+  write(source, "file", "second");
+  commitAll(env, source);
+  const shallow = join(root, "shallow");
+  git(env, root, "clone", "-q", "--depth=1", "file://" + source, shallow);
+  b.projectFolder = () => shallow;
+  b.db.prepare("UPDATE projects SET path=?").run(shallow);
+  expect(git(env, shallow, "rev-list", "--count", "HEAD").trim()).toBe("1");
+  if (ahead) {
+    write(source, "file", "third");
+    commitAll(env, source);
+  }
+  const arrived = await roundTrip(code);
+  expect(readFileSync(join(arrived.worktree!.folder, "file"), "utf8")).toBe(
+    ahead ? "third" : "second",
+  );
+});
+
+test("an empty source has no shared history for a manual conversation move", async () => {
+  const empty = join(root, "empty");
+  initRepository(env, empty);
+  a.projectFolder = () => empty;
+  await expect(sender.pack(session, false, await receiver.have("p"))).rejects.toMatchObject({
+    kind: "history",
+    message: expect.stringContaining("no commit in common"),
+  });
+});
+
+test("a malformed Git config is identified at the first space check", async () => {
+  write(target, ".git/config", "[private");
+  await expect(receiver.space("p", 0, true)).rejects.toMatchObject({
+    kind: "repository",
+    message: expect.stringContaining("The repository there is damaged"),
+  });
+});
+
+test("only a shared commit permits code, including when the sender omitted have", async () => {
   git(env, target, "remote", "remove", "origin");
   git(env, target, "switch", "--orphan", "foreign");
   write(target, "file", "unrelated");
   commitAll(env, target);
   git(env, target, "branch", "-D", "main");
-  const problem = { message: "The folder there is another repository.", name: "MoveProblem" };
+  const problem = {
+    message: "The two projects have no commit in common. Choose another folder.",
+    name: "MoveProblem",
+  };
   const packed = await sender.pack(session, true, []);
   await expect(receiver.receive(offer(packed.bytes), packed.stream)).rejects.toMatchObject(problem);
   await expect(sender.pack(session, true, await receiver.have("p"))).rejects.toMatchObject(problem);
@@ -729,7 +775,10 @@ test("without code refuses an unknown remote default instead of using a feature 
   git(env, target, "switch", "-c", "feature");
   write(target, "file", "unrelated");
   commitAll(env, target);
-  await expect(roundTrip(false)).rejects.toThrow("default branch");
+  await expect(roundTrip(false)).rejects.toMatchObject({
+    message: expect.stringContaining("default branch"),
+    kind: "default_branch",
+  });
   expect(git(env, target, "branch", "--list", "session")).toBe("");
 });
 
@@ -881,4 +930,139 @@ test("holds all queue kinds", async () => {
   expect(new SessionStore(b.db).queue(record.id).map((entry) => entry.kind)).toEqual(
     Array(4).fill("held"),
   );
+});
+
+test("moves clean default worktrees there and back and carries new files on the next move", async () => {
+  a.worktreeFolder = () => worktreeFolder(null, a.dataDir);
+  b.worktreeFolder = () => worktreeFolder(null, b.dataDir);
+  const there = await roundTrip();
+  const back = await receiver.pack(there.id, true, await sender.have("p"));
+  await sender.receive({ ...offer(back.bytes), session: there.id }, back.stream);
+  const home = new SessionStore(a.db).session(await sender.finish("ticket-id"))!;
+  expect(readFileSync(join(home.worktree!.folder, "file"), "utf8")).toBe("first");
+  write(home.worktree!.folder, "extra", "more");
+  const again = await sender.pack(home.id, true, await receiver.have("p"));
+  await receiver.receive({ ...offer(again.bytes), id: "again", session: home.id }, again.stream);
+  const last = new SessionStore(b.db).session(await receiver.finish("again"))!;
+  expect(readFileSync(join(last.worktree!.folder, "extra"), "utf8")).toBe("more");
+});
+
+test.each(["direct", "linked", "worktrees"])(
+  "refuses a project inside server data (%s)",
+  async (kind) => {
+    const folder = join(a.dataDir, kind, "repo");
+    mkdirSync(folder, { recursive: true });
+    git(env, root, "clone", "-q", source, folder);
+    const alias = join(root, "alias");
+    symlinkSync(folder, alias);
+    a.projectFolder = () => (kind === "linked" ? alias : folder);
+    expect(await sender.look(session)).toMatchObject({
+      repository: { problem: expect.any(String) },
+    });
+    await expect(sender.pack(session, true, [])).rejects.toMatchObject({ name: "MoveProblem" });
+  },
+);
+
+test("the new worktree index is fresh before the first look", async () => {
+  const there = await roundTrip();
+  expect(git(env, there.worktree!.folder, "diff-files", "--name-only")).toBe("");
+  expect(await receiver.look(there.id)).toMatchObject({ repository: { changed: 0 } });
+});
+
+test("looking past stale file times leaves the original index alone", async () => {
+  git(
+    env,
+    source,
+    "update-index",
+    "--cacheinfo",
+    "100644",
+    git(env, source, "rev-parse", "HEAD:file").trim(),
+    "file",
+  );
+  const before = readFileSync(join(source, ".git/index"));
+  write(source, "file", "first");
+  expect(await sender.look(session)).toMatchObject({ repository: { changed: 0 } });
+  expect(readFileSync(join(source, ".git/index"))).toEqual(before);
+});
+
+test.each([
+  ["small", "high"],
+  ["small", null],
+  [null, null],
+])(
+  "checks a finished child's model and level on arrival (%s, %s)",
+  async (model, thinkingLevel) => {
+    addMoveFamily(a, "p");
+    a.db.exec("UPDATE sessions SET model='small',thinking_level='high' WHERE id='child'");
+    const choose = vi.fn(async (wanted: IncomingMove["chosen"]) => ({
+      ...wanted,
+      model,
+      thinkingLevel,
+    }));
+    b.choose = choose;
+    const root = await roundTrip(false);
+    const store = new SessionStore(b.db);
+    expect(choose).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: "fake", model: "small", thinkingLevel: "high" }),
+    );
+    expect(store.session(store.runChild(root.id, "run")!)).toMatchObject({ model, thinkingLevel });
+  },
+);
+
+test("a broken destination history is reported without Git output", async () => {
+  write(target, ".git/refs/heads/main", "f".repeat(40) + "\n");
+  await expect(receiver.have("p")).rejects.toThrow("The repository there is damaged");
+});
+
+test("manual conversation moves compare the source history without sending code", async () => {
+  const have = await receiver.have("p");
+  await expect(sender.pack(session, false, ["f".repeat(40)])).rejects.toThrow(
+    "no commit in common",
+  );
+  const packed = await sender.pack(session, false, have);
+  await receiver.receive(offer(packed.bytes, false), packed.stream);
+  expect(await receiver.finish("ticket-id")).toBeTruthy();
+});
+
+test("a corrupt blob in a shared commit identifies the damaged destination", async () => {
+  const oid = git(env, target, "rev-parse", "HEAD:file").trim();
+  rmSync(join(target, ".git/objects", oid.slice(0, 2), oid.slice(2)));
+  write(target, ".git/objects/" + oid.slice(0, 2) + "/" + oid.slice(2), "broken");
+  await expect(roundTrip()).rejects.toThrow("The repository there is damaged");
+});
+
+test("a recorded worktree redirected into another data folder cannot be packed", async () => {
+  b.worktreeFolder = () => worktreeFolder(null, b.dataDir);
+  const there = await roundTrip();
+  const folder = there.worktree!.folder;
+  const other = join(b.dataDir, "elsewhere");
+  git(env, root, "clone", "-q", source, other);
+  rmSync(folder, { recursive: true });
+  symlinkSync(other, folder);
+  await expect(receiver.pack(there.id, true, [])).rejects.toMatchObject({ name: "MoveProblem" });
+});
+
+test("Git running out of room during packing gives a space problem", async () => {
+  const run = a.git;
+  a.git = async (command) =>
+    command.args.includes("write-tree")
+      ? {
+          stdout: Buffer.alloc(0),
+          stderr: "fatal: private: No space left on device",
+          code: 128,
+          cut: false,
+        }
+      : run(command);
+  await expect(sender.pack(session, true, [])).rejects.toMatchObject({ kind: "space" });
+});
+
+test("a worktree whose ownership mark was replaced by a link stays out of the move", async () => {
+  b.worktreeFolder = () => worktreeFolder(null, b.dataDir);
+  const there = await roundTrip();
+  const metadata = git(env, there.worktree!.folder, "rev-parse", "--absolute-git-dir").trim();
+  const mark = join(metadata, markFile);
+  rmSync(mark);
+  write(root, "copy", there.worktree!.id);
+  symlinkSync(join(root, "copy"), mark);
+  await expect(receiver.pack(there.id, true, [])).rejects.toMatchObject({ name: "MoveProblem" });
 });

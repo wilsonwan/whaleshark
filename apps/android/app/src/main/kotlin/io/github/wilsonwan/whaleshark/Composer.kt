@@ -292,7 +292,8 @@ internal fun Composer(
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)
         }
-        if (!asking) WaitingMessages(controls, session, connection, agent, room)
+        if (!asking && session.move !is SessionMove.Done)
+            WaitingMessages(controls, session, connection, agent, room)
         if (!asking) HeldMessages(controls, queue, room)
         if (connection == null) WaitingForConnection()
         controls.conversation?.let { ConversationBar(it) }

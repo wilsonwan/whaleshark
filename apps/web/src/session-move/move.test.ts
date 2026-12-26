@@ -118,3 +118,19 @@ test("without a remote, only folders with the same name are candidates", () => {
   const candidates = [folder, { ...folder, name: "other" }, ...folders];
   expect(destination(here, desk, project, candidates, undefined, true).folders).toEqual([folder]);
 });
+
+test("an SSH address and a local clone with the same name need an explicit choice", () => {
+  const source = { ...laptop, sharedKey: undefined, address: "git@example.org:team/demo.git" };
+  const local = { ...source, id: "local", machine: desk.id, address: undefined };
+  const manual = destination(
+    here,
+    desk,
+    source,
+    [local, { ...local, id: "none", withoutFolder: true }],
+    undefined,
+    true,
+    true,
+  );
+  expect(manual).toEqual({ folders: [local], manual: true });
+  expect(destination(here, desk, source, [local], undefined, true, false).action).toBe("folder");
+});

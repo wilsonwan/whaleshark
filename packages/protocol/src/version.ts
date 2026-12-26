@@ -1,5 +1,5 @@
 import { hubDevicesFeature } from "./hub-devices.ts";
-import { sessionMoveFeature } from "./session-move.ts";
+import { moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
@@ -209,6 +209,7 @@ export const supportedFeatures: readonly string[] = [
   suggestNameFeature,
   deleteSessionFeature,
   sessionMoveFeature,
+  moveHistoryFeature,
   missionsFeature,
   missionEditsFeature,
   startAnewFeature,
@@ -346,6 +347,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
@@ -474,6 +476,7 @@ export const serverFeatures: readonly string[] = [
   manualWakeFeature,
   suggestNameFeature,
   sessionMoveFeature,
+  moveHistoryFeature,
   deleteSessionFeature,
   missionsFeature,
   missionEditsFeature,

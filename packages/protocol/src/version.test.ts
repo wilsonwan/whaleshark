@@ -121,6 +121,7 @@ describe("compatibility", () => {
       "manual-wake",
       "suggest-name",
       "session-move",
+      "session-move-history",
       "delete-session",
       "missions",
       "mission-edits",

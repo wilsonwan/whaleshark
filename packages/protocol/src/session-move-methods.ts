@@ -59,7 +59,10 @@ export const sessionMoveMethods = {
       z.object({ state: z.literal("ready"), ticket, expires: safeCount(), chosen: choice }),
     ]),
   },
-  "sessions.startMove": { params: route.extend({ ticket }), result: z.object({}) },
+  "sessions.startMove": {
+    params: route.extend({ ticket, compareHistory: z.boolean().optional() }),
+    result: z.object({}),
+  },
   "sessions.stopMove": control,
   "sessions.reclaimMove": control,
 };

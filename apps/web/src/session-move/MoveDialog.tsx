@@ -1,4 +1,4 @@
-import { maxSessionMoveBytes } from "@whaleshark/protocol";
+import { maxSessionMoveBytes, moveHistoryFeature } from "@whaleshark/protocol";
 import { useEffect, useState, useSyncExternalStore, useEffectEvent } from "react";
 import { isOff, openAgentSettings, states } from "../agents";
 import { draftFor, sizeText } from "../composer";
@@ -8,6 +8,7 @@ import { useMachinesStore } from "../machines";
 import { isPermissionMode } from "../permissions";
 import {
   useSource,
+  hasFeature,
   type Agent,
   type SourceState,
   type SessionSource,
@@ -137,7 +138,13 @@ export function MoveDialog({
   ]
     .filter(Boolean)
     .join(" ");
-  const origin = state.machines.find((m) => m.id === session.machine)?.serverId;
+  const here = state.machines.find((m) => m.id === session.machine);
+  const origin = here?.serverId;
+  const compare =
+    here &&
+    hasFeature(here.connection, moveHistoryFeature) &&
+    typeof inspection === "object" &&
+    !!inspection.repository;
   const project = state.projects.find((p) => p.id === session.project);
   const local = splitId(id)?.id;
   useEffect(() => {
@@ -160,7 +167,7 @@ export function MoveDialog({
     const target = source.forMachine?.(machine.id);
     const match =
       origin && project
-        ? destination(origin, machine, project, state.projects, links?.states, sample)
+        ? destination(origin, machine, project, state.projects, links?.states, sample, compare)
         : { reason: "Not connected" };
     const preferences = target?.getState()?.settings?.agentPreferences;
     const all = target && lists.get(target)?.filter((a) => !isOff(preferences, a.id));
@@ -192,7 +199,7 @@ export function MoveDialog({
   const folders = selected?.folders ?? [];
   const place = folder
     ? folders.find((p) => p.id === folder)?.id
-    : folders.length === 1
+    : !selected?.manual && folders.length === 1
       ? folders[0]?.id
       : undefined;
   if (!folder && place) setFolder(place);
@@ -208,19 +215,25 @@ export function MoveDialog({
     info && !over && place && chosen && origin && computer && local
       ? () =>
           submit({ computer, folder: place, agent: chosen, code }, () =>
-            beginMove(source, session, computer, {
-              session: local,
-              computer: origin,
-              project: place,
-              code,
-              bytes: info.bytes,
-              wanted: {
-                agent: chosen,
-                mode: mode && isPermissionMode(mode) ? mode : "ask",
-                model: same ? model : null,
-                thinkingLevel: same ? thinkingLevel : null,
+            beginMove(
+              source,
+              session,
+              computer,
+              {
+                session: local,
+                computer: origin,
+                project: place,
+                code,
+                bytes: info.bytes,
+                wanted: {
+                  agent: chosen,
+                  mode: mode && isPermissionMode(mode) ? mode : "ask",
+                  model: same ? model : null,
+                  thinkingLevel: same ? thinkingLevel : null,
+                },
               },
-            }),
+              selected?.manual,
+            ),
           )
       : undefined;
   return (
@@ -291,7 +304,8 @@ export function MoveDialog({
               </button>
             );
           })}
-          {(folders.length > 1 || (folders.length === 1 && !place)) && (
+          {selected?.manual && <p>We’ll compare Git histories first.</p>}
+          {(selected?.manual || folders.length > 1 || (folders.length === 1 && !place)) && (
             <Select
               aria-label="Folder"
               placeholder="Choose a folder"

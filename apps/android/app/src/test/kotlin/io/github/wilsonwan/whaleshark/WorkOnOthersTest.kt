@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.LinkSwitch
 import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -134,7 +135,8 @@ class WorkOnOthersTest : ComputersFixture() {
             if (id == LAMP && lampAgents != null) fake.agents = lampAgents
             fake.features += Hub.FEATURE
             if (name != old) fake.features += ComputerLinks.FEATURE
-            if (move != null && name != old) fake.features += SESSION_MOVE
+            if (move != null && name != old)
+                fake.features += listOf(SESSION_MOVE, SESSION_MOVE_HISTORY)
             fake.answers("hub.subscribe") { hubState(id) }
             fake.answers("computerLinks.subscribe") { linkState(id, move != null) }
             fake.answers("computerLinks.switch") { params ->
@@ -385,8 +387,42 @@ class WorkOnOthersTest : ComputersFixture() {
     }
 
     @Test
+    fun chooseEvenOneUnmatchedFolderAndCompareHistory() = runTest {
+        val (source, destination) = moveMenu(listOf(FakeMachine.project("other", path = "/other")))
+        assertTrue(destination.params("sessions.expectMove").isEmpty())
+        compose.onNodeWithText("We’ll compare Git histories first.").assertExists()
+        row("move-folder-other").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("other"),
+            destination.params("sessions.expectMove").single()["project"],
+        )
+        row("confirm-move").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive(true),
+            source.params("sessions.startMove").single()["compareHistory"],
+        )
+    }
+
+    @Test
+    fun aNonGitSessionCanAddItsFolderBesideAnUnrelatedProject() = runTest {
+        val (_, destination) =
+            moveMenu(listOf(FakeMachine.project("other", path = "/other"))) { source, _ ->
+                source.answers("sessions.inspectMove") {
+                    JsonObject(preview() + ("repository" to JsonNull))
+                }
+            }
+        checkAddFolder(destination)
+    }
+
+    @Test
     fun missingFolderLeadsToTheReceivingComputer() = runTest {
         val (_, destination) = moveMenu(emptyList())
+        checkAddFolder(destination)
+    }
+
+    private fun TestScope.checkAddFolder(destination: FakeMachine) {
         tag("move-to-Lamp").assertIsNotEnabled()
         row("move-add-Lamp").performClick()
         settle()

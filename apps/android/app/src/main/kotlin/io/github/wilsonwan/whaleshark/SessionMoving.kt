@@ -59,13 +59,25 @@ internal class SessionMoving(private val machine: MachineSessions) {
 
     fun visible(id: String, move: SessionMove?) = move?.takeUnless { it == dismissed[id] }
 
-    fun start(connection: Connected, id: String, selection: MoveSelection, ticket: MoveTicket) {
+    fun start(
+        connection: Connected,
+        id: String,
+        selection: MoveSelection,
+        ticket: MoveTicket,
+        compareHistory: Boolean = false,
+    ) {
         selections[id] = selection
         dismissed.remove(id)
         submit(
             connection,
             id,
-            SessionMoves.start(id, selection.computer, ticket.ticket, selection.code),
+            SessionMoves.start(
+                id,
+                selection.computer,
+                ticket.ticket,
+                selection.code,
+                compareHistory,
+            ),
         )
     }
 

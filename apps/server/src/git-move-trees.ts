@@ -193,7 +193,7 @@ export async function inspect(
   git: MoveGit,
   source: Located,
   commit: string,
-  dataDir: string,
+  dataDir: string | null,
   files: MoveFiles,
   conversions: readonly [string, BlobEntry][] = [],
 ) {
@@ -216,7 +216,7 @@ export async function inspect(
       !isGitPath(path) ||
       !path.startsWith(prefix) ||
       index.has(path) ||
-      (git.cwd === source.root && isInside(join(git.cwd, path), dataDir))
+      (git.cwd === source.root && dataDir && isInside(join(git.cwd, path), dataDir))
     )
       throw unsafe();
     const bytes = await files.size(git.cwd, path);
@@ -239,7 +239,7 @@ export async function inspect(
     const absolute = join(git.cwd, path);
     if (
       git.cwd === source.root &&
-      [dataDir, source.common, source.gitDir].some((folder) => isInside(absolute, folder))
+      [dataDir, source.common, source.gitDir].some((folder) => folder && isInside(absolute, folder))
     )
       throw unsafe();
     const work =
