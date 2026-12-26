@@ -17,6 +17,18 @@ class ScriptsTest : SetupFixture() {
     }
 
     @Test
+    fun probeFindsTheCurrentVersionWithoutNodeInTheXdgDataFolder() = loopback {
+        val version = fixtureRelease.version
+        val program = File(shell.env.getValue("XDG_DATA_HOME"), "whaleshark/server")
+        assertTrue(program.resolve(version).mkdirs())
+        Files.createSymbolicLink(program.resolve("current").toPath(), Path.of(version))
+        connected {
+            shell.expect("probe")
+            assertEquals(version, probe {}.success().current?.text)
+        }
+    }
+
+    @Test
     fun oneSignInRunsEveryOperationWithIsolatedPrograms() = loopback {
         val steps = mutableListOf<Step>()
         var launches = 0
