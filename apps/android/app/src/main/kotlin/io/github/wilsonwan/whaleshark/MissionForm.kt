@@ -53,7 +53,7 @@ internal fun NewMission(
     val able = sources.filter { it.takesMissions }
     val draft = retain { MissionDraft(originalComputer = able.firstOrNull()?.id) }
     val source = sources.find { it.id == draft.computer }
-    val sessions = source?.takeIf { it.takesMissions }?.sessions
+    val sessions = source?.takeIf { it.takesMissions || it.connected == null }?.sessions
     fun move(id: String) {
         draft.computer = id
         draft.folders = emptyList()

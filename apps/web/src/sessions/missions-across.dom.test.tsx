@@ -97,3 +97,33 @@ test("what a session of a project started on another computer stays inside, and 
   await waitFor(() => expect(stateOf(here, "far")).not.toBe("needs-you"));
   expect(await screen.findByRole("tab", { name: "Now, 2 for you" })).toBeTruthy();
 });
+
+test("a new project stays open when its SSH computer is disconnected and reconnected", async () => {
+  const remote = sshSummary(forgeId, "Forge");
+  const machines = fakeMachines([remote]);
+  const store = createMachinesStore(machines.part);
+  const computer = () => createMockSource({ projects: [project("p1")], sessions: [] });
+  let current = computer();
+  const source = mergedSource(store, () => current);
+  const stop = store.start();
+  onTestFinished(() => {
+    stop();
+    source.close();
+  });
+  const { user } = renderApp({ source: source.root });
+  await machinesConnected(source.root, 1);
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), "Book lessons.");
+  act(() => machines.set([{ ...remote, active: false }]));
+  expect(button("Start").hasAttribute("disabled")).toBe(true);
+  current = computer();
+  act(() => machines.set([remote]));
+  await machinesConnected(source.root, 1);
+  expect(screen.getByDisplayValue("Kite school")).toBeTruthy();
+  expect(screen.getByDisplayValue("Book lessons.")).toBeTruthy();
+  await user.click(button("Start"));
+  await waitFor(() => expect(current.missions!.snapshot().rows.size).toBe(1));
+  expect(await sidebar().findByRole("button", { name: "Kite school" })).toBeTruthy();
+});

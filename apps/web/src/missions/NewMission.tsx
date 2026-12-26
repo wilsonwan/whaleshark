@@ -8,7 +8,6 @@ import {
 import { ChevronRight } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { showView } from "../history";
-import { useNewMachine } from "../new-session";
 import { isPermissionMode, modeItems, type PermissionMode } from "../permissions";
 import { FieldError, Line } from "../schedules";
 import { SourceProvider, splitId, useSource, useSourceState } from "../sessions";
@@ -20,45 +19,38 @@ import { useCall } from "./act";
 import { agentIn, AgentLine, coordinatorProblem, unable, useStartingAgent } from "./AgentLine";
 import { BasicFields, check, type Basics, type Problems } from "./Fields";
 import { Failure } from "./rows";
-import type { Missions } from "../sessions";
 import { WorkFields, type Work } from "./WorkFields";
 
 export function NewMission({
-  open,
+  machine,
+  onComputer,
   machines,
   onClose,
 }: {
-  open: boolean;
+  machine: string;
+  onComputer: (machine: string) => void;
   /** The computers that can have a project. */
   machines: readonly string[];
   onClose: () => void;
 }) {
   const source = useSource();
   const known = useSourceState()?.machines ?? [];
-  const usual = useNewMachine();
-  const [chosen, choose] = useState<string>();
-  const machine = [chosen, usual, machines[0]].find(
-    (id) => id !== undefined && machines.includes(id),
-  );
-  if (!open || machine === undefined) return null;
+  const computers = machines.includes(machine) ? machines : [machine, ...machines];
   const scope = source.forMachine?.(machine) ?? source;
-  const store = scope.missions;
-  if (!store) return null;
   return (
     <SourceProvider source={scope}>
       <NewMissionDialog
         key={machine}
-        store={store}
         machine={machine}
         computers={
-          machines.length > 1
-            ? machines.map((id) => ({
+          computers.length > 1
+            ? computers.map((id) => ({
                 value: id,
                 label: known.find((one) => one.id === id)?.name ?? id,
               }))
             : []
         }
-        onComputer={choose}
+        onComputer={onComputer}
         onClose={onClose}
       />
     </SourceProvider>
@@ -66,13 +58,11 @@ export function NewMission({
 }
 
 function NewMissionDialog({
-  store,
   machine,
   computers,
   onComputer,
   onClose,
 }: {
-  store: Missions;
   machine: string;
   computers: { value: string; label: string }[];
   onComputer: (machine: string) => void;
@@ -98,6 +88,8 @@ function NewMissionDialog({
   const [problems, report] = useState<Problems>({});
   const moreId = useId();
   const titleField = useRef<HTMLInputElement>(null);
+  const store = source.missions;
+  const snapshot = store?.snapshot();
   const { busy, failure, call } = useCall(store);
   const only = projects.length === 1 ? [projects[0]!.id] : [];
   const folders = basics.folders.length ? basics.folders : only;
@@ -152,7 +144,11 @@ function NewMissionDialog({
           <Button variant="quiet" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={busy} onClick={() => void start()}>
+          <Button
+            variant="primary"
+            disabled={busy || snapshot?.connection === undefined || !snapshot.supported}
+            onClick={() => void start()}
+          >
             Start
           </Button>
         </>

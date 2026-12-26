@@ -5,12 +5,13 @@ import { showSession, type SessionSource } from "../sessions";
 import type { MissionMethod, Missions } from "../sessions";
 
 /** Calls the server and keeps what went wrong last, to show it where the button is. */
-export function useCall(store: Missions) {
+export function useCall(store: Missions | undefined) {
   const [state, setState] = useState({ busy: false, failure: "" });
   async function call<M extends MissionMethod>(
     method: M,
     params: Params<M>,
   ): Promise<Result<M> | undefined> {
+    if (!store) return undefined;
     setState({ busy: true, failure: "" });
     try {
       const result = await store.call(method, params);
