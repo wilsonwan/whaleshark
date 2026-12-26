@@ -466,6 +466,64 @@ test("a plan reports the runner's diagnostic for old Git", async () => {
   ]);
 });
 
+test.each(["H", "S"])(
+  "a large tracked listing of %s records keeps only local hidden entries",
+  async (tag) => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" ls-files -v -z "*)
+    "${process.execPath}" -e 'const path = ("x".repeat(225) + "/").repeat(10); for (let i = 0; i < 15000; i++) process.stdout.write("${tag} " + path + i + "\\0")'
+  ;; esac`,
+    );
+    const scene = await open({ environment: { ...env, PATH: pathWith(env, bin) } });
+    const session = await scene.start({ branch: "large" });
+    const { folder } = await scene.details(session);
+    write(folder, "config", "shared");
+    commitAll(env, folder);
+    expect((await scene.call("worktrees.check", { session })).changed.count).toBe(0);
+    git(env, folder, "update-index", "--assume-unchanged", "config");
+    write(folder, "config", "local");
+    expect((await scene.call("worktrees.check", { session })).changed.paths).toEqual(["config"]);
+  },
+);
+
+test.each(["--assume-unchanged", "--skip-worktree"])(
+  "a sweep keeps merged work with local edits hidden by %s",
+  async (flag) => {
+    remoteWithClone();
+    git(env, repo, "remote", "set-head", "origin", "main");
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const session = await scene.start({ branch: "swept" });
+    const { folder } = await scene.details(session);
+    write(folder, "config", "shared");
+    commitAll(env, folder);
+    git(env, repo, "push", "origin", "swept:main");
+    git(env, folder, "update-index", flag, "config");
+    write(folder, "config", "local");
+    clock.jump(15 * 86_400_000);
+    await scene.call("settings.update", { worktreeSweep: true });
+    clock.advance(60_000);
+    await vi.waitFor(
+      () =>
+        expect(scene.logs.some((line) => line.includes("Automatic worktree cleanup removed"))).toBe(
+          true,
+        ),
+      { timeout: 10_000 },
+    );
+    expect((await scene.details(session)).state).toBe("ready");
+    expect(readFileSync(join(folder, "config"), "utf8")).toBe("local");
+    const check = await scene.call("worktrees.check", { session });
+    expect(check.changed).toEqual({ count: 1, paths: ["config"] });
+    write(folder, "config", "another edit");
+    expect((await scene.call("worktrees.check", { session })).fingerprint).not.toBe(
+      check.fingerprint,
+    );
+  },
+);
+
 test("a sweep logs a failed Git removal only once and leaves the session alone", async () => {
   remoteWithClone();
   git(env, repo, "remote", "set-head", "origin", "main");

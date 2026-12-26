@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { likelySecrets } from "../likely-secrets.ts";
-import { hasSecretName } from "../secret-files.ts";
+import { keyPrefixBytes, likelySecrets } from "../likely-secrets.ts";
+import { hasSecretName, isPrivateKey } from "../secret-files.ts";
 import type { GitOutput, RunGit } from "../git-run.ts";
 import type { SessionClock } from "../timeline.ts";
 
@@ -118,7 +118,22 @@ export class FilePoints {
       allowed.map(({ path }) => Buffer.from(path)),
     );
     const secret = new Set(secrets.map((path) => path.toString()));
-    return allowed.filter(({ path }) => !secret.has(path));
+    const safe = allowed.filter(({ path }) => !secret.has(path));
+    const oids = [...new Set(safe.flatMap(({ to }) => (to ? [to.oid] : [])))];
+    const keys = await this.#privateKeys(folder, oids);
+    return safe.filter(({ to }) => !to || !keys.has(to.oid));
+  }
+
+  async #privateKeys(folder: Folder, oids: string[]) {
+    if (oids.length === 0) return new Set<string>();
+    const { stdout } = await this.#run(folder, ["cat-file", "--batch=%(objectsize)"], {
+      bare: true,
+      input: Buffer.from(oids.join("\n") + "\n"),
+      filterStdout: privateKeyFlags(),
+    });
+    if (stdout.length !== oids.length)
+      throw new PointsError("Git has cleaned what the files held then.");
+    return new Set(oids.filter((_, i) => stdout[i] === 1));
   }
 
   /**
@@ -175,7 +190,7 @@ export class FilePoints {
 
   async #index(folder: Folder): Promise<Index> {
     const name = createHash("sha256").update(folder.gitDir).digest("hex").slice(0, 32);
-    return { file: join(this.#indexes, name), filtersOff: await this.#filtersOff(folder) };
+    return { file: join(this.#indexes, `${name}.v2`), filtersOff: await this.#filtersOff(folder) };
   }
 
   #inLine<T>({ gitDir }: Folder, work: () => Promise<T>): Promise<T> {
@@ -201,8 +216,8 @@ export class FilePoints {
   }
 
   async #takeWith(folder: Folder, index: Index, started: boolean): Promise<string> {
-    if (!started) await this.#start(folder, index);
     try {
+      if (!started) await this.#start(folder, index);
       const listed = await this.#run(
         folder,
         ["ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard", "-t"],
@@ -215,9 +230,8 @@ export class FilePoints {
         if (record[0] === 0x3f) news.push(path);
         else known.set(path.toString("latin1"), path);
       }
-      const linked = await behindLinks(folder.root, known.values());
-      if (linked.length > 0) await this.#forgetPaths(folder, index, linked);
-      for (const path of linked) known.delete(path.toString("latin1"));
+      const excluded = await this.#exclude(folder, index, [...known.values()]);
+      for (const path of excluded) known.delete(path.toString("latin1"));
       const { ignored, added } = await this.#ignored(folder, index);
       const behind = new Set(await behindLinks(folder.root, added));
       for (const path of added) if (!behind.has(path)) news.push(path);
@@ -240,15 +254,38 @@ export class FilePoints {
     }
   }
 
-  /** The person's index already knows which files did not change, so that Git need not read them. */
+  /** The person's index lets Git reuse blobs for unchanged files. */
   async #start(folder: Folder, index: Index) {
     await mkdir(this.#indexes, { recursive: true, mode: 0o700 });
     await copyFile(join(folder.gitDir, "index"), index.file).catch(() =>
       this.#run(folder, ["read-tree", "--empty"], { index }),
     );
-    const listed = await this.#run(folder, ["ls-files", "-z"], { index });
-    const secrets = records(listed.stdout).filter((path) => hasSecretName(path.toString("latin1")));
-    if (secrets.length > 0) await this.#forgetPaths(folder, index, secrets);
+    const listed = await this.#run(folder, ["ls-files", "-t", "--stage", "-z"], { index });
+    const paths: Buffer[] = [];
+    const sparse = new Map<Buffer, string>();
+    for (const record of records(listed.stdout)) {
+      const tab = record.indexOf(9);
+      const path = record.subarray(tab + 1);
+      paths.push(path);
+      if (record[0] !== 0x53) continue;
+      const [mode, oid] = record.toString("ascii", 2, tab).split(" ");
+      if (mode !== gitlink && oid) sparse.set(path, oid);
+    }
+    const keys = await this.#privateKeys(folder, [...new Set(sparse.values())]);
+    const excluded = new Set<Buffer>();
+    for (const [path, oid] of sparse) if (keys.has(oid)) excluded.add(path);
+    await this.#exclude(folder, index, paths, excluded);
+  }
+
+  async #exclude(folder: Folder, index: Index, paths: Buffer[], excluded = new Set<Buffer>()) {
+    for (const path of await behindLinks(folder.root, paths)) excluded.add(path);
+    const secrets = await likelySecrets(
+      folder.root,
+      paths.filter((path) => !excluded.has(path)),
+    );
+    for (const path of secrets) excluded.add(path);
+    if (excluded.size > 0) await this.#forgetPaths(folder, index, [...excluded]);
+    return excluded;
   }
 
   async #ignored(folder: Folder, source: Index | string) {
@@ -383,6 +420,7 @@ export class FilePoints {
       maxStdout: maxListBytes,
       overflow: "fail",
       localOnly: true,
+      ...(options.filterStdout && { filterStdout: options.filterStdout }),
       ...(options.index && { indexFile: options.index.file }),
       ...(options.input && { input: options.input }),
     });
@@ -399,11 +437,47 @@ interface Index {
 }
 
 interface RunOptions {
+  filterStdout?: (chunk: Buffer) => Buffer;
   index?: Index;
   input?: Buffer;
   codes?: readonly number[];
   /** Runs in the repository itself, without the working tree. */
   bare?: boolean;
+}
+
+// Git cat-file --batch writes a size line, that many bytes and a newline for each blob.
+function privateKeyFlags() {
+  let header = "";
+  let left = 0;
+  const prefix = Buffer.alloc(keyPrefixBytes);
+  let used = 0;
+  return (chunk: Buffer) => {
+    let at = 0;
+    let flags = 0;
+    while (at < chunk.length && left >= 0) {
+      if (left === 0) {
+        const end = chunk.indexOf(10, at);
+        header += chunk.toString("ascii", at, end === -1 ? chunk.length : end);
+        if (end === -1) break;
+        left = Number(header) + 1;
+        header = "";
+        at = end + 1;
+        if (!Number.isSafeInteger(left) || left < 1) {
+          left = -1;
+          break;
+        }
+      }
+      const length = Math.min(left, chunk.length - at);
+      used += chunk.copy(prefix, used, at, at + Math.min(length, left - 1));
+      at += length;
+      left -= length;
+      if (left === 0) {
+        chunk[flags++] = isPrivateKey(prefix.toString("utf8", 0, used)) ? 1 : 0;
+        used = 0;
+      }
+    }
+    return Buffer.from(chunk.subarray(0, flags));
+  };
 }
 
 const isFile = (path: string) =>

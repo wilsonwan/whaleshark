@@ -1347,6 +1347,20 @@ export class Worktrees {
     });
     if (output.cut) throw new MethodError(errorCode.tooLarge, tooManyChangesMessage);
     checkExit(output, { folders });
+    const tracked = await budget.git({
+      cwd: folder,
+      args: ["ls-files", "-v", "-z"],
+      filterStdout: hiddenTrackedRecords(folder),
+      maxStdout: maxStatusOutputBytes,
+      overflow: "cut",
+    });
+    if (tracked.cut) throw new MethodError(errorCode.tooLarge, tooManyChangesMessage);
+    checkExit(tracked, { folders });
+    const hidden = new Map<string, Buffer>();
+    for (const record of nulRecords(tracked.stdout)) {
+      const path = record.subarray(2);
+      hidden.set(path.toString("latin1"), record);
+    }
     const changed = new PathList();
     const untracked = new PathList();
     const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -1375,11 +1389,18 @@ export class Worktrees {
           throw new MethodError(errorCode.gitFailed, incompleteCheckMessage);
         untracked.add(path);
       } else {
+        hidden.delete(path.toString("latin1"));
         changed.add(path);
         // Git reports replacements separately for both staged and unstaged deletions.
         if ((type === 0x31 || type === 0x32) && record.toString("ascii", 2, 4).includes("D"))
           continue;
       }
+      await this.#hashFile(budget, hash, folder, path, buffer);
+    }
+    for (const record of hidden.values()) {
+      const path = record.subarray(2);
+      changed.add(path);
+      hash.update(record).update("\0");
       await this.#hashFile(budget, hash, folder, path, buffer);
     }
     return { changed: changed.listed(), untracked: untracked.listed() };
@@ -1863,6 +1884,35 @@ function ignoredFolder(listed: ReadonlySet<string>, path: string): boolean {
   return false;
 }
 
+function hiddenTrackedRecords(folder: string) {
+  const root = Buffer.from(folder + "/");
+  let tail = Buffer.alloc(0);
+  return async (chunk: Buffer) => {
+    const data = tail.length ? Buffer.concat([tail, chunk]) : chunk;
+    const end = data.lastIndexOf(0) + 1;
+    tail = Buffer.from(data.subarray(end));
+    // Git uses lowercase for assume-unchanged and S for skip-worktree.
+    const hidden = nulRecords(data).filter((record) =>
+      /[a-zS]/.test(record.toString("ascii", 0, 1)),
+    );
+    const kept: Buffer[] = [];
+    for (let from = 0; from < hidden.length; from += 64) {
+      const batch = hidden.slice(from, from + 64);
+      const present = await Promise.all(
+        batch.map((record) =>
+          record[0] === 0x53
+            ? exists(Buffer.concat([root, record.subarray(2)]))
+            : Promise.resolve(true),
+        ),
+      );
+      for (const [i, record] of batch.entries()) {
+        if (present[i]) kept.push(record, Buffer.alloc(1));
+      }
+    }
+    return Buffer.concat(kept);
+  };
+}
+
 function nulRecords(output: Buffer): Buffer[] {
   const records: Buffer[] = [];
   let start = 0;
@@ -1907,7 +1957,7 @@ async function isFolder(path: string): Promise<boolean> {
   }
 }
 
-async function exists(path: string): Promise<boolean> {
+async function exists(path: string | Buffer): Promise<boolean> {
   try {
     await lstat(path);
     return true;
