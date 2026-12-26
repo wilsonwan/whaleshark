@@ -75,6 +75,7 @@ describe("approvals and permissions through a real server", () => {
       promptSuggestions: true,
       keepAwake: true,
       keepRecord: true,
+      quickReplies: {},
     });
 
     const started = await source.startSession({
@@ -198,6 +199,7 @@ describe("approvals and permissions through a real server", () => {
       promptSuggestions: true,
       keepAwake: true,
       keepRecord: true,
+      quickReplies: {},
     });
   }, 60_000);
 });
