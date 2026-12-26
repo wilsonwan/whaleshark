@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.ListedKey
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -26,6 +27,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 private const val LATHE = "11111111-1111-4111-8111-111111111111"
 private const val KILN = "22222222-2222-4222-8222-222222222222"
@@ -238,13 +241,26 @@ class YourOtherComputersTest : ShellFixture() {
     }
 
     @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
     fun anotherComputerOfTheSameNameIsStillMissing() = runTest {
         val fake = open(listed(KILN, "Kiln"), listed(PRESS, "Kiln"))
         tag("connect-all").performScrollTo().performClick()
         shows(fake)
         letsIn(fake, KILN)
         compose.mainClock.advanceTimeBy(2 * ANSWER_DELAY)
-        tag("same-number").performScrollTo().performClick()
+        val gate = CompletableDeferred<Unit>()
+        app.signIn = {
+            gate.await()
+            SignInResult.Success
+        }
+        val yes = tag("same-number").performScrollTo().fetchSemanticsNode().boundsInRoot
+        connectionPicture("yes")
+        tag("same-number").performClick()
+        awaitNode(hasTestTag("connect-stop"))
+        val cancel = tag("connect-stop").fetchSemanticsNode().boundsInRoot
+        assertTrue(cancel.bottom <= yes.top)
+        connectionPicture("connecting")
+        gate.complete(Unit)
         awaitNode(hasTestTag("connect-again"))
         compose.onNodeWithText("Kiln is connected.").assertExists()
         compose

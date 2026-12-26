@@ -3,7 +3,6 @@ import {
   CallError,
   ClientConnection,
   losesWorkOnRestart,
-  sessionsGoOnFeature,
   settingsEntityId,
   type Entity,
 } from "@whaleshark/protocol";
@@ -14,7 +13,7 @@ export type Work =
       kind: "idle" | "busy";
       version: string;
       updateByItself: boolean | undefined;
-      /** An agent is in the middle of a step, which is worth a short wait. */
+      /** An agent is in the middle of a step. */
       midStep?: boolean;
     }
   /** No server runs. */
@@ -66,10 +65,9 @@ export class WorkWatch {
       this.#read(entities);
       this.#cursor = { epoch, seq };
       if (this.#unreadable) return { kind: "incompatible" };
-      const waitsForSessions = !client.features.includes(sessionsGoOnFeature);
       const other = await otherActivity(client, signal);
       return {
-        kind: other.busy || (waitsForSessions && this.#busy.size > 0) ? "busy" : "idle",
+        kind: other.busy || this.#busy.size > 0 ? "busy" : "idle",
         ...(other.midStep && { midStep: true }),
         version: hello.app.version,
         updateByItself: this.#updateByItself,
@@ -137,7 +135,12 @@ async function otherActivity(client: ClientConnection, signal: AbortSignal) {
   try {
     return await client.call("server.activity", {}, { signal });
   } catch (error) {
-    if (error instanceof CallError && error.failure.kind === "error") return { busy: false };
+    if (
+      error instanceof CallError &&
+      error.failure.kind === "error" &&
+      error.failure.code === "unknown_method"
+    )
+      return { busy: false };
     throw error;
   }
 }

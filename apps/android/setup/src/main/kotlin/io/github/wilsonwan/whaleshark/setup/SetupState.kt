@@ -129,6 +129,7 @@ data class Progress(
     val result: Outcome? = null,
     val changedHostKeys: List<NeedsPersonReason.HostKeyChanged> = emptyList(),
     val refreshFailure: Outcome.Failure? = null,
+    val restarting: Boolean = false,
 )
 
 internal fun MachineState?.tooOld() =

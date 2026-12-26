@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { sessionsGoOnFeature } from "@whaleshark/protocol";
+import { randomBytes } from "node:crypto";
 import type { ServerRelease } from "@whaleshark/server-release";
 import { releaseKind } from "../../../../scripts/release-manifest";
 import type { InstallResult } from "../carried-server";
@@ -28,7 +28,6 @@ import {
   type Facts,
   type Report,
 } from "./probe";
-import type { Activity } from "./directory";
 import type { LeftVersion } from "./left-version";
 import { rollbackResult, type Preview } from "./rollback";
 import {
@@ -117,7 +116,7 @@ type Request = {
   now?: boolean;
 };
 type Seen = Pick<Facts, "update" | "result" | "current">;
-type Waiting = "cancel" | "now" | "elapsed";
+type Waiting = "cancel" | "now" | "idle";
 interface Job {
   linuxSystem?: string;
   target: Target;
@@ -128,6 +127,7 @@ interface Job {
   /** Set until an install on another computer begins to change it. */
   stop?: AbortController;
   cancelled?: boolean;
+  updatePhase?: "installing" | "restarting";
   wake?: (why: Waiting) => void;
   report?: Report;
 }
@@ -157,21 +157,16 @@ function fail(message: string): Reply {
 const tooFull = (place: string, free: number) =>
   `${place} is too full. The server needs ${neededFree / 1024} MB free there, and only ${Math.floor(free / 1024)} MB are. Make room, then try again.`;
 
-/**
- * Whether the sessions there hold an update up. They do not where the server lets them go on after
- * it.
- */
-export function updateActivity({ state, directory }: Target["connection"]): Activity {
-  const { activity } = directory;
-  const goesOn = state.state === "connected" && state.features.includes(sessionsGoOnFeature);
-  return activity === "busy" && goesOn ? "idle" : activity;
+function canProceed(connection: ServerConnection, hurry: boolean) {
+  const { state, directory } = connection;
+  return (
+    directory.activity === "idle" ||
+    (hurry &&
+      directory.activity === "busy" &&
+      state.state === "connected" &&
+      state.features.includes(sessionsGoOnFeature))
+  );
 }
-
-/** Changes whenever the sessions there may have begun something that holds an update up. */
-const updateRevision = ({ state, directory }: Target["connection"]) =>
-  state.state === "connected" && state.features.includes(sessionsGoOnFeature)
-    ? undefined
-    : directory.revision;
 
 function idleProblem({ name, connection }: Target) {
   return connection.directory.activity === "busy"
@@ -179,10 +174,16 @@ function idleProblem({ name, connection }: Target) {
     : `The app cannot tell whether ${name} is idle.`;
 }
 
-export async function serverIdle(connection: ServerConnection) {
+export async function serverBusy(connection: ServerConnection, unsupported?: boolean) {
   const reply = await connection.request("server.activity", {});
-  if (reply.outcome === "error") return reply.code === "unknown_method";
-  return reply.outcome === "result" && (reply.result as { busy: boolean }).busy === false;
+  if (reply.outcome === "error" && reply.code === "unknown_method") return unsupported;
+  if (reply.outcome !== "result") return;
+  const activity = reply.result as { busy: boolean; midStep?: boolean };
+  return activity.midStep || activity.busy;
+}
+
+export async function serverIdle(connection: ServerConnection) {
+  return (await serverBusy(connection, false)) === false;
 }
 
 function needsSystemd({ connection }: Target) {
@@ -201,19 +202,15 @@ function wait(job: Job) {
   return new Promise<Waiting>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
-    let watching = false;
-    async function poll(current: number, since?: number) {
+    async function poll(current: number) {
       const idle = await serverIdle(connection);
       if (current !== generation) return;
-      const start = idle ? (since ?? Date.now()) : undefined;
-      if (start !== undefined && Date.now() - start >= 60_000) return finish("elapsed");
-      timer = setTimeout(() => void poll(current, start), 5_000);
+      if (idle) return finish("idle");
+      timer = setTimeout(() => void poll(current), 2_000);
     }
     function changed() {
-      const isIdle = updateActivity(connection) === "idle";
-      if (isIdle && watching && updateRevision(connection) === undefined) return;
+      const isIdle = connection.directory.activity === "idle";
       clearTimeout(timer);
-      watching = isIdle;
       generation++;
       if (isIdle) void poll(generation);
     }
@@ -344,11 +341,11 @@ export class Setup {
     return target && this.#seen.get(target.signal);
   }
   /** The update that the app itself does there now. */
-  updating(id: string): { waiting: boolean } | undefined {
+  updating(id: string) {
     const job = this.#jobs.get(id);
-    return job && !job.target.signal.aborted && job.request.action === "update"
-      ? { waiting: job.progress.waiting === true }
-      : undefined;
+    if (!job || job.target.signal.aborted || job.request.action !== "update") return;
+    if (job.progress.waiting) return "waiting";
+    return job.updatePhase ?? "preparing";
   }
   /** Asks what became of an update there, without a prompt. */
   look(id: string) {
@@ -405,7 +402,7 @@ export class Setup {
         return cancelled;
       }
       if (job.wake && request.when === "now" && !request.confirmed) {
-        if (updateActivity(connection) !== "idle") return fail(idleProblem(target));
+        if (!canProceed(connection, true)) return fail(idleProblem(target));
         job.wake("now");
         return job.result;
       }
@@ -474,6 +471,7 @@ export class Setup {
 
   #progress(job: Job, step: Step, waiting = false) {
     if (job.target.signal.aborted || job.cancelled) return;
+    if (step === "install") job.updatePhase = "installing";
     job.progress = {
       machine: job.target.id,
       step,
@@ -631,6 +629,10 @@ export class Setup {
   }
   async #refresh(job: Job, retry?: AttemptKind) {
     if (job.signal.aborted) return;
+    if (job.request.action === "update" && job.updatePhase === "installing") {
+      job.updatePhase = "restarting";
+      this.changed(job.target.id);
+    }
     if (retry && !job.target.signInSignal.aborted)
       await this.#options.registry.retry(job.target.id, retry);
     job.report = undefined;
@@ -698,7 +700,7 @@ export class Setup {
           }),
         };
       }
-      const guard = await this.#idle(target, false);
+      const guard = await this.#idle(target);
       try {
         await this.#starting(target, () => this.#rollback(job, "rollback", guard));
         const carried = this.#options.local?.version ?? this.#options.release?.version;
@@ -827,19 +829,20 @@ export class Setup {
     return result;
   }
 
-  /** With `forUpdate`, sessions that go on after it do not count. */
-  async #idle(target: Target, forUpdate: boolean) {
+  async #idle(target: Target, hurry = false) {
     const { connection, signal } = target;
     const { directory } = connection;
     const state = connection.state;
-    const activity = () => (forUpdate ? updateActivity(connection) : directory.activity);
-    const revisionNow = () => (forUpdate ? updateRevision(connection) : directory.revision);
-    const revision = revisionNow();
-    if (state.state !== "connected" || activity() !== "idle" || !(await directory.fresh()))
+    const revision = directory.revision + (directory.activity === "busy" && hurry ? 1 : 0);
+    if (state.state !== "connected" || !canProceed(connection, hurry) || !(await directory.fresh()))
       throw new IdleChanged(idleProblem(target));
     const guard = () => {
       signal.throwIfAborted();
-      if (connection.state !== state || revisionNow() !== revision || activity() !== "idle")
+      if (
+        connection.state !== state ||
+        directory.revision !== revision ||
+        !canProceed(connection, hurry)
+      )
         throw new IdleChanged(idleProblem(target));
     };
     guard();
@@ -864,7 +867,7 @@ export class Setup {
     const waitForIdle = request.when === "idle";
     if (exception !== !!request.confirmed || (exception && (!update || waitForIdle)))
       return fail("The version problem changed. Check again before updating.");
-    if (update && !exception && !waitForIdle && updateActivity(connection) !== "idle")
+    if (update && !exception && !waitForIdle && connection.directory.activity !== "idle")
       return fail(idleProblem(target));
     const info = checked ?? (await this.#probe(job, kind));
     checkChange(info, connection.state, update, request.replace);
@@ -917,7 +920,11 @@ export class Setup {
     if (waitForIdle) return this.#scheduled(job, info, install);
     if (exception) return this.#install(job, install, checkVersion);
     if (update) {
-      const guard = await this.#idle(target, true);
+      if (connection.directory.activity === "busy") {
+        request.when = "idle";
+        return this.#scheduled(job, info, install);
+      }
+      const guard = await this.#idle(target);
       if (!(await serverIdle(connection))) {
         request.when = "idle";
         return this.#scheduled(job, info, install);
@@ -925,7 +932,7 @@ export class Setup {
       return this.#install(job, install, guard);
     }
     if (original.state === "connected" || connection.state.state === "connected")
-      return this.#install(job, install, await this.#idle(target, true));
+      return this.#install(job, install, await this.#idle(target));
     return this.#install(job, installIfStopped, () => {
       if (
         connection.state.state === "connected" ||
@@ -945,7 +952,7 @@ export class Setup {
       const why = await wake;
       if (why === "cancel") return cancelled;
       const state = connection.state;
-      const revision = updateRevision(connection);
+      const revision = connection.directory.revision;
       const cancel = new Promise<Reply>((resolve) => {
         job.wake = (request) => {
           if (request === "cancel") {
@@ -962,7 +969,7 @@ export class Setup {
         job.target = current;
         const latest = await this.#probe(job, "background", true);
         if (job.cancelled) return cancelled;
-        if (state !== connection.state || revision !== updateRevision(connection))
+        if (state !== connection.state || revision !== connection.directory.revision)
           throw new IdleChanged(idleProblem(target));
         const carried = latest.version!;
         if (
@@ -972,7 +979,7 @@ export class Setup {
         checkChange(latest, state, true);
         if (staged.system && latest.system && cpu(staged.system.arch) !== cpu(latest.system.arch))
           return fail("The computer changed. Check again before updating.");
-        const guard = await this.#idle(target, true);
+        const guard = await this.#idle(target, why === "now");
         if (why !== "now" && !(await serverIdle(connection)))
           throw new IdleChanged(idleProblem(target));
         if (job.cancelled) return cancelled;
@@ -982,7 +989,7 @@ export class Setup {
         return await Promise.race([attempt(), cancel]);
       } catch (error) {
         const lost =
-          job.wake && (state !== connection.state || revision !== updateRevision(connection));
+          job.wake && (state !== connection.state || revision !== connection.directory.revision);
         if (signal.aborted || (!lost && !(error instanceof IdleChanged))) throw error;
       } finally {
         job.wake = undefined;

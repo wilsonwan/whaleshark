@@ -207,7 +207,13 @@ test("without access it says where to go, then shows the number, asks for it, an
   await waitFor(() => expect(yes.disabled).toBe(false), { timeout: 2000 });
   await user.keyboard("{Enter}");
   expect(join).toHaveBeenCalledTimes(1);
+  let finish!: (result: JoinResult) => void;
+  join.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
   await user.click(yes);
+  expect(
+    (await within(dialog).findByRole("button", { name: "Cancel" })).classList.contains("mr-auto"),
+  ).toBe(true);
+  await act(async () => finish({ state: "joined", id: "00000000000a" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
   expect(join).toHaveBeenLastCalledWith(kiln, "let-in", expect.any(String));
 });

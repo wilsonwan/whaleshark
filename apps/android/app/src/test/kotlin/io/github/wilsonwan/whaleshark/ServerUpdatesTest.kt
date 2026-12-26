@@ -1,17 +1,30 @@
 package io.github.wilsonwan.whaleshark
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
+import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
+
+internal fun ShellFixture.connectionPicture(name: String) {
+    val folder = File("build/connection-pictures").apply { mkdirs() }
+    val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+    folder.resolve("$name.png").outputStream().use {
+        assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+    }
+}
 
 private val older = UpdateStage.Older(asks = false)
 
@@ -103,17 +116,22 @@ class ServerUpdatesTest : ShellFixture() {
             .performClick()
         tag("server-update-question").assertDoesNotExist()
         assertEquals(listOf("update"), updates.calls)
+        updates.stage.value = UpdateStage.Updating(false, UpdateStage.Phase.PREPARING)
+        text("Getting ready…").assertExists()
+        updates.stage.value = UpdateStage.Waiting(false, false, automatic = true)
+        text("Waits for a quiet moment").assertExists()
         updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
-        text("Updates when its work is done").assertExists()
+        text("Waits for work to finish").assertExists()
         text("Keep the app open.").assertDoesNotExist()
         tag("server-update-m").assertDoesNotExist()
         tap("server-cancel-m")
         assertEquals("cancel", updates.calls.last())
         updates.stage.value = UpdateStage.Updating(keepOpen = false)
-        text("Updating the server…").assertExists()
+        text("Installing…").assertExists()
         tag("server-now-m").assertDoesNotExist()
         tag("server-cancel-m").assertDoesNotExist()
-        updates.stage.value = UpdateStage.Updating(keepOpen = true)
+        updates.stage.value = UpdateStage.Updating(true, UpdateStage.Phase.RESTARTING)
+        text("Starting again…").assertExists()
         text("Keep the app open.").assertExists()
         updates.stage.value = UpdateStage.Failed("There was no room.", asks = false)
         text("The update did not work").assertExists()
@@ -142,9 +160,8 @@ class ServerUpdatesTest : ShellFixture() {
         val lines =
             listOf(
                 older to "Update available",
-                UpdateStage.Waiting(busy = true, keepOpen = true) to
-                    "Updates when its work is done",
-                UpdateStage.Updating(keepOpen = true) to "Updating…",
+                UpdateStage.Waiting(busy = true, keepOpen = true) to "“Paint the shed” needs you",
+                UpdateStage.Updating(keepOpen = true) to "Installing…",
                 UpdateStage.Failed("There was no room.", asks = false) to "Update did not work",
             )
         for ((stage, line) in lines) {
@@ -161,6 +178,7 @@ class ServerUpdatesTest : ShellFixture() {
     }
 
     @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
     fun updateNowAsksOnlyWhileSomethingRunsAndNamesIt() = runTest {
         val updates =
             office(
@@ -169,6 +187,9 @@ class ServerUpdatesTest : ShellFixture() {
             )
         updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
         openSettings("connections")
+        text("Waits for 1 agent to finish").assertExists()
+        assertEquals("Waits for 2 agents to finish", waitingWords(working("a", "b")))
+        connectionPicture("wait")
         tap("server-now-m")
         tag("server-update-question")
             .assertTextEquals("This stops the work in “Paint the shed” on office.")
@@ -190,19 +211,17 @@ class ServerUpdatesTest : ShellFixture() {
     }
 
     @Test
-    fun whereSessionsGoOnNoneIsNamed() = runTest {
+    fun resumableTurnsAreCountedAndNamed() = runTest {
         val updates =
             office(session("a", "Paint the shed", "working"), features = listOf(SESSIONS_GO_ON))
         updates.stage.value = UpdateStage.Waiting(busy = false, keepOpen = false)
         tap("side-sheet-open")
-        tag("open-m").assert(hasText("Waits for a quiet moment"))
+        tag("open-m").assert(hasText("Waits for 1 agent to finish"))
         tap("open-m")
-        text("Waits for a quiet moment").assertExists()
+        text("Waits for 1 agent to finish").assertExists()
         tap("server-now-m")
         tag("server-update-question")
-            .assertTextEquals(
-                "This stops what runs on office now, such as a command in a terminal."
-            )
+            .assertTextEquals("This stops the work in “Paint the shed” on office.")
     }
 
     @Test
@@ -210,9 +229,9 @@ class ServerUpdatesTest : ShellFixture() {
         val updates = office(session("a", "Paint the shed", "needs-you"))
         updates.stage.value = UpdateStage.Waiting(busy = true, keepOpen = false)
         openSettings("connections")
-        text("Updates when its work is done. “Paint the shed” needs you").assertExists()
+        text("“Paint the shed” needs you").assertExists()
         assertEquals(
-            "Updates when its work is done. 2 sessions need you",
+            "2 sessions need you",
             waitingWords(listOf("one", "two").map { data(it, SessionState.NEEDS_YOU) }),
         )
     }
@@ -237,7 +256,7 @@ class ServerUpdatesTest : ShellFixture() {
             waitingWords(listOf(commands, mixed)),
         )
         assertEquals(
-            "Updates when its work is done",
+            "Waits for 1 agent to finish",
             waitingWords(listOf(commands) + working("c")),
         )
     }
@@ -259,24 +278,42 @@ class ServerUpdatesTest : ShellFixture() {
     }
 
     @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
     fun updateAllStartsEveryOlderServerAndOneFailureStopsNoOther() {
-        val (forge, kiln, lamp, shelf) = computers("forge", "kiln", "lamp", "shelf")
+        val (forge, kiln, lamp, shelf) = computers("forge", "kiln", "lamp", "shelf", "hub")
         openSettings("connections")
         forge.stage.value = older
+        connectionPicture("single")
         tag("server-update-all").assertDoesNotExist()
+        fun top() = tag("open-forge").fetchSemanticsNode().boundsInRoot.top.toInt()
+        val before = top()
         kiln.stage.value = older
         lamp.stage.value = UpdateStage.Older(asks = true)
         text("2 older servers").assertExists()
+        assertEquals(before, top())
+        connectionPicture("all")
         tap("server-update-all")
         assertEquals(listOf("update"), forge.calls)
         assertEquals(listOf("update"), kiln.calls)
         assertTrue(lamp.calls.isEmpty())
         assertTrue(shelf.calls.isEmpty())
+        forge.stage.value = UpdateStage.Updating(false, UpdateStage.Phase.PREPARING)
+        kiln.stage.value = UpdateStage.Waiting(false, false)
+        lamp.stage.value = UpdateStage.Updating(false)
+        shelf.stage.value = UpdateStage.Updating(false, UpdateStage.Phase.RESTARTING)
+        text("Getting ready…").assertExists()
+        text("Waits for work to finish").assertExists()
+        text("Installing…").assertExists()
+        text("Starting again…").assertExists()
+        connectionPicture("steps")
+        lamp.stage.value = UpdateStage.None
+        shelf.stage.value = UpdateStage.None
         forge.stage.value = UpdateStage.Failed("There was no room.", asks = false)
         kiln.stage.value = UpdateStage.Updating(keepOpen = false)
         tag("server-update-all").assertDoesNotExist()
+        assertEquals(before, top())
         text("The update did not work").assertExists()
-        text("Updating the server…").assertExists()
+        text("Installing…").assertExists()
     }
 
     @Test
@@ -346,7 +383,7 @@ class ServerUpdatesTest : ShellFixture() {
         tap("server-update-m")
         assertEquals(listOf("update"), updates.calls)
         updates.stage.value = UpdateStage.Updating(keepOpen = false)
-        text("Updating the server…").assertExists()
+        text("Installing…").assertExists()
         updates.stage.value = UpdateStage.None
         machine.change(FakeMachine.settings())
         flush()

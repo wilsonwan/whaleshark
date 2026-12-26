@@ -5,7 +5,6 @@ import io.github.wilsonwan.whaleshark.connection.MachineConnection
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.VerifiedAttach
 import io.github.wilsonwan.whaleshark.connection.VerifiedTarget
-import io.github.wilsonwan.whaleshark.connection.sessionsGoOn
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.DirectoryActivity
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -15,30 +14,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Whether the sessions there hold an update up. */
-internal fun DirectoryActivity.holds(state: MachineState?) = current && busy && !state.sessionsGoOn
-
 internal data class IdleReading(
     val attempt: VerifiedAttach,
-    /** Null when the sessions there do not matter. */
-    val revision: Long?,
+    val revision: Long,
     val foreground: AppVisibility?,
     val interrupt: Set<String>,
     val hurried: Boolean = false,
 )
 
-/**
- * With [forUpdate], sessions that go on by themselves after an update do not count. A rollback puts
- * an older server there, which may not let them.
- */
-internal class IdleChecks(
-    private val machine: MachineConnection,
-    private val forUpdate: Boolean,
-) {
+internal class IdleChecks(private val machine: MachineConnection) {
     private val directory = machine.directory
-
-    private val sessionsMatter
-        get() = !(forUpdate && machine.currentAttach?.state.sessionsGoOn)
 
     fun status(target: VerifiedTarget): Idle {
         val attempt = machine.currentAttach
@@ -47,7 +32,7 @@ internal class IdleChecks(
             attempt?.state !is MachineState.Connected ||
                 !target.sameTarget(attempt.target) ||
                 !activity.current -> Idle.UNKNOWN
-            activity.busy && sessionsMatter -> Idle.BUSY
+            activity.busy -> Idle.BUSY
             else -> Idle.IDLE
         }
     }
@@ -60,13 +45,12 @@ internal class IdleChecks(
         val attempt = machine.currentAttach ?: return null
         val foreground = if (waiting) machine.appVisibility.value else null
         if (foreground?.visible == false) return null
-        val revision = directory.activity.value.revision.takeIf { sessionsMatter }
+        val revision = directory.activity.value.revision
         if (status(target) == Idle.UNKNOWN) return null
         return IdleReading(attempt, revision, foreground, interrupt).takeIf { current(it) }
     }
 
     private fun sessionsAllowed(reading: IdleReading, activity: DirectoryActivity): Boolean {
-        if (reading.revision == null) return true
         if (reading.interrupt.isEmpty())
             return !activity.busy && reading.revision == activity.revision
         return directory.snapshot.value.entities.values.none {
@@ -140,14 +124,11 @@ internal class IdleChecks(
                 continue
             }
             val start = read(target, true) ?: continue
-            val interval = 5.seconds
-            var quiet = 0.seconds
             while (current(start) && wake.value == null) {
                 val idle = serverIdle()
                 if (!current(start) || wake.value != null) break
-                if (idle && quiet >= 60.seconds) return start
-                quiet = if (idle) quiet + interval else 0.seconds
-                withTimeoutOrNull(interval) {
+                if (idle) return start
+                withTimeoutOrNull(2.seconds) {
                     signals.first { !current(start) || wake.value != null }
                 }
             }
