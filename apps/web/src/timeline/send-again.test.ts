@@ -111,3 +111,11 @@ test("going on after the limit is asked for and taken back", async () => {
     ["s", false],
   ]);
 });
+
+test("Try again keeps the link to the quoted answer", async () => {
+  const send = vi.fn<SessionSource["send"]>(async () => done);
+  const quotes = [{ item: "answer", seq: 1, start: 0, end: 6 }];
+  const quoted = { ...message, text: "> Same\n\nWhy?", seq: 2, quotes };
+  await sendAgain({ send, goOn: vi.fn() }, session, items(quoted, end), false)?.send();
+  expect(send.mock.calls[0]?.[7]).toEqual(quotes);
+});

@@ -77,7 +77,7 @@ async function switchBeforeReply(outcome: StartOutcome) {
   resetNewSession();
   const source = createMockSource({ projects: [project("p1")], sessions: [] });
   const start = vi.spyOn(source, "startSession").mockResolvedValue(outcome);
-  const recover = vi.fn();
+  const recover = vi.fn(() => true);
   const draft = draftFor(newSessionKey, "local");
   draft.update({ text: "Build", issue: { project: "p1", number: 42 } });
   const pending = startNewSession(
@@ -791,6 +791,58 @@ describe("choosing the machine", () => {
     await user.click(first!);
     expect(await screen.findByRole("combobox", { name: "Folder or worktree" })).toBeTruthy();
     expect(list).toHaveBeenCalled();
+  });
+
+  test("the first draft survives restart when the retry cannot be stored", async () => {
+    const { there, remote } = await sample();
+    await remote();
+    const session = build + "/s01";
+    vi.spyOn(there, "startSession").mockResolvedValue({
+      outcome: "not-sent",
+      session,
+      failure: { message: appFailures.connection_lost },
+    });
+    vi.spyOn(there, "queue").mockReturnValue(new Promise(() => {}));
+    write("Keep this");
+    await waitFor(() => expect(send().disabled).toBe(false));
+    const set = localStorage.setItem.bind(localStorage);
+    const limit = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+      if (key.startsWith("whaleshark.unsent."))
+        throw new DOMException("Full", "QuotaExceededError");
+      set(key, value);
+    });
+    await act(async () => {
+      fireEvent.click(send());
+    });
+    limit.mockRestore();
+    expect(view()).toEqual({ kind: "session", id: session });
+    expect.soft(draftFor(session, build).read().failure).toMatch(/New session/);
+    resetDrafts();
+    expect(draftFor("", build).read().text).toBe("Keep this");
+  });
+
+  test("a recovered quote counts towards the first message and goes out once", async () => {
+    const { there, remote } = await sample();
+    await remote();
+    const start = vi
+      .spyOn(there, "startSession")
+      .mockResolvedValue({ outcome: "started", session: build + "/s01" });
+    act(() =>
+      draftFor("", build).update({ excerpts: [{ kind: "quote", source: "Agent", text: "Same" }] }),
+    );
+    write("x".repeat(maxMessageLength));
+    await waitFor(() => expect(send().disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(send());
+    });
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.getByText(/too long with the words/)).toBeTruthy();
+    write("Why?");
+    await act(async () => {
+      fireEvent.click(send());
+    });
+    expect(start.mock.calls[0]?.[0].text).toBe("> Same\n\nWhy?");
+    expect(draftFor("", build).read().excerpts).toEqual([]);
   });
 
   test("a large paste uploads only to the chosen computer and starts with its file", async () => {

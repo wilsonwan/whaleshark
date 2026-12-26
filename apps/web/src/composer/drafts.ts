@@ -49,7 +49,7 @@ export interface Clip {
   wav: Uint8Array;
 }
 
-export type Chip = { paste?: PastedText } & (
+export type Chip = { paste?: PastedText; pasteId?: string } & (
   | { state: "uploading"; file: FileInfo; controller: AbortController; clip?: Clip }
   | {
       state: "ready";
@@ -189,10 +189,12 @@ function pendingPaste(text: string, id?: string): Chip {
 function reopened(saved: SavedDraft | null): SavedPart {
   const { text = "", excerpts = [], issue, from, base, replaces, files = [] } = saved ?? {};
   const oldest = Date.now() - pendingAttachmentKeepMs;
-  const chips = files.map(({ file, since, again, pasted }): Chip => {
+  const chips = files.map(({ file, since, again, pasted, pasteId }): Chip => {
     if (again) return { state: "ready", file, again };
-    const paste = pasted ? restoredPaste(pasted) : undefined;
-    return since > oldest ? { state: "ready", file, since, paste } : gone(file, paste);
+    const paste = pasted ? restoredPaste(pasted, pasteId) : undefined;
+    return since > oldest
+      ? { state: "ready", file, since, paste, pasteId }
+      : { ...gone(file, paste), pasteId };
   });
   for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
   const uncertainRemoval = saved?.uncertainRemoval;
@@ -210,17 +212,17 @@ function toSave(state: DraftState, project: string | undefined) {
 function messageToSave(state: DraftState) {
   const { text, excerpts, issue, from, base, replaces } = state;
   const files = state.chips.flatMap((chip) => {
-    const pasted = chip.paste?.text;
+    const copy = { pasted: chip.paste?.text, pasteId: chip.paste?.id ?? chip.pasteId };
     if (chip.state === "ready")
       return [
         {
           file: chip.file,
-          pasted,
+          ...copy,
           since: chip.since ?? 0,
           ...(chip.again && { again: chip.again }),
         },
       ];
-    return chip.state === "gone" ? [{ file: chip.file, pasted, since: 0 }] : [];
+    return chip.state === "gone" ? [{ file: chip.file, ...copy, since: 0 }] : [];
   });
   const pending = state.chips.flatMap((chip) =>
     chip.paste && (chip.state === "uploading" || chip.state === "failed")
@@ -253,9 +255,22 @@ function chipKey(chip: Chip) {
   return JSON.stringify([chip.file.id, chip.state === "ready" ? chip.file.restoredBy : undefined]);
 }
 
+function completedPastes(chips: readonly Chip[]) {
+  return new Set(
+    chips.flatMap((chip) => {
+      const id = chip.paste?.id ?? chip.pasteId;
+      return id && (chip.state === "ready" || chip.state === "gone") ? [id] : [];
+    }),
+  );
+}
+
 function bothChips(mine: readonly Chip[], theirs: readonly Chip[]) {
   const keys = new Set(mine.map(chipKey));
-  return [...mine, ...theirs.filter((chip) => !keys.has(chipKey(chip)))];
+  const merged = [...mine, ...theirs.filter((chip) => !keys.has(chipKey(chip)))];
+  const completed = completedPastes(merged);
+  return merged.filter(
+    (chip) => chip.state !== "failed" || !chip.paste || !completed.has(chip.paste.id),
+  );
 }
 
 const omittedPaste = "There is not enough space to keep all pasted text after you close the app.";
@@ -343,10 +358,12 @@ export class Draft {
 
   saveExcerpt(excerpt: Excerpt) {
     const before = this.#state;
+    const stored = this.#stored;
     const excerpts = joinExcerpts(before.excerpts, [excerpt]);
     this.#state = { ...before, excerpts, failure: null, note: undefined };
     if (!this.#save("force")) {
       this.#state = before;
+      this.#stored = stored;
       return false;
     }
     for (const listener of this.#listeners) listener();
@@ -448,9 +465,11 @@ export class Draft {
     this.#omitted = false;
     this.#project = saved?.project ?? this.#project;
     const theirs = reopened(saved);
+    const completed = completedPastes(theirs.chips);
     const kept = mine.chips.filter(
       (chip) =>
         (chip.state === "uploading" || chip.state === "failed") &&
+        !(chip.paste && completed.has(chip.paste.id)) &&
         !theirs.chips.some((other) => chipKey(other) === chipKey(chip)),
     );
     const own = new Map(mine.chips.map((chip) => [chipKey(chip), chip]));
