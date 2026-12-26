@@ -80,6 +80,24 @@ class MissionDraftTest {
     }
 
     @Test
+    fun eachNewProjectSettingCountsAsAChange() {
+        val draft = MissionDraft()
+        val original = draft.rules
+        draft.showsMore = true
+        assertFalse(draft.changed)
+        draft.rules = "Ask before publishing."
+        assertTrue(draft.changed)
+        draft.rules = original
+        assertFalse(draft.changed)
+        assertTrue(MissionDraft().apply { folders = listOf("p") }.changed)
+        assertTrue(MissionDraft().apply { coordinator = fake }.changed)
+        assertTrue(MissionDraft().apply { worker = fake }.changed)
+        assertTrue(MissionDraft().apply { mode = PermissionMode.ASK }.changed)
+        assertTrue(MissionDraft().apply { maxSessions++ }.changed)
+        assertTrue(MissionDraft().apply { endless = true }.changed)
+    }
+
+    @Test
     fun aChangeKeepsAnAgentThatIsGone() {
         val before = draft().plan(fake, fake)
         val change = MissionDraft(before)

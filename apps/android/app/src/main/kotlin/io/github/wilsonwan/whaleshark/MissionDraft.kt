@@ -30,7 +30,11 @@ internal enum class MissionField {
 internal class MissionProblem(val field: MissionField, val message: String)
 
 /** What the form of a project holds, which starts as [before]. */
-internal class MissionDraft(val before: MissionPlan? = null) {
+internal class MissionDraft(
+    val before: MissionPlan? = null,
+    private val originalComputer: String? = null,
+) {
+    var computer by mutableStateOf(originalComputer)
     var icon by mutableStateOf(before?.icon.orEmpty())
     var title by mutableStateOf(before?.title.orEmpty())
     var goal by mutableStateOf(before?.goal.orEmpty())
@@ -45,8 +49,19 @@ internal class MissionDraft(val before: MissionPlan? = null) {
 
     val changed
         get() =
-            before == null && listOf(icon, title, goal).any { it.isNotBlank() } ||
-                before != null && plan(before.coordinator, before.worker) != before
+            if (before != null) plan(before.coordinator, before.worker) != before
+            else
+                computer != originalComputer ||
+                    icon.isNotBlank() ||
+                    title.isNotBlank() ||
+                    goal.isNotBlank() ||
+                    folders.isNotEmpty() ||
+                    coordinator != null ||
+                    worker != null ||
+                    maxSessions != DEFAULT_MISSION_SESSIONS ||
+                    endless ||
+                    mode != null ||
+                    rules != DEFAULT_MISSION_RULES
 
     fun plan(
         coordinator: MissionAgent,

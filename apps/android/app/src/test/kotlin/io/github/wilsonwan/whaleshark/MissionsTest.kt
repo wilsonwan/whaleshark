@@ -317,6 +317,52 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun pickingTheDefaultModelsLeavesANewProjectUnchanged() = runTest {
+        open()
+        go("place-MISSIONS", "project-new", "project-more")
+        for (row in listOf("project-coordinator", "project-worker")) {
+            go(row, "all-models")
+            tag("model-default").assertIsSelected()
+            go("model-default")
+        }
+        systemBack()
+        settle()
+        compose.onNodeWithText("Discard this new project?").assertDoesNotExist()
+        tag("project-form").assertDoesNotExist()
+        tag("projects").assertExists()
+    }
+
+    @Test
+    fun backAsksBeforeDiscardingCustomRules() = runTest {
+        open()
+        go("place-MISSIONS", "project-new", "project-more")
+        tag("project-rules").performScrollTo().performTextReplacement("Ask before publishing.")
+        settle()
+        systemBack()
+        settle()
+        compose.onNodeWithText("Discard this new project?").assertExists()
+    }
+
+    @Test
+    fun backProtectsRulesWhileDisconnected() = runTest {
+        val fake = open()
+        go("place-MISSIONS", "project-new", "project-more")
+        val rules = "Ask before publishing."
+        tag("project-rules").performScrollTo().performTextReplacement(rules)
+        settle()
+        fake.drop()
+        settle()
+        tag("project-form").assertDoesNotExist()
+        systemBack()
+        settle()
+        compose.onNodeWithText("Discard this new project?").assertExists()
+        go("cancel")
+        fake.connect()
+        settle()
+        tag("project-rules").assertTextContains(rules)
+    }
+
+    @Test
     fun aNewProjectNeedsLittleAndStartsAtOnce() = runTest {
         val fake = open()
         go("place-MISSIONS", "project-new", "project-send")
