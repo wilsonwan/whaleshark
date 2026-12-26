@@ -633,6 +633,64 @@ test("a push bypasses the interval and refresh failure keeps the stored link", a
   expect((await get()).pullRequest).toEqual(pullRequest);
   expect(directory.seq).toBe(before);
 });
+test("a hook making another commit stops publication", async () => {
+  const { run, remote, gh, publish, wait } = await setup();
+  write(folder, "new");
+  writeFileSync(
+    join(folder, ".git/hooks/post-commit"),
+    '#!/bin/sh\nif test "$(git log -1 --format=%s)" != generated; then git commit --allow-empty -m generated; fi\n',
+    { mode: 0o755 },
+  );
+  await expect(publish({ commit })).rejects.toMatchObject({ code: "git_failed" });
+  await wait();
+  expect(run("log", "-1", "--format=%s")).toBe("generated");
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test("a new commit while checking sign-in stops publication without a commit", async () => {
+  const { run, remote, gh, answers, publish } = await setup();
+  gh.answer(none, { ...answers, user: { ...answers.user, wait: "file" } });
+  const pending = publish();
+  try {
+    await gh.waitFor(1);
+    run("commit", "--allow-empty", "-m", "later");
+  } finally {
+    gh.release();
+  }
+  await expect(pending).rejects.toMatchObject({ code: "git_failed" });
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test("a post-commit switch to main stops the push and create", async () => {
+  const { run, remote, gh, publish, wait } = await setup();
+  write(folder, "new");
+  writeFileSync(join(folder, ".git/hooks/post-commit"), "#!/bin/sh\ngit switch main\n", {
+    mode: 0o755,
+  });
+  await expect(publish({ commit })).rejects.toMatchObject({
+    code: "git_failed",
+    message: expect.stringMatching(/^Committed [0-9a-f]{7}\. /),
+  });
+  await wait();
+  expect(run("branch", "--show-current")).toBe("main");
+  expect(remote("for-each-ref")).toBe("");
+  expect(gh.api().some((call) => call.input)).toBe(false);
+});
+test("a post-commit second push address stops publication", async () => {
+  const { run, remote, publish, wait } = await setup();
+  run("remote", "set-url", "--push", "origin", "git@github.com:acme/widget.git");
+  write(folder, "new");
+  writeFileSync(
+    join(folder, ".git/hooks/post-commit"),
+    "#!/bin/sh\ngit remote set-url --add --push origin git@github.com:other/project.git\n",
+    { mode: 0o755 },
+  );
+  await expect(publish({ commit })).rejects.toMatchObject({ code: "git_failed" });
+  await wait();
+  expect(remote("for-each-ref")).toBe("");
+});
 test("a post-commit change of push address stops the push and create", async () => {
   const { run, remote, gh, publish, wait } = await setup();
   write(folder, "new");

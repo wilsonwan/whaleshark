@@ -64,6 +64,23 @@ test("automatic staging travels with the commit on a server that offers it", asy
 });
 
 describe("the actions", () => {
+  test("only sends a commit's push to a server that checks the expected branch", async () => {
+    const { fake, source } = await connected();
+    const expected = { root: "/work", branch: "topic", head: "b".repeat(40) };
+    fake.setState(connectedState(1, "1", []));
+    expect(await source.push("s1", undefined, expected)).toMatchObject({ ok: false });
+    expect(fake.requests).toHaveLength(0);
+    fake.setState(connectedState(2, "1", ["git-push-expected", "git-stop"]));
+    const run = crypto.randomUUID();
+    const push = source.push("s1", run, expected);
+    expect(fake.requests[0]).toMatchObject({ method: "git.push", params: { run, expected } });
+    fake.replyTo(
+      "git.push",
+      result<"git.push">({ remote: "origin", branch: "topic", status: null }),
+    );
+    expect(await push).toMatchObject({ ok: true });
+  });
+
   test("reads wait the default time, and each write longer than the server's own limit for it", async () => {
     const { fake, source } = await connected();
     void source.status("s1");

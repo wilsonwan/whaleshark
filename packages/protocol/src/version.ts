@@ -74,6 +74,7 @@ export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
+export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
 export const putOnGitHubFeature = "put-on-github";
@@ -130,6 +131,7 @@ export const supportedFeatures: readonly string[] = [
   gitInitFeature,
   gitStatusPagesFeature,
   putOnGitHubFeature,
+  gitPushExpectedFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -239,6 +241,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  * `git-status-pages`: it can read the rest of a long Git status.
  * `git-init`: it can start Git in a working folder.
+ * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
@@ -367,6 +370,7 @@ export const serverFeatures: readonly string[] = [
   gitInitFeature,
   gitStatusPagesFeature,
   putOnGitHubFeature,
+  gitPushExpectedFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,

@@ -114,6 +114,7 @@ describe("client connection", () => {
           "git-init",
           "git-status-pages",
           "put-on-github",
+          "git-push-expected",
           "review-requests",
           "pull-chains",
           "github-repositories",

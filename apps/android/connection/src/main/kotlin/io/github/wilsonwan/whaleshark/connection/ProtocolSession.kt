@@ -39,6 +39,7 @@ import io.github.wilsonwan.whaleshark.protocol.GITHUB_TOOL
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.GIT_INIT
+import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
@@ -172,6 +173,7 @@ internal class ProtocolSession(
             GIT_INIT,
             GIT_STATUS_PAGES,
             PUT_ON_GITHUB,
+            GIT_PUSH_EXPECTED,
             IMAGE_READ,
             SESSION_PORTS,
             PORT_STREAMS,

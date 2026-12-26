@@ -114,7 +114,11 @@ export interface GitSource {
   stop?: (run: string) => Promise<Outcome<Result<"git.stop">>>;
   fetch: (session: string, run?: string) => Promise<Outcome<WriteResult>>;
   pull: (session: string, run?: string) => Promise<Outcome<PullResult>>;
-  push: (session: string, run?: string) => Promise<Outcome<PushResult>>;
+  push: (
+    session: string,
+    run?: string,
+    expected?: Params<"git.push">["expected"],
+  ) => Promise<Outcome<PushResult>>;
   supportsGitHubCreation: () => boolean;
   owners: (session: string) => Promise<Outcome<RepositoryOwners>>;
   putOnGitHub: (session: string, fields: RepositoryFields) => Promise<Outcome<PushResult>>;

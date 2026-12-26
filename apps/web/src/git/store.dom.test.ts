@@ -752,7 +752,12 @@ describe("the store of the open session", () => {
     await flush();
     expect(returned.getSnapshot().stop?.primary).toBe(true);
     returned.getSnapshot().stop!.press();
-    expect(push).toHaveBeenCalledWith("s1", expect.any(String));
+    const repo = repositoryOf(returned);
+    expect(push).toHaveBeenCalledWith("s1", expect.any(String), {
+      root: repo.root,
+      branch: repo.branch,
+      head: repo.head,
+    });
     expect(stop).toHaveBeenCalledWith(push.mock.calls[0]![1]);
     source.fail({ action: "push", code: errorCode.gitInterrupted, message: "Push stopped." });
     source.pending()[0]!.release();
@@ -810,6 +815,28 @@ describe("the store of the open session", () => {
       expect(gitStoreFor(source, "s1").getSnapshot().notice).toBeNull();
     },
   );
+
+  test("switching branches after commit stops the push and clears the draft", async () => {
+    const { source, store } = await started({ branch: "topic" });
+    const commit = source.commit;
+    source.commit = async (...args) => {
+      const result = await commit(...args);
+      if (result.ok && result.value.status?.repository)
+        result.value.status.repository.branch = "main";
+      return result;
+    };
+    store.setMessage("Work");
+    await store.commitAndPush();
+    expect(callsOf(source, "push")).toEqual([]);
+    expect(store.getSnapshot()).toMatchObject({
+      message: "",
+      notice: {
+        failed: true,
+        text: "Committed, but the repository, branch or commit changed. Nothing was pushed.",
+      },
+    });
+    store.dispose();
+  });
 
   test("a held commit never pushes to a different machine", async () => {
     const source = sourceOf();
