@@ -1,6 +1,14 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  symlinkSync,
+  readdirSync,
+  readFileSync,
+  existsSync,
+  mkdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   afterAll,
@@ -402,6 +410,27 @@ describe("signing in over a saved connection", () => {
   };
   const answer = (prompt: Prompt, value: string) =>
     prompts.respond(page, "answer", prompt.machine, prompt.id, value);
+
+  test("one password is enough when the server socket opens after login", async () => {
+    const late = join(root, "starting");
+    mkdirSync(late);
+    writeServerShim(home, { main: serverMain, dataDir: late });
+    setStandIn(bin, {
+      home,
+      questions: [{ prompt: "user's password: ", expectedHash: digest("answer") }],
+    });
+    registry.connect(entry.id);
+    answer(await waitForQuestion("password"), "answer");
+    await until(() => standInReady(bin).length === 1, "ssh to accept the password");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    symlinkSync(join(dataDir, "server.sock"), join(late, "server.sock"));
+    await until(
+      () => state().state === "connected" || standInLinks(bin).length > 1,
+      "the first attach outcome",
+    );
+    expect(state().state).toBe("connected");
+    expect(standInLinks(bin)).toHaveLength(1);
+  });
 
   test("the helper handles trust, confirmation and secrets once, leaving none in storage, arguments or logs", async () => {
     const secret = randomBytes(18).toString("hex");

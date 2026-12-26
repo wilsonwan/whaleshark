@@ -96,7 +96,8 @@ function cutOff({ action, beforeInstall }: Run, reason = "") {
     : action === "probe" || action === "rollbackPreview"
       ? "The check was cut off before it finished."
       : "The setup was cut off, so it may or may not be done.";
-  const next = unchanged || /\bPress /.test(reason) ? "" : "Press Check again.";
+  const next =
+    unchanged || action === "probe" || /\bPress /.test(reason) ? "" : "Press Check again.";
   return [what, reason, next].filter(Boolean).join(" ");
 }
 
@@ -250,12 +251,7 @@ function collect(
         if (!data) {
           if (error && !out.done) {
             for (const address of banner.push(chunk)) {
-              if (!signIn)
-                return stop(
-                  directWindows
-                    ? "Tailscale asks you to sign in. Press Check again."
-                    : "Tailscale asks you to sign in. Press Connect.",
-                );
+              if (!signIn) return stop("Tailscale asks you to sign in.");
               signIn.banner(address);
             }
           }
@@ -299,7 +295,7 @@ function collect(
             stderr: err.bytes.subarray(-maxStderrBytes),
           },
           code,
-          remote.person,
+          out.done || err.done,
         );
         if (reason !== undefined) return reject(new SetupError(cutOff(run, reason)));
       }

@@ -70,6 +70,10 @@ internal class HalfAnswers {
     /** What the person wrote for [key], without the options they chose. */
     fun written(key: AnswerKey) = entries[key]?.responses.orEmpty().map { it.written.text }
 
+    fun writtenCount(machine: String) = entries.count { (key, entry) ->
+        key.machine == machine && entry.responses.any { !it.written.empty }
+    }
+
     fun chips(key: AnswerKey) = entries[key]?.responses.orEmpty().flatMap { it.written.chips }
 
     fun restored(machine: String, epoch: String) =

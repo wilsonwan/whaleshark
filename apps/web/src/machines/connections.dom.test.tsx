@@ -1,3 +1,5 @@
+import { answeringOf } from "../requests";
+import { closeMachineDrafts, draftFor, writeUnsent } from "../composer";
 import { appVersionLabel, guideLink } from "../help";
 import { placeNative } from "../shell/place-native";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -1062,4 +1064,61 @@ describe("a machine's name and icon", () => {
       );
     });
   });
+});
+
+test.each([1, 4])("Remove warns about %i unsent messages on this computer", async (count) => {
+  const { user, machines } = await renderDesktop();
+  await openPage(user);
+  draftFor("", forgeId).update({ text: "start" });
+  draftFor("", anvilId).update({ text: "elsewhere" });
+  if (count === 4) {
+    const reply = draftFor("s", forgeId);
+    reply.update({ text: "later" });
+    reply.exchange();
+    reply.update({ text: "reply" });
+    closeMachineDrafts(forgeId);
+    writeUnsent({ machine: forgeId, session: "s" }, [
+      {
+        key: crypto.randomUUID(),
+        at: Date.now(),
+        text: "waiting",
+        delivery: "queue",
+        files: [],
+        excerpts: [],
+        state: "waiting",
+      },
+    ]);
+  }
+  await chooseAction(user, "Forge", "Remove…");
+  const dialog = await screen.findByRole("dialog", { name: "Remove Forge?" });
+  expect(dialog.textContent).toContain(
+    `This deletes ${count} unsent message${count === 1 ? "" : "s"} on this device.`,
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+  expect(machines.mocks.remove).toHaveBeenCalledWith(forgeId);
+});
+
+test("Remove counts written answers once per waiting request", async () => {
+  const { user, source } = await renderDesktop();
+  await openPage(user);
+  const remote = createServerSource(fakeServer(forgeConnected).server);
+  source.forMachine = (id) => (id === forgeId ? remote : source);
+  await flush();
+  const answer = (id: string) => answeringOf(remote, id, id, { id, seq: 1 });
+  answer("approval").insteadField().update({ text: "Do this instead" });
+  const question = {
+    text: "Which?",
+    header: null,
+    multiple: false,
+    options: [],
+    written: true,
+  } as const;
+  for (const field of answer("questions").fieldsFor([question, question]))
+    field.update({ text: "written" });
+  answer("sent").insteadField().update({ text: "already taken" });
+  answer("sent").update({ wordsTaken: true });
+  await chooseAction(user, "Forge", "Remove…");
+  expect((await screen.findByRole("dialog", { name: "Remove Forge?" })).textContent).toContain(
+    "2 unsent messages",
+  );
 });

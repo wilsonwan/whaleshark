@@ -27,6 +27,9 @@ export const needsLinux = (state: ServerState) =>
   state.state === "not-installed" && (state.reason === "no-linux" || state.reason === "no-systemd");
 export const isMissing = (state: ServerState) =>
   state.state === "not-installed" && state.reason === "missing";
+export function foundInstallation(state: ServerState, info?: SetupReport) {
+  return isMissing(state) && !!info?.current && !info.system?.incomplete;
+}
 const wasLost = (state: ServerState) =>
   state.state === "unavailable" || state.state === "needs-person";
 /** Nothing that only a person can decide, or that no other try can change, is in the way. */
@@ -70,14 +73,20 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
           const change = step === "install" || (step === "rollback" && !reply.preview);
           const info = reply.report ?? (step === "probe" || change ? undefined : before?.info);
           const needsProbe = !info && (change || !!restored || before?.needsProbe);
-          const result =
-            automatic && (reply.ok || before?.result?.message) ? before?.result : reply;
+          const keepResult = automatic && (reply.ok || before?.result?.message);
+          const result = keepResult ? before?.result : reply;
+          const probe = automatic ? "automatic" : "manual";
+          const failedProbe = keepResult
+            ? before?.failedProbe
+            : step === "probe" && !reply.ok
+              ? probe
+              : undefined;
           let installFailed =
             step === "install" && id !== localMachine
               ? !reply.ok && (restored?.replace ? "replace" : true)
               : before?.installFailed;
           if (installFailed === "replace" && info?.system?.service === false) installFailed = true;
-          return { ...all, [id]: { info, result, needsProbe, installFailed } };
+          return { ...all, [id]: { info, result, needsProbe, installFailed, failedProbe } };
         });
       });
     },
@@ -154,6 +163,13 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
             : state.state;
       const before = states.current.get(id);
       states.current.set(id, key);
+      if (
+        id !== localMachine &&
+        state.state === "connected" &&
+        rows[id]?.failedProbe &&
+        (key !== before || rows[id]?.failedProbe === "automatic")
+      )
+        patch(id, { result: undefined, failedProbe: undefined });
       if (adding && state.state !== "not-running") {
         if (wasLost(state) && key !== before) tries.current.lost(id);
         if (isMissing(state) && !tries.current.rest(id) && mayTryAgain(rows[id]))
@@ -171,7 +187,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       )
         run(id, "probe", () => setup.probe(id, "background"), true);
     }
-  }, [machines, desktop, rows, run, install, ready, turn]);
+  }, [machines, desktop, rows, run, install, ready, turn, patch]);
   useEffect(() => {
     const rests = machines
       .filter((m) => m.adding && isMissing(m.state) && mayTryAgain(rows[m.id]))
@@ -314,7 +330,7 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
               : notInstalled
           : older
             ? undefined
-            : info.version && current
+            : info.version && current && !isMissing(state)
               ? upToDate
               : undefined;
   const action =

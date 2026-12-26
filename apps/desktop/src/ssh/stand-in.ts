@@ -93,7 +93,7 @@ export function writeServerShim(home: string, shim: ServerShim): void {
   const body =
     shim.kind === "usage"
       ? `echo "Unknown command: $2" >&2\nexit 2\n`
-      : `exec ${quoted(process.execPath)} --disable-sigusr1 ${quoted(shim.main)} "$2" --data-dir ${quoted(shim.dataDir)}\n`;
+      : `shift\nexec ${quoted(process.execPath)} --disable-sigusr1 ${quoted(shim.main)} "$@" --data-dir ${quoted(shim.dataDir)}\n`;
   writeFileSync(join(current, "node"), `#!/bin/sh\n${body}`);
   chmodSync(join(current, "node"), 0o755);
 }

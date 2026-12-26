@@ -778,7 +778,10 @@ test.each(["elapsed", "wake", "fresh"] as const)("Windows update sign-in for %s"
   else
     expect(await task).toMatchObject({
       ok: false,
-      message: expect.stringMatching(/cut off.*Check again/),
+      message:
+        mode === "wake"
+          ? "The check was cut off before it finished. SSH needs you to sign in or check the host key."
+          : expect.stringMatching(/cut off.*Check again/),
     });
   expect(f.registry.target(entry.id)?.connection.state.state).toBe("connected");
   expect(spawned[0]!.child.signals).toEqual([]);

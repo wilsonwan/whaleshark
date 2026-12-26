@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { unsentMessageCount } from "../composer";
+import { unsentAnswerCount } from "../requests";
+import { useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { useMachinesStore } from "./context";
@@ -14,6 +17,10 @@ export function RemoveDialog({
   const store = useMachinesStore();
   const [failure, setFailure] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const count = unsentMessageCount(machine.id) + unsentAnswerCount(useSource(), machine.id);
+  const warning = count
+    ? ` This deletes ${count} unsent message${count === 1 ? "" : "s"} on this device.`
+    : "";
   const remove = async () => {
     if (!store || removing) return;
     setRemoving(true);
@@ -29,7 +36,7 @@ export function RemoveDialog({
         if (!open) onClose();
       }}
       title={`Remove ${machine.name}?`}
-      description={`This ends the link and deletes the saved connection. Nothing changes on ${machine.name}.`}
+      description={`This ends the link and deletes the saved connection.${warning} Nothing changes on ${machine.name}.`}
       footer={
         <>
           <DialogClose>

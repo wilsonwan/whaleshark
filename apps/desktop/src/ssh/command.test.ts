@@ -1,10 +1,10 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
   endsWithApp,
   forcedOptions,
@@ -20,7 +20,7 @@ vi.setConfig({ testTimeout: 30_000 });
 
 const control = "/run/user/1000/whaleshark-app/0123456789ab.ctl";
 
-const issueCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; cat >/dev/null; fi'`;
+const issueCommand = `sh -c 'p="\${XDG_DATA_HOME:-}"; case "$p" in /*) ;; *) p="$HOME/.local/share";; esac; d="$p/whaleshark/server/current"; if [ -x "$d/node" ]; then "$d/node" "$d/lib/main.js" attach --wait; code=$?; [ "$code" = 2 ] || exit "$code"; exec "$d/node" "$d/lib/main.js" attach; else echo "WHALESHARK-ATTACH 1 not-installed"; cat >/dev/null; fi'`;
 
 const forced = [
   "-o",
@@ -353,3 +353,27 @@ describe("the standalone askpass helper", () => {
     }
   });
 });
+
+test.each([0, 2, 4])(
+  "SSH waits for startup and retries only an unsupported option (exit %i)",
+  async (exit) => {
+    const { path, remove } = await temporaryFolder();
+    onTestFinished(remove);
+    const current = join(path, "whaleshark/server/current");
+    mkdirSync(current, { recursive: true });
+    writeFileSync(
+      join(current, "node"),
+      `#!/bin/sh
+echo "$2 $3"
+if [ "$3" = --wait ]; then exit ${exit}; fi
+`,
+      { mode: 0o755 },
+    );
+    const run = spawnSync("sh", ["-c", remoteCommand], {
+      env: { ...process.env, XDG_DATA_HOME: path },
+      encoding: "utf8",
+    });
+    expect(run.stdout.trim()).toBe(exit === 2 ? "attach --wait\nattach" : "attach --wait");
+    expect(run.status).toBe(exit === 2 ? 0 : exit);
+  },
+);
