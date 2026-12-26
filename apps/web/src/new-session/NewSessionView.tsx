@@ -405,7 +405,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {conversing && (
             <NewConversationPanel
-              waiting={isSeeking || starting}
+              waiting={isSeeking}
               agent={agent}
               project={project}
               start={(said) => start(said)}

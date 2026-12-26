@@ -59,8 +59,14 @@ export interface ConversationState {
   note: string | null;
 }
 
+interface BufferedSpeech {
+  pieces: Int16Array[];
+  complete: boolean;
+}
+
 export interface ConversationOptions {
   controls?: Pick<ConversationState, "muted" | "paused">;
+  newSession?: boolean;
   ears: Ears;
   transcriber: Transcriber;
   mouth: Mouth;
@@ -93,7 +99,6 @@ type TurnOutcome = "done" | "stopped" | "failed";
   sent or dropped.
 */
 export function createConversation(options: ConversationOptions) {
-  const { ears, transcriber, mouth, session, timer } = options;
   const listeners = new Set<() => void>();
   const sound = createSoundFeed();
   let state: ConversationState = {
@@ -112,6 +117,16 @@ export function createConversation(options: ConversationOptions) {
   let prerollSamples = 0;
   let current: Transcription | undefined;
   let finishing: Transcription | undefined;
+  const buffered: BufferedSpeech[] = [];
+  let interrupted:
+    | {
+        request: string;
+        messages: BufferedSpeech[];
+        finishing?: Transcription;
+        text?: string;
+      }
+    | undefined;
+  let sending: Promise<string | null> | undefined;
   let speaking = 0;
   let replyFromMs = 0;
   let announced = false;
@@ -154,7 +169,8 @@ export function createConversation(options: ConversationOptions) {
 
   /** Says it, or keeps it until what the person is saying turns out to be nothing. */
   function sayNext(units: readonly SpokenUnit[], item?: string) {
-    if (current || state.phase === "writing") heldSpeech = { units, after: "listening", item };
+    if (current || buffered.length || state.phase === "writing")
+      heldSpeech = { units, after: "listening", item };
     else void say(units, "listening", item);
   }
 
@@ -164,13 +180,11 @@ export function createConversation(options: ConversationOptions) {
     if (held) void say(held.units, held.after, held.item, held.request);
   }
 
-  function cancelFinishing() {
+  function drop(keepComplete = false) {
     finishing?.cancel();
     finishing = undefined;
-  }
-
-  function drop() {
-    cancelFinishing();
+    if (!keepComplete) buffered.length = 0;
+    else if (!buffered.at(-1)?.complete) buffered.pop();
     current?.cancel();
     current = undefined;
     activity.reset();
@@ -178,11 +192,15 @@ export function createConversation(options: ConversationOptions) {
     prerollSamples = 0;
   }
 
-  function shut() {
+  function shut(keepMessages = false) {
+    if (interrupted && !keepMessages) {
+      interrupted.finishing?.cancel();
+      interrupted = { request: interrupted.request, messages: [] };
+    }
     opening++;
     close?.();
     close = undefined;
-    drop();
+    drop(keepMessages);
     if (state.phase === "writing") set({ phase: restingPhase() });
   }
 
@@ -191,7 +209,7 @@ export function createConversation(options: ConversationOptions) {
     const token = ++opening;
     if (!awaiting) activity = makeActivity();
     try {
-      const release = await ears.open(chunk, () => end("The microphone stopped."));
+      const release = await options.ears.open(chunk, () => end("The microphone stopped."));
       if (token !== opening || !wantsEars()) return release();
       close = release;
     } catch (error) {
@@ -217,10 +235,13 @@ export function createConversation(options: ConversationOptions) {
     const events = activity.feed(pcm, strict);
     if (strict && awaiting) return;
     keep(pcm);
-    current?.audio(pcm);
+    const last = buffered.at(-1);
+    if (last && !last.complete) last.pieces.push(pcm);
+    else current?.audio(pcm);
     sound.hear(pcm);
     for (const event of events) {
       if (event.kind === "start") heard();
+      else if (buffered.length) buffered.at(-1)!.complete = true;
       else void spoken();
     }
   }
@@ -229,14 +250,32 @@ export function createConversation(options: ConversationOptions) {
     if (current) return;
     if (state.phase === "speaking") {
       speaking++;
-      mouth.stop();
+      options.mouth.stop();
     }
-    cancelFinishing();
-    current = transcriber.begin(!!awaiting);
-    for (const piece of preroll) current.audio(piece);
+    const pieces = preroll;
     preroll = [];
     prerollSamples = 0;
-    set({ phase: "listening", note: null });
+    if (awaiting) {
+      buffered.length = 0;
+      finishing?.cancel();
+      finishing = undefined;
+    }
+    if (finishing || interrupted?.finishing || (!awaiting && (sending || interrupted)))
+      buffered.push({ pieces, complete: false });
+    else begin(pieces, null);
+  }
+
+  function begin(pieces: Int16Array[], note: string | null) {
+    current = options.transcriber.begin(!!awaiting);
+    for (const piece of pieces) current.audio(piece);
+    set({ phase: "listening", note });
+  }
+
+  function nextSpeech() {
+    const next = buffered.shift();
+    if (!next) return;
+    begin(next.pieces, state.note);
+    if (next.complete) void spoken();
   }
 
   async function spoken() {
@@ -249,23 +288,42 @@ export function createConversation(options: ConversationOptions) {
     try {
       text = (await transcription.finish()).trim();
     } catch (error) {
-      if (finishing === transcription && !state.ended)
+      if ((finishing === transcription || interrupted?.finishing === transcription) && !state.ended)
         end(error instanceof Error ? error.message : "Speech could not be turned into text.");
+      return;
+    }
+    if (interrupted?.finishing === transcription) {
+      interrupted.finishing = undefined;
+      interrupted.text = text;
+      if (awaiting) nextSpeech();
       return;
     }
     if (finishing !== transcription || state.ended) return;
     finishing = undefined;
     if (!text) {
+      if (buffered.length) return nextSpeech();
       set({ phase: restingPhase() });
       return sayHeld();
     }
     heldSpeech = undefined;
     if (awaiting) return answer(awaiting, text);
+    return send(text);
+  }
+
+  async function send(text: string) {
     set({ phase: "working" });
-    const failure = await session.send(text);
-    if (state.ended) return;
-    if (failure) return set({ phase: restingPhase(), note: failure });
-    if (!running) turnStarted();
+    const sent = options.session.send(text);
+    sending = sent;
+    const failure = await sent;
+    if (sending !== sent || state.ended || (options.newSession && !failure)) return;
+    sending = undefined;
+    if (interrupted) {
+      if (failure) set({ note: failure });
+      return;
+    }
+    if (failure) set({ phase: restingPhase(), note: failure });
+    else if (!running) turnStarted();
+    nextSpeech();
   }
 
   async function answer(asked: NonNullable<typeof awaiting>, text: string) {
@@ -281,7 +339,7 @@ export function createConversation(options: ConversationOptions) {
     }
     awaiting = undefined;
     set({ phase: "working" });
-    const failure = await session.answer(asked.request, settled);
+    const failure = await options.session.answer(asked.request, settled);
     if (failure && !state.ended) set({ note: failure });
   }
 
@@ -294,7 +352,7 @@ export function createConversation(options: ConversationOptions) {
     if (!units.length) return set({ phase: after === "listening" ? restingPhase() : after });
     reading = request;
     set({ phase: "speaking" });
-    const said = await mouth.say(units, item);
+    const said = await options.mouth.say(units, item);
     if (token !== speaking || state.ended) return;
     if (request && awaiting?.request === request) {
       if (said === "done") {
@@ -314,7 +372,7 @@ export function createConversation(options: ConversationOptions) {
     running = true;
     announced = false;
     stopLongWork?.();
-    stopLongWork = timer.after(longWorkMs, () => {
+    stopLongWork = options.timer.after(longWorkMs, () => {
       stopLongWork = undefined;
       if (!running || announced || state.ended || current || awaiting || blockedBy) return;
       announced = true;
@@ -325,7 +383,7 @@ export function createConversation(options: ConversationOptions) {
 
   function waitForClick(request: string) {
     blockedBy = request;
-    shut();
+    shut(true);
     set({ note: clickNote });
   }
 
@@ -333,7 +391,7 @@ export function createConversation(options: ConversationOptions) {
     if (state.ended) return;
     stopLongWork?.();
     speaking++;
-    mouth.stop();
+    options.mouth.stop();
     shut();
     set({ ended: true, note: note ?? null });
   }
@@ -341,6 +399,13 @@ export function createConversation(options: ConversationOptions) {
   void listen();
 
   return {
+    hasPendingSpeech: () => buffered.length > 0,
+    continueIn(next: ConversationOptions) {
+      options = next;
+      running = next.running;
+      sending = undefined;
+      nextSpeech();
+    },
     state: () => state,
     /** What the microphone hears. */
     sound: { subscribe: sound.subscribe },
@@ -378,6 +443,10 @@ export function createConversation(options: ConversationOptions) {
     requestOpened(request: Request) {
       if (state.ended) return;
       const spoken = spokenRequest(request);
+      if (!interrupted) {
+        interrupted = { request: request.id, messages: buffered.splice(0), finishing };
+        finishing = undefined;
+      } else interrupted.request = request.id;
       drop();
       heldSpeech = undefined;
       awaiting = spoken.answer
@@ -391,7 +460,9 @@ export function createConversation(options: ConversationOptions) {
       if (heldSpeech?.request === id) heldSpeech = undefined;
       const unanswered = awaiting?.request === id;
       const blocking = blockedBy === id;
-      if (!unanswered && !blocking) return;
+      if (interrupted?.request !== id) return;
+      const held = interrupted;
+      interrupted = undefined;
       if (unanswered) {
         awaiting = undefined;
         drop();
@@ -399,16 +470,22 @@ export function createConversation(options: ConversationOptions) {
       if (blocking) blockedBy = undefined;
       if (state.phase === "speaking" && reading === id) {
         speaking++;
-        mouth.stop();
+        options.mouth.stop();
         set({ phase: restingPhase() });
       } else if (state.phase !== "speaking") set({ phase: restingPhase() });
       if (state.note === clickNote) set({ note: null });
       void listen();
+      buffered.unshift(...held.messages);
+      if (held.finishing) {
+        finishing = held.finishing;
+        set({ phase: "writing" });
+      } else if (held.text) void send(held.text);
+      else if (!sending) nextSpeech();
     },
     setWaiting(value: boolean) {
       if (waiting === value || state.ended) return;
       waiting = value;
-      if (waiting) shut();
+      if (waiting) shut(true);
       else void listen();
     },
     mute() {
@@ -425,13 +502,13 @@ export function createConversation(options: ConversationOptions) {
     pause() {
       if (state.paused || state.ended) return;
       set({ paused: true });
-      mouth.pause();
+      options.mouth.pause();
       shut();
     },
     resume() {
       if (!state.paused || state.ended) return;
       set({ paused: false });
-      mouth.resume();
+      options.mouth.resume();
       const held = heldAnswer;
       heldAnswer = undefined;
       if (held && !heldSpeech?.request) {

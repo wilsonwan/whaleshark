@@ -41,6 +41,7 @@ import {
   type Conversation,
   type ConversationSession,
   type ConversationState,
+  type ConversationOptions,
   type Phase,
 } from "./conversation";
 import { dictationTranscriber, microphoneEars, playerMouth } from "./ports";
@@ -57,10 +58,11 @@ export const changedNote = "The conversation ended because the connection change
 export const beforeSession = "";
 
 /** The session that a conversation started, until it goes on there. */
-let startedIn: { id: string; muted: boolean; paused: boolean } | null = null;
+let startedIn: { id: string; controls: ConversationState; pending?: Conversation } | null = null;
 let newConversation: Conversation | undefined;
 
 function setActive(session: string | null, started: typeof startedIn = null) {
+  startedIn?.pending?.end();
   active = session;
   endedNote = null;
   startedIn = started;
@@ -75,8 +77,7 @@ function keepEnded(note: string) {
 /** Goes on with the conversation of the New session page, if one is on, in the session it started. */
 export function continueIn(session: string) {
   if (active !== beforeSession || endedNote !== null || !newConversation) return;
-  const { muted, paused } = newConversation.state();
-  setActive(session, { id: session, muted, paused });
+  setActive(session, { id: session, controls: newConversation.state() });
 }
 
 const readEndedNote = () => endedNote;
@@ -443,13 +444,15 @@ function RunningConversation({
       return;
     }
     const finished = beginActivity("dictation");
-    const controls = startedIn?.id === id ? startedIn : null;
+    const started = startedIn?.id === id ? startedIn : null;
+    const pending = started?.pending;
     startedIn = null;
-    const { running, agent, project: at, session, follow } = setting.current(controls !== null);
+    const { running, agent, project: at, session, follow } = setting.current(started !== null);
     const project = at && (source.forMachine ? splitId(at)!.id : at);
-    const conversation = createConversation({
+    const options: ConversationOptions = {
+      newSession: id === beforeSession,
       running,
-      ...(controls && { controls }),
+      ...(started && { controls: started.controls }),
       settings: readConversationSettings,
       ears: microphoneEars(ready.source.microphone, ready.source),
       transcriber: dictationTranscriber(ready.source, ready.machine, () => ({
@@ -465,7 +468,9 @@ function RunningConversation({
         },
       },
       session,
-    });
+    };
+    const conversation = pending ?? createConversation(options);
+    pending?.continueIn(options);
     setConversation(conversation);
     const unguard = guard(conversation, source, desktop);
     const unfollow = follow?.(conversation);
@@ -483,7 +488,12 @@ function RunningConversation({
           : id === beforeSession
             ? null
             : leftNote;
-      conversation.end();
+      if (id === beforeSession && startedIn && conversation.hasPendingSpeech()) {
+        startedIn.pending = conversation;
+        queueMicrotask(() => {
+          if (startedIn?.pending === conversation) setActive(null);
+        });
+      } else conversation.end();
       finished?.();
       setConversation(null);
       if (active === id) {

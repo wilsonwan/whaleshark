@@ -54,8 +54,9 @@ export function useAutomatic(
   );
   const [place, setPlace] = useState<number | null>(null);
   const [isSeeking, setSeeking] = useState(false);
-  const search = useRef<symbol>(undefined);
+  const search = useRef<() => void>(undefined);
   const stop = useCallback(() => {
+    search.current?.();
     search.current = undefined;
     setPlace(null);
     setSeeking(false);
@@ -73,7 +74,8 @@ export function useAutomatic(
   /** Undefined when the person stopped it, and a text when no computer can take it. */
   async function find(request: StartRequest): Promise<Seat | string | undefined> {
     if (staysHome(request)) return { source, request };
-    const mine = Symbol("search");
+    let mine!: () => void;
+    const stopped = new Promise<void>((resolve) => (mine = resolve));
     search.current = mine;
     setSeeking(true);
     const wanted = {
@@ -83,7 +85,7 @@ export function useAutomatic(
       among: [...seats.keys()],
     };
     for (;;) {
-      const answer = await linked!.choose(asked!, wanted);
+      const answer = await Promise.race([linked!.choose(asked!, wanted), stopped]);
       if (search.current !== mine) return undefined;
       if (answer?.state === "waiting") {
         setPlace(answer.place);

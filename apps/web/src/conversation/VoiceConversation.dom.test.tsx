@@ -360,8 +360,9 @@ describe("on the New session page", () => {
       chunk = emit;
       return stop;
     });
+    const pieces = ["Fix the build"];
     workspace.tools.get("local")!.dictation = createMockDictationSource({
-      pieces: ["Fix the build"],
+      pieces,
       ticker: (tick) => {
         ticks.add(tick);
         return () => ticks.delete(tick);
@@ -370,17 +371,22 @@ describe("on the New session page", () => {
     });
     act(() => showView({ kind: "new" }));
     const starting = vi.spyOn(workspace.source.forMachine!("local"), "startSession");
-    const say = async () => {
-      await act(async () => {
-        for (const piece of chunks(joined(hush(600), voice(1200), hush(1200)))) chunk(piece);
+    const send = vi.spyOn(workspace.source.forMachine!("local"), "send");
+    const speak = (samples = joined(hush(600), voice(1200), hush(1200))) =>
+      act(async () => {
+        for (const piece of chunks(samples)) chunk(piece);
       });
-      await act(async () => {
+    const tick = () =>
+      act(async () => {
         for (const run of ticks) run();
       });
+    const say = async () => {
+      await speak();
+      await tick();
     };
     await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
     await waitFor(() => expect(phase()).toBe("listening"));
-    return { user, start, stop, starting, say };
+    return { user, start, stop, starting, say, speak, tick, pieces, send };
   }
 
   test("the first thing said starts the session, and the conversation goes on there", async () => {
@@ -393,6 +399,38 @@ describe("on the New session page", () => {
     await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
     expect(["working", "speaking", "listening"]).toContain(phase());
     expect(within(panel()).queryByText(leftNote)).toBeNull();
+  });
+
+  test("speech during the first transcription follows the new session", async () => {
+    const { starting, speak, tick, pieces, send } = await setupNew();
+    await speak();
+    await speak();
+    await tick();
+    await waitFor(() => expect(currentView(getHistory()).kind).toBe("session"));
+    pieces[0] = "Then test it";
+    await tick();
+    expect(starting).toHaveBeenCalledOnce();
+    expect(starting.mock.calls[0]![0]).toMatchObject({ text: "Fix the build" });
+    expect(send).toHaveBeenCalledOnce();
+    const [id, text] = send.mock.calls[0]!;
+    expect(currentView(getHistory())).toEqual({ kind: "session", id });
+    expect(text).toBe("Then test it");
+  });
+
+  test("speech spanning the opening of the session keeps the same microphone", async () => {
+    const { start, stop, speak, tick, pieces, send } = await setupNew();
+    await speak();
+    await speak(joined(hush(600), voice(800)));
+    await tick();
+    await waitFor(() => expect(currentView(getHistory()).kind).toBe("session"));
+    expect(stop).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledOnce();
+    pieces[0] = "Then test it";
+    await speak(joined(voice(800), hush(1200)));
+    await tick();
+    expect(send.mock.calls.map((call) => call[1])).toEqual(["Then test it"]);
+    act(() => showView({ kind: "usage" }));
+    await waitFor(() => expect(stop).toHaveBeenCalledOnce());
   });
 
   test("a session that does not start is said, and the conversation listens on", async () => {
