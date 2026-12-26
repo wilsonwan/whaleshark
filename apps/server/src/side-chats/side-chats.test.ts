@@ -283,6 +283,37 @@ test("a chat is kept when it closes, and goes on in its own conversation", async
   });
 });
 
+test.each([true, false])(
+  "a side chat on an unused session copy keeps its cutoff (asks first: %s)",
+  async (first) => {
+    const { session, ask, open, send, items, agent } = setup();
+    const original = await session();
+    const source = agent.last();
+    const { session: copy } = await ask("sessions.copy", {
+      session: original,
+      item: (await items(original))[0]!.id,
+    });
+    const chat = await open(copy);
+    if (first) await send(chat.id);
+    await ask("sessions.send", { session: original, text: "More" });
+    await tick();
+    if (first) {
+      expect(source.turns).toHaveLength(1);
+      agent.report({ type: "reference", reference: "side" });
+      await tick();
+      expect(source.turns.at(-1)).toBe("More");
+      return;
+    }
+    await send(chat.id);
+    source.options.report({ type: "point", point: { before: "more" } });
+    await tick();
+    expect(agent.last().options.copyOf).toEqual({
+      reference: "conversation-1",
+      upTo: { before: "more" },
+    });
+  },
+);
+
 test("an unused copy is made anew when the session went on", async () => {
   const { agent, ask, open, session } = setup();
   const id = await session();

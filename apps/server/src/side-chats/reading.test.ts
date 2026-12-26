@@ -17,9 +17,10 @@ function setup(folder = "") {
   const h = harness();
   h.folders.set("s", join(h.project, folder));
   const targets = new GitTargets({ db: memoryDatabase(), projects: { get: () => undefined } });
-  const own: Pick<GitTargets, "folder" | "repository"> = {
+  const own: Pick<GitTargets, "folder" | "repository" | "discover"> = {
     folder: async () => join(h.project, folder),
     repository: (run, path) => targets.repository(run, path),
+    discover: (run, path) => targets.discover(run, path),
   };
   const gitReader = new GitReader({
     runGit: gitRunner({ environment: async () => h.env, clock: h.clock }),

@@ -1,7 +1,7 @@
 import type { PermissionMode } from "@whaleshark/protocol";
 import { randomBytes } from "node:crypto";
 import { readId } from "./acp-answers.ts";
-import type { AdapterOpenOptions, AdapterSession, ModeSwitch } from "./adapter.ts";
+import type { AdapterOpenOptions, AdapterSession, ModelSwitch, ModeSwitch } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -161,6 +161,8 @@ export function launchSession(
   let reference = open.reference;
   let tools = open.tools;
   let mode = open.mode;
+  let { model, thinkingLevel } = open;
+  let changing: Promise<ModelSwitch> | undefined;
   let closing = false;
   let switching: Promise<ModeSwitch> | undefined;
   let replacing = false;
@@ -171,6 +173,8 @@ export function launchSession(
       ...open,
       tools,
       mode,
+      model,
+      thinkingLevel,
       reference,
       report(event) {
         if (event.type === "reference") reference = event.reference;
@@ -186,6 +190,7 @@ export function launchSession(
   let started = false;
   const failed = { outcome: "failed", text: "The session could not change its mode." } as const;
   async function replace(next: PermissionMode): Promise<ModeSwitch> {
+    if (changing) await changing;
     if (running) await running;
     if (closing || current.closing || !reference) return failed;
     replacing = true;
@@ -231,7 +236,24 @@ export function launchSession(
     compact: () => current.compact(),
     answer: (key, answer) => current.answer(key, answer),
     steer: (key, text, attachments) => current.steer(key, text, attachments),
-    setModel: (model, level) => current.setModel(model, level),
+    async setModel(next, level) {
+      if (switching) {
+        const result = await switching;
+        if (result.outcome !== "switched") return result;
+      }
+      if (closing || current.closing || changing) return failed;
+      changing = current.setModel(next, level);
+      try {
+        const result = await changing;
+        if (result.outcome === "switched") {
+          model = next;
+          thinkingLevel = level;
+        }
+        return result;
+      } finally {
+        changing = undefined;
+      }
+    },
     async setMode(next): Promise<ModeSwitch> {
       if (closing || switching || current.closing) return failed;
       if (next === mode) return { outcome: "switched" };

@@ -74,6 +74,7 @@ export interface Turn {
   handover?: number;
   /** The last point the agent gave in this turn. */
   point?: ConversationPoint;
+  copyWaiters?: Set<() => void>;
   /** The files may be newer than what the agent knows after its conversation went back. */
   filesNewer: boolean;
   /** What a restart cut off, for an agent that is told with the message of someone else. */
@@ -155,6 +156,7 @@ export interface Live {
   /** The process of the agent that was opened last. */
   agentProcess?: number;
   turn?: Turn;
+  replacingProcess?: Promise<ModelSwitch>;
   replacement?: RestingScope;
   /** What asks from the background. */
   beside?: RestingScope;

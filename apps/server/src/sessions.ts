@@ -295,6 +295,8 @@ export const loggedDrops = 10;
 /** What a side chat beside a session starts from. */
 export interface SideChatSource {
   session: Readonly<SessionRecord>;
+  /** Wait and retry, or release the original once the side chat has its own conversation. */
+  beginCopy(): Promise<void> | (() => void) | undefined;
   /** Why the session has no side chat now, such as that it is archived. */
   refusal: MethodError | undefined;
   /** Whether a turn of the session runs. */
@@ -680,6 +682,7 @@ export class Sessions implements ToolSessions {
   #adapters: Map<string, AgentAdapter>;
   readonly #agentProcesses = new Map<number, { session: string; mark: string | undefined }>();
   #sessions = new Map<string, Live>();
+  #sideForks = new Set<{ agent: string; reference: string; done: Promise<void> }>();
   #heldArchived = new Map<string, Live>();
   #removed = new Map<string, RemovedEntries>();
   #archivedCount = 0;
@@ -914,6 +917,7 @@ export class Sessions implements ToolSessions {
    * in the order they started.
    */
   load(): void {
+    inTransaction(this.#options.db, () => this.#points.recoverCopies());
     const now = this.#clock.now();
     const due = this.#store.snoozesDue(now);
     if (due.length > 0) {
@@ -3104,6 +3108,20 @@ export class Sessions implements ToolSessions {
     const { secrets } = live;
     return {
       session: live.record,
+      beginCopy: () => {
+        const { agent, copyOf } = live.record;
+        if (!copyOf || copyOf.upTo) return;
+        const pending = this.#pendingFork(live.record);
+        if (pending) return pending;
+        let finish!: () => void;
+        const done = new Promise<void>((resolve) => (finish = resolve));
+        const fork = { agent, reference: copyOf.reference, done };
+        this.#sideForks.add(fork);
+        return () => {
+          this.#sideForks.delete(fork);
+          finish();
+        };
+      },
       refusal: this.#sideChatRefusal(live),
       working: live.turn !== undefined,
       folder: this.#folderOf(live),
@@ -4124,11 +4142,18 @@ export class Sessions implements ToolSessions {
   }
 
   async #switch(live: Live, change: Switch, params: object = {}): Promise<void> {
-    const deadline = this.#deadline();
+    let deadline = this.#deadline();
     try {
       if (live.opening) {
         const outcome = await Promise.race([live.opening, deadline.expired]);
         if (outcome === "timed-out") throw this.#switchTimedOut(change.target);
+      }
+      if (change.kind === "model" && live.replacingProcess) {
+        deadline.cancel();
+        const result = await live.replacingProcess;
+        if (result.outcome !== "switched")
+          throw this.#switchFailed(live, change.target, result.text);
+        deadline = this.#deadline();
       }
       const source = activeSender(params);
       const adapter = live.adapter;
@@ -4139,6 +4164,7 @@ export class Sessions implements ToolSessions {
       const replacement = change.kind === "mode" && adapter.replacesProcessOnModeChange;
       if (replacement) deadline.cancel();
       const switching = change.run(adapter);
+      if (replacement) live.replacingProcess = switching;
       const result = replacement
         ? await switching
         : await Promise.race([switching, deadline.expired]);
@@ -4170,7 +4196,10 @@ export class Sessions implements ToolSessions {
       }
       change.store();
     } finally {
-      if (change.kind === "mode") this.#endScope(live, "replacement");
+      if (change.kind === "mode") {
+        live.replacingProcess = undefined;
+        this.#endScope(live, "replacement");
+      }
       deadline.cancel();
     }
   }
@@ -4277,6 +4306,21 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #pendingFork({ agent, reference, copyOf }: SessionRecord): Promise<void> | undefined {
+    if (copyOf?.upTo || (reference === undefined && !copyOf)) return;
+    for (const fork of this.#sideForks)
+      if (fork.agent === agent && fork.reference === reference) return fork.done;
+    for (const { record, turn } of this.#sessions.values()) {
+      if (!turn || turn.preparing || turn.point || record.agent !== agent) continue;
+      if (
+        copyOf
+          ? record.reference === copyOf.reference
+          : record.copyOf?.reference === reference && !record.copyOf?.upTo
+      )
+        return new Promise<void>((resolve) => (turn.copyWaiters ??= new Set()).add(resolve));
+    }
+  }
+
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
     if (live.opening) {
       const { opening } = live;
@@ -4300,6 +4344,12 @@ export class Sessions implements ToolSessions {
       if (this.#closed || live.turn !== turn) return;
     }
     if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
+    while (adapter.copies) {
+      const pending = this.#pendingFork(live.record);
+      if (!pending) break;
+      await pending;
+      if (this.#closed || live.turn !== turn) return;
+    }
     let outcome: TurnOutcome | undefined;
     let opened = live.adapter;
     const isNew = !opened && live.record.reference === undefined && !live.record.copyOf;
@@ -4576,7 +4626,21 @@ export class Sessions implements ToolSessions {
       case "reference":
         return this.#storeReference(live, event.reference);
       case "point":
-        if (turn) turn.point = event.point;
+        if (turn) {
+          turn.point = event.point;
+          const { agent, reference } = live.record;
+          const { point } = event;
+          if (reference !== undefined && "before" in point) {
+            const updates = inTransaction(this.#options.db, () =>
+              this.#points.limitCopies(agent, reference, point.before),
+            );
+            for (const update of updates) {
+              const copy = this.#find(update.id);
+              if (copy) copy.record = { ...copy.record, ...update };
+            }
+          }
+          for (const resume of turn.copyWaiters ?? []) resume();
+        }
         return;
       case "request":
         return this.#openRequest(live, event);
@@ -5078,6 +5142,7 @@ export class Sessions implements ToolSessions {
         if (copyOf) this.#points.setHead({ ...live.record, copyOf: undefined }, false);
       }
     });
+    if (copyOf) for (const resume of live.turn?.copyWaiters ?? []) resume();
     if (taken && wentBack) this.#files?.discarded(id);
     live.record = {
       ...live.record,
@@ -5408,6 +5473,7 @@ export class Sessions implements ToolSessions {
       live.unwrittenContext = undefined;
     }
     if (live.usageTurn) live.usageTurn.at = now;
+    for (const resume of turn.copyWaiters ?? []) resume();
     live.turn = undefined;
     live.restsAfterOwnTurn = turn.own;
     if (!turn.own) live.restedAt = now;
