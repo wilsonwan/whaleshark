@@ -13,7 +13,12 @@ export function newKey(): string {
 }
 
 export class ReviewReply {
-  #pending?: { content: string; key: string };
+  pending?: { content: string; key: string };
+  #save: () => void;
+
+  constructor(save: () => void) {
+    this.#save = save;
+  }
 
   async send(
     source: SessionSource,
@@ -25,21 +30,23 @@ export class ReviewReply {
   ) {
     const connection = source.getConnection();
     if (connection.source !== "server" || !hasFeature(connection, messageKeysFeature)) {
-      this.#pending = undefined;
+      this.pending = undefined;
+      this.#save();
       return pictures
         ? source.send(session, text, delivery, pictures)
         : source.send(session, text, delivery);
     }
-    if (this.#pending?.content !== content) this.#pending = { content, key: newKey() };
+    if (this.pending?.content !== content) this.pending = { content, key: newKey() };
+    this.#save();
     const outcome = await source.send(
       session,
       text,
       delivery,
       pictures,
       undefined,
-      this.#pending.key,
+      this.pending.key,
     );
-    if (outcome.ok) this.#pending = undefined;
+    if (outcome.ok) this.pending = undefined;
     return outcome;
   }
 }

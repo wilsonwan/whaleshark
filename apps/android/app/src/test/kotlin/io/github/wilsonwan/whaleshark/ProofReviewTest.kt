@@ -19,6 +19,8 @@ import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -153,6 +155,9 @@ class ProofReviewTest : ConversationFixture() {
 
     private fun JsonObject.text() = getValue("text").jsonPrimitive.content
 
+    private suspend fun savedReviews(machine: String) =
+        sessions.drafts.run { unsentMessageCount(machine, savedProofs(machine)) }
+
     @Test
     fun aCardSaysWhatThereIsToSee() = runTest {
         start(film21)
@@ -259,9 +264,14 @@ class ProofReviewTest : ConversationFixture() {
         reply.complete(Unit)
         fake.connect()
         until { sessions.connection != null }
+        press(0.25f, 0.25f)
+        write("Temporary")
+        tag("proof-note-2").performClick()
+        tag("proof-remove").performClick()
         tag("proof-send").performClick()
         until { count("proof-review") == 0 }
         assertEquals(2, fake.sent().size)
+        assertEquals(fake.sent().first().getValue("key"), fake.sent().last().getValue("key"))
         assertEquals(0, fake.waiting("s").size)
     }
 
@@ -495,12 +505,12 @@ class ProofReviewTest : ConversationFixture() {
         assertFalse(speakers.turn.has)
     }
 
-    private suspend fun TestScope.startPrototype(): FakeMachine {
+    private suspend fun TestScope.startPrototype(keys: Boolean = false): FakeMachine {
         val item = proof {
             put("kind", "prototype")
             put("page", "chart")
         }
-        val fake = start(item)
+        val fake = start(item, keys = keys)
         fake.showPage("s", "chart", "Chart", "one")
         repeat(3) { settle() }
         look()
@@ -577,6 +587,115 @@ class ProofReviewTest : ConversationFixture() {
             text,
             text.contains("(on the button “Connect”, 50% from the left and 50% from the top)"),
         )
+    }
+
+    private suspend fun TestScope.reopen(fake: FakeMachine, root: File = folder) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        sessions.proofs.close()
+        val drafts = Drafts(DraftFiles { root }, storage = dispatcher)
+        drafts.load()
+        backgroundScope.launch { drafts.keep() }
+        sessions =
+            MachineSessions(
+                fake,
+                "test",
+                backgroundScope,
+                MutableStateFlow(null),
+                dispatcher,
+                drafts = drafts,
+            )
+        sessions.selected.value = "s"
+        owner.value = Any()
+        until { count("proof-pairing") == 1 && count("proof-review") == 0 }
+        look()
+    }
+
+    @Test
+    fun unfinishedPrototypeNoteShowsItsCaptureAfterRestart() = runTest {
+        val fake = startPrototype()
+        reopen(fake)
+        tag("proof-mark").performClick()
+        press(0.5f, 0.25f)
+        tag("proof-words").performTextReplacement("Move this")
+        pass(1000)
+        reopen(fake)
+        pass(500)
+        assertEquals(1, savedReviews("test"))
+        tag("proof-words").assertTextContains("Move this")
+        tag("proof-pin-1").assertExists()
+        tag("proof-touch").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSaveFailureShowsWhileWritingAndAfterAdding() = runTest {
+        val fake = startPrototype(keys = true)
+        val full = folder.resolve("full").apply { createNewFile() }
+        reopen(fake, full)
+        tag("proof-mark").performClick()
+        press(0.5f, 0.25f)
+        tag("proof-words").performTextReplacement("Move this")
+        pass(1000)
+        val warning = text("Could not save the notes on this device.")
+        warning.assertExists()
+        tag("proof-save").performClick()
+        pass(400)
+        warning.assertExists()
+        fake.failNext("sessions.send", "failed", "Try again.")
+        tag("proof-send").performClick()
+        until { sessions.proofs.shown?.failure != null }
+        assertEquals(1, fake.sent().size)
+        tag("proof-send").performClick()
+        until { fake.sent().size == 2 }
+        assertEquals(fake.sent().first().getValue("key"), fake.sent().last().getValue("key"))
+    }
+
+    @Test
+    fun openingSavedNotesLeavesTheFileUntouched() = runTest {
+        val fake = startPrototype()
+        reopen(fake)
+        tag("proof-mark").performClick()
+        press(0.5f, 0.25f)
+        write("First")
+        pass(1000)
+        val file = DraftFiles { folder }.proofs("test").draftFiles().single()
+        assertTrue(file.setLastModified(1000))
+        reopen(fake)
+        pass(1000)
+        assertEquals(1000L, file.lastModified())
+    }
+
+    @Test
+    fun prototypeNotesSurviveRestart() = runTest {
+        val fake = startPrototype(keys = true)
+        reopen(fake)
+        tag("proof-mark").performClick()
+        press(0.5f, 0.25f)
+        write("First")
+        press(0.5f, 0.75f)
+        write("Second")
+        pass(1000)
+        val before = sessions.proofs.shown!!.notes
+        assertEquals(2, before.size)
+        reopen(fake)
+        assertEquals(1, savedReviews("test"))
+        assertEquals(0, savedReviews("other"))
+        val after = sessions.proofs.shown!!.notes
+        assertEquals(before.map { it.note }, after.map { it.note })
+        for (i in before.indices) assertArrayEquals(
+            before[i].mark.still!!.await(),
+            after[i].mark.still!!.await(),
+        )
+        tag("proof-send").assertTextEquals("Send my notes")
+        fake.failNext("sessions.send", "failed", "Try again.")
+        tag("proof-send").performClick()
+        until { sessions.proofs.shown?.failure != null }
+        val key = fake.sent().single().getValue("key")
+        reopen(fake)
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        assertEquals(key, fake.sent().last().getValue("key"))
+        reopen(fake)
+        tag("proof-send").assertTextEquals("Take it")
     }
 
     @Test

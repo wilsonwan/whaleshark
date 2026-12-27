@@ -294,6 +294,7 @@ open class WhalesharkApp : Application() {
                 drafts,
                 { machine ->
                     drafts.removeMachine(machine)
+                    scope.launch { drafts.forgetProofs(machine) }
                     scope.launch { drafts.outbox.save() }
                     recentModels.forget(machine)
                     keptChoices.forget(machine)

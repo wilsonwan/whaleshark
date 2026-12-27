@@ -14,10 +14,7 @@ import kotlinx.coroutines.withContext
 
 internal const val SIDE_CHAT_PREFIX = "side-chat:"
 
-/**
- * With a [request], the words are what to do instead of it or about a proof, and are never kept on
- * the phone.
- */
+/** With a [request], the words are kept separately from ordinary messages. */
 internal data class DraftKey(val machine: String, val session: String?, val request: String? = null)
 
 internal class ReturnedMessage(
@@ -197,6 +194,15 @@ internal class Drafts(
     val outbox: Outbox = Outbox(),
     private val storage: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    fun proofFile(machine: String, session: String, item: String) = files?.let {
+        ProofDraftFile(it.proofs(machine).resolve(draftFileName(DraftKey(session, item))), storage)
+    }
+
+    suspend fun forgetProofs(machine: String) =
+        withContext(storage) {
+            files?.proofs(machine)?.deleteRecursively()
+        }
+
     val answers = HalfAnswers()
     val work = HalfWork()
     val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
@@ -377,16 +383,28 @@ internal class Drafts(
         if (warning != null) warnings[to] = warning
     }
 
-    fun unsentMessageCount(machine: String): Int {
+    suspend fun savedProofs(machine: String): Set<String> =
+        withContext(storage) {
+            files?.proofs(machine)?.list().orEmpty().filter { it.endsWith(".json") }.toSet()
+        }
+
+    fun unsentMessageCount(machine: String, savedProofs: Set<String> = emptySet()): Int {
         val messages =
             messagePlaces(machine).sumOf { key ->
+                if (
+                    key.request?.startsWith("proof ") == true &&
+                        key.session != null &&
+                        draftFileName(DraftKey(key.session, key.request.removePrefix("proof "))) in
+                            savedProofs
+                )
+                    return@sumOf 0
                 val writing =
                     listOfNotNull(entries[key], asides[key], questions[key]?.draft).count {
                         !it.empty
                     }
                 writing + kept(key).size + outbox[key].count { it.state != UnsentState.TAKEN }
             }
-        return messages + answers.writtenCount(machine)
+        return messages + answers.writtenCount(machine) + savedProofs.size
     }
 
     private fun messagePlaces(machine: String) =

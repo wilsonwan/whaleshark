@@ -498,6 +498,9 @@ You can also ask for one. The desktop app and the phone app both show the cards.
    it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
    notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
 
+Your unsent notes and the pictures you marked stay on this device when you close the app.
+Open the card again to finish your review.
+
 If the connection drops while you send, try again in the same review. With a server that supports
 retries, the agent gets your reply once. Changing your notes sends a new message.
 

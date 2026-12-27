@@ -193,8 +193,8 @@ private fun ColumnScope.PrototypeReview(review: ProofReview, shows: ProofShows.P
         if (it == 0) review.tryOut() else review.mark()
     }
     val stage = Modifier.weight(1f).fillMaxWidth().padding(horizontal = side)
-    val editing = review.open?.changes
-    if (editing != null) {
+    val editing = review.open
+    if (editing != null && (editing.changes != null || !review.marking)) {
         val still = editing.mark.still
         var drawing by remember(still) { mutableStateOf<Drawing>(Drawing.Waiting) }
         LaunchedEffect(still) {
@@ -344,6 +344,7 @@ private fun NoteList(review: ProofReview) {
 @Composable
 private fun ReviewEnd(review: ProofReview) {
     val waitForEnd = LocalPhoneSettings.current.waitForEnd
+    if (review.background.failed) MessageLine("Could not save the notes on this device.")
     val box = review.open
     if (box != null) return NoteField(review, box)
     val colors = markColors()
@@ -362,7 +363,7 @@ private fun ReviewEnd(review: ProofReview) {
             words,
             "proof-send",
             Modifier.fillMaxWidth(),
-            enabled = !review.sending,
+            enabled = !review.sending && !review.unreadable,
             look = Look.FILLED,
         ) {
             review.send(colors, waitForEnd) {

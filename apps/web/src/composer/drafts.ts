@@ -26,6 +26,7 @@ import {
   readDraft,
   parseStored,
   savedPlaces,
+  proofDrafts,
   watchDrafts,
   writeDraft,
   type Place,
@@ -1145,6 +1146,7 @@ export function unsentMessageCount(machine: string) {
     const { question, kept } = draft.read();
     count += Number(draft.occupied) + Number(!!question) + kept.length;
   }
+  for (const place of proofDrafts.places()) if (place.machine === machine) count++;
   for (const place of unsentPlaces())
     if (place.machine === machine) count += readUnsent(place).messages.length;
   return count;
@@ -1153,6 +1155,8 @@ export function unsentMessageCount(machine: string) {
 export function deleteMachineDrafts(machine: string) {
   for (const draft of drafts.get(machine)?.values() ?? []) draft.detach();
   closeMachineDrafts(machine);
+  for (const place of proofDrafts.places())
+    if (place.machine === machine) proofDrafts.write(place, null);
   for (const place of answerPlaces()) if (place.machine === machine) clearAnswers(place);
   for (const place of savedOn(machine)) writeDraft(place, null);
   for (const place of unsentPlaces()) if (place.machine === machine) writeUnsent(place, []);

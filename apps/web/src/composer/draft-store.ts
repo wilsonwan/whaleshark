@@ -119,6 +119,27 @@ export function placeStore(prefix: string) {
   };
 }
 
+const proofs = placeStore("whaleshark.proof.");
+
+export const proofDrafts = {
+  ...proofs,
+  write(place: Place, raw: string | null) {
+    if (raw) {
+      const previous = proofs.read(place)?.length ?? 0;
+      const blocks = Math.ceil(raw.length / uncheckedGrowth);
+      if (blocks > Math.ceil(previous / uncheckedGrowth)) {
+        const reserve = Math.max(0, mostSavedCharacters - savedSize(drafts.keys()));
+        const growth =
+          blocks * uncheckedGrowth - previous + (previous ? 0 : proofs.keyOf(place).length);
+        const probe = "whaleshark.proof-room";
+        localStorage.setItem(probe, " ".repeat(growth + reserve));
+        localStorage.removeItem(probe);
+      }
+    }
+    proofs.write(place, raw);
+  },
+};
+
 const drafts = placeStore("whaleshark.draft.");
 
 const record = (value: unknown) =>

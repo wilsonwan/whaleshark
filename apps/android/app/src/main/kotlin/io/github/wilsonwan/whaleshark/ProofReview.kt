@@ -16,12 +16,18 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.ProofPicture
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import java.io.IOException
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -125,8 +131,10 @@ internal class ProofReview(
     val session: String,
     val item: String,
     val proof: ItemContent.Proof,
+    private val file: ProofDraftFile?,
+    saved: ProofDraft?,
 ) {
-    var notes by mutableStateOf(emptyList<WaitingNote>())
+    var notes by mutableStateOf(saved?.notes.orEmpty())
         private set
 
     var open by mutableStateOf<NoteBox?>(null)
@@ -151,11 +159,52 @@ internal class ProofReview(
     var sending by mutableStateOf(false)
         private set
 
-    var failure by mutableStateOf<String?>(null)
+    val unreadable = saved == null
+    var failure by
+        mutableStateOf(if (unreadable) "Could not read the notes on this device." else null)
         private set
 
-    private var lastId = 0
-    private val replyKey = ReviewReply<List<Pair<Int, ProofNote>>>()
+    private var lastId = notes.maxOfOrNull { it.id } ?: 0
+
+    private fun content() = notes.map { it.id to it.note }
+
+    private val replyKey = ReviewReply(saved?.key?.let { content() to it })
+    private val saving = Mutex()
+    val background = DraftSaving()
+
+    init {
+        saved?.editing?.let { editing ->
+            val changes = notes.find { it.id == editing.id }
+            val box = begin(editing.mark, changes)
+            box.draft = Draft(editing.note.text)
+            editing.note.picture?.let { side = it }
+            editing.note.at?.let { at = it }
+        }
+        if (!unreadable && file != null) {
+            machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val changes = snapshotFlow {
+                    notes to open?.let { Triple(it, it.draft.text, it.element) }
+                }
+                background.keep(changes.drop(1), ::persist)
+            }
+        }
+    }
+
+    private suspend fun persist() {
+        if (file == null) return
+        saving.withLock {
+            val editing = open?.let { box ->
+                val text = box.draft.text
+                if (text.isBlank() && box.changes == null) null
+                else WaitingNote(box.changes?.id ?: 0, box.markWith(text))
+            }
+            file.write(ProofDraft(notes, editing, replyKey.pendingKey(content())))
+        }
+    }
+
+    private fun NoteBox.markWith(text: String) =
+        Marked(mark.note.copy(text = text, element = element), mark.still, mark.view)
+
     private var view = 0
 
     val row
@@ -184,7 +233,7 @@ internal class ProofReview(
 
     /** Asks what should be different at a place of what shows now. */
     fun start(note: ProofNote, shown: Bitmap? = null, element: (suspend () -> String?)? = null) {
-        if (sending || !settle()) return
+        if (unreadable || sending || !settle()) return
         failure = null
         if (notes.size == ProtocolLimits.MAX_MESSAGE_ATTACHMENTS) {
             failure = TOO_MANY
@@ -218,15 +267,14 @@ internal class ProofReview(
     }
 
     fun change(waiting: WaitingNote) {
-        if (sending || !settle()) return
+        if (unreadable || sending || !settle()) return
         failure = null
         begin(waiting.mark, waiting)
     }
 
     fun keep(box: NoteBox) {
         val text = box.draft.text.trim()
-        val from = box.mark
-        val mark = Marked(from.note.copy(text = text, element = box.element), from.still, from.view)
+        val mark = box.markWith(text)
         notes =
             if (box.changes == null) notes + WaitingNote(++lastId, mark)
             else notes.map { if (it.id == box.changes.id) WaitingNote(it.id, mark) else it }
@@ -250,23 +298,27 @@ internal class ProofReview(
 
     /** Sends the notes, or that the person takes the proof when there are none. */
     fun send(colors: MarkColors, waitForEnd: Boolean, done: () -> Unit) {
-        if (sending || open != null) return
+        if (unreadable || sending || open != null) return
         val sent = notes
         failure = null
         sending = true
         machine.scope.launch {
-            failure =
-                try {
+            try {
+                failure =
                     if (sent.isEmpty()) deliver(sent, takenMessage(proof.title), waitForEnd)
                     else deliver(sent, colors, waitForEnd)
-                } finally {
-                    sending = false
-                }
-            if (failure != null) return@launch
-            replyKey.clear()
-            notes = notes - sent.toSet()
-            latestPrototypeMark = null
-            prototypeSize = null
+                if (failure != null) return@launch
+                replyKey.clear()
+                notes = notes - sent.toSet()
+                latestPrototypeMark = null
+                prototypeSize = null
+                persist()
+            } catch (_: IOException) {
+                failure = "Could not clear the notes on this device."
+                return@launch
+            } finally {
+                sending = false
+            }
             done()
         }
     }
@@ -335,17 +387,18 @@ internal class ProofReview(
         text: String,
         waitForEnd: Boolean,
         files: List<Attachment> = emptyList(),
-    ): String? =
-        when (
+    ): String? {
+        return when (
             val way =
                 machine.messageWay(session, if (files.isEmpty()) "answer" else "notes", waitForEnd)
         ) {
             is MessageWay.Closed -> way.why
-            is MessageWay.Open ->
+            is MessageWay.Open -> {
+                val key = replyKey.key(way.connection, sent.map { it.id to it.note })
+                background.save(::persist)
                 when (
                     val reply =
                         machine.actions.write(way.connection) {
-                            val key = replyKey.key(way.connection, sent.map { it.id to it.note })
                             send(session, text, way.delivery, files, key = key)
                         }
                 ) {
@@ -353,10 +406,12 @@ internal class ProofReview(
                     is SessionResult.Failure -> reply.displayMessage()
                     is SessionResult.Success -> null
                 }
+            }
         }
+    }
 }
 
-/** The reviews of one computer. What was written in them stays as long as the app runs. */
+/** The reviews of one computer. */
 @Stable
 internal class ProofBook(private val machine: MachineSessions) {
     private val reviews = mutableMapOf<Pair<String, String>, ProofReview>()
@@ -364,14 +419,36 @@ internal class ProofBook(private val machine: MachineSessions) {
     var shown by mutableStateOf<ProofReview?>(null)
         private set
 
+    private var opening: Job? = null
+
     fun open(session: String, item: String, proof: ItemContent.Proof) {
-        shown =
-            reviews.getOrPut(session to item) {
-                ProofReview(machine, session, item, proof)
+        opening?.cancel()
+        val key = session to item
+        opening =
+            machine.scope.launch {
+                shown =
+                    reviews[key]
+                        ?: run {
+                            val file = machine.drafts.proofFile(machine.machineId, session, item)
+                            val saved =
+                                try {
+                                    file?.read() ?: ProofDraft()
+                                } catch (_: IOException) {
+                                    null
+                                } catch (_: IllegalArgumentException) {
+                                    null
+                                } catch (_: NoSuchElementException) {
+                                    null
+                                }
+                            ProofReview(machine, session, item, proof, file, saved).also {
+                                if (saved != null) reviews[key] = it
+                            }
+                        }
             }
     }
 
     fun close() {
+        opening?.cancel()
         shown = null
     }
 }

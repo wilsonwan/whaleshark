@@ -6,7 +6,8 @@ import { agentWith, deferred } from "../test/agents";
 import { createMockDictationSource, resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
 import { connectedState, flush, result, sessionEntity } from "../test/server";
-import { resetReviews } from "./reviews";
+import { draftFor, proofDrafts, resetDrafts, unsentMessageCount } from "../composer";
+import { Review, resetReviews, reviewOf } from "./reviews";
 
 vi.mock("./marked-picture", () => ({
   markedPicture: vi.fn(
@@ -208,6 +209,13 @@ test.each(["Take it", "Send my notes"])("%s delivers once across a lost reply", 
     at.fake.subscribed(2, { epoch: "e", seq: 3, reset: false, entities: [] });
     await flush();
   });
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  resetReviews();
+  await at.open();
+  await at.mark(40, 40);
+  await at.user.click(
+    review().getByRole("button", { name: name === "Take it" ? "Remove note 1" : "Remove note 2" }),
+  );
   await send(2);
   await act(async () => {
     at.fake.replyTo("sessions.send", result({}, 2));
@@ -216,6 +224,146 @@ test.each(["Take it", "Send my notes"])("%s delivers once across a lost reply", 
   expect(delivered.size).toBe(1);
   if (name === "Send my notes") expect(at.fake.upload).toHaveBeenCalledTimes(2);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  resetReviews();
+  const cleared = new Review(placeOf(at));
+  expect(cleared.notes()).toEqual([]);
+  expect(cleared.reply.pending).toBeUndefined();
+});
+
+function placeOf(at: Awaited<ReturnType<typeof start>>) {
+  return {
+    machine: "local",
+    session: JSON.stringify([at.workspace.source.getState()!.sessions[0]!.id, item.proof]),
+  };
+}
+
+test("large captures leave room for ordinary drafts", () => {
+  draftFor("older", "local").update({ text: "Keep this".repeat(2000) });
+  const first = reviewOf("s1", "first");
+  first.mark({ x: 0, y: 0, frame: "x".repeat(2_000_000) })!.words.update({ text: "Here" });
+  const second = reviewOf("s1", "second");
+  second.mark({ x: 0, y: 0, frame: "y".repeat(2_970_000) })!.words.update({ text: "There" });
+  draftFor("newer", "local").update({ text: "Next".repeat(5000) });
+  resetDrafts();
+  expect(draftFor("older", "local").read().text).toBe("Keep this".repeat(2000));
+  expect(draftFor("newer", "local").read().text).toBe("Next".repeat(5000));
+  expect(second.failure()).toBeTruthy();
+  second.remove(second.notes()[0]!);
+  expect(second.failure()).toBeNull();
+});
+
+test.each(["Take it", "Send my notes"])("%s works without browser storage", async (name) => {
+  const at = await start();
+  await withoutPictures(at);
+  const read = vi.spyOn(proofDrafts, "read").mockImplementation(() => {
+    throw new DOMException("Denied", "SecurityError");
+  });
+  onTestFinished(() => read.mockRestore());
+  await at.open();
+  expect(review().getByRole("alert").textContent).toContain("Could not save");
+  if (name === "Send my notes") {
+    await at.mark(50, 50);
+    await at.user.type(box(), "Move this");
+  }
+  await at.user.click(review().getByRole("button", { name }));
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+});
+
+test("removing a connection counts each stored proof once after restart", () => {
+  const review = reviewOf("s", "p", "remote");
+  for (const x of [0.2, 0.4])
+    review.mark({ x, y: 0, frame: "frame" })!.words.update({ text: "Here" });
+  resetReviews();
+  expect(unsentMessageCount("remote")).toBe(1);
+  expect(unsentMessageCount("other")).toBe(0);
+});
+
+test("a replacement mark after restart gets a new delivery key even with the same words", async () => {
+  const at = await start(item, ["proofs", "image-read", "message-keys"]);
+  await acceptPictures(at);
+  await at.open();
+  const send = async () => {
+    await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+    await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+    return (at.requests("sessions.send")[0]!.params as { key: string }).key;
+  };
+  for (const x of [40, 80]) {
+    await at.mark(x, 50);
+    await at.user.type(box(), "Here");
+  }
+  const key = await send();
+  await act(async () => {
+    at.fake.replyTo("sessions.send", { outcome: "failure", reason: "connection_lost" });
+    await flush();
+  });
+  await at.user.click(review().getByRole("button", { name: "Remove note 2" }));
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  resetReviews();
+  await at.open();
+  expect(rows()).toEqual(["Here1"]);
+  expect(
+    reviewOf(at.workspace.source.getState()!.sessions[0]!.id, item.proof).reply.pending?.key,
+  ).toBe(key);
+  await at.mark(120, 50);
+  await at.user.type(box(), "Here");
+  expect(await send()).not.toBe(key);
+  await act(async () => {
+    at.fake.replyTo("sessions.send", result({}));
+    await flush();
+  });
+});
+
+test("a second window picks up notes while open and when reopened", async () => {
+  const at = await start();
+  await at.open();
+  const place = placeOf(at);
+  const other = new Review(place);
+  other.mark({ x: 0.4, y: 0.5, frame: "frame" })!.words.update({ text: "Larger" });
+  act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key: proofDrafts.keyOf(place) }));
+  });
+  expect(rows()).toEqual(["Larger1"]);
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  other.notes()[0]!.words.update({ text: "Smaller" });
+  await at.open();
+  expect(rows()).toEqual(["Smaller1"]);
+  expect(review().getByRole("button", { name: "Send my notes" })).toBeTruthy();
+});
+
+test("a stale window cannot accept a proof over newer notes", async () => {
+  const at = await start();
+  await at.open();
+  const place = placeOf(at);
+  const other = new Review(place);
+  other.mark({ x: 0.4, y: 0.5, frame: "frame" })!.words.update({ text: "Larger" });
+  await at.user.click(review().getByRole("button", { name: "Take it" }));
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  expect(new Review(place).written()).toEqual(other.written());
+});
+
+test("clearing a delivered review preserves newer notes from another window", () => {
+  const place = { machine: "local", session: "proof" };
+  const stale = new Review(place);
+  const other = new Review(place);
+  other.mark({ x: 0.4, y: 0.5, frame: "frame" })!.words.update({ text: "Larger" });
+  stale.clear();
+  expect(new Review(place).written()).toEqual(other.written());
+});
+
+test("reopening a proof restores each prototype capture and forgets removed notes", () => {
+  const first = reviewOf("s1", "prototype");
+  const marks = [
+    { x: 0.3, y: 0.4, frame: "data:image/jpeg;base64,AAAA", element: "Connect" },
+    { x: 0.6, y: 0.7, frame: "data:image/jpeg;base64,BBBB", element: "Disconnect" },
+  ];
+  for (const mark of marks) first.mark(mark)!.words.update({ text: "Move " + mark.element });
+  resetReviews();
+  expect(reviewOf("s1", "prototype", "elsewhere").notes()).toEqual([]);
+  const reopened = reviewOf("s1", "prototype");
+  expect(reopened.written()).toEqual(first.written());
+  for (const note of reopened.notes()) reopened.remove(note);
+  resetReviews();
+  expect(reviewOf("s1", "prototype").notes()).toEqual([]);
 });
 
 test("marks are numbered, changed and removed, and stay while the review is closed", async () => {
@@ -233,6 +381,7 @@ test("marks are numbered, changed and removed, and stay while the review is clos
   await at.user.click(review().getByRole("button", { name: "Note 1" }));
   await at.user.type(box(), " please{Enter}");
   await at.user.click(review().getByRole("button", { name: "Close" }));
+  resetReviews();
   await at.open();
   expect(rows()).toEqual(["Bigger digits please1", "Another colour2"]);
   await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
@@ -349,32 +498,49 @@ test("a reopened review shows a delivery error until retry", async () => {
   expect(review().getByRole("alert").textContent).toBe("");
 });
 
-test("a dictated note stays locked until its words are sent", async () => {
-  const ticks = new Set<() => void>();
-  const dictation = createMockDictationSource({
-    pieces: ["Bigger digits"],
-    ticker: (tick) => {
-      ticks.add(tick);
-      return () => ticks.delete(tick);
-    },
-  });
-  const at = await start();
-  await withoutPictures(at);
-  at.workspace.tools.get("local")!.dictation = dictation;
-  await at.open();
-  await at.mark(50, 50);
-  await at.user.click(review().getByRole("button", { name: "Dictate" }));
-  await at.user.click(review().getByRole("button", { name: "Send my notes" }));
-  await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
-  await act(async () => {
-    for (const tick of ticks) tick();
-    await flush();
-  });
-  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
-  expect(at.requests("sessions.send")[0]!.params).toMatchObject({
-    text: expect.stringContaining("Bigger digits"),
-  });
-});
+test.each([false, true])(
+  "a dictated note stays locked until its words are sent (another window changed it: %s)",
+  async (changed) => {
+    const ticks = new Set<() => void>();
+    const dictation = createMockDictationSource({
+      pieces: ["Bigger digits"],
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+    });
+    const at = await start();
+    await withoutPictures(at);
+    at.workspace.tools.get("local")!.dictation = dictation;
+    await at.open();
+    await at.mark(50, 50);
+    await at.user.click(review().getByRole("button", { name: "Dictate" }));
+    await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+    await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
+    if (changed) {
+      const place = placeOf(at);
+      const other = new Review(place);
+      other.mark({ x: 0.4, y: 0.5, frame: "frame" })!.words.update({ text: "Other window" });
+      act(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key: proofDrafts.keyOf(place) }));
+      });
+    }
+    await act(async () => {
+      for (const tick of ticks) tick();
+      await flush();
+    });
+    if (changed) {
+      expect(rows()).toEqual(["Other window1"]);
+      expect(at.requests("sessions.send")).toHaveLength(0);
+      expect(review().getByRole("alert").textContent).toContain("another window");
+      return;
+    }
+    await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+    expect(at.requests("sessions.send")[0]!.params).toMatchObject({
+      text: expect.stringContaining("Bigger digits"),
+    });
+  },
+);
 
 test("reopening during upload keeps the notes locked until delivery", async () => {
   const { at, upload, send } = await reopenDuringUpload();

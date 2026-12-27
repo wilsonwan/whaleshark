@@ -21,7 +21,7 @@ export {
   readyFiles,
 } from "./drafts";
 export { readUnsent, writeUnsent } from "./unsent-store";
-export { mostSavedCharacters, savedPlaces } from "./draft-store";
+export { mostSavedCharacters, proofDrafts, savedPlaces } from "./draft-store";
 export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
