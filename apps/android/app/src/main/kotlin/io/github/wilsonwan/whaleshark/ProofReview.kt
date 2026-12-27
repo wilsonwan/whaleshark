@@ -3,11 +3,11 @@ package io.github.wilsonwan.whaleshark
 import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.unit.IntSize
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Attachment
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -139,8 +139,10 @@ internal class ProofReview(
     var marking by mutableStateOf(false)
         private set
 
-    /** The look at a prototype whose marks still stand where they were set. */
-    var view by mutableIntStateOf(0)
+    var latestPrototypeMark by mutableStateOf<Marked?>(null)
+        private set
+
+    var prototypeSize by mutableStateOf<IntSize?>(null)
         private set
 
     /** Where a video stands, in milliseconds. */
@@ -154,6 +156,7 @@ internal class ProofReview(
 
     private var lastId = 0
     private val replyKey = ReviewReply<List<Pair<Int, ProofNote>>>()
+    private var view = 0
 
     val row
         get() = machine.link.directory.snapshot.value.session(session)?.data as? EntityData.Session
@@ -169,11 +172,13 @@ internal class ProofReview(
 
     fun tryOut() {
         marking = false
+        prototypeSize = null
     }
 
     fun mark() {
         if (marking) return
         view++
+        latestPrototypeMark = null
         marking = true
     }
 
@@ -189,6 +194,10 @@ internal class ProofReview(
             machine.scope.async { withContext(machine.worker) { stillOf(it) } }
         }
         val box = begin(Marked(note, still, view), null)
+        if (marking && shown != null) {
+            latestPrototypeMark = box.mark
+            prototypeSize = IntSize(shown.width, shown.height)
+        }
         if (element != null)
             machine.scope.launch { box.element = withTimeoutOrNull(elementTime) { element() } }
     }
@@ -256,6 +265,8 @@ internal class ProofReview(
             if (failure != null) return@launch
             replyKey.clear()
             notes = notes - sent.toSet()
+            latestPrototypeMark = null
+            prototypeSize = null
             done()
         }
     }
