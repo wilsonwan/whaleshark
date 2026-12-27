@@ -221,17 +221,23 @@ class ComposerDictationTest {
 
     @Test
     fun losingTheChosenComputerStopsRecordingWithoutSwitchingToTheSession() = runTest {
-        val other = Rig(this)
-        other.fake.features += "dictation-engines"
-        other.open()
-        with(Rig(this)) {
+        for (send in listOf(false, true)) with(Rig(this)) {
+            val other = Rig(scope)
+            other.fake.features += "dictation-engines"
+            other.open()
             open(false)
             machine.dictationMachine = { other.machine }
             press()
             assertTrue(owner.dictating)
+            other.fake.piece("keep")
+            other.preview("these", " words", 1)
+            if (send) finishAndSend()
             other.fake.drop()
             run()
             assertFalse(owner.dictating)
+            assertEquals("keep these words", owner.draft.text)
+            assertTrue(sent.isEmpty())
+            assertEquals(send, owner.failure!!.contains("Nothing was sent."))
             assertEquals(1, mic.releases)
             assertTrue(fake.params("dictation.begin").isEmpty())
         }
@@ -1010,18 +1016,20 @@ class ComposerDictationTest {
 
     @Test
     fun cancelAfterSendKeepsTheWordsAndSendsNothing() = runTest {
-        with(Rig(this)) {
+        for (drop in listOf(false, true)) with(Rig(this)) {
             open()
             press()
             fake.piece("stay")
-            run()
+            preview("discard", " this", 1)
             finishAndSend()
+            if (drop) fake.drop()
             controller.cancel(owner)
-            fake.ended("cancelled")
+            if (!drop) fake.ended("cancelled")
             run()
             assertTrue(sent.isEmpty())
             assertEquals("stay", owner.draft.text)
-            assertNull(owner.failure)
+            if (drop) assertEquals("Lost the connection to desk. Dictation stopped.", owner.failure)
+            else assertNull(owner.failure)
         }
     }
 
