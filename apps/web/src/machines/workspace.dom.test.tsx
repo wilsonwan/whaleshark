@@ -169,6 +169,28 @@ test("the computers in the filter window and the switch to one connection are on
   expect(pressed()).toEqual(["build-linux", "vps-eu"]);
 });
 
+test("switching computers in the palette overrides the sidebar choice in every section", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(button("Sort and filter"));
+  const computers = within(await screen.findByRole("group", { name: "Computers" }));
+  await user.click(computers.getByRole("button", { name: "workstation" }));
+  await user.keyboard("{Escape}");
+  expect(row("local/s07")).toBeTruthy();
+  expect(row(build + "/s08")).toBeNull();
+
+  await search(user, "show sessions from");
+  await user.click(screen.getByRole("option", { name: "Show sessions from build-linux" }));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only build-linux"));
+  expect(row("local/s07")).toBeNull();
+  expect(row(build + "/s08")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+  expect(row(build + "/s17")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Archived/ }));
+  await waitFor(() => expect(row(build + "/s20")).toBeTruthy());
+});
+
 test("without several connections there is nothing to choose", async () => {
   const { user } = renderApp();
   expect(await search(user, "show sessions from")).toEqual([]);
