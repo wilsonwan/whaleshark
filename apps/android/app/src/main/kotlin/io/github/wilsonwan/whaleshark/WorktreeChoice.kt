@@ -41,16 +41,18 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     private var source: Source? = null
     private var read by mutableStateOf<SessionResult<Bases>?>(null)
     private var chosen by mutableStateOf<Boolean?>(null)
-    private var proposal: Base.Remote? = null
+    private var proposal by mutableStateOf<Base.Remote?>(null)
     private var chosenBeforeProposal: Boolean? = null
 
     fun propose(base: Base.Remote?) {
         if (proposal == base) return
         if (proposal == null) chosenBeforeProposal = chosen
-        if (picked == proposal) picked = null
         proposal = base
         chosen = if (base == null) chosenBeforeProposal else true
-        if (base != null) choose(base)
+        if (base != null) {
+            picked = null
+            fetch = machine.fetchFirst()
+        }
     }
 
     private var picked by mutableStateOf<Base?>(null)
@@ -71,7 +73,8 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     override val base: Base?
         get() {
             val bases = bases?.takeIf { worktree } ?: return null
-            val base = picked?.takeIf { it == proposal || bases.offers(it) } ?: bases.default
+            val base =
+                (picked ?: proposal)?.takeIf { it == proposal || bases.offers(it) } ?: bases.default
             return if (base is Base.Remote) base.copy(fetch = fetch) else base
         }
 
@@ -125,8 +128,8 @@ internal class WorktreeChoice(override val machine: MachineSessions) : PlaceChoi
     }
 
     override fun choose(base: Base) {
+        choose(worktree = true)
         picked = base
-        fetch = machine.fetchFirst()
     }
 
     /** Takes the remote branch as it was last fetched. */
