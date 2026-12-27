@@ -169,15 +169,14 @@ private fun ForgeRow.line(asked: Boolean, previous: Boolean): AnnotatedString {
 
 @Composable
 internal fun ForgeItem(
-    row: ForgeRow,
+    entry: ForgeEntry,
     badge: String?,
-    previous: Boolean,
     now: Long,
     modifier: Modifier = Modifier,
 ) {
-    val asked = badge == ForgeOverview.ASKED
+    val row = entry.row
     val colors = MaterialTheme.colorScheme
-    val mark = row.kind(asked)
+    val mark = row.kind(entry.withholdReady)
     val isIssue = row is ForgeIssue || row is ForgeDetail
     Row(
         modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -203,7 +202,7 @@ internal fun ForgeItem(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
             ) {
                 Text(
-                    row.line(asked, previous),
+                    row.line(entry.withholdReady, entry.previous),
                     Modifier.testTag("forge-line"),
                     inlineContent = marks,
                     color = colors.onSurfaceVariant,

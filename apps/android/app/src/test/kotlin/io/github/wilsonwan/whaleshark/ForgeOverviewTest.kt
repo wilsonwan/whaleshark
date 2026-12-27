@@ -18,13 +18,226 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.ForgeThread
 import io.github.wilsonwan.whaleshark.protocol.PullDetail
 import io.github.wilsonwan.whaleshark.protocol.PullViewer
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import java.time.ZoneOffset
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ForgeOverviewTest {
+    private suspend fun TestScope.reviewList(
+        test: suspend (FakeMachine, ForgeOverview, ForgeSource, JsonObject) -> Unit
+    ) {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.connect()
+        val sessions =
+            MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+            )
+        val source = ForgeSource("m", "office", sessions, "p", "Widget")
+        val overview = ForgeOverview(backgroundScope, null)
+        val page =
+            fake.forge.example("pullRequests").changed {
+                putJsonArray("items") {
+                    add(
+                        fake.forge.mergeablePull { put("review", JsonNull) }.getValue("pullRequest")
+                    )
+                }
+                put("next", JsonNull)
+            }
+        test(fake, overview, source, page)
+    }
+
+    @Test
+    fun disconnectDuringReviewLookupInvalidatesReadiness() = runTest {
+        reviewList { fake, overview, source, page ->
+            val empty = page.changed { putJsonArray("items") {} }
+            fake.forge.enqueue("pullRequests", page, page, page)
+            fake.forge.enqueue("requested-from-me", empty, empty, page)
+            fun load(fresh: Boolean) {
+                overview.load(listOf(source), fresh)
+                testScheduler.runCurrent()
+            }
+            fun entry() = overview.entries(listOf(source)).single()
+            load(false)
+            assertTrue(!entry().withholdReady)
+            fake.hold("forge.pullRequests").complete(Unit)
+            val review = fake.hold("forge.pullRequests")
+            load(true)
+            assertEquals(4, fake.params("forge.pullRequests").size)
+            fake.drop()
+            testScheduler.runCurrent()
+            assertTrue(entry().reviewsIncomplete)
+            fake.connect()
+            load(false)
+            assertEquals(ForgeOverview.ASKED, entry().group)
+            review.complete(Unit)
+        }
+    }
+
+    @Test
+    fun aFailedReviewLookupKeepsKnownRequestsUntilRetry() = runTest {
+        reviewList { fake, overview, source, page ->
+            fake.forge.enqueue("pullRequests", page, page, page, page)
+            fake.forge.enqueue(
+                "requested-from-me",
+                buildJsonObject {},
+                page,
+                buildJsonObject {},
+                page.changed { putJsonArray("items") {} },
+            )
+            fun load(fresh: Boolean): ForgeEntry {
+                overview.load(listOf(source), fresh)
+                testScheduler.runCurrent()
+                return overview.entries(listOf(source)).single()
+            }
+            val unknown = load(false)
+            assertTrue(unknown.reviewsIncomplete)
+            assertEquals("Open", (unknown.row as ForgePull).forgeState(unknown.withholdReady).words)
+            assertEquals(ForgeOverview.ASKED, load(false).group)
+            overview.setFilter(overview.filter().copy(sort = "created"))
+            val retained = load(true)
+            assertTrue(retained.reviewsIncomplete)
+            assertEquals(ForgeOverview.ASKED, retained.group)
+            val retry = load(false)
+            assertEquals("Other", retry.group)
+            assertEquals(
+                "Ready to merge",
+                (retry.row as ForgePull).forgeState(retry.withholdReady).words,
+            )
+        }
+    }
+
+    @Test
+    fun switchingBackToACachedSortCannotRestoreReadiness() = runTest {
+        reviewList { fake, overview, source, page ->
+            val empty = page.changed { putJsonArray("items") {} }
+            fake.forge.enqueue("pullRequests", page, page, page, page, page)
+            fake.forge.enqueue("requested-from-me", empty, buildJsonObject {}, empty, page, page)
+            fun sorted(sort: String): ForgeEntry {
+                overview.setFilter(overview.filter().copy(sort = sort))
+                overview.load(listOf(source))
+                testScheduler.runCurrent()
+                return overview.entries(listOf(source)).single()
+            }
+            assertTrue(!sorted("created").withholdReady)
+            assertTrue(sorted("comments").reviewsIncomplete)
+            assertTrue(!sorted("created").withholdReady)
+            assertEquals(6, fake.params("forge.pullRequests").size)
+            assertEquals(ForgeOverview.ASKED, sorted("comments").group)
+            assertEquals(ForgeOverview.ASKED, sorted("created").group)
+        }
+    }
+
+    @Test
+    fun failedAccountReadCannotReuseAnotherAccountsRequests() = runTest {
+        reviewList { fake, overview, source, page ->
+            fake.forge.enqueue("pullRequests", page, page)
+            fake.forge.enqueue("requested-from-me", page, buildJsonObject {})
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            assertEquals(ForgeOverview.ASKED, overview.entries(listOf(source)).single().group)
+            fake.failNext("forge.account", "internal", "Unavailable")
+            overview.load(listOf(source), fresh = true)
+            testScheduler.runCurrent()
+            val entry = overview.entries(listOf(source)).single()
+            assertTrue(entry.reviewsIncomplete)
+            assertEquals("Other", entry.group)
+        }
+    }
+
+    @Test
+    fun reconnectRefreshesUnreadableReviewPages() = runTest {
+        reviewList { fake, overview, source, page ->
+            fake.forge.enqueue("pullRequests", page, page)
+            fake.forge.enqueue("requested-from-me", page.changed { put("unreadable", 1) }, page)
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            assertTrue(overview.entries(listOf(source)).single().reviewsIncomplete)
+            fake.drop()
+            fake.connect()
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            assertEquals(JsonPrimitive(true), fake.params("forge.pullRequests").last()["refresh"])
+            assertTrue(!overview.entries(listOf(source)).single().reviewsIncomplete)
+        }
+    }
+
+    @Test
+    fun loadingMoreRestartsReviewsWhenTheAccountIsUnconfirmed() = runTest {
+        reviewList { fake, overview, source, page ->
+            fake.forge.enqueue("pullRequests", page.changed { put("next", "more") }, page)
+            fake.forge.enqueue("requested-from-me", page, page)
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            fake.failNext("forge.account", "internal", "Unavailable")
+            overview.more(source)
+            testScheduler.runCurrent()
+            assertEquals(ForgeOverview.ASKED, overview.entries(listOf(source)).single().group)
+            assertEquals(4, fake.params("forge.pullRequests").size)
+        }
+    }
+
+    @Test
+    fun aFailedListAfterAnAccountChangeClearsRequestsAcrossSorts() = runTest {
+        reviewList { fake, overview, source, page ->
+            fake.forge.enqueue("pullRequests", page, page)
+            fake.forge.enqueue("requested-from-me", page, page)
+            val original = overview.filter()
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            overview.setFilter(original.copy(sort = "created"))
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            fake.forge.enqueue(
+                "account",
+                fake.forge.example("account").changed { put("login", "bea") },
+            )
+            fake.failNext("forge.pullRequests", "internal", "Unavailable")
+            overview.load(listOf(source), fresh = true)
+            testScheduler.runCurrent()
+            fun incomplete() {
+                val entry = overview.entries(listOf(source)).single()
+                assertEquals("Other", entry.group)
+                assertTrue(entry.reviewsIncomplete)
+            }
+            incomplete()
+            overview.setFilter(original)
+            incomplete()
+        }
+    }
+
+    @Test
+    fun anOlderSortCannotEraseANewRequest() = runTest {
+        reviewList { fake, overview, source, page ->
+            fake.forge.enqueue("pullRequests", page, page)
+            fake.forge.enqueue("requested-from-me", page.changed { putJsonArray("items") {} }, page)
+            fake.hold("forge.pullRequests").complete(Unit)
+            val pending = fake.hold("forge.pullRequests")
+            overview.load(listOf(source), fresh = true)
+            testScheduler.runCurrent()
+            overview.setFilter(overview.filter().copy(sort = "comments"))
+            overview.load(listOf(source))
+            testScheduler.runCurrent()
+            assertEquals(ForgeOverview.ASKED, overview.entries(listOf(source)).single().group)
+            pending.complete(Unit)
+            testScheduler.runCurrent()
+            val entry = overview.entries(listOf(source)).single()
+            assertEquals(ForgeOverview.ASKED, entry.group)
+            assertTrue(!entry.reviewsIncomplete)
+        }
+    }
+
     @Test
     fun heldRowsAnnounceTheApproval() {
         val time = TimeWords(ZoneOffset.UTC, hours24 = false)

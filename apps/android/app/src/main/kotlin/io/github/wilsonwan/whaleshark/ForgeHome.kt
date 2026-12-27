@@ -415,14 +415,18 @@ private fun ForgeRows(
                         overview.lastOpened = null
                     }
                 val time = rememberTimeWords()
-                val badge =
+                val priority =
                     entry.group.takeIf {
                         it == ForgeOverview.ASKED || it == "Yours" || it == "Assigned to you"
                     }
+                val badge =
+                    if (entry.reviewsIncomplete)
+                        listOfNotNull(priority, "Review requests may be incomplete")
+                            .joinToString(" · ")
+                    else priority
                 val description =
                     remember(row, source, entry.previous, time, badge) {
-                        val status =
-                            (row as? ForgePull)?.forgeState(badge == ForgeOverview.ASKED)?.words
+                        val status = (row as? ForgePull)?.forgeState(entry.withholdReady)?.words
                         listOfNotNull(
                                 badge,
                                 PREVIOUS_DATA.takeIf { entry.previous },
@@ -434,9 +438,8 @@ private fun ForgeRows(
                             .forgePlain()
                     }
                 ForgeItem(
-                    row,
+                    entry,
                     badge,
-                    entry.previous,
                     now,
                     Modifier.fillMaxWidth()
                         .padding(horizontal = 8.dp)
