@@ -192,6 +192,7 @@ export function RemovedRow({
 
 export function EditedRow({
   entry,
+  conflict,
   onSave,
   onCancel,
   draft,
@@ -199,6 +200,7 @@ export function EditedRow({
   onChange,
 }: {
   entry: QueueEntry;
+  conflict?: QueueEntry;
   /** Resolves once the change is made or refused. */
   onSave: () => Promise<void>;
   onCancel: () => void;
@@ -235,6 +237,19 @@ export function EditedRow({
   };
   return (
     <li data-entry={entry.id} className="flex shrink-0 flex-col gap-1 py-1 text-small">
+      {conflict && (
+        <div role="alert" className="max-h-28 overflow-y-auto wrap-anywhere">
+          <p className="text-muted">Updated message in the queue</p>
+          <p className="whitespace-pre-wrap">
+            <Revealed text={conflict.text} />
+          </p>
+          {conflict.attachments?.map((file) => (
+            <p key={file.id}>
+              Attachment · <Revealed text={file.name} />
+            </p>
+          ))}
+        </div>
+      )}
       <textarea
         ref={field}
         maxLength={maxMessageLength * 2}
@@ -252,7 +267,10 @@ export function EditedRow({
             event.preventDefault();
             event.stopPropagation();
             if (!saving) onCancel();
-          } else submitOnReturn(event, startsLine, save);
+          } else
+            submitOnReturn(event, startsLine, () => {
+              if (!conflict) save();
+            });
         }}
         className="max-h-40 w-full resize-none overflow-y-auto rounded-row bg-fill px-2 py-1 text-primary outline-none"
       />
@@ -269,7 +287,7 @@ export function EditedRow({
           Cancel
         </Button>
         <Button size="small" disabled={saving || blocked} onClick={save}>
-          Save
+          {conflict ? "Replace" : "Save"}
         </Button>
       </div>
     </li>

@@ -39,7 +39,11 @@ private fun Failure.lost(draft: Draft) =
 
 /** Whether the change to a queued message was refused because the queue no longer has it. */
 internal fun Failure.leftQueue(draft: Draft) =
-    code == ErrorCodes.ALREADY_SENT || code == ErrorCodes.NOT_FOUND && lost(draft).isEmpty()
+    when (code) {
+        ErrorCodes.ALREADY_SENT -> !message.startsWith("The attachment ")
+        ErrorCodes.NOT_FOUND -> lost(draft).isEmpty()
+        else -> false
+    }
 
 /** Marks the attachments of [draft] that the server said it does not have. */
 internal fun Failure.markLost(draft: Draft) {

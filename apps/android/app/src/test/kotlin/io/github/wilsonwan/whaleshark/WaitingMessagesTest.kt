@@ -371,6 +371,40 @@ class WaitingMessagesTest : ConversationFixture() {
     }
 
     @Test
+    fun aChangedMessageShowsWhatSavingAgainWillReplace() = runTest {
+        val fake = openRunning(queued(text = "Read the notes"))
+        tag("edit-one").performClick()
+        settle()
+        tag("message").performTextReplacement("Read the notes on Friday")
+        val changed = queued(text = "Read the notes on Monday").changed { put("revision", 1) }
+        val rows = listOf(changed) + (1..6).map { queued("row-$it", "Later $it") }
+        fake.setQueue("s", rows)
+        settle()
+        fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+        tag("send").performClick()
+        settle()
+        tag("message").assertTextContains("Read the notes on Friday")
+        compose.onNodeWithText("Read the notes on Monday").assertIsDisplayed()
+        val warning = compose.onNodeWithText("Save again to replace this message.")
+        warning.assertIsDisplayed()
+        val longer = rows + queued("last", "Last")
+        fake.setQueue("s", longer)
+        settle()
+        warning.assertIsDisplayed()
+        tag("waiting").performScrollToIndex(longer.lastIndex)
+        settle()
+        warning.assertIsNotDisplayed()
+        val newer = queued(text = "Read the notes on Tuesday").changed { put("revision", 2) }
+        fake.setQueue("s", listOf(newer) + longer.drop(1))
+        settle()
+        warning.assertIsDisplayed()
+        compose.onNodeWithText("Read the notes on Tuesday").assertIsDisplayed()
+        tag("send").performClick()
+        settle()
+        assertEquals(JsonPrimitive(2), fake.params("sessions.editQueued").last()["revision"])
+    }
+
+    @Test
     fun anEditKeepsThePlaceAndWhatWasBeingWritten() = runTest {
         val fake = openRunning(*three)
         tag("message").performTextReplacement("mine")

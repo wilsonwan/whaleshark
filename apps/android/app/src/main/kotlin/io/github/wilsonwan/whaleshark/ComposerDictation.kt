@@ -104,6 +104,27 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     fun current(owner: Dictated) = active?.takeIf { it.owner === owner }
 
+    private var onEnd: (() -> Unit)? = null
+
+    fun deferUntilDone(owner: Dictated, action: () -> Unit): Boolean {
+        if (!locked(owner)) return false
+        current(owner)?.send = null
+        onEnd = action
+        return true
+    }
+
+    private fun finishDeferred() {
+        val action = onEnd
+        onEnd = null
+        action?.invoke()
+    }
+
+    private fun endWait() {
+        if (waiting == null) return
+        waiting = null
+        finishDeferred()
+    }
+
     private val busyMessage
         get() = "Another dictation is running on ${target.name}.".dictationMessage()
 
@@ -125,13 +146,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             talkReady = null
             cancelled = null
             waiting?.failure = lost
-            waiting = null
+            endWait()
             active?.recording?.cancel(lost)
             target = machine
             home = machine.connection
         }
         waiting?.let {
-            if (!it.shown || it.place == null) waiting = null
+            if (!it.shown || it.place == null) endWait()
         }
         active?.let {
             if (!it.valid()) it.recording.cancel() else if (!it.owner.shown) leave(it.owner)
@@ -139,7 +160,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     }
 
     fun stop(owner: Dictated) {
-        if (waiting === owner) waiting = null
+        if (waiting === owner) endWait()
         current(owner)?.recording?.stop()
     }
 
@@ -150,11 +171,11 @@ internal class ComposerDictation(private val machine: MachineSessions) {
      */
     fun finishAndSend(owner: Dictated, send: () -> Boolean) {
         if (waiting === owner) {
-            waiting = null
+            endWait()
             owner.failure = NOTHING_UNDERSTOOD
         }
         val attempt = current(owner) ?: return
-        attempt.send = send
+        if (onEnd == null) attempt.send = send
         attempt.recording.stop()
     }
 
@@ -184,17 +205,17 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         owner.conversation?.let {
             return it.left()
         }
-        if (waiting === owner) waiting = null
+        if (waiting === owner) endWait()
         current(owner)?.recording?.stop()
     }
 
     fun shutdown() {
-        waiting = null
+        endWait()
         active?.let { cancel(it.owner) }
     }
 
     fun cancel(owner: Dictated) {
-        if (waiting === owner) waiting = null
+        if (waiting === owner) endWait()
         current(owner)?.let {
             it.send = null
             it.recording.cancel()
@@ -320,7 +341,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         if (waiting !== owner || token != press) return null
         if (problem != null || on == null) {
             owner.failure = problem
-            waiting = null
+            endWait()
             return null
         }
         if (cloud && settings?.let { engine(on, it) } == LOCAL_ENGINE)
@@ -362,7 +383,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 val on = listenOn(owner, token) ?: return@launch
                 speaks = voice(on, own, reading)
                 if (waiting !== owner || source !== on || token != press) return@launch
-                waiting = null
+                endWait()
                 if (!eligible(owner, connection) || !visible()) return@launch
                 val model = settings?.let { lacksModel(on, it) } == true
                 when {
@@ -376,7 +397,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 }
             } catch (failure: ReadingFailed) {
                 if (waiting === owner && token == press) {
-                    waiting = null
+                    endWait()
                     missing = failure.missing
                     owner.failure = failure.message
                 }
@@ -425,10 +446,9 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         val token = takePress(owner)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val on = listenOn(owner, token) ?: return@launch
-            waiting = null
-            if (!eligible(owner, connection) || !visible()) return@launch
-            val state = settings ?: return@launch
-            val place = owner.live(connection) ?: return@launch
+            if (!eligible(owner, connection) || !visible()) return@launch endWait()
+            val state = settings ?: return@launch endWait()
+            val place = owner.live(connection) ?: return@launch endWait()
             val engine = engine(on, state)
             val local = (engine ?: state.provider) == LOCAL_ENGINE
             when {
@@ -442,6 +462,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                         }
                 else -> {
                     val attempt = Attempt(owner, on, place.agent, engine ?: state.provider, engine)
+                    waiting = null
                     active = attempt
                     if (owner.conversation == null)
                         attempt.moved = target.movedSpeech(engine ?: state.provider)
@@ -451,8 +472,10 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                         place.project,
                         state.cleanUp != null,
                     )
+                    return@launch
                 }
             }
+            endWait()
         }
     }
 
@@ -620,6 +643,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private fun ended(message: String?, code: String?, end: DictationEvent.Ended?) {
             active = null
             preview = null
+            finishDeferred()
             end?.cleanUp?.failure?.let { owner.cleanUpFailure = it.dictationMessage() }
             val problem = problem(message, code, end)
             val send = send

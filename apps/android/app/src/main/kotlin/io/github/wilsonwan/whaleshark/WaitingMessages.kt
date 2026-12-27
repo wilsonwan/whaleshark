@@ -97,7 +97,12 @@ internal fun WaitingMessages(
         else null
     val ids = rows.map { it.id }
     val look = LocalLookColors.current
-    ShowNewest(ids) { list.animateScrollToItem(ids.lastIndex) }
+    if (controls.editConflict) {
+        val index = rows.indexOfFirst { it.id == controls.editing }
+        LaunchedEffect(index, rows.getOrNull(index)?.revision) {
+            if (index >= 0) list.scrollToItem(index)
+        }
+    } else ShowNewest(ids) { list.animateScrollToItem(ids.lastIndex) }
     val acts = QUEUE_ACTIONS in connection.features
     val here = rows.filter { waiting.removal(it.id) == null }
     val time = undoTime()
@@ -167,7 +172,12 @@ internal fun WaitingMessages(
                     when {
                         removal != null -> RemovedRow(motion, entry.id) { waiting.undo(removal) }
                         entry.id == controls.editing ->
-                            EditedRow(motion, entry, !controls.sending && !controls.dictating) {
+                            EditedRow(
+                                motion,
+                                entry,
+                                !controls.sending && !controls.dictating,
+                                controls.editConflict,
+                            ) {
                                 controls.stopEditing()
                             }
                         entry.kind != "follow-up" -> WaitingRow(motion, entry, null, reply = reply)
@@ -294,19 +304,32 @@ internal fun EditedRow(
     modifier: Modifier,
     entry: QueueEntry,
     canStop: Boolean,
+    conflict: Boolean = false,
     stop: () -> Unit,
 ) {
     Row(
         modifier.fillMaxWidth().padding(end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowText(
-            entry,
-            null,
-            "You are changing it below",
-            false,
-            Modifier.weight(1f).semantics(mergeDescendants = true) {},
-        )
+        if (conflict) {
+            Column(Modifier.weight(1f).padding(16.dp)) {
+                MessageLine("Save again to replace this message.")
+                if (entry.text.isNotEmpty())
+                    Text(revealHidden(entry.text), inlineContent = marks, style = quietText)
+                for (file in entry.attachments) Text(
+                    revealHidden("Attachment · ${file.name}"),
+                    inlineContent = marks,
+                    style = quietText,
+                )
+            }
+        } else
+            RowText(
+                entry,
+                null,
+                "You are changing it below",
+                false,
+                Modifier.weight(1f).semantics(mergeDescendants = true) {},
+            )
         IconAction(LineIcons.x, "Stop changing it", "stop-editing", enabled = canStop) { stop() }
     }
 }
