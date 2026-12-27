@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { replaceView, showView } from "../history/history";
 import { useSource, type Project, type Failure } from "../sessions";
 import { Button } from "../ui/Button";
@@ -32,7 +32,7 @@ import {
   type Row,
   type Tab,
 } from "./navigation";
-import type { ReadItem } from "./reads";
+import { ForgeListContext } from "./reads";
 import { outsideGitHub, Problem } from "./Problem";
 import { defaultFields, showOf } from "./show";
 import {
@@ -69,18 +69,17 @@ export function forgetAllProjectsAnswers() {
 export function AllList({
   view,
   projects,
-  read,
   preview,
   onListed,
 }: {
   view: ForgeView;
   projects: Project[];
-  read?: ReadItem;
   /** The item beside the list that was not opened. */
   preview?: ForgeView;
   onListed: OnListed;
 }) {
   const source = useSource();
+  const { read, refresh: refreshDetail } = useContext(ForgeListContext)!;
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => filters[tab] ?? defaultFields(tab));
   const [answers, setResults] = useState<Results>({});
@@ -194,6 +193,7 @@ export function AllList({
     else load(next);
   }
   const refresh = () => {
+    refreshDetail();
     setRound({ refresh: true });
     load(fields, { refresh: true });
   };

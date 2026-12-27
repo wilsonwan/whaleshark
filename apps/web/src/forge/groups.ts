@@ -201,7 +201,7 @@ export function useAround(
 /** The rows with one replaced by what its page read. Whether it is unread stays with the list. */
 export function withRead<T extends Row>(rows: readonly T[], { row }: ReadItem): T[] {
   return rows.map((old) =>
-    rowId(old) === rowId(row)
+    rowId(old) === rowId(row) && row.updatedAt >= old.updatedAt
       ? ({ ...row, ...("unread" in old && { unread: old.unread }) } as unknown as T)
       : old,
   );

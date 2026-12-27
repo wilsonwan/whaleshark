@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
-import { beforeEach, afterEach, expect, test, vi, describe } from "vite-plus/test";
+import { beforeEach, afterEach, onTestFinished, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { getMemory } from "../new-session/memory";
@@ -109,7 +109,7 @@ describe("lists, search and items", () => {
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
     await click(row(100));
     expect(document.activeElement?.textContent).toContain("Update the sidebar 100");
-    expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
+    expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100, refresh: true });
     expect(commandById("forge.external").available()).toBe(true);
     expect(commandById("forge.start").available()).toBe(true);
     await click(button(/Session s/));
@@ -1396,6 +1396,116 @@ describe("All folders", () => {
     const title = () => beside()?.querySelector("h2")?.textContent;
     const chosen = () =>
       region().querySelector<HTMLElement>("[data-row][aria-current]")?.dataset.row;
+
+    test.each(["the hidden preview", "another row"])(
+      "opening %s after refresh bypasses cached details once",
+      async (target) => {
+        const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+        const measures = new Map<Element, () => void>();
+        if (target === "the hidden preview") {
+          vi.stubGlobal(
+            "ResizeObserver",
+            class {
+              private measure: () => void;
+              constructor(measure: () => void) {
+                this.measure = measure;
+              }
+              observe(element: Element) {
+                measures.set(element, this.measure);
+              }
+              unobserve() {}
+              disconnect() {}
+            },
+          );
+          onTestFinished(() => {
+            vi.unstubAllGlobals();
+          });
+        }
+        showEverythingInForge();
+        const { forge } = setup(["cached"]);
+        const read = vi.spyOn(forge("cached"), "pullRequest");
+        await act(async () => showView(allView));
+        await settle();
+        const first = chosen();
+        expect(title()).toContain("Update the sidebar " + first);
+        const number = target === "the hidden preview" ? Number(first) : 101;
+        if (target === "the hidden preview") {
+          width.mockReturnValue(700);
+          act(() => measures.get(beside()!.parentElement!)!());
+          expect(beside()).toBeNull();
+        }
+        await act(async () => fireEvent.click(actionButton(forgeColumn("list"), "Refresh")));
+        await settle();
+        read.mockClear();
+        await act(async () => fireEvent.click(region().querySelector(`[data-row="${number}"]`)!));
+        expect(read).toHaveBeenCalledExactlyOnceWith({ number, refresh: true });
+      },
+    );
+
+    test.each([
+      { scope: "one folder", pending: false, open: false },
+      { scope: "all folders", pending: false, open: false },
+      { scope: "one folder", pending: true, open: false },
+      { scope: "one folder", pending: true, open: true },
+      { scope: "all folders", pending: false, open: true },
+    ])(
+      "refresh updates the row and preview in $scope (pending: $pending, open: $open)",
+      async ({ scope, pending, open }) => {
+        vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+        showEverythingInForge();
+        const { forge } = setup(["refresh"]);
+        const source = forge("refresh");
+        const initial = deferred<Outcome<Reply<"pullRequest">>>();
+        const pull = source.pullRequest;
+        const read = vi.spyOn(source, "pullRequest");
+        if (pending) read.mockReturnValueOnce(initial.promise);
+        const view =
+          scope === "all folders"
+            ? allView
+            : { ...allView, project: "refresh", machine: "local", all: undefined };
+        await act(async () => showView(view));
+        await settle();
+        const number = Number(chosen());
+        expect(read).toHaveBeenCalledExactlyOnceWith({ number });
+        if (!pending) expect(title()).toContain("Update the sidebar " + number);
+        const detail = await pull({ number });
+        const passed = await pull({ number: 102 });
+        if (!detail.ok || !passed.ok) throw new Error();
+        const change = { title: "Make the sidebar wider", checks: passed.value.pullRequest.checks };
+        const list = source.pullRequests;
+        vi.spyOn(source, "pullRequests").mockImplementation(async (params) => {
+          const page = await list(params);
+          if (page.ok)
+            for (const row of page.value.items)
+              if (row.number === number) Object.assign(row, change);
+          return page;
+        });
+        const next = deferred<Outcome<Reply<"pullRequest">>>();
+        read.mockReturnValue(next.promise);
+        await act(async () => fireEvent.click(actionButton(forgeColumn("list"), "Refresh")));
+        await settle();
+        const row = () =>
+          region().querySelector(`[data-row="${number}"]`)?.getAttribute("aria-label");
+        expect(row()).toContain(change.title);
+        expect(row()).toContain("checks passed");
+        if (open) {
+          await act(async () => fireEvent.click(region().querySelector(`[data-row="${number}"]`)!));
+          await settle();
+        }
+        const shown = () => (open ? forgeColumn("detail") : beside()!);
+        if (pending) {
+          expect(read).toHaveBeenCalledTimes(1);
+          await act(async () => initial.resolve(detail));
+          expect(shown().querySelector("h2")?.textContent).toBe("Loading…");
+          expect(row()).toContain("checks passed");
+        }
+        expect(read).toHaveBeenCalledWith({ number, refresh: true });
+        Object.assign(detail.value.pullRequest, change);
+        await act(async () => next.resolve(detail));
+        expect(shown().querySelector("h2")?.textContent).toContain(change.title);
+        expect(shown().textContent).toContain("1 check passed");
+      },
+    );
 
     test("the first item stands beside the list, reads only its own page and is not seen until it is used", async () => {
       vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);

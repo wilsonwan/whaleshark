@@ -1,6 +1,7 @@
+import { ForgeListContext } from "./reads";
 import { useCommandShortcut } from "../commands";
 import { Search, RefreshCw } from "lucide-react";
-import { createContext, useContext, type ReactNode, type Ref } from "react";
+import { useContext, type ReactNode, type Ref } from "react";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/SearchSelect";
@@ -87,9 +88,6 @@ export function searchText(value: string) {
     .join("");
 }
 
-/** The project choice, shown beside the search. */
-export const ForgePicker = createContext<ReactNode>(null);
-
 /** The list's column: what chooses the rows at its top, and below it the rows, which scroll. */
 export function ListFrame({
   tab,
@@ -118,7 +116,7 @@ export function ListFrame({
   children: ReactNode;
 }) {
   const shortcut = useCommandShortcut("forge.refresh");
-  const picker = useContext(ForgePicker);
+  const picker = useContext(ForgeListContext)?.picker;
   return (
     <>
       <div className="flex shrink-0 flex-col gap-2 px-3 pt-1 pb-2">
