@@ -15,6 +15,8 @@ import {
   type Payload,
   type RelayBudget,
 } from "./relay-buffers.ts";
+import { parseExactly } from "../hub/exact-json.ts";
+import { advertise, type McpApps } from "../mcp/apps.ts";
 import { decodeMessage, isId, validResult, type Id, type Message } from "./relay-message.ts";
 
 export { startMs, replyMs };
@@ -38,6 +40,9 @@ export function refuse(res: RelayAnswer, id: Id, message: string) {
 }
 
 interface Request {
+  toolRevision?: number;
+  firstPage?: boolean;
+  capture?: (result: Record<string, unknown>) => void;
   span?: Span;
   method: string;
   progress?: string;
@@ -48,6 +53,9 @@ interface Request {
 }
 
 interface Options {
+  used?: () => void;
+  apps?: McpApps;
+  hub?: boolean;
   http?: HttpOptions;
   clock: SessionClock;
   budget: RelayBudget;
@@ -65,6 +73,8 @@ function key(id: Id) {
 }
 
 export class RelayLink {
+  toolRevision = 0;
+  overflowed = false;
   id?: string;
   readonly reading = new AbortController();
   #http?: HttpTransport;
@@ -95,6 +105,7 @@ export class RelayLink {
   constructor(options: Options) {
     this.#options = options;
     this.#buffers = new LinkBuffers(options.budget, () => {
+      this.overflowed = true;
       options.refused("64 messages, 4 MiB per link or 64 MiB overall");
       this.close();
     });
@@ -165,6 +176,10 @@ export class RelayLink {
     return this.#buffers.hold(size);
   }
 
+  get hub() {
+    return this.#options.hub === true;
+  }
+
   get starting() {
     return this.#phase === "starting";
   }
@@ -191,6 +206,7 @@ export class RelayLink {
     version: string | undefined,
     body: ReturnType<typeof decodeMessage>,
     elapsed: number,
+    fromApp = false,
   ) {
     if (version !== undefined && this.#version !== undefined && version !== this.#version)
       return res.writeHead(400).end();
@@ -268,6 +284,14 @@ export class RelayLink {
       const { about } = this.#options;
       const parent = runningTurn(about?.[genAi.conversation]) ?? record.remote;
       const request: Request = {
+        toolRevision: method === "tools/list" ? this.toolRevision : undefined,
+        firstPage:
+          method === "tools/list" &&
+          !(JSON.parse(compact) as { params?: { cursor?: string } }).params?.cursor,
+        capture:
+          !fromApp && method === "tools/call"
+            ? this.#options.apps?.capture(this, compact)
+            : undefined,
         span: record.start(
           "mcp",
           { ...about, [genAi.mcpMethod]: known(genAi.mcpMethod, method) },
@@ -298,12 +322,20 @@ export class RelayLink {
     }
     const span = message.kind === "request" ? this.#client.get(message.id)?.span : undefined;
     const isWritten = record.run(span, () =>
-      this.#write(compact, message.kind === "request" ? message.id : undefined, res, replyTo),
+      this.#write(
+        this.#options.apps && message.kind === "request" && message.method === "initialize"
+          ? advertise(compact)
+          : compact,
+        message.kind === "request" ? message.id : undefined,
+        res,
+        replyTo,
+      ),
     );
     if (!isWritten) {
       if (!res.headersSent) res.writeHead(503).end();
       return;
     }
+    if (message.kind === "request" && message.method === "tools/call") this.#options.used?.();
     if (!this.#http && message.kind !== "request") {
       if (replyTo) this.#finish(this.#server, replyTo);
       res.writeHead(202).end();
@@ -417,6 +449,16 @@ export class RelayLink {
         return;
       }
       if (!validResult(target.method, result)) return this.close();
+      if (result) {
+        target.capture?.(result);
+        if (target.method === "tools/list" && this.#options.apps) {
+          const response = parseExactly(text) as { result: Record<string, unknown> };
+          const current = target.toolRevision === this.toolRevision;
+          if (current && target.firstPage) this.#options.apps.forgetTools(this);
+          if (this.#options.apps.list(this, response.result, current))
+            text = JSON.stringify(response);
+        }
+      }
       target.span?.end({
         "whaleshark.outcome": result ? "done" : "failed",
         "error.type": result ? (result.isError === true ? "tool_failed" : undefined) : "mcp_error",
@@ -462,6 +504,10 @@ export class RelayLink {
         message.method !== "notifications/message")
     )
       return this.close();
+    if (message.method === "notifications/tools/list_changed") {
+      this.toolRevision++;
+      this.#options.apps?.forgetTools(this);
+    }
     if (message.kind === "request") {
       if (this.#seenServer.has(key(message.id))) return this.close();
       if (!this.#remember(this.#seenServer, message.id)) return;

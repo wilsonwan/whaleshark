@@ -1358,6 +1358,7 @@ function serverHandlers(
     listener: parts.tools.url,
   });
   sessionTools.relay?.({
+    apps: mcp.apps,
     list: mcp.list,
     hub: hubServers,
     used: (server) => hub.mcpUsed(server),

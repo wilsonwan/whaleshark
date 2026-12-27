@@ -163,7 +163,7 @@ export class McpHere implements HubServersForAgents {
     };
   }
 
-  speak({ id, name, output, fail }: HubLinkOptions): Writable {
+  speak({ id, name, output, fail, apps }: HubLinkOptions): Writable {
     const session = this.#nextSession();
     const speaker = hubSpeaker({
       name,
@@ -172,7 +172,7 @@ export class McpHere implements HubServersForAgents {
       output,
       fail,
       connect: () => this.#line.connect(),
-      ask: (question, signal) => this.#line.ask(question, signal),
+      ask: (question, signal) => this.#line.ask(question, signal, apps),
     });
     speaker.once("close", () => this.#line.endSession(session));
     return speaker;

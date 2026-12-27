@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
 import {
   CodexMapping,
+  type MappingSink,
   maxEarlyLength,
   maxEarlyNotifications,
   maxOpenItems,
@@ -44,13 +45,18 @@ function isFinished(content: ItemContent): boolean {
   return false;
 }
 
-function start(model: unknown = "gpt-test", phase: "running" | "starting" | "none" = "running") {
+function start(
+  model: unknown = "gpt-test",
+  phase: "running" | "starting" | "none" = "running",
+  mcpApp?: MappingSink["mcpApp"],
+) {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const violations: string[] = [];
   const added = new Set<string>();
   const finished = new Set<string>();
   const mapping = new CodexMapping({
+    mcpApp,
     clean: plainText,
     report(event) {
       events.push(event);
@@ -362,6 +368,22 @@ describe("a file change", () => {
 });
 
 describe("an MCP tool call", () => {
+  test("only a confirmed result adds a view to the completed item", () => {
+    const app = "aab164ff-c062-4f74-9def-947abd645e13";
+    const result = { content: [], structuredContent: { count: 2 } };
+    const run = start(undefined, "running", (server, tool, input, received) => {
+      expect([server, tool, input, received]).toEqual([
+        "notes",
+        "search",
+        { query: "cats" },
+        result,
+      ]);
+      return app;
+    });
+    run.started(mcp("t1"));
+    run.completed(mcp("t1", { status: "completed", result }));
+    expect(run.events.at(-1)).toMatchObject({ type: "item-changed", content: { tool: { app } } });
+  });
   test("ends with the text of the result's blocks joined by line breaks, an image as [image]", () => {
     const run = start();
     run.started(mcp("t1"));

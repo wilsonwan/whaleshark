@@ -1,9 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { serverApp } from "../app.ts";
 import type { RelayAnswer, RelayLink } from "../tools/relay-link.ts";
 import { decodeMessage } from "../tools/relay-message.ts";
+import type { AppListing } from "./mcp-requests.ts";
 import { parseExactly } from "./exact-json.ts";
+
+export function appReply(link: RelayLink, reply: Outcome): Outcome {
+  if (!link.overflowed || "result" in reply) return reply;
+  const text = "The tool reply was too large. Check what happened before trying again.";
+  return { result: { isError: true, content: [{ type: "text", text }] } };
+}
 
 export type Outcome = { result: Record<string, unknown> } | { failure: string };
 type Fields = Record<string, unknown>;
@@ -49,9 +57,15 @@ export class McpSession {
   #start: { failure: string | undefined } | undefined;
   #last = 0;
 
-  constructor(link: RelayLink) {
+  readonly #attached: boolean;
+  constructor(link: RelayLink, mode: "attached" | "apps" | "tools" = "tools") {
     this.link = link;
-    void this.#initialize().then((failure) => {
+    this.#attached = mode === "attached";
+    if (this.#attached) {
+      this.#start = { failure: undefined };
+      return;
+    }
+    void this.#initialize(mode === "apps").then((failure) => {
       this.#start = { failure };
       for (const go of this.#waiting) go();
     });
@@ -84,16 +98,32 @@ export class McpSession {
     await this.#ask("tools/call", { name, arguments: args }, signal, sent);
   }
 
+  readApp(uri: string, signal: AbortSignal) {
+    return this.#ask("resources/read", { uri }, signal);
+  }
+  appCall(name: string, args: Fields, fromApp?: AppListing) {
+    return this.#request("tools/call", {
+      name,
+      arguments: args,
+      fromApp,
+    });
+  }
   close(): void {
     this.link.handle(new Answer(), "DELETE", undefined, undefined, 0);
   }
 
   /** Undefined once the server is ready, or why it is not. */
-  async #initialize(): Promise<string | undefined> {
+  async #initialize(apps: boolean): Promise<string | undefined> {
     const { name, version } = serverApp;
     const outcome = await this.#request("initialize", {
       protocolVersion: LATEST_PROTOCOL_VERSION,
-      capabilities: {},
+      capabilities: apps
+        ? {
+            extensions: {
+              "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
+            },
+          }
+        : {},
       clientInfo: { name, version },
     });
     if ("failure" in outcome) return outcome.failure;
@@ -140,7 +170,7 @@ export class McpSession {
     signal?: AbortSignal,
     sent?: (outcome: Outcome) => Promise<void>,
   ): Promise<Outcome> {
-    const id = ++this.#last;
+    const id = this.#attached ? randomUUID() : ++this.#last;
     return new Promise((resolve) => {
       let isDone = false;
       const finish = (outcome: Outcome) => {
@@ -182,7 +212,7 @@ export class McpSession {
     const text = JSON.stringify({ jsonrpc: "2.0", ...message });
     const decoded = this.link.closed ? undefined : decodeMessage(Buffer.from(text));
     if (!decoded) return void answer.destroy();
-    this.link.handle(answer, "POST", undefined, decoded, 0);
+    this.link.handle(answer, "POST", undefined, decoded, 0, this.#attached);
   }
 }
 

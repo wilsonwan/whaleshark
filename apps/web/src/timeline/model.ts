@@ -119,6 +119,7 @@ export interface FetchTool extends Output {
 }
 
 export interface OtherTool extends Output {
+  app?: string;
   kind: "other";
   /** The tool's name as the agent gave it. */
   name: string;

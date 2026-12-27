@@ -34,6 +34,7 @@ const usageLimits = new Set<unknown>([
 ]);
 
 export interface MappingSink {
+  mcpApp?: NonNullable<AdapterOpenOptions["tools"]>["mcpApp"];
   clean: TextCleaner;
   report(event: AdapterEvent): void;
   requests?: CodexRequests;
@@ -514,6 +515,23 @@ export class CodexMapping {
         this.#captured === undefined || this.#captured === this.#usageModel
           ? this.#usageModel
           : null;
+    }
+    if (
+      type === "mcpToolCall" &&
+      item.environmentId == null &&
+      item.pluginId == null &&
+      phase === "completed" &&
+      read.content.kind === "tool" &&
+      read.content.tool.kind === "other" &&
+      isFields(item.result)
+    ) {
+      const app = this.#sink.mcpApp?.(
+        String(item.server),
+        String(item.tool),
+        item.arguments,
+        item.result,
+      );
+      if (app) read.content.tool.app = app;
     }
     if (phase === "started") this.#started(key, type, read);
     else this.#completed(key, type, read);

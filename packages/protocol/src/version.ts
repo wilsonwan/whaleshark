@@ -17,7 +17,7 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
-import { mcpEditsFeature } from "./mcp.ts";
+import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import { missionEditsFeature, missionsFeature } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -236,6 +236,7 @@ export const supportedFeatures: readonly string[] = [
   moveHistoryFeature,
   missionsFeature,
   missionEditsFeature,
+  mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
   computerUseFeature,
@@ -527,6 +528,7 @@ export const serverFeatures: readonly string[] = [
   privateFilesFeature,
   missionsFeature,
   missionEditsFeature,
+  mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
   computerUseFeature,

@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="referrer" content="no-referrer" />
+<meta
+  http-equiv="Content-Security-Policy"
+  content="frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+/>
+<style>
+  body {
+    margin: 0;
+  }
+  iframe {
+    display: block;
+    border: 0;
+    width: 100vw;
+    height: 100vh;
+  }
+</style>
+<body>
+  <script>
+    const ready = "ui/notifications/sandbox-proxy-ready";
+    const load = "ui/notifications/sandbox-resource-ready";
+    let view;
+    let count = 0;
+    let size;
+    function sendSize() {
+      parent.postMessage(size, "*");
+      size = undefined;
+    }
+    let start = performance.now();
+    addEventListener("message", ({ source, data }) => {
+      if (source === parent) {
+        if (!view && data?.method === load) {
+          view = document.createElement("iframe");
+          view.sandbox = "allow-scripts";
+          view.referrerPolicy = "no-referrer";
+          view.srcdoc = data.params.html;
+          document.body.append(view);
+        } else if (view && data?.method !== load) view.contentWindow.postMessage(data, "*");
+      } else if (view && source === view.contentWindow) {
+        if (performance.now() - start >= 1000) {
+          start = performance.now();
+          count = 0;
+        }
+        if (!data || typeof data !== "object") return;
+        const { method, id } = data;
+        const reject = () => {
+          if (Number.isSafeInteger(id) || (typeof id === "string" && id.length <= 128))
+            source.postMessage(
+              { jsonrpc: "2.0", id, error: { code: -32600, message: "Request refused." } },
+              "*",
+            );
+        };
+        const resize = method === "ui/notifications/size-changed" && id === undefined;
+        if (
+          !resize &&
+          (++count > 30 ||
+            typeof method !== "string" ||
+            method.startsWith("ui/notifications/sandbox-"))
+        )
+          return reject();
+        try {
+          const text = JSON.stringify(data);
+          if (text.length > 65536 || new TextEncoder().encode(text).length > 65536) return reject();
+          const message = JSON.parse(text);
+          if (resize) {
+            if (!size) setTimeout(sendSize, 34);
+            else if (message.params && typeof message.params === "object") {
+              for (const key of ["width", "height"])
+                if (!(key in message.params) && typeof size.params?.[key] === "number")
+                  message.params[key] = size.params[key];
+            }
+            size = message;
+          } else parent.postMessage(message, "*");
+        } catch {
+          reject();
+        }
+      }
+    });
+    parent.postMessage({ jsonrpc: "2.0", method: ready }, "*");
+  </script>
