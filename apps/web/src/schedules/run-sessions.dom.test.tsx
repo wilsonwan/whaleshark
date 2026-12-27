@@ -212,6 +212,30 @@ test("a subagent of a run that waits is marked too", async () => {
   expect(entry().querySelector('[data-mark="asks"]')).toBeTruthy();
 });
 
+test("a waiting session still opens after 200 later checks leave no work", async () => {
+  const { user, showRuns, change } = await begin({
+    first: { schedule: id, ...asks },
+    second: { schedule: id, state: "working" },
+    finished: { schedule: id, state: "done" },
+  });
+  expect(entry().querySelector('[data-mark="asks"]')).toBeTruthy();
+  await showRuns(
+    Array.from({ length: 200 }, (_, i) => ({
+      ...run(201 - i),
+      outcome: "no-work" as const,
+      manual: false,
+      endedAt: 201 - i,
+    })),
+  );
+  const rows = within(screen.getByRole("region", { name: "Runs" }));
+  expect(rows.getByText(/Title second$/)).toBeTruthy();
+  expect(rows.queryByText(/Title finished$/)).toBeNull();
+  await change("second", { schedule: id, state: "done" });
+  expect(rows.queryByText(/Title second$/)).toBeNull();
+  await user.click(rows.getByText(/Title first$/));
+  expect(view()).toEqual({ kind: "session", id: "first" });
+});
+
 test("each run says how it stands, and one press opens its session under its automation", async () => {
   const { user, showRuns } = await begin({
     works: { schedule: id, state: "working" },

@@ -11,6 +11,7 @@ import {
   useMinuteClock,
   useSessionReference,
   useSource,
+  useSourceState,
 } from "../sessions";
 import { RelocateFolder } from "../projects";
 import { Button } from "../ui/Button";
@@ -204,6 +205,16 @@ export function Runs({
     return () => controller.abort();
   }, [store, row, request, before, manual, offline]);
   const runs = mergeRuns(manual ? [manual] : [], page.runs);
+  const source = useSource();
+  const sessions = useSourceState()?.sessions ?? [];
+  const tree = listFamilies(sessions);
+  const shown = new Set(runs.flatMap((run) => (run.session ? [whole(source, run.session)] : [])));
+  const missing = sessions.flatMap((session) => {
+    if (session.automation !== row.id || shown.has(session.id)) return [];
+    const state = runState(session, tree);
+    return state ? [{ session, state }] : [];
+  });
+  const empty = !runs.length && !missing.length;
   return (
     <section aria-label="Runs" className="flex min-w-0 flex-col">
       <SectionHeading level={3}>Runs</SectionHeading>
@@ -211,12 +222,31 @@ export function Runs({
         <RelocateFolder key={project} project={project} />
       )}
       <ul className="flex flex-col">
+        {missing.map(({ session, state }) => {
+          const Icon = states[state][0];
+          return (
+            <li key={session.id}>
+              <button
+                type="button"
+                className="flex min-h-9 w-full items-center gap-2.5 rounded-row px-2.5 py-1.5 text-left hover:bg-hover"
+                onClick={() => openSession(source, session)}
+              >
+                <Icon aria-hidden className={cx("size-4 shrink-0", wordColors[state])} />
+                <span className="truncate">
+                  <span className={wordColors[state]}>{sessionWords[state]}</span>
+                  {" · "}
+                  <Revealed text={displayTitle(session.title)} controls />
+                </span>
+              </button>
+            </li>
+          );
+        })}
         {runs.map((run) => (
           <RunRow key={run.id} run={run} />
         ))}
       </ul>
       {busy ? (
-        !runs.length && (
+        empty && (
           <p role="status" className="px-2.5 py-1.5 text-small text-muted">
             Loading runs…
           </p>
@@ -228,7 +258,7 @@ export function Runs({
             Retry
           </Button>
         </div>
-      ) : !runs.length ? (
+      ) : empty ? (
         <p className="px-2.5 py-1.5 text-small text-muted">
           {offline ? "The runs were not read." : "No runs yet"}
         </p>

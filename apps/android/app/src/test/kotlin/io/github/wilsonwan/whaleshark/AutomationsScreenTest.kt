@@ -256,6 +256,21 @@ class AutomationsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aWaitingSessionStillOpensAfterTwoHundredChecks() = runTest {
+        val checks = List(200) { ScriptedSchedules.run("r$it", "no-work", now - it * hour) }
+        open(listOf(started("first", "asks", now - 201 * hour, "needs-you").waiting())) {
+            automations(schedules.add("asks", runs = checks))
+        }
+        compose.onNodeWithTag("place-run-NEEDS_YOU", useUnmergedTree = true).assertExists()
+        tap("automation-${id("asks")}")
+        settle()
+        tag("automation-page").performScrollToNode(hasTestTag("run-session-first"))
+        tap("run-session-first")
+        settle()
+        assertEquals("first", chosen())
+    }
+
+    @Test
     fun aRunThatWaitsShowsOnItsTabAndItsAutomationAndNotInTheList() = runTest {
         val runs = listOf(ScriptedSchedules.run("r", "started", now - hour, session = "a"))
         val fake = open {
