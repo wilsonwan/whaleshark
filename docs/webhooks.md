@@ -62,7 +62,9 @@ For a new issue, enter `issues` in **Events**. Press **Add condition**, enter `a
 You can also choose **is not**, **contains** or **exists**. A missing value fails all four.
 
 Leave **Events** empty for any event, or give up to ten names. For GitHub, separate them with commas.
-For **Other**, put each name on its own line. Any one of those names will do. All the conditions must match. You can have ten.
+For **Other**, put each name on its own line. Changing the sender keeps the names you entered.
+If a name contains a comma, keep using one line per name even when you switch to GitHub.
+Any one of those names will do. All the conditions must match. You can have ten.
 
 The agent gets your prompt first, then the event and the JSON marked as data from outside.
 The hub cuts the body at 32 KB and says when it did. You can name a value in your prompt, such
