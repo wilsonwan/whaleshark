@@ -14,8 +14,10 @@ import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QuickReply
+import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.TimelineChange
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
+import io.github.wilsonwan.whaleshark.protocol.TimelinePage
 import io.github.wilsonwan.whaleshark.protocol.TimelineSubscription
 import io.github.wilsonwan.whaleshark.protocol.encodedBytes
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
@@ -41,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
+private const val PAGE_SIZE = 50L
 private const val MAX_OPEN = 4
 private const val MAX_ITEMS = 1000
 private const val MAX_EVENTS = 1000
@@ -50,6 +53,7 @@ private const val MAX_LEFT_BYTES = 8 * 1024 * 1024
 
 enum class TimelineRetry {
     PAGE,
+    NEWER,
     SUBSCRIBE,
     REOPEN,
 }
@@ -57,6 +61,19 @@ enum class TimelineRetry {
 data class TimelineFailure(val message: String, val retry: TimelineRetry)
 
 data class PageRevision(val rev: Long, val content: ItemContent.Page)
+
+private fun TimelineItem.isOpenRequest() =
+    (content as? ItemContent.Request)?.outcome == RequestOutcome.OPEN
+
+private fun List<TimelineItem>.lastTurn(): List<TimelineItem> {
+    val start = indexOfLast {
+        val content = it.content
+        content is ItemContent.User ||
+            content is ItemContent.Notice && content.startsTurn ||
+            content is ItemContent.TurnEnd
+    }
+    return takeLast(minOf(size - start.coerceAtLeast(0), MAX_ITEMS))
+}
 
 data class TimelineSnapshot(
     val items: List<TimelineItem> = emptyList(),
@@ -70,7 +87,11 @@ data class TimelineSnapshot(
     val pages: Map<String, PageRevision> = emptyMap(),
     /** First sequence in the loaded pages, excluding isolated edits to earlier items. */
     val pageBoundary: Long? = null,
+    val newerUntil: Long? = null,
     val historyGeneration: Long = 0,
+    val liveTurn: List<TimelineItem>? = null,
+    val liveRuns: Map<String, TimelineItem> = emptyMap(),
+    val openRequests: List<TimelineItem> = items.filter { it.isOpenRequest() },
 ) {
     val failure
         get() = problem?.message
@@ -178,7 +199,7 @@ internal class Timelines(
 
     fun remove(store: TimelineStore) = stores.remove(store.session, store)
 
-    fun current(session: String) = stores[session]?.currentSnapshot()
+    fun currentForRequests(session: String) = stores[session]?.currentForRequests()
 }
 
 class TimelineStore
@@ -202,8 +223,10 @@ internal constructor(
     val quickReplies = replies.asStateFlow()
     private var mode = Mode.FOLLOWING
     private var viewingPage = false
+    private var watchingRequests = false
     private val following
-        get() = mode == Mode.FOLLOWING || (mode == Mode.DETACHED && viewingPage)
+        get() =
+            mode == Mode.FOLLOWING || (mode == Mode.DETACHED && (viewingPage || watchingRequests))
 
     internal var left = false
         private set
@@ -214,6 +237,7 @@ internal constructor(
     private var connection: MachineState.Connected? = null
     private var subscription: Job? = null
     private var page: Job? = null
+    private var detachedAt: Cursor? = null
     /** Runs while the person sees nothing of the session yet. */
     private var opening: AppWork? = null
     private var subscribed = false
@@ -223,15 +247,17 @@ internal constructor(
     private var overflow = false
     private var growing = GrowingItems()
 
-    internal fun currentSnapshot() =
+    internal fun currentForRequests() =
         snapshot.value.takeIf {
-            it.current && connection != null && connection === client.online
+            (it.current || it.detached && watchingRequests && subscribed && subscription == null) &&
+                connection != null &&
+                connection === client.online
         }
 
     fun setViewingPage(open: Boolean) {
         owner.scope.launch {
             viewingPage = open
-            if (mode != Mode.DETACHED) return@launch
+            if (mode != Mode.DETACHED || watchingRequests) return@launch
             if (open) {
                 if (connection != null) subscribe()
             } else {
@@ -288,7 +314,9 @@ internal constructor(
     }
 
     private val TimelineSnapshot.pageFailure
-        get() = problem?.takeIf { it.retry == TimelineRetry.PAGE }
+        get() = problem?.takeIf {
+            it.retry == TimelineRetry.PAGE || it.retry == TimelineRetry.NEWER
+        }
 
     suspend fun retrySubscription() =
         withContext(owner.dispatcher) {
@@ -296,7 +324,7 @@ internal constructor(
                 mutable.value.problem?.retry != TimelineRetry.SUBSCRIBE ||
                     awaitingReply ||
                     connection == null ||
-                    mode != Mode.FOLLOWING
+                    !following
             )
                 return@withContext
             cancelSubscription()
@@ -390,7 +418,7 @@ internal constructor(
                     older = reply.older,
                     historyGeneration = mutable.value.historyGeneration + 1,
                 )
-            else mutable.value
+            else if (reply.reset) mutable.value.copy(openRequests = emptyList()) else mutable.value
         merge(reply.items, Cursor(reply.epoch, reply.seq), base)
     }
 
@@ -439,12 +467,33 @@ internal constructor(
         cursor: Cursor,
         previous: TimelineSnapshot = mutable.value,
         olderPage: Boolean? = null,
+        forward: Boolean = false,
     ) {
-        val pagesOnly = mode == Mode.DETACHED && olderPage == null
-        if (pagesOnly && incoming.none { it.content is ItemContent.Page }) {
-            mutable.value = previous.copy(cursor = cursor)
+        val detachedUpdate = mode == Mode.DETACHED && olderPage == null
+        val liveTurn =
+            previous.liveTurn?.let { turn ->
+                if (!detachedUpdate) turn
+                else {
+                    val latest = turn.associateByTo(HashMap()) { it.id }
+                    for (item in incoming) {
+                        if (item.rev > (latest[item.id]?.rev ?: -1)) latest[item.id] = item
+                    }
+                    latest.values.sortedBy { it.seq }.lastTurn()
+                }
+            }
+        if (
+            detachedUpdate &&
+                incoming.none {
+                    it.content is ItemContent.Page ||
+                        it.content is ItemContent.Request ||
+                        it.content is ItemContent.Subagent
+                }
+        ) {
+            mutable.value = previous.copy(cursor = cursor, liveTurn = liveTurn)
             return
         }
+        var liveRuns = previous.liveRuns
+        val requests = previous.openRequests.associateByTo(HashMap()) { it.id }
         val pages = previous.pages.toMutableMap()
         val byId = previous.items.associateByTo(HashMap()) { it.id }
         for (item in incoming) {
@@ -454,8 +503,25 @@ internal constructor(
                 if (pages.size > ProtocolLimits.MAX_PAGES_PER_SESSION)
                     pages.remove(pages.keys.first())
             }
+            if (
+                detachedUpdate &&
+                    content is ItemContent.Subagent &&
+                    item.rev > (liveRuns[item.id]?.rev ?: -1)
+            ) {
+                liveRuns = liveRuns + (item.id to item)
+            }
             val old = byId[item.id]
-            if (pagesOnly && (old == null || content !is ItemContent.Page)) continue
+            if (content is ItemContent.Request && item.rev > (requests[item.id]?.rev ?: -1)) {
+                if (item.isOpenRequest()) requests[item.id] = item else requests.remove(item.id)
+            }
+            if (
+                detachedUpdate &&
+                    (old == null ||
+                        content !is ItemContent.Page &&
+                            content !is ItemContent.Request &&
+                            content !is ItemContent.Subagent)
+            )
+                continue
             if (old == null || item.rev > old.rev) byId[item.id] = item
         }
         val sorted = byId.values.sortedBy { it.seq }
@@ -464,7 +530,8 @@ internal constructor(
         var end = sorted.size
         while (end - start > MAX_ITEMS || bytes > MAX_BYTES) {
             val removed =
-                if (mode == Mode.FOLLOWING && olderPage == null && page == null) sorted[start++]
+                if (forward || mode == Mode.FOLLOWING && olderPage == null && page == null)
+                    sorted[start++]
                 else sorted[--end]
             bytes -= removed.encodedBytes
         }
@@ -473,19 +540,21 @@ internal constructor(
         val boundary = previous.pageBoundary
         val pageBoundary =
             when {
-                olderPage != null -> incoming.firstOrNull()?.seq
+                olderPage != null && !forward -> incoming.firstOrNull()?.seq
                 boundary == null -> first
                 start > 0 && first != null && first > boundary -> first
                 else -> boundary
             }
         val last = previous.items.lastOrNull()?.seq
         val appended =
-            if (pagesOnly || olderPage != null || previous.cursor == null) 0
+            if (detachedUpdate || olderPage != null || previous.cursor == null) 0
             else incoming.count { last == null || it.seq > last }
         val detach = end < sorted.size
-        if (detach && mode == Mode.FOLLOWING) {
+        if ((detach || previous.newerUntil != null) && mode == Mode.FOLLOWING) {
+            detachedAt = cursor
             mode = Mode.DETACHED
-            if (!viewingPage) {
+            watchingRequests = previous.newerUntil != null || requests.isNotEmpty()
+            if (!following) {
                 unsubscribe()
                 cancelSubscription()
             }
@@ -494,10 +563,14 @@ internal constructor(
             previous.copy(
                 items = items,
                 pageBoundary = pageBoundary,
+                liveTurn = liveTurn,
+                liveRuns = liveRuns,
+                openRequests = requests.values.sortedBy { it.seq },
+                newerUntil = previous.newerUntil ?: if (detach) sorted.last().seq else null,
                 pages = Collections.unmodifiableMap(pages),
                 cursor = cursor,
                 older = start > 0 || (olderPage ?: previous.older),
-                current = previous.current && !detach,
+                current = previous.current && mode == Mode.FOLLOWING,
                 detached = mode == Mode.DETACHED,
                 appended = previous.appended + appended,
                 loadingOlder = page != null,
@@ -505,19 +578,25 @@ internal constructor(
             )
     }
 
-    suspend fun loadOlder(): Unit =
+    suspend fun loadOlder() = readPage()
+
+    suspend fun loadNewer() = readPage(forward = true)
+
+    private suspend fun readPage(target: Long? = null, forward: Boolean = false): Unit =
         withContext(owner.dispatcher) {
             val state = mutable.value
             val boundary = state.pageBoundary ?: return@withContext
-            if (!state.older || page != null || !state.current && mode != Mode.DETACHED)
-                return@withContext
+            if (forward && state.newerUntil == null || !forward && !state.older) return@withContext
+            if (page != null || !state.current && mode != Mode.DETACHED) return@withContext
             val source = client.online ?: return@withContext
             if (source !== connection || state.cursor?.epoch != client.link.directory.cursor?.epoch)
                 return@withContext
             mutable.value = state.copy(loadingOlder = true, problem = null)
             page =
                 owner.scope.launch(start = CoroutineStart.LAZY) {
-                    val result = client.call(fetchTimeline(session, boundary))
+                    val result =
+                        if (forward) nextPage(state)
+                        else client.call(fetchTimeline(session, target?.plus(1) ?: boundary))
                     if (!isActive || source !== client.online) return@launch
                     page = null
                     when (result) {
@@ -525,35 +604,96 @@ internal constructor(
                             mutable.value =
                                 mutable.value.copy(
                                     loadingOlder = false,
-                                    problem = TimelineFailure(result.message, TimelineRetry.PAGE),
+                                    problem =
+                                        TimelineFailure(
+                                            result.message,
+                                            if (forward) TimelineRetry.NEWER
+                                            else TimelineRetry.PAGE,
+                                        ),
                                 )
                         is Success -> {
+                            val latest = mutable.value
+                            if (target != null && result.value.items.isEmpty()) {
+                                mutable.value = latest.copy(loadingOlder = false)
+                                return@launch
+                            }
+                            val base =
+                                if (target == null) latest
+                                else
+                                    latest.copy(
+                                        items = emptyList(),
+                                        liveTurn = latest.liveTurn ?: latest.items.lastTurn(),
+                                        newerUntil = latest.newerUntil ?: latest.items.last().seq,
+                                    )
                             merge(
-                                result.value.items,
-                                checkNotNull(mutable.value.cursor),
-                                olderPage = result.value.older,
+                                if (forward)
+                                    result.value.items.filter { it.seq > latest.items.last().seq }
+                                else result.value.items,
+                                checkNotNull(latest.cursor),
+                                base,
+                                olderPage = if (forward) latest.older else result.value.older,
+                                forward = forward,
                             )
+                            if (
+                                forward &&
+                                    mutable.value.items.last().seq >= checkNotNull(state.newerUntil)
+                            ) {
+                                mode = Mode.FOLLOWING
+                                mutable.value =
+                                    mutable.value.copy(
+                                        liveTurn = null,
+                                        liveRuns = emptyMap(),
+                                        detached = false,
+                                        newerUntil = null,
+                                        cursor = detachedAt,
+                                    )
+                                cancelSubscription()
+                                subscribe()
+                            }
                         }
                     }
                 }
             page?.start()
         }
 
+    private suspend fun nextPage(state: TimelineSnapshot): SessionResult<TimelinePage> {
+        val end = checkNotNull(state.newerUntil) + 1
+        var start = state.items.last().seq + 1
+        var span = PAGE_SIZE
+        while (true) {
+            val before = minOf(start + span, end)
+            val result = client.call(fetchTimeline(session, before))
+            if (result is Failure) return result
+            val page = (result as Success).value
+            if (page.older && (page.items.firstOrNull()?.seq ?: start) > start) {
+                span = (before - start) / 2
+            } else if (before < end && page.items.none { it.seq >= start }) {
+                start = before
+                span *= 2
+            } else return result
+        }
+    }
+
     /**
      * Reads older items until the one at [seq] is there, and says whether it is. It stops when a
      * page cannot be read, and leaves that problem to the person.
      */
     suspend fun loadTo(seq: Long): Boolean {
-        if (snapshot.value.let { it.detached && (it.items.lastOrNull()?.seq ?: 0) < seq })
-            returnToLatest()
+        var nearbyPages = 2
         while (true) {
             val state = snapshot.first {
                 !it.loadingOlder && it.cursor != null && (it.current || it.detached)
             }
+            if (state.detached && (state.items.lastOrNull()?.seq ?: 0) < seq) {
+                returnToLatest()
+                continue
+            }
             val boundary = state.pageBoundary ?: return false
             if (boundary <= seq) return true
             if (!state.older) return false
-            loadOlder()
+            val direct = boundary - seq > PAGE_SIZE * nearbyPages
+            readPage(target = seq.takeIf { direct })
+            nearbyPages--
             val next = snapshot.first { !it.loadingOlder }
             if (next.problem != null || next.pageBoundary == boundary) return false
         }
@@ -561,12 +701,25 @@ internal constructor(
 
     suspend fun returnToLatest() =
         withContext(owner.dispatcher) {
-            if (mode != Mode.DETACHED) return@withContext
+            if (mode != Mode.DETACHED) {
+                page?.cancel()
+                page = null
+                mutable.value =
+                    mutable.value.copy(
+                        loadingOlder = false,
+                        problem =
+                            mutable.value.problem?.takeUnless { it.retry == TimelineRetry.PAGE },
+                    )
+                return@withContext
+            }
             cancelWork()
             mode = Mode.FOLLOWING
             mutable.value =
                 mutable.value.copy(
                     cursor = null,
+                    liveTurn = null,
+                    liveRuns = emptyMap(),
+                    newerUntil = null,
                     detached = false,
                     loadingOlder = false,
                     problem = null,

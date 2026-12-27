@@ -289,6 +289,10 @@ class WordSearchTest : ConversationFixture() {
         val machine = open(1050)
         await(hasText("message 1050"))
         val store = sessions.timeline.value!!
+        repeat(18) {
+            store.loadOlder()
+            testScheduler.runCurrent()
+        }
         var displayed by mutableStateOf(store.snapshot.value)
         val loaded = async { store.loadPlace(seq) { displayed } }
         testScheduler.runCurrent()
@@ -315,6 +319,170 @@ class WordSearchTest : ConversationFixture() {
         sessions.place = SessionPlace("s", "u40", 40)
         repeat(12) { settle() }
         text("message 40").assertIsDisplayed()
+    }
+
+    @Test
+    fun retryRestoresTheFailedDestinationAndOffset() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        machine.failNext("timeline.fetch", "busy", "busy")
+        val saved = SessionPlace("s", "u40", 40, 8)
+        sessions.place = saved
+        repeat(4) { settle() }
+        compose.onNodeWithTag("retry-timeline").performClick()
+        repeat(12) { settle() }
+        assertEquals(saved, sessions.reading)
+    }
+
+    private suspend fun TestScope.failedFollowingPage(): SessionPlace {
+        val machine = open(240)
+        await(hasText("message 240"))
+        val target = machine.hold("timeline.fetch")
+        val saved = SessionPlace("s", "u40", 40, 8)
+        sessions.place = saved
+        repeat(4) { settle() }
+        machine.failNext("timeline.fetch", "busy", "busy")
+        target.complete(Unit)
+        repeat(12) { settle() }
+        text("message 40").assertIsDisplayed()
+        compose.onNodeWithTag("retry-timeline").assertExists()
+        return saved
+    }
+
+    @Test fun reconnectResumesAnInterruptedJump() = runTest { interruptedJump(false) }
+
+    @Test fun reconnectResumesAnInterruptedOffset() = runTest { interruptedJump(true) }
+
+    private suspend fun TestScope.interruptedJump(followingPage: Boolean) {
+        val machine = open(240)
+        await(hasText("message 240"))
+        val target = machine.hold("timeline.fetch")
+        val held = if (followingPage) machine.hold("timeline.fetch") else target
+        val saved = SessionPlace("s", "u40", 40, 8)
+        sessions.place = saved
+        repeat(4) { settle() }
+        if (followingPage) {
+            target.complete(Unit)
+            repeat(8) { settle() }
+            text("message 40").assertIsDisplayed()
+        }
+        assertTrue(sessions.timeline.value!!.snapshot.value.loadingOlder)
+        machine.drop()
+        repeat(4) { settle() }
+        held.complete(Unit)
+        assertEquals(saved, sessions.place)
+        machine.connect()
+        repeat(12) { settle() }
+        assertNull(sessions.place)
+        assertEquals(saved, sessions.reading)
+    }
+
+    @Test
+    fun jumpToLatestClearsTheFailedJump() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        timeline.performScrollToKey("u205")
+        settle()
+        machine.failNext("timeline.fetch", "busy", "busy")
+        sessions.place = SessionPlace("s", "u40", 40)
+        repeat(4) { settle() }
+        compose.onNodeWithTag("retry-timeline").assertExists()
+        jump().performClick()
+        repeat(4) { settle() }
+        text("message 240").assertIsDisplayed()
+        compose.onNodeWithTag("retry-timeline").assertDoesNotExist()
+    }
+
+    @Test
+    fun typingAndSendingCancelsAnOutstandingJump() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        compose.onNodeWithTag("message").performTextInput("New question")
+        val target = machine.hold("timeline.fetch")
+        sessions.place = SessionPlace("s", "u40", 40)
+        repeat(4) { settle() }
+        val store = sessions.timeline.value!!
+        assertTrue(store.snapshot.value.loadingOlder)
+        compose.onNodeWithTag("send").performClick()
+        repeat(3) { settle() }
+        target.complete(Unit)
+        repeat(6) { settle() }
+        assertNull(sessions.place)
+        assertFalse(store.snapshot.value.detached)
+        text("message 240").assertIsDisplayed()
+    }
+
+    @Test
+    fun jumpToLatestCancelsAnOutstandingJump() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        timeline.performScrollToKey("u205")
+        settle()
+        val target = machine.hold("timeline.fetch")
+        sessions.place = SessionPlace("s", "u40", 40)
+        repeat(4) { settle() }
+        val store = sessions.timeline.value!!
+        assertTrue(store.snapshot.value.loadingOlder)
+        jump().performClick()
+        settle()
+        target.complete(Unit)
+        repeat(12) { settle() }
+        assertFalse(store.snapshot.value.detached)
+        assertFalse(store.snapshot.value.loadingOlder)
+        text("message 240").assertIsDisplayed()
+    }
+
+    @Test
+    fun jumpToLatestCancelsFailedRestoration() = runTest {
+        failedFollowingPage()
+        jump().performClick()
+        repeat(12) { settle() }
+        assertNull(sessions.place)
+        text("message 240").assertIsDisplayed()
+    }
+
+    @Test
+    fun retryRestoresTheOffsetAfterTheFollowingPageFails() = runTest {
+        val saved = failedFollowingPage()
+        compose.onNodeWithTag("retry-timeline").performClick()
+        repeat(12) { settle() }
+        assertNull(sessions.place)
+        assertEquals(saved, sessions.reading)
+    }
+
+    @Test
+    fun restoresTheOffsetOfAShortMessageFarBack() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        val saved = SessionPlace("s", "u40", 40, 8)
+        sessions.place = saved
+        repeat(12) { settle() }
+        assertNull(sessions.place)
+        assertEquals(saved, sessions.reading)
+        val fetches = machine.params("timeline.fetch")
+        assertEquals("41", fetches.first().getValue("before").jsonPrimitive.content)
+        assertTrue(fetches.size <= 2)
+    }
+
+    @Test
+    fun keepsTheReadingPositionWhileWaitingForNewerMessages() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        val target = machine.hold("timeline.fetch")
+        val newer = machine.hold("timeline.fetch")
+        sessions.place = SessionPlace("s", "u12", 12)
+        repeat(4) { settle() }
+        machine.failNext("timeline.fetch", "busy", "busy")
+        target.complete(Unit)
+        repeat(12) { settle() }
+        text("message 12").assertIsDisplayed()
+        assertNull(sessions.place)
+        assertTrue(sessions.timeline.value!!.snapshot.value.loadingOlder)
+        assertNotNull(sessions.reading)
+        newer.complete(Unit)
+        repeat(4) { settle() }
+        assertNotNull(sessions.timeline.value!!.snapshot.value.problem)
+        assertNotNull(sessions.reading)
     }
 
     @Test

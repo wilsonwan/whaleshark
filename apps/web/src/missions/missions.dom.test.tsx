@@ -12,7 +12,7 @@ import {
   session,
   useFakeClock,
 } from "../test/sessions";
-import { showSession } from "../sessions";
+import { openSessionAt, showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
@@ -70,6 +70,31 @@ test("the sessions of a project are only inside it, and it says when it needs th
   expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
   expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
   expect(await screen.findByText("Laptop between two networks")).toBeTruthy();
+});
+
+test("a folded coordinator chat can read forward from an old search result", async () => {
+  const source = friendsSource({}, Date.now() - 86400000);
+  const hit = source.write("chat", {
+    kind: "user",
+    id: "old",
+    time: Date.now() - 86400000,
+    text: "Old result",
+  });
+  for (let i = 0; i < 150; i++)
+    source.write("chat", { kind: "user", id: "q" + i, time: Date.now(), text: "Question " + i });
+  await open({ source });
+  await screen.findByText("Question 149");
+  act(() => openSessionAt(source, session("chat"), hit.seq));
+  await screen.findByText("Old result");
+  expect(screen.queryByText("Question 0")).toBeNull();
+  const region = screen.getByRole("region", { name: "Conversation" });
+  region.scrollTop = 0;
+  fireEvent.scroll(region);
+  await screen.findByText("Question 0");
+  region.scrollTop = 0;
+  fireEvent.scroll(region);
+  await screen.findByText("Question 149");
+  expect(screen.queryByText("Old result")).toBeTruthy();
 });
 
 test("the chat holds what was said, and folds reports and the days before", async () => {

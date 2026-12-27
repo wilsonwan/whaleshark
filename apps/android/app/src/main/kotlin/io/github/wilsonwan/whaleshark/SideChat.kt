@@ -346,7 +346,7 @@ private fun ColumnScope.Body(
                         chat.working,
                         agent,
                         link as? MachineState.Connected,
-                        state::ask,
+                        state,
                     )
                 }
         }

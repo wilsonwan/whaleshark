@@ -33,12 +33,20 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { separateApproval, waitingTogether } from "../requests";
-import { connectionId, useConnection, useShownPlace, useSource, type Session } from "../sessions";
+import {
+  arrivedAt,
+  connectionId,
+  openSessionAt,
+  useConnection,
+  useShownPlace,
+  useSource,
+  type Session,
+} from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
-import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
+import { watchScrollIntent, distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { createRowKeeper } from "./keep-rows";
-import { EarlierError, MessageList, MessageListItem, ownMessages } from "./MessageList";
+import { PageError, MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
 import { RequestDock } from "./RequestDock";
@@ -114,12 +122,6 @@ function seqShown(column: HTMLElement | null, seq: number) {
   return shown;
 }
 
-const writingIn = (target: EventTarget | null) =>
-  target instanceof Element && target.closest("input, textarea, [role=radio]") !== null;
-
-const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
-const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
-
 export interface TimelineHandle {
   /** Goes to the end at once, and follows it. */
   followEnd(): void;
@@ -143,15 +145,27 @@ export function Timeline({
   );
   const { view, feed, said, loadOlder, loadTo } = useFeed(session.id);
   const stop = useSubagentStop(session, feed, view.reloads);
-  const { items: all, loaded } = view.timeline;
+  const { items: all, loaded, gap, versions } = view.timeline;
+  const live = useMemo(
+    () =>
+      gap
+        ? [...versions.values()]
+            .filter((item) => item.seq >= gap.tail)
+            .sort((a, b) => a.seq - b.seq)
+        : all,
+    [all, gap, versions],
+  );
   const now = useToday();
   const [earlierShown, setEarlierShown] = useState(false);
+  useLayoutEffect(() => {
+    if (foldsEarlier && gap) setEarlierShown(true);
+  }, [foldsEarlier, gap]);
   const fold = useMemo(
     () =>
-      foldsEarlier && !earlierShown && loaded
+      foldsEarlier && !earlierShown && loaded && !gap
         ? foldEarlier(all, now, view.timeline.hasOlder)
         : null,
-    [foldsEarlier, earlierShown, loaded, all, now, view.timeline.hasOlder],
+    [foldsEarlier, earlierShown, loaded, gap, all, now, view.timeline.hasOlder],
   );
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
   const [mode] = useSavedSetting("reader.mode");
@@ -183,7 +197,7 @@ export function Timeline({
           parent: session.parent,
           state: session.state,
         },
-        items,
+        gap ? live : items,
         canGoOn,
       ),
     [
@@ -195,12 +209,14 @@ export function Timeline({
       session.parent,
       session.state,
       items,
+      gap,
+      live,
       canGoOn,
     ],
   );
   const lastTurn =
     session.state === "error" || session.limitWait
-      ? items.findLast((item) => item.kind === "turn-end" || item.kind === "user")
+      ? live.findLast((item) => item.kind === "turn-end" || item.kind === "user")
       : null;
   const stopped =
     lastTurn?.kind === "turn-end" && lastTurn.outcome === "failed" && lastTurn.limit
@@ -214,14 +230,18 @@ export function Timeline({
   const request = session.state === "needs-you" ? session.request : null;
   const requestSeq = request?.seq;
   const requestId = request?.id;
-  const from = view.timeline.from;
   useEffect(() => {
-    if (connected !== null && loaded && requestSeq !== undefined && from > requestSeq)
-      loadTo(requestSeq);
-  }, [connected, loaded, from, requestSeq, loadTo, view.reloads]);
+    if (connected !== null && loaded && requestSeq !== undefined) feed?.loadRequest(requestSeq);
+  }, [connected, loaded, requestSeq, feed, view.reloads]);
   const [selection, select] = useState<{ id: string } | null>(null);
   const showRequest = useCallback((id: string) => select({ id }), []);
-  const requests = useMemo(() => all.filter((item) => item.kind === "request"), [all]);
+  const requests = useMemo(
+    () =>
+      [...versions.values()]
+        .filter((item) => item.kind === "request")
+        .sort((a, b) => a.seq - b.seq),
+    [versions],
+  );
   useEffect(() => {
     if (
       selection &&
@@ -249,18 +269,19 @@ export function Timeline({
   const [lastRevealed, setLastRevealed] = useState<string>();
   const match = place && items.find((item) => item.seq === place.seq && item.kind === "agent");
   const revealed = place?.answer ?? match?.id ?? lastRevealed;
-  const waiting = useWaitingStepsOf(items);
+  const activity = gap ? live : items;
+  const waiting = useWaitingStepsOf(activity);
   const running = useMemo(
     () =>
       new Set(
-        items.filter(
+        activity.filter(
           (item) =>
             active &&
             ((item.kind === "tool" && item.status === "running" && !waiting.has(item.id)) ||
               (item.kind === "thinking" && item.streaming)),
         ),
       ),
-    [items, active, waiting],
+    [activity, active, waiting],
   );
   const steps = useMemo(
     () =>
@@ -319,20 +340,24 @@ export function Timeline({
     setEndInView(inView);
   }, []);
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
-  const newest = items.at(-1)?.seq ?? 0;
+  const newest = live.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
   const anchor = useRef<{ seq: number; offset: number } | null>(null);
   const lastTop = useRef(0);
   const intentUntil = useRef(0);
   const dragging = useRef(false);
 
-  const follow = useCallback((input: FollowInput) => {
-    const next = nextFollowing(following.current, input);
-    if (next === following.current) return;
-    following.current = next;
-    setFollowingShown(next);
-    setNewestAtStop(next ? null : newestRef.current);
-  }, []);
+  const follow = useCallback(
+    (input: FollowInput) => {
+      if (input.kind === "user-scroll" && feed?.getView().timeline.gap) return;
+      const next = nextFollowing(following.current, input);
+      if (next === following.current) return;
+      following.current = next;
+      setFollowingShown(next);
+      setNewestAtStop(next ? null : newestRef.current);
+    },
+    [feed],
+  );
 
   const leaveEnd = useCallback(() => follow({ kind: "user-away" }), [follow]);
 
@@ -390,15 +415,25 @@ export function Timeline({
   }, [topOf]);
 
   const askedFrom = useRef<number | null>(null);
+  const askedNewer = useRef<number | null>(null);
   useLayoutEffect(() => {
     askedFrom.current = null;
+    askedNewer.current = null;
   }, [connected, feed, view.reloads]);
-  const loadIfNearTop = useCallback(() => {
+  const loadNearEdge = useCallback(() => {
     const element = scroller.current;
     const oldest = entryFrom(firstRow(content.current));
     if (!element || fold || connected === null || !feed) return;
     const { timeline, loadingOlder } = feed.getView();
-    if (loadingOlder || !timeline.hasOlder || askedFrom.current === timeline.from) return;
+    if (loadingOlder || place) return;
+    if (timeline.gap && distanceFromEnd(element) <= element.clientHeight) {
+      if (askedNewer.current !== timeline.gap.before) {
+        askedNewer.current = timeline.gap.before;
+        feed.loadNewer();
+      }
+      return;
+    }
+    if (!timeline.hasOlder || askedFrom.current === timeline.from) return;
     if (oldest) {
       const fromTop = oldest.getBoundingClientRect().top - element.getBoundingClientRect().top;
       const ahead = following.current ? 1 : screensAhead;
@@ -406,7 +441,7 @@ export function Timeline({
     } else if (!items.length) return;
     askedFrom.current = timeline.from;
     loadOlder();
-  }, [connected, feed, loadOlder, items.length, fold]);
+  }, [connected, feed, loadOlder, items.length, fold, place]);
 
   /** `scrolled` is how far the view scrolled since the anchor was taken. */
   const restoreAnchor = useCallback(
@@ -424,7 +459,7 @@ export function Timeline({
   const settle = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
-    if (following.current) {
+    if (following.current && !feed?.getView().timeline.gap) {
       element.scrollTop = element.scrollHeight;
     } else {
       const scrolled = element.scrollTop - lastTop.current;
@@ -434,8 +469,8 @@ export function Timeline({
     lastTop.current = element.scrollTop;
     noteView(element);
     recordAnchor();
-    loadIfNearTop();
-  }, [recordAnchor, restoreAnchor, loadIfNearTop, noteView]);
+    loadNearEdge();
+  }, [recordAnchor, restoreAnchor, loadNearEdge, noteView, feed]);
 
   const keepInPlace = useCallback(
     (change: () => void) => {
@@ -510,32 +545,19 @@ export function Timeline({
   useEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const intend = () => (intentUntil.current = performance.now() + intentWindow);
+    const intend = () => {
+      intentUntil.current = performance.now() + intentWindow;
+    };
+    const towardEnd = () => {
+      if (askedNewer.current === null || distanceFromEnd(element) > element.clientHeight) return;
+      askedNewer.current = null;
+      loadNearEdge();
+    };
     const away = () => {
       const retry = askedFrom.current !== null;
       askedFrom.current = null;
-      if (retry) loadIfNearTop();
+      if (retry) loadNearEdge();
       if (element.scrollTop > 0) follow({ kind: "user-away" });
-    };
-    let touchY = 0;
-    const onWheel = (event: WheelEvent) => {
-      intend();
-      if (event.deltaY < 0) away();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (!scrollKeys.has(event.key) || writingIn(event.target)) return;
-      intend();
-      if (awayKeys.has(event.key) || (event.key === " " && event.shiftKey)) away();
-    };
-    const onTouchStart = (event: TouchEvent) => {
-      touchY = event.touches[0]?.clientY ?? 0;
-      intend();
-    };
-    const onTouchMove = (event: TouchEvent) => {
-      intend();
-      const y = event.touches[0]?.clientY ?? touchY;
-      if (y > touchY) away();
-      touchY = y;
     };
     const onPointerDown = (event: PointerEvent) => {
       // Only a press on the scrollbar, which lies outside the client area.
@@ -571,25 +593,19 @@ export function Timeline({
       lastTop.current = top;
       noteView(element);
       recordAnchor();
-      loadIfNearTop();
+      loadNearEdge();
     };
-    element.addEventListener("wheel", onWheel, { passive: true });
-    element.addEventListener("keydown", onKey);
-    element.addEventListener("touchstart", onTouchStart, { passive: true });
-    element.addEventListener("touchmove", onTouchMove, { passive: true });
+    const stopIntent = watchScrollIntent(element, towardEnd, away, intend);
     element.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("pointerup", onPointerUp);
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      element.removeEventListener("wheel", onWheel);
-      element.removeEventListener("keydown", onKey);
-      element.removeEventListener("touchstart", onTouchStart);
-      element.removeEventListener("touchmove", onTouchMove);
+      stopIntent();
       element.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
       element.removeEventListener("scroll", onScroll);
     };
-  }, [follow, recordAnchor, loadIfNearTop, noteView]);
+  }, [follow, recordAnchor, loadNearEdge, noteView]);
 
   const [target, setTarget] = useTarget();
   const scrollTo = (seq: number, margin: number) => {
@@ -602,7 +618,7 @@ export function Timeline({
       motion.offsetOf(entry) -
       element.getBoundingClientRect().top -
       margin;
-    if (distanceFromEnd(element) === 0) follow({ kind: "jump" });
+    if (!view.timeline.gap && distanceFromEnd(element) === 0) follow({ kind: "jump" });
     lastTop.current = element.scrollTop;
     noteView(element);
     recordAnchor();
@@ -645,6 +661,8 @@ export function Timeline({
   });
 
   const jumpToLatest = () => {
+    if (place) arrivedAt(place);
+    feed?.returnToLatest();
     const element = scroller.current;
     follow({ kind: "jump" });
     if (!element) return;
@@ -661,16 +679,18 @@ export function Timeline({
     handle,
     () => ({
       followEnd() {
+        if (place) arrivedAt(place);
+        feed?.returnToLatest();
         follow({ kind: "jump" });
         const element = scroller.current;
         if (element) element.scrollTop = element.scrollHeight;
       },
     }),
-    [follow],
+    [follow, feed, place],
   );
 
   const machine = machineOf(connection);
-  const switched = all.findLast(
+  const switched = live.findLast(
     (item) => item.kind === "agent-switch" || item.kind === "session-move",
   );
   useLayoutEffect(() => {
@@ -680,7 +700,7 @@ export function Timeline({
     if (target && (feed.latest(target.item)?.seq ?? 0) < switched.seq)
       draft.update({ replaces: undefined, failure: null });
   }, [source, session.id, feed, switched]);
-  const lastWritten = items.findLast(
+  const lastWritten = (gap ? live : items).findLast(
     (item) =>
       (!switched || item.seq > switched.seq) &&
       item.kind === "user" &&
@@ -688,8 +708,8 @@ export function Timeline({
       !item.automatic,
   )?.id;
   const actions = useMessageActions(session, lastWritten, switched?.id);
-  const since = session.workingSince ?? items.findLast((item) => item.kind === "user")?.time;
-  const isInstallingTools = items.some(
+  const since = session.workingSince ?? activity.findLast((item) => item.kind === "user")?.time;
+  const isInstallingTools = activity.some(
     (item) =>
       item.kind === "tool" &&
       item.status === "running" &&
@@ -727,17 +747,21 @@ export function Timeline({
 
   return (
     <>
-      {retryArrival && <EarlierError retry={retryArrival} />}
+      <PageError retry={retryArrival} retryNewer={view.retryNewer} />
       <div className="group relative flex min-h-0 flex-1 flex-col">
         <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
           <MessageList
             open={messagesOpen}
             setOpen={setMessagesOpen}
-            timeline={view.timeline}
+            timeline={
+              gap
+                ? { ...view.timeline, items: live, from: gap.tail, hasOlder: true }
+                : view.timeline
+            }
             loading={view.loadingOlder}
-            loadOlder={loadOlder}
+            loadOlder={() => feed?.loadOlder(gap?.tail)}
             now={now}
-            onOpen={goTo}
+            onOpen={gap ? (seq) => openSessionAt(source, session, seq) : goTo}
           />
           <GuestEye session={session} />
         </PageHeader>
@@ -748,7 +772,7 @@ export function Timeline({
               ? null
               : () => (ownAbove === "not-loaded" ? seekOwn() : goTo(ownAbove))
           }
-          toEnd={followingShown || endInView ? null : jumpToLatest}
+          toEnd={!view.timeline.gap && (followingShown || endInView) ? null : jumpToLatest}
           fresh={dot}
         />
         <section
@@ -850,7 +874,7 @@ export function Timeline({
                   <ActivityLine
                     limit={limit}
                     session={session}
-                    items={all}
+                    items={live}
                     steps={steps}
                     stop={stop}
                     since={since}

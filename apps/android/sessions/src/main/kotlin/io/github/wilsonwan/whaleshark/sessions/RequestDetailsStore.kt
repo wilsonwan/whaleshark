@@ -95,9 +95,9 @@ internal class RequestDetailsStore(
 
     private fun lookup(key: Key): SessionResult<RequestDetails>? {
         if (!current(key)) return missing
-        val snapshot = timelines.current(key.session)
+        val snapshot = timelines.currentForRequests(key.session)
         if (snapshot?.cursor?.epoch == key.epoch) {
-            snapshot.items
+            (if (snapshot.current) snapshot.items else snapshot.openRequests)
                 .lastOrNull { it.seq == key.summary.seq }
                 ?.let {
                     cache.remove(key)
@@ -114,9 +114,9 @@ internal class RequestDetailsStore(
 
     /** The details of an open request that need not be the oldest of its session. */
     fun beside(session: String, request: SessionRequest): RequestDetails? {
-        val snapshot = timelines.current(session) ?: return null
+        val snapshot = timelines.currentForRequests(session) ?: return null
         if (snapshot.cursor?.epoch != directory.value.cursor?.epoch) return null
-        val item = snapshot.items.lastOrNull { it.seq == request.seq }
+        val item = snapshot.openRequests.lastOrNull { it.seq == request.seq }
         return (details(item, request) as? Success)?.value
     }
 

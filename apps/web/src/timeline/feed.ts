@@ -10,6 +10,7 @@ import { outcomeLabels, pageSize, type TimelineItem, type TimelinePage } from ".
 export interface FeedView {
   timeline: HeldTimeline;
   loadingOlder: boolean;
+  retryNewer?: () => void;
   reloads: number;
 }
 
@@ -19,14 +20,17 @@ export interface Feed {
   latest(id: string): TimelineItem | undefined;
   subscribe(listener: () => void): () => void;
   /** Fetches the page before the oldest loaded item, unless one is running or none is older. */
-  loadOlder(): void;
+  loadOlder(from?: number): void;
   /**
     Fetches every older item, several pages at once, unless a fetch is running or none is older.
     A page that fails stops it with what arrived so far kept.
   */
   loadAll(): void;
-  /** As `loadAll`, until the item at `seq` is loaded. Returns whether a fetch started. */
+  loadNewer(): void;
+  returnToLatest(): void;
+  /** Returns whether a fetch started. */
   loadTo(seq: number): boolean;
+  loadRequest(seq: number): void;
   close(): void;
 }
 
@@ -106,7 +110,10 @@ export function openFeed(
 
   function set(next: FeedView) {
     if (closed || next === view) return;
-    view = next;
+    view =
+      next.retryNewer && next.timeline.gap?.before !== view.timeline.gap?.before
+        ? { ...next, retryNewer: undefined }
+        : next;
     for (const listener of listeners) listener();
   }
 
@@ -152,22 +159,116 @@ export function openFeed(
     },
   });
 
-  function loadDown(to: number) {
+  function returnToLatest() {
+    const { timeline } = view;
+    if (!timeline.gap) {
+      if (view.loadingOlder) set({ ...view, reloads: view.reloads + 1, loadingOlder: false });
+      return;
+    }
+    set({
+      reloads: view.reloads + 1,
+      loadingOlder: false,
+      timeline: mergeTimeline(
+        { ...timeline, from: timeline.gap.tail, hasOlder: true },
+        [],
+        undefined,
+        null,
+      ),
+    });
+  }
+
+  function loadTo(seq: number, extendTail = false) {
     const { timeline, loadingOlder, reloads } = view;
-    if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder || timeline.from <= to)
+    if (closed || loadingOlder || !timeline.loaded) return false;
+    const tail = timeline.gap?.tail ?? timeline.from;
+    if (seq >= tail) {
+      returnToLatest();
       return false;
+    }
+    if (seq >= timeline.from && seq < (timeline.gap?.before ?? Infinity)) return false;
+    set({ ...view, loadingOlder: true });
+    source.fetchTimeline(session, seq + 1).then(
+      (page) => {
+        if (closed || view.reloads !== reloads) return;
+        if (extendTail && timeline.gap) {
+          const first = page.items[0]?.seq ?? 0;
+          const next = first > timeline.gap.before ? { ...timeline.gap, tail: first } : null;
+          set({
+            ...view,
+            loadingOlder: false,
+            timeline: mergeTimeline(view.timeline, page.items, undefined, next),
+          });
+          return;
+        }
+        if (seq + 1 === timeline.from || page.items.length === 0) {
+          const next =
+            seq + 1 === timeline.from
+              ? mergeTimeline(view.timeline, page.items, page)
+              : view.timeline;
+          set({ ...view, timeline: next, loadingOlder: false });
+          return;
+        }
+        const base = { ...emptyTimeline, versions: view.timeline.versions };
+        const gap = seq + 1 < tail ? { before: seq + 1, tail } : null;
+        set({ ...view, loadingOlder: false, timeline: mergeTimeline(base, page.items, page, gap) });
+      },
+      () => {
+        if (view.reloads === reloads) set({ ...view, loadingOlder: false });
+      },
+    );
+    return true;
+  }
+
+  function loadNewer() {
+    const {
+      timeline: { gap },
+      loadingOlder,
+      reloads,
+    } = view;
+    if (closed || !gap || loadingOlder) return;
+    set({ ...view, loadingOlder: true, retryNewer: undefined });
+    const current = () => !closed && view.reloads === reloads && view.timeline.gap === gap;
+    void (async () => {
+      let start = gap.before;
+      let span = pageSize;
+      while (current()) {
+        const before = Math.min(start + span, gap.tail);
+        const page = await source.fetchTimeline(session, before);
+        if (!current()) return;
+        const first = page.items[0]?.seq;
+        if (page.hasOlder && first !== undefined && first > start) {
+          span = Math.floor((before - start) / 2);
+          continue;
+        }
+        if (before < gap.tail && !page.items.some((item) => item.seq >= start)) {
+          start = before;
+          span *= 2;
+          continue;
+        }
+        const next = before < gap.tail ? { ...gap, before } : null;
+        set({
+          ...view,
+          loadingOlder: false,
+          timeline: mergeTimeline(view.timeline, page.items, undefined, next),
+        });
+        return;
+      }
+    })().catch(() => {
+      if (current()) set({ ...view, loadingOlder: false, retryNewer: loadNewer });
+    });
+  }
+
+  function loadAll() {
+    const { timeline, loadingOlder, reloads } = view;
+    if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
     set({ ...view, loadingOlder: true });
     const current = () => !closed && view.reloads === reloads;
     void (async () => {
       let covered = view.timeline.from;
       let older = true;
-      while (older && covered > to && current()) {
+      while (older && covered > 0 && current()) {
         const befores: number[] = [];
-        for (
-          let before = covered;
-          before > Math.max(1, to) && befores.length < pagesAtOnce;
-          before -= pageSize
-        )
+        for (let before = covered; before > 1 && befores.length < pagesAtOnce; before -= pageSize)
           befores.push(before);
         if (befores.length === 0) befores.push(covered);
         const pages = await Promise.allSettled(
@@ -203,7 +304,6 @@ export function openFeed(
         if (current()) set({ ...view, loadingOlder: false });
       },
     );
-    return true;
   }
 
   if (!view.timeline.loaded) source.fetchTimeline(session).then(hold, () => {});
@@ -221,27 +321,38 @@ export function openFeed(
         listeners.delete(listener);
       };
     },
-    loadOlder() {
-      const { timeline, loadingOlder } = view;
-      if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
-      set({ ...view, loadingOlder: true });
-      const { reloads } = view;
-      source.fetchTimeline(session, timeline.from).then(
-        (page) => {
-          if (view.reloads !== reloads) return;
-          set({
-            ...view,
-            timeline: mergeTimeline(view.timeline, page.items, page),
-            loadingOlder: false,
-          });
-        },
-        () => {
-          if (view.reloads === reloads) set({ ...view, loadingOlder: false });
-        },
-      );
+    loadOlder(from = view.timeline.from) {
+      if (from === view.timeline.gap?.tail) loadTo(from - 1, true);
+      else if (view.timeline.hasOlder) loadTo(view.timeline.from - 1);
     },
-    loadAll: () => loadDown(0),
-    loadTo: loadDown,
+    loadRequest(seq) {
+      const { timeline, reloads } = view;
+      if (closed || [...timeline.versions.values()].some((item) => item.seq === seq)) return;
+      void (async () => {
+        let before = timeline.gap?.tail ?? timeline.from;
+        while (seq < before) {
+          const page = await source.fetchTimeline(session, before);
+          if (closed || view.reloads !== reloads) return;
+          const current = view.timeline;
+          const adjacent = seq + 1 === before && before === current.from;
+          const items = adjacent
+            ? page.items
+            : page.items.filter((item) => item.kind === "request");
+          if (items.length > 0)
+            set({
+              ...view,
+              timeline: mergeTimeline(current, items, adjacent ? page : undefined),
+            });
+          const first = page.items[0]?.seq;
+          if (!page.hasOlder || first === undefined || first >= before) return;
+          before = first;
+        }
+      })().catch(() => {});
+    },
+    loadAll,
+    loadTo,
+    loadNewer,
+    returnToLatest,
     close() {
       closed = true;
       unsubscribe();

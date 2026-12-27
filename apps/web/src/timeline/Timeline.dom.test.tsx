@@ -2145,34 +2145,23 @@ describe("the timeline in the app", () => {
         renderApp({ source });
         const region = await open();
         await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
-        const fetchPage = source.fetchTimeline;
         const fetches = vi.spyOn(source, "fetchTimeline");
-        if (recovery === "retry") fetches.mockImplementationOnce(fetchPage);
         fetches.mockRejectedValueOnce(new Error("Failed"));
         act(() => openSessionAt(source, session("a"), 1));
         if (recovery !== "retry") act(source.disconnect);
         await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
-        expect(fetches.mock.calls).toEqual([
-          ["a", 56],
-          ["a", 6],
-        ]);
+        expect(fetches.mock.calls).toEqual([["a", 2]]);
         expect(region.querySelector("[data-target]")).toBeNull();
 
         if (recovery === "reconnect after scrolling") {
           fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
           fireEvent.wheel(region, { deltaY: -100 });
           fireEvent.scroll(region);
-          act(() => source.reconnect());
-          expect(fetches.mock.calls.slice(2)).toEqual([["a", 56]]);
-          const rect = vi.spyOn(Element.prototype, "getBoundingClientRect");
-          onTestFinished(() => rect.mockRestore());
-          rect.mockImplementation(function (this: Element) {
-            return new DOMRect(0, this.getAttribute("data-seq") === "6" ? -5000 : 0, 100, 80);
-          });
-          await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
-          expect(fetches.mock.calls.at(-1)).toEqual(["a", 6]);
-        } else if (recovery === "reconnect") act(() => source.reconnect());
-        else fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        }
+        if (recovery === "retry")
+          fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        else act(() => source.reconnect());
+        expect(fetches.mock.calls.slice(1)).toEqual([["a", 2]]);
         await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
         expect(region.querySelector("[data-target]")?.getAttribute("data-seq")).toBe("1");
       },
@@ -2213,6 +2202,143 @@ describe("the timeline in the app", () => {
       const region = await open("a");
       await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
       expect(region.querySelector("[data-target]")).toBeNull();
+    });
+
+    test.each(["wheel", "button"])(
+      "retry a failed conversation page that fits with the %s",
+      async (method) => {
+        const { source } = setUp({
+          items: Array.from({ length: 200 }, (_, i) => userDraft("u" + (i + 1))),
+        });
+        const region = await open();
+        const fetch = source.fetchTimeline;
+        let offline = true;
+        const fetches = vi
+          .spyOn(source, "fetchTimeline")
+          .mockImplementation((id, before) =>
+            offline && before === 52 ? Promise.reject(new Error("Offline")) : fetch(id, before),
+          );
+        act(() => openSessionAt(source, session("a"), 1));
+        fakeScroll(region, { scrollHeight: 500, clientHeight: 500 });
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        expect(within(region).getByText("u1")).toBeTruthy();
+        expect(within(region).queryByText("u2")).toBeNull();
+        expect(fetches).toHaveBeenCalledWith("a", 52);
+        const attempts = fetches.mock.calls.length;
+        const retry = screen.getByRole("button", { name: "Try again" });
+        expect(screen.getByText("Could not load newer messages.")).toBeTruthy();
+        offline = false;
+        if (method === "button") fireEvent.click(retry);
+        else fireEvent.wheel(region, { deltaY: 100 });
+        expect(fetches.mock.calls.length).toBe(attempts + 1);
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        expect(within(region).queryByText("u2")).toBeTruthy();
+        expect(screen.queryByText("Could not load newer messages.")).toBeNull();
+      },
+    );
+
+    test("sending cancels an outstanding jump", async () => {
+      const { source, fetches } = longSetUp(300);
+      const region = await open();
+      fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+        target: { value: "New question" },
+      });
+      act(() => openSessionAt(source, session("a"), 1));
+      expect(fetches).toHaveBeenCalledWith("a", 2);
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      expect(fetches.mock.calls.filter(([, before]) => before === 2)).toHaveLength(1);
+      expect(within(region).getByText("New question")).toBeTruthy();
+    });
+
+    test("Jump to latest cancels a failed second destination", async () => {
+      const { source } = setUp({
+        items: Array.from({ length: 300 }, (_, i) => userDraft("u" + (i + 1))),
+      });
+      const region = await open();
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      act(() => openSessionAt(source, session("a"), 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      expect(within(region).getByText("u1")).toBeTruthy();
+      const fetch = source.fetchTimeline;
+      const fetches = vi.spyOn(source, "fetchTimeline");
+      fetches.mockImplementation((id, before) =>
+        before === 160 ? Promise.reject(new Error("Failed")) : fetch(id, before),
+      );
+      act(() => openSessionAt(source, session("a"), 159));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      expect(fetches).toHaveBeenCalledWith("a", 160);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeTruthy();
+      fetches.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      expect(fetches).not.toHaveBeenCalledWith("a", 160);
+      expect(within(region).getByText("u300")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    });
+
+    test("opens an old result before loading the intervening messages", async () => {
+      const { source, fetches } = longSetUp(3000);
+      const region = await open();
+      fetches.mockClear();
+      act(() => openSessionAt(source, session("a"), 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(region.querySelector("[data-target]")?.textContent).toContain("u1");
+      expect(fetches.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(within(region).queryByText("u3000")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByText("u3000")).toBeTruthy();
+      expect(within(region).queryByText("u1")).toBeNull();
+    });
+
+    test("keeps pending approvals available while reading an old result", async () => {
+      const first = approvalRequest("first");
+      const entry = needing("a", "approval", T0, {}, first, 151);
+      const { source } = setUp({
+        sessions: [entry],
+        items: [
+          ...Array.from({ length: 150 }, (_, i) => userDraft("u" + i)),
+          openItem(first),
+          openItem(approvalRequest("second")),
+        ],
+      });
+      const region = await open();
+      const next = () => screen.queryByRole("button", { name: "1 of 2 · Next request" });
+      expect(next()).toBeTruthy();
+      act(() => openSessionAt(source, entry, 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(region.querySelector("[data-target]")?.textContent).toContain("u0");
+      expect(within(region).queryByText("u75")).toBeNull();
+      expect(next()).toBeTruthy();
+    });
+
+    test("looking up an old approval leaves the latest messages in view", async () => {
+      const request = approvalRequest();
+      const entry = needing("a", "approval", T0, {}, request);
+      const { source } = setUp({
+        sessions: [entry],
+        items: [
+          openItem(request),
+          openItem(approvalRequest("second")),
+          ...Array.from({ length: 210 }, (_, i) => userDraft("u" + i)),
+        ],
+      });
+      const fetches = vi.spyOn(source, "fetchTimeline");
+      const region = await open();
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 5));
+      expect(screen.queryByRole("button", { name: "1 of 2 · Next request" })).toBeTruthy();
+      expect(within(region).queryByText("u209")).toBeTruthy();
+      expect(within(region).queryByText("u77")).toBeNull();
+      const calls = () => fetches.mock.calls.filter(([, before]) => before === 13).length;
+      const initial = calls();
+      expect(initial).toBeGreaterThan(0);
+      act(() => openSessionAt(source, entry, 80));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 5));
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 5));
+      expect(within(region).queryByText("u209")).toBeTruthy();
+      expect(calls()).toBe(initial);
     });
 
     test("an older request waits for reconnection before loading its conversation link", async () => {
@@ -2719,6 +2845,25 @@ describe("the timeline in the app", () => {
       expect(within(region).getByText("Weekly limit reached")).toBeTruthy();
     });
 
+    test("a running command stays available while reading an old result", async () => {
+      const working = session("a", { state: "working" });
+      const { source } = setUp({
+        sessions: [working],
+        items: [
+          ...Array.from({ length: 150 }, (_, i) => userDraft("u" + i)),
+          toolDraft("c", command("pnpm build"), "running", null),
+        ],
+      });
+      const region = await open();
+      const running = () => screen.queryByRole("button", { name: "Running pnpm build" });
+      expect(running()).toBeTruthy();
+      act(() => openSessionAt(source, working, 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(region.querySelector("[data-target]")?.textContent).toContain("u0");
+      expect(within(region).queryByText("u75")).toBeNull();
+      expect(running()).toBeTruthy();
+    });
+
     test("the activity panel stays closed on the next turn", async () => {
       const working = session("a", { state: "working" });
       const { source } = setUp({
@@ -2918,6 +3063,27 @@ describe("the timeline in the app", () => {
   describe("in the app with real timers", () => {
     beforeEach(() => {
       restoreRealTimers();
+    });
+
+    test("Your messages starts at the latest question after a jump and pages back from there", async () => {
+      const { source } = setUp({
+        items: Array.from({ length: 200 }, (_, i) => userDraft("u" + (i + 1))),
+      });
+      const region = await open();
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      act(() => openSessionAt(source, session("a"), 1));
+      await within(region).findByText("u1");
+      expect(within(region).queryByText("u100")).toBeNull();
+      const user = userEvent.setup();
+      await openMessages(user);
+      const popup = within(await screen.findByRole("dialog", { name: "Your messages" }));
+      expect(popup.queryByText("u200")).toBeTruthy();
+      await user.click(popup.getByText("Show earlier messages"));
+      await user.click(popup.getByText("Show earlier messages"));
+      await user.click(await popup.findByText("u141"));
+      await waitFor(() =>
+        expect(region.querySelector("[data-target]")?.textContent).toContain("u141"),
+      );
     });
 
     test("a session's changed files show their paths from its project folder or its worktree", async () => {

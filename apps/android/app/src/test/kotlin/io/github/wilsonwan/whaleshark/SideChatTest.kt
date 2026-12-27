@@ -334,6 +334,90 @@ class SideChatTest : ConversationFixture() {
         box().assertTextContains("And then")
     }
 
+    private suspend fun TestScope.quotedChat(last: Int = 240): FakeMachine {
+        val answer =
+            row(40).changed {
+                put("kind", "agent")
+                put("author", "Helper")
+                put("model", JsonNull)
+                put("text", "Port 4100.")
+                put("streaming", false)
+            }
+        val question =
+            row(240).changed {
+                put("text", "> Port\n\nWhy?")
+                putJsonArray("quotes") {
+                    addJsonObject {
+                        put("item", "u40")
+                        put("seq", 40)
+                        put("start", 0)
+                        put("end", 6)
+                    }
+                }
+            }
+        val fake = show {
+            features = features + QUOTE_PLACES
+            publish(
+                "side-1",
+                *(1..39).map { row(it) }.toTypedArray(),
+                answer,
+                *(41..239).map { row(it) }.toTypedArray(),
+                question,
+                *(241..last).map { row(it) }.toTypedArray(),
+            )
+        }
+        openFromMenu()
+        askAside("Next?")
+        return fake
+    }
+
+    @Test
+    fun jumpingToLatestCancelsAFailedSideQuote() = runTest {
+        val fake = quotedChat(450)
+        val store = sessions.sideChat("s").timeline!!
+        assertTrue(store.loadTo(240))
+        repeat(3) { settle() }
+        assertTrue(store.snapshot.value.detached)
+        tag("side-timeline").performScrollToKey("u240")
+        fake.failNext("timeline.fetch", "busy", "busy")
+        tag("sent-quote-0").performClick()
+        repeat(4) { settle() }
+        await(hasTestTag("retry-side-chat"))
+        compose.onNode(hasContentDescription("Jump to latest") and inSheet).performClick()
+        repeat(4) { settle() }
+        fake.drop()
+        repeat(4) { settle() }
+        fake.connect()
+        repeat(6) { settle() }
+        assertFalse(store.snapshot.value.detached)
+        assertEquals(
+            1,
+            fake.params("timeline.fetch").count { it["before"]?.jsonPrimitive?.content == "41" },
+        )
+    }
+
+    @Test
+    fun reconnectResumesAnInterruptedSideQuote() = runTest {
+        val fake = quotedChat()
+        await(hasTestTag("sent-quote-0"))
+        val held = fake.hold("timeline.fetch")
+        tag("sent-quote-0").performClick()
+        repeat(4) { settle() }
+        assertTrue(sessions.sideChat("s").timeline!!.snapshot.value.loadingOlder)
+        fake.drop()
+        repeat(4) { settle() }
+        held.complete(Unit)
+        fake.connect()
+        repeat(5) { settle() }
+        assertEquals(
+            2,
+            fake.params("timeline.fetch").count { it["before"]?.jsonPrimitive?.content == "41" },
+        )
+        assertTrue(sessions.sideChat("s").timeline!!.snapshot.value.items.any { it.seq == 40L })
+        compose.onNode(hasTestTag("marked-answer") and inSheet).assertExists()
+        text("Port 4100.").assertIsDisplayed()
+    }
+
     @Test
     fun aQuoteOpensItsAnswerInsideTheSheet() = runTest {
         val fake = show { features = features + QUOTE_PLACES }

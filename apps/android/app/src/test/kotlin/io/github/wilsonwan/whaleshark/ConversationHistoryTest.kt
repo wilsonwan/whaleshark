@@ -604,6 +604,26 @@ class ConversationHistoryTest : ConversationFixture() {
         }
 
     @Test
+    fun liveCommandDetailsStayAvailableInHistory() = runTest {
+        val machine =
+            open(300, { if (it == 300) command(it, "running") else row(it) }) {
+                change(conversation(state = "working"))
+            }
+        await(hasText("step 300", substring = true))
+        assertTrue(sessions.timeline.value!!.loadTo(40))
+        await(hasText("message 40"))
+        machine.publish("s", command(300, "running", "new output").changed { put("rev", 301) })
+        repeat(3) { settle() }
+        val gate = machine.hold("timeline.fetch")
+        timeline.performScrollToKey("working")
+        assertTrue(sessions.timeline.value!!.snapshot.value.detached)
+        compose.onNode(hasText("step 300", substring = true)).performClick()
+        compose.onNodeWithTag("disclosure").performClick()
+        await(hasText("new output", substring = true))
+        gate.complete(Unit)
+    }
+
+    @Test
     fun openingStepsAndTheirOutputLeavesTheConversationInPlace() = runTest {
         val output = (1..20).joinToString("\n") { "Long output line $it " + "x".repeat(75) }
         open(38, rowAt = { if (it == 34) command(it, output = output) else row(it) })
