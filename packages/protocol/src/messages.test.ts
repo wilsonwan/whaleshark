@@ -85,6 +85,7 @@ describe("examples", () => {
       "not_a_folder",
       "permission_denied",
       "not_allowed",
+      "trust_required",
       "already_added",
       "too_many_projects",
       "invalid_url",

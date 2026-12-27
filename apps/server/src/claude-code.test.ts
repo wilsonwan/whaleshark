@@ -113,6 +113,7 @@ interface Opened {
 interface OpenChoices {
   reference?: string;
   env?: Record<string, string>;
+  imported?: boolean;
   usageSoFar?: AdapterOpenOptions["usageSoFar"];
   copyOf?: AdapterOpenOptions["copyOf"];
   tools?: AdapterTools;
@@ -147,6 +148,7 @@ async function openSession(
     claudeCodeAdapter({ locate: () => standIn(standInVersion, ...(choices.flags ?? [])) });
   const session = await adapter.open({
     clean: plainText,
+    imported: choices.imported,
     usageSoFar: choices.usageSoFar,
     ...(choices.copyOf && { copyOf: choices.copyOf }),
     sessionId: "s1",
@@ -1340,6 +1342,29 @@ describe("a copy of a conversation", () => {
     await vi.waitFor(() => expect(ofType(copy, "conversation-gone")).toHaveLength(1), wait);
     expect(ofType(copy, "reference")).toEqual([]);
   });
+});
+
+test("only imported resumes without saved usage take the first reading as a baseline", async () => {
+  async function resume(imported: boolean) {
+    const original = await openSession("full-access");
+    await turn(original, "mode");
+    const run = await openSession("full-access", true, {
+      imported,
+      reference: ofType(original, "reference")[0]!.reference,
+    });
+    await turn(run, "usage-zero");
+    await turn(run, "usage-10");
+    await turn(run, "usage-15");
+    return ofType(run, "usage");
+  }
+  expect(await resume(false)).toMatchObject([
+    { input: 10, cost: 10 },
+    { input: 5, cost: 5 },
+  ]);
+  expect(await resume(true)).toMatchObject([
+    { totalsOnly: true, totals: { models: [{ input: 10 }] } },
+    { input: 5, cost: 5 },
+  ]);
 });
 
 test("a zeroed first result after a resume leaves the stored totals in place", async () => {

@@ -1378,3 +1378,14 @@ test("media reads stay on the owning computer for both session files and uploads
   ]);
   expect(here).not.toHaveBeenCalled();
 });
+
+test("command line choices and the resumed session stay on the chosen computer", async () => {
+  const { source, parts } = await mock();
+  const remote = source.forMachine(forgeId);
+  const list = vi.spyOn(parts[1]!, "listCli");
+  const resume = vi.spyOn(parts[1]!, "continueCli").mockResolvedValue(ok(raw));
+  await remote.listCli();
+  expect(list).toHaveBeenCalledOnce();
+  expect(await remote.continueCli("choice", true)).toEqual(ok(key));
+  expect(resume).toHaveBeenCalledWith("choice", true);
+});

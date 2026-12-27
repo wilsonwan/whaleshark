@@ -185,6 +185,17 @@ test("a question in a side chat links only to answers in that chat", async () =>
   expect(agent.last().turns.at(-1)?.endsWith(text)).toBe(true);
 });
 
+test("a copy without saved usage inherits the imported reference baseline", async () => {
+  const { agent, db, session, open } = setup();
+  const id = await session();
+  db.prepare("INSERT INTO cli_usage VALUES (?,?,?)").run(agent.adapter.id, "conversation-1", 1);
+  await open(id);
+  expect(agent.last().options).toMatchObject({
+    copyOf: { reference: "conversation-1" },
+    imported: true,
+  });
+});
+
 test("a side chat is a copy held to the reading tools, and the session never sees it", async () => {
   const { agent, ask, open, send, items, session, grants } = setup();
   const id = await session();

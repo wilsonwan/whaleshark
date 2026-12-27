@@ -212,6 +212,7 @@ describe("client connection", () => {
           "custom-acp",
           "archive-after-merge",
           "reset-id",
+          "cli-conversations",
           ...(preview
             ? [
                 "portForwardStreams",

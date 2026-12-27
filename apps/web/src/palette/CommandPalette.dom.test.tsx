@@ -1,10 +1,11 @@
+import { showView } from "../history";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, Schedule } from "@whaleshark/protocol";
 import { useLayoutEffect, useRef, useState } from "react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { Draft, hiddenKeyText } from "../composer";
-import { chooseTarget, newSessionKey } from "../new-session";
+import { chooseTarget, newSessionKey, selectTarget } from "../new-session";
 import { useFastClock } from "../test/fast-clock";
 import { getLayout, toggleSidebar } from "../layout/layout";
 import { createMockSource, type MockOptions } from "../sessions/mock";
@@ -105,6 +106,7 @@ describe("command palette", () => {
       "Open webhooks",
       "Open automations",
       "Open bots",
+      "Continue from the command line",
       "New session",
       "Open connections",
       "Hide or show the sidebar",
@@ -969,3 +971,89 @@ test("a linked number and a full branch come before titles, with the reason belo
   await find("CACHE", ["Check 142 and fix/cache", "Retry requests"], "fix/cache");
   await find("fix/cache", ["Retry requests", "Check 142 and fix/cache"], "fix/cache");
 });
+
+test("both command line entries follow the advertised feature", async () => {
+  const { fake, source } = await liveSource();
+  const { user } = renderApp({ source });
+  const label = "Continue from the command line";
+  expect(screen.queryByText(label)).toBeNull();
+  await openPalette(user);
+  await user.paste(label);
+  expect(titles()).not.toContain(label);
+  expect(fake.waiting()).not.toContain("sessions.cli");
+  await user.keyboard("{Escape}");
+  await closed();
+  act(() => fake.setState(connectedState(2, "0.0.0", ["cli-conversations"])));
+  await act(async () => fake.subscribed(2, { epoch: "e1", seq: 1, reset: false, entities: [] }));
+  await screen.findByText(label);
+  await openPalette(user);
+  await user.paste(label);
+  await waitFor(() => expect(titles()).toContain(label));
+});
+
+test.each(["remote", "shared", "remembered"])(
+  "the command line picker uses the right computer and folder for a %s project",
+  async (kind) => {
+    const shared = kind !== "remote";
+    const sharedKey = "github.com/acme/atlas";
+    const listed = vi.fn();
+    const { user, workspace, computers, list } = openApp(["Kiln", "Lamp"], (all) => {
+      for (const one of all) {
+        one.connect(["cli-conversations"]);
+        one.answers["directory.subscribe"] = () => ({
+          epoch: "e",
+          seq: 1,
+          reset: true,
+          entities: [
+            machine(one.name, 1),
+            ...(shared || one.name === "Lamp"
+              ? [
+                  {
+                    kind: "project" as const,
+                    id: "p1",
+                    seq: 1,
+                    data: {
+                      name: "Atlas",
+                      path: one.name === "Lamp" ? "/atlas" : "/kiln",
+                      sharedKey,
+                    },
+                  },
+                ]
+              : []),
+          ],
+        });
+        one.answers["sessions.cli"] = () => {
+          listed(one.name);
+          return { missing: false, conversations: [] };
+        };
+      }
+    });
+    await machinesConnected(workspace.source, 2);
+    if (shared) {
+      const lamp = computers[1]!;
+      vi.spyOn(lamp, "summary").mockReturnValue({ ...lamp.summary(), selection: 1 });
+      act(list);
+      await waitFor(() =>
+        expect(workspace.source.getState()?.filter).toBe(computers[1]!.connection),
+      );
+    }
+    if (kind === "remembered") {
+      const projects = workspace.source.getState()!.projects;
+      act(() => {
+        for (const path of ["/atlas", "/kiln"]) {
+          const project = projects.find((p) => p.path === path)!;
+          selectTarget(project.machine, project.id);
+        }
+        showView({ kind: "usage" });
+      });
+    } else {
+      act(() => showView({ kind: "project", id: "shared:" + sharedKey }));
+      await screen.findByText("New session here");
+    }
+    await openPalette(user);
+    await user.paste("Continue from the command line");
+    await user.keyboard("{Enter}");
+    await screen.findByRole("checkbox", { name: "Only in /atlas" });
+    await waitFor(() => expect(listed.mock.calls).toEqual([["Lamp"]]));
+  },
+);

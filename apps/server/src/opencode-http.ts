@@ -22,6 +22,8 @@ export class OpenCodeError extends Error {
   }
 }
 
+export class OpenCodeReplyTooLarge extends OpenCodeError {}
+
 export function passwordFilter(password: string, token?: string) {
   const credential = Buffer.from("opencode:" + password).toString("base64");
   const replace = (value: string) =>
@@ -350,7 +352,8 @@ export class OpenCodeHttp {
           this.#clock,
         );
         stream.destroy();
-        if (read.kind === "too-large") throw new OpenCodeError("OpenCode's reply was over 16 MiB.");
+        if (read.kind === "too-large")
+          throw new OpenCodeReplyTooLarge("OpenCode's reply was over 16 MiB.");
         if (read.kind !== "read") throw new OpenCodeError(lostTouch);
         if (budget) budget.remaining -= read.bytes.length;
         text = read.bytes.toString("utf8");

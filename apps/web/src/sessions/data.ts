@@ -784,6 +784,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"forge.repositories">>>;
   /** The projects that are clones of a repository on GitHub. */
   projectRepositories: (...args: T) => Promise<Outcome<readonly ProjectRepository[]>>;
+  listCli: (...args: T) => Promise<Outcome<Result<"sessions.cli">>>;
+  continueCli: (...args: [...T, id: string, confirmed?: boolean]) => Promise<Outcome<string>>;
   /** The folders of the computer where projects may come from. */
   projectPlaces: (...args: T) => Promise<Outcome<Result<"projects.places">>>;
   /** One repository as GitHub shows it to the computer's account, also one of somebody else. */

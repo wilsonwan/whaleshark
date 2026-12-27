@@ -55,6 +55,7 @@ export type SettingsPage =
 export type AddProjectFrom = "projects" | "elsewhere" | "start" | "ready";
 
 export interface Overlays {
+  cli?: { source: SessionSource; folder: string | undefined };
   cleanup: CleanupTarget | null;
   addMachine?: string;
   addPath?: string;
@@ -145,6 +146,7 @@ export function useOverlays(): Overlays {
 
 export function overlayOpen() {
   return (
+    !!current.cli ||
     current.cleanup !== null ||
     current.palette ||
     current.addProject !== null ||
@@ -163,6 +165,18 @@ export function openFirstTalk(firstTalk: FirstTalk) {
 
 export function closeFirstTalk() {
   if (current.firstTalk) publish(closed);
+}
+
+export function openCli(source: SessionSource, folder?: string) {
+  if (!overlayOpen()) {
+    returnFocus = focused();
+    focusNext = null;
+  }
+  publish({ ...closed, cli: { source, folder } });
+}
+
+export function closeCli() {
+  if (current.cli) publish(closed);
 }
 
 export function openCleanup(target: CleanupTarget) {

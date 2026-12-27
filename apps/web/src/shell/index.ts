@@ -1,6 +1,13 @@
 export { PageHeader, useHeaderLayout } from "./PageHeader";
 export {
   type AddProjectFrom,
+  type Overlays,
+  closeCli,
+  openCli,
+  openCleanup,
+  openFilePalette,
+  openPalette,
+  openSettingsOnce,
   backToSettings,
   closeAddProject,
   closeComputerReady,

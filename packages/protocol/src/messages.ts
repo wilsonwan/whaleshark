@@ -135,6 +135,7 @@ export const errorCode = {
    * control character or is the data folder or inside it.
    */
   notAllowed: "not_allowed",
+  trustRequired: "trust_required",
   /** A project already has this folder's real path. */
   alreadyAdded: "already_added",
   tooManyProjects: "too_many_projects",

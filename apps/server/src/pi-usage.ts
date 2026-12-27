@@ -23,6 +23,7 @@ export class PiUsage {
   #model?: string | null;
   #rows: UsageEvent[] = [];
   #changed = false;
+  #unknown = false;
 
   constructor(previous?: PiTotals) {
     this.#previous = previous?.models.find((row) => row.key === "session") ?? {
@@ -34,13 +35,14 @@ export class PiUsage {
     this.#model = previous?.pendingModel;
   }
 
-  /** Starts from the totals Pi gives for a copied conversation before its first prompt. */
+  /** Starts from the totals Pi gives for an existing conversation before its first prompt. */
   inherit(data: unknown): boolean {
     const parsed = stats.safeParse(data);
+    this.#unknown = !parsed.success;
     if (!parsed.success) return false;
-    const cost = String(parsed.data.cost ?? 0);
+    const cost = parsed.data.cost === undefined ? null : String(parsed.data.cost);
     this.#previous = { key: "session", ...parsed.data.tokens, reasoning: null, cost };
-    this.#saved = { models: [this.#previous], cost };
+    this.#saved = { models: [this.#previous], cost: cost ?? "0" };
     this.#model = undefined;
     return true;
   }
@@ -57,6 +59,7 @@ export class PiUsage {
   }
 
   started(model: string | null, report: AdapterOpenOptions["report"]) {
+    if (this.#unknown) return;
     const pendingModel = combined(this.#saved.pendingModel, model);
     if (pendingModel === this.#saved.pendingModel) return;
     this.#saved = { ...this.#saved, pendingModel };
@@ -71,6 +74,10 @@ export class PiUsage {
     if (data.tokens === undefined && data.cost === undefined && "contextUsage" in data) return;
     const parsed = stats.safeParse(data);
     if (!parsed.success) return drop("invalid Pi usage");
+    if (this.#unknown) {
+      this.#changed = this.inherit(data);
+      return;
+    }
     const { tokens, cost } = parsed.data;
     const before = this.#previous;
     const input = tokens.input - before.input;
@@ -116,6 +123,7 @@ export class PiUsage {
   }
 
   finish(report: AdapterOpenOptions["report"], unfinished?: string | null) {
+    if (this.#unknown) return;
     if (unfinished !== undefined) this.requested(unfinished);
     if (!this.#changed && this.#saved.pendingModel === this.#model) return;
     this.#saved = { models: [this.#previous], cost: this.#previous.cost ?? "0" };

@@ -8,7 +8,7 @@ import type { Fields } from "./pi-rpc.ts";
 export function fixture(
   reference?: string,
   includeCommands = false,
-  choice?: { model: string; thinkingLevel: string },
+  choice?: Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel" | "imported">>,
   usageSoFar?: UsageSoFar,
   copyOf?: AdapterOpenOptions["copyOf"],
 ) {

@@ -1,15 +1,19 @@
+import { errorCode } from "@whaleshark/protocol";
+import { MethodError } from "./method-error.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CheckOptions, TitleOptions } from "./adapter.ts";
+import { transcript, type CliConversation } from "./cli-conversations.ts";
+import { AcpMapping } from "./acp-mapping.ts";
+import type { CheckOptions, CliOptions, TitleOptions } from "./adapter.ts";
 import type { AcpProgram } from "./acp.ts";
 import { readSessionId, type AgentFacts } from "./acp-answers.ts";
 import { authentication } from "./acp-opening.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { modelOptions } from "./acp-models.ts";
 import { AcpLink } from "./acp-stream.ts";
-import { isObject } from "./acp-updates.ts";
+import { isObject, blockText } from "./acp-updates.ts";
 import { killProcessGroup, spawnAgentProcess, type AgentProcess } from "./agent-process.ts";
 import { readExitCode, removedOrAbsent } from "./agent-versions.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -96,6 +100,7 @@ export async function isolatedAcp<T>(
   work:
     | ((session: TemporarySession) => Promise<T>)
     | {
+        onUpdate?: (params: unknown) => void;
         initialized: (
           reply: unknown,
           ask: TemporarySession["ask"],
@@ -155,6 +160,7 @@ export async function isolatedAcp<T>(
     log: () => {},
     drop: title ? refuse : () => {},
     onUpdate: (params) => {
+      if (typeof work !== "function") work.onUpdate?.(params);
       if (title && !title.onUpdate(params)) refuse();
     },
   });
@@ -311,4 +317,99 @@ export async function isolatedAcp<T>(
         throw new Error(failed);
       });
   }
+}
+
+export async function acpCli(
+  hooks: AcpHooks,
+  options: CliOptions,
+  clock: SessionClock,
+  locate: (folder: string) => Promise<AcpProgram>,
+  initialize: unknown,
+  validate: (result: unknown) => AgentFacts,
+  reference?: string,
+) {
+  const { project } = options;
+  const isolation = reference && !project?.trusted ? (hooks.untrusted ?? "refuse") : undefined;
+  if (isolation === "refuse")
+    throw new MethodError(
+      project?.ask ? errorCode.trustRequired : errorCode.notAllowed,
+      "Trust this folder before continuing.",
+    );
+  if (isolation) hooks = { ...hooks, args: [...hooks.args, ...isolation.args] };
+  const sink = transcript(options.clean);
+  const mapping = new AcpMapping(hooks, { ...sink, replayingHistory: true });
+  let loading = false;
+  let user: { id: unknown; text: string } | undefined;
+  function flushUser() {
+    if (!user) return;
+    mapping.endTurn({ outcome: "done" });
+    sink.user(user.text);
+    mapping.beginTurn();
+    user = undefined;
+  }
+  return isolatedAcp(hooks, options, clock, locate, initialize, validate, {
+    onUpdate(params) {
+      if (
+        !loading ||
+        !isObject(params) ||
+        params.sessionId !== reference ||
+        !isObject(params.update)
+      )
+        return;
+      const { sessionUpdate, content, messageId } = params.update;
+      if (sessionUpdate === "user_message_chunk" && isObject(content)) {
+        if (user?.id !== messageId) flushUser();
+        user ??= { id: messageId, text: "" };
+        user.text = sink.append(user.text, blockText(content) ?? "");
+      } else {
+        flushUser();
+        if (sessionUpdate === "compaction_update" || sessionUpdate === "usage_update")
+          mapping.conversation(params.update, !!hooks.contextUsage);
+        else mapping.update(params);
+      }
+    },
+    async initialized(_, ask, _folder, facts) {
+      const rows: CliConversation[] = [];
+      if (!facts.load || !facts.sessionCapabilities.includes("list")) return rows;
+      if (hooks.authMethod !== undefined) await ask("authenticate", authentication(hooks));
+      let cursor: string | undefined;
+      const seen = new Set<string>();
+      do {
+        const page = await ask("session/list", { cursor });
+        if (!isObject(page) || !Array.isArray(page.sessions)) break;
+        for (const entry of page.sessions) {
+          if (!isObject(entry)) continue;
+          const { sessionId, cwd, title, updatedAt } = entry;
+          if (typeof sessionId !== "string" || typeof cwd !== "string") continue;
+          const row: CliConversation = {
+            reference: sessionId,
+            folder: cwd,
+            title: typeof title === "string" && title.trim() ? title : hooks.name + " conversation",
+            updated: typeof updatedAt === "string" ? Date.parse(updatedAt) || 0 : 0,
+          };
+          if (reference === sessionId && cwd === project?.folder) {
+            mapping.setSession(reference);
+            mapping.beginTurn();
+            loading = true;
+            await ask("session/load", {
+              sessionId,
+              cwd,
+              mcpServers: [],
+              _meta: isolation?.settings,
+            });
+            loading = false;
+            flushUser();
+            mapping.endTurn({ outcome: "done" });
+            row.items = sink.items();
+            return [row];
+          }
+          rows.push(row);
+        }
+        if (typeof page.nextCursor !== "string" || seen.has(page.nextCursor)) break;
+        cursor = page.nextCursor;
+        seen.add(cursor);
+      } while (seen.size < 100);
+      return rows;
+    },
+  });
 }

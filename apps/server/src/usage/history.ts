@@ -55,6 +55,10 @@ export class UsageHistory {
 
   constructor(db: DatabaseSync, clock: SessionClock, fail: (error: unknown) => void) {
     this.db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS cli_usage (
+      agent TEXT NOT NULL, agent_reference TEXT NOT NULL, created INTEGER NOT NULL,
+      PRIMARY KEY(agent,agent_reference)
+    ) STRICT, WITHOUT ROWID`);
     this.#clock = clock;
     this.#fail = fail;
     this.#trustedTime = Number(
@@ -62,6 +66,18 @@ export class UsageHistory {
         db.prepare("SELECT max(at) AS latest FROM usage").get()?.latest ??
         clock.now(),
     );
+  }
+
+  imported(agent: string, reference: string) {
+    return !!this.db
+      .prepare("SELECT 1 FROM cli_usage WHERE agent=? AND agent_reference=?")
+      .get(agent, reference);
+  }
+
+  takeOver(agent: string, reference: string, created: number) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO cli_usage VALUES (?,?,?)")
+      .run(agent, reference, created);
   }
 
   #saveTime(): void {

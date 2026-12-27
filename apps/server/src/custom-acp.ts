@@ -139,6 +139,8 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
       }
       return row.models;
     },
+    cli: (options, reference) =>
+      base.cli!({ ...options, env: { ...row.defaults, ...options.env } }, reference),
     open: (options) => base.open({ ...options, env: { ...row.defaults, ...options.env } }),
   };
 }
@@ -296,6 +298,9 @@ export class CustomAcp {
   }
   close() {
     this.#stop.abort();
+  }
+  has(id: string) {
+    return this.#rows.some((row) => row.id === id);
   }
   describe(agent: Agent) {
     const row = this.#rows.find((entry) => entry.id === agent.id);

@@ -149,6 +149,7 @@ describe("compatibility", () => {
       "agent-updates",
       "archive-after-merge",
       "reset-id",
+      "cli-conversations",
     ]);
   });
 

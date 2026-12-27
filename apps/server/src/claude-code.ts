@@ -1,3 +1,4 @@
+import { claudeCli } from "./cli-files.ts";
 import { ClaudeLimits, readClaudeLimits } from "./claude-code-limits.ts";
 import { claudeCodeSkills } from "./skills/folders.ts";
 import type { ClaudeResets } from "./claude-code-resets.ts";
@@ -292,6 +293,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
     },
     defaultModelAlias: defaultModelValue,
     takesInstead: true,
+    cli: claudeCli,
     async listModels({ env, signal, clean }) {
       const program = options.locate(env);
       if (program === undefined) throw new Error(notInstalledText);
@@ -479,7 +481,10 @@ class ClaudeCodeSession implements AdapterSession {
       limitMessage: (message) => {
         if (this.#turnRunning) this.#limits.message(message);
       },
-      usageSoFar: open.reference || open.copyOf ? open.usageSoFar : undefined,
+      usageSoFar:
+        open.reference || open.copyOf
+          ? (open.usageSoFar ?? (open.imported ? null : undefined))
+          : undefined,
       report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
       init: (version, reported, details) => this.#init(version, reported, details),

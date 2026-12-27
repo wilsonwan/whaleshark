@@ -586,7 +586,6 @@ new-session/agents.ts <- agents/SetupDialog.tsx
 new-session/agents.ts <- agents/preferences.ts
 new-session/agents.ts <- agents/runs.ts
 new-session/agents.ts <- browser/Pane.tsx
-new-session/agents.ts <- commands/registry.ts
 new-session/agents.ts <- composer/Composer.tsx
 new-session/agents.ts <- help/facts.tsx
 new-session/agents.ts <- mcp/McpPage.tsx
@@ -608,7 +607,6 @@ new-session/choose.ts <- settings/TitleWriter.tsx
 new-session/favorites.ts <- sessions/data.ts
 new-session/favorites.ts <- sessions/server-source.ts
 new-session/memory.ts <- App.tsx
-new-session/memory.ts <- commands/registry.ts
 new-session/memory.ts <- forge/Forge.dom.test.tsx
 new-session/memory.ts <- forge/Start.tsx
 new-session/memory.ts <- machines/memory.ts
@@ -878,7 +876,6 @@ shell/overlays.ts <- agents/open.ts
 shell/overlays.ts <- browser/Pane.tsx
 shell/overlays.ts <- commands/keyboard.dom.test.tsx
 shell/overlays.ts <- commands/keyboard.ts
-shell/overlays.ts <- commands/registry.ts
 shell/overlays.ts <- composer/Dictation.dom.test.tsx
 shell/overlays.ts <- composer/DictationBar.tsx
 shell/overlays.ts <- connection/ConnectionButton.tsx
@@ -896,8 +893,6 @@ shell/overlays.ts <- licences/LicencesPage.dom.test.tsx
 shell/overlays.ts <- machines/ConnectionDialog.tsx
 shell/overlays.ts <- machines/connections.dom.test.tsx
 shell/overlays.ts <- machines/workspace.dom.test.tsx
-shell/overlays.ts <- new-session/NewSessionView.dom.test.tsx
-shell/overlays.ts <- new-session/NewSessionView.tsx
 shell/overlays.ts <- notifications/Notifications.dom.test.tsx
 shell/overlays.ts <- palette/CommandPalette.tsx
 shell/overlays.ts <- palette/steps.tsx

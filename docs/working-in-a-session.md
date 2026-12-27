@@ -7,6 +7,19 @@ When the work moves on, choose **Suggest a new name** beside **Rename** in the s
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
 
+## Continue from the command line
+
+In the web or desktop app, choose the computer on **New session**, then press **Continue from the
+command line**. You can also find it in the command palette. Search by title, tool or folder, or
+show only conversations in the selected folder.
+
+Choose a conversation to open it in its original folder. Whaleshark adds the folder if needed.
+If the conversation is still open in a terminal, close it there first so both windows do not write
+to it.
+
+For a long conversation, a line tells you where earlier messages were left out. Your next message
+continues the original conversation. To open it again, look in **Sessions**.
+
 ## Ask
 
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result

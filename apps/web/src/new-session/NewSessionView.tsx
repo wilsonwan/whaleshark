@@ -1,5 +1,5 @@
 import { registerAgentPicker } from "../agent-line";
-import { noFolderFeature } from "@whaleshark/protocol";
+import { cliConversationsFeature, noFolderFeature } from "@whaleshark/protocol";
 import { FolderPlus, MessageSquare } from "lucide-react";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
@@ -20,7 +20,7 @@ import { ComposerPicker } from "./ComposerPicker";
 import { MachineChoice } from "../machines/MachineChoice";
 import { ConnectionNotice } from "../connection";
 import { inSentence } from "../machines/name";
-import { openAddProject } from "../shell/overlays";
+import { openCli, openAddProject } from "../shell";
 import {
   activeRecording,
   dictate,
@@ -639,6 +639,18 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               tree.controls
             )}
           </div>
+          {!automation && live && hasFeature(connection, cliConversationsFeature) && (
+            <div className="pt-2 text-center text-muted">
+              <Button
+                variant="quiet"
+                size="small"
+                disabled={starting}
+                onClick={() => openCli(source, chosenProject?.path)}
+              >
+                Continue from the command line
+              </Button>
+            </div>
+          )}
           {live && unable && (
             <div
               role="status"

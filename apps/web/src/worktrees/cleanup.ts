@@ -6,9 +6,7 @@ export interface CleanupTarget {
   connection: ConnectionStatus;
 }
 
-export function connected(connection: ConnectionStatus) {
-  return connection.source === "sample" || (connection.state.machine !== null && connection.live);
-}
+export { connectedForCleanup as connected } from "../sessions";
 
 export function useCleanupMachine(connection: ConnectionStatus): string {
   const machine = connection.source === "server" ? connection.state.machine : null;

@@ -27,7 +27,7 @@ import { AcpTools } from "./acp-tools.ts";
 import { titleOperation } from "./acp-title.ts";
 import { AcpSteering } from "./acp-steering.ts";
 import { AcpModels } from "./acp-models.ts";
-import { isolatedAcp, listAcpModels, sessionlessFailure } from "./acp-listing.ts";
+import { acpCli, isolatedAcp, listAcpModels, sessionlessFailure } from "./acp-listing.ts";
 import { AcpOpening, advertised, authentication, launchSession } from "./acp-opening.ts";
 import { AcpModes, currentMode, offeredModes } from "./acp-modes.ts";
 import { AcpRequests } from "./acp-requests.ts";
@@ -249,6 +249,16 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         return heard.audio;
       },
     },
+    cli: (options, reference) =>
+      acpCli(
+        hooks,
+        options,
+        clock,
+        (folder) => auxiliary(options, folder),
+        initializeParams(hooks),
+        learn,
+        reference,
+      ),
     listModels: async (options) => {
       if (!hooks.models) return [];
       if (hooks.headlessModels) {

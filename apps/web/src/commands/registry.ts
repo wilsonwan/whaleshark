@@ -25,7 +25,7 @@ import {
 import { canCompact } from "../agent-line/compact";
 export { openAfterSend } from "../requests/navigation";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
-import { families, runningBelow } from "../sessions";
+import { commandSource, entryNamed, families, runningBelow, hasFeature, ready } from "../sessions";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";
@@ -58,8 +58,8 @@ import {
   goForward,
   showView,
 } from "../history/history";
-import { capabilitiesOf } from "../new-session/agents";
-import { newSessionKey } from "../new-session/memory";
+import { cliConversationsFeature } from "@whaleshark/protocol";
+import { capabilitiesOf, newMachine, memoryFor, newSessionKey } from "../new-session";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import {
   canCreate,
@@ -78,11 +78,12 @@ import {
   getOverlays,
   openAddProject,
   openCleanup,
+  openCli,
   openFilePalette,
   openPalette,
   openSettings,
   openSettingsOnce,
-} from "../shell/overlays";
+} from "../shell";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
 import { acceptsFocus, overlap, refusal } from "./choices";
@@ -100,6 +101,36 @@ export interface Command {
   run: () => void;
   press?: (event: KeyEventLike) => void;
   focusAfter?: () => HTMLElement | null;
+}
+
+function cliTarget() {
+  const root = commandSource();
+  if (!root) return;
+  const view = currentView(getHistory());
+  if (view.kind === "project") {
+    const state = root.getState();
+    const entry = entryNamed(state?.projects ?? [], view.id);
+    const targets = entry?.projects.filter(({ machine }) => {
+      const computer = state?.machines.find((m) => m.id === machine);
+      return !root.forMachine || (computer?.active && ready(computer.connection));
+    });
+    const project = targets?.find((p) => p.machine === state?.filter) ?? targets?.[0];
+    if (!project) return;
+    const source = root.forMachine?.(project.machine) ?? root;
+    if (!hasFeature(source.getConnection(), cliConversationsFeature)) return;
+    return { source, folder: project.path };
+  }
+  const current = openedSession();
+  const machine =
+    view.kind === "new" ? newMachine() : (current?.session.machine ?? scheduleMachine());
+  const source = root.forMachine?.(machine) ?? root;
+  const connection = source.getConnection();
+  if (!ready(connection) || !hasFeature(connection, cliConversationsFeature)) return;
+  const project = current?.session.project ?? memoryFor(machine).project;
+  const folder = source
+    .getState()
+    ?.projects.find((p) => p.id === project && p.machine === machine && !p.withoutFolder)?.path;
+  return { source, folder };
 }
 
 const always = () => true;
@@ -240,6 +271,16 @@ const definitions: readonly Command[] = [
     title: "Open bots",
     available: always,
     run: () => showView({ kind: "coming-soon", feature: "bots" }),
+  },
+  {
+    id: "session.cli",
+    title: "Continue from the command line",
+    words: ["terminal", "cli", "resume"],
+    available: () => !!cliTarget(),
+    run: () => {
+      const target = cliTarget();
+      if (target) openCli(target.source, target.folder);
+    },
   },
   {
     id: "session.new",

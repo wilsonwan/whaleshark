@@ -17,6 +17,7 @@ import { todoWritePlan } from "./plan.ts";
 export const claudeCodeAuthor = "Claude Code";
 
 export interface MappingSink {
+  replayingHistory?: boolean;
   clean: TextCleaner;
   clock?: SessionClock;
   inTurn?(): boolean;
@@ -25,7 +26,7 @@ export interface MappingSink {
    * otherwise.
    */
   ownTurn?(): boolean;
-  usageSoFar?: UsageSoFar;
+  usageSoFar?: UsageSoFar | null;
   limitMessage?(message: Fields): void;
   report(event: AdapterEvent): void;
   /** Something unreadable: counted and logged by the server as a dropped event. */
@@ -448,7 +449,7 @@ export class ClaudeCodeMapping {
       call.shown = true;
       this.#sink.report({ type: "item-added", key: toolKey(id), content });
     };
-    if (call.name !== "Agent" || !this.tasks.hold(id, show)) show();
+    if (call.name !== "Agent" || this.#sink.replayingHistory || !this.tasks.hold(id, show)) show();
     if (block.name === "TodoWrite") {
       const plan = todoWritePlan(input);
       if (plan) this.#sink.report(plan);

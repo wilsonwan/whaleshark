@@ -62,6 +62,8 @@ export class CodexAnswerError extends Error {
   }
 }
 
+export class CodexReplyTooLarge extends Error {}
+
 export class CodexSilentError extends Error {}
 
 export class CodexEndedError extends Error {}
@@ -111,6 +113,12 @@ export class CodexRpc {
         options.rawLog("(a line over 16 MiB was left out)");
         options.drop("a line from Codex over 16 MiB");
         if (object !== false) options.onOverflow?.();
+        for (const [id, pending] of this.#pending) {
+          if (pending.method !== "thread/turns/list") continue;
+          this.#pending.delete(id);
+          options.clock.clearTimeout(pending.timer);
+          pending.reject(new CodexReplyTooLarge());
+        }
         object = undefined;
       },
       (piece) => {

@@ -42,6 +42,8 @@ import { sideChatEvents, sideChatMethods } from "./side-chats.ts";
 import { serverActivityMethods } from "./server-activity.ts";
 import { missionMethods } from "./missions.ts";
 import { scheduleMethods } from "./schedules.ts";
+import { agentIdSchema, entityIdSchema } from "./directory.ts";
+import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
   agentsListParamsSchema,
@@ -212,6 +214,7 @@ import {
   sessionsGoOnResultSchema,
   sessionsSnoozeParamsSchema,
   sessionsSnoozeResultSchema,
+  sessionTitleSchema,
   sessionsStartParamsSchema,
   sessionsStartResultSchema,
   sessionsStopParamsSchema,
@@ -353,6 +356,30 @@ export const methods = {
   "usage.limits": { params: usageLimitsParamsSchema, result: usageLimitsResultSchema },
   "usage.spendReset": { params: usageSpendResetParamsSchema, result: agentLimitsSchema },
   "usage.report": { params: usageReportParamsSchema, result: usageReportResultSchema },
+  /** Newest first. The ids are valid on the server that listed them. */
+  "sessions.cli": {
+    params: z.object({}),
+    result: z.object({
+      missing: z.boolean(),
+      home: realPathSchema.optional(),
+      conversations: z.array(
+        z.object({
+          id: z.string().uuid(),
+          agent: agentIdSchema,
+          name: z.string(),
+          folder: realPathSchema,
+          title: sessionTitleSchema,
+          updated: z.int().nonnegative(),
+          active: z.boolean(),
+        }),
+      ),
+    }),
+  },
+  /** Returns the existing session if another client has already continued this conversation. */
+  "sessions.continueCli": {
+    params: z.object({ id: z.string().uuid(), confirmed: z.boolean().optional() }),
+    result: z.object({ session: entityIdSchema }),
+  },
   /** Starts a session in a project, with an agent. It starts no process. */
   "sessions.start": { params: sessionsStartParamsSchema, result: sessionsStartResultSchema },
   /** Sends a message to a session, which starts a turn. */
