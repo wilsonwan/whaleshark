@@ -37,6 +37,7 @@ import { outsideGitHub, Problem } from "./Problem";
 import { defaultFields, showOf } from "./show";
 import {
   forgetForgeAnswers,
+  useForgeChanges,
   loginOn,
   personal,
   readProjectPage,
@@ -129,6 +130,10 @@ export function AllList({
     if (!filter) return;
     setLoaded(values);
     const targets = projects.filter((p) => {
+      if (quiet && refresh) {
+        const kept = quiet[p.id];
+        return !kept || kept.state === "reading" || (kept.state === "read" && !!kept.pending);
+      }
       if (!more) return true;
       const result = more[p.id];
       return result?.state === "read" && !result.pending && result.page.next;
@@ -139,9 +144,7 @@ export function AllList({
         for (const p of targets) {
           const prior = more?.[p.id];
           next[p.id] =
-            prior?.state === "read" && tab === "runs"
-              ? { ...prior, pending: "paging" }
-              : { state: "reading" };
+            prior?.state === "read" ? { ...prior, pending: "paging" } : { state: "reading" };
         }
         return next;
       });
@@ -150,9 +153,15 @@ export function AllList({
       const login = tab === "runs" && !more && !quiet ? null : await account;
       if (serial.current !== id) return;
       const kept = quiet?.[p.id];
-      if (kept?.state === "read" && kept.pages > 1 && login && (await kept.account) === login)
+      if (
+        kept?.state === "read" &&
+        !kept.pending &&
+        kept.pages > 1 &&
+        login &&
+        (await kept.account) === login
+      )
         return;
-      const previous = more?.[p.id];
+      const previous = kept?.state === "read" && kept.pending === "paging" ? kept : more?.[p.id];
       const earlier =
         previous?.state === "read" && login && (await previous.account) === login
           ? previous
@@ -173,7 +182,7 @@ export function AllList({
       const outcome = await readProjectPage(source, p, filter, {
         account,
         cursor: earlier?.page.next,
-        refresh,
+        refresh: refresh && !earlier,
         previous:
           more || quiet
             ? undefined
@@ -197,6 +206,14 @@ export function AllList({
     setRound({ refresh: true });
     load(fields, { refresh: true });
   };
+  useForgeChanges((changed) => {
+    setRound({ refresh: false, changed });
+    if (loaded !== fields) return load(fields);
+    const quiet = { ...results };
+    for (const id of changed) if (quiet[id]) quiet[id] = { state: "reading" };
+    setResults(quiet);
+    load(fields, { quiet, refresh: true });
+  });
   const open = view.item !== undefined;
   const wasOpen = useRef(open);
   const readAgain = useEffectEvent(() => {

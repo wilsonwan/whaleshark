@@ -105,7 +105,13 @@ describe("issue and run writes", () => {
     await press("Cancel");
     expect(send).not.toHaveBeenCalled();
     await press("New issue");
+    const lists = vi.spyOn(forge, "issues");
     await press("Create issue");
+    expect(
+      lists.mock.calls.filter(
+        ([p]) => p.limit === 30 && p.filter?.state === "open" && !p.filter.assignee,
+      ),
+    ).toHaveLength(1);
     expect(send).toHaveBeenCalledExactlyOnceWith({
       ...checks,
       title: "New item",
