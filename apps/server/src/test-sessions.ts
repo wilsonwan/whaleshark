@@ -197,7 +197,12 @@ export function testAdapter(
   const stops: { key: string; resolve: (result: SubagentStop) => void }[] = [];
   const pending: PendingSwitch[] = [];
   const pendingModels: PendingModelSwitch[] = [];
-  const manual = { replaces: false, switches: false, modelSwitches: false };
+  const manual = {
+    canResume: undefined as boolean | undefined,
+    replaces: false,
+    switches: false,
+    modelSwitches: false,
+  };
   const opens = { held: 0 };
   const listings: CheckOptions[] = [];
   const listing: {
@@ -264,6 +269,7 @@ export function testAdapter(
       };
       opened.push(record);
       return {
+        canResume: manual.canResume,
         ...(manual.replaces && { replacesProcessOnModeChange: true as const }),
         startTurn(text, attachments) {
           if (failures.turn) throw failures.turn;

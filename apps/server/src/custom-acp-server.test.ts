@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { settingsEntityId } from "@whaleshark/protocol";
+import { setupConnection, setupHandlers } from "./test-connection.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
@@ -102,6 +103,24 @@ test("a local command asks permission, loads after restart and leaves readable h
     "Pebble was removed.",
   );
 }, 60000);
+
+test("a stale registry update cannot reinstall a removed program", async () => {
+  mkdirSync(dataDir);
+  const client = setupConnection({
+    handlers: setupHandlers({ dataDir, environment: async () => ({}) }),
+  });
+  client.hello();
+  client.request(1, "agents.acp", {
+    action: "install",
+    update: "acpone",
+    key: "pebble",
+    version: "2.0.0",
+    command: "npx",
+    args: ["-y", "pebble@2.0.0"],
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(client.sent.at(-1)).toMatchObject({ error: { message: "This agent has been removed." } });
+});
 
 test("a missing command is named", async () => {
   await begin();

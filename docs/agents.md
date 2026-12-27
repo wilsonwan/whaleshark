@@ -17,8 +17,9 @@ On a computer, enter secret variables as `NAME=value`, one per line.
 Check the name, command and variables before you press **Add**.
 For secrets, you see only the variable names.
 The program runs with your access to that computer.
-On a phone you can leave the page and return to **Agents** to see the result. If the
-connection drops, check the list before trying again.
+If your command fails, correct it and try again. On a phone, leaving the form clears
+your entries, including secrets. You can still see the result under **Agents**.
+If the connection drops, check the list before trying again.
 
 Open the entry to see the command and variable names or to sign in if needed.
 On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
@@ -28,13 +29,15 @@ When a program asks to edit files and sends the changes, you can review them on 
 computer or phone. If Whaleshark cannot show a question, it declines it when the program
 offers that choice so the turn can continue.
 
-A program that cannot reopen conversations needs a new session after it stops.
+A program that cannot reopen conversations stays open while idle. If it stops,
+start a new session.
 If a program stops offering models, choose **Agent's default** to clear a saved model.
 Stop any running turns before removing a program.
 
 The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
 browse the last saved list. Open **Add agent** again to see newer versions and check the command
-before you press **Update**. Automatic updates skip these entries. Press **Remove** and confirm to remove the program from the list.
+before you press **Update**. If someone removed the program, open the list again to add it.
+Automatic updates skip these entries. Press **Remove** and confirm to remove the program from the list.
 You can still read its conversations. They show its name with **(removed)**.
 
 ## Install and sign in

@@ -216,6 +216,7 @@ describe("client connection", () => {
           "agent-updates",
           "custom-acp",
           "acp-details",
+          "acp-update-target",
           "archive-after-merge",
           "reset-id",
           "cli-conversations",

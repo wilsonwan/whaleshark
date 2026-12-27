@@ -1271,6 +1271,18 @@ describe("the agent's reference", () => {
 describe("closing an idle agent", () => {
   const idleLines = (logs: string[]) => logs.filter((line) => line.startsWith("Closed the agent"));
 
+  test("a conversation that cannot reopen survives an idle break", async () => {
+    const { manual, running, report, clock, opened, sessions } = setup();
+    manual.canResume = false;
+    const session = await running();
+    report({ type: "turn-ended", outcome: "done" });
+    clock.advance(idleCloseMs * 2);
+    expect(opened[0]?.closes).toBe(0);
+    sessions.send({ session, text: "again" });
+    await tick();
+    expect(opened[0]?.turns).toEqual(["go", "again"]);
+  });
+
   async function afterTurn() {
     const test = setup();
     const id = await test.running();

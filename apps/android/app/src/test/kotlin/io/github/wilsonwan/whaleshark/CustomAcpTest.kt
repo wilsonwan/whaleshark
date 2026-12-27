@@ -194,7 +194,10 @@ class CustomAcpTest : ShellFixture() {
         val duringUpdate = fake.params(method).drop(beforeConfirm)
         update.complete(Unit)
         flush()
-        assertEquals(listOf(fake.params(method)[1]), duringUpdate)
+        assertEquals(
+            listOf(JsonObject(fake.params(method)[1] + ("update" to JsonPrimitive("acp123")))),
+            duringUpdate,
+        )
         assertEquals(
             listOf(json("""{"action":"registry"}""")),
             fake.params(method).drop(beforeConfirm + 1),
@@ -221,8 +224,32 @@ class CustomAcpTest : ShellFixture() {
     }
 
     @Test
-    fun ownCommandLosesItsReplyWithoutSendingTwice() = runTest {
+    @Config(qualifiers = "w320dp-h480dp-mdpi")
+    fun duplicateVariableErrorIsVisibleAtContinue() = runTest {
         val fake = open()
+        tap("add-agent")
+        flush()
+        tap("acp-own")
+        tag("acp-name").performTextInput("Orchid")
+        tag("acp-command").performScrollTo().performTextInput("orchid")
+        tag("acp-review").performScrollTo().performClick()
+        fake.failNext(method, "invalid_params", "Check the command.")
+        tag("acp-confirm").performScrollTo().performClick()
+        flush()
+        val failure = compose.onNodeWithText("Check the command.")
+        failure.assertIsDisplayed()
+        repeat(3) {
+            tag("acp-variable").performScrollTo().performClick()
+            tag("acp-key-$it").performScrollTo().performTextInput("TOKEN")
+        }
+        tag("acp-review").performScrollTo().performClick()
+        failure.assertDoesNotExist()
+        compose
+            .onNodeWithText("Use a different name for each variable", substring = true)
+            .assertIsDisplayed()
+    }
+
+    private fun TestScope.reviewCommand(fake: FakeMachine): SecretField {
         tap("add-agent")
         flush()
         tap("acp-own")
@@ -241,8 +268,8 @@ class CustomAcpTest : ShellFixture() {
                     (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
                 else -> null
             }
+        val field = compose.runOnIdle { checkNotNull(find(compose.activity.window.decorView)) }
         compose.runOnIdle {
-            val field = checkNotNull(find(compose.activity.window.decorView))
             assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
             assertFalse(field.isSaveEnabled)
             field.text.append("abcd=123")
@@ -253,11 +280,51 @@ class CustomAcpTest : ShellFixture() {
         compose.onNodeWithText("abcd=123", substring = true).assertDoesNotExist()
         compose.onNodeWithText("""orchid --file "two words"""").assertExists()
         assertEquals(1, fake.params(method).size)
+        return field
+    }
+
+    @Test
+    fun failedCommandKeepsFieldsUntilSuccess() = runTest {
+        val fake = open()
+        val field = reviewCommand(fake)
+        val gate = fake.hold(method)
+        fake.failNext(method, "invalid_params", "Rejected abcd=123.")
+        tap("acp-confirm")
+        flush()
+        tag("acp-confirm").assertIsNotEnabled()
+        compose.runOnIdle { assertTrue(field.text.isNotEmpty()) }
+        gate.complete(Unit)
+        flush()
+        compose
+            .onNodeWithText("Could not add the agent. Check the command and variables.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("abcd=123", substring = true).assertDoesNotExist()
+        tag("acp-command").assertTextContains("orchid")
+        tag("acp-command").performTextReplacement("orchid2")
+        tag("acp-review").performScrollTo().performClick()
+        tap("acp-confirm")
+        flush()
+        tag("agent-acp123").assertExists()
+        assertEquals(1, fake.params(method).count { it["action"] == JsonPrimitive("registry") })
+        assertEquals(
+            json(
+                """{"action":"add","name":"Orchid","command":"orchid2","args":["--file","two words"],"env":{"TOKEN":"abcd=123"}}"""
+            ),
+            fake.params(method).last(),
+        )
+        compose.runOnIdle { assertTrue(field.text.isEmpty()) }
+    }
+
+    @Test
+    fun ownCommandLosesItsReplyWithoutSendingTwice() = runTest {
+        val fake = open()
+        val field = reviewCommand(fake)
         val gate = fake.hold(method)
         tap("acp-confirm")
         flush()
         fake.drop()
         flush()
+        compose.runOnIdle { assertTrue(field.text.isEmpty()) }
         fake.connect()
         gate.complete(Unit)
         flush()

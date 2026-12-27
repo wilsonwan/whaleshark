@@ -6,6 +6,7 @@ describe("compatibility", () => {
     expect(serverFeatures).toEqual([
       "custom-acp",
       "acp-details",
+      "acp-update-target",
       "agent-desktops",
       "desktop-control",
       "desktop-paste",
