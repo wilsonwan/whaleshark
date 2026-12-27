@@ -10,6 +10,8 @@ import io.github.wilsonwan.whaleshark.protocol.Guests
 import io.github.wilsonwan.whaleshark.protocol.MadeGuestLink
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +78,22 @@ data class GuestPicture(
 }
 
 /** [address] is shown once: nobody can give it again. */
-class MadeLink(val name: String, val address: String)
+class MadeLink(
+    val name: String,
+    val address: String,
+    private val id: String,
+    private val hub: String,
+    private val before: GuestState?,
+) {
+    private val mutableEnded = MutableStateFlow(false)
+    val ended = mutableEnded.asStateFlow()
+
+    internal fun update(computers: Map<String, GuestComputer>) {
+        val state = computers[hub]?.state ?: return
+        if (state !== before && (!state.on || state.links.none { it.id == id }))
+            mutableEnded.value = true
+    }
+}
 
 /**
  * Follows the guest links of every computer that this phone is connected to, and changes them. Use
@@ -87,6 +104,7 @@ class GuestLinks(
     private val choice: HubChoice,
     private val app: () -> String,
 ) {
+    private val results = Collections.newSetFromMap(WeakHashMap<MadeLink, Boolean>())
     private val open = linkedMapOf<String, GuestsTold>()
     private val mutablePicture = MutableStateFlow(GuestPicture())
     val picture: StateFlow<GuestPicture> = mutablePicture.asStateFlow()
@@ -116,6 +134,7 @@ class GuestLinks(
                 .mapValues { (_, one) ->
                     GuestComputer(one.own.connection, one.state, one.has(Guests.LOANS))
                 }
+        results.forEach { it.update(computers) }
         mutablePicture.value =
             GuestPicture(hub, computers, talking.keys - computers.keys, guests(computers))
     }
@@ -185,9 +204,23 @@ class GuestLinks(
                     is SessionResult.Failure -> return lent
                     is SessionResult.Success -> GuestSource(computer, lent.value)
                 }
-        return when (val made = ask(hub, make(from))) {
+        val host = hub
+        val before = picture.value.computers[host]?.state
+        return when (val made = ask(host, make(from))) {
             is SessionResult.Success ->
-                SessionResult.Success(MadeLink(choice.name, made.value.address))
+                SessionResult.Success(
+                    MadeLink(
+                            choice.name,
+                            made.value.address,
+                            made.value.link.id,
+                            checkNotNull(host),
+                            before,
+                        )
+                        .also {
+                            results.add(it)
+                            it.update(picture.value.computers)
+                        }
+                )
             is SessionResult.Failure -> {
                 if (from != null) scope.launch { ask(computer, Guests.takeBack(from.loan)) }
                 made

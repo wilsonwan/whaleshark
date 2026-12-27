@@ -31,7 +31,14 @@ test("makes a link to a session of the hub, and follows who watches it", async (
   const guests = withGuests(hub);
   const links = await app([hub]);
   const answer = await links.make(within(hub), choices);
-  expect(answer).toEqual({ value: { address: expect.stringContaining("#"), name: "Maren" } });
+  expect(answer).toEqual({
+    value: {
+      hub: hub.id,
+      id: guests.state().links[0]!.id,
+      address: expect.stringContaining("#"),
+      name: "Maren",
+    },
+  });
   expect(hub.of("guests.lend")).toEqual([]);
   expect(hub.of("guests.make")).toEqual([{ session, ...choices, suggest: false, files: false }]);
   expect(links.picture().watched.size).toBe(0);

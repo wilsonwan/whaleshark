@@ -26,6 +26,8 @@ The link is shown only once, and works in the first browser that opens it. Nobod
 that, so send it only to the one it is for. If it gets lost, press the eye at the top of the session and
 choose **New link**. The old one then ends. There can be ten links at one time.
 
+If the link ends while the address is still on screen, you see **This link has ended.** in its place.
+
 ## What a guest sees
 
 - The title of the session, what you write and what the agent answers.

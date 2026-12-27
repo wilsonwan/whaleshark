@@ -77,6 +77,7 @@ private fun ShareSheet(
     val hubs by owner.computers.picture.collectAsState()
     val computer = owner.computerOf(at.connection)
     val made = form.made
+    val ended = made?.ended?.collectAsState()?.value == true
     val obstacle =
         if (made != null || computer == null) null
         else picture.obstacle(computer, hubs, owner::nameOf)
@@ -103,6 +104,7 @@ private fun ShareSheet(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             when {
+                ended -> Text("This link has ended.")
                 made != null -> MadeLinkText(made)
                 obstacle != null -> Text(obstacle.text, Modifier.testTag("share-obstacle"))
                 else ->
@@ -118,7 +120,7 @@ private fun ShareSheet(
         }
         Row(Modifier.padding(horizontal = side).padding(top = 4.dp, bottom = 16.dp)) {
             when {
-                made != null -> GiveLink(made)
+                made != null -> if (!ended) GiveLink(made)
                 obstacle != null ->
                     Action(
                         obstacle.help.label,
@@ -327,8 +329,11 @@ internal fun GuestRows(
     acts.made?.let {
         Column(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(12.dp)) {
             Text("Link for ${it.name}", style = MaterialTheme.typography.bodyLarge)
-            MadeLinkText(it, listed = true)
-            GiveLink(it)
+            if (it.ended.collectAsState().value) Text("This link has ended.")
+            else {
+                MadeLinkText(it, listed = true)
+                GiveLink(it)
+            }
         }
     }
     acts.problem?.let { GuestProblem(it) }

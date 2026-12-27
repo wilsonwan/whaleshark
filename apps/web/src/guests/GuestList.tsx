@@ -37,6 +37,7 @@ export function GuestList({
       if ("value" in answer) setMade(answer.value);
       return answer;
     });
+  if (!guests.length && !made && !problem) return null;
   return (
     <>
       {made ? <MadeLink made={made} isInList /> : null}
