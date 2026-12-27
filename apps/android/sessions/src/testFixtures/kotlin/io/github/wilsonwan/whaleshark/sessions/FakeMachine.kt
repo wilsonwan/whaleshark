@@ -782,7 +782,7 @@ class FakeMachine(
     private suspend fun cut(id: String, item: String): Boolean {
         val from = items(id)[item]?.number("seq") ?: return false
         val gone = items(id).values.filter { it.number("seq") >= from }
-        left[id] = gone
+        left[id] = gone + left[id].orEmpty()
         rewrite(id) { for (row in gone) items(id).remove(row.string("id")) }
         return true
     }
@@ -1842,7 +1842,6 @@ class FakeMachine(
                 }
                 params["replaces"]?.let {
                     if (!cut(id, it.jsonPrimitive.content)) return refused("not_found")
-                    left.remove(id)
                     running.remove(id)
                 }
                 if (!running.add(id)) {
@@ -1875,6 +1874,7 @@ class FakeMachine(
                 }
                 ids.forEach { pendingFiles.remove(it) }
                 key?.let(taken::add)
+                left.remove(id)
                 append(id, "user", key) { message() }
                 update(id) {
                     sent(id)
