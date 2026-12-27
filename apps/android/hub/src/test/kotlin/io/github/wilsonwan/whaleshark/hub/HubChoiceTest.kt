@@ -116,6 +116,25 @@ class HubChoiceTest {
     }
 
     @Test
+    fun dismissingAReportSurvivesRestartAndLaterSharing() = runTest {
+        val storage = MemoryStorage()
+        choice(storage).first.setAside(KILN)
+        val (choice, shared) = choice(storage)
+        assertEquals(KILN, choice.state.value.dismissed)
+        shared[Settings.hub] = KILN
+        assertTrue(choice.state.value.setAside)
+        choice.confirm()
+        choice.letReach(true)
+        choice.stopUsing()
+        assertNull(choice.state.value.used)
+        assertFalse(choice.state.value.reach.used)
+        assertTrue(shared[Settings.hubReach])
+        assertEquals(KILN, shared[Settings.hub])
+        shared[Settings.hub] = LAMP
+        assertFalse(choice.state.value.setAside)
+    }
+
+    @Test
     fun aDamagedListIsEmpty() = runTest {
         val storage = MemoryStorage(mutableMapOf("left" to "{", "removed" to "[]", "cursor" to "x"))
         val (choice) = choice(storage)

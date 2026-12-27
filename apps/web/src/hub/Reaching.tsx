@@ -1,3 +1,4 @@
+import { useMinuteClock } from "../sessions";
 import { useState } from "react";
 import { useMachines } from "../machines";
 import { SettingsGroup, SettingsRow } from "../settings";
@@ -25,8 +26,9 @@ export function Reaching({
   const [ending, setEnding] = useState<{ title: string; text: string; end: () => void }>();
   const { reach } = useChosenHub(hub);
   const isOld = picture.states.has(computer) && !picture.withReach.has(computer);
+  const now = useMinuteClock();
   const places = reach.isUsed
-    ? reachedPlaces(computer, hub.known(), picture, reach.leftOut)
+    ? reachedPlaces(computer, hub.known(), picture, reach.leftOut, now)
     : undefined;
   const endOnce = (title: string, text: string | undefined, end: () => void) =>
     text === undefined ? end() : setEnding({ title, text, end });

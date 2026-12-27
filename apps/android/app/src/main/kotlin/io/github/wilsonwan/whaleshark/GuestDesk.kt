@@ -44,9 +44,6 @@ internal class GuestDesk(
     /** The id of the link or loan that a pressed notice is about. */
     var asked by mutableStateOf<String?>(null)
 
-    /** Whether the settings are to come into view on the page of the hub. */
-    var seeksSettings by mutableStateOf(false)
-
     /** Leaves the open sheet for what a pressed notice is about, [guest] for one about a guest. */
     fun press(guest: String?) {
         sharing = null
@@ -172,7 +169,6 @@ internal fun AskedGuest(
         if (!isFree) return@LaunchedEffect
         val at = picture.value.guests.find { it.isOf(id) }?.at
         if (at == null) {
-            desk.seeksSettings = true
             toSettings()
         } else {
             toSession(at)

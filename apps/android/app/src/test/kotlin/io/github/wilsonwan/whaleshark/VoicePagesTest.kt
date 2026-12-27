@@ -139,6 +139,19 @@ class VoicePagesTest : ShellFixture() {
         JsonObject(mapOf("models" to JsonArray(models.toList())))
 
     @Test
+    fun anUnavailableSharedSpeechComputerDoesNotClaimToBeUsedHere() = runTest {
+        open("dictation")
+        val other = FakeMachine(backgroundScope)
+        other.keepsSettings()
+        other.savedSettings.keep("dictation.with", JsonPrimitive("model"), 5)
+        other.savedSettings.keep("dictation.modelComputer", JsonPrimitive("other"), 6)
+        other.connect()
+        compose.runOnIdle { app.shared.follow("other", other) }
+        flush()
+        compose.onNodeWithText("From another device · Not connected here").assertExists()
+    }
+
+    @Test
     fun dictationIsTriedOnItsPageAndGoesIntoNoMessage() = runTest {
         open("dictation")
         tag("trial-words").assertTextEquals("Tap and say something to try it")

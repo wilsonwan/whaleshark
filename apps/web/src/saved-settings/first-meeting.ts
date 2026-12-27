@@ -39,10 +39,12 @@ function readStored(value: unknown): Stored | undefined {
   return { had: value.had, before: Object.fromEntries(before) as Stored["before"] };
 }
 
+export const serverOf = (by: string) => /^server-([0-9a-f-]{36})/.exec(by)?.[1];
+
 /** Whether every setting of a computer was made there, so that no device brought it others yet. */
 export function isUnmet(settings: readonly SavedSetting[]): boolean {
   const makers = settings.flatMap(({ name, stamp }) =>
-    splitServerSettingName(name) ? [/^server-[0-9a-f-]{36}/.exec(stamp.by)?.[0]] : [],
+    splitServerSettingName(name) ? [serverOf(stamp.by)] : [],
   );
   return makers[0] !== undefined && makers.every((maker) => maker === makers[0]);
 }

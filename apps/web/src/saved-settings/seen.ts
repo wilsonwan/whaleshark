@@ -1,3 +1,4 @@
+import { serverOf } from "./first-meeting";
 import { splitSettingName, type SavedSettingName } from "@whaleshark/protocol";
 import { isDefault, ownKept, sameValue } from "./kept";
 
@@ -43,3 +44,13 @@ export function markSeen(names: readonly SavedSettingName[], notes: Record<strin
 
 const namesOf = (names: readonly SavedSettingName[]) =>
   ownKept.names().filter((name) => names.some((one) => one === splitSettingName(name).setting));
+
+export function chosenOn(
+  setting: SavedSettingName,
+  nameOf: (computer: string) => string | undefined,
+) {
+  const stamp = ownKept.get(setting)?.stamp;
+  if (!stamp || ownKept.isOwn(stamp)) return undefined;
+  const computer = serverOf(stamp.by);
+  return (computer && nameOf(computer)) ?? "another device";
+}

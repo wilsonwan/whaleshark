@@ -202,12 +202,13 @@ class GuestsTest : ShellFixture() {
     }
 
     @Test
-    fun withoutAHubTheSheetLeadsToItsPage() = runTest {
+    fun theSheetOffersTheHubReportedByTheComputer() = runTest {
         open(hub = false)
         share()
         text("You have not chosen one yet.").assertExists()
         press("share-help")
-        tag("hub-choose-m").assertExists()
+        tag("hub-use").assertIsOff()
+        text("shelf · Reached").assertExists()
         tag("guests").assertDoesNotExist()
     }
 
@@ -218,7 +219,8 @@ class GuestsTest : ShellFixture() {
         tag("menu-Details").assertExists()
         tag("menu-share").assertDoesNotExist()
         dismissSheet()
-        openSettings("hub")
+        openSettings("hub-guests")
+        flush()
         tag("guests").assertDoesNotExist()
     }
 
@@ -267,10 +269,38 @@ class GuestsTest : ShellFixture() {
     }
 
     @Test
+    @Config(
+        qualifiers = "w412dp-h860dp-mdpi",
+        shadows = [org.robolectric.shadows.ShadowNativeHardwareRenderer::class],
+    )
+    fun tailscaleShowsTheHubAndFollowsSignInEvenWhenLinksAreOff() = runTest {
+        val fake = open()
+        openSettings("hub-tailscale")
+        flush()
+        text("Signed out on shelf").assertExists()
+        hubPicture("tailscale")
+        press("tailscale-sign-in")
+        tag("guests-first").assertExists()
+        press("guests-go-on")
+        assertEquals(JsonPrimitive("network"), fake.sent("outside").single()["to"])
+        on = false
+        outside = outside(signedIn = true)
+        tells(fake)
+        text("Signed in on shelf").assertExists()
+        tag("guests-sign-out").assertExists()
+        tag("tailscale-guests").assertExists()
+        outside = null
+        tells(fake)
+        text("Update the server on shelf for Tailscale").assertExists()
+        tag("guests-sign-out").assertDoesNotExist()
+    }
+
+    @Test
     fun theSettingsLeadThroughTheFirstChoice() = runTest {
         on = false
         val fake = open()
-        openSettings("hub")
+        openSettings("hub-guests")
+        flush()
         tag("guests-to-here").assertDoesNotExist()
         press("guests-on")
         assertEquals(JsonPrimitive(true), fake.sent("switch").single()["on"])
@@ -317,7 +347,8 @@ class GuestsTest : ShellFixture() {
         val fake = open()
         outside = outside("anyone", "stopped") { put("text", "The program does not answer.") }
         tells(fake)
-        openSettings("hub")
+        openSettings("hub-guests")
+        flush()
         tag("guests-sign-out").assertDoesNotExist()
         press("guests-again")
         assertEquals(1, fake.sent("lookAgain").size)
@@ -343,6 +374,8 @@ class GuestsTest : ShellFixture() {
             JsonPrimitive("network"),
             fake.sent("outside").single()["to"],
         )
+        press("guest-tailscale")
+        text("Signed in on shelf").assertExists()
         press("guests-sign-out")
         text("Every guest link ends now.").assertExists()
         press("cancel")
@@ -388,7 +421,6 @@ class GuestsTest : ShellFixture() {
         pressNotice(SECOND)
         tag("guests").assertExists()
         assertNull(app.hub.desk.asked)
-        assertFalse(app.hub.desk.seeksSettings)
     }
 
     @Test

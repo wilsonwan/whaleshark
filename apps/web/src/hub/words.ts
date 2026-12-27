@@ -1,4 +1,5 @@
 import type { HubMember, HubState } from "@whaleshark/protocol";
+import { agoText } from "../sessions";
 import type { MachineSummary } from "../machines";
 import type { NamedComputer } from "./choice";
 import type { JoinProblem } from "./ask";
@@ -77,7 +78,7 @@ export function placesOf(
   hub: string,
   known: readonly NamedComputer[],
   picture: HubPicture,
-  ago: (time: number) => string,
+  now: number,
 ): Place[] {
   const state = picture.states.get(hub);
   const members = new Map(state?.members?.map((member) => [member.computer, member]));
@@ -86,7 +87,7 @@ export function placesOf(
       computer,
       name,
       isMember: members.has(computer),
-      ...standing(computer, state, members.get(computer), picture, ago),
+      ...standing(computer, state, members.get(computer), picture, now),
     }))
     .sort(byName);
 }
@@ -105,12 +106,13 @@ export function reachedPlaces(
   known: readonly NamedComputer[],
   picture: HubPicture,
   leftOut: readonly string[],
+  now: number,
 ): ReachedPlace[] {
   return [...namesOf(hub, known, picture.states.get(hub))]
     .map(([computer, name]) => ({
       computer,
       name,
-      ...reaching(computer, picture.states.get(hub), picture, leftOut.includes(computer)),
+      ...reaching(computer, picture.states.get(hub), picture, leftOut.includes(computer), now),
     }))
     .sort(byName);
 }
@@ -144,6 +146,7 @@ function reaching(
   hub: HubState | undefined,
   { states, old, withReach }: HubPicture,
   isOut: boolean,
+  now: number,
 ): Pick<ReachedPlace, "text" | "isOn" | "isOld"> {
   const state = states.get(computer);
   const here = state?.reachHere;
@@ -154,12 +157,19 @@ function reaching(
     return { text: "It has no SSH server, so it cannot be reached like this" };
   const says = (text: string) => ({ text, isOn: true });
   if (hub?.reach?.computers.includes(computer)) return says("Can be reached through the hub");
-  if (!hub) return says("The hub is not connected");
-  if (!hub.members?.some((member) => member.computer === computer))
-    return says("Follows when it has joined the hub");
-  if (!state) return says("Not on the hub now. It follows when it is next connected.");
+  if (!hub?.members) return says("Checking");
+  const member = hub.members.find((one) => one.computer === computer);
+  if (!member) return says(join);
+  if (!state) return says(lastHeard(member, now));
   if (!here?.on || here.state === "new" || here.state === "open") return says("Connecting…");
   return says(here.message ?? "The hub cannot lead to it now");
+}
+
+const join = "Not a member · Connect it and the hub to join";
+function lastHeard(member: HubMember, now: number, failed = false) {
+  if (member.lastAt === null) return "Member · Checking";
+  if (!failed && now - member.lastAt < 60_000) return "Member · Reached";
+  return `Member · Not reached now · Last heard ${agoText(member.lastAt, now)}`;
 }
 
 const waitingText =
@@ -170,12 +180,13 @@ function standing(
   hub: HubState | undefined,
   member: HubMember | undefined,
   { states, old, joining, waiting, problems }: HubPicture,
-  ago: (time: number) => string,
+  now: number,
 ): Pick<Place, "text" | "problem" | "canRetry" | "isOld"> {
   const state = states.get(computer);
-  const link = state?.link;
+  const link = state?.hub === hub?.hub ? state?.link : undefined;
   const problem = problems.get(computer);
   const says = (text: string) => ({ text, canRetry: false });
+  if (!hub?.members) return says("Checking");
   if (joining.has(computer)) return says("Joining…");
   if (problem) return { text: "Could not join", problem, canRetry: true };
   if (waiting.has(computer) || (link?.state === "new" && link.message !== undefined))
@@ -184,16 +195,22 @@ function standing(
   if (link && link.state !== "new" && link.state !== "reached") {
     const { message, command } = link;
     return {
-      text: "Cannot reach the hub",
+      text: member
+        ? member.lastAt === null
+          ? "Member · Cannot reach the hub"
+          : lastHeard(member, now, true)
+        : join,
       canRetry: !!hub,
       ...(message !== undefined && {
         problem: { message, ...(command !== undefined && { command }) },
       }),
     };
   }
-  if (member && link?.state === "reached") return says("Reaches the hub");
-  if (member && !state)
-    return says(member.lastAt === null ? "Joined" : `Last heard ${ago(member.lastAt)}`);
-  if (!state) return says("Joins when it is connected");
-  return says(hub ? "Joining…" : "Joins when the hub is connected");
+  if (!member) return says(join);
+  if (
+    (link?.state === "reached" && member.key === link.key) ||
+    hub.reach?.computers.includes(computer)
+  )
+    return says("Member · Reached");
+  return says(lastHeard(member, now));
 }

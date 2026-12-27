@@ -44,17 +44,19 @@ You can do this in the desktop app or on the phone. Both have the same page.
 2. Choose a computer. The page marks one as **Suggested**. On the desktop, press **Choose** next to
    it.
 
-The computers that the app is connected to join by themselves. One that is not connected now says
-**Joins when it is connected**, and does so the next time.
+The computers that the app is connected to join by themselves. One that is not connected now says **Not
+a member**, and joins the next time that it is.
 
 The choice goes to your other devices with [your settings](same-settings-everywhere.md), so **Same
 settings on all my devices** must be on. Another device does not use the hub before you say so there:
-its **Hub** page names the computer. Press **Use it on this phone** or **Use it in this app**. If you
-did not choose that computer yourself, do not press it, and press **Turn off the hub**.
+its **Hub** page names the computer. Switch on **Use on this phone**, or press **Use it in this app** on
+the desktop. If you did not choose that computer yourself, do not do this. Open **Computers on the hub**
+and press **Turn off the hub**.
 
 ## On the phone
 
-The phone needs two things from Android, and the **Hub** page asks for what is missing:
+The phone needs two things from Android, and asks for them when you switch on **Get notices on this
+phone**. **Hub**, then **Notices**, shows what is still missing:
 
 - **Allow notifications**, to show you the notices.
 - **Allow background use**, so that Android does not cut the connection while the phone sleeps.
@@ -74,26 +76,27 @@ runs.
 
 ## See who has joined
 
-The page lists your computers under **Computers that send their notices**:
+Open **Settings**, then **Hub**, then **Computers on the hub**. It lists your computers under
+**Computers that send their notices**:
 
-| You see                             | What it means                                                                                 |
-| ----------------------------------- | --------------------------------------------------------------------------------------------- |
-| **Reaches the hub**                 | It works                                                                                      |
-| **Last heard …**                    | It has joined. This device is not connected to it, so the hub says when it last heard of it   |
-| **Joins when it is connected**      | Connect this device to that computer once                                                     |
-| **Joins when the hub is connected** | Connect this device to the hub once                                                           |
-| **Its server is too old to join**   | Press **Update** there                                                                        |
-| **Waiting for the hub**             | The SSH server of the hub takes no new connections for a moment. The computer joins by itself |
-| **Could not join**                  | The line below says why. Do what it says, then press **Try again**                            |
-| **Cannot reach the hub**            | The computer has no way to the hub. The line below says what helps                            |
+| You see                           | What it means                                                                                 |
+| --------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Member · Reached**              | It works                                                                                      |
+| **Member · Not reached now**      | It has joined, but the hub has not heard of it just now. The line says when it last did       |
+| **Not a member**                  | Connect this device once to that computer and to the hub                                      |
+| **Checking**                      | This device waits for the hub to say who has joined                                           |
+| **Its server is too old to join** | Press **Update** there                                                                        |
+| **Waiting for the hub**           | The SSH server of the hub takes no new connections for a moment. The computer joins by itself |
+| **Could not join**                | The line below says why. Do what it says, then press **Try again**                            |
+| **Member · Cannot reach the hub** | The computer has no way to the hub. The line below says what helps                            |
 
 **This app has no host key for the hub** means that the desktop app cannot be sure which computer the
 hub is, so it does not pass its address on. Run `ssh` with the address of the hub once in a terminal,
 compare the fingerprint, and try again.
 
-Press the cross next to a computer to remove it. The hub takes nothing more from it at once, and it loses
-the MCP servers of the hub, also in the middle of a call. It stays away, also when you choose another
-hub, until you press **Add**.
+Press a computer to remove it. The hub takes nothing more from it at once, and it loses the MCP servers
+of the hub, also in the middle of a call. It stays away, also when you choose another hub, until you
+press **Add**.
 
 ## When the hub uses Tailscale SSH
 
@@ -125,8 +128,9 @@ joined.
 This needs a version of the app and servers that supports devices of the hub. Until the app offers
 the switch, let each device in separately as before.
 
-1. Connect to each computer you want to include. Once it has joined, switch on **Let in the devices
-   of my hub** there. It starts off on every computer. You can leave it off on any of them.
+1. Connect to each computer you want to include. Once it has joined, open **Hub**, then **Computers on
+   the hub**, and switch on **Let in the devices of my hub** there. It starts off on every computer. You
+   can leave it off on any of them.
 2. On a device that Whaleshark let in on the hub, connect to the hub and approve the new phone or
    desktop app for the hub. Check the device first. Pairing it or adding a key by hand alone does
    not put it on this list.
@@ -160,9 +164,9 @@ Your laptop or phone is away from home, and a computer there has no address that
 both can reach the hub, the hub can lead the app to that computer. This works in the desktop app and on
 the phone, also when you have only a phone.
 
-Open **Settings**, then **Hub**, and switch on **Reach my computers through the hub**. This is one
-switch for all your computers. The SSH server of each computer can then be reached from the hub. A
-computer that is not connected now follows when it is next connected.
+Open **Settings**, then **Hub**, then **Computers on the hub**, and switch on **Reach my computers
+through the hub**. This is one switch for all your computers. The SSH server of each computer can then
+be reached from the hub. A computer that is not connected now follows when it is next connected.
 
 There is nothing more to do. The app always tries the computer itself first. When it does not answer
 for some seconds, the app goes through the hub. **Connections** then says **through the hub** next to
@@ -193,8 +197,8 @@ You can link your computers. An agent on one can then start sessions and subagen
 them, and hear when they end. You ask for it in your own words, for example "run the tests on the desktop
 as well", and the agent chooses the computer.
 
-Open **Settings**, then **Hub**. Each computer has two switches under **Work on other computers**. Both
-are off until you switch them on:
+Open **Settings**, then **Hub**, then **Computers on the hub**. Each computer has two switches under
+**Work on other computers**. Both are off until you switch them on:
 
 - **Its agents may use my other computers**: work may go out from this computer.
 - **Takes work from my other computers**: work may come in to this computer.
@@ -313,9 +317,10 @@ tailnet.
 
 ## Turn it off, or choose another
 
-Open **Settings**, then **Hub**, and press **Turn off the hub**. This is for all your devices. The keys
-and lines go away on every computer that is connected. The page names the others under **Still to clean
-up**. They clean up by themselves when one of your apps is next connected to them.
+Open **Settings**, then **Hub**, then **Computers on the hub**, and press **Turn off the hub**. This is
+for all your devices. The keys and lines go away on every computer that is connected. The page names the
+others under **Still to clean up**. They clean up by themselves when one of your apps is next connected
+to them.
 
 **Choose another computer** lets your computers join the new hub. MCP servers do not move with it. They
 stay on the earlier hub, only for that computer, and the page says so. Set them up on the new hub if your

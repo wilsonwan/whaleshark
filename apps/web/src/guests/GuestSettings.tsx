@@ -1,3 +1,5 @@
+import { HubRow } from "../hub";
+import { openSettings, useOverlays } from "../shell";
 import type { GuestAudience, GuestsOutside } from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { GuideLink } from "../help";
@@ -10,7 +12,7 @@ import { Switch } from "../ui/Switch";
 import { useGuests, type GuestsNow } from "./context";
 import { GuestList } from "./GuestList";
 import type { Guest } from "./links";
-import { guide, linksSetting } from "./words";
+import { guide, linksSetting, opensFor } from "./words";
 
 type Access = { letIn: (to: GuestAudience, name?: string) => void; retry: () => void };
 type Act = (act: () => Promise<{ problem: string } | { value: unknown }>) => Promise<void>;
@@ -18,16 +20,71 @@ type Act = (act: () => Promise<{ problem: string } | { value: unknown }>) => Pro
 /** Who may look in on sessions, on the page of the hub that serves them. */
 export function GuestSettings() {
   const now = useGuests();
+  const page = useOverlays().lastSettings;
   const [problem, setProblem] = useState<string>();
   if (!now || now.used === null) return null;
   const { links, picture, nameOf, used } = now;
   const state = picture.computers.get(used)?.state;
-  if (!state) return null;
+  const outside = state?.outside;
+  const status = outside
+    ? outside.signedIn
+      ? "Signed in"
+      : "Signed out"
+    : state || picture.old.has(used)
+      ? "Update server"
+      : "Checking";
+  if (page === "hub")
+    return (
+      <>
+        <HubRow title="Guest links" detail={state ? (state.on ? "On" : "Off") : status} />
+        <HubRow title="Tailscale" detail={status} />
+      </>
+    );
+  if (!state) return <p>{status}</p>;
   const act: Act = async (run) => {
     setProblem(undefined);
     const answer = await run();
     if ("problem" in answer) setProblem(answer.problem);
   };
+  const access: Access = {
+    letIn: (to, name) => void act(() => links.letIn(to, name)),
+    retry: () => void act(() => links.lookAgain()),
+  };
+  if (page === "hub-tailscale") {
+    const name = nameOf(used) ?? "the hub";
+    return (
+      <SettingsGroup title="Tailscale">
+        <p>
+          {status} on {name}
+        </p>
+        <p>
+          Guest links and webhooks use this sign-in. Connections to computers use Tailscale
+          separately.
+        </p>
+        {problem ? <p role="alert">{problem}</p> : null}
+        {outside && state.on ? (
+          !outside.signedIn && outside.to === "here" ? (
+            <Outside
+              signIn
+              count={picture.guests.length}
+              outside={outside}
+              name={name}
+              {...access}
+            />
+          ) : (
+            <>
+              <p>Guest links · {opensFor(outside.to, name)}</p>
+              <Way outside={outside} {...access} />
+            </>
+          )
+        ) : null}
+        {outside && !state.on ? (
+          <Button onClick={() => openSettings("hub-guests")}>Guest links are off</Button>
+        ) : null}
+        {outside?.signedIn ? <SignOut now={now} act={act} /> : null}
+      </SettingsGroup>
+    );
+  }
   return (
     <SettingsGroup title="Guests" note={<GuideLink page={guide}>How guest links work</GuideLink>}>
       <SettingsRow
@@ -45,6 +102,7 @@ export function GuestSettings() {
           />
         )}
       />
+      <HubRow title="Tailscale" detail={status} />
       {state.on ? (
         <>
           {state.outside ? (
@@ -52,12 +110,10 @@ export function GuestSettings() {
               count={picture.guests.length}
               outside={state.outside}
               name={nameOf(used) ?? "the hub"}
-              letIn={(to, name) => void act(() => links.letIn(to, name))}
-              retry={() => void act(() => links.lookAgain())}
+              {...access}
             />
           ) : null}
           <All now={now} />
-          {state.outside?.signedIn ? <SignOut now={now} act={act} /> : null}
         </>
       ) : null}
     </SettingsGroup>
@@ -67,6 +123,7 @@ export function GuestSettings() {
 export function Outside({
   count,
   webhooks = false,
+  signIn = false,
   outside,
   name,
   letIn,
@@ -74,6 +131,7 @@ export function Outside({
 }: {
   count?: number;
   webhooks?: boolean;
+  signIn?: boolean;
   outside: GuestsOutside;
   name: string;
 } & Access) {
@@ -88,22 +146,40 @@ export function Outside({
   };
   return (
     <div className="flex flex-col gap-3 px-3.5 py-2">
-      <span id={audience} className="text-ui">
-        {webhooks ? "Who can reach the hub" : "Who can open them"}
-      </span>
-      <RadioGroup
-        aria-labelledby={audience}
-        value={asked ?? outside.to}
-        onValueChange={choose}
-        options={[
-          { value: "here", label: `On ${name}` },
-          { value: "network", label: "My Tailscale network" },
-          { value: "anyone", label: webhooks ? "Anyone with the address" : "Anyone with the link" },
-        ]}
-      />
-      {count && asked === undefined ? (
-        <p className="text-small text-muted">Another choice ends the links below.</p>
-      ) : null}
+      {signIn ? (
+        asked ? (
+          <p>
+            Guest links will open on your Tailscale network.
+            {count ? " This ends the current guest links." : ""}
+          </p>
+        ) : (
+          <Button variant="primary" onClick={() => setAsked("network")}>
+            Sign in to Tailscale
+          </Button>
+        )
+      ) : (
+        <>
+          <span id={audience} className="text-ui">
+            {webhooks ? "Who can reach the hub" : "Who can open them"}
+          </span>
+          <RadioGroup
+            aria-labelledby={audience}
+            value={asked ?? outside.to}
+            onValueChange={choose}
+            options={[
+              { value: "here", label: `On ${name}` },
+              { value: "network", label: "My Tailscale network" },
+              {
+                value: "anyone",
+                label: webhooks ? "Anyone with the address" : "Anyone with the link",
+              },
+            ]}
+          />
+          {count && asked === undefined ? (
+            <p className="text-small text-muted">Another choice ends the links below.</p>
+          ) : null}
+        </>
+      )}
       {asked ? (
         <div className="flex flex-col items-start gap-2 text-ui">
           <p>
@@ -210,8 +286,8 @@ function SignOut({ now: { links, picture }, act }: { now: GuestsNow; act: Act })
           title="Sign out of Tailscale?"
           description={
             picture.guests.length
-              ? "Every guest link ends now. To let guests in from outside again, you sign in once more."
-              : "To let guests in from outside again, you sign in once more."
+              ? "Every guest link ends now. Webhooks are switched off too. To open either from outside again, you sign in once more."
+              : "Webhooks are switched off too. To open either from outside again, you sign in once more."
           }
           footer={
             <>

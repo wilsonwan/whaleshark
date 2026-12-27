@@ -25,9 +25,10 @@ internal fun reachedPlaces(
     known: List<NamedComputer>,
     picture: HubPicture,
     leftOut: Set<String>,
+    now: Long,
 ): List<ReachedPlace> =
     hubNames(hub, known, picture.states[hub]).map {
-        reached(it, picture.states[hub], picture, it.computer in leftOut)
+        reached(it, picture.states[hub], picture, it.computer in leftOut, now)
     }
 
 private fun reached(
@@ -35,9 +36,11 @@ private fun reached(
     hub: HubState?,
     picture: HubPicture,
     out: Boolean,
+    now: Long,
 ): ReachedPlace {
     val id = computer.computer
     val state = picture.states[id]
+    val member = hub?.members?.find { it.computer == id }
     val here = state?.reachHere
     fun says(text: String) = ReachedPlace(computer, text, on = true)
     return when {
@@ -47,10 +50,9 @@ private fun reached(
         here?.state == HubReachHere.NO_SSH ->
             ReachedPlace(computer, "It has no SSH server, so it cannot be reached like this")
         id in hub?.reach?.computers.orEmpty() -> says("Can be reached through the hub")
-        hub == null -> says("The hub is not connected")
-        hub.members.orEmpty().none { it.computer == id } ->
-            says("Follows when it has joined the hub")
-        state == null -> says("Not on the hub now. It follows when it is next connected.")
+        hub?.members == null -> says("Checking")
+        member == null -> says(JOIN)
+        state == null -> says(member.lastHeard(now))
         here == null || !here.on || here.state in listOf(HubReachHere.NEW, HubReachHere.OPEN) ->
             says("Connecting…")
         else -> says(here.message ?: "The hub cannot lead to it now")
@@ -88,6 +90,7 @@ internal fun Reaching(
     picture: HubPicture,
     known: List<NamedComputer>,
 ) {
+    val now = clock(60_000L)
     val reach = owner.choice.state.collectAsState().value.reach
     var ending by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     val old = hub in picture.states && hub !in picture.withReach
@@ -114,7 +117,7 @@ internal fun Reaching(
         }
     }
     if (reach.used)
-        for ((computer, text, on) in reachedPlaces(hub, known, picture, reach.leftOut)) {
+        for ((computer, text, on) in reachedPlaces(hub, known, picture, reach.leftOut, now)) {
             val id = computer.computer
             key(id) {
                 val ends = endsWay(throughHub(machines, id))

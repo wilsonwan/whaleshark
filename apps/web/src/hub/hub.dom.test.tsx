@@ -2,6 +2,7 @@ import { hubFeature, otherComputersFeature } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { ownKept, writeSavedSetting } from "../saved-settings";
+import { setWindowSize } from "../test/app";
 import { openPage } from "../test/hub-app";
 import { idOf } from "../test/hub";
 
@@ -29,8 +30,9 @@ test("suggests one that stays on, and says what is wrong with another before it 
 test("choosing one joins the others, and turning it off asks first", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
   expect(await page.findByRole("heading", { name: "Shelf is the hub" })).toBeTruthy();
-  expect(await row("Desk").findByText("Reaches the hub")).toBeTruthy();
+  expect(await row("Desk").findByText("Member · Reached")).toBeTruthy();
   expect(page.queryByRole("heading", { name: "Choose the hub" })).toBeNull();
 
   await user.click(page.getByRole("button", { name: "Turn off the hub" }));
@@ -47,12 +49,14 @@ test("choosing one joins the others, and turning it off asks first", async () =>
 test("asks about a hub that another device chose, by its name", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await act(async () =>
-    ownKept.write("hub.computer", idOf(1), { at: 5, count: 0, by: "another-device" }),
+    ownKept.write("hub.computer", idOf(1), { at: 5, count: 0, by: `server-${idOf(2)}` }),
   );
   expect(page.getByRole("heading", { name: "Shelf is chosen as the hub" })).toBeTruthy();
+  expect(page.getByText(/^Desk · This app/)).toBeTruthy();
   expect(computers[1]!.of("hub.key")).toEqual([]);
   await user.click(page.getByRole("button", { name: "Use it in this app" }));
-  expect(await row("Desk").findByText("Reaches the hub")).toBeTruthy();
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
+  expect(await row("Desk").findByText("Member · Reached")).toBeTruthy();
 });
 
 test("a hub that this app has no connection to cannot be confirmed here", async () => {
@@ -68,20 +72,22 @@ test("a hub that this app has no connection to cannot be confirmed here", async 
 test("removes a computer after a question, and adds it again", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
-  await user.click(await page.findByRole("button", { name: "Remove Desk from the hub" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
+  await user.click(await page.findByRole("button", { name: "Manage Desk" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Remove Desk from the hub?" }));
   await user.click(dialog.getByRole("button", { name: "Remove" }));
   await waitFor(() => expect(computers[0]!.hub().members).toEqual([]));
   expect(await screen.findByRole("heading", { name: "Removed" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Add Desk to the hub" }));
-  expect(await row("Desk").findByText("Reaches the hub")).toBeTruthy();
+  expect(await row("Desk").findByText("Member · Reached")).toBeTruthy();
   expect(computers[0]!.hub().removed).toEqual([]);
 });
 
 test("says why a computer cannot reach the hub, with what helps", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
-  await row("Desk").findByText("Reaches the hub");
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
+  await row("Desk").findByText("Member · Reached");
   const { key } = computers[1]!.hub().link!;
   computers[1]!.answers["hub.join"] = () => ({});
   await act(async () =>
@@ -94,7 +100,7 @@ test("says why a computer cannot reach the hub, with what helps", async () => {
       },
     }),
   );
-  expect(row("Desk").getByText("Cannot reach the hub")).toBeTruthy();
+  expect(row("Desk").getByText("Member · Cannot reach the hub")).toBeTruthy();
   expect(page.getByText("Desk cannot reach Shelf at 192.0.2.1.")).toBeTruthy();
   expect(page.getByText("tailscale up")).toBeTruthy();
   const before = computers[1]!.of("hub.join").length;
@@ -110,6 +116,7 @@ test("says that a computer waits while the hub takes no connections, not that it
     waitMs: 60_000,
   });
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
   expect(await row("Desk").findByText(/^Waiting for the hub\./)).toBeTruthy();
   expect(page.queryByText(/then try again|Could not join/)).toBeNull();
   expect(page.queryByRole("button", { name: "Try again with Desk" })).toBeNull();
@@ -131,11 +138,15 @@ test("offers only the switch while this app shares no settings", async () => {
 
 test("says what a hub with MCP servers sees, and names an earlier one that ran some", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
+  await user.click(page.getByRole("button", { name: "What the hub can see" }));
+  expect(page.getByText(/whoever controls it can approve a device/)).toBeTruthy();
   expect(
     page.getByText(/^If you run MCP servers on the hub, the hub can see what your agents/),
   ).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Back to Hub" }));
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
-  await row("Desk").findByText("Reaches the hub");
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
+  await row("Desk").findByText("Member · Reached");
   await act(async () => computers[1]!.tell({ mcpBefore: ["n1", "n2"] }));
   const before = within(page.getByRole("region", { name: "MCP servers on Desk" }));
   expect(before.getByText(/^2 MCP servers ran there for your other computers/)).toBeTruthy();
@@ -146,7 +157,8 @@ test("says what a hub with MCP servers sees, and names an earlier one that ran s
 test("one switch reaches the computers through the hub, and one of them can be left out", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
-  await row("Desk").findByText("Reaches the hub");
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
+  await row("Desk").findByText("Member · Reached");
   const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
   expect(page.queryByRole("switch", { name: "Desk" })).toBeNull();
   expect(
@@ -165,6 +177,7 @@ test("one switch reaches the computers through the hub, and one of them can be l
 test("asks once before it ends a connection that this app has through the hub", async () => {
   const { user, page, computers, list } = await openHub(["Shelf", "Desk", "Lamp"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
   const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
   await user.click(reach);
   await page.findByRole("switch", { name: "Desk" });
@@ -224,6 +237,7 @@ test("asks before it uses a way that another device switched on", async () => {
   });
   expect(page.getByText(/^It also leads your devices to your computers/)).toBeTruthy();
   await user.click(page.getByRole("button", { name: "Use it in this app" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
   expect(await page.findByRole("switch", { name: "Desk" })).toBeTruthy();
   await act(async () =>
     ownKept.write("hub.reach", false, { at: 6, count: 0, by: "another-device" }),
@@ -241,8 +255,68 @@ test("asks before it uses a way that another device switched on", async () => {
 test("a hub with an earlier version says that it is too old", async () => {
   const { user, page, computers } = await openHub(["Shelf", "Desk"]);
   await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
   await act(async () => computers[0]!.connect([hubFeature, otherComputersFeature]));
   const reach = page.getByRole("switch", { name: "Reach my computers through the hub" });
   expect(reach.getAttribute("aria-disabled")).toBe("true");
   expect(page.getByText("The server on the hub is too old for this")).toBeTruthy();
+});
+
+test("the local switch leaves the shared choice in place", async () => {
+  const { user, page } = await openHub(["Shelf", "Desk"]);
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  expect(page.queryByRole("button", { name: "Manage Desk" })).toBeNull();
+  await user.click(page.getByRole("button", { name: "Notices" }));
+  expect(await page.findByRole("button", { name: "Manage Desk" })).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Back to Hub" }));
+  await user.click(page.getByRole("switch", { name: "Use it in this app" }));
+  expect(ownKept.get("hub.computer")?.value).toBe(idOf(1));
+  expect(page.getByRole("button", { name: "Use it in this app" })).toBeTruthy();
+});
+
+test("a chosen hub still explains why others cannot join", async () => {
+  const { user, page, computers } = await openHub(["Shelf"]);
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await page.findByRole("button", { name: "Computers on the hub" });
+  await act(async () => {
+    computers[0]!.tell({ closed: "Other computers cannot join here." });
+  });
+  expect(
+    page.getByText("Works only for its own notices. Other computers cannot join here."),
+  ).toBeTruthy();
+});
+
+test("turning off sharing keeps the hub controls", async () => {
+  const { user, page } = await openHub(["Shelf"]);
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  await page.findByRole("button", { name: "Computers on the hub" });
+  await act(async () => {
+    writeSavedSetting("sameEverywhere", false);
+  });
+  expect(page.getByRole("button", { name: "Turn off the hub" })).toBeTruthy();
+});
+
+test.each([
+  [1920, 1080],
+  [2560, 1440],
+  [3840, 2160],
+])("Hub pages stay in the main area at %i × %i", async (width, height) => {
+  const { user, page } = await openHub(["Shelf", "Desk"]);
+  act(() => setWindowSize(width, height));
+  await user.click(page.getByRole("button", { name: "Choose Shelf" }));
+  const main = within(screen.getByRole("main"));
+  for (const name of [
+    "Computers on the hub",
+    "Notices",
+    "Guest links",
+    "Tailscale",
+    "What the hub can see",
+  ]) {
+    await user.click(await main.findByRole("button", { name }));
+    const detail = within(await main.findByRole("group", { name }));
+    expect(detail.getByRole("heading", { name, level: 2 })).toBeTruthy();
+    expect(detail.getByRole("navigation", { name: "Settings pages" })).toBeTruthy();
+    await user.click(detail.getByRole("button", { name: "Back to Hub" }));
+    await waitFor(() => expect(document.activeElement).toBe(main.getByRole("button", { name })));
+  }
 });

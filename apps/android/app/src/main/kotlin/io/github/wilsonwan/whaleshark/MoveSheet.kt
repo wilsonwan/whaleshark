@@ -151,7 +151,7 @@ internal fun MoveSheet(row: SessionRow, target: RowTarget?, dismiss: () -> Unit)
             if (place.link)
                 Action("Link them", "move-link-${machine.entry.id}") {
                     dismiss()
-                    settings("hub")
+                    settings("hub-computers")
                 }
             else if (place.obstacle == "Folder not found")
                 Action("Add the folder there", "move-add-${machine.entry.id}") {
@@ -339,7 +339,7 @@ private fun MoveOptions(
                     MoveReason.LINK ->
                         Action("Link them", "move-link") {
                             dismiss()
-                            settings("hub")
+                            settings("hub-computers")
                         }
                     MoveReason.PROJECT ->
                         Action("Add the folder there", "move-add") {

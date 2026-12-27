@@ -75,6 +75,13 @@ class SharedSettings(
     val app
         get() = kept.device
 
+    /** The computer that wrote the setting, or an empty name for an unidentified remote device. */
+    fun source(setting: Setting<*>): String? {
+        val stamp = kept[setting.name]?.stamp ?: return null
+        if (kept.isOwn(stamp)) return null
+        return serverStamp.matchAt(stamp.by, 0)?.value?.removePrefix("server-").orEmpty()
+    }
+
     val prompts = SavedPrompts(kept)
 
     val computers = ComputerList(kept) { switch.value }

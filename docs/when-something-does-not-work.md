@@ -89,7 +89,7 @@ place**. Pick the folder on that computer to keep its sessions, automations and 
 | **GitHub's tool is missing on …, or it is too old**    | You installed `gh` yourself and it is old, or Whaleshark has none for that processor. [Install the newest one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
 | **The microphone is blocked**                          | Allow the microphone in the privacy settings of your system                                                                                                                 |
 | **Notifications** come late or never on the phone      | Open **Settings**, then **Notifications**, and press **Allow background use**                                                                                               |
-| No notice when a session starts while the phone sleeps | Open **Settings**, then **Hub**. It says which computer [does not reach the hub](hub.md#see-who-has-joined), and why                                                        |
+| No notice when a session starts while the phone sleeps | Open **Settings**, then **Hub**, then **Computers on the hub**. It says which computer [does not reach the hub](hub.md#see-who-has-joined), and why                         |
 
 ## When something was slow
 

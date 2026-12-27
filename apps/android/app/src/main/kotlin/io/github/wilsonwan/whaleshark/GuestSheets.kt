@@ -85,10 +85,6 @@ private fun ShareSheet(
         dismiss()
         page(to)
     }
-    fun seekSettings() {
-        desk.seeksSettings = true
-        leave("hub")
-    }
     Sheet(if (made == null) "Let someone watch" else "Link for ${made.name}", dismiss) {
         Column(
             Modifier.weight(1f, fill = false)
@@ -115,7 +111,7 @@ private fun ShareSheet(
                         desk.names.used - picture.guests.map { it.name }.toSet(),
                         picture.atHub?.outside?.to,
                         picture.hub?.let(owner::nameOf) ?: "your hub",
-                        ::seekSettings,
+                        { leave("hub-guests") },
                     )
             }
             form.problem?.let { GuestProblem(it) }
@@ -133,7 +129,7 @@ private fun ShareSheet(
                         when (obstacle.help) {
                             GuestHelp.SWITCH_ON -> form.switchOn()
                             GuestHelp.CONNECT -> leave("connections")
-                            GuestHelp.GO_ON -> seekSettings()
+                            GuestHelp.GO_ON -> leave("hub-guests")
                             GuestHelp.CHOOSE_HUB,
                             GuestHelp.SEE_HUB -> leave("hub")
                         }

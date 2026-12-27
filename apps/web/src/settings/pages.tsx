@@ -34,7 +34,7 @@ import { AgentsPage } from "../agents";
 import type { DesktopPlatform } from "../desktop";
 import { DiagnosticsPage } from "../diagnostics";
 import { GuestSettings } from "../guests";
-import { HubPage } from "../hub";
+import { HubPage, hubPages } from "../hub";
 import { LicencesPage, OwnLicencePage } from "../licences";
 import { McpPage } from "../mcp";
 import type { SettingsPage } from "../shell";
@@ -266,6 +266,16 @@ const categories: readonly Category[] = [
 
 /** A page that a row of another page opens. It is not in the side list. */
 export const innerPages = [
+  ...Object.entries(hubPages).map(
+    ([title, id]) =>
+      ({
+        id,
+        title,
+        holdsAll: true,
+        render: () => <HubPage guests={<GuestSettings />} />,
+        parent: { id: "hub", title: "Hub" },
+      }) as const,
+  ),
   {
     id: "licence",
     title: "Licence",

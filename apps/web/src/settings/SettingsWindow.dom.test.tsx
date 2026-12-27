@@ -255,6 +255,13 @@ describe("settings window", () => {
   });
 
   test.each([
+    ["troubleshooting", "about/Diagnostics"],
+    ["Tailscale", "hub/Tailscale"],
+    ["guest links", "hub/Guest links"],
+    ["approve devices", "hub/Computers on the hub"],
+    ["work on other computers", "hub/Computers on the hub"],
+    ["notices", "hub/Notices"],
+    ["privacy", "hub/What the hub can see"],
     ["conversation balanced", "general/What to show"],
     ["thinking", "general/Expand reasoning"],
     ["colour mode", "general/Colours"],

@@ -19,21 +19,31 @@ const approve = "Let in on all computers";
 const remove = "Remove everywhere";
 const switchName = "Let in the devices of the hub";
 
-export function HubDevices({ withPhones = false }: { withPhones?: boolean }) {
+export function HubDevices({
+  withPhones = false,
+  previewOnly = false,
+}: {
+  withPhones?: boolean;
+  previewOnly?: boolean;
+}) {
   const now = useHubNow();
   const [shared] = useSavedSetting("sameEverywhere");
-  if (!shared || !now) return null;
-  return <Devices hub={now.hub} used={now.used} withPhones={withPhones} />;
+  if (!now || (!shared && !previewOnly)) return null;
+  return (
+    <Devices hub={now.hub} used={now.used} withPhones={withPhones} previewOnly={previewOnly} />
+  );
 }
 
 function Devices({
   hub,
   used,
   withPhones,
+  previewOnly,
 }: {
   hub: HubComputers;
   used: string | null;
   withPhones: boolean;
+  previewOnly: boolean;
 }) {
   const { machines } = useMachines();
   const { devices } = hub;
@@ -42,12 +52,20 @@ function Devices({
   useEffect(() => () => devices.picture().preview?.answer(), [devices]);
   return (
     <>
-      {machines.map(({ id, serverId, name }) =>
-        serverId ? (
-          <Held key={id} hub={hub} computer={serverId} machine={id} name={name} picture={picture} />
-        ) : null,
-      )}
-      {used && picture.hub === used ? (
+      {!previewOnly &&
+        machines.map(({ id, serverId, name }) =>
+          serverId ? (
+            <Held
+              key={id}
+              hub={hub}
+              computer={serverId}
+              machine={id}
+              name={name}
+              picture={picture}
+            />
+          ) : null,
+        )}
+      {!previewOnly && used && picture.hub === used ? (
         <List key={used} hub={hub} used={used} withPhones={withPhones} picture={picture} />
       ) : null}
       {preview ? (

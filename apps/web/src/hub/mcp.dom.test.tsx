@@ -16,7 +16,7 @@ import { SourceProvider } from "../sessions";
 import { chooseScope } from "../settings";
 import { agent, flush, machine } from "../test/server";
 import { HubProvider, RunsOnHub } from "./index";
-import { setWindowSize } from "../test/app";
+import { openSettings, setWindowSize } from "../test/app";
 import { openPage } from "../test/hub-app";
 import { idOf, type Computer } from "../test/hub";
 
@@ -161,6 +161,13 @@ const row = (name: string) => within(screen.getByRole("group", { name }));
 const unfold = (user: UserEvent, name: string) =>
   user.click(row(name).getAllByRole("button", { expanded: false })[0]!);
 const dialog = async (name: string | RegExp) => within(await screen.findByRole("dialog", { name }));
+
+test("the computers page opens the hub's MCP servers", async () => {
+  const { user } = await openMcp();
+  act(() => openSettings("hub-computers"));
+  await user.click(await screen.findByRole("button", { name: "MCP servers on the hub" }));
+  expect(await screen.findByText("They run on Shelf, for all your computers.")).toBeTruthy();
+});
 
 test.each([
   [1920, 1080],

@@ -12,7 +12,7 @@ import { useGuests, type GuestsNow } from "./context";
 import type { Choices, Made } from "./links";
 import { MadeLink } from "./MadeLink";
 import { noteName, usedNames } from "./names";
-import { guide, linksSetting, obstacleOf, opensFor, type Obstacle } from "./words";
+import { guide, obstacleOf, opensFor, type Obstacle } from "./words";
 
 const formId = "share-session";
 
@@ -109,7 +109,7 @@ function Help({
     }
     share(null);
     if (help === "connect") openSettings("connections");
-    else openSettings("hub", help === "go on" ? linksSetting : undefined);
+    else openSettings(help === "go on" ? "hub-guests" : "hub");
   };
   return (
     <Button variant="primary" onClick={() => void act()}>
@@ -199,7 +199,7 @@ function Form({
             aria-label="Change who can open it"
             onClick={() => {
               share(null);
-              openSettings("hub", linksSetting);
+              openSettings("hub-guests");
             }}
           >
             Change
