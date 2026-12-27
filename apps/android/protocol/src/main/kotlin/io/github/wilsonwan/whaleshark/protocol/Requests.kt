@@ -27,6 +27,8 @@ sealed interface ApprovalSubject {
 /** The server takes what to do instead with a refusal. */
 const val SAY_INSTEAD = "say-instead"
 
+const val BACKGROUND_REQUESTS = "background-requests"
+
 /** The server continues one session by itself after its usage limit. */
 const val GO_ON = "go-on"
 
@@ -248,7 +250,8 @@ internal fun readRequestItem(f: Fields): ItemContent.Request {
     f.presentIf("instead", "instead" in f.json && choice?.allows == false)
     val instead =
         f.optional("instead") { value, path -> readText(value, path, Limits.MAX_WRITTEN_LENGTH) }
-    return ItemContent.Request(id, details, outcome, choice, answers, trusted, instead)
+    val background = f.optional("background", ::readBoolean)
+    return ItemContent.Request(id, details, outcome, choice, answers, trusted, instead, background)
 }
 
 sealed interface Answer {

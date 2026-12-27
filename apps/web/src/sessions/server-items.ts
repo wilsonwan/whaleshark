@@ -65,6 +65,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         ...fields,
         kind: "request",
         request: item.request,
+        ...(item.background && { background: true }),
         details,
         outcome:
           details.kind === "secret" && item.outcome === "dismissed" ? "declined" : item.outcome,

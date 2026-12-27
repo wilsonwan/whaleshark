@@ -150,6 +150,7 @@ export type RequestItem = ItemFields & {
   kind: "request";
   /** The request's id. */
   request: string;
+  background?: boolean;
 } & RequestRecord;
 
 export const compactionStatuses = ["running", "done", "failed", "cancelled"] as const;

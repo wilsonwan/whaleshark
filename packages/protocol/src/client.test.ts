@@ -151,6 +151,7 @@ describe("client connection", () => {
           "answer-attachments",
           "question-limits",
           "say-instead",
+          "background-requests",
           "shared-projects",
           "side-chats",
           "quick-replies",

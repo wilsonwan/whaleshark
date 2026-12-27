@@ -7,6 +7,8 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import java.net.URI
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -505,6 +507,36 @@ class ConversationRulesTest {
         assertEquals(setOf("i0"), row.waiting)
         val sheet = waits.line(waits = true)
         assertEquals("Wants to run a, waiting for you", sheet.name)
+    }
+
+    @Test
+    fun aParallelCommandKeepsTheApprovalVisible() {
+        val waits = run(command.tool, ToolStatus.RUNNING)
+        val other = run(Tool.Command("b", none, null), ToolStatus.RUNNING)
+        val rows = rowsOf(waits, other, asks(ApprovalSubject.Command("a")))
+        val row = rows.shown(connected = true, works = true).single()
+        assertEquals("Wants to run a", stepsLine(row.steps, row.waiting).name)
+    }
+
+    @Test
+    fun aBackgroundApprovalLeavesTheForegroundCommandRunning() {
+        val change =
+            """{"session":"s","epoch":"e","previous":0,"seq":1,"items":[{
+                "id":"r","seq":1,"rev":1,"time":1,"kind":"request","background":true,
+                "request":"9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a","outcome":"open",
+                "details":{"kind":"approval","title":"Run a command","reason":null,
+                "subject":{"kind":"command","command":"make review"},
+                "choices":[{"id":"yes","label":"Allow","allows":true},
+                {"id":"no","label":"Deny","allows":false}]}}]}"""
+        val request =
+            readTimelineChange(Json.parseToJsonElement(change).jsonObject).items.single().content
+                as ItemContent.Request
+        assertEquals(RequestOutcome.OPEN, request.outcome)
+        for (text in listOf("pnpm test", "make review")) {
+            val step = run(Tool.Command(text, none, null), ToolStatus.RUNNING)
+            val row = rowsOf(step, request).first()
+            assertEquals("Running $text", stepsLine(row.steps, row.waiting).name)
+        }
     }
 
     @Test

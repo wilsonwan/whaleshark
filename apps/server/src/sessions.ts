@@ -5601,7 +5601,7 @@ export class Sessions implements ToolSessions {
     }
     let written: WrittenRequest;
     try {
-      written = this.#writeRequest(live, details, { folder, more, replacesFile });
+      written = this.#writeRequest(live, details, { folder, more, replacesFile, background });
     } catch {
       return this.#failTurn(live, turn, unshownRequestText);
     }
@@ -5665,7 +5665,11 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  #writeRequest(live: Live, given: RequestDetails, context?: RequestContext): WrittenRequest {
+  #writeRequest(
+    live: Live,
+    given: RequestDetails,
+    context?: RequestContext & { background?: true },
+  ): WrittenRequest {
     const details = this.#asked(live, given, context);
     const id = randomUUID();
     const at = this.#clock.now();
@@ -5675,7 +5679,13 @@ export class Sessions implements ToolSessions {
     live.timeline.commit(() => {
       seq = live.timeline.addNow(
         id,
-        { kind: "request", request: id, details, outcome: "open" },
+        {
+          kind: "request",
+          request: id,
+          details,
+          outcome: "open",
+          ...(context?.background && { background: true }),
+        },
         at,
       ).seq;
       next.seq = live.timeline.seq;

@@ -363,6 +363,7 @@ const requestItemFields = {
   request: requestIdSchema,
   details: requestDetailsSchema,
   outcome: z.enum(requestOutcomes),
+  background: z.boolean().optional(),
   choice: z.object({ label: boundedText(maxChoiceLabelLength), allows: z.boolean() }).optional(),
   /**
    * What the person said to do instead, on an approval they refused, when the agent took it as the

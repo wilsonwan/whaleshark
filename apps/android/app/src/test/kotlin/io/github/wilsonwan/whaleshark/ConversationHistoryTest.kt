@@ -608,6 +608,45 @@ class ConversationHistoryTest : ConversationFixture() {
         }
 
     @Test
+    fun aBackgroundApprovalKeepsTheCommandTimerVisible() = runTest {
+        val step =
+            command(1, "running", "first output").changed {
+                put("time", System.currentTimeMillis() - 30_000)
+            }
+        val machine = open(1, { step }) { change(conversation(state = "working")) }
+        await(hasText("Running step 1"))
+        val timer = compose.onNodeWithTag("worked", useUnmergedTree = true)
+        timer.assertIsDisplayed()
+        val approval = example(32).changed { put("background", true) }
+        machine.publish("s", approval)
+        machine.change(
+            conversation(state = "needs-you").sessionData {
+                putJsonObject("request") {
+                    put("id", approval.getValue("request"))
+                    put("kind", "approval")
+                    put("seq", 32)
+                    put("at", approval.getValue("time"))
+                }
+            }
+        )
+        settle()
+        await(hasTestTag("request"))
+        timer.assertIsDisplayed()
+        machine.publish("s", command(33, "running"))
+        settle()
+        await(hasText("Running step 33"))
+        machine.publish("s", command(33, "done", "second output").changed { put("rev", 34) })
+        settle()
+        await(hasTestTag("working") and hasText("Running step 1"))
+        compose.onAllNodesWithText("Running step 1").assertCountEquals(1)
+        timer.assertIsDisplayed()
+        compose.onNodeWithTag("working").performClick()
+        await(hasTestTag("steps-list"))
+        compose.onNodeWithTag("disclosure").performClick()
+        await(hasText("first output", substring = true))
+    }
+
+    @Test
     fun liveCommandDetailsStayAvailableInHistory() = runTest {
         val machine =
             open(300, { if (it == 300) command(it, "running") else row(it) }) {

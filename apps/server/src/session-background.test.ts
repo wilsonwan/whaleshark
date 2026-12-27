@@ -26,6 +26,7 @@ import {
   Sessions,
   stopTimeoutMs,
 } from "./sessions.ts";
+import { commandTool, runningCommand } from "./sessions-test-support.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import {
   MemoryProcesses,
@@ -163,7 +164,7 @@ const asks = (key: string): AdapterEvent => ({
     kind: "approval",
     title: "Run a command",
     reason: null,
-    subject: { kind: "command", command: "make" },
+    subject: { kind: "command", command: "make review" },
     choices: [
       { id: "allow", label: "Allow", allows: true },
       { id: "deny", label: "Deny", allows: false },
@@ -313,7 +314,18 @@ test("a request of the background stays open over the end and the start of a tur
   h.done();
   expect(h.data(id)).toMatchObject({ state: "needs-you", request: { kind: "approval" } });
   await h.send(id, "more");
+  h.report({
+    type: "item-added",
+    key: "tests",
+    content: { ...runningCommand, tool: { ...commandTool, command: "pnpm test" } },
+  });
+  h.clock.advance(30_000);
   expect(h.data(id).state).toBe("needs-you");
+  expect(h.items(id).find((item) => item.kind === "request")).toMatchObject({
+    outcome: "open",
+    background: true,
+  });
+  expect(h.items(id).find((item) => item.kind === "tool")).toMatchObject({ status: "running" });
   h.report({ type: "request-withdrawn", key: "a" });
   expect(h.data(id)).toMatchObject({ state: "working", request: null });
   h.done();
