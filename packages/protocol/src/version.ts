@@ -109,6 +109,7 @@ export const changedSettingsFeature = "changed-settings";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
+export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
 
 /**
@@ -123,6 +124,7 @@ export const supportedFeatures: readonly string[] = [
   "dictation-engines",
   "checked-word-edits",
   voiceRepliesFeature,
+  questionFieldStartFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",
@@ -400,6 +402,7 @@ export const serverFeatures: readonly string[] = [
   "dictation-engines",
   "checked-word-edits",
   voiceRepliesFeature,
+  questionFieldStartFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",

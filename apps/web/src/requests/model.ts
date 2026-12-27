@@ -87,6 +87,7 @@ export interface QuestionOption {
 /** A question with no options takes a written answer only. */
 export type Question = {
   text: string;
+  fieldStart?: number | undefined;
   header: string | null;
   multiple: boolean;
 } & (

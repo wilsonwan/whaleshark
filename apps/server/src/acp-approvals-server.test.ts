@@ -269,8 +269,8 @@ describe("questions in full access with Antigravity", () => {
       kind: "question",
       questions: [
         {
-          header: "Choose the finish",
-          text: "Colour",
+          header: null,
+          text: "Choose the finish\nColour",
           multiple: false,
           options: [{ label: "Red" }, { label: "Blue" }],
         },

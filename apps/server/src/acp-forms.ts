@@ -5,6 +5,7 @@ import {
   maxQuestions,
   maxWrittenLength,
   maxQuestionHeaderLength,
+  maxQuestionTextLength,
   questionsSchema,
   type Question,
   type QuestionAnswer,
@@ -131,10 +132,14 @@ export function formOf(params: Fields, clean: TextCleaner) {
     if (typeof title !== "string" || (description != null && typeof description !== "string"))
       return;
     const text = formText(description ? `${title}\n${description}` : title, clean);
-    if (!title.trim() || text === undefined) return;
+    if (!title.trim() || text === undefined || !fitsText(text, maxQuestionTextLength)) return;
+    const prompt = !fields.length && heading !== text ? heading : "";
+    const room = maxQuestionTextLength - Array.from(text).length - 1;
+    const prefix = prompt && room > 1 ? `${clean.cut(prompt, room)}\n` : "";
     questions.push({
-      text,
-      header: !fields.length && heading ? clean.cut(heading, maxQuestionHeaderLength) : null,
+      text: prefix + text,
+      ...(prefix && { fieldStart: prefix.length }),
+      header: prompt && !prefix ? clean.cut(prompt, maxQuestionHeaderLength) : null,
       multiple: field.type === "array",
       written: !field.options.length,
       options: field.options.map(({ label }) => ({ label, description: null })),

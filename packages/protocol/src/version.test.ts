@@ -20,6 +20,7 @@ describe("compatibility", () => {
       "dictation-engines",
       "checked-word-edits",
       "voice-replies",
+      "question-field-start",
       "audio-attachments",
       "favorites",
       "read-aloud",
