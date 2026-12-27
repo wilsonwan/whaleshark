@@ -929,26 +929,29 @@ test.each([
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
-test("a stopped server without its service offers the same release again", async () => {
-  const report = {
-    ...available,
-    current: carriedServer.version,
-    system: { ...system, tools: [...system.tools], service: false },
-  };
-  const install = vi
-    .fn<DesktopSetup["install"]>()
-    .mockResolvedValue({ ok: false, message: "Download failed", report });
-  const { user, api } = remoteSetup(
-    report,
-    { state: "not-running", connectedBefore: false },
-    { install },
-  );
-  await user.click(await screen.findByRole("button", { name: "Install the server" }));
-  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId);
-  await screen.findByText("Download failed");
-  await user.click(screen.getByRole("button", { name: "Try again" }));
-  expect(install).toHaveBeenCalledTimes(2);
-});
+test.each([carriedServer.version, "1.0.0"])(
+  "a stopped server without its service can reinstall over %s",
+  async (current) => {
+    const report = {
+      ...available,
+      current,
+      system: { ...system, tools: [...system.tools], service: false },
+    };
+    const install = vi
+      .fn<DesktopSetup["install"]>()
+      .mockResolvedValue({ ok: false, message: "Download failed", report });
+    const { user, api } = remoteSetup(
+      report,
+      { state: "not-running", connectedBefore: false },
+      { install },
+    );
+    await user.click(await screen.findByRole("button", { name: "Install the server" }));
+    expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId);
+    await screen.findByText("Download failed");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(install).toHaveBeenCalledTimes(2);
+  },
+);
 
 test("only the exact release can restore a missing target", () => {
   const report = {

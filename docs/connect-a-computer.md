@@ -99,6 +99,9 @@ If it says **This build of the app carries no server release**,
 If you see **The server stops when you log out**, press **Keep it running**. The server then keeps
 running when you are away.
 
+If you removed the server service, press **Install the server** to set it up again. This also works
+if you have updated the app since then.
+
 Later the app also keeps that server new. See
 [Updates of the server](connect-your-phone.md#updates-of-the-server).
 

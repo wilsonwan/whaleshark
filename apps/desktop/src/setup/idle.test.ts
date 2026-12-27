@@ -822,13 +822,13 @@ test("disconnect dismisses a Windows setup question and ends its process before 
   prompts.close();
 });
 
-test("retry restores the missing service for the carried release", async () => {
+test.each(["2.0.0", "1.0.0"])("install restores the missing service over %s", async (current) => {
   const { setup, spawned, finish, facts } = await remoteSetup(false, true);
   const installed = facts.replace("1.0.0", "2.0.0");
   expect(f.registry.target(entry.id)!.connection.state.state).toBe("not-running");
   const task = setup.invoke("install", entry.id);
   await advance();
-  await finish(installed.replace("service=yes", "service=no"));
+  await finish(facts.replace("1.0.0", current).replace("service=yes", "service=no"));
   expect(spawned.at(-1)!.child.written[0]!.toString().includes("STEP download")).toBe(true);
   await finish("STAGED /temporary\n");
   expect(spawned.at(-1)!.child.written[0]!.toString()).toContain(
