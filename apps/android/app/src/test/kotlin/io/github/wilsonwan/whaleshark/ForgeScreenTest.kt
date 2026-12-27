@@ -26,7 +26,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
-class ForgeScreenTest : ShellFixture() {
+class ForgeScreenTest : ComputersFixture() {
     private suspend fun TestScope.browser(
         reviewRequests: Boolean = false,
         revert: Boolean = false,
@@ -1859,6 +1859,100 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
+    fun newIssueRetriesItsOwnListAfterTheOverviewLoaded() = runTest {
+        val fake = browser()
+        issues(false)
+        loaded("forge-row-41")
+        fake.failNext("forge.issues", "unavailable", "Could not load issues.")
+        tap("forge-new")
+        loaded("retry-LIST")
+        compose.onNodeWithText("Could not load issues.").assertIsDisplayed()
+        tap("retry-LIST")
+        loaded("write-title")
+    }
+
+    @Test
+    fun cancellingNewIssueWhileCheckingTheAccountKeepsTheOverview() = runTest {
+        cancelWhileLoading(browser())
+    }
+
+    @Test
+    @Config(qualifiers = "w1200dp-h800dp")
+    fun cancellingNewIssueOnWideScreenKeepsTheOverview() = runTest {
+        cancelWhileLoading(browser())
+    }
+
+    @Test
+    @Config(qualifiers = "w1200dp-h800dp")
+    fun cancellingNewIssueBesideAnIssueKeepsTheOverview() = runTest {
+        cancelWhileLoading(browser(), openIssue = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w1200dp-h800dp")
+    fun newIssueReplacesTheProjectPage() = runTest {
+        val fake = browser()
+        fake.failNext("forge.issues", "no_remote", "This repository has no remote.")
+        issues(false)
+        loaded("forge-add")
+        tap("forge-add")
+        loaded("projects")
+        val gate = fake.hold("forge.account")
+        tap("forge-new")
+        flush()
+        tag("loading-ACCOUNT").assertIsDisplayed()
+        tag("projects").assertDoesNotExist()
+        gate.complete(Unit)
+        loaded("write-title")
+    }
+
+    @Test
+    fun cancellingNewIssueOnAnotherComputerKeepsTheOverview() = runTest {
+        val machines =
+            computers(
+                "a" to listOf(FakeMachine.project()),
+                "b" to listOf(FakeMachine.project("other", "Other")),
+            )
+        openForgeList()
+        flush()
+        cancelWhileLoading(machines.getValue("a"), machines.getValue("b"))
+    }
+
+    private fun TestScope.cancelWhileLoading(
+        fake: FakeMachine,
+        other: FakeMachine? = null,
+        openIssue: Boolean = false,
+    ) {
+        val page = fake.forge.example("issues")
+        val row = page.getValue("items").jsonArray.first().jsonObject
+        fake.forge.enqueue(
+            "issues",
+            page.changed {
+                put("items", JsonArray((1..50).map { n -> row.changed { put("number", n) } }))
+                put("total", 50)
+                put("next", JsonNull)
+            },
+        )
+        issues(false)
+        if (openIssue) {
+            tag("forge-rows").performScrollToNode(hasTestTag("forge-row-1"))
+            tap("forge-row-1")
+            loaded("forge-title")
+        }
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-row-45"))
+        tag("forge-row-45").assertIsDisplayed()
+        val gate = (other ?: fake).hold("forge.account")
+        tap("forge-new")
+        if (other != null) tap("forge-project-other")
+        loaded("loading-ACCOUNT")
+        tap("cancel-create")
+        gate.complete(Unit)
+        flush()
+        tag("forge-row-45").assertIsDisplayed()
+        tag("write-title").assertDoesNotExist()
+    }
+
+    @Test
     fun newIssueWithMetadataPreviewAndBothWarnings() = runTest {
         val fake = browser()
         issues(false)
@@ -2272,9 +2366,7 @@ class ForgeScreenTest : ShellFixture() {
         sessions.cancel()
     }
 
-    @Test
-    fun screenBoundsDraftSlotsAndLeavesInterveningTextAlone() = runTest {
-        val fake = browser()
+    private fun TestScope.fillDraftSlots() {
         issues()
         val store = shell.machines.value!!.single().sessions!!.forge.store!!
         for (i in 1..32) {
@@ -2288,6 +2380,27 @@ class ForgeScreenTest : ShellFixture() {
             store.update(form, form.copy(body = "Draft $i"))
             store.cancelForm()
         }
+    }
+
+    @Test
+    fun newIssueOffersToFreeADraftSlot() = runTest {
+        browser()
+        fillDraftSlots()
+        tap("back")
+        loaded("forge-new")
+        tap("forge-new")
+        flush()
+        compose.onNodeWithText("All 32 draft slots are in use").assertIsDisplayed()
+        tap("discard-0")
+        loaded("forge-new")
+        tap("forge-new")
+        loaded("write-title")
+    }
+
+    @Test
+    fun screenBoundsDraftSlotsAndLeavesInterveningTextAlone() = runTest {
+        val fake = browser()
+        fillDraftSlots()
         op("write-EDIT")
         compose.onNodeWithText("All 32 draft slots are in use").assertExists()
         tag("write-back").assertTextContains("Cancel")
