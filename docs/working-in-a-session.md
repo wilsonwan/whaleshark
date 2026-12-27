@@ -112,7 +112,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
-  **Jump to latest** takes you to the end.
+  **Jump to latest** takes you to the end. If you’re reading older messages, new replies
+  stay unread until you reach the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.

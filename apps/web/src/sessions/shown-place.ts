@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
-import { openSession, subscribeHistory, viewVisit } from "./open";
+import { subscribeHistory, viewVisit, visitSession } from "./open";
 
 /** The place that the conversation of a session is to go to. */
 export interface ShownPlace {
@@ -33,7 +33,7 @@ function subscribe(listener: () => void) {
 
 /** Opens a session at an item of its conversation. */
 export function openSessionAt(source: SessionSource, session: Session, seq: number) {
-  openSession(source, session, () => set({ session: session.id, seq }));
+  visitSession(source, session.id, () => set({ session: session.id, seq }));
 }
 
 export function showAnswer(session: string, seq: number, answer: string) {
