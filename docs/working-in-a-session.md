@@ -202,6 +202,9 @@ waits, the send fails or the message waits for a connection.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
+If Pi reaches the model's output limit, you can still read the partial reply. Queued messages
+wait until a turn finishes successfully.
+
 Messages that wait are rows above the message box.
 
 - Press a row to change its text. It keeps its place.

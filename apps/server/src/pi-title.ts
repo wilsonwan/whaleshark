@@ -97,8 +97,7 @@ export async function piTitle(
         (record.type === "message_end" &&
           fields(record.message) &&
           record.message.role === "assistant" &&
-          record.message.stopReason !== "stop" &&
-          record.message.stopReason !== "length")
+          record.message.stopReason !== "stop")
       )
         fail();
     } catch {

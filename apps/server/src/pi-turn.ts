@@ -238,7 +238,9 @@ export class PiTurn {
     this.#assistantError =
       message.stopReason === "error"
         ? piError(message.errorMessage, this.#output.clean, "Pi could not finish the turn.")
-        : undefined;
+        : message.stopReason === "length"
+          ? "Pi reached the model's output limit."
+          : undefined;
     if (message.errorMessage !== undefined && typeof message.errorMessage !== "string")
       return false;
     if (!Array.isArray(message.content)) return false;

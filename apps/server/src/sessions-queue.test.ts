@@ -6,6 +6,7 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { AttachmentStore } from "./attachments/store.ts";
+import { fixture as piFixture } from "./pi-fixture.ts";
 import { modeSwitchMs } from "./sessions.ts";
 import {
   setup,
@@ -390,6 +391,28 @@ describe("the follow-up queue", () => {
       expect(last().turns).toEqual(["go", "one", "two"]);
       expect(userTexts(context, id)).toEqual(["go", "one", "two"]);
       expect(summary(context, id)).toEqual({ count: 0, version: 4 });
+    });
+
+    test("a reply cut short by Pi's output limit leaves the follow-up queued", async () => {
+      const context = setup({ agent: "pi" });
+      const id = await context.running();
+      queueSend(context, id, "next");
+      const pi = piFixture();
+      pi.running();
+      pi.send({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          stopReason: "length",
+          content: [{ type: "text", text: "Partly" }],
+        },
+      });
+      pi.settle();
+      for (const event of pi.events) context.report(event);
+      await tick();
+      expect(queueOf(context, id).map(({ text }) => text)).toEqual(["next"]);
+      expect(context.state(id)).toBe("error");
+      expect(context.last().turns).toEqual(["go"]);
     });
 
     test.each(otherEndings)(
