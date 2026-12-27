@@ -1,4 +1,4 @@
-import { savedSettingsFeature } from "@whaleshark/protocol";
+import { useFollowUpDelivery } from "../delivery";
 import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
 import { withNotes, joinExcerpts } from "./excerpts";
@@ -26,7 +26,6 @@ import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
-  hasFeature,
   mayHaveArrived,
   newKey,
   useConnection,
@@ -196,15 +195,14 @@ export function Composer({
     if (gone) showPending();
   }, [entries]);
 
-  const [waitForEnd] = useSavedSetting("sessions.waitForEnd");
+  const followUp = useFollowUpDelivery(connection, capabilities.steer);
   const canChoose = running && !replaces && capabilities.steer;
-  const wait =
-    waitForEnd &&
-    (hasFeature(connection, savedSettingsFeature) ||
-      (connection.source === "server" && connection.lastFeatures?.includes(savedSettingsFeature)));
-  const enterDelivery: Delivery =
-    !running || replaces ? "start" : canChoose && !wait ? "steer" : "queue";
-  const alternate: Delivery = replaces ? "start" : canChoose && wait ? "steer" : "queue";
+  const enterDelivery: Delivery = !running || replaces ? "start" : followUp;
+  const alternate: Delivery = replaces
+    ? "start"
+    : canChoose && followUp === "queue"
+      ? "steer"
+      : "queue";
   usePredictionDismissals();
   const predicted =
     text || chips.length || replaces || dictation || taking || conversing || offline || archived

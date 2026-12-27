@@ -1,3 +1,4 @@
+import { useFollowUpDelivery } from "../delivery";
 import { Mic, MicOff, Pause, Play, X } from "lucide-react";
 import {
   useEffect,
@@ -25,6 +26,7 @@ import {
 import { currentView, getHistory } from "../history";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
+  useConnection,
   useSource,
   type AgentCapabilities,
   type SessionSource,
@@ -340,8 +342,9 @@ export function ConversationPanel({
   onClosed: () => void;
 }) {
   const source = useSource();
-  const latest = useRef({ steer, onSent });
-  latest.current = { steer, onSent };
+  const followUp = useFollowUpDelivery(useConnection(), steer);
+  const latest = useRef({ followUp, onSent });
+  latest.current = { followUp, onSent };
   const read = (startedHere: boolean): Setting => {
     const find = () => source.getState()?.sessions.find((item) => item.id === id);
     const current = find();
@@ -357,13 +360,9 @@ export function ConversationPanel({
           if (blocked) return blocked;
           if (now.worktree && now.worktree.state !== "ready")
             return "The worktree is not ready yet.";
-          const { steer, onSent } = latest.current;
+          const { followUp, onSent } = latest.current;
           onSent();
-          const outcome = await source.send(
-            id,
-            text,
-            agentRunning(now) ? (steer ? "steer" : "queue") : "start",
-          );
+          const outcome = await source.send(id, text, agentRunning(now) ? followUp : "start");
           return outcome.ok ? null : outcome.failure.message;
         },
         async answer(request, answer) {

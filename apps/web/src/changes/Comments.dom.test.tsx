@@ -1,8 +1,19 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import { writeSavedSetting } from "../saved-settings";
 import { startWithEdits } from "../test/git";
 import { commentsOf, SessionComments } from "./comments";
 import { resetComments } from "./index";
+
+test("line comments wait for the end when selected", async () => {
+  writeSavedSetting("sessions.waitForEnd", true);
+  const { user, send, show } = await startWithEdits("working");
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Name it{Enter}");
+  await user.click(within(panel).getByRole("button", { name: "Send 1 comment" }));
+  expect(send).toHaveBeenCalledWith("s1", expect.any(String), "queue");
+});
 
 test("comments on lines wait, can be changed, removed and brought back, and go to the session in one message", async () => {
   const { user, send, show } = await startWithEdits();
