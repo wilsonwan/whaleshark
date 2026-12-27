@@ -117,7 +117,7 @@ test("deleting one archived conversation keeps the folder, branch, worktree and 
     ["autoArchive/" + session, "null"],
     ["discarded-message:" + JSON.stringify([session, "message"]), session],
   ] as const;
-  const written = new DatabaseSync(join(dataDir, "server.db"));
+  const written = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
   for (const row of kept)
     written.prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)").run(...row);
   written.close();
