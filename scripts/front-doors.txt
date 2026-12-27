@@ -406,8 +406,6 @@ history/history.ts <- new-session/NewSessionView.dom.test.tsx
 history/history.ts <- new-session/propose.ts
 history/history.ts <- new-session/start.ts
 history/history.ts <- notifications/Notifications.dom.test.tsx
-history/history.ts <- notifications/Notifications.tsx
-history/history.ts <- notifications/watch.ts
 history/history.ts <- pages/Visuals.dom.test.tsx
 history/history.ts <- palette/steps.tsx
 history/history.ts <- permissions/ModePicker.dom.test.tsx
