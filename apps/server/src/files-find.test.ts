@@ -294,10 +294,14 @@ describe("the limits of a listing", () => {
     expect(maxListedBytes).toBe(32 * 1024 * 1024);
   });
 
-  test("Git's listing reads at most 200,000 paths, and is not complete past them", async () => {
+  test("Git stops at the first path past 200,000, before a delayed failure", async () => {
     const h = harness(
       withGitScript(
-        `case "$*" in *--stage*) awk 'BEGIN { for (i = 1; i <= ${maxListedPaths + 1}; i++) printf "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\\tf%d\\n", i }' | tr '\\n' '\\0'; exit 0;; *--others*) exit 0;; esac`,
+        `case "$*" in *--stage*)
+          awk 'BEGIN { for (i = 1; i <= ${maxListedPaths + 1}; i++) printf "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\\tf%d\\n", i }' | tr '\\n' '\\0'
+          sleep 2
+          exit 3;;
+        *--others*) exit 0;; esac`,
       ),
     );
     const { listing, fellBack } = listingOf(h);
