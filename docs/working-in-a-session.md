@@ -783,6 +783,9 @@ You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.
 
+On your phone, tap a computer below the search box to search only that computer. Tap **All**
+to search every computer again.
+
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
 order and `timeout` anywhere in the message. Open a result to go straight to the message. Scroll up
 or down to read what came before or after it. If a match takes you to a question that ended without
