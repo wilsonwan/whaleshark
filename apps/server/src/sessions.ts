@@ -6710,6 +6710,17 @@ export class Sessions implements ToolSessions {
     return this.#find(id)?.restsAfterOwnTurn ?? false;
   }
 
+  personOnlyQuestion(id: string, request: string): boolean {
+    const live = this.#find(id);
+    return (
+      !!live &&
+      scopesOf(live).some(({ requests }) => {
+        const open = requests.get(request);
+        return open?.kind === "question" && open.personOnly;
+      })
+    );
+  }
+
   resumeQueue(id: string): void {
     const live = this.#sessions.get(id);
     if (

@@ -19,6 +19,7 @@ import { MissionStore } from "./store.ts";
 type MissionMethod = Extract<keyof typeof methodNames, string>;
 const methodNames = {
   "savedSettings.put": 1,
+  "notifications.subscribe": 1,
   "hub.follow": 1,
   "projects.remove": 1,
   "missions.create": 1,
@@ -576,15 +577,53 @@ test("a full conversation is replaced behind the same chat, never while the agen
   expect(h.data(chief)).toMatchObject({ context: null, state: "working", mission: { id } });
 });
 
-test("the person is told only when work stands still because of them, or the goal is reached", async () => {
-  const h = setup();
+function listen(h: ReturnType<typeof setup>) {
   h.peer.request(900, "notifications.subscribe", {});
-  const told = () =>
+  return () =>
     h.peer.sent.flatMap((message) =>
       message.type === "event" && message.name === "notifications.sent"
         ? [(message.data as { notification: { session: string; cause: string } }).notification]
         : [],
     );
+}
+
+test("a worker’s child notifies the person only for a question the worker cannot answer", async () => {
+  const h = setup();
+  const told = listen(h);
+  const { chief } = await begin(h);
+  const [one] = await addParts(h, chief, "One");
+  const worker = await launchPart(h, chief, one!);
+  const { session } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "Review" },
+    worker,
+  );
+  await settle();
+  const child = session.id;
+  h.report(child, { type: "request", key: "ordinary", details: question });
+  await settle();
+  expect(told()).toEqual([]);
+  const answer = (request: string) =>
+    h.sessions.answer({
+      session: child,
+      request,
+      answer: { kind: "question", answers: [{ chosen: [], written: "Blue" }] },
+    });
+  answer(h.data(child).request!.id);
+  await settle();
+  h.report(child, { type: "request", key: "person", details: question, personOnly: true });
+  await settle();
+  const request = h.data(child).request!.id;
+  expect(told()).toMatchObject([
+    { session: child, cause: "needs-you", request: { kind: "question", id: request } },
+  ]);
+  answer(request);
+  expect((await h.ask("notifications.subscribe", {})).notifications).toEqual([]);
+});
+
+test("the person is told only when work stands still because of them, or the goal is reached", async () => {
+  const h = setup();
+  const told = listen(h);
   const { id, chief } = await begin(h);
   const [one] = await addParts(h, chief, "One", "Two");
   const session = await launchPart(h, chief, one!);

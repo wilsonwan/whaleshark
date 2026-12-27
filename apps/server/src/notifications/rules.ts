@@ -11,6 +11,7 @@ export function notificationFor(
   now: number,
   standing?: Pick<Notification, "request" | "cause">,
   own = false,
+  personOnlyQuestion?: (session: string, request: string) => boolean,
 ) {
   const before = previous?.data;
   const { state, unread, archivedAt, request, snoozedUntil, mission } = current.data;
@@ -25,7 +26,9 @@ export function notificationFor(
       state === "needs-you" &&
       request &&
       (before.state !== "needs-you" || before.request?.id !== request.id) &&
-      !(mission?.part && request.kind === "question")
+      (!mission?.part ||
+        request.kind !== "question" ||
+        (current.data.parent && personOnlyQuestion?.(current.id, request.id)))
     ) {
       return { cause: "needs-you", request: { id: request.id, kind: request.kind } } as const;
     }

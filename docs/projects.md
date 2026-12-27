@@ -52,9 +52,9 @@ The sessions of a project stand only inside it, not among your own sessions. Sea
 
 ## When it needs you
 
-A project that needs you has an amber mark in the sidebar. You get a notice only when work stands
-still because of you, or when the goal is reached. While something waits for you, the coordinator goes
-on with the other parts.
+A project that needs you has an amber mark in the sidebar. You get a notice when work needs your
+help or the project reaches its goal. If a subagent asks a question only you can answer, you get
+a notice right away. The coordinator can keep working on other parts while you decide.
 
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
 those sessions, but you cannot restart them.
