@@ -414,7 +414,7 @@ class ComposerTest : ConversationFixture() {
         machine.connect()
         settle()
         tag("choice-0").assertIsEnabled()
-        assertEquals(1, machine.params("timeline.subscribe").size)
+        assertEquals(2, machine.params("timeline.subscribe").size)
         assertTrue(machine.params("sessions.answer").isEmpty())
     }
 }

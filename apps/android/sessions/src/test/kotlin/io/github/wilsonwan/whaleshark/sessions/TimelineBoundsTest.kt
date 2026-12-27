@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.sessions
 
 import io.github.wilsonwan.whaleshark.protocol.Cursor
+import io.github.wilsonwan.whaleshark.protocol.GoingBack
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.encodedBytes
 import io.github.wilsonwan.whaleshark.protocol.fetchTimeline
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -62,11 +64,17 @@ class TimelineBoundsTest {
         assertFalse(store.view.current || store.view.older)
         assertEquals(Cursor(machine.epoch, 1011), store.view.cursor)
         assertEquals(1, machine.unsubscribes.size)
+        machine.restart()
+        settle()
+        assertEquals((1L..1000L).toList(), store.view.items.map { it.seq })
+        assertTrue(store.view.detached)
+        assertEquals(1011L, store.view.newerUntil)
         machine.drop()
         machine.connect()
         settle()
         assertTrue(store.view.detached)
-        assertEquals(1, machine.subscribes.size)
+        assertEquals(3, machine.subscribes.size)
+        assertEquals(3, machine.unsubscribes.size)
         store.returnToLatest()
         settle()
         assertFalse("cursor" in machine.subscribes.last())
@@ -93,6 +101,50 @@ class TimelineBoundsTest {
         settle()
         assertEquals((1L..1000L).toList(), store.view.items.map { it.seq })
         assertEquals(1, machine.unsubscribes.size)
+    }
+
+    @Test
+    fun restartingWhileDetachedKeepsTheReaderBetweenPages() = runTest {
+        val machine = fake(rows = (1..1100).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        repeat(20) {
+            store.loadOlder()
+            settle()
+        }
+        assertTrue(store.view.detached)
+        val history = store.view.items
+        machine.restart()
+        settle()
+        assertTrue(store.view.detached)
+        assertEquals(history, store.view.items)
+        assertEquals(2, machine.unsubscribes.size)
+        assertEquals(51L, store.view.items.first().seq)
+        store.loadOlder()
+        settle()
+        assertEquals(1L, store.view.items.first().seq)
+        store.loadNewer()
+        settle()
+        assertEquals(1050L, store.view.items.last().seq)
+        assertEquals(machine.epoch, store.view.cursor?.epoch)
+    }
+
+    @Test
+    fun aShorterConversationWhileDetachedStopsNewerPaging() = runTest {
+        val machine = fake(rows = (1..1050).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        repeat(20) {
+            store.loadOlder()
+            settle()
+        }
+        assertTrue(store.view.detached)
+        machine.call("sessions.goBack", GoingBack.goBack("s", "item-990").params)
+        store.loadNewer()
+        settle()
+        assertTrue(store.view.current && !store.view.loadingOlder)
+        assertNull(store.view.newerUntil)
+        assertEquals(989L, store.view.items.last().seq)
     }
 
     @Test

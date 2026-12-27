@@ -97,6 +97,11 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         }
     }
 
+    private suspend fun refreshHistory() {
+        val store = machine.timeline.value ?: return
+        if (store.session == session && store.snapshot.value.detached) store.returnToLatest()
+    }
+
     private fun change(
         undoes: Boolean,
         answer: LostFilesAnswer?,
@@ -108,6 +113,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             val files = result.lost
             if (files == null) {
                 stopWaiting()
+                refreshHistory()
                 done()
             } else
                 question = LostFilesQuestion(undoes, files) { change(undoes, it, ask, lost, done) }
@@ -162,6 +168,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         unanswered =
             machine.scope.launch {
                 val listed = listedWithout(item) ?: return@launch
+                refreshHistory()
                 snapshotFlow { machine.drafts.protected(key) || newerStep() }.first { !it }
                 take(listed.lastOrNull())
                 if (box?.failure == failure.displayMessage()) box.failure = null
