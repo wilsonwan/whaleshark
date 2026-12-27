@@ -141,6 +141,9 @@ internal fun File.draftFiles() =
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
 
+    fun proofs(machine: String) =
+        folder.resolve("proofs").resolve(draftFileName(DraftKey(machine, null)))
+
     private fun file(key: DraftKey) = folder.resolve(draftFileName(key))
 
     private val exchange

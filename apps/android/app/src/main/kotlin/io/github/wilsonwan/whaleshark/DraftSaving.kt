@@ -15,16 +15,20 @@ internal class DraftSaving {
     var failed by mutableStateOf(false)
         private set
 
+    suspend fun save(saveLatest: suspend () -> Unit) {
+        failed =
+            try {
+                saveLatest()
+                false
+            } catch (_: IOException) {
+                true
+            }
+    }
+
     suspend fun keep(changes: Flow<*>, saveLatest: suspend () -> Unit) {
         changes.conflate().collect {
             do {
-                failed =
-                    try {
-                        saveLatest()
-                        false
-                    } catch (_: IOException) {
-                        true
-                    }
+                save(saveLatest)
                 delay(if (failed) RETRY_PAUSE else SAVE_PAUSE)
             } while (failed)
         }
