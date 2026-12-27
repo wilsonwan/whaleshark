@@ -70,8 +70,7 @@ internal data class HomeRow(
 private val spaces = Regex("\\s+")
 
 internal fun HomeRow.match(query: String, extended: Boolean): HomeRow? {
-    val inTitle = row.title.contains(query, ignoreCase = true)
-    if (!extended) return takeIf { inTitle }
+    if (!extended) return takeIf { row.title.contains(query, ignoreCase = true) }
     val search = row.session.search
     val branch = search?.branch
     val links = search?.links.orEmpty()
@@ -83,16 +82,17 @@ internal fun HomeRow.match(query: String, extended: Boolean): HomeRow? {
             return copy(reason = it.label(), exact = true)
         }
     if (branch.equals(query, ignoreCase = true)) return copy(reason = branch, exact = true)
-    if (inTitle) return this
     val words = query.split(spaces)
     fun String.holds() = words.all { contains(it, ignoreCase = true) }
+    val title = row.session.title.ifEmpty { row.title }
+    if (title.holds()) return this
     if (branch != null && branch.holds()) return copy(reason = branch)
     links
         .find { it.title.holds() }
         ?.let {
             return copy(reason = it.label())
         }
-    return if (row.project.holds()) copy(reason = row.project) else null
+    return if ("$title ${row.project}".holds()) copy(reason = row.project) else null
 }
 
 internal fun searchResults(active: List<HomeRow>, archived: List<HomeRow>) =
