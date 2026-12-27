@@ -370,7 +370,11 @@ export class AcpRequests {
       details: content.details,
       ...(pending.kind === "question" && {
         personOnly: true,
-        answerLimits: pending.fields.map((field) => ({ numeric: field.type === "number" })),
+        answerLimits: pending.fields.map(({ type, minItems, maxItems }) => ({
+          numeric: type === "number",
+          minItems,
+          maxItems,
+        })),
       }),
     });
   }
