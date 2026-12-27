@@ -176,6 +176,15 @@ class SuggestionListTest : ConversationFixture() {
     }
 
     @Test
+    fun incompleteMentionSearchCannotRuleOutMatches() = runTest {
+        open(0) { foundFiles = fileReply(complete = false) }
+        message.performClick().performTextInput("@settings")
+        settle()
+        text("Not every file was searched.").assertExists()
+        text("No file matches.").assertDoesNotExist()
+    }
+
+    @Test
     fun fileProgressHiddenMarksAndIncompleteSearchLeadToAnOrdinaryMessage() = runTest {
         val fake =
             open(0) {

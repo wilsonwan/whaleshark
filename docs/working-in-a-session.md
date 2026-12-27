@@ -351,6 +351,7 @@ field. To look inside files for a single character on the phone, press **Search*
 On the web and desktop, while **Files** is open, results update when a turn ends or you return to
 the window. Choose **Files: Refresh** to update them at any time.
 
+If you see **Not every file was searched**, some file names may be missing from the results.
 If Files cannot search file names, press **Try again** to search the names again. Matching lines
 stay on screen.
 

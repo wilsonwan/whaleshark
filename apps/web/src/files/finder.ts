@@ -59,7 +59,7 @@ export function useFileMatches(open: boolean, fileMode: boolean, query: string) 
   const { paths, complete } = reply.value;
   return {
     paths: paths.slice(0, maxFindPaths),
-    message: paths.length ? "" : "No file matches.",
+    message: paths.length || !complete ? "" : "No file matches.",
     incomplete: !complete,
   };
 }

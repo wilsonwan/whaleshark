@@ -287,6 +287,17 @@ describe("browsing", () => {
   const ordinary = () =>
     screen.getByRole<HTMLInputElement>("combobox", { name: "Search sessions and commands" });
 
+  test("Go to file warns when an incomplete search finds nothing", async () => {
+    const { source, user } = setup({});
+    vi.spyOn(source, "findFiles").mockResolvedValue(ok({ paths: [], complete: false }));
+    await openSession("s1");
+    await shortcut("k", false);
+    await user.type(ordinary(), "Go to file");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Not every file was searched.")).toBeTruthy();
+    expect(screen.queryByText("No file matches.")).toBeNull();
+  });
+
   test("Go to file from the palette switches to an empty file field, then opens and reveals three levels", async () => {
     const path = "one/two/three/bad\n\u202e.txt";
     const { source, user, files } = setup({ [path]: { text: "inside" } });
@@ -634,6 +645,22 @@ describe("viewing and searching", () => {
     },
   );
 
+  test("a new search clears the old warning while a folder refresh is pending", async () => {
+    const { files } = await start({});
+    const folder = deferred<Awaited<ReturnType<FilesSource["list"]>>>();
+    files.list.mockReturnValueOnce(folder.promise);
+    await focusWindow();
+    files.find.mockResolvedValueOnce(ok({ paths: [], complete: false }));
+    type("settings.json");
+    await enter();
+    expect(screen.getByText("Not every file was searched.")).toBeTruthy();
+    fireEvent.focus(window);
+    expect(files.find).toHaveBeenLastCalledWith("s1", "settings.json", true);
+    expect(screen.queryByText("Not every file was searched.")).toBeNull();
+    expect(screen.getByText("Searching file names…")).toBeTruthy();
+    await act(async () => folder.resolve(ok(listing([]))));
+  });
+
   test("turn end keeps the focused match mounted while results refresh", async () => {
     const { source, files, user } = await start({ "a.ts": { text: "retry();\n".repeat(100) } });
     type("retry");
@@ -677,6 +704,28 @@ describe("viewing and searching", () => {
     await enter();
     expect(names().textContent).toBe("send.tssrc");
     expect(screen.queryByText("No results")).toBeNull();
+  });
+
+  test("an incomplete file name search cannot rule out matches", async () => {
+    const { files } = await start({});
+    files.find.mockResolvedValueOnce(ok({ paths: [], complete: false }));
+    type("settings.json");
+    await enter();
+    expect(screen.getByText("Not every file was searched.")).toBeTruthy();
+    expect(screen.queryByText("No results")).toBeNull();
+  });
+
+  test("an invalid expression leaves the current file name warning visible", async () => {
+    const { files } = await start({});
+    files.find.mockResolvedValueOnce(ok({ paths: ["[draft].txt"], complete: false }));
+    type("[");
+    await click(toggle("Regular expression"));
+    await enter();
+    expect(names().textContent).toContain("[draft].txt");
+    expect(screen.getByText("Invalid regular expression.")).toBeTruthy();
+    expect(screen.getByText("Not every file was searched.")).toBeTruthy();
+    type("next");
+    expect(screen.queryByText("Not every file was searched.")).toBeNull();
   });
 
   test("returning to a session resumes only the unfinished filename search", async () => {

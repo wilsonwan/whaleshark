@@ -157,6 +157,8 @@ export function useSuggestions(
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
   const known = useCommands(slash, { agent, target, reports });
   const files = useFiles(target, tooLong ? undefined : query);
+  const warning =
+    !slash && files?.ok && !files.value.complete ? "Not every file was searched." : null;
   const rows: Offer[] = [];
   let message: string | undefined;
   if (slash) {
@@ -172,7 +174,7 @@ export function useSuggestions(
     if (tooLong) message = "No file matches.";
     else if (!files) message = "Loading…";
     else if (!files.ok) message = files.failure.message;
-    else if (!rows.length) message = "No file matches.";
+    else if (!rows.length) message = warning ?? "No file matches.";
   }
   const shown = !!word && (rows.length > 0 || message !== undefined);
   const active = rows[index] === undefined ? 0 : index;
@@ -276,8 +278,8 @@ export function useSuggestions(
             <Row offer={offer} />
           </div>
         ))}
-        {!slash && files?.ok && !files.value.complete && (
-          <div className="px-2 py-1.5 text-small text-muted">Not every file was searched.</div>
+        {rows.length > 0 && warning && (
+          <div className="px-2 py-1.5 text-small text-muted">{warning}</div>
         )}
       </div>
     ),
