@@ -132,6 +132,12 @@ export class SharedVideo {
     this.#lagsSince = undefined;
     this.#video = this.#options.start({
       size: (size) => {
+        if (
+          this.#size &&
+          this.#video?.act &&
+          (this.#size.width !== size.width || this.#size.height !== size.height)
+        )
+          this.#options.interrupted();
         this.#size = size;
         for (const line of this.#lines) line.size(size);
       },

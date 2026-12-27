@@ -132,10 +132,20 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     /** Sends what the person does, while a stream runs. */
     @Volatile private var input: Pair<Connected, Long>? = null
 
+    private val fingers = DeviceInputs.Fingers()
+
+    @Synchronized
     fun act(frame: ByteArray) {
-        if (paused && !DeviceInputs.isTouchCancel(frame)) return
         val (connection, transfer) = input ?: return
-        machine.link.sendData(connection, transfer, frame)
+        if (!paused && fingers.accept(frame)) machine.link.sendData(connection, transfer, frame)
+    }
+
+    @Synchronized
+    private fun pauseInput() {
+        paused = true
+        val lifted = fingers.cancel()
+        val (connection, transfer) = input ?: return
+        for (frame in lifted) machine.link.sendData(connection, transfer, frame)
     }
 
     fun paste(text: String, failed: (String) -> Unit) {
@@ -159,7 +169,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     /** Nothing draws on [surface] any more once this returns. */
     fun hide(surface: Surface) {
         if (player.hide(surface) && still == null) {
-            if (!desktop) paused = true
+            if (!desktop) pauseInput()
             showing = false
         }
     }
@@ -305,7 +315,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
             } finally {
                 input = null
                 coroutineContext.cancelChildren()
-                if (!desktop && size != null) paused = true
+                if (!desktop && size != null) pauseInput()
                 if (desktop) {
                     withContext(NonCancellable) { pictures?.join() }
                     showing = false
@@ -323,12 +333,17 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     private fun draw(image: DeviceImage) {
         when (image) {
             DeviceImage.Pause -> {
-                paused = true
+                pauseInput()
                 showing = false
                 player.startOver()
             }
             is DeviceImage.Size -> {
-                size = image.screen ?: image
+                val next = image.screen ?: image
+                if (!desktop && size != null && size != next) {
+                    pauseInput()
+                    showing = false
+                }
+                size = next
                 player.resize(image)
             }
             is DeviceImage.Picture ->
@@ -352,7 +367,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                 }
             PlayerNote.RENEW -> answer(DeviceAnswers.renew())
             PlayerNote.TROUBLE -> {
-                if (!desktop) paused = true
+                if (!desktop) pauseInput()
                 simplify()
             }
         }

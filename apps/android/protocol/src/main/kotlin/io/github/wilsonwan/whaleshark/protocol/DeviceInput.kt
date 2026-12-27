@@ -60,8 +60,28 @@ object DeviceInputs {
             .place(y)
             .array()
 
-    fun isTouchCancel(frame: ByteArray) =
-        frame.firstOrNull() == TOUCH && frame.getOrNull(1)?.toInt() == TouchPhase.CANCEL.ordinal
+    class Fingers {
+        private val down = mutableMapOf<Byte, ByteArray>()
+
+        fun accept(frame: ByteArray): Boolean {
+            if (frame.firstOrNull() != TOUCH) return true
+            val finger = frame[2]
+            val phase = TouchPhase.entries[frame[1].toInt()]
+            if (phase != TouchPhase.DOWN && finger !in down) return false
+            if (phase == TouchPhase.UP || phase == TouchPhase.CANCEL) down.remove(finger)
+            else down[finger] = frame
+            return true
+        }
+
+        fun cancel(): List<ByteArray> {
+            val lifted =
+                down.values.map {
+                    it.copyOf().apply { this[1] = TouchPhase.CANCEL.ordinal.toByte() }
+                }
+            down.clear()
+            return lifted
+        }
+    }
 
     fun key(key: DeviceKey) = byteArrayOf(KEY, key.ordinal.toByte())
 

@@ -612,8 +612,8 @@ its list.
    keyboard of the phone.
 4. Press **Give back** when you are done, or go back once. An agent then goes on.
 
-If the video stops, the controls pause while you see **Waiting for the picture**. When the video
-returns, you can tap and type again. Anything you tried during the pause is skipped.
+If the device turns or the video stops, the controls pause while you see **Waiting for the picture**.
+You can tap and type again when the new picture appears. Anything you tried during the pause is skipped.
 
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
 made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs

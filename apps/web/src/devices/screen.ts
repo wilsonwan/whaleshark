@@ -36,6 +36,7 @@ export function showScreen(
   let shown: ShownScreen | undefined;
   let isClosed = false;
   let canAct = false;
+  const fingers = new Map<number, Extract<DeviceInput, { type: "touch" }>>();
   let breaks = 0;
   let attempt = 0;
   let isAttached = false;
@@ -58,6 +59,7 @@ export function showScreen(
     const again = () => {
       if (!isCurrent()) return;
       canAct = false;
+      fingers.clear();
       view.restarting?.();
       shown?.close();
       decoder.close();
@@ -78,12 +80,14 @@ export function showScreen(
         }
       },
     );
-    const pause = () => {
+    const pause = (notify = true) => {
       drawn = ++imageNumber;
       decoder.close();
       decoder.restart();
       canAct = false;
-      view.restarting?.();
+      for (const touch of fingers.values()) shown?.act({ ...touch, phase: "cancel" });
+      fingers.clear();
+      if (notify) view.restarting?.();
     };
     const pictures = new DevicePictures(pause);
     const receive = (message: ScreenMessage) => {
@@ -105,8 +109,11 @@ export function showScreen(
       shown?.answer({ type: "confirm", received });
       if (!whole) return;
       if ("width" in whole) {
-        drawn = ++imageNumber;
-        decoder.restart();
+        if (!device.startsWith("desktop/")) pause(canAct);
+        else {
+          drawn = ++imageNumber;
+          decoder.restart();
+        }
         const { width, height } = whole.screen ?? whole;
         return view.size(width, height);
       }
@@ -135,8 +142,13 @@ export function showScreen(
   start();
   return {
     act(input) {
-      if (!isClosed && (canAct || (input.type === "touch" && input.phase === "cancel")))
-        shown?.act(input);
+      if (isClosed || !canAct) return;
+      if (input.type === "touch") {
+        if (input.phase !== "down" && !fingers.has(input.finger)) return;
+        if (input.phase === "up" || input.phase === "cancel") fingers.delete(input.finger);
+        else fingers.set(input.finger, input);
+      }
+      shown?.act(input);
     },
     showAt(width, height) {
       place = { type: "shown", width, height };
