@@ -65,7 +65,7 @@ internal class Plan(
 
 private const val HOUR = 3_600_000L
 private const val DAY = 86_400_000L
-private const val SCAN_PAUSE_MS = 1500L
+internal const val USAGE_SCAN_PAUSE_MS = 1500L
 private const val MOST_ROWS = 2000
 
 /** Rows and chart points kept in all answers together, a few megabytes. */
@@ -342,7 +342,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                             if (reads[question.sessions] !== read) break
                             finish(read, result)
                             if (result !is SessionResult.Success || !result.value.waiting) break
-                            delay(SCAN_PAUSE_MS)
+                            delay(USAGE_SCAN_PAUSE_MS)
                         }
                     }
                 } finally {
@@ -413,7 +413,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                 }
             read.scanning = report.scanning
             if (report.scanning) {
-                delay(SCAN_PAUSE_MS)
+                delay(USAGE_SCAN_PAUSE_MS)
                 continue
             }
             val joined =

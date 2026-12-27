@@ -265,7 +265,10 @@ Press and hold an empty place on the home screen, choose **Widgets**, then **Wha
   at the top; press it to open the next one. The microphone and the plus start a session by voice or
   by text.
 - **Usage limits** shows what is left of the limits of your agents. Make it small, and it shows only
-  the limit with the least left.
+  the limit with the least left. The time is the oldest reading among the limits you choose.
+  If a refresh fails, the widget shows **Last known** and the reading time if available. The small
+  widget says **Stale**. If a computer that supplied a balance disconnects, the widget keeps the last
+  balances until you reconnect or forget that computer. With no reading to show, it says **Unavailable**.
 
 When you place a widget, you choose what it shows. To change that later, press and hold the widget
 and press the pencil. The time in a widget says when it was last read: a widget changes while the

@@ -6,6 +6,7 @@
     <string name="widget_limits_about">What is left of the limits of your agents</string>
     <string name="widget_waiting">Open Whaleshark to load this</string>
     <string name="widget_nothing_running">Nothing running</string>
+    <string name="widget_unavailable">Unavailable</string>
     <string name="widget_no_limits">No limits reported</string>
     <string name="widget_no_sessions">No sessions here</string>
     <string name="widget_new">Start a session</string>
