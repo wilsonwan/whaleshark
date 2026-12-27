@@ -10,6 +10,39 @@ import org.junit.Test
 
 class UsageFiguresTest {
     @Test
+    fun idleComputersLeaveTheCostHeadlineAlone() {
+        val zero = BigInteger.ZERO
+        val idle =
+            UsageFigures(
+                zero,
+                zero,
+                zero,
+                zero,
+                0,
+                zero,
+                zero,
+                zero,
+                zero,
+                null,
+                UsagePriced.UNPRICED,
+            )
+        val active = idle.copy(input = BigInteger.ONE, turns = 1)
+        val reported =
+            active.copy(priced = UsagePriced.REPORTED, reportedCostMicros = BigInteger.ONE)
+        val estimated =
+            active.copy(priced = UsagePriced.ESTIMATED, estimatedCostMicros = BigInteger.ONE)
+        fun checkCost(figures: UsageFigures, expected: String) {
+            for (rows in listOf(listOf(idle, figures), listOf(figures, idle))) {
+                val total = checkNotNull(combine(rows))
+                assertEquals(expected, headline(total, tokens = false))
+                assertEquals(BigInteger.ONE, total.costMicros)
+            }
+        }
+        checkCost(reported, "Reported cost")
+        checkCost(estimated, "Estimated API cost")
+    }
+
+    @Test
     fun chartTopsAreRoundSteps() {
         assertEquals(1.0, chartCeiling(0.0), 0.0)
         assertEquals(1.2, chartCeiling(1.13), 1e-9)
