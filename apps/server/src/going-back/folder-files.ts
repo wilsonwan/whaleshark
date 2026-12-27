@@ -35,7 +35,7 @@ export interface FolderFilesOptions {
   log: (line: string) => void;
 }
 
-type Trees = Omit<NonNullable<WentBack["files"]>, "turn">;
+export type Trees = Omit<NonNullable<WentBack["files"]>, "turn">;
 
 /** What going back would do to the files, and which changes cannot be attributed to the agent. */
 export interface Plan {
@@ -214,18 +214,26 @@ export class FolderFiles {
     return this.#plan(folder, now, files.was, others, new Set(files.preserve));
   }
 
-  /** Makes the changes of a plan, and gives the files as they are then. */
-  async apply(session: string, { folder, now, changes }: Plan): Promise<Trees> {
+  async apply(
+    session: string,
+    { folder, now, changes }: Plan,
+    commit: (files: Trees) => void,
+  ): Promise<void> {
     const { points } = this.#options;
-    await points.restore(folder, now, changes);
-    const after = await points.take(folder);
-    const changed = new Set(changes.map(({ path }) => path));
-    const preserve = (await points.changes(folder, now, after))
-      .filter(({ path, to }) => to && !changed.has(path))
-      .map(({ path }) => path);
-    const files = { folder, was: now, now: after, ...(preserve.length && { preserve }) };
-    await this.hold(session, files);
-    return files;
+    const rollback = await points.restore(folder, now, changes);
+    try {
+      const after = await points.take(folder);
+      const changed = new Set(changes.map(({ path }) => path));
+      const preserve = (await points.changes(folder, now, after))
+        .filter(({ path, to }) => to && !changed.has(path))
+        .map(({ path }) => path);
+      const files = { folder, was: now, now: after, ...(preserve.length && { preserve }) };
+      await this.hold(session, files);
+      commit(files);
+    } catch (error) {
+      await rollback?.();
+      throw error;
+    }
   }
 
   discarded(session: string): void {

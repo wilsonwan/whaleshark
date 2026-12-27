@@ -570,7 +570,12 @@ export class Timeline {
    * what it wrote, and the error is escalated once as well as thrown. The timelines share one
    * database.
    */
-  static commitAll(timelines: readonly Timeline[], change: () => void, durable = false): void {
+  static commitAll(
+    timelines: readonly Timeline[],
+    change: () => void,
+    durable = false,
+    fail?: (error: unknown) => void,
+  ): void {
     const [first] = timelines;
     if (first === undefined) return;
     const db = first.#options.store.db;
@@ -589,7 +594,8 @@ export class Timeline {
         timeline.#jumped = false;
         timeline.#failed = true;
       }
-      first.#options.fail(error);
+      if (fail) fail(error);
+      else first.#options.fail(error);
       throw error;
     }
     for (const timeline of timelines) timeline.#publish();
