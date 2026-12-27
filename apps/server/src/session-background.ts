@@ -19,6 +19,7 @@ const mostNamed = 5;
 
 interface Kept extends Entry {
   key: string;
+  stopConfirmed?: boolean;
 }
 
 /** What the agent of one session runs in the background now, under ids for the apps. */
@@ -40,6 +41,7 @@ export class SessionBackground {
       return {
         key,
         id: known?.id ?? randomUUID(),
+        stopConfirmed: known?.stopConfirmed,
         kind,
         text: cutString(scrub(work.text), maxBackgroundTextLength),
         since,
@@ -55,11 +57,20 @@ export class SessionBackground {
   }
 
   get entries(): Entry[] {
-    return this.#kept.map(({ key: _key, ...entry }) => entry);
+    return this.#kept.map(({ key: _key, stopConfirmed: _confirmed, ...entry }) => entry);
   }
 
   get running(): Entry[] {
     return this.#kept.filter((entry) => !entry.end);
+  }
+
+  confirmStop(id: string): void {
+    const entry = this.#kept.find((entry) => entry.id === id);
+    if (entry) entry.stopConfirmed = true;
+  }
+
+  get unfinished(): Entry[] {
+    return this.#kept.filter((entry) => !entry.end && !entry.stopConfirmed);
   }
 
   /** The adapter's key of an entry that runs. */

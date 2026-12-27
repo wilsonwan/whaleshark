@@ -14,7 +14,7 @@ import { batchMs } from "./timeline.ts";
 import { Directory } from "./directory.ts";
 import { maxProjects, Projects } from "./projects.ts";
 import { backgroundLimitMs } from "./session-background.ts";
-import { forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
+import { CutOffStore, forgetAfterMs, goOnAfterMs } from "./cut-off.ts";
 import {
   idleCloseMs,
   maxQueued,
@@ -189,30 +189,42 @@ test("what runs in the background is listed also between turns, and leaves the s
   ]);
 });
 
-test("a subagent in the background names its item", async () => {
-  const h = setup();
-  const id = await h.running();
-  h.report({
-    type: "item-added",
-    key: "subagent/1",
-    content: {
-      kind: "subagent",
-      name: "review",
-      description: "Review",
-      depth: 1,
-      status: "running",
-      progress: null,
-      result: null,
-      resultCut: false,
-      duration: null,
-    },
-  });
-  h.runs({ kind: "subagent", text: "Review", subagent: "subagent/1" });
-  h.done();
-  const item = h.items(id).find(({ kind }) => kind === "subagent");
-  expect(item).toMatchObject({ status: "running" });
-  expect(h.data(id).background).toMatchObject([{ kind: "subagent", item: item?.id }]);
-});
+test.each(["before", "after"])(
+  "a background subagent leaves the list %s stop confirmation",
+  async (when) => {
+    const h = setup();
+    const id = await h.running();
+    h.report({
+      type: "item-added",
+      key: "subagent/1",
+      content: {
+        kind: "subagent",
+        name: "review",
+        description: "Review",
+        depth: 1,
+        status: "running",
+        progress: null,
+        result: null,
+        resultCut: false,
+        duration: null,
+      },
+    });
+    h.runs({ kind: "subagent", text: "Review", subagent: "subagent/1" });
+    h.done();
+    const item = h.items(id).find(({ kind }) => kind === "subagent");
+    expect(item).toMatchObject({ status: "running" });
+    expect(h.data(id).background).toMatchObject([{ kind: "subagent", item: item?.id }]);
+    const stopping = h.sessions.stopSubagent({ session: id, item: item!.id });
+    if (when === "before") h.runs();
+    h.agent.stops[0]!.resolve({ outcome: "stopped" });
+    await stopping;
+    if (when === "after") h.runs();
+    await h.sessions.close();
+    const next = await restart(h.db);
+    expect(next.agent.opened).toHaveLength(0);
+    expect(next.notices(id)).toEqual([]);
+  },
+);
 
 test("a turn the agent begins by itself is a turn that says why it began", async () => {
   const h = setup();
@@ -352,6 +364,43 @@ test("one is stopped alone, and one that ended cannot be", async () => {
     code: "invalid_params",
   });
   expect(h.agent.last()).toMatchObject({ closes: 0, interrupts: 0 });
+  await h.sessions.close();
+  const next = await restart(h.db);
+  expect(next.notices(id)).toEqual([wentOn("the command “sleep 0”")]);
+});
+
+test.each([0, forgetAfterMs])(
+  "a thread closes during a stop and the server restarts %i ms later",
+  async (delay) => {
+    const h = await cutOff({}, {});
+    const id = h.data(h.id).background![0]!.id;
+    const stopping = h.sessions.stopBackground({ session: h.id, id });
+    const stopped = { end: { at: 3, how: "stopped" } } as const;
+    h.runs(stopped, {});
+    h.runs(stopped, stopped);
+    h.agent.stops[0]!.resolve({ outcome: "stopped" });
+    await stopping;
+    const saved = new CutOffStore(h.db);
+    saved.load();
+    expect(saved.left(h.id)?.works).toEqual([{ kind: "command", text: "sleep 1" }]);
+    h.clock.advance(delay);
+    await h.sessions.close();
+    const next = await restart(h.db);
+    expect(next.notices(h.id)).toEqual(delay ? [] : [wentOn("the command “sleep 1”")]);
+  },
+);
+
+test("stopping the last command just before a restart leaves the session at rest", async () => {
+  const h = await cutOff({});
+  const id = h.data(h.id).background![0]!.id;
+  const stopping = h.sessions.stopBackground({ session: h.id, id });
+  h.runs({ end: { at: 3, how: "stopped" } });
+  h.agent.stops[0]!.resolve({ outcome: "stopped" });
+  await stopping;
+  await h.sessions.close();
+  const next = await restart(h.db);
+  expect(next.agent.opened).toHaveLength(0);
+  expect(next.notices(h.id)).toEqual([]);
 });
 
 test("a stop of one that the agent does not confirm fails after 10 seconds", async () => {

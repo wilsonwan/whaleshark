@@ -1130,6 +1130,7 @@ export class Sessions implements ToolSessions {
       "The agent could not stop the subagent",
     );
     if (!adapter.stopSubagent) throw unavailable;
+    const background = live.background.running.find((entry) => entry.item === item);
     const deadline = this.#deadline();
     let cancel!: () => void;
     const closed = new Promise<void>((resolve) => {
@@ -1148,6 +1149,7 @@ export class Sessions implements ToolSessions {
         const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
         throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
       }
+      if (background) this.#confirmBackgroundStop(live, background.id);
       return {};
     } finally {
       deadline.cancel();
@@ -1209,6 +1211,7 @@ export class Sessions implements ToolSessions {
         const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
         throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
       }
+      if (result.outcome === "stopped") this.#confirmBackgroundStop(live, id);
       return {};
     } finally {
       deadline.cancel();
@@ -5790,19 +5793,27 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  #confirmBackgroundStop(live: Live, id: string): void {
+    if (this.#closed) return;
+    live.background.confirmStop(id);
+    if (!live.keptBackground) return;
+    live.keptBackground = live.keptBackground.filter((entry) => entry.id !== id);
+    this.#cutOff.save(live.record.id, live.keptBackground);
+  }
+
   /** Writes down what runs, at once when there is more of it, and after a while when it ended. */
   #keepBackground(live: Live, atOnce = false): void {
     if (this.#closed) return;
     this.#clock.clearTimeout(live.forgetTimer);
     live.forgetTimer = undefined;
-    const running = live.background.running.length;
+    const running = live.background.unfinished.length;
     this.#trackBackground(live);
     const save = () => {
       live.forgetTimer = undefined;
-      live.keptBackground = live.background.running.length;
-      this.#cutOff.save(live.record.id, live.background.running);
+      live.keptBackground = live.background.unfinished;
+      this.#cutOff.save(live.record.id, live.keptBackground);
     };
-    const kept = live.keptBackground ?? 0;
+    const kept = live.keptBackground?.length ?? 0;
     if (!running && !kept) return;
     if (atOnce || running >= kept) return save();
     live.forgetTimer = this.#clock.setTimeout(() => this.#guard(save), forgetAfterMs);
