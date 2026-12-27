@@ -8,7 +8,7 @@ import {
   readSync,
   realpathSync,
 } from "node:fs";
-import { maxItemBytes, maxSessionMoveBytes } from "@whaleshark/protocol";
+import { maxItemBytes, maxQuickReplyLength, maxSessionMoveBytes } from "@whaleshark/protocol";
 import { MoveProblem } from "./session-move-pack.ts";
 import { untilAborted } from "./forge-run.ts";
 import { createPartial, writeBytes } from "./stored-files.ts";
@@ -33,7 +33,8 @@ export function limit(bytes: number) {
 }
 
 export const digestBytes = 32;
-const maxRecord = maxItemBytes + 4096;
+/** JSON can escape each UTF-16 code unit of a reply as six bytes. */
+const maxRecord = maxItemBytes + 4096 + 6 * maxQuickReplyLength;
 
 export class Writer {
   bytes = 0;

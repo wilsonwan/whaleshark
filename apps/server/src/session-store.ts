@@ -499,6 +499,10 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.links = new LinkStore(db);
+    db.exec(`CREATE TABLE IF NOT EXISTS quick_replies (
+      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      message TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session,message)
+    ) STRICT, WITHOUT ROWID`);
     db.exec(`CREATE INDEX IF NOT EXISTS timeline_commands ON timeline_items (session_id, seq)
       WHERE ${ranCommand}`);
     db.exec(`CREATE TABLE IF NOT EXISTS session_model_choices (

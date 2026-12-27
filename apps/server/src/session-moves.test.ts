@@ -165,8 +165,13 @@ async function pair(agent = "test") {
                   if (state.olderReceiver) {
                     const send = to.send.bind(to);
                     to.send = (value) => {
-                      if (value && typeof value === "object" && "familyDetails" in value) {
-                        const { familyDetails: _details, ...old } = value;
+                      if (
+                        value &&
+                        typeof value === "object" &&
+                        "familyDetails" in value &&
+                        "quickReplies" in value
+                      ) {
+                        const { familyDetails: _details, quickReplies: _replies, ...old } = value;
                         return send(old);
                       }
                       return send(value);
@@ -285,14 +290,14 @@ test("a move caps permissions, archives once with a link and lets the person una
 });
 
 test.each([true, false])(
-  "packing uses only the family details supported by the receiver (older: %s)",
+  "packing uses only the features supported by the receiver (older: %s)",
   async (older) => {
     const p = await pair();
     p.state.olderReceiver = older;
     const pack = vi.spyOn(p.packing, "pack");
     await p.begin(await p.ask());
     await expect.poll(p.progress).toMatchObject({ step: "done" });
-    expect(pack.mock.calls[0][4]).toBe(!older);
+    expect(pack.mock.calls[0][4]).toEqual({ familyDetails: !older, quickReplies: !older });
   },
 );
 

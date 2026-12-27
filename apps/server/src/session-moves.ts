@@ -31,6 +31,7 @@ import {
   keepsMoveChoice,
   moveProblems,
   moveFailure,
+  moveFeatures,
   packingFailure,
   noHistory,
   type MoveCause,
@@ -98,6 +99,7 @@ const answer = z.union([
   z.object({
     id: z.uuid(),
     familyDetails: z.boolean().optional(),
+    quickReplies: z.boolean().optional(),
     have: z.array(z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)).max(maxHave),
   }),
   z.object({ reason: z.enum(["ticket", "agent", "busy", "link", "project", "space"]) }),
@@ -456,7 +458,7 @@ export class ComputerMoves {
               throw moveFailure(error, "repository", "The repository there could not be read.");
             })
           : [];
-      await stream.send(answer.parse({ id, familyDetails: true, have: have.slice(0, maxHave) }));
+      await stream.send(answer.parse({ id, ...moveFeatures, have: have.slice(0, maxHave) }));
       move.bytes = await stream.read(moveBytesSchema);
       if (
         !(await packing.space(move.project, move.bytes, move.code).catch((error: unknown) => {
@@ -627,7 +629,10 @@ export class ComputerMoves {
     sessions.showMove(session, { ...target, step: "packing", bytes: 0, total: 0 });
     if (compareHistory && !have.length) throw noHistory();
     const packed = await packing
-      .pack(session, code, have, stream.signal, accepted.familyDetails === true)
+      .pack(session, code, have, stream.signal, {
+        familyDetails: accepted.familyDetails === true,
+        quickReplies: accepted.quickReplies === true,
+      })
       .catch((error: unknown) => {
         stream.signal.throwIfAborted();
         throw packingFailure(error, code);
