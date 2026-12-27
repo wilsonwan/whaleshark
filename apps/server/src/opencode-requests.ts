@@ -48,6 +48,14 @@ function fit(details: RequestDetails, clean: TextCleaner) {
   if (content.kind === "request") return content.details;
 }
 
+function selectionPrompt(available: number, min = 1, max?: number) {
+  if (min > 1 && min === max) return `Choose exactly ${min}.`;
+  if (max !== undefined && max < available) {
+    return min > 1 ? `Choose ${min} to ${max}.` : `Choose at most ${max}.`;
+  }
+  return min > 1 ? `Choose at least ${min}.` : "";
+}
+
 export function formDetails(
   form: Fields,
   record: { kind: "form"; key: string; path: string },
@@ -109,12 +117,16 @@ export function formDetails(
     }
     const title = display(field.title, clean);
     const text = display(field.description, clean) || title || display(field.key, clean);
+    const multiple = list && maxItems !== 1 && available > 1;
+    const prompt = multiple ? selectionPrompt(available, minItems, maxItems) : "";
+    const written = !options.length || field.custom === true;
+    const count = prompt && written ? " A written answer counts as one." : "";
     questions.push({
-      text,
+      text: prompt ? `${prompt}${count} ${text}` : text,
       header: title && title !== text ? title : null,
       options,
-      multiple: list && maxItems !== 1 && available > 1,
-      written: !options.length || field.custom === true,
+      multiple,
+      written,
     });
     retained.push({ key: field.key, list, minItems, maxItems, options: values });
   }
