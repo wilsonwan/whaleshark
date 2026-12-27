@@ -40,13 +40,13 @@ export class SessionBackground {
       const item = (subagent === undefined ? undefined : itemOf(subagent)) ?? known?.item;
       return {
         key,
-        id: known?.id ?? randomUUID(),
+        id: work.canStop === false && item !== undefined ? item : (known?.id ?? randomUUID()),
         stopConfirmed: known?.stopConfirmed,
         kind,
         text: cutString(scrub(work.text), maxBackgroundTextLength),
         since,
         ...(item !== undefined && { item }),
-        canStop: canStop && !end,
+        canStop: canStop && work.canStop !== false && !end,
         ...(end && { end }),
       };
     });
@@ -73,9 +73,8 @@ export class SessionBackground {
     return this.#kept.filter((entry) => !entry.end && !entry.stopConfirmed);
   }
 
-  /** The adapter's key of an entry that runs. */
-  runningKey(id: string): string | undefined {
-    return this.#kept.find((entry) => entry.id === id && !entry.end)?.key;
+  runningEntry(id: string): Kept | undefined {
+    return this.#kept.find((entry) => entry.id === id && !entry.end);
   }
 }
 

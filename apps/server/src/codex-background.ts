@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { maxBackgroundEntries } from "@whaleshark/protocol";
 import type { BackgroundEnd, BackgroundWork, SubagentStop } from "./adapter.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
@@ -50,6 +52,7 @@ export class CodexBackground {
   readonly #clock: SessionClock;
   #commands = new Map<string, Command>();
   #works: Work[] = [];
+  #children: BackgroundWork[] = [];
   #recentEnds: Work[] = [];
   #serial = 0;
   #protecting = false;
@@ -241,15 +244,25 @@ export class CodexBackground {
     for (const work of this.#works) work.ended?.();
   }
 
+  setChildren(children: BackgroundWork[]): void {
+    if (isDeepStrictEqual(children, this.#children)) return;
+    this.#children = children;
+    this.#report();
+  }
+
   #report(): void {
-    this.#sink.report(
-      this.#works.map(({ key, kind, text, since, end }) => ({
+    const children = this.#children.slice(0, maxBackgroundEntries - this.#running.length);
+    const excess = this.#works.length + children.length - maxBackgroundEntries;
+    const dropped = this.#recentEnds.slice(0, Math.max(0, excess));
+    const commands = this.#works
+      .filter((work) => !dropped.includes(work))
+      .map(({ key, kind, text, since, end }) => ({
         key,
         kind,
         text,
         since,
         ...(end && { end }),
-      })),
-    );
+      }));
+    this.#sink.report([...commands, ...children].sort((a, b) => a.since - b.since));
   }
 }
