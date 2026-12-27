@@ -303,11 +303,11 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
   const older = exception || against(installed) < 0 || against(running) < 0;
   const starting = state.state === "connecting" && state.starting;
   const stopped = state.state === "not-running" || isMissing(state);
-  const repair =
-    installed === info.version &&
-    (info.system?.incomplete
-      ? stopped || state.state === "unavailable"
-      : stopped && info.system?.service === false);
+  const repair = info.system?.incomplete
+    ? installed === info.version && (stopped || state.state === "unavailable")
+    : info.system?.service === false &&
+      ((stopped && installed === info.version) ||
+        (state.state === "not-running" && against(installed) < 0));
   const install = local
     ? state.state === "not-running"
     : repair || (!installed && !exception && !starting);
