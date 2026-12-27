@@ -12,6 +12,7 @@ import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { useFeed } from "./use-feed";
 import { groupWork, itemsOf, type StepRow } from "./work";
+import { EarlierError } from "./MessageList";
 import { Button } from "../ui/Button";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 
@@ -76,7 +77,7 @@ export function SideConversation({
   }, [scroller, asked, newest]);
   const [target, setTarget] = useTarget();
   const { quoteAction } = useQuoteAction(chat, view);
-  useArrival(chat, view, loadTo, false, (seq) => {
+  const retryArrival = useArrival(chat, view, loadTo, false, (seq) => {
     const row = scroller?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
     if (!row || !scroller) return;
     scroller.scrollTop +=
@@ -88,6 +89,7 @@ export function SideConversation({
   if (children) return children;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {retryArrival && <EarlierError retry={retryArrival} />}
       <section
         ref={setScroller}
         aria-label="Side chat messages"

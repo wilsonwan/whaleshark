@@ -1,6 +1,13 @@
 import { quotePlacesFeature, type QuoteLink } from "@whaleshark/protocol";
-import { useCallback, useState, useEffect, useRef, useLayoutEffect } from "react";
-import { hasFeature, useConnection, showAnswer, useShownPlace, arrivedAt } from "../sessions";
+import { useCallback, useState, useEffect, useLayoutEffect } from "react";
+import {
+  connectionId,
+  hasFeature,
+  useConnection,
+  showAnswer,
+  useShownPlace,
+  arrivedAt,
+} from "../sessions";
 import type { FeedView } from "./feed";
 
 const targetShownMs = 2000;
@@ -36,28 +43,40 @@ export function useQuoteAction(session: string, view: FeedView) {
 export function useArrival(
   session: string,
   view: FeedView,
-  loadTo: (seq: number) => void,
+  loadTo: (seq: number) => boolean,
   isPlaceFolded: boolean,
   go: (seq: number, answer: boolean) => void,
 ) {
   const place = useShownPlace(session);
-  const { loaded, versions } = view.timeline;
-  const askedFrom = useRef<number | null>(null);
+  const connected = connectionId(useConnection());
+  const { loaded, versions, from, hasOlder } = view.timeline;
+  const [attempt, setAttempt] = useState<{
+    place: typeof place;
+    connected: number;
+    reloads: number;
+  }>();
+  const ready = place && loaded && !view.loadingOlder && !isPlaceFolded;
+  const earlier = place && hasOlder && from > place.seq;
+  const failed =
+    ready &&
+    earlier &&
+    attempt?.place === place &&
+    attempt.connected === connected &&
+    attempt.reloads === view.reloads;
   useLayoutEffect(() => {
-    if (!place || !loaded || view.loadingOlder) return;
-    if (isPlaceFolded) return;
-    const { from, hasOlder } = view.timeline;
-    if (hasOlder && from > place.seq && askedFrom.current !== from) {
-      askedFrom.current = from;
-      loadTo(place.seq);
+    if (!ready) return;
+    if (earlier) {
+      if (connected !== null && !failed && loadTo(place.seq)) {
+        setAttempt({ place, connected, reloads: view.reloads });
+      }
       return;
     }
-    askedFrom.current = null;
     arrivedAt(place);
     if (place.answer) {
       const answer = versions.get(place.answer);
       if (answer?.kind !== "agent" || answer.seq !== place.seq) return;
     }
     go(place.seq, !!place.answer);
-  });
+  }, [ready, earlier, connected, failed, place, view.reloads, loadTo, versions, go]);
+  return failed ? () => setAttempt(undefined) : null;
 }

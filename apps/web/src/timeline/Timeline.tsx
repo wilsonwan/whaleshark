@@ -38,7 +38,7 @@ import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { createRowKeeper } from "./keep-rows";
-import { MessageList, MessageListItem, ownMessages } from "./MessageList";
+import { EarlierError, MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
 import { RequestDock } from "./RequestDock";
@@ -616,7 +616,7 @@ export function Timeline({
   useLayoutEffect(() => {
     if (isPlaceFolded) setEarlierShown(true);
   }, [isPlaceFolded]);
-  useArrival(session.id, view, loadTo, isPlaceFolded, (seq, answer) => {
+  const retryArrival = useArrival(session.id, view, loadTo, isPlaceFolded, (seq, answer) => {
     const shownAt = answer
       ? entryAt(content.current, seq)
         ? seq
@@ -727,6 +727,7 @@ export function Timeline({
 
   return (
     <>
+      {retryArrival && <EarlierError retry={retryArrival} />}
       <div className="group relative flex min-h-0 flex-1 flex-col">
         <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
           <MessageList

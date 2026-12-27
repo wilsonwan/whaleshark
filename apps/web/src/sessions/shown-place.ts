@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { subscribeHistory, viewVisit } from "../history/history";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 import { openSession } from "./open";
@@ -11,12 +12,18 @@ export interface ShownPlace {
 }
 
 let wanted: ShownPlace | null = null;
+let visit = viewVisit();
 const listeners = new Set<() => void>();
 
 function set(next: ShownPlace | null) {
+  visit = viewVisit();
   wanted = next;
   for (const listener of listeners) listener();
 }
+
+subscribeHistory(() => {
+  if (wanted && visit !== viewVisit()) set(null);
+});
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
