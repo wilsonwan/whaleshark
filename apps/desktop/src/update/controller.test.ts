@@ -23,6 +23,7 @@ import { Updates, type UpdateState } from "./controller";
 import { linuxImage } from "./installation";
 import { forgetKept, keptPath, lastingName, NotStarted, prepareBackup, recover } from "./images";
 import { UpdateStore } from "./store";
+import type { WindowsInstall } from "./windows-selection";
 import { Unsigned, type releaseFeed } from "./feed";
 import { Unreadable } from "./requests";
 import { payload } from "../../../../scripts/release-manifest";
@@ -588,6 +589,30 @@ test("busy activity starting during the final read requires a fresh digest after
   expect(restart).not.toHaveBeenCalled();
   expect(existsSync(next)).toBe(false);
 });
+
+test.each([true, false])(
+  "manual checks wait for the Windows drive probe and run once (automatic %s)",
+  async (automatic) => {
+    let finish!: (local: boolean) => void;
+    const probe = new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+    const install: Pick<WindowsInstall, "recover"> = { recover: () => "normal" };
+    const windows = { install: install as WindowsInstall, local: () => probe, extract: vi.fn() };
+    const updates = new Updates({ store, version: running, feed, restart, eligible, windows });
+    instances.push(updates);
+    updates.automatic(automatic);
+    const loaded = updates.loaded(refresh);
+    await updates.check();
+    await updates.check();
+    expect(feed.check).not.toHaveBeenCalled();
+    finish(true);
+    await loaded;
+    expect(feed.check).toHaveBeenCalledOnce();
+    expect(updates.snapshot()).toMatchObject({ canDownload: true, result: "available" });
+    expect(store.read().started).toBeUndefined();
+  },
+);
 
 test("a slow window gets the first automatic check as soon as it loads", async () => {
   vi.useFakeTimers();
