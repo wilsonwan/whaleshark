@@ -2,14 +2,24 @@ import { parentPort, workerData, type MessagePort } from "node:worker_threads";
 import type { DesktopInput, DeviceInput, DeviceQuality } from "@whaleshark/protocol";
 import { DesktopControl } from "./desktop-input.ts";
 import { desktopPng } from "./desktop-png.ts";
+import { DesktopVideo, evenSize, videoEncoders, videoPictureMs } from "./desktop-video.ts";
 import { openRfb, readRfb, request } from "./rfb.ts";
 
 type DesktopMessage = DesktopInput | DeviceInput | "confirm" | "renew" | "stop" | "release" | "low";
 
-async function watch(
-  port: MessagePort,
-  { path, quality }: { path: string; quality: DeviceQuality },
-) {
+/** The last pictures of a movement are rough. The same photo again makes them sharp. */
+const restMs = 250;
+const maxSharpened = 3;
+const maxFailures = 3;
+
+export interface DesktopWork {
+  path: string;
+  quality: DeviceQuality;
+  /** The file of ffmpeg. Without it each picture is an image file. */
+  encoder?: string | undefined;
+}
+
+async function watch(port: MessagePort, { path, quality, encoder: program }: DesktopWork) {
   const { socket, initial } = await openRfb(path);
   const control = new DesktopControl((bytes) => socket.write(bytes));
   let current = initial;
@@ -20,8 +30,52 @@ async function watch(
   let outstanding = false;
   let timer: NodeJS.Timeout | undefined;
   let nextAt = 0;
+  const encoders = [...videoEncoders];
+  let video: DesktopVideo | undefined;
+  let videoSize = "";
+  let failures = 0;
+  let sharpened = 0;
+  let restTimer: NodeJS.Timeout | undefined;
+  const endVideo = () => {
+    video?.stop();
+    video = undefined;
+  };
+  const encode = (file: string, encoder: (typeof videoEncoders)[number]) => {
+    const { width, height, pixels } = current;
+    const videoQuality = quality === "high" ? "high" : "low";
+    nextAt = performance.now() + videoPictureMs(videoQuality);
+    if (videoSize !== `${width}x${height}`) endVideo();
+    videoSize = `${width}x${height}`;
+    const size = { width: evenSize(width), height: evenSize(height) };
+    video ??= new DesktopVideo({
+      program: file,
+      encoder,
+      quality: videoQuality,
+      size: current,
+      picture: ({ isFull, bytes }) => {
+        port.postMessage({ ...size, isFull, isImage: false, bytes });
+        advance();
+      },
+      failed: (hadPictures) => {
+        video = undefined;
+        if (!hadPictures) encoders.shift();
+        if (++failures === maxFailures) encoders.length = 0;
+        waiting = false;
+        changed = true;
+        advance();
+      },
+    });
+    video.encode(pixels);
+    clearTimeout(restTimer);
+    restTimer = setTimeout(() => {
+      if (sharpened === maxSharpened) return;
+      sharpened++;
+      changed = true;
+      advance();
+    }, restMs);
+  };
   const advance = () => {
-    if (waiting || timer || stopped) return;
+    if (waiting || video?.isBusy || timer || stopped) return;
     const remaining = nextAt - performance.now();
     if (remaining > 0) {
       timer = setTimeout(() => {
@@ -31,11 +85,13 @@ async function watch(
     } else if (changed) {
       changed = false;
       waiting = true;
+      const encoder = encoders[0];
+      if (program && encoder) return encode(program, encoder);
       const { width, height } = current;
       const bytes = desktopPng(current);
-      nextAt = performance.now() + (quality === "high" ? 67 : 200);
+      nextAt = performance.now() + (quality === "low" ? 200 : 67);
       port.postMessage(
-        { width, height, bytes },
+        { width, height, isFull: true, isImage: true, bytes },
         bytes.buffer.byteLength === bytes.length ? [bytes.buffer] : [],
       );
     } else if (!outstanding) {
@@ -48,20 +104,36 @@ async function watch(
     if (input === "stop") {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(restTimer);
+      endVideo();
       const clipboard = control.release();
       if (clipboard) port.postMessage(clipboard);
       port.close();
       socket.end();
       setTimeout(() => socket.destroy(), 500).unref();
     } else if (input === "release") control.release();
-    else if (input === "low") quality = "low";
-    else if (input === "confirm") {
+    else if (input === "low") {
+      if (quality === "low") return;
+      quality = "low";
+      if (video?.isBusy) {
+        // Its picture never comes, so nobody would ask for the next one.
+        waiting = false;
+        changed = true;
+      }
+      endVideo();
+      advance();
+    } else if (input === "confirm") {
       waiting = false;
       advance();
     } else if (input === "renew") {
-      if (outstanding) request(socket, current, false);
-      full = true;
       waiting = false;
+      if (video) {
+        endVideo();
+        changed = true;
+      } else {
+        if (outstanding) request(socket, current, false);
+        full = true;
+      }
       advance();
     } else control.act(input, current);
   });
@@ -74,6 +146,8 @@ async function watch(
         if (stopped) return;
         outstanding = false;
         current = photo;
+        if (different || resized) sharpened = 0;
+        if (resized) clearTimeout(restTimer);
         changed = !resized && (changed || different || full);
         full = resized;
         advance();
@@ -93,8 +167,10 @@ async function watch(
   } finally {
     socket.destroy();
     clearTimeout(timer);
+    clearTimeout(restTimer);
+    endVideo();
     port.close();
   }
 }
 
-if (parentPort) void watch(parentPort, workerData as { path: string; quality: DeviceQuality });
+if (parentPort) void watch(parentPort, workerData as DesktopWork);

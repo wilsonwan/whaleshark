@@ -23,17 +23,23 @@ function folder() {
 test("the missing programs and the command match the computer and are checked again", () => {
   const dir = folder();
   expect(desktopSetup(dir, "ID=unknown")).toEqual({
-    missing: ["Xtigervnc or Xvnc", "openbox", "dbus-daemon"],
+    missing: ["Xtigervnc or Xvnc", "openbox", "dbus-daemon", "ffmpeg"],
   });
   expect(desktopSetup(dir, 'ID_LIKE="ubuntu debian"')?.command).toBe(
-    "sudo apt install tigervnc-standalone-server openbox dbus-daemon",
+    "sudo apt install tigervnc-standalone-server openbox dbus-daemon ffmpeg",
   );
   expect(desktopSetup(dir, "ID=fedora")?.command).toBe(
-    "sudo dnf install tigervnc-server-minimal openbox dbus-daemon",
+    "sudo dnf install --allowerasing tigervnc-server-minimal openbox dbus-daemon ffmpeg-free openh264",
   );
-  expect(desktopSetup(dir, "ID=arch")?.command).toBe("sudo pacman -S tigervnc openbox dbus");
+  expect(desktopSetup(dir, "ID=arch")?.command).toBe("sudo pacman -S tigervnc openbox dbus ffmpeg");
   for (const program of ["Xvnc", "openbox", "dbus-daemon"])
     writeFileSync(join(dir, program), "", { mode: 0o700 });
+  expect(desktopSetup(dir, "ID=debian")).toEqual({
+    missing: ["ffmpeg"],
+    command: "sudo apt install ffmpeg",
+    forVideo: true,
+  });
+  writeFileSync(join(dir, "ffmpeg"), "", { mode: 0o700 });
   expect(desktopSetup(dir)).toBeUndefined();
 });
 
@@ -125,7 +131,8 @@ test.skipIf(process.platform !== "linux")(
   },
 );
 
-const missing = desktopSetup()?.missing;
+const setup = desktopSetup();
+const missing = setup?.forVideo ? undefined : setup?.missing;
 test.skipIf(process.platform !== "linux" || !!missing)(
   "a real TigerVNC desktop gives a complete picture" +
     (missing ? " (missing " + missing.join(", ") + ")" : ""),

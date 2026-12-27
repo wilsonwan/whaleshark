@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   decodeDesktopInput,
+  desktopVideoFeature,
   decodeDeviceAnswer,
   decodeDeviceInput,
   errorCode,
@@ -21,6 +22,7 @@ import type { DeviceNotes } from "./device-notes.ts";
 import { DeviceUses } from "./device-use.ts";
 import { EmulatorStarts, type ComputerMemory } from "./emulator-starts.ts";
 import { Desktops, desktopId, type DesktopOptions } from "./desktops.ts";
+import { findEncoder } from "./desktop-host.ts";
 import { DesktopView } from "./desktop-view.ts";
 import { Fingers } from "./fingers.ts";
 import { PictureLine } from "./picture-line.ts";
@@ -63,6 +65,8 @@ interface View {
   ended(reason: DeviceEnding): void;
   video?: SharedVideo;
   desktop?: DesktopView;
+  /** The client shows a desktop as video. */
+  takesVideo?: boolean;
   leave?: () => void;
 }
 
@@ -304,7 +308,7 @@ export class Devices {
 
   #open(
     { device, transfer, quality }: { device: string; transfer: number; quality: DeviceQuality },
-    { transfers, sendEvent }: Pick<Call, "transfers" | "sendEvent">,
+    { transfers, sendEvent, features }: Pick<Call, "transfers" | "sendEvent" | "features">,
     unfollow: () => void,
   ): View {
     const line = new PictureLine({
@@ -321,6 +325,7 @@ export class Devices {
       quality: desktopId(device) || this.#options.platform.video ? quality : "still",
       below: (failed) => (failed === "still" ? undefined : "still"),
       line,
+      takesVideo: features?.includes(desktopVideoFeature) ?? false,
       fingers: new Fingers(),
       unfollow,
       ended: (reason) => {
@@ -331,9 +336,8 @@ export class Devices {
     const received = (data: Uint8Array) => {
       const answer = decodeDeviceAnswer(data);
       if (answer?.type === "confirm") {
-        const busy = !line.isIdle;
         line.confirm(answer.received);
-        if (busy && line.isIdle) view.desktop?.confirm();
+        view.desktop?.confirm();
       }
       if (answer?.type === "renew") line.restart();
       const input = answer ? undefined : decodeDeviceInput(data);
@@ -439,7 +443,8 @@ export class Devices {
     if (desktopId(view.device) && this.desktops && view.line instanceof PictureLine) {
       const { path, leave, keepClipboard } = this.desktops.watch(view.device);
       view.leave = leave;
-      view.desktop = new DesktopView(path, quality, view.line, keepClipboard, () =>
+      const encoder = view.takesVideo && quality !== "still" ? findEncoder() : undefined;
+      view.desktop = new DesktopView({ path, quality, encoder }, view.line, keepClipboard, () =>
         this.#end(view, "failed"),
       );
       return;

@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.AndroidEmbeddedExternalSurface
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -64,7 +66,7 @@ internal fun DesktopScreen(
                 shown.failure != null -> shown.failure
                 else -> null
             }
-        if (message != null || image == null || size == null) {
+        if (message != null || size == null) {
             Column(
                 Modifier.weight(1f)
                     .widthIn(max = 480.dp)
@@ -145,9 +147,9 @@ internal fun DesktopScreen(
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f), Alignment.TopCenter) {
-            ZoomablePicture(
-                remember(image) { image.asImageBitmap() },
-                IntSize(size.width, size.height),
+            val pixels = IntSize(size.width, size.height)
+            Zoomable(
+                pixels,
                 "Desktop of $name",
                 zoom,
                 Modifier.testTag("device-screen").semantics {
@@ -163,9 +165,30 @@ internal fun DesktopScreen(
                     }
                 },
                 held?.let { Modifier.controlsDesktop(zoom, it.typing) },
+                tap = { if (landscape) bar = !bar },
             ) {
-                if (landscape) bar = !bar
+                // It moves and grows with the picture, which a surface of its own window does not.
+                AndroidEmbeddedExternalSurface(Modifier.fillMaxSize(), surfaceSize = pixels) {
+                    onSurface { surface, _, _ ->
+                        surface.onDestroyed { shown.hide(this) }
+                        shown.show(surface, turned = false)
+                    }
+                }
+                if (image != null)
+                    Image(
+                        remember(image) { image.asImageBitmap() },
+                        contentDescription = null,
+                        Modifier.fillMaxSize(),
+                    )
             }
+            if (!shown.showing)
+                Text(
+                    "Waiting for the desktop…",
+                    Modifier.align(Alignment.Center).semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    color = Color.White,
+                )
             if (landscape && held == null && bar) Box(Modifier.padding(8.dp)) { Controls() }
         }
         if (held != null || !landscape)

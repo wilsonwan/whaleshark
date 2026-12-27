@@ -523,7 +523,11 @@ private fun DesktopChoice(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         val setup = list.desktopSetup
         if (desktop == null && setup != null) {
-            Text("The desktop needs ${setup.missing.joinToString(", ")}.")
+            val missing = setup.missing.joinToString(", ")
+            Text(
+                if (setup.forVideo) "Install $missing for a smoother picture."
+                else "The desktop needs $missing."
+            )
             setup.command?.let { command ->
                 androidx.compose.foundation.text.selection.SelectionContainer { Text(command) }
             }

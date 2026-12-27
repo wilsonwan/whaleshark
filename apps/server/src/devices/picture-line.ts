@@ -77,6 +77,11 @@ export class PictureLine {
     return this.#queue.length === 0 && this.unconfirmed === 0;
   }
 
+  /** Whether the next picture goes out at once. */
+  get hasRoom(): boolean {
+    return this.#queue.length === 0 && this.unconfirmed < this.#window;
+  }
+
   size(size: ScreenSize): void {
     if (size.width === this.#size?.width && size.height === this.#size.height) return;
     this.#size = size;
