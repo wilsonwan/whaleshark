@@ -3,7 +3,6 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +99,7 @@ private fun forgeMachines(all: List<Machine>): List<ForgeMachine> {
                                     sessions,
                                     it,
                                     project.name,
+                                    forgeRepository(directory.project(it)?.address),
                                 )
                             }
                     }
@@ -111,7 +110,7 @@ private fun forgeMachines(all: List<Machine>): List<ForgeMachine> {
     return result
 }
 
-/** The forge list of every project on every connection, or of the one project chosen. */
+/** The forge list across the selected computers and repositories. */
 @Composable
 internal fun ForgeHome(
     frame: Frame,
@@ -123,14 +122,16 @@ internal fun ForgeHome(
     create: (Machine, ForgeSource) -> Unit,
 ) {
     val machines = forgeMachines(all)
-    val chosen = overview.chosen
-    val shown = machines.flatMap { m ->
-        m.sources.filter {
-            chosen == null || chosen.first == it.machine && chosen.second == it.project
-        }
-    }
-    val reachable = shown.filter { s ->
-        machines.any { it.online && it.machine.entry.id == s.machine }
+    val selection = overview.selection
+    val sources = machines.folderGroups().flatMap { it.second }
+    val shown = sources.filter { selection.includes(it.machine, overview.repository(it)) }
+    val online = machines.filter { it.online }.associate { it.machine.entry.id to it.machine.name }
+    val reachable = shown.filter { it.machine in online }
+    val toRead = sources.filter {
+        val repository = overview.repository(it)
+        it.machine in online &&
+            selection.includesComputer(it.machine) &&
+            (repository == null || selection.includes(it.machine, repository))
     }
     val tab = overview.tab
     val filter = overview.filter()
@@ -138,12 +139,12 @@ internal fun ForgeHome(
     val written by
         remember(works) { combine(works.map { it.written }) { it.toList() } }
             .collectAsState(emptyList())
-    LifecycleResumeEffect(reachable, tab, filter, written) {
-        overview.load(reachable)
+    LifecycleResumeEffect(toRead, tab, filter, written) {
+        overview.load(toRead)
         onPauseOrDispose {}
     }
     AfterGitHubSignIn(machines.sumOf { it.machine.sessions?.gitHub?.succeeded ?: 0 }) {
-        overview.load(reachable, fresh = true)
+        overview.load(toRead, fresh = true)
     }
     val sheet = overview.sheet
     var searching by rememberSaveable(tab) { mutableStateOf(filter.query != null) }
@@ -161,20 +162,21 @@ internal fun ForgeHome(
         delay(400)
         submitSearch()
     }
-    val only = machines.source(chosen)
+    val only = reachable.singleOrNull()
     val filtered =
-        filter.copy(
-            query = null,
-            state = filter.state.takeUnless { it == "open" },
-            sort = filter.sort.takeUnless { it == "updated" },
-        ) != ForgeFilter()
-    val loading = shown.any { overview.loading(it) }
+        selection != ForgeScope() ||
+            filter.copy(
+                query = null,
+                state = filter.state.takeUnless { it == "open" },
+                sort = filter.sort.takeUnless { it == "updated" },
+            ) != ForgeFilter()
+    val loading = toRead.any { overview.loading(it) }
     var pulled by remember { mutableStateOf(false) }
     LaunchedEffect(loading) { if (!loading) pulled = false }
     val refresh =
         Refresh(pulled && loading) {
             pulled = true
-            overview.load(reachable, fresh = true)
+            overview.load(toRead, fresh = true)
         }
     TabPage(
         frame,
@@ -190,6 +192,13 @@ internal fun ForgeHome(
                     else overview.sheet = ForgeSheet.Create
                 }
                 .takeIf { tab == ForgeTab.ISSUES },
+            HeaderAction(
+                LineIcons.funnel,
+                if (filtered) "Filters on" else "Filters",
+                "forge-filters",
+                active = filtered,
+                onClick = overview::openFilters,
+            ),
             HeaderAction(LineIcons.search, "Search", "forge-search-open") { searching = true },
         ),
         search =
@@ -200,9 +209,20 @@ internal fun ForgeHome(
                     { typed = it },
                     ::submitSearch,
                     {
-                        ForgeChips(machines, chosen, filtered, overview::openFilters) {
-                            overview.choose(it)
-                        }
+                        HeaderChip(
+                            "Filters",
+                            "forge-filters",
+                            filtered,
+                            {
+                                Icon(
+                                    LineIcons.funnel,
+                                    contentDescription = null,
+                                    Modifier.size(16.dp),
+                                )
+                            },
+                            role = Role.Button,
+                            choose = overview::openFilters,
+                        )
                     },
                     searchKey = tab to searchKey,
                 ) {
@@ -228,40 +248,15 @@ internal fun ForgeHome(
                 Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error,
             )
-        if (!searching && (chosen != null || filtered))
-            Row(
-                Modifier.fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                Arrangement.spacedBy(8.dp),
-            ) {
-                if (chosen != null)
-                    Chip(
-                        only?.place(machines)?.forgePlain()?.oneLine() ?: "Not available now",
-                        "forge-chosen",
-                        icon = {
-                            Icon(LineIcons.folder, contentDescription = null, Modifier.size(14.dp))
-                        },
-                        removes = true,
-                    ) {
-                        overview.choose(null)
-                    }
-                if (filtered)
-                    Chip(
-                        "Filters",
-                        "forge-filtered",
-                        icon = {
-                            Icon(LineIcons.funnel, contentDescription = null, Modifier.size(14.dp))
-                        },
-                        opens = true,
-                    ) {
-                        overview.openFilters()
-                    }
-            }
         ForgeRows(
             machines,
-            shown,
-            chosen != null,
+            shown +
+                toRead.filter {
+                    overview.repository(it) == null &&
+                        overview.read(it)?.failure != null &&
+                        it !in shown
+                },
+            shown.size == 1,
             overview,
             addProject,
             opened,
@@ -272,14 +267,19 @@ internal fun ForgeHome(
         )
     }
     if (sheet == ForgeSheet.Create)
-        ForgeProjects("New issue in", machines, chosen, { overview.sheet = null }) { source ->
+        ForgeProjects("New issue in", machines, shown, { overview.sheet = null }) { source ->
             machines
                 .find { it.machine.entry.id == source.machine }
                 ?.let { create(it.machine, source) }
         }
     if (sheet is ForgeSheet.Filters)
         key(tab) {
-            LaunchedEffect(only) { if (only != null) overview.loadChoices(only) }
+            val matching = sources.filter {
+                it.machine in online &&
+                    sheet.selection.includes(it.machine, overview.repository(it))
+            }
+            val target = matching.distinctBy { overview.repository(it)?.key ?: it }.singleOrNull()
+            LaunchedEffect(target) { if (target != null) overview.loadChoices(target) }
             val canKeep = machines.any { machine ->
                 shown.any { it.machine == machine.machine.entry.id } &&
                     (machine.state as? Connected)?.features?.contains(SavedSettings.KEPT_FILTERS) ==
@@ -287,8 +287,24 @@ internal fun ForgeHome(
             }
             ForgeFilters(
                 sheet,
-                only?.let { overview.choices(it) },
+                target?.let { overview.choices(it) },
                 { overview.sheet = null },
+                computers = online,
+                repositories =
+                    sources
+                        .mapNotNull { overview.repository(it) }
+                        .distinctBy { it.key }
+                        .associate { it.key to it.toString() },
+                omissions =
+                    shown.mapNotNull { source ->
+                        overview
+                            .read(source)
+                            ?.unreadable
+                            ?.takeIf { it > 0 }
+                            ?.let {
+                                "${source.place(machines).forgePlain().oneLine()}: $it unreadable"
+                            }
+                    },
                 query = query,
                 restore =
                     if (canKeep)
@@ -298,10 +314,12 @@ internal fun ForgeHome(
                                 typed = kept.query.orEmpty()
                                 searching = typed.isNotEmpty()
                             }
+                            overview.choose(sheet.selection)
                             overview.setFilter(kept)
                         }
                     else null,
             ) {
+                overview.choose(sheet.selection)
                 overview.setFilter(it.copy(query = overview.filter().query))
             }
         }
@@ -309,49 +327,6 @@ internal fun ForgeHome(
 
 private fun List<ForgeMachine>.folderGroups() =
     folderGroups(map { it to it.sources }) { machine, source -> machine.ranks[source.project] }
-
-/** The projects of the list, and the way to its other filters. */
-@Composable
-private fun ForgeChips(
-    machines: List<ForgeMachine>,
-    chosen: Pair<String, String>?,
-    filtered: Boolean,
-    openFilters: () -> Unit,
-    choose: (Pair<String, String>?) -> Unit,
-) {
-    HeaderChip(
-        "Filters",
-        "forge-filters",
-        filtered,
-        { Icon(LineIcons.funnel, contentDescription = null, Modifier.size(16.dp)) },
-        role = Role.Button,
-    ) {
-        openFilters()
-    }
-    HeaderChip("All", "forge-project-all", chosen == null, label = "All folders") {
-        choose(null)
-    }
-    val choices = machines.folderGroups().flatMap { it.second }
-    for (source in choices) key(source.machine, source.project) {
-        val name = source.projectName.forgePlain().oneLine()
-        val own = source.machine to source.project
-        HeaderChip(
-            name,
-            "forge-project-${source.project}",
-            chosen == own,
-            label = if (machines.size > 1) "$name, on ${source.machineName}" else name,
-        ) {
-            choose(own)
-        }
-    }
-}
-
-private fun List<ForgeMachine>.source(project: Pair<String, String>?) =
-    project?.let { (machine, id) ->
-        firstNotNullOfOrNull { m ->
-            m.sources.find { it.machine == machine && it.project == id }
-        }
-    }
 
 private fun ForgeSource.place(machines: List<ForgeMachine>) =
     listOfNotNull(machineName.takeIf { machines.size > 1 }, projectName).joinToString(" · ")
@@ -370,7 +345,7 @@ private fun ForgeRows(
     search: String,
 ) {
     val tab = overview.tab
-    val runs = remember(overview, tab, overview.filter(), overview.chosen) { RunPress() }
+    val runs = remember(overview, tab, overview.filter(), overview.selection) { RunPress() }
     val all = runs.held ?: overview.entries(shown)
     SideEffect { runs.shown = all }
     val entries =
@@ -390,10 +365,11 @@ private fun ForgeRows(
         }
     val signedOut = unsigned.groupBy({ it.first.sessions }, { it.first })
     val offline = machines.filter { m ->
-        !m.online && (!single || m.sources.any { s -> s in shown })
+        !m.online && (overview.selection == ForgeScope() || m.sources.any { s -> s in shown })
     }
     val host = machines.find { it.online }?.machine
-    val nothingOnGitHub = !single && offline.isEmpty() && elsewhere.size == shown.size
+    val nothingOnGitHub =
+        overview.selection == ForgeScope() && offline.isEmpty() && elsewhere.size == shown.size
     val now = remember(entries) { System.currentTimeMillis() }
     LazyColumn(
         Modifier.fillMaxSize()
@@ -404,12 +380,16 @@ private fun ForgeRows(
     ) {
         var group: String? = null
         for (entry in entries) {
-            if (entry.group != group) {
-                group = entry.group
-                val heading = entry.group
-                item(key = "group-$heading", contentType = "group") { SectionHeading(heading) }
-            }
             val source = entry.source
+            val repository = entry.repository
+            val name = repository?.key ?: "${source.machine}\u0000${source.project}"
+            if (name != group) {
+                group = name
+                val heading = repository?.toString() ?: source.projectName
+                item(key = "group-$name", contentType = "group") {
+                    SectionHeading(heading.forgePlain().oneLine())
+                }
+            }
             val row = entry.row
             item(
                 key = "${source.machine}\u0000${source.project}\u0000${row.key}",
@@ -435,17 +415,29 @@ private fun ForgeRows(
                         overview.lastOpened = null
                     }
                 val time = rememberTimeWords()
-                val asked = entry.group == ForgeOverview.ASKED
+                val badge =
+                    entry.group.takeIf {
+                        it == ForgeOverview.ASKED || it == "Yours" || it == "Assigned to you"
+                    }
                 val description =
-                    remember(row, entry.project, time, asked) {
-                        val status = if (row is ForgePull) row.forgeState(asked).words else ""
-                        "${entry.project}\n$status ${row.description(time)}".forgePlain()
+                    remember(row, source, entry.previous, time, badge) {
+                        val status =
+                            (row as? ForgePull)?.forgeState(badge == ForgeOverview.ASKED)?.words
+                        listOfNotNull(
+                                badge,
+                                PREVIOUS_DATA.takeIf { entry.previous },
+                                source.projectName,
+                                status,
+                                row.description(time),
+                            )
+                            .joinToString("\n")
+                            .forgePlain()
                     }
                 ForgeItem(
                     row,
-                    entry.project,
+                    badge,
+                    entry.previous,
                     now,
-                    asked,
                     Modifier.fillMaxWidth()
                         .padding(horizontal = 8.dp)
                         .clip(RoundedCornerShape(rowCorner))
@@ -467,7 +459,7 @@ private fun ForgeRows(
                 )
             }
         }
-        if (entries.isEmpty() && waiting.isNotEmpty())
+        if (entries.isEmpty() && (waiting.isNotEmpty() || shown.isEmpty() && loading))
             items(6, contentType = { "placeholder" }) { Placeholder() }
         if (
             entries.isEmpty() &&
@@ -484,9 +476,10 @@ private fun ForgeRows(
                     else "No loaded run has “$search” in it.",
                 )
             }
-        if (shown.isEmpty() && offline.isEmpty())
+        if (shown.isEmpty() && offline.isEmpty() && !loading)
             item(key = "none", contentType = "empty") {
-                if (single) Quiet(LineIcons.anvil, "The chosen folder is not available now.")
+                if (overview.selection != ForgeScope())
+                    Quiet(LineIcons.anvil, "No matching repositories.")
                 else EmptyForge(outside = false, host?.let { { addProject(it) } })
             }
         items(
@@ -522,10 +515,9 @@ private fun ForgeRows(
         }
         if (elsewhere.isNotEmpty())
             item(key = "outside", contentType = "outside") {
-                if (single)
+                if (nothingOnGitHub) EmptyForge(outside = true, host?.let { { addProject(it) } })
+                else if (single)
                     Quiet(LineIcons.anvil, outsideText(elsewhere.first().second.code.orEmpty()))
-                else if (nothingOnGitHub)
-                    EmptyForge(outside = true, host?.let { { addProject(it) } })
                 else
                     Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                         ForgeQuiet(
@@ -558,14 +550,13 @@ private fun ForgeRows(
         }
         for (s in shown) {
             val read = overview.read(s) ?: continue
-            if (read.unreadable == 0L && !read.capped && read.next == null) continue
+            if (!read.capped && read.next == null) continue
             val from = if (single) "" else "${s.projectName.forgePlain().oneLine()}: "
             item(key = "foot-${s.machine}\u0000${s.project}", contentType = "foot") {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                     Arrangement.spacedBy(6.dp),
                 ) {
-                    if (read.unreadable > 0) ForgeQuiet("$from${read.unreadable} unreadable")
                     if (read.capped)
                         ForgeQuiet(
                             "${from}Only the first 1,000 results are available. Narrow the search to see others."
@@ -653,19 +644,19 @@ private fun Placeholder() {
 private fun ForgeProjects(
     title: String,
     machines: List<ForgeMachine>,
-    chosen: Pair<String, String>?,
+    shown: List<ForgeSource>,
     close: () -> Unit,
     choose: (ForgeSource) -> Unit,
 ) =
     Sheet(title, close, tall = true) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             for ((m, sources) in machines.folderGroups()) {
+                if (sources.none { it in shown }) continue
                 if (machines.size > 1) SectionHeading(m.machine.name)
-                for (source in sources) NavRow(
+                for (source in sources.filter { it in shown }) NavRow(
                     source.projectName.forgePlain().oneLine(),
                     "forge-project-${source.project}",
                     enabled = m.online,
-                    selected = chosen == source.machine to source.project,
                     leading = {
                         ProjectMark(source.sessions, source.project, source.projectName)
                     },

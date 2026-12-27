@@ -128,6 +128,8 @@ internal fun ForgeRow.kind(asked: Boolean = false): ForgeState =
         is ForgeRun -> forgeState()
     }
 
+internal const val PREVIOUS_DATA = "Showing previous data"
+
 internal fun ForgeRow.rowTitle() = forgeLine(title)
 
 internal fun ForgeRow.rowFacts() = forgeLine(facts().joinToString(" · "))
@@ -149,35 +151,31 @@ private fun ForgeRow.facts(): List<String> =
 internal fun ForgeState.tint(): Color =
     color?.let { LocalWhalesharkColors.current[it] } ?: MaterialTheme.colorScheme.onSurfaceVariant
 
-/** The second line of a row: its state in the state's colour, its number, [project] and facts. */
 @Composable
-private fun ForgeRow.line(project: String, asked: Boolean): AnnotatedString {
+private fun ForgeRow.line(asked: Boolean, previous: Boolean): AnnotatedString {
     val news = news(asked)
     val color = news?.tint() ?: Color.Unspecified
-    return remember(this, project, news, color) {
-        val facts = facts()
+    return remember(this, news, color, previous) {
         buildAnnotatedString {
+            append(rowFacts())
             if (news != null) {
-                withStyle(SpanStyle(color)) { append(news.words) }
                 append(" · ")
+                withStyle(SpanStyle(color)) { append(news.words) }
             }
-            append(forgeLine((listOf(facts.first(), project) + facts.drop(1)).joinToString(" · ")))
+            if (previous) append(" · $PREVIOUS_DATA")
         }
     }
 }
 
-/**
- * A row of a pull request, an issue or a run: what it is, its title, age, state and project.
- * [asked] says that it waits for the person's review.
- */
 @Composable
 internal fun ForgeItem(
     row: ForgeRow,
-    project: String,
+    badge: String?,
+    previous: Boolean,
     now: Long,
-    asked: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val asked = badge == ForgeOverview.ASKED
     val colors = MaterialTheme.colorScheme
     val mark = row.kind(asked)
     val isIssue = row is ForgeIssue || row is ForgeDetail
@@ -193,31 +191,32 @@ internal fun ForgeItem(
             tint = mark.tint(),
         )
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                remember(row) { row.rowTitle() },
+                inlineContent = marks,
+                maxLines = maxOf(2, rowLines()),
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+            ) {
                 Text(
-                    remember(row) { row.rowTitle() },
-                    Modifier.weight(1f),
+                    row.line(asked, previous),
+                    Modifier.testTag("forge-line"),
                     inlineContent = marks,
-                    maxLines = rowLines(),
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
                     ago(row.updatedAt, now),
-                    Modifier.padding(start = 12.dp),
                     color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Text(
-                row.line(project, asked),
-                Modifier.testTag("forge-line"),
-                inlineContent = marks,
-                color = colors.onSurfaceVariant,
-                maxLines = rowLines(),
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            if (badge != null)
+                Text(badge, color = colors.primary, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

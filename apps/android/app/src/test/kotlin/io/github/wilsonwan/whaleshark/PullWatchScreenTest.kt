@@ -39,7 +39,7 @@ class PullWatchScreenTest : ShellFixture() {
         supply(fake)
         openSavedMachine()
         settle()
-        openForgeProject("p")
+        openForgeList()
         settle()
         tap("forge-row-42")
         settle()

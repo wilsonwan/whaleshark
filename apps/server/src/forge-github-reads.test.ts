@@ -145,6 +145,19 @@ test("pull search keeps every status count and the byte limit on both refs", asy
   );
 });
 
+test("pull search keeps pulls with no commits but rejects malformed commits", async () => {
+  const gh = standIn(root);
+  gh.answer(
+    search([
+      { ...pull, commits: connection([]) },
+      { ...pull, commits: connection([{}]) },
+    ]),
+  );
+  const page = await gh.forge.listPullRequests(repository, {}, null, 30, gh.request());
+  expect(page.unreadable).toBe(1);
+  expect(page.items.map((item) => item.checks.summary)).toEqual(["none"]);
+});
+
 test("a null rollup means no checks and unknown states make the row unreadable", async () => {
   const gh = standIn(root);
   const row = (statusCheckRollup: unknown) => ({

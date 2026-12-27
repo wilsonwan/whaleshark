@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Project } from "../sessions";
-import { endedShown, groupRows, withAround } from "./groups";
+import { distinctRows, endedShown, groupRows, withAround } from "./groups";
 import type { Row, Tab } from "./navigation";
 import type { Show } from "./show";
 
@@ -98,4 +98,15 @@ test("what is read beside an open list joins it once, and only the last ended on
     ["Yours", "12"],
     ["Merged and closed", "90"],
   ]);
+});
+
+test("overlapping pages and folders keep each item once and distinguish workflow run ids", () => {
+  const found = (row: Row, repository = "team/widget") => ({ project, row, repository });
+  const first = found(pull(1, "ann"));
+  const other = found(pull(1, "ann"), "other/widget");
+  expect(
+    distinctRows([first, first, { ...first, project: { ...project, machine: "b" } }, other]),
+  ).toEqual([first, other]);
+  const run = (id: string) => found({ id, number: 1 } as Row);
+  expect(distinctRows([run("1"), run("1"), run("2")])).toEqual([run("1"), run("2")]);
 });

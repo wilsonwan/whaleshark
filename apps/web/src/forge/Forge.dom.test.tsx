@@ -320,7 +320,9 @@ describe("lists, search and items", () => {
       ok({ ...first.value, unreadable: 966, capped: true, next: null }),
     );
     await command("issues");
-    expect(region().textContent).toContain("966 unreadable");
+    expect(region().textContent).not.toContain("966 unreadable");
+    await click(button("Filters"));
+    expect(document.body.textContent).toContain("966 unreadable");
     expect(region().textContent).toContain("Only the first 1,000 results");
     expect(within(region()).queryByText("Load more")).toBeNull();
   });
@@ -1027,6 +1029,27 @@ describe("All folders", () => {
     expect(region().textContent).not.toContain("Showing previous data");
   });
 
+  test("Runs says that a shared repository shows previous data until every folder has answered", async () => {
+    const { alpha, beta } = twoComputers();
+    const page = await createMockForgeSource("alpha").runs({});
+    vi.spyOn(alpha, "runs").mockResolvedValue(page);
+    vi.spyOn(beta, "runs").mockResolvedValue(page);
+    const runs = { ...allView, tab: "runs" } as const;
+    await act(async () => showView(runs));
+    await settle();
+    await act(async () => showView({ kind: "usage" }));
+    await settle();
+    const account = deferred<Outcome<Reply<"account">>>();
+    vi.spyOn(beta, "account").mockReturnValue(account.promise);
+    await act(async () => showView(runs));
+    await settle();
+    expect(region().querySelectorAll("[data-row]")).toHaveLength(30);
+    expect(region().textContent).toContain("Showing previous data");
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "changed" })));
+    await settle();
+    expect(region().textContent).not.toContain("Showing previous data");
+  });
+
   test("Runs pages the fast computer and still accepts the late first page", async () => {
     const { alpha } = twoComputers();
     const slow = deferred<Outcome<Reply<"runs">>>();
@@ -1084,6 +1107,46 @@ describe("All folders", () => {
     await Promise.all(pending);
     expect(runs).toHaveBeenCalledTimes(5);
   });
+
+  test.each(["default", "chosen"])(
+    "the %s all-folder list combines copies and overlapping pages",
+    async (mode) => {
+      rememberShow("pullRequests", "needs-review");
+      const reply = await createMockForgeSource("alpha").pullRequests({ limit: 3 });
+      if (!reply.ok) throw Error();
+      const first = reply.value.items[0]!;
+      const second = reply.value.items[1]!;
+      const third = reply.value.items[2]!;
+      setup(["alpha", "beta"], {
+        alpha: { pullRequests: async () => ok({ ...reply.value, items: [first], next: null }) },
+        beta: {
+          pullRequests: async ({ cursor }) =>
+            ok({
+              ...reply.value,
+              repository: { ...reply.value.repository, owner: "EXAMPLE", name: "ALPHA" },
+              items: cursor ? [second, third] : [first, second],
+              unreadable: cursor ? 2 : 5,
+              next: cursor ? null : "more",
+            }),
+        },
+      });
+      if (mode === "default") await act(async () => openForge());
+      else await act(async () => showView(allView));
+      await settle();
+      const rows = () => forgeColumn("list").querySelectorAll("[data-row]");
+      expect(rows()).toHaveLength(2);
+      expect(forgeColumn("list").textContent).toContain(first.author!.login);
+      expect(forgeColumn("list").querySelector(".line-clamp-2")).toBeTruthy();
+      await act(async () => fireEvent.click(within(region()).getByText("Load more")));
+      await settle();
+      expect(rows()).toHaveLength(3);
+      expect(region().textContent).not.toContain("7 unreadable");
+      await act(async () =>
+        fireEvent.click(within(region()).getByRole("button", { name: "Filters" })),
+      );
+      expect(screen.getByText("7 unreadable")).toBeTruthy();
+    },
+  );
 
   test("All folders applies the kept label and order to both repositories", async () => {
     const filter = { sort: "created", state: "open", labels: ["missing"] } as const;

@@ -311,6 +311,18 @@ class GitHubSignInScreenTest : ShellFixture() {
     }
 
     @Test
+    fun anUnknownRepositoryKeepsSignInAndRetryUnderASavedFilter() = runTest {
+        val fake = open()
+        compose.runOnIdle { app.forge.choose(ForgeScope(repositories = setOf("acme/widget"))) }
+        fake.failNext("forge.pullRequests", "forge_signed_out", "Run gh auth login.")
+        tap("place-FORGE")
+        loaded("sign-in-m")
+        compose.onNodeWithText("No matching repositories.").assertDoesNotExist()
+        press("retry-m")
+        loaded("forge-row-42")
+    }
+
+    @Test
     fun theForgeListSignsInAndLoadsAgain() = runTest {
         val fake = open()
         fake.forge.enqueue("account", signedOut())
