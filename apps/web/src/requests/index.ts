@@ -1,4 +1,4 @@
-export { answeringOf, separateApproval, unsentAnswerCount } from "./answering";
+export { answeringOf, recoverAnswers, separateApproval, unsentAnswerCount } from "./answering";
 export { NextPill } from "./NextPill";
 export { NextRequest } from "./NextRequest";
 export {

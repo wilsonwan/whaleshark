@@ -208,6 +208,12 @@ Sometimes a session needs you. It waits until you answer. On the desktop the req
 conversation. Press its title to fold it. When you scroll away from it, a button above the message box
 takes you back.
 
+On the web and desktop, you can finish answering on the same device after you reopen the app.
+It keeps your answers to questions and what you wrote in **What to do instead** for a single
+request. Instructions for a group of files, approval settings and file ticks start over. If the
+questions change or the request ends elsewhere, look for your writing in the message box.
+Secrets are never saved.
+
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,
 above the message box. Press it to open the next one, also when that is on another computer.
 It goes away when you write or leave the session.

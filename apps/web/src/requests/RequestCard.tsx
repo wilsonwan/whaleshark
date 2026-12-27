@@ -1277,6 +1277,13 @@ export function RequestCard({
   }).length;
   const saysInstead = useSaysInstead();
   const instead = answering.insteadField();
+  useLayoutEffect(() => {
+    if (details)
+      answering.restore(
+        details.kind === "question" ? details.questions : [],
+        details.kind === "approval" && !details.installs && saysInstead,
+      );
+  }, [answering, details, saysInstead]);
   const files = several.map(({ details }) => details);
   const gist = several.length
     ? files.map((file) => filesNamed(file).name).join(", ")
