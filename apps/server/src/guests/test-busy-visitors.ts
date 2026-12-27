@@ -4,7 +4,7 @@ import { expect, test } from "vite-plus/test";
 import { ofStrangers } from "./bounds.ts";
 import { keptConnections, maxConnections } from "./program/wire.ts";
 import { closed, rawGuest } from "./test-guest.ts";
-import { browser, host, opened, share } from "./test-web.ts";
+import { serve } from "./test-web.ts";
 
 const fullDoor = ofStrangers.most;
 
@@ -13,12 +13,12 @@ export const delays = [0, 40, 120];
 
 /** The status that a browser with this key gets this long after it connected. */
 export async function asks(
+  port: number,
   { id }: { id: string },
   key: string,
   ms: number,
   address?: string,
 ): Promise<number | undefined> {
-  const port = host.port as number;
   const { socket, heard } = await rawGuest(port, address);
   await sleep(ms);
   const body = JSON.stringify({ id, key, before: 9 });
@@ -37,9 +37,10 @@ export async function asks(
 
 /** The tests of a guest beside each kind of crowd, for guests this many milliseconds away. */
 export function testBusyVisitors(away: readonly number[]): void {
-  test.each(away)(
+  test.for(away)(
     "a guest %i ms away is answered while one visitor sends without end",
-    async (ms) => {
+    async (ms, context) => {
+      const { browser, opened, share } = await serve(context);
       const link = share();
       const { key, port } = await opened(link);
       const { address } = browser();
@@ -59,48 +60,59 @@ export function testBusyVisitors(away: readonly number[]): void {
       const uploads = ["GET /", "GET /", "POST /open", "POST /"].map(upload);
       await sleep(100);
       for (let round = 0; round < 3; round++)
-        expect(await Promise.all(Array.from({ length: 5 }, () => asks(link, key, ms)))).toEqual(
-          Array(5).fill(200),
-        );
+        expect(
+          await Promise.all(Array.from({ length: 5 }, () => asks(port, link, key, ms))),
+        ).toEqual(Array(5).fill(200));
       isBusy = false;
       await Promise.all(uploads);
     },
   );
 
-  test.each(away)("a guest %i ms away gets in beside many at its own address", async (ms) => {
-    const link = share();
-    const { key, port } = await opened(link);
-    const { address } = browser();
-    const others = await Promise.all(Array.from({ length: 40 }, () => rawGuest(port, address)));
-    for (let n = 0; n < 5; n++) expect(await asks(link, key, ms, address)).toBe(200);
-    expect(others.filter(({ socket }) => socket.closed).length).toBeLessThanOrEqual(13);
-    for (const { socket } of others) socket.destroy();
-  });
+  test.for(away)(
+    "a guest %i ms away gets in beside many at its own address",
+    async (ms, context) => {
+      const { browser, opened, share } = await serve(context);
+      const link = share();
+      const { key, port } = await opened(link);
+      const { address } = browser();
+      const others = await Promise.all(Array.from({ length: 40 }, () => rawGuest(port, address)));
+      for (let n = 0; n < 5; n++) expect(await asks(port, link, key, ms, address)).toBe(200);
+      expect(others.filter(({ socket }) => socket.closed).length).toBeLessThanOrEqual(13);
+      for (const { socket } of others) socket.destroy();
+    },
+  );
 
-  test.each(away)("a guest %i ms away gets in while many connect and hang up", async (ms) => {
-    const link = share();
-    const { key, port, address } = await opened(link);
-    let refused = 0;
-    let isBusy = true;
-    const calls = Array.from({ length: 20 }, async () => {
-      const from = browser().address;
-      while (isBusy) {
-        const { socket } = await rawGuest(port, from).catch(() => ({ socket: undefined }));
-        await sleep(5);
-        if (socket?.closed) refused++;
-        socket?.destroy();
-      }
-    });
-    await expect.poll(() => refused, { timeout: 5000 }).toBeGreaterThan(20);
-    for (let n = 0; n < 10; n++) expect(await asks(link, key, ms, address)).toBe(200);
-    for (let n = 0; n < 5; n++) expect(await asks(link, key, ms)).toBe(200);
-    isBusy = false;
-    await Promise.all(calls);
-  });
+  test.for(away)(
+    "a guest %i ms away gets in while many connect and hang up",
+    { concurrent: false },
+    async (ms, context) => {
+      const { browser, opened, share } = await serve(context);
+      const link = share();
+      const { key, port, address } = await opened(link);
+      let refused = 0;
+      let isBusy = true;
+      const calls = Array.from({ length: 20 }, async () => {
+        const from = browser().address;
+        while (isBusy) {
+          const { socket } = await rawGuest(port, from).catch(() => ({ socket: undefined }));
+          await sleep(5);
+          if (socket?.closed) refused++;
+          socket?.destroy();
+        }
+      });
+      await context.expect.poll(() => refused, { timeout: 5000 }).toBeGreaterThan(20);
+      for (let n = 0; n < 10; n++) expect(await asks(port, link, key, ms, address)).toBe(200);
+      for (let n = 0; n < 5; n++) expect(await asks(port, link, key, ms)).toBe(200);
+      isBusy = false;
+      await Promise.all(calls);
+    },
+  );
 
-  test.each(away.flatMap((ms) => [true, false].map((reads) => ({ ms, reads }))))(
+  test.for(away.flatMap((ms) => [true, false].map((reads) => ({ ms, reads }))))(
     "a new guest $ms ms away gets in while many ask for much, reading it: $reads",
-    async ({ ms, reads }) => {
+    { timeout: 20_000 },
+    async ({ ms, reads }, context) => {
+      const { browser, host, opened, share } = await serve(context);
       const link = share();
       const { key, port, address } = await opened(link);
       const ask = `GET /page.mjs HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`.repeat(20);
@@ -120,7 +132,7 @@ export function testBusyVisitors(away: readonly number[]): void {
             if (reads) socket.resume();
             else socket.pause();
           }
-          const programTookThem = asks(link, key, 0, address);
+          const programTookThem = asks(port, link, key, 0, address);
           await Promise.all([sleep(110), programTookThem]);
         }
       };
@@ -131,7 +143,7 @@ export function testBusyVisitors(away: readonly number[]): void {
       for (let n = 0; n < 15; n++) {
         while (host.connections < fullDoor - 4 && performance.now() < full) await sleep(5);
         held.push(host.connections);
-        statuses.push(await asks(link, key, ms));
+        statuses.push(await asks(port, link, key, ms));
       }
       isBusy = false;
       await visits;
@@ -139,6 +151,5 @@ export function testBusyVisitors(away: readonly number[]): void {
       expect(statuses).toEqual(Array(15).fill(200));
       expect(Math.min(...held)).toBeGreaterThan(maxConnections - keptConnections - from.length);
     },
-    20_000,
   );
 }
