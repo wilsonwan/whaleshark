@@ -150,6 +150,18 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun showMoreWaitsForTheCommitListToRefresh() = runTest {
+        val fake = withCommits()
+        menu("changes-commits")
+        awaitNode(hasTestTag("more-commits"))
+        val reply = fake.hold("git.commits")
+        finishTurn(fake)
+        tag("more-commits").assertDoesNotExist()
+        reply.complete(Unit)
+        awaitNode(hasTestTag("more-commits"))
+    }
+
+    @Test
     fun aFinishedTurnRefreshesTheListButNotAnOpenCommit() = runTest {
         val fake = withCommits()
         menu("changes-commits")
@@ -164,16 +176,26 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(hasText("Extra"))
         compose.onNodeWithText("Previous").assertExists()
         tag("more-commits").assertDoesNotExist()
-        fake.files.commits = { commitPage(true, "c" to "Changed") }
+        var first = commitPage(true, "c" to "Changed")
+        fake.files.commits = { params ->
+            if (params.getValue("offset").jsonPrimitive.int == 0) first
+            else commitPage(false, "b" to "Older")
+        }
         finishTurn(fake)
         awaitNode(hasText("Changed"))
         compose.onNodeWithText("Previous").assertDoesNotExist()
+        tag("more-commits").performClick()
+        awaitNode(hasText("Older"))
         compose.onNodeWithText("Changed").performClick()
         awaitNode(line("Line 1, added: saved"))
         val calls = fake.params("git.commits").size
+        first = commitPage(true, "f" to "Fresh", "c" to "Changed")
         finishTurn(fake)
         assertEquals(calls, fake.params("git.commits").size)
         compose.onNode(line("Line 1, added: saved")).assertExists()
+        systemBack()
+        awaitNode(hasText("Fresh"))
+        compose.onNodeWithText("Older").assertExists()
     }
 
     @Test
