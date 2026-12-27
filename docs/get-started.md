@@ -37,6 +37,8 @@ Do you have a Linux computer as well? You can [connect to it](connect-a-computer
 ## 2. Agents
 
 Choose an agent that says **Ready**. New sessions start with it. One is enough.
+If your saved choice is unavailable, **Getting started** highlights a ready agent for your first
+session. Press **Continue** to use it without changing your saved choice.
 
 If none is ready:
 

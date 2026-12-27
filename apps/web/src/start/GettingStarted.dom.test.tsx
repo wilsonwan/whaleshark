@@ -9,7 +9,7 @@ import { listAgents } from "../new-session";
 import type { DesktopNotifications } from "../desktop";
 import { createMockSource } from "../sessions/mock";
 import { createServerSource } from "../sessions/server-source";
-import { createMockGitSource, renderApp } from "../test/app";
+import { createMockGitSource, renderApp, sampleSettings } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { sampleSetup } from "../test/agents";
 import {
@@ -399,21 +399,84 @@ test.each(["timeout", "queued choice"])(
   },
 );
 
-test("Continue leaves the agent that the server already has", async () => {
+test("Start uses the highlighted agent and leaves the signed-out default saved", async () => {
+  const agents = [
+    { ...readyAgent("away", "Away"), state: "signed-out" },
+    readyAgent("fake", "Fake"),
+  ];
   const { fake, source } = await liveSource({
+    agents,
     entities: [
       settingsEntity({
-        newSessionAgent: { agent: "gone", model: null, thinkingLevel: null, fast: false },
+        newSessionAgent: { agent: "away", model: null, thinkingLevel: null, fast: false },
       }),
     ],
   });
   const { user } = renderApp({ source, fresh: true });
-  await answerAgents(fake);
+  await answerAgents(fake, agents);
   await heading("Pick your agent");
+  expect(card("Fake").getAttribute("aria-checked")).toBe("true");
   await user.click(button("Continue"));
   await heading("How much may agents do without asking?");
+  await user.click(button("Continue"));
+  await user.click(button("Continue"));
+  await user.click(screen.getByRole("button", { name: /^(Skip|Continue)$/ }));
+  await user.click(button("Continue"));
+  await heading("Add your first folder");
+  act(() => fake.changed(1, "e1", 1, 2, [projectEntity("p1", "alpha")]));
+  await user.click(button("Start"));
+  await waitFor(noSheet);
   expect(settings(fake)).toEqual([]);
+  await act(async () => {
+    fake.replyTo("worktrees.bases", { outcome: "failure", reason: "timeout" });
+    await flush();
+  });
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello{Enter}");
+  expect(fake.requests.find(({ method }) => method === "sessions.start")?.params).toMatchObject({
+    agent: "fake",
+    project: "p1",
+  });
 });
+
+test.each(["a previous pick", "a folder switch"])(
+  "Start respects the folder's model with %s",
+  async (scenario) => {
+    writeSavedSetting("gettingStarted.step", "project");
+    const choice = {
+      agent: "sample-ready",
+      model: "sample-large",
+      thinkingLevel: null,
+      fast: false,
+    };
+    const folder = { ...project("beta"), startAgent: { ...choice, model: "sample-small" } };
+    const source = createMockSource({
+      settings: { ...sampleSettings, newSessionAgent: choice },
+      projects: scenario === "a previous pick" ? [folder] : [project("alpha"), folder],
+      sessions: [],
+    });
+    const start = vi.spyOn(source, "startSession");
+    const { user } = renderApp({ source });
+    if (scenario === "a previous pick") {
+      await user.click(
+        await screen.findByRole("button", { name: /^Agent and model, .*Sample small/ }),
+      );
+      await user.click(button("Sample agent, no auto mode"));
+      await user.keyboard("{Escape}");
+    }
+    await act(async () => showView({ kind: "start" }));
+    await heading("Add a folder");
+    await user.click(button("Start"));
+    await waitFor(noSheet);
+    if (scenario === "a folder switch") {
+      const picker = screen.getByRole("combobox", { name: "Folder" });
+      expect(picker.textContent).toContain("alpha");
+      await user.click(picker);
+      await user.click(await screen.findByRole("option", { name: "beta" }));
+    }
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello{Enter}");
+    expect(start.mock.calls[0]?.[0]).toMatchObject({ project: "beta", model: "sample-small" });
+  },
+);
 
 test("closed half way, it opens again at the first step that is not done", async () => {
   const first = await liveSource({ agents: [readyAgent("fake", "Fake")] });
