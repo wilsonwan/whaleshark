@@ -400,6 +400,48 @@ test("a dialog over the page takes its place, and its shortcuts wait until the d
 
 const empty = { ...shown, view: 1, title: "", address: "", back: false, forward: false };
 
+test.each([true, false])(
+  "Reload retries the failed forward with a previous page: %s",
+  async (previous) => {
+    const { user, request, emit, field } = await startView();
+    if (previous) emit({ ...shown, address: "http://127.0.0.1:5050/" });
+    const next = { ...empty, view: 4, attempted: "5173" };
+    if (previous) emit({ ...next, load: 5, state: "loading" });
+    emit({ ...next, load: 6, state: "failed" });
+    await user.click(button("Reload"));
+    expect(request).toHaveBeenCalledWith({ ...views, action: "load", connection: 1, text: "5173" });
+    expect(field.value).toBe("5173");
+  },
+);
+
+test("Reload retries a blocked forward when no page remains", async () => {
+  const { user, request, emit, field } = await startView();
+  emit(shown);
+  emit({ ...empty, view: 4, load: 5, state: "blocked", attempted: "5173" });
+  expect(field.value).toBe("5173");
+  await user.click(button("Reload"));
+  expect(request).toHaveBeenCalledWith({ ...views, action: "load", connection: 1, text: "5173" });
+});
+
+test("opening a forward clears a refused edit but keeps later edits", async () => {
+  const { user, request, emit, field } = await startView();
+  request.mockResolvedValueOnce(false);
+  await user.type(field, "wrong{Enter}");
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  request.mockResolvedValueOnce(row.id);
+  await user.click(button("Open in browser for port 80"));
+  const next = { ...empty, attempted: "80" };
+  emit({ ...next, load: 4, state: "loading" });
+  expect(field.value).toBe("80");
+  await user.clear(field);
+  await user.type(field, "5173");
+  emit({ ...next, load: 4, state: "loading" });
+  emit({ ...next, load: 5, state: "failed" });
+  expect(field.value).toBe("5173");
+  await user.click(button("Reload"));
+  expect(request).toHaveBeenCalledWith({ ...views, action: "load", connection: 1, text: "80" });
+});
+
 test("the address stays while its page loads and when it does not load, and Reload opens it again", async () => {
   const { user, request, emit, field } = await startView();
   await user.type(field, "localhost:4567{Enter}");
@@ -490,6 +532,7 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
     { load: 1.2 },
     { state: "toString" },
     { address: view.address + "a" },
+    { attempted: view.address + "a" },
     { title: view.title + "b" },
     { title: "x".repeat(121) },
     { shortcut: -1 },

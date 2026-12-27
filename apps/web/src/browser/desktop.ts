@@ -219,6 +219,7 @@ export interface View extends Target {
   load: number;
   title: string;
   address: string;
+  attempted?: string;
   back: boolean;
   forward: boolean;
   find?: true;
@@ -266,6 +267,9 @@ function scope(target: Target) {
   const { machine, session, route } = target;
   if (valid({ machine, session, route })) return { machine, session, route };
 }
+function validAddress(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 4096 && Array.from(value).length <= 2048;
+}
 function isView(value: unknown, target: Target): value is View {
   if (!value || typeof value !== "object") return false;
   const v = value as View;
@@ -280,9 +284,8 @@ function isView(value: unknown, target: Target): value is View {
     positive(v.load) &&
     typeof v.state === "string" &&
     Object.hasOwn(messages, v.state) &&
-    typeof v.address === "string" &&
-    v.address.length <= 4096 &&
-    Array.from(v.address).length <= 2048 &&
+    validAddress(v.address) &&
+    (v.attempted === undefined || validAddress(v.attempted)) &&
     typeof v.title === "string" &&
     v.title.length <= 240 &&
     Array.from(v.title).length <= 120 &&
@@ -436,14 +439,7 @@ function readPane(
       };
     },
     async load(target, connection, text) {
-      if (
-        !scope(target) ||
-        !positive(connection) ||
-        typeof text !== "string" ||
-        text.length > 4096 ||
-        Array.from(text).length > 2048
-      )
-        return false;
+      if (!scope(target) || !positive(connection) || !validAddress(text)) return false;
       return (await send({ ...scope(target), action: "load", connection, text })) === true;
     },
     control,
