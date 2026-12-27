@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.dictation.Microphone
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -22,9 +23,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -307,7 +310,7 @@ internal class VoiceConversation(
         val composer =
             when (val place = owner) {
                 is ComposerState -> place
-                is NewSessionState -> open(place)?.also { hearAnswer(it, -1, started = true) }
+                is NewSessionState -> open(place)?.also { hearAnswer(it, -1) }
                 else -> null
             }
         if (composer != null) talk(composer)
@@ -345,16 +348,42 @@ internal class VoiceConversation(
     private suspend fun hearAnswer(
         composer: ComposerState,
         before: Long,
-        started: Boolean = false,
+        message: String? = null,
     ) {
         composer.spokenSent++
         phase = TalkPhase.WORKING
         withTimeoutOrNull(TURN_START_MS) {
-            sessions(composer).first {
-                it != null && (it.running || started && it.state != SessionState.IDLE)
-            }
+            val timeline = machine.timeline.value?.takeIf { it.session == composer.id }
+            combine(sessions(composer), timeline?.snapshot ?: flowOf(null)) { session, page ->
+                    when {
+                        session == null -> false
+                        session.running -> true
+                        session.state == SessionState.IDLE -> false
+                        message == null -> true
+                        else -> page?.items.orEmpty().hasReply(before, message, session.state)
+                    }
+                }
+                .first { it }
         } ?: return
-        answer(composer, before, started)
+        answer(composer, before)
+    }
+
+    private fun List<TimelineItem>.hasReply(
+        before: Long,
+        message: String,
+        state: SessionState,
+    ): Boolean {
+        val sent = lastOrNull { it.content.beginsTurn } ?: return false
+        if (sent.seq <= before || (sent.content as? ItemContent.User)?.text != message) return false
+        return any {
+            it.seq > sent.seq &&
+                when (state) {
+                    SessionState.DONE -> it.content is ItemContent.Agent
+                    SessionState.ERROR,
+                    SessionState.STOPPED -> it.content is ItemContent.TurnEnd
+                    else -> false
+                }
+        }
     }
 
     private suspend fun hear(): Boolean {
@@ -381,7 +410,7 @@ internal class VoiceConversation(
             if (!hear()) return
             val draft = composer.draft
             if (draft.text.isBlank()) continue
-            val before = lastAgentSeq(composer)
+            val before = timelineItems(composer).lastOrNull()?.seq ?: -1
             composer.send(connection, draft, session.agent, SendAction.SEND)
             merge(
                     snapshotFlow { !machine.unsent.sends(composer.id) },
@@ -392,7 +421,7 @@ internal class VoiceConversation(
                 note = it
                 return
             }
-            hearAnswer(composer, before)
+            hearAnswer(composer, before, draft.message)
         }
     }
 
@@ -400,7 +429,6 @@ internal class VoiceConversation(
     private suspend fun answer(
         composer: ComposerState,
         before: Long,
-        started: Boolean = false,
     ) {
         coroutineScope {
             val announce = launch {
@@ -454,14 +482,16 @@ internal class VoiceConversation(
     private fun sessions(composer: ComposerState) =
         machine.link.directory.snapshot.map { composer.session() }
 
-    private fun agentItems(composer: ComposerState) =
+    private fun timelineItems(composer: ComposerState) =
         machine.timeline.value
             ?.takeIf { it.session == composer.id }
             ?.snapshot
             ?.value
             ?.items
             .orEmpty()
-            .filter { it.content is ItemContent.Agent }
+
+    private fun agentItems(composer: ComposerState) =
+        timelineItems(composer).filter { it.content is ItemContent.Agent }
 
     /**
      * The end of a turn may arrive before the last words of its answer, or before the timeline of a

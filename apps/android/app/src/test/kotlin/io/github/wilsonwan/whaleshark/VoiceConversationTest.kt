@@ -375,6 +375,37 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun anAnswerFinishedBeforeTheSendReplyIsReadOnceWithoutWaiting() = runTest {
+        val t = talk()
+        t.fake.write("s", "Earlier answer.")
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        val reply = t.fake.hold("sessions.send")
+        t.speak("run the tests")
+        t.fake.write("s", "All green.")
+        t.fake.play("s", Turn.TOOL)
+        t.run()
+        assertTrue(t.speaker.said.isEmpty())
+        reply.complete(Unit)
+        t.run()
+        kotlinx.coroutines.delay(1_000)
+        t.run()
+        assertEquals(listOf("All green."), t.speaker.said)
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        assertEquals(2, t.mic.starts)
+    }
+
+    @Test
+    fun aTurnThatFailedBeforeTheSendReplyIsAnnounced() = runTest {
+        val t = talk()
+        t.fake.script(Turn.FAILURE)
+        t.speak("run the tests")
+        kotlinx.coroutines.delay(3_000)
+        t.run()
+        assertEquals(listOf(FAILED_LINE), t.speaker.said)
+    }
+
+    @Test
     fun endingWhileTheLastSamplesAreQueuedCancelsTheStop() = runTest {
         val t = talk()
         assertTrue(t.mic.samples(ShortArray(16 * 400)))
