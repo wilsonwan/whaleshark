@@ -9,12 +9,14 @@ import io.github.wilsonwan.whaleshark.connection.AddressCheck
 import io.github.wilsonwan.whaleshark.connection.AttachResult
 import io.github.wilsonwan.whaleshark.connection.CheckStep
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.connection.NotInstalledReason
 import io.github.wilsonwan.whaleshark.connection.UnreachableKind
 import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.connection.WayKind
 import io.github.wilsonwan.whaleshark.machines.PhoneNetwork
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -31,7 +33,7 @@ class HelpResultTest {
     private val online = PhoneNetwork(online = true, vpn = false)
 
     private fun result(check: AddressCheck?, network: PhoneNetwork = online) =
-        HelpResult(network, check, emptyList(), null)
+        HelpResult(network, listOfNotNull(check), 1, null)
 
     @Test
     fun stepsBeforeTheFailedOnePassAndLaterOnesAreNotChecked() {
@@ -193,6 +195,78 @@ class HelpResultTest {
         )
         assertTrue(help.log.contains("tried workbench.example:2222"))
         assertTrue(help.log.contains("check workbench.example:2222: stopped at Reach: TimeOut"))
+    }
+
+    @Test
+    fun anActiveHubConnectionWorksWhenEveryDirectAddressTimesOut() = runBlocking {
+        val help = ConnectionHelp(entry, { online }) { _, way, _ -> unreachable(way.address) }
+        help.run { hub }
+        val found = requireNotNull(help.result)
+        assertNull(found.failed)
+        assertEquals("Connected through the hub.", stepAdvice(found, entry))
+        assertEquals(2, found.answers.count { it.endsWith("does not answer.") })
+        assertTrue(help.log.contains("Connected through the hub."))
+        help.update(null)
+        assertEquals(HelpStep.REACH, help.result?.failed)
+        help.update(found.state)
+        assertNull(help.result?.failed)
+    }
+
+    private val hub =
+        MachineState.Connected(
+            AppInfo("whaleshark-server", "3.2.1"),
+            emptyList(),
+            emptyList(),
+            throughHub = true,
+        )
+
+    @Test
+    fun aCachedKeyWarningStaysWithItsAddressWhenTheHubConnects() = runBlocking {
+        val changed = NeedsPersonReason.HostKeyChanged(home, "SHA256:old", "SHA256:new")
+        val help =
+            ConnectionHelp(entry.copy(addresses = listOf(home)), { online }) { _, _, _ ->
+                AddressCheck(home, CheckStep.Identity, AttachResult.NeedsPerson(changed))
+            }
+        help.run { null }
+        assertEquals(HelpStep.IDENTITY, help.result?.failed)
+        help.update(hub)
+        val found = requireNotNull(help.result)
+        assertNull(found.failed)
+        assertEquals("Connected through the hub.", stepAdvice(found, entry))
+        val warning = found.answers.single()
+        assertTrue(warning.contains("The host key of workbench.example port 2222 changed"))
+        assertTrue(warning.contains("do not connect"))
+        assertFalse(warning.contains("does not answer"))
+        assertTrue(help.log.contains("stopped at Identity: HostKeyChanged"))
+    }
+
+    @Test
+    fun theHubShowsWhereEachDirectCheckStoppedAfterSignIn() = runBlocking {
+        val help =
+            ConnectionHelp(entry, { online }) { _, way, _ ->
+                if (way.address == home)
+                    AddressCheck(home, CheckStep.Server, AttachResult.NotRunning)
+                else
+                    AddressCheck(
+                        tailnet,
+                        CheckStep.Install,
+                        AttachResult.NotInstalled(NotInstalledReason.Missing),
+                    )
+            }
+        help.run { hub }
+        val found = requireNotNull(help.result)
+        assertNull(found.failed)
+        assertEquals(
+            listOf(
+                "workbench.example port 2222 failed the server check.",
+                "Tailscale (100.80.1.2) failed the installation check.",
+            ),
+            found.answers,
+        )
+        help.update(null)
+        assertEquals(HelpStep.SERVER, help.result?.failed)
+        help.update(hub)
+        assertEquals(found.answers, help.result?.answers)
     }
 
     private fun unreachable(address: Address) =
