@@ -55,6 +55,8 @@ function subjectsOf({ tool }: ToolCall): string[] {
       return tool.changes.map((change) => change.path);
     case "command":
       return [tool.command];
+    case "other":
+      return [JSON.stringify([tool.name, tool.input])];
     default:
       return [
         toolSubject(tool)
