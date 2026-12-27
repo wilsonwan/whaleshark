@@ -280,8 +280,7 @@ export function shrink(photo: Photo, longest: number): Photo {
   return { width, height, pixels };
 }
 
-export const pictureLength = 1024;
-export function agentPicture(photo: Photo) {
-  const small = shrink(photo, pictureLength);
+export function agentPicture(photo: Photo, longest: number) {
+  const small = shrink(photo, longest);
   return { width: small.width, height: small.height, jpeg: encodeJpeg(small, 70) };
 }

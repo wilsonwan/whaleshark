@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { encoderArguments, evenSize, FlvPictures } from "./desktop-video.ts";
+import { encoderArguments, FlvPictures, videoSize } from "./desktop-video.ts";
 
 function tag(kind: number, body: readonly number[]): Buffer {
   const head = Buffer.alloc(11);
@@ -41,10 +41,24 @@ test("anything but a stream of H.264 is refused", () => {
 });
 
 test("a screen with odd sides is made even, and only one encoder takes a sharpness", () => {
-  expect([1279, 800, 1].map(evenSize)).toEqual([1280, 800, 2]);
+  expect(videoSize({ width: 1279, height: 1 })).toEqual({ width: 1280, height: 2 });
   const of = (encoder: "libx264" | "libopenh264") =>
     encoderArguments(encoder, "low", { width: 1279, height: 800 }).join(" ");
   expect(of("libx264")).toContain("-video_size 1279x800 -framerate 10");
   expect(of("libx264")).toContain("-c:v libx264 -preset veryfast -tune zerolatency -crf 28");
   expect(of("libopenh264")).not.toContain("-crf");
+  expect(of("libx264")).toContain("-vf pad=1280:800,");
+});
+
+test.each([
+  [1920, 1080, 1920, 1080],
+  [3840, 2160, 1920, 1080],
+  [2560, 1600, 1728, 1080],
+  [1440, 2560, 1080, 1920],
+  [3440, 1440, 1920, 804],
+])("a desktop of %i by %i gives a video of %i by %i", (width, height, toWidth, toHeight) => {
+  expect(videoSize({ width, height })).toEqual({ width: toWidth, height: toHeight });
+  const filter = encoderArguments("libx264", "high", { width, height }).join(" ");
+  const change = width === toWidth ? "pad" : "scale";
+  expect(filter).toContain(`-vf ${change}=${toWidth}:${toHeight},`);
 });

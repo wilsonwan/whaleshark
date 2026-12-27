@@ -1,9 +1,8 @@
 import { errorCode, inSize, type DeviceAct } from "@whaleshark/protocol";
 import { z } from "zod";
 import { quotedArgument } from "../acp-mapping.ts";
-import type { DesktopDriver } from "../devices/desktop-driver.ts";
+import { desktopPictureLength, type DesktopDriver } from "../devices/desktop-driver.ts";
 import { driverVersion } from "../devices/desktop-install.ts";
-import { pictureLength } from "../devices/jpeg.ts";
 import { cutString } from "../item-size.ts";
 import {
   defineTool,
@@ -19,7 +18,7 @@ const own = "This session has its own Linux desktop, separate from the person's 
 const point = z
   .int()
   .min(0)
-  .max(pictureLength - 1);
+  .max(desktopPictureLength - 1);
 const position = { x: point, y: point };
 
 async function look(

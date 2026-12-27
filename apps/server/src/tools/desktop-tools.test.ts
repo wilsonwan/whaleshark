@@ -295,7 +295,7 @@ linux("picture pixels map back to the full display and stop at its edges", async
     pixels.fill(Buffer.of(0, 0, 255, 0), pixels.length / 2);
     return { width, height, pixels };
   };
-  const picture = encodeJpeg(bands(1024, 576), 70).toString("base64");
+  const picture = encodeJpeg(bands(1440, 810), 70).toString("base64");
   for (const [logical, scale] of [
     [1920, 1],
     [2560, 1],
@@ -307,15 +307,15 @@ linux("picture pixels map back to the full display and stop at its edges", async
     vi.mocked(rfb.desktopPhoto).mockResolvedValue(bands(width, height));
     expect(await h.call("desktop_look", {})).toMatchObject({
       picture,
-      text: expect.stringContaining("1024 × 576"),
+      text: expect.stringContaining("1440 × 810"),
     });
     expect(
-      await h.call("desktop_drag", { from_x: 0, from_y: 0, to_x: 1023, to_y: 575 }),
+      await h.call("desktop_drag", { from_x: 0, from_y: 0, to_x: 1439, to_y: 809 }),
     ).toHaveProperty("text");
     expect(h.calls().at(-1)).toMatchObject({
       args: { from_x: 0, from_y: 0, to_x: width - 1, to_y: height - 1 },
     });
-    expect(await h.call("desktop_scroll", { x: 2, y: 576, direction: "up" })).toMatchObject({
+    expect(await h.call("desktop_scroll", { x: 2, y: 810, direction: "up" })).toMatchObject({
       error: expect.stringContaining("inside"),
     });
   }
@@ -332,7 +332,7 @@ test.skipIf(process.platform !== "linux" || !real || !!host.desktopSetup())(
     vi.spyOn(DesktopInstall.prototype, "program").mockResolvedValue(real!);
     expect(await h.call("desktop_look", { details: true })).toMatchObject({
       picture: expect.stringMatching(/^\/9j/),
-      text: expect.stringContaining("1024 × 640"),
+      text: expect.stringContaining("1440 × 810"),
     });
     expect(await h.call("desktop_press", { x: 10, y: 10 })).toHaveProperty("text");
     if (findProgram("xmessage", pathFolders(process.env.PATH))) {

@@ -34,7 +34,7 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
   const toggle = useRef<HTMLButtonElement>(null);
   const canTake = hasFeature(useConnection(), desktopControlFeature);
   const { id, name } = device;
-  const [size, setSize] = useState({ width: 1280, height: 800 });
+  const [size, setSize] = useState({ width: 1920, height: 1080 });
   const [density, setDensity] = useState(1);
   const [native, setNative] = useState(false);
   const [live, setLive] = useState<ShownScreen>();

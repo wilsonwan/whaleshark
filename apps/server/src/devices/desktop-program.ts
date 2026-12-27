@@ -2,7 +2,7 @@ import { parentPort, workerData, type MessagePort } from "node:worker_threads";
 import type { DesktopInput, DeviceInput, DeviceQuality } from "@whaleshark/protocol";
 import { DesktopControl } from "./desktop-input.ts";
 import { desktopPng } from "./desktop-png.ts";
-import { DesktopVideo, evenSize, videoEncoders, videoPictureMs } from "./desktop-video.ts";
+import { DesktopVideo, videoEncoders, videoPictureMs, videoSize } from "./desktop-video.ts";
 import { openRfb, readRfb, request } from "./rfb.ts";
 
 type DesktopMessage = DesktopInput | DeviceInput | "confirm" | "renew" | "stop" | "release" | "low";
@@ -32,25 +32,24 @@ async function watch(port: MessagePort, { path, quality, encoder: program }: Des
   let nextAt = 0;
   const encoders = [...videoEncoders];
   let video: DesktopVideo | undefined;
-  let videoSize = "";
+  let filmed = "";
   let failures = 0;
   let sharpened = 0;
   let restTimer: NodeJS.Timeout | undefined;
+  const videoQuality = () => (quality === "high" ? "high" : "low");
   const endVideo = () => {
     video?.stop();
     video = undefined;
   };
   const encode = (file: string, encoder: (typeof videoEncoders)[number]) => {
     const { width, height, pixels } = current;
-    const videoQuality = quality === "high" ? "high" : "low";
-    nextAt = performance.now() + videoPictureMs(videoQuality);
-    if (videoSize !== `${width}x${height}`) endVideo();
-    videoSize = `${width}x${height}`;
-    const size = { width: evenSize(width), height: evenSize(height) };
+    if (filmed !== `${width}x${height}`) endVideo();
+    filmed = `${width}x${height}`;
+    const size = videoSize(current);
     video ??= new DesktopVideo({
       program: file,
       encoder,
-      quality: videoQuality,
+      quality: videoQuality(),
       size: current,
       picture: ({ isFull, bytes }) => {
         port.postMessage({ ...size, isFull, isImage: false, bytes });
@@ -75,14 +74,8 @@ async function watch(port: MessagePort, { path, quality, encoder: program }: Des
     }, restMs);
   };
   const advance = () => {
-    if (waiting || video?.isBusy || timer || stopped) return;
-    const remaining = nextAt - performance.now();
-    if (remaining > 0) {
-      timer = setTimeout(() => {
-        timer = undefined;
-        advance();
-      }, Math.ceil(remaining));
-    } else if (changed) {
+    if (waiting || video?.isBusy || stopped) return;
+    if (changed) {
       changed = false;
       waiting = true;
       const encoder = encoders[0];
@@ -94,10 +87,22 @@ async function watch(port: MessagePort, { path, quality, encoder: program }: Des
         { width, height, isFull: true, isImage: true, bytes },
         bytes.buffer.byteLength === bytes.length ? [bytes.buffer] : [],
       );
-    } else if (!outstanding) {
-      outstanding = true;
-      request(socket, current, !full);
+      return;
     }
+    if (outstanding || timer) return;
+    const remaining = nextAt - performance.now();
+    if (remaining > 0) {
+      timer = setTimeout(() => {
+        timer = undefined;
+        advance();
+      }, Math.ceil(remaining));
+      return;
+    }
+    outstanding = true;
+    // The time to read and encode a picture is part of its turn, not added to it.
+    if (program && encoders.length)
+      nextAt = Math.max(nextAt + videoPictureMs(videoQuality()), performance.now());
+    request(socket, current, !full);
   };
   port.on("message", (input: DesktopMessage) => {
     if (stopped) return;
