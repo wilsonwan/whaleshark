@@ -37,7 +37,14 @@ class DesktopScreenTest : ShellFixture() {
         get() = devices.attached.keys.single()
 
     private val input
-        get() = fake.sentData.map { it.second }.filter { it[0].toInt() >= 3 }
+        get() = fake.sentData.map { it.second }.filter { it[0].toInt() in 3..9 }
+
+    private val shown
+        get() =
+            fake.sentData
+                .map { ByteBuffer.wrap(it.second) }
+                .filter { it[0].toInt() == 10 }
+                .map { it.getShort(1).toInt() to it.getShort(3).toInt() }
 
     private fun TestScope.settle() {
         repeat(3) {
@@ -177,6 +184,25 @@ class DesktopScreenTest : ShellFixture() {
         settle()
         assertTrue(input.any { it[0].toInt() == 8 })
         assertEquals(listOf(player), decoders.open)
+    }
+
+    @Test
+    fun theServerLearnsTheSizeOnThePhoneAndASmallerVideoKeepsTheZoom() = runTest {
+        watch()
+        compose.mainClock.advanceTimeBy(500)
+        settle()
+        val (width, height) = shown.single()
+        assertEquals(1.6f, width.toFloat() / height, 0.01f)
+        tag("device-screen").performTouchInput { doubleClick(center) }
+        compose.mainClock.advanceTimeBy(1000)
+        settle()
+        assertEquals(2, shown.size)
+        assertTrue(shown.last().first > width)
+        devices.size(transfer, 960, 600, screen = 1280 to 800)
+        compose.mainClock.advanceTimeBy(500)
+        settle()
+        tag("device-screen").assert(hasStateDescription("Zoomed in"))
+        assertEquals(2, shown.size)
     }
 
     @Test

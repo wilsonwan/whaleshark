@@ -444,8 +444,9 @@ to run on that computer. It never installs them or asks for your password. On Ub
 again after installation.
 
 You see the desktop as video of up to 1080p and 30 pictures a second, and it stays sharp enough to
-read small text. The server makes the video with `ffmpeg`. Without that program, or with an older
-app, you see separate pictures instead, which move less smoothly and use more data.
+read small text. In a small space the video is smaller too, which saves data. The server makes the
+video with `ffmpeg`. Without that program, or with an older app, you see separate pictures instead,
+which move less smoothly and use more data.
 
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
 When you use the mouse, touch the screen or type, the agent waits. Give control back to let it

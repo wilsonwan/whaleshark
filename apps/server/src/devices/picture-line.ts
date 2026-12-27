@@ -1,5 +1,10 @@
-import { encodeDevicePicture, encodeDeviceSize, type DevicePicture } from "@whaleshark/protocol";
-import type { ScreenSize } from "./scrcpy-stream.ts";
+import { isDeepStrictEqual } from "node:util";
+import {
+  encodeDevicePicture,
+  encodeDeviceSize,
+  type DevicePicture,
+  type DevicePictureSize,
+} from "@whaleshark/protocol";
 
 /** The most a picture may wait, on top of the line's own round trip, before it is late. */
 export const maxWaitMs = 150;
@@ -58,7 +63,7 @@ export class PictureLine {
   #shrunkAt = -Infinity;
   #needsFull = true;
   #renewedAt = -Infinity;
-  #size: ScreenSize | undefined;
+  #size: DevicePictureSize | undefined;
   #late: number[] = [];
   #full: { end: number; startedAt: number } | undefined;
   #fullMs = 0;
@@ -82,12 +87,14 @@ export class PictureLine {
     return this.#queue.length === 0 && this.unconfirmed < this.#window;
   }
 
-  size(size: ScreenSize): void {
-    if (size.width === this.#size?.width && size.height === this.#size.height) return;
+  size(size: DevicePictureSize): void {
+    if (isDeepStrictEqual(size, this.#size)) return;
     this.#size = size;
     this.#queue = this.#queue.filter(({ startedAt }) => startedAt !== undefined);
     this.#needsFull = true;
-    this.#queue.push(this.#waiting("size", [encodeDeviceSize(size.width, size.height)]));
+    this.#queue.push(
+      this.#waiting("size", [encodeDeviceSize(size.width, size.height, size.screen)]),
+    );
     this.#pump();
   }
 

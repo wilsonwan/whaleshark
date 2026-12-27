@@ -285,8 +285,11 @@ fun detachDevice(transfer: Long) =
 
 /** What the frames of a device's transfer make together. */
 sealed interface DeviceImage {
-    /** The pictures after it have this size in pixels, and the first of them is a full one. */
-    data class Size(val width: Int, val height: Int) : DeviceImage
+    /**
+     * The pictures after it have this size in pixels, and the first of them is a full one. The
+     * [screen] is the size of the screen itself, when its pictures are smaller.
+     */
+    data class Size(val width: Int, val height: Int, val screen: Size? = null) : DeviceImage
 
     /**
      * An access unit of H.264 in Annex B form, or with [isFile] a whole PNG or JPEG. One that
@@ -307,6 +310,7 @@ private const val MORE_FRAME = 3
 private const val FULL_FLAG = 1
 private const val FILE_FLAG = 2
 private const val SIZE_LENGTH = 5
+private const val WHOLE_SIZE_LENGTH = 9
 private const val PICTURE_HEADER = 10
 private const val MAX_PICTURE_BYTES = 16 * 1024 * 1024
 
@@ -327,8 +331,8 @@ class DeviceImages {
         when (frame.firstOrNull()?.toInt()) {
             SIZE_FRAME -> {
                 if (frame.size < SIZE_LENGTH) return null
-                val size = DeviceImage.Size(data.unsigned(1), data.unsigned(3))
-                return size.takeIf { it.width > 0 && it.height > 0 }
+                val screen = if (frame.size < WHOLE_SIZE_LENGTH) null else data.size(5)
+                return data.size(1)?.copy(screen = screen)
             }
             PICTURE_FRAME -> {
                 if (frame.size <= PICTURE_HEADER) return null
@@ -354,6 +358,9 @@ class DeviceImages {
         )
     }
 
+    private fun ByteBuffer.size(at: Int) =
+        DeviceImage.Size(unsigned(at), unsigned(at + 2)).takeIf { it.width > 0 && it.height > 0 }
+
     private fun ByteBuffer.unsigned(at: Int) = getShort(at).toInt() and 0xffff
 }
 
@@ -361,6 +368,8 @@ class DeviceImages {
 object DeviceAnswers {
     private const val CONFIRM: Byte = 1
     private const val RENEW: Byte = 2
+    private const val SHOWN: Byte = 10
+    private const val MOST_PIXELS = 0xffff
 
     /** [received] counts every byte of data that arrived on the transfer. */
     fun confirm(received: Long): ByteArray =
@@ -368,6 +377,14 @@ object DeviceAnswers {
 
     /** Asks for a full picture, as the app lost its place. */
     fun renew() = byteArrayOf(RENEW)
+
+    /** How large the app shows the whole screen, in pixels of the phone. */
+    fun shown(width: Int, height: Int): ByteArray =
+        ByteBuffer.allocate(5)
+            .put(SHOWN)
+            .putShort(width.coerceAtMost(MOST_PIXELS).toShort())
+            .putShort(height.coerceAtMost(MOST_PIXELS).toShort())
+            .array()
 }
 
 /** With [forVideo] a desktop works without them, but its picture is no video. */
