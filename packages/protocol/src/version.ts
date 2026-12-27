@@ -25,7 +25,11 @@ import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
-import { conversationSearchFeature, sessionSearchFeature } from "./session-search.ts";
+import {
+  conversationSearchFeature,
+  projectConversationSearchFeature,
+  sessionSearchFeature,
+} from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
 import { proofsFeature } from "./proofs.ts";
@@ -190,6 +194,7 @@ export const supportedFeatures: readonly string[] = [
   webhooksFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  projectConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
@@ -362,6 +367,7 @@ export const androidAppName = "whaleshark-android";
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
+ * `project-conversation-search`: `sessions.search` accepts a project id.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
@@ -515,6 +521,7 @@ export const serverFeatures: readonly string[] = [
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  projectConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,

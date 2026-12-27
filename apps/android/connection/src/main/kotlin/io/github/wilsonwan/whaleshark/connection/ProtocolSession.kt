@@ -85,6 +85,7 @@ import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
@@ -229,6 +230,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         Webhooks.FEATURE,
         CHANGE_NOTICES,
         CONVERSATION_SEARCH,
+        PROJECT_CONVERSATION_SEARCH,
         SESSION_SEARCH,
         SPEECH_RECOMMENDATION,
         ANSWER_ATTACHMENTS,

@@ -26,6 +26,7 @@ internal fun readSessionSearch(data: Fields): SessionSearch? {
 }
 
 const val CONVERSATION_SEARCH = "conversation-search"
+const val PROJECT_CONVERSATION_SEARCH = "project-conversation-search"
 
 /** A piece of the line around the found words. [found] marks what matched the search. */
 data class FoundPiece(val text: String, val found: Boolean)
@@ -66,11 +67,12 @@ internal fun readFoundPlaces(f: Fields) =
     )
 
 /** Fails on a [query] that is blank or that [fitsArchiveQuery] refuses. */
-fun searchConversations(query: String) =
+fun searchConversations(query: String, project: String? = null) =
     SessionCall(
         SessionMethods.search,
         buildJsonObject {
             require(fitsArchiveQuery(query) && archiveQuery(query) != null)
             put("query", query)
+            if (project != null) put("project", project)
         },
     )

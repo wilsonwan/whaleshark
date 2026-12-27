@@ -6,6 +6,8 @@ import { itemIdSchema } from "./timeline.ts";
 
 export const conversationSearchFeature = "conversation-search";
 
+export const projectConversationSearchFeature = "project-conversation-search";
+
 export const maxFoundSessions = 50;
 export const maxFoundPieces = 64;
 /** The longest line around the found words, in UTF-16 code units. */
@@ -28,7 +30,10 @@ export const foundPlaceSchema = z.object({
   line: z.array(foundPieceSchema).min(1).max(maxFoundPieces),
 });
 
-export const sessionsSearchParamsSchema = z.object({ query: archivedQuerySchema });
+export const sessionsSearchParamsSchema = z.object({
+  query: archivedQuerySchema,
+  project: entityIdSchema.optional(),
+});
 
 export const sessionsSearchResultSchema = z.object({
   epoch: epochSchema,

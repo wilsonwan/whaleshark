@@ -96,6 +96,7 @@ describe("compatibility", () => {
       "guests-outside",
       "change-notices",
       "conversation-search",
+      "project-conversation-search",
       "session-search",
       "dictation-recommend",
       "answer-attachments",

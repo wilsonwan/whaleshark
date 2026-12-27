@@ -48,7 +48,7 @@ port.on("message", (request: SearchRequest) => {
   }
   const reply: SearchReply = {
     id: request.id,
-    found: removeDamaged(() => searcher.find(request.query)),
+    found: removeDamaged(() => searcher.find(request.query, request.project)),
   };
   port.postMessage(reply);
 });

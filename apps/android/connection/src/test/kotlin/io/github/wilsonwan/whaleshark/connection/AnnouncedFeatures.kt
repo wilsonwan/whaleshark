@@ -48,6 +48,7 @@ internal val announcedFeatures =
         "webhooks",
         "change-notices",
         "conversation-search",
+        "project-conversation-search",
         "session-search",
         "dictation-recommend",
         "answer-attachments",

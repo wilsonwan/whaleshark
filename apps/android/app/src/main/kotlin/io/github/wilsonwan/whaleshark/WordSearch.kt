@@ -28,6 +28,7 @@ internal data class SearchedComputer(
     val name: String,
     val sessions: MachineSessions,
     val connection: Connected,
+    val project: String?,
 )
 
 /** A place in a conversation where the words are. */
@@ -141,9 +142,17 @@ internal class WordSearch {
             when (part) {
                 Part.ARCHIVED -> computer.searchArchive(words)
                 Part.INSIDE ->
-                    actions.searchConversations(computer.connection, words).found {
-                        Found(it.sessions, it.places, complete = it.complete)
-                    }
+                    actions
+                        .searchConversations(
+                            computer.connection,
+                            words,
+                            computer.project.takeIf {
+                                PROJECT_CONVERSATION_SEARCH in computer.connection.features
+                            },
+                        )
+                        .found {
+                            Found(it.sessions, it.places, complete = it.complete)
+                        }
             }
         if (found.failed && previous != null) return previous
         answers[computer.id to part] = found
@@ -163,7 +172,9 @@ internal class WordSearch {
                     page.next != null && page.next == before
             )
                 return Found(failed = true)
-            matches += page.sessions
+            page.sessions.filterTo(matches) {
+                project == null || (it.data as? EntityData.Session)?.project == project
+            }
             before = page.next
         } while (before != null && matches.size < ProtocolLimits.MAX_ARCHIVED_PAGE_SESSIONS)
         return Found(matches.take(ProtocolLimits.MAX_ARCHIVED_PAGE_SESSIONS))
@@ -241,8 +252,12 @@ internal fun searchWords(typed: String): String {
 }
 
 @Composable
-internal fun rememberWordSearch(words: String, sources: List<HomeSource>): WordSearch {
-    val search = remember { WordSearch() }
+internal fun rememberWordSearch(
+    words: String,
+    sources: List<HomeSource>,
+    filter: HomeFilter,
+): WordSearch {
+    val search = remember(filter) { WordSearch() }
     val computers = sources.mapNotNull { source ->
         val connection = source.connected ?: return@mapNotNull null
         SearchedComputer(
@@ -250,6 +265,7 @@ internal fun rememberWordSearch(words: String, sources: List<HomeSource>): WordS
             source.name,
             source.sessions ?: return@mapNotNull null,
             connection,
+            filter.project?.places?.get(source.id),
         )
     }
     LaunchedEffect(search, words, computers) { search.look(words, computers) }
