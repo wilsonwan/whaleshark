@@ -284,8 +284,7 @@ class SessionCommitTest : ShellFixture() {
 
     private fun TestScope.reselectAll() {
         way("choose-files")
-        press("choose-1")
-        press("choose-1")
+        press("choose-all")
     }
 
     @Test
@@ -299,7 +298,7 @@ class SessionCommitTest : ShellFixture() {
             )
         files.commitText = "Save"
         openChanges()
-        way("choose-files")
+        reselectAll()
         press("choose-0")
         way("commit-only")
         assertEquals(listOf("a"), fake.params("git.unstage").single().paths())
@@ -320,7 +319,7 @@ class SessionCommitTest : ShellFixture() {
         press("back")
         tap("menu-New session")
         press("session-changes")
-        way("choose-files")
+        reselectAll()
         press("choose-1")
         press("git-write")
         openMenu()
@@ -334,7 +333,7 @@ class SessionCommitTest : ShellFixture() {
     @Test
     fun excludedStagedWorkIsNeverReset() = runTest {
         val fake = openMixedChanges()
-        way("choose-files")
+        reselectAll()
         press("choose-0")
         way("commit-only")
         assertTrue(fake.params("git.unstage").isEmpty())
@@ -347,7 +346,7 @@ class SessionCommitTest : ShellFixture() {
     @Test
     fun excludedStagedWorkStopsPublication() = runTest {
         val fake = openMixedChanges(checked = true)
-        way("choose-files")
+        reselectAll()
         press("choose-0")
         openMenu()
         press("git-publish")
@@ -402,7 +401,7 @@ class SessionCommitTest : ShellFixture() {
     @Test
     fun proposingForSelectedFilesLeavesTheIndexAlone() = runTest {
         val fake = openMixedChanges()
-        way("choose-files")
+        reselectAll()
         press("choose-1")
         openMenu()
         press("git-publish")
@@ -417,7 +416,7 @@ class SessionCommitTest : ShellFixture() {
     @Test
     fun selectedFilesAreOnlyStagedOnConfirmationWithTheReviewedCheckout() = runTest {
         val fake = openMixedChanges(checked = true)
-        way("choose-files")
+        reselectAll()
         press("choose-1")
         openMenu()
         press("git-publish")
@@ -463,7 +462,7 @@ class SessionCommitTest : ShellFixture() {
     @Test
     fun changingTheRemoteBeforeSelectedPublicationKeepsTheIndexOnOlderServers() = runTest {
         val fake = openMixedChanges()
-        way("choose-files")
+        reselectAll()
         press("choose-1")
         openMenu()
         press("git-publish")
@@ -682,11 +681,115 @@ class SessionCommitTest : ShellFixture() {
         files.status = files.status(renamed, files.untracked("old.kt"))
         files.commitText = "Rename"
         openChanges()
-        way("choose-files")
+        reselectAll()
         press("choose-1")
         way("commit-only")
         assertTrue(fake.params("git.unstage").isEmpty())
         assertEquals(listOf("new.kt"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    private suspend fun TestScope.openExcludedReplacement(): FakeMachine {
+        val fake = openList()
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed(".env", staged = "deleted", unstaged = null),
+                files.changed("b"),
+                files.untracked(".env", leftOut = true),
+            )
+        files.commitText = "Save b"
+        openChanges()
+        way("choose-files")
+        return fake
+    }
+
+    @Test
+    fun deselectingADeletionKeepsItOutOfTheCommit() = runTest {
+        val fake = openExcludedReplacement()
+        tag("choose-0").assertIsOn()
+        press("choose-0")
+        press("choose-1")
+        tag("choose-0").assertIsOff()
+        way("commit-only")
+        assertEquals(listOf(".env"), fake.params("git.unstage").single().paths())
+        assertEquals(listOf("b"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun choosingAnotherFileLeavesTheExcludedReplacementOut() = runTest {
+        val fake = openExcludedReplacement()
+        press("choose-1")
+        tag("choose-0").assertIsOn()
+        tag("git-left-out").assertExists()
+        way("commit-only")
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    private suspend fun TestScope.openPagedSelection(allStaged: Boolean = false): FakeMachine {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a", "modified", null)
+        val b = if (allStaged) files.changed("b", "modified", null) else files.changed("b")
+        val c = if (allStaged) files.changed("c", "modified", null) else files.changed("c")
+        val counts =
+            "counts" to files.status(a, b, c).getValue("repository").jsonObject.getValue("counts")
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(c).with(counts)
+            else
+                buildJsonObject {
+                    val first = files.status(a, b).with("truncated" to JsonPrimitive(true), counts)
+                    for ((key, value) in first) put(key, value)
+                    putJsonObject("next") {
+                        put("group", if (allStaged) 1 else 2)
+                        put("path", "b")
+                    }
+                }
+        }
+        files.commitText = "Save a and b"
+        openChanges()
+        way("choose-files")
+        return fake
+    }
+
+    @Test
+    fun uncheckingOneFileKeepsStagedFilesOnLaterPages() = runTest {
+        val fake = openPagedSelection(allStaged = true)
+        press("choose-0")
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        val saved = changes.work.written
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.unstage").single().paths())
+        assertEquals(listOf("b", "c"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+        assertEquals(setOf("a", "b", "c"), saved.known)
+        assertEquals(setOf("a"), saved.left)
+    }
+
+    @Test
+    fun clearingAllLeavesLaterFilesUnchecked() = runTest {
+        val fake = openPagedSelection()
+        press("choose-all")
+        press("choose-all")
+        press("choose-1")
+        press("more-changes")
+        tag("choose-2").assertIsOff()
+        way("commit-only")
+        assertEquals(listOf("b"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun choosingAnotherFileLeavesLaterUnstagedFilesOut() = runTest {
+        val fake = openPagedSelection()
+        press("choose-1")
+        press("more-changes")
+        tag("choose-2").assertIsOff()
+        way("commit-only")
+        assertEquals(listOf("a", "b"), fake.params("git.stage").single().paths())
         assertEquals(1, fake.params("git.commit").size)
     }
 
@@ -726,7 +829,7 @@ class SessionCommitTest : ShellFixture() {
         val all = files.status(a, b, z)
         files.status = all
         openChanges()
-        way("choose-files")
+        reselectAll()
         press("choose-2")
         val counts = "counts" to all.getValue("repository").jsonObject.getValue("counts")
         fake.answers("git.status") { params ->
@@ -768,7 +871,7 @@ class SessionCommitTest : ShellFixture() {
         files.ahead = true
         openChanges()
         way("choose-files")
-        press("choose-1")
+        press("choose-2")
         tag("git-next").assertTextEquals("Commit 2 of 3 files and push to main")
         tag("choose-all")
             .assert(

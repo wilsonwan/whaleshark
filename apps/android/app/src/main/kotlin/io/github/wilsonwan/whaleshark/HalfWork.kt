@@ -35,7 +35,7 @@ internal data class WrittenComment(
 
 /**
  * What the person wrote and chose for the changes of one session. [known] are the files there were
- * to choose from, or null when the person left the choice as it was.
+ * to choose from when the chooser was open or a selection was made.
  */
 internal data class WrittenWork(
     val message: String? = null,
@@ -45,6 +45,7 @@ internal data class WrittenWork(
     val pull: WrittenPull? = null,
     val comment: WrittenComment? = null,
     val otherPulls: List<WrittenPull> = emptyList(),
+    val explicitChoice: Boolean = false,
 )
 
 /** What the person wrote about the changes of sessions and did not send. */
@@ -103,6 +104,7 @@ internal class HalfWork {
         put("left", JsonArray(work.left.map(::JsonPrimitive)))
         put("included", JsonArray(work.included.map(::JsonPrimitive)))
         work.known?.let { put("known", JsonArray(it.map(::JsonPrimitive))) }
+        if (work.explicitChoice) put("explicitChoice", true)
         work.pull?.let { put("pull", writePull(it)) }
         if (work.otherPulls.isNotEmpty())
             put("otherPulls", JsonArray(work.otherPulls.map(::writePull)))
@@ -142,6 +144,7 @@ internal class HalfWork {
                 WrittenComment(it.text("path"), place, it.text("text"), changes)
             },
             row["otherPulls"]?.jsonArray.orEmpty().map { readPull(it.jsonObject) },
+            row["explicitChoice"]?.jsonPrimitive?.boolean == true,
         )
 
     private fun writePull(pull: WrittenPull) = buildJsonObject {

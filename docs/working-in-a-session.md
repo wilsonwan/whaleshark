@@ -335,8 +335,11 @@ files, and is not read for the text. The page says so. Press **Include** to take
    changes to a new branch first.
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
-The arrow beside the button has the other ways: only commit, do it all in one go, or choose files. A
-file that is left out because it likely holds a secret stands below the button, with **Include**.
+The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
+changes, only those files are checked. Opening the list keeps your staged changes as they are. If you
+change the selection, the commit takes the checked files as they are on disk.
+
+A file left out because it likely holds a secret stands below the button, with **Include**.
 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.

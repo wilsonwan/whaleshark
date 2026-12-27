@@ -367,6 +367,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (!loading && status?.next != null) loadStatus(status)
     }
 
+    private fun GitStatus.needsMore(entries: List<GitEntry> = repository?.entries.orEmpty()) =
+        next != null &&
+            (work.needsAllPages ||
+                entries.count { it.staged != null } < (repository?.counts?.staged ?: 0L))
+
     private fun loadStatus(previous: GitStatus?) {
         val connection = source ?: return
         task?.cancel()
@@ -397,7 +402,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                         return@launch
                     }
                     if (now != null) entries.addAll(now.entries)
-                    val more = work.needsAllPages && page.next != null && page.next != read?.next
+                    val more = page.next != read?.next && page.needsMore(entries)
                     read = page
                 } while (more)
                 loading = false
@@ -443,7 +448,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     /** Shows the status that came with a change, or reads it again when none did. */
     fun take(read: GitStatus?) {
         if (read == null) return load()
-        if (work.needsAllPages && read.next != null) return loadStatus(read)
+        if (read.needsMore()) return loadStatus(read)
         task?.cancel()
         loading = false
         failure = null
