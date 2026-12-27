@@ -7,7 +7,7 @@ import {
   webhookMethods,
   webhookTimeoutMs,
 } from "@whaleshark/protocol";
-import { beforeEach, afterEach, test, expect, vi } from "vite-plus/test";
+import { type TestContext, test as base, expect, vi } from "vite-plus/test";
 import { memoryDatabase } from "../../test-connection.ts";
 import { Store } from "../store.ts";
 import { systemSessionClock } from "../../timeline.ts";
@@ -25,26 +25,18 @@ import {
 } from "../../guests/way/test-way.ts";
 import { WebhookWay, type Delivery, type WebhookWayOptions } from "./index.ts";
 
+const test = base.concurrent;
 const hook = "abcdefghijklmnopqrstuv";
 const path = `/hook/${hook}`;
-let db: ReturnType<typeof memoryDatabase>;
-let folder: string;
-let options: WebhookWayOptions;
-let way: WebhookWay;
-let log: string[];
-let got: Delivery[];
-let status: number;
-let launcher: ReturnType<typeof plainLauncher>;
-let tailscale: ReturnType<typeof playedWay>;
-beforeEach(() => {
-  folder = mkdtempSync(join(tmpdir(), "hook-way-"));
-  log = [];
-  got = [];
-  status = 202;
-  launcher = plainLauncher();
-  tailscale = playedWay(() => undefined, Date.now);
-  db = memoryDatabase();
-  options = {
+function setup({ onTestFinished }: TestContext) {
+  const folder = mkdtempSync(join(tmpdir(), "hook-way-"));
+  const log: string[] = [];
+  const got: Delivery[] = [];
+  const reply = { status: 202 };
+  const launcher = plainLauncher();
+  const tailscale = playedWay(() => undefined, Date.now);
+  const db = memoryDatabase();
+  const options: WebhookWayOptions = {
     store: new Store(db),
     home: folder,
     dataDir: folder,
@@ -59,25 +51,30 @@ beforeEach(() => {
     isHub: () => true,
     receive: async (delivery) => {
       got.push(delivery);
-      if (!status) throw new Error("private");
-      return { status };
+      if (!reply.status) throw new Error("private");
+      return reply;
     },
   };
-  way = new WebhookWay(options);
-});
-afterEach(() => {
-  way.stop();
-  db.close();
-  rmSync(folder, { recursive: true, force: true });
-});
-
-async function local() {
-  const state = await way.start();
-  expect(state.closed, log.join("\n")).toBeUndefined();
-  return new TestGuest(Number(new URL(way.origin as string).port));
+  let way = new WebhookWay(options);
+  onTestFinished(() => {
+    way.stop();
+    db.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  async function local() {
+    const state = await way.start();
+    expect(state.closed, log.join("\n")).toBeUndefined();
+    return new TestGuest(Number(new URL(way.origin as string).port));
+  }
+  function recreate() {
+    way = new WebhookWay(options);
+    return way;
+  }
+  return { folder, log, got, reply, launcher, tailscale, options, way, local, recreate };
 }
 
-test("only the hub with the switch and a waiting webhook listens", async () => {
+test("only the hub with the switch and a waiting webhook listens", async (context) => {
+  const { launcher, tailscale, options, way, local } = setup(context);
   expect(way.state.on).toBe(false);
   options.isHub = () => false;
   expect(await way.start()).toMatchObject({ on: false, closed: expect.stringContaining("hub") });
@@ -103,7 +100,8 @@ test("only the hub with the switch and a waiting webhook listens", async () => {
   expect(way.origin).toBeUndefined();
 });
 
-test("the only route takes raw bytes and the two senders' headers", async () => {
+test("the only route takes raw bytes and the two senders' headers", async (context) => {
+  const { log, got, local } = setup(context);
   const client = await local();
   for (const [method, url] of [
     ["GET", path],
@@ -146,7 +144,8 @@ test("the only route takes raw bytes and the two senders' headers", async () => 
   expect(log.join("")).not.toContain("private");
 });
 
-test("an exact body fits, bigger bodies arrive in bounded pieces and long headers stop inside", async () => {
+test("an exact body fits, bigger bodies arrive in bounded pieces and long headers stop inside", async (context) => {
+  const { got, local } = setup(context);
   const client = await local();
   const body = "a".repeat(maxWebhookBodyBytes);
   expect((await client.post(path, body)).status).toBe(202);
@@ -175,7 +174,8 @@ async function beginBody(port: number, length: number) {
   return peer;
 }
 
-test("a declared body over 25 MiB is refused before any body bytes arrive", async () => {
+test("a declared body over 25 MiB is refused before any body bytes arrive", async (context) => {
+  const { got, local } = setup(context);
   const client = await local();
   expect(maxHookUploadBytes).toBe(25 * 1024 * 1024);
   const peer = await beginBody(client.port, maxHookUploadBytes + 1);
@@ -184,7 +184,8 @@ test("a declared body over 25 MiB is refused before any body bytes arrive", asyn
   expect(got).toEqual([]);
 });
 
-test("one oversized check waits for each answer while ordinary deliveries continue", async () => {
+test("one oversized check waits for each answer while ordinary deliveries continue", async (context) => {
+  const { got, options, local, recreate } = setup(context);
   let answer!: () => void;
   const receive = options.receive;
   options.receive = async (delivery) => {
@@ -195,7 +196,7 @@ test("one oversized check waits for each answer while ordinary deliveries contin
       });
     return result;
   };
-  way = new WebhookWay(options);
+  recreate();
   const client = await local();
   const uploading = client.post(path, "x".repeat(2 * maxWebhookBodyBytes + 1));
   await vi.waitFor(() => expect(got).toHaveLength(1), { timeout: 3000 });
@@ -220,7 +221,8 @@ test("one oversized check waits for each answer while ordinary deliveries contin
   expect(got[3]?.overflow?.more).toBe(false);
 }, 10000);
 
-test("disconnecting releases the oversized slot and cancels the server stream", async () => {
+test("disconnecting releases the oversized slot and cancels the server stream", async (context) => {
+  const { got, local } = setup(context);
   const client = await local();
   const peer = await beginBody(client.port, maxHookUploadBytes);
   peer.socket.write(Buffer.alloc(maxWebhookBodyBytes + 1));
@@ -233,7 +235,8 @@ test("disconnecting releases the oversized slot and cancels the server stream", 
   expect(got.at(-1)?.overflow?.more).toBe(false);
 });
 
-test("an unfinished body loses the connection and the check after thirty seconds", async () => {
+test("an unfinished body loses the connection and the check after thirty seconds", async (context) => {
+  const { got, local } = setup(context);
   const client = await local();
   const at = performance.now();
   const peer = await beginBody(client.port, maxHookUploadBytes);
@@ -246,14 +249,15 @@ test("an unfinished body loses the connection and the check after thirty seconds
   expect(got[0]?.overflow?.stream.aborted).toBe(true);
 }, 36000);
 
-test("a refusal has the same empty answer for any id and a failure stays private", async () => {
+test("a refusal has the same empty answer for any id and a failure stays private", async (context) => {
+  const { log, reply, local } = setup(context);
   const client = await local();
-  for (status of [401, 413, 429, 503, 0, 200]) {
+  for (reply.status of [401, 413, 429, 503, 0, 200]) {
     const response = await client.post(path, "private");
-    expect(response.status).toBe(status === 0 || status === 200 ? 503 : status);
+    expect(response.status).toBe(reply.status === 0 || reply.status === 200 ? 503 : reply.status);
     expect(response.body).toBe("");
   }
-  status = 401;
+  reply.status = 401;
   expect(await client.post("/hook/" + hook.toUpperCase(), "")).toMatchObject({
     status: 401,
     body: "",
@@ -261,7 +265,8 @@ test("a refusal has the same empty answer for any id and a failure stays private
   expect(log.join("")).not.toContain("private");
 });
 
-test("four full deliveries from one address fit within the request deadline", async () => {
+test("four full deliveries from one address fit within the request deadline", async (context) => {
+  const { got, local } = setup(context);
   const client = await local();
   const bodies = ["a", "b", "c", "d"].map((letter) => letter.repeat(maxWebhookBodyBytes));
   const replies = await Promise.all(bodies.map((body) => client.post(path, body)));
@@ -269,7 +274,8 @@ test("four full deliveries from one address fit within the request deadline", as
   expect(got.map(({ body }) => body.toString()).sort()).toEqual(bodies);
 }, 15000);
 
-test("four connections from one address stay open until the fifth replaces the first", async () => {
+test("four connections from one address stay open until the fifth replaces the first", async (context) => {
+  const { local } = setup(context);
   const client = await local();
   const open = () => rawGuest(client.port, client.address);
   const first = await open();
@@ -286,7 +292,8 @@ test("four connections from one address stay open until the fifth replaces the f
   expect(four.slice(1).every((c) => !c.socket.destroyed)).toBe(true);
 });
 
-test("choosing a network before the first webhook defers sign-in until it is needed", async () => {
+test("choosing a network before the first webhook defers sign-in until it is needed", async (context) => {
+  const { tailscale, options, way } = setup(context);
   tailscale.network.isSignedIn = false;
   options.waiting = () => false;
   way.choose("network");
@@ -303,7 +310,8 @@ test("choosing a network before the first webhook defers sign-in until it is nee
   );
 });
 
-test("a partial request ends ten seconds after arrival", async () => {
+test("a partial request ends ten seconds after arrival", async (context) => {
+  const { got, local } = setup(context);
   const client = await local();
   const slow = await rawGuest(client.port);
   const at = performance.now();
@@ -315,7 +323,8 @@ test("a partial request ends ten seconds after arrival", async () => {
   expect(got).toEqual([]);
 }, 16000);
 
-test("the confirmed port proves itself before accepting an outside POST", async () => {
+test("the confirmed port proves itself before accepting an outside POST", async (context) => {
+  const { got, tailscale, way } = setup(context);
   playHooks(tailscale);
   way.choose("network");
   await vi.waitFor(() => expect(way.state.outside?.confirm).toBe(wayName));
@@ -349,9 +358,10 @@ test("the confirmed port proves itself before accepting an outside POST", async 
   expect(program.killed).toBe(true);
 });
 
-test("repeated wrong signatures block that address before another call to receive", async () => {
+test("repeated wrong signatures block that address before another call to receive", async (context) => {
+  const { got, reply, local } = setup(context);
   const client = await local();
-  status = 401;
+  reply.status = 401;
   for (let i = 0; i < 10; i++) {
     const results = await Promise.all([
       client.post(path, ""),
@@ -360,23 +370,25 @@ test("repeated wrong signatures block that address before another call to receiv
     ]);
     expect(results.map((r) => r.status)).toEqual([401, 401, 401]);
   }
-  status = 202;
+  reply.status = 202;
   expect((await client.post(path, "")).status).toBe(429);
   expect(got).toHaveLength(30);
   expect((await new TestGuest(client.port).post(path, "")).status).toBe(202);
 }, 15000);
 
-test("a restored public choice must still prove the device", async () => {
+test("a restored public choice must still prove the device", async (context) => {
+  const { tailscale, options, recreate } = setup(context);
   tailscale.network.proof = { ...tailscale.network.proof, read: "worked" };
   options.store.change({ to: "anyone", name: wayName });
-  way = new WebhookWay(options);
+  const way = recreate();
   await way.start();
   await vi.waitFor(() => expect(way.state.outside?.is).toBe("stopped"));
   expect(tailscale.ways[0]?.kinds()).toEqual(["prove"]);
   expect(way.origin).toBeUndefined();
 });
 
-test("a guest and a webhook can join and leave one running device separately", async () => {
+test("a guest and a webhook can join and leave one running device separately", async (context) => {
+  const { folder, tailscale, options, way } = setup(context);
   playHooks(tailscale);
   const heard: string[] = [];
   const join = () =>
@@ -418,7 +430,8 @@ test("a guest and a webhook can join and leave one running device separately", a
   expect(tailscale.ways[0]?.killed).toBe(true);
 });
 
-test("both switches share one download and only the last cancellation ends it", async () => {
+test("both switches share one download and only the last cancellation ends it", async (context) => {
+  const { options } = setup(context);
   const first = new AbortController();
   const second = new AbortController();
   const requests: AbortSignal[] = [];
@@ -438,7 +451,8 @@ test("both switches share one download and only the last cancellation ends it", 
   expect(await Promise.all([guest, receiver])).toEqual(["ended", "ended"]);
 });
 
-test("an unready hub turns away an in-flight request before receive", async () => {
+test("an unready hub turns away an in-flight request before receive", async (context) => {
+  const { got, options, way, local } = setup(context);
   const client = await local();
   options.isHub = () => false;
   expect((await client.post(path, "body")).status).toBe(503);
@@ -447,7 +461,8 @@ test("an unready hub turns away an in-flight request before receive", async () =
   await expect(client.post(path, "body")).rejects.toThrow();
 });
 
-test("a device offering the guest port for webhooks never receives a visit", async () => {
+test("a device offering the guest port for webhooks never receives a visit", async (context) => {
+  const { tailscale, options, recreate } = setup(context);
   tailscale.network.play = (order, program) => {
     if (order.kind !== "open") return false;
     program.say({
@@ -461,7 +476,7 @@ test("a device offering the guest port for webhooks never receives a visit", asy
     return true;
   };
   options.store.change({ to: "network", name: wayName });
-  way = new WebhookWay(options);
+  const way = recreate();
   await way.start();
   await vi.waitFor(() => expect(tailscale.ways[0]?.killed).toBe(true));
   expect(tailscale.ways[0]?.orderOf("visit")).toEqual([]);

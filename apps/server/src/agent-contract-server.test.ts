@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Answer, KnownItem, PermissionMode } from "@whaleshark/protocol";
-import { describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { recordFolderName } from "./record/files.ts";
 import { readEvents, readSpans } from "./record/test-reading.ts";
 import {
@@ -278,27 +278,25 @@ type AgentEnd = "SIGKILL" | "SIGSTOP" | "SIGUSR2" | "SIGIO";
 describe("every agent", () => {
   useSessionServers("all");
 
-  let server: ServerProcess | undefined;
+  let server: ServerProcess;
   let client: ProtocolClient;
   let project: string;
 
-  async function serve(): Promise<void> {
-    if (server) return;
+  beforeAll(async () => {
     server = await start("every-agent", detached);
     client = await connect();
     project = await addProject(client);
-  }
+  });
 
   async function items(session: string) {
     return known(await timeline(client, session));
   }
 
-  async function open(agent: AgentCase, mode = agent.mode): Promise<string> {
-    await serve();
+  function open(agent: AgentCase, mode = agent.mode): Promise<string> {
     return startSession(client, agent.agent, project, mode);
   }
 
-  test.each(cases)("$name starts anew in the same session", async (agent) => {
+  test.concurrent.each(cases)("$name starts anew in the same session", async (agent) => {
     const session = await open(agent);
     expect(await turn(client, session, agent.reply.send)).toBe("done");
     const before = await items(session);
@@ -318,7 +316,7 @@ describe("every agent", () => {
     expect(lastOf(await items(session), "agent")?.text).not.toMatch(agent.resume.resumed);
   });
 
-  describe.each(oneOfEachAdapter)("$name", (agent) => {
+  describe.concurrent.each(oneOfEachAdapter)("$name", (agent) => {
     test("a turn streams the agent's reply and ends done", async () => {
       const session = await open(agent);
       expect(await turn(client, session, agent.reply.send)).toBe("done");
@@ -361,7 +359,7 @@ describe("every agent", () => {
     test("after the agent's process exits, the next turn resumes the conversation", async () => {
       const session = await open(agent);
       expect(await turn(client, session, agent.resume.exit)).toBe("done");
-      await server?.waitForLog(
+      await server.waitForLog(
         new RegExp(`^The agent process \\d+ of session ${session} ended`, "m"),
       );
       expect(await turn(client, session, agent.resume.history)).toBe("done");
@@ -373,7 +371,7 @@ describe("every agent", () => {
     async function answersOnANewProcess(agent: AgentCase, end: AgentEnd) {
       const session = await open(agent);
       expect(await turn(client, session, agent.reply.send)).toBe("done");
-      const [pid] = agentPids(server as ServerProcess, session) as [number];
+      const [pid] = agentPids(server, session) as [number];
       const unread = end === "SIGSTOP";
       const outputKeptOpen = end === "SIGUSR2" || end === "SIGIO";
       process.kill(outputKeptOpen ? pid : -pid, end);
@@ -391,12 +389,12 @@ describe("every agent", () => {
       expect(state).toBe("done");
       expect(all.filter((item) => item.kind === "user")).toHaveLength(2);
       expect(lastOf(all, "agent")?.text).toMatch(agent.resume.resumed);
-      const pids = agentPids(server as ServerProcess, session);
+      const pids = agentPids(server, session);
       expect(pids).toHaveLength(2);
       await vi.waitFor(() => expectOneTurnOnANewProcess(session, pids), 10_000);
     }
 
-    test.each(
+    test.concurrent.each(
       oneOfEachAdapter.flatMap((agent) => [
         { agent, name: agent.name, when: "just before the message", end: "SIGKILL" as const },
         { agent, name: agent.name, when: "with the message unread", end: "SIGSTOP" as const },
@@ -413,7 +411,7 @@ describe("every agent", () => {
     );
   });
 
-  test.each(cases.filter((agent) => agent.approval))(
+  test.concurrent.each(cases.filter((agent) => agent.approval))(
     "an approval of $name the person allows lets the call run, and one they deny does not",
     async (agent) => {
       const approval = agent.approval!;
@@ -439,7 +437,7 @@ describe("every agent", () => {
     },
   );
 
-  test.each(cases.filter((agent) => agent.context))(
+  test.concurrent.each(cases.filter((agent) => agent.context))(
     "the context $name reports is the session's",
     async (agent) => {
       const context = agent.context!;
@@ -453,33 +451,36 @@ describe("every agent", () => {
     },
   );
 
-  test.each(cases.filter((agent) => agent.models))(
+  test.concurrent.each(cases.filter((agent) => agent.models))(
     "the models of $name are listed",
     async (agent) => {
-      await serve();
       const { models } = await client.client.call("agents.models", { agent: agent.agent });
       expect(models.map((model) => model.id)).toEqual(agent.models);
     },
   );
 
   test("a server that stops ends every agent, and after its restart each next turn resumes the conversation", async () => {
-    await serve();
-    const sessions = new Map<AgentCase, string>();
-    for (const agent of cases) {
-      const session = await startSession(client, agent.agent, project, agent.mode);
-      expect(await turn(client, session, agent.reply.send), agent.name).toBe("done");
-      sessions.set(agent, session);
-    }
-    const pids = [...sessions.values()].flatMap((session) => agentPids(server!, session));
+    const sessions = await Promise.all(
+      cases.map(async (agent) => {
+        const session = await open(agent);
+        expect(await turn(client, session, agent.reply.send), agent.name).toBe("done");
+        return { agent, session };
+      }),
+    );
+    const pids = sessions.flatMap(({ session }) => agentPids(server, session));
     expect(pids.length).toBeGreaterThanOrEqual(cases.length);
-    await stop(server!);
+    await stop(server);
     for (const pid of pids) await waitUntilGone(pid);
     server = await start("every-agent", detached);
     client = await connect();
-    for (const [agent, session] of sessions) {
-      expect(await turn(client, session, agent.resume.history), agent.name).toBe("done");
-      expect(lastOf(await items(session), "agent")?.text, agent.name).toMatch(agent.resume.resumed);
-    }
+    await Promise.all(
+      sessions.map(async ({ agent, session }) => {
+        expect(await turn(client, session, agent.resume.history), agent.name).toBe("done");
+        expect(lastOf(await items(session), "agent")?.text, agent.name).toMatch(
+          agent.resume.resumed,
+        );
+      }),
+    );
   });
 });
 

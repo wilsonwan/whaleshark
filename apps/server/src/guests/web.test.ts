@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { beforeEach, describe, expect, test } from "vite-plus/test";
+import { type TestContext, describe, expect, test } from "vite-plus/test";
 import { readProgram } from "./files.ts";
 import { refusalMs } from "./program/web.ts";
 import {
@@ -28,22 +28,7 @@ import {
 import { closed, hashed, idOf, rawGuest, secretOf, TestGuest } from "./test-guest.ts";
 import { plainLauncher } from "./test-launcher.ts";
 import { asks, delays, testBusyVisitors } from "./test-busy-visitors.ts";
-import {
-  allowOutside,
-  answers,
-  anotherWasFirst,
-  browser,
-  host,
-  launcher,
-  line,
-  opened,
-  proofs,
-  serve,
-  share,
-  useGuestProgram,
-} from "./test-web.ts";
-
-useGuestProgram();
+import { line, serve } from "./test-web.ts";
 
 function watchOf(guest: TestGuest, id: string): string {
   const body = JSON.stringify({ id, key: guest.key });
@@ -58,12 +43,9 @@ async function timeBeforeWrongTriesCountAnew() {
   if (untilNextMinute < 5000) await sleep(untilNextMinute + 50);
 }
 
-const keyHashes = () => answers.flatMap((answer) => (answer.kind === "opened" ? [answer.key] : []));
-
 describe("the real program", () => {
-  beforeEach(() => serve());
-
-  test("answers with a word that the server told it once, and only at its path", async () => {
+  test.concurrent("answers with a word that the server told it once, and only at its path", async (context) => {
+    const { host, browser } = await serve(context);
     const guest = browser();
     const get = async (path: string, method = "GET") => {
       const response = await guest.send(method, path);
@@ -78,7 +60,8 @@ describe("the real program", () => {
     expect(await get("/here/a-path-of-the-server")).toEqual([404, "Not found"]);
   });
 
-  test("is reached under another address only while the server allows it", async () => {
+  test.concurrent("is reached under another address only while the server allows it", async (context) => {
+    const { allowOutside, browser } = await serve(context);
     const guest = browser();
     const asked = async () =>
       (await guest.send("GET", "/", { headers: { Host: "whaleshark-guests.kite.ts.net" } }))
@@ -91,7 +74,8 @@ describe("the real program", () => {
     expect(await asked()).toBe(421);
   });
 
-  test("is refused all it must not do, and holds no file, process or variable", async () => {
+  test.concurrent("is refused all it must not do, and holds no file, process or variable", async (context) => {
+    const { launcher, proofs } = await serve(context);
     expect(proofs).toHaveLength(2);
     const [before, after] = proofs as [Proof, Proof];
     for (const name of tries) if (name !== "own") expect(before[name]).toBe("ERR_ACCESS_DENIED");
@@ -108,7 +92,8 @@ describe("the real program", () => {
     expect(command.filter((word) => word.startsWith("--allow"))).toHaveLength(1);
   });
 
-  test("leaves nothing of itself once it ended", async () => {
+  test.concurrent("leaves nothing of itself once it ended", async (context) => {
+    const { host, launcher } = await serve(context);
     const [pid] = launcher.pids;
     const command = readFileSync(`/proc/${pid}/cmdline`, "utf8");
     const folder = /--allow-fs-read=([^\0]+)\/program/.exec(command)?.[1] ?? "";
@@ -118,7 +103,8 @@ describe("the real program", () => {
     expect(existsSync(`/proc/${pid}/exe`)).toBe(false);
   });
 
-  test("shows the page with every header that keeps it closed", async () => {
+  test.concurrent("shows the page with every header that keeps it closed", async (context) => {
+    const { browser } = await serve(context);
     const response = await browser().send("GET", "/");
     expect(response.statusCode).toBe(200);
     const { headers } = response;
@@ -148,7 +134,8 @@ describe("the real program", () => {
     expect(page).not.toMatch(/<script(?![^>]*src=)|<style|\son\w+=|style=/);
   });
 
-  test("answers a few fixed paths and gives every other the same 404", async () => {
+  test.concurrent("answers a few fixed paths and gives every other the same 404", async (context) => {
+    const { browser } = await serve(context);
     const guest = browser();
     for (const path of ["/", "/page.css", "/page.mjs", "/markdown.mjs"])
       expect((await guest.send("GET", path)).statusCode).toBe(200);
@@ -182,7 +169,8 @@ describe("the real program", () => {
     expect(seen.size).toBe(1);
   });
 
-  test("lets one browser in, live, and knows it again by its key alone", async () => {
+  test.concurrent("lets one browser in, live, and knows it again by its key alone", async (context) => {
+    const { host, keyHashes, browser, share } = await serve(context);
     const link = share();
     const guest = browser();
     const reply = await guest.post("/open", link);
@@ -200,7 +188,8 @@ describe("the real program", () => {
     await page.until(() => page.lines.some(({ kind }) => kind === "title"));
   });
 
-  test("tells a second browser that the link was opened, and shows it nothing", async () => {
+  test.concurrent("tells a second browser that the link was opened, and shows it nothing", async (context) => {
+    const { browser, share, opened } = await serve(context);
     const link = share();
     await opened(link);
     const second = browser();
@@ -210,7 +199,8 @@ describe("the real program", () => {
     expect((await second.watch(link.id)).status).toBe(404);
   });
 
-  test("lets only one of two browsers in that open the link at once", async () => {
+  test.concurrent("lets only one of two browsers in that open the link at once", async (context) => {
+    const { keyHashes, browser, share } = await serve(context);
     const link = share();
     const replies = await Promise.all(
       Array.from({ length: 8 }, () => browser().post("/open", link)),
@@ -222,14 +212,16 @@ describe("the real program", () => {
     expect(keyHashes()).toHaveLength(1);
   });
 
-  test("lets nobody in when the server says that another browser was first", async () => {
+  test.concurrent("lets nobody in when the server says that another browser was first", async (context) => {
+    const { anotherWasFirst, browser, share } = await serve(context);
     anotherWasFirst();
     const reply = await browser().post("/open", share());
     expect(reply.status).toBe(409);
     expect(reply.headers["set-cookie"]).toBeUndefined();
   });
 
-  test("ends the open page at once when the link is stopped, and a stolen key is worth nothing", async () => {
+  test.concurrent("ends the open page at once when the link is stopped, and a stolen key is worth nothing", async (context) => {
+    const { host, browser, share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     const page = await guest.watch(link.id);
@@ -246,7 +238,8 @@ describe("the real program", () => {
     expect((await thief.post("/open", link)).status).toBe(404);
   });
 
-  test("ends a link by itself once its time is over", async () => {
+  test.concurrent("ends a link by itself once its time is over", async (context) => {
+    const { browser, share, opened } = await serve(context);
     const link = share([line(1, "Hello")], { until: Date.now() + 300 });
     const guest = await opened(link);
     await sleep(350);
@@ -254,7 +247,8 @@ describe("the real program", () => {
     expect((await browser().post("/open", link)).status).toBe(404);
   });
 
-  test("a key opens its own link and no other", async () => {
+  test.concurrent("a key opens its own link and no other", async (context) => {
+    const { share, opened } = await serve(context);
     const mine = share([line(1, "Mine")]);
     const other = share([line(1, "Other")]);
     const guest = await opened(mine);
@@ -263,7 +257,8 @@ describe("the real program", () => {
     expect((await guest.post("/older", { id: other.id, before: 9 })).status).toBe(404);
   });
 
-  test("says the same of a wrong, a stopped and an unknown link", async () => {
+  test.concurrent("says the same of a wrong, a stopped and an unknown link", async (context) => {
+    const { host, browser, share } = await serve(context);
     const link = share();
     const stopped = share();
     host.stop(stopped.id);
@@ -283,7 +278,8 @@ describe("the real program", () => {
     expect(replies[0]).toContain("404");
   });
 
-  test("refuses another site that opens the stream or sends anything", async () => {
+  test.concurrent("refuses another site that opens the stream or sends anything", async (context) => {
+    const { answers, share, opened } = await serve(context);
     const link = share([line(1, "Hello")], { suggest: true });
     const guest = await opened(link);
     const others: Record<string, string | undefined>[] = [
@@ -307,7 +303,8 @@ describe("the real program", () => {
     expect(answers.filter(({ kind }) => kind === "suggestion")).toEqual([]);
   });
 
-  test("refuses every request under another name, whatever a proxy says of it", async () => {
+  test.concurrent("refuses every request under another name, whatever a proxy says of it", async (context) => {
+    const { browser } = await serve(context);
     const guest = browser();
     for (const name of [
       "evil.example",
@@ -333,7 +330,8 @@ describe("the real program", () => {
     }
   });
 
-  test("ends the connections of too many wrong tries, and never the guest who is in", async () => {
+  test.concurrent("ends the connections of too many wrong tries, and never the guest who is in", async (context) => {
+    const { answers, browser, share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     const { address } = browser();
@@ -352,14 +350,15 @@ describe("the real program", () => {
     expect(statuses.filter((status) => status === 404).length).toBeLessThanOrEqual(35);
     const page = await guest.watch(link.id);
     await page.has("Hello");
-    await expect
+    await context.expect
       .poll(() => answers.some(({ kind }) => kind === "refused"), { timeout: 5000 })
       .toBe(true);
     const refused = answers.flatMap((answer) => (answer.kind === "refused" ? [answer.count] : []));
     expect(refused.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(35);
   }, 10_000);
 
-  test("says that a link does not work after the same time, whatever is wrong with it", async () => {
+  test.concurrent("says that a link does not work after the same time, whatever is wrong with it", async (context) => {
+    const { host, browser, share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     const stopped = share();
@@ -380,7 +379,8 @@ describe("the real program", () => {
     expect(performance.now() - start).toBeLessThan(refusalMs);
   });
 
-  test("lets a browser that opened the link open it again, also twice at once", async () => {
+  test.concurrent("lets a browser that opened the link open it again, also twice at once", async (context) => {
+    const { keyHashes, browser, share } = await serve(context);
     const link = share();
     const guest = browser();
     const replies = await Promise.all([guest.post("/open", link), guest.post("/open", link)]);
@@ -390,7 +390,8 @@ describe("the real program", () => {
     expect((await guest.post("/open", { ...link, key: "short" })).status).toBe(400);
   });
 
-  test("a link works under the address that it was made for and under no other", async () => {
+  test.concurrent("a link works under the address that it was made for and under no other", async (context) => {
+    const { browser, share } = await serve(context);
     const moved = share(undefined, { origin: "https://kite.example" });
     const guest = browser();
     expect((await guest.post("/open", moved)).status).toBe(404);
@@ -398,7 +399,8 @@ describe("the real program", () => {
     expect((await guest.watch(known.id)).status).toBe(404);
   });
 
-  test(`shows a link in ${maxStreams} places and no more, and says how many watch`, async () => {
+  test.concurrent(`shows a link in ${maxStreams} places and no more, and says how many watch`, async (context) => {
+    const { answers, share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     const pages = [];
@@ -406,13 +408,14 @@ describe("the real program", () => {
     expect((await guest.watch(link.id)).status).toBe(429);
     const counts = () =>
       answers.flatMap((answer) => (answer.kind === "watching" ? [answer.count] : []));
-    await expect.poll(() => counts().at(-1), { timeout: 5000 }).toBe(maxStreams);
+    await context.expect.poll(() => counts().at(-1), { timeout: 5000 }).toBe(maxStreams);
     guest.close();
-    await expect.poll(() => counts().at(-1), { timeout: 5000 }).toBe(0);
+    await context.expect.poll(() => counts().at(-1), { timeout: 5000 }).toBe(0);
     expect((await guest.watch(link.id)).status).toBe(200);
   });
 
-  test("holds the last items at first and gives older ones when asked", async () => {
+  test.concurrent("holds the last items at first and gives older ones when asked", async (context) => {
+    const { share, opened } = await serve(context);
     const items = Array.from({ length: 450 }, (_, index) => line(index + 1, `line ${index + 1}`));
     const link = share(items);
     const guest = await opened(link);
@@ -430,7 +433,8 @@ describe("the real program", () => {
       expect((await guest.post("/older", { id: link.id, before })).status).toBe(400);
   });
 
-  test("a page that comes back gets what it missed alone, and all of it from a new copy", async () => {
+  test.concurrent("a page that comes back gets what it missed alone, and all of it from a new copy", async (context) => {
+    const { share, opened } = await serve(context);
     const link = share([line(1, "one"), line(2, "two")]);
     const guest = await opened(link);
     const back = await guest.watch(link.id, { copy: "one", rev: 1 });
@@ -443,7 +447,8 @@ describe("the real program", () => {
     expect(anew.lines[0]).toMatchObject({ fresh: true });
   });
 
-  test("another copy replaces what open pages hold once it is whole, and not before", async () => {
+  test.concurrent("another copy replaces what open pages hold once it is whole, and not before", async (context) => {
+    const { host, share, opened } = await serve(context);
     const link = share([line(1, "One"), line(2, "Two")]);
     const guest = await opened(link);
     const page = await guest.watch(link.id);
@@ -468,7 +473,8 @@ describe("the real program", () => {
     expect(page.over).toBe(false);
   });
 
-  test("tells the pages whether the computer of the session is away, also a new one", async () => {
+  test.concurrent("tells the pages whether the computer of the session is away, also a new one", async (context) => {
+    const { host, share, opened } = await serve(context);
     const link = share(undefined, { away: true });
     const guest = await opened(link);
     const page = await guest.watch(link.id);
@@ -482,7 +488,8 @@ describe("the real program", () => {
     expect(next.lines[0]).toMatchObject({ away: false });
   });
 
-  test("lets a new guest in while others try wrong secrets", async () => {
+  test.concurrent("lets a new guest in while others try wrong secrets", async (context) => {
+    const { browser, share, opened } = await serve(context);
     const link = share();
     const wrong = () =>
       browser()
@@ -500,14 +507,15 @@ describe("the real program", () => {
     expect(await wrong()).toBe(false);
   });
 
-  test("cuts off a reader that is too slow, which catches up when it comes back", async () => {
+  test.concurrent("cuts off a reader that is too slow, which catches up when it comes back", async (context) => {
+    const { host, launcher, share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     const slow = await rawGuest(guest.port);
     slow.socket.write(watchOf(guest, link.id));
     await once(slow.socket, "data");
     slow.socket.pause();
-    await expect.poll(() => host.connections).toBe(1);
+    await context.expect.poll(() => host.connections).toBe(1);
     const [pid] = launcher.pids;
     for (let n = 2; n < 300; n++) {
       host.send({
@@ -519,7 +527,7 @@ describe("the real program", () => {
       const hasReadAll = async () => (await guest.post("/open", "null")).status === 400;
       if (n % 50 === 0) expect(await hasReadAll()).toBe(true);
     }
-    await expect.poll(() => host.connections, { timeout: 4000 }).toBe(0);
+    await context.expect.poll(() => host.connections, { timeout: 4000 }).toBe(0);
     expect(host.up).toBe(true);
     const memory = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1]);
     expect(memory).toBeLessThan(200 * 1024);
@@ -531,7 +539,8 @@ describe("the real program", () => {
     expect(back.texts).toHaveLength(1);
   });
 
-  test("ends a request with too much in its header or body", async () => {
+  test.concurrent("ends a request with too much in its header or body", async (context) => {
+    const { share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     const { socket, heard } = await rawGuest(guest.port);
@@ -546,7 +555,8 @@ describe("the real program", () => {
       expect((await guest.post("/open", body)).status).toBe(400);
   });
 
-  test("refuses to become another protocol and ends what is not HTTP", async () => {
+  test.concurrent("refuses to become another protocol and ends what is not HTTP", async (context) => {
+    const { host, browser } = await serve(context);
     const { port } = browser();
     for (const text of [
       `GET / HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
@@ -562,7 +572,8 @@ describe("the real program", () => {
     expect(host.up).toBe(true);
   });
 
-  test("passes on a suggestion within its limits, and only where the link has the switch", async () => {
+  test.concurrent("passes on a suggestion within its limits, and only where the link has the switch", async (context) => {
+    const { answers, share, opened } = await serve(context);
     const quiet = share();
     const guest = await opened(quiet);
     expect((await guest.post("/suggest", { id: quiet.id, text: "Turn left" })).status).toBe(400);
@@ -583,12 +594,11 @@ describe("the real program", () => {
   });
 });
 
-describe("the real program and busy visitors", () => {
-  beforeEach(() => serve());
-
+describe.concurrent("the real program and busy visitors", () => {
   testBusyVisitors([40]);
 
-  test("refuses a body where none belongs, and one that is too long, before it came", async () => {
+  test("refuses a body where none belongs, and one that is too long, before it came", async (context) => {
+    const { browser } = await serve(context);
     const { port } = browser();
     for (const [first, length] of [
       ["GET /", "Content-Length: 5"],
@@ -603,7 +613,8 @@ describe("the real program and busy visitors", () => {
     }
   });
 
-  test("one link holds few connections, and all of them end with it", async () => {
+  test("one link holds few connections, and all of them end with it", async (context) => {
+    const { host, share, opened } = await serve(context);
     const link = share();
     const other = share();
     const guest = await opened(link);
@@ -615,7 +626,7 @@ describe("the real program and busy visitors", () => {
         `POST /older HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\nOrigin: ${guest.origin}\r\n` +
           `Content-Type: application/json\r\nContent-Length: ${text.length}\r\n\r\n${text}`,
       );
-      await expect.poll(heard).toContain("200 OK");
+      await context.expect.poll(heard).toContain("200 OK");
       return socket;
     };
     const beside = await ask({ id: other.id, key: (await opened(other)).key });
@@ -623,18 +634,19 @@ describe("the real program and busy visitors", () => {
     for (let n = 0; n < connectionsOfLink + 4; n++) sockets.push(await ask({ id: link.id }));
     const isOpen = sockets.map((socket) => () => !socket.closed);
     const open = () => isOpen.map((is) => is());
-    await expect
+    await context.expect
       .poll(open)
       .toEqual([...Array<boolean>(5).fill(false), ...Array<boolean>(7).fill(true)]);
     expect(page.over).toBe(false);
     host.stop(link.id);
-    await expect.poll(open).toEqual(Array(12).fill(false));
+    await context.expect.poll(open).toEqual(Array(12).fill(false));
     await page.until(() => page.over);
     expect(beside.closed).toBe(false);
     beside.destroy();
   });
 
-  test("tells a guest that the link ended also while many wrong tries come", async () => {
+  test("tells a guest that the link ended also while many wrong tries come", async (context) => {
+    const { host, browser, share, opened } = await serve(context);
     const link = share();
     const guest = await opened(link);
     host.stop(link.id);
@@ -656,8 +668,8 @@ describe("the real program and busy visitors", () => {
 describe("the real program with fewer places", () => {
   const places = 40;
   const kept = 10;
-  beforeEach(() =>
-    serve((name, text) => {
+  const start = (context: TestContext) =>
+    serve(context, (name, text) => {
       if (name !== "wire.mjs") return text;
       const few = text
         .replace("maxConnections = 256", `maxConnections = ${places}`)
@@ -665,8 +677,7 @@ describe("the real program with fewer places", () => {
       expect(few).toContain(`maxConnections = ${places}`);
       expect(few).toContain(`keptConnections = ${kept}`);
       return few;
-    }),
-  );
+    });
 
   /** Connections from many addresses that say nothing, or one whole request each. */
   async function crowd(port: number, count: number, says = ""): Promise<Socket[]> {
@@ -682,7 +693,8 @@ describe("the real program with fewer places", () => {
     return sockets;
   }
 
-  test("a guest still gets in while others hold every connection and say nothing", async () => {
+  test("a guest still gets in while others hold every connection and say nothing", async (context) => {
+    const { host, share, opened } = await start(context);
     const link = share();
     const guest = await opened(link);
     const page = await guest.watch(link.id);
@@ -696,9 +708,10 @@ describe("the real program with fewer places", () => {
     for (const socket of silent) socket.destroy();
   });
 
-  test.each(delays)(
+  test.for(delays)(
     "a guest %i ms away gets in while strangers come and hold every place",
-    async (ms) => {
+    async (ms, context) => {
+      const { share, opened } = await start(context);
       const link = share();
       const guest = await opened(link);
       const page = await guest.watch(link.id);
@@ -709,7 +722,7 @@ describe("the real program with fewer places", () => {
       }, 50);
       for (let round = 0; round < 3; round++)
         expect(
-          await Promise.all(Array.from({ length: 5 }, () => asks(link, guest.key, ms))),
+          await Promise.all(Array.from({ length: 5 }, () => asks(guest.port, link, guest.key, ms))),
         ).toEqual(Array(5).fill(200));
       clearInterval(timer);
       expect(page.over).toBe(false);
@@ -717,7 +730,8 @@ describe("the real program with fewer places", () => {
     },
   );
 
-  test("keeps places for the addresses of guests while strangers hold every other", async () => {
+  test("keeps places for the addresses of guests while strangers hold every other", async (context) => {
+    const { host, share, opened } = await start(context);
     const link = share();
     const guest = await opened(link);
     const wrong = `POST /open HTTP/1.1\r\nHost: 127.0.0.1:${guest.port}\r\n`;
@@ -730,9 +744,9 @@ describe("the real program with fewer places", () => {
   });
 });
 
-describe("the real program with shorter times", () => {
-  beforeEach(() =>
-    serve((name, text) => {
+describe.concurrent("the real program with shorter times", () => {
+  const start = (context: TestContext) =>
+    serve(context, (name, text) => {
       if (name !== "web.mjs") return text;
       const quick = text
         .replace("requestMs = 10_000", "requestMs = 300")
@@ -742,10 +756,10 @@ describe("the real program with shorter times", () => {
       expect(quick).toContain("betweenMs = 200");
       expect(quick).toContain("aliveMs = 100");
       return quick;
-    }),
-  );
+    });
 
-  test("ends a request that comes byte by byte, and a connection that says nothing", async () => {
+  test("ends a request that comes byte by byte, and a connection that says nothing", async (context) => {
+    const { browser } = await start(context);
     const { port } = browser();
     const quiet = await rawGuest(port);
     const drip = await rawGuest(port);
@@ -763,7 +777,8 @@ describe("the real program with shorter times", () => {
     expect(body.heard()).toBe("");
   });
 
-  test("ends a connection that asks nothing more, and keeps one that watches", async () => {
+  test("ends a connection that asks nothing more, and keeps one that watches", async (context) => {
+    const { share, opened } = await start(context);
     const link = share();
     const guest = await opened(link);
     const page = await guest.watch(link.id);
@@ -776,8 +791,8 @@ describe("the real program with shorter times", () => {
   });
 });
 
-test("a guest who reads nothing any more is gone soon after the link, and the program stays", async () => {
-  await serve((name, text) =>
+test("a guest who reads nothing any more is gone soon after the link, and the program stays", async (context) => {
+  const { host, launcher, share, opened } = await serve(context, (name, text) =>
     name === "web.mjs"
       ? text
           .replace("aliveMs = 20_000", "aliveMs = 20")
