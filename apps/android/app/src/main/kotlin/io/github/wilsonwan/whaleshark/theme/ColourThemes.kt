@@ -43,7 +43,10 @@ internal fun readTheme(value: JsonElement): ColourTheme? {
     )
 }
 
-internal fun ColorToken.rgb(dark: Boolean) = (if (dark) this.dark else light).toArgb() and 0xffffff
+/** The 24 bits of red, green and blue. All of them set is white. */
+internal const val RGB_BITS = (1 shl 24) - 1
+
+internal fun ColorToken.rgb(dark: Boolean) = (if (dark) this.dark else light).toArgb() and RGB_BITS
 
 internal data class ColourThemes(
     val light: String = "Original",
