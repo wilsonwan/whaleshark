@@ -72,7 +72,7 @@ export function otherComputers(options: OtherComputersOptions): {
     async addresses() {
       if (!description) return [];
       description.refresh();
-      if (!description.current) await description.settled();
+      await description.settled();
       return description.current?.addresses ?? [];
     },
     onChanged: (listener) => void description?.follow(listener),
