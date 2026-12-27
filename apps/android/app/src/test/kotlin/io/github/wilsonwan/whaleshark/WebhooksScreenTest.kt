@@ -51,10 +51,11 @@ class WebhooksScreenTest : ShellFixture() {
         put("wrongSignatures", 2)
     }
 
-    private fun status() = buildJsonObject {
+    private fun status(notice: String? = null) = buildJsonObject {
         val waiting = hooks.none { it.getValue("enabled").jsonPrimitive.boolean }
         put("on", on && !waiting && (to == "here" || confirmed))
         putJsonObject("outside") {
+            if (notice != null) put("text", notice)
             put("to", to)
             put("signedIn", to != "here")
             putJsonArray("notes") {}
@@ -165,6 +166,34 @@ class WebhooksScreenTest : ShellFixture() {
         val fake = open(old = true)
         tag("webhook-unavailable").assertTextContains("too old", substring = true)
         assertTrue(fake.params("webhooks.status").isEmpty())
+    }
+
+    @Test
+    fun signOutAllowsLocalReceiving() = runTest {
+        val fake = open()
+        val text = "Webhooks stopped because this device left Tailscale."
+        for (legacy in listOf(true, false)) {
+            press("back")
+            on = false
+            fake.answers("webhooks.status") {
+                when {
+                    on -> status()
+                    legacy ->
+                        buildJsonObject {
+                            put("on", false)
+                            put("closed", text)
+                        }
+                    else -> status(text)
+                }
+            }
+            press("webhooks")
+            compose.onNodeWithText(text).assertExists()
+            tag("webhooks-on").assertIsOff().assertIsEnabled()
+            press("webhooks-on")
+            assertEquals(JsonPrimitive("here"), fake.params("webhooks.set").last()["to"])
+            tag("webhooks-on").assertIsOn()
+            compose.onNodeWithText(text).assertDoesNotExist()
+        }
     }
 
     @Test

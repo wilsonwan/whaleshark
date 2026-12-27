@@ -104,17 +104,20 @@ internal fun WebhooksScreen(
 private fun WebhookList(source: HomeSource, book: WebhookBook, enabled: Boolean) {
     val state = book.status ?: return
     val hooks = book.hooks
+    val blocked =
+        state.closed?.takeUnless { it == "Webhooks stopped because this device left Tailscale." }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         SwitchRow(
             "All webhooks",
             "webhooks-on",
             state.switchedOn,
             "Only the hub receives webhooks. Your hub is ${source.name}.",
-            enabled && (state.switchedOn || state.closed == null),
+            enabled && (state.switchedOn || blocked == null),
         ) {
             book.set(it, state.outside?.to ?: GuestAudience.HERE)
         }
-        state.closed?.let { HubProblem(it) }
+        if (blocked != null) HubProblem(blocked)
+        else if (!state.switchedOn) (state.closed ?: state.outside?.text)?.let { HubWords(it) }
         if (state.switchedOn)
             state.outside?.let { outside ->
                 Audience(
