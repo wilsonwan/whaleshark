@@ -524,7 +524,8 @@ emulators gets only the small program that reaches phones.
 For an emulator with another version of Android, press **New emulator** and open the list beside
 **Android**, which in the phone app is a page of its own. It also shows the versions that Google has and
 how much each is to download. Choose one and press **Accept and install**. The emulator is in the list
-once the download is done.
+once the download is done. To make another emulator with the same version, wait for the installation
+to finish. You can then choose that version without downloading it again.
 
 When an agent needs a device and the tools are missing, it asks you in the conversation. The size and
 Google's terms stand there too. Only you can accept them, also in a session where the agent may do
