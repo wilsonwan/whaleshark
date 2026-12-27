@@ -7,22 +7,37 @@ export const continueText =
   "Continue where you stopped. The usage limit that stopped your last turn has reset.";
 const minute = 60_000;
 
-export function resolveReset(reported: number | null, now: number, reading?: Limits | null) {
+function codexAllowance(id: string) {
+  return id.replace(/^(primary|secondary)/u, "");
+}
+
+export function resolveReset(
+  agent: string,
+  reported: number | null,
+  now: number,
+  reading?: Limits | null,
+) {
   function usable(time: number | null): time is number {
     return (
       time !== null && Number.isSafeInteger(time) && time > now && time - now <= 8 * 86_400_000
     );
   }
   if (usable(reported)) return reported;
-  let best = 95;
-  let reset = null;
-  for (const window of reading?.windows ?? []) {
-    if (window.percentUsed !== null && window.percentUsed > best && usable(window.resetsAt)) {
-      best = window.percentUsed;
-      reset = window.resetsAt;
+  let best: { id: string; percentUsed: number; resetsAt: number } | undefined;
+  for (const { id, percentUsed, resetsAt } of reading?.windows ?? []) {
+    if (percentUsed === null || percentUsed <= 95 || !usable(resetsAt)) continue;
+    if (
+      !best ||
+      percentUsed > best.percentUsed ||
+      (agent === "codex" &&
+        percentUsed === 100 &&
+        resetsAt > best.resetsAt &&
+        codexAllowance(id) === codexAllowance(best.id))
+    ) {
+      best = { id, percentUsed, resetsAt };
     }
   }
-  return reset;
+  return best?.resetsAt ?? null;
 }
 
 export function continueTime(resetsAt: number) {
