@@ -37,11 +37,15 @@ internal fun DirectorySnapshot.runState(id: String): RunState? {
 }
 
 /** The same for all runs of the [automation], or of every one for those not [RunOf.kept]. */
-internal fun DirectorySnapshot.runsState(automation: String? = null): RunState? =
+internal fun DirectorySnapshot.runsState(
+    automation: String? = null,
+    excluding: String? = null,
+): RunState? =
     entities.values
         .mapNotNull { entity ->
             val state = (entity.data as? EntityData.Session)?.runState() ?: return@mapNotNull null
             val run = runOf(entity.id) ?: return@mapNotNull null
+            if (run.session == excluding) return@mapNotNull null
             state.takeIf { if (automation == null) !run.kept else run.automation == automation }
         }
         .minOrNull()

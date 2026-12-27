@@ -29,6 +29,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.RunOutcome
 import io.github.wilsonwan.whaleshark.protocol.Schedule
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
@@ -61,20 +62,22 @@ internal class AutomationRow(val source: HomeSource, val automation: Automation)
     val stale
         get() = source.trouble != null && source.connected == null
 
-    /** The run that waits or works, which need not be the last one. */
-    val run = source.directory.runsState(automation.id)
-
     /** Whether a run waits, the last one failed, or the server turned it off for a reason. */
     val attention
         get() =
-            run == RunState.NEEDS_YOU ||
+            earlier == RunState.NEEDS_YOU ||
+                lastState == RunState.NEEDS_YOU ||
                 failed ||
                 !automation.enabled && automation.detail?.disabledReason != null
 
-    val lastSession =
+    private val lastId =
         if (automation.data.lastRun?.outcome == RunOutcome.STARTED)
-            automation.lastSession(source.directory)
+            automation.lastSessionId(source.directory)
         else null
+
+    val lastSession = lastId?.let { source.directory.session(it)?.data as? EntityData.Session }
+    val lastState = lastId?.let(source.directory::runState)
+    val earlier = source.directory.runsState(automation.id, excluding = lastId)
 
     private val failed
         get() =
@@ -394,9 +397,9 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
     val data = automation.data
     val detail = automation.detail
     val last = data.lastRun
-    val outcome = last?.outcome?.words(lastSession, null)
+    val outcome = last?.outcome?.words(lastSession, lastState)
     val tint = outcome?.tint() ?: Color.Unspecified
-    val going = run?.run
+    val going = earlier?.takeUnless { it == lastState }?.run
     val goingTint = going?.tint() ?: Color.Unspecified
     val alarm = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg]
     return buildAnnotatedString {
@@ -412,10 +415,10 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
             }
         if (automation.enabled)
             data.nextDueAt?.let { part { append("Next ${words.day(it, now)}") } }
-        if (last != null && outcome != null && going == null)
+        if (last != null && outcome != null)
             part {
                 withStyle(SpanStyle(tint)) { append(outcome.text) }
-                append(" ${since(last.at, now)}")
+                if (lastState == null) append(" ${since(last.at, now)}")
             }
         if (length == 0) append("Has not run yet")
     }

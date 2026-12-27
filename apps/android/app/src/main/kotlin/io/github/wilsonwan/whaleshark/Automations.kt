@@ -55,10 +55,12 @@ internal class Automation(
     val changing: Boolean,
 ) {
     /** The session that the last run started, or null when the [directory] does not list it. */
-    fun lastSession(directory: DirectorySnapshot): EntityData.Session? {
+    fun lastSessionId(directory: DirectorySnapshot): String? {
         val ran = data.lastRun?.at ?: return null
         return directory.entities.values.firstNotNullOfOrNull { entity ->
-            (entity.data as? EntityData.Session)?.takeIf { it.schedule == id && it.created >= ran }
+            (entity.data as? EntityData.Session)
+                ?.takeIf { it.schedule == id && it.created >= ran }
+                ?.let { entity.id }
         }
     }
 }
@@ -247,7 +249,7 @@ internal class AutomationBook(private val machine: MachineSessions) {
         val snapshot = directory
         val automation = find(snapshot, id) ?: return
         val last = automation.data.lastRun ?: return
-        if (last.outcome != RunOutcome.STARTED || automation.lastSession(snapshot) != null) return
+        if (last.outcome != RunOutcome.STARTED || automation.lastSessionId(snapshot) != null) return
         val page = machine.actions.schedules(connection, listScheduleRuns(id, limit = 1))
         val run = (page as? SessionResult.Success)?.value?.runs?.firstOrNull() ?: return
         val session = run.session ?: return

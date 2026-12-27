@@ -1033,18 +1033,28 @@ test("a run that started a session shows how that session is doing or ended, onc
   }
 });
 
-test("a row says a recent run in words with the full time on hover", async () => {
+test("a message queued in a busy session says Sent in the list and history", async () => {
   const now = Date.now();
   const row = summary(1);
   row.data.lastRun = { outcome: "sent", at: now - 2 * 3_600_000 };
   const { source, fake } = await setup([row]);
-  renderApp({ source });
+  fake.changed(1, "e", 1, 2, [
+    sessionEntity("s", 2, { state: "working", queue: { count: 1, version: 1 } }),
+    sessionEntity("previous", 2, { schedule: id, state: "working" }),
+  ]);
+  const { user } = renderApp({ source });
   open();
   await act(async () => {
     fake.replyTo("schedules.get", result({ schedule: sample }));
     await flush();
   });
-  expect(screen.getByText("Done 2h ago").title).toBe(when(now - 2 * 3_600_000));
+  expect(rowOf().getAttribute("aria-label")).toContain("Working");
+  expect(rowOf().getAttribute("aria-label")).toContain("Sent 2h ago");
+  expect(screen.getByText("Sent 2h ago").title).toBe(when(now - 2 * 3_600_000));
+  await user.click(rowOf());
+  const sent = { ...run(row.data.lastRun.at), outcome: "sent" as const, session: "s" };
+  await act(async () => fake.replyTo("schedules.runs", result({ runs: [sent], more: false })));
+  expect(history().getByRole("button", { name: /^Sent · / })).toBeTruthy();
 });
 
 test("only the empty Automations page centres its header with the templates", async () => {

@@ -18,6 +18,7 @@ export const outcomes: Record<Outcome, readonly [string, State]> = {
 
 export interface LastResult {
   text: string;
+  activity?: string;
   tone: "asks" | "working" | "failed" | "quiet";
 }
 
@@ -29,8 +30,24 @@ export function failed(last: Row["data"]["lastRun"], latest?: Session) {
   return last?.outcome === "failed" || lastSessionState(last, latest) === "error";
 }
 
-/** What came of the last run, in a few words. `run` says how its session stands. */
+/** What came of the last run, in a few words. */
 export function lastResult(
+  last: NonNullable<Row["data"]["lastRun"]>,
+  now: number,
+  earlier: RunState | undefined,
+  latest?: Session,
+  current?: RunState,
+): LastResult {
+  const result = describeResult(last, now, current, latest);
+  if (!earlier || earlier === current) return result;
+  return {
+    text: result.text,
+    activity: earlier === "needs-you" ? "Needs you" : "Working",
+    tone: earlier === "needs-you" || current === "needs-you" ? "asks" : "working",
+  };
+}
+
+function describeResult(
   last: NonNullable<Row["data"]["lastRun"]>,
   now: number,
   run: RunState | undefined,
@@ -41,9 +58,8 @@ export function lastResult(
   if (outcome === "starting") return { text: "Starting", tone: "working" };
   if (run === "working") return { text: "Working", tone: "working" };
   if (failed(last, latest)) return { text: "Last run failed", tone: "failed" };
-  let word = outcomes[outcome][0];
-  if (lastSessionState(last, latest) === "stopped") word = states.stopped[1];
-  else if (outcome === "started" || outcome === "sent") word = "Done";
+  const state = lastSessionState(last, latest);
+  const word = state === "done" || state === "stopped" ? states[state][1] : outcomes[outcome][0];
   return {
     text: `${word} ${agoText(at, now)}`,
     tone: outcome === "missed" ? "failed" : "quiet",
