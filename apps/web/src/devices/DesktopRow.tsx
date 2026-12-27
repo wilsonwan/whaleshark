@@ -46,7 +46,11 @@ export function DesktopRow({
           />
           {setup && (
             <div className="space-y-2 p-2 text-small">
-              <p>Missing programs: {setup.missing.join(", ")}</p>
+              <p>
+                {setup.forVideo
+                  ? `Install ${setup.missing.join(", ")} for a smoother picture.`
+                  : `Missing programs: ${setup.missing.join(", ")}`}
+              </p>
               {setup.command && <Command text={setup.command} />}
             </div>
           )}

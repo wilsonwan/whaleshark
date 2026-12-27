@@ -33,6 +33,7 @@ import { deviceInputFeature } from "./device-input.ts";
 import { deviceToolsFeature } from "./device-tools.ts";
 import {
   desktopControlFeature,
+  desktopVideoFeature,
   agentDesktopsFeature,
   deviceMakeFeature,
   devicePairFeature,
@@ -185,6 +186,7 @@ export const supportedFeatures: readonly string[] = [
   queueActionsFeature,
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopVideoFeature,
   devicesFeature,
   deviceInputFeature,
   deviceUseFeature,
@@ -336,6 +338,7 @@ export const androidAppName = "whaleshark-android";
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `agent-desktops`: a Linux server includes session desktops for clients that also announce it.
  * `desktop-control`: it holds a desktop for a viewer and shares its text clipboard.
+ * `desktop-video`: it sends a desktop as H.264 to a client that also announces it.
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
@@ -382,6 +385,7 @@ export const androidAppName = "whaleshark-android";
 export const serverFeatures: readonly string[] = [
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopVideoFeature,
   "dictation",
   "portForwardStreams",
   portForwardFamilyFeature,

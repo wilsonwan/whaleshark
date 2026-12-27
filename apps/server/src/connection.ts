@@ -21,6 +21,7 @@ import {
   readTrace,
   serverFeatures,
   desktopControlFeature,
+  desktopVideoFeature,
   agentDesktopsFeature,
   sessionMoveFeature,
   moveHistoryFeature,
@@ -49,6 +50,11 @@ export const helloTimeoutMs = 30_000;
  */
 export const maxHeldOutputBytes = 32 * 1024 * 1024;
 
+const desktopFeatures: readonly string[] = [
+  agentDesktopsFeature,
+  desktopControlFeature,
+  desktopVideoFeature,
+];
 const encodedEvents = new WeakMap<object, Map<string, Uint8Array>>();
 
 function encodeEvent<N extends EventName>(name: N, data: EventData<N>): Uint8Array {
@@ -178,8 +184,7 @@ export class ServerConnection {
       protocol: protocolMajor,
       features: serverFeatures.filter(
         (feature) =>
-          ((feature !== agentDesktopsFeature && feature !== desktopControlFeature) ||
-            process.platform === "linux") &&
+          (!desktopFeatures.includes(feature) || process.platform === "linux") &&
           ((feature !== sessionMoveFeature && feature !== moveHistoryFeature) ||
             !!options.handlers.offersSessionMoves?.()) &&
           (feature !== folderCommandsFeature ||

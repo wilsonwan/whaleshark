@@ -39,6 +39,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     drawImage: vi.fn(),
   } as never);
+  vi.stubGlobal("VideoDecoder", class {});
   vi.stubGlobal("createImageBitmap", async () => ({ width: 1280, height: 800, close() {} }));
 });
 afterEach(() => {
@@ -69,6 +70,27 @@ test("start uses the local session id and shows missing packages and a copyable 
   await at.changed({ tools: "ready", devices: [pixel] });
   screen.getByText("The desktop stopped.");
   button("Start Linux desktop");
+});
+
+test("a desktop that only lacks video says what makes it smoother", async () => {
+  const at = await startApp(features);
+  await openDeviceTab(at.user);
+  await at.list({
+    tools: "missing",
+    devices: [],
+    desktopSetup: { missing: ["ffmpeg"], command: "apt install ffmpeg", forVideo: true },
+  });
+  screen.getByText("Install ffmpeg for a smoother picture.");
+  button("Copy command");
+});
+
+test("a browser that decodes no video asks for images", async () => {
+  vi.stubGlobal("VideoDecoder", undefined);
+  const at = await startApp(features);
+  await waitFor(() => expect(at.fake.waiting()).toContain("devices.list"));
+  await at.list({ tools: "ready", devices: [desktop] });
+  await at.user.click(button(/^Linux desktop/));
+  expect((await at.attached()).quality).toBe("still");
 });
 
 test("a server without desktops keeps the old list", async () => {

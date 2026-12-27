@@ -6,6 +6,7 @@ describe("compatibility", () => {
     expect(serverFeatures).toEqual([
       "agent-desktops",
       "desktop-control",
+      "desktop-video",
       "dictation",
       "portForwardStreams",
       "portForwardFamily",

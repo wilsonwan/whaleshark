@@ -211,7 +211,7 @@ private fun DevicePage(
             connection != null &&
             DEVICE_INPUT in connection.features &&
             shown.failure == null &&
-            (if (desktop) active && shown.still != null else shown.still == null) &&
+            (if (desktop) active && shown.showing else shown.still == null) &&
             shown.size != null
     LaunchedEffect(takes) {
         if (!takes && sessions.devices.taken == id) {

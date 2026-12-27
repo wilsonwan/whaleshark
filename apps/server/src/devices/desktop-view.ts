@@ -1,11 +1,17 @@
 import { Worker } from "node:worker_threads";
-import type { DesktopInput, DeviceInput, DeviceQuality } from "@whaleshark/protocol";
+import type { DesktopInput, DeviceInput, DevicePicture } from "@whaleshark/protocol";
 import { programBeside } from "../paths.ts";
+import type { DesktopWork } from "./desktop-program.ts";
 import type { PictureLine } from "./picture-line.ts";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
+type SentPicture = ScreenSize & Pick<DevicePicture, "isFull" | "isImage" | "bytes">;
+
 export class DesktopView {
   readonly #worker: Worker;
+  readonly #line: PictureLine;
+  /** The last picture, until the next one was asked for. */
+  #sent: { isImage: boolean } | undefined;
   readonly #keys = new Set<number>();
   #buttons = 0;
   clipboard = "";
@@ -14,30 +20,29 @@ export class DesktopView {
   readonly #closed: Promise<void>;
 
   constructor(
-    path: string,
-    quality: DeviceQuality,
+    work: DesktopWork,
     line: PictureLine,
     keepClipboard: (text: string) => void,
     failed: () => void,
   ) {
     const worker = new Worker(programBeside(import.meta.url, "desktop-program"), {
-      workerData: { path, quality },
+      workerData: work,
     });
+    this.#line = line;
     this.#worker = worker;
-    worker.on(
-      "message",
-      (message: string | { clipboard: string } | (ScreenSize & { bytes: Uint8Array })) => {
-        if (typeof message === "string") return keepClipboard(message);
-        if ("clipboard" in message) {
-          this.clipboard = message.clipboard;
-          return;
-        }
-        const { width, height, bytes } = message;
-        if (this.#stopped) return;
-        line.size({ width, height });
-        line.picture({ isFull: true, isImage: true, time: performance.now() >>> 0, bytes });
-      },
-    );
+    worker.on("message", (message: string | { clipboard: string } | SentPicture) => {
+      if (typeof message === "string") return keepClipboard(message);
+      if ("clipboard" in message) {
+        this.clipboard = message.clipboard;
+        return;
+      }
+      const { width, height, isFull, isImage, bytes } = message;
+      if (this.#stopped) return;
+      line.size({ width, height });
+      line.picture({ isFull, isImage, time: performance.now() >>> 0, bytes });
+      this.#sent = { isImage };
+      this.confirm();
+    });
     worker.on("error", () => {
       if (!this.#stopped) failed();
     });
@@ -75,7 +80,14 @@ export class DesktopView {
     this.#worker.postMessage("low");
   }
 
+  /**
+   * Asks for the next picture once the line has room for it. An image waits until the client has the
+   * one before, and a video goes on while it is on its way.
+   */
   confirm() {
+    const { isIdle, hasRoom } = this.#line;
+    if (!this.#sent || !(this.#sent.isImage ? isIdle : hasRoom)) return;
+    this.#sent = undefined;
     this.#worker.postMessage("confirm");
   }
   renew() {

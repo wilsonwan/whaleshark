@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -229,8 +230,22 @@ internal fun ZoomablePicture(
     label: String,
     zoom: PictureZoom,
     modifier: Modifier,
+) {
+    Zoomable(pixels, label, zoom, modifier) {
+        Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    }
+}
+
+/** Shows [content], of so many [pixels], as large as fits. It fills the room it gets. */
+@Composable
+internal fun Zoomable(
+    pixels: IntSize,
+    label: String,
+    zoom: PictureZoom,
+    modifier: Modifier,
     control: Modifier? = null,
     tap: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(tap)
@@ -259,16 +274,24 @@ internal fun ZoomablePicture(
                         )
                     }
                     .zooms(zoom)
-        Image(
-            image,
-            label,
-            modifier.fillMaxSize().then(gestures).graphicsLayer {
-                scaleX = zoom.scale
-                scaleY = zoom.scale
-                translationX = zoom.offset.x
-                translationY = zoom.offset.y
-            },
-            contentScale = ContentScale.Fit,
-        )
+        val fitted = with(LocalDensity.current) { (size * whole).toDpSize() }
+        Box(
+            modifier
+                .fillMaxSize()
+                .semantics {
+                    contentDescription = label
+                    role = Role.Image
+                }
+                .then(gestures)
+                .graphicsLayer {
+                    scaleX = zoom.scale
+                    scaleY = zoom.scale
+                    translationX = zoom.offset.x
+                    translationY = zoom.offset.y
+                },
+            Alignment.Center,
+        ) {
+            Box(Modifier.requiredSize(fitted), content = content)
+        }
     }
 }

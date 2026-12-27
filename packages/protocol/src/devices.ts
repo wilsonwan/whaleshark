@@ -13,6 +13,8 @@ import { boundedText } from "./messages.ts";
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
 export const desktopControlFeature = "desktop-control";
+/** The server sends a desktop as H.264 to a client that also announces it, and not as images. */
+export const desktopVideoFeature = "desktop-video";
 export const agentDesktopsFeature = "agent-desktops";
 /** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
 export const deviceUseFeature = "device-use";
@@ -178,7 +180,12 @@ export const emulatorsSchema = z.object({
 export const deviceListSchema = z.object({
   tools: z.enum(deviceToolsStates),
   desktopSetup: z
-    .object({ missing: z.array(boundedText(80)).max(12), command: boundedText(400).optional() })
+    .object({
+      missing: z.array(boundedText(80)).max(12),
+      command: boundedText(400).optional(),
+      /** A desktop works without them, but its picture is no video. */
+      forVideo: z.literal(true).optional().catch(undefined),
+    })
     .optional(),
   /** In the order to show them. */
   devices: z.array(deviceSchema).max(maxDevices),

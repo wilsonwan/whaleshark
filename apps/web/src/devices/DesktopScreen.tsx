@@ -47,25 +47,19 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
     const measure = () => setDensity(own.devicePixelRatio || 1);
     measure();
     own.addEventListener("resize", measure);
-    const shown = showScreen(
-      port,
-      id,
-      canvas.current!,
-      {
-        size: (width, height) => setSize({ width, height }),
-        drawn: (_, screen) => setLive(screen),
-        restarting: () => setLive(undefined),
-        ended: (reason, message) => {
-          setLive(undefined);
-          setFailure(
-            reason === "gone"
-              ? "The desktop stopped."
-              : (message ?? "The desktop picture was interrupted."),
-          );
-        },
+    const shown = showScreen(port, id, canvas.current!, {
+      size: (width, height) => setSize({ width, height }),
+      drawn: (_, screen) => setLive(screen),
+      restarting: () => setLive(undefined),
+      ended: (reason, message) => {
+        setLive(undefined);
+        setFailure(
+          reason === "gone"
+            ? "The desktop stopped."
+            : (message ?? "The desktop picture was interrupted."),
+        );
       },
-      true,
-    );
+    });
     return () => {
       own.removeEventListener("resize", measure);
       shown.close();

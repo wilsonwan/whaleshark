@@ -107,6 +107,7 @@ internal val announcedFeatures =
         "device-input",
         "device-use",
         "agent-desktops",
+        "desktop-video",
         "builds",
         "build-files",
         "proofs",

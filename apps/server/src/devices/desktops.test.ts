@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { inflateSync } from "node:zlib";
 import {
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopVideoFeature,
   DevicePictures,
   encodeDataFrame,
   encodeDesktopInput,
@@ -21,9 +22,12 @@ import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { readExactly } from "./adb.ts";
 import { DesktopDriver } from "./desktop-driver.ts";
+import { findEncoder } from "./desktop-host.ts";
+import { DesktopView } from "./desktop-view.ts";
 import { DesktopInstall } from "./desktop-install.ts";
 import { desktopPhoto } from "./rfb.ts";
 import { Devices } from "./devices.ts";
+import { PictureLine } from "./picture-line.ts";
 import { createDeviceHandlers } from "./handlers.ts";
 import { FakePlatform, noBuilds, pixel, roomy } from "./test-platform.ts";
 
@@ -72,9 +76,13 @@ function setup() {
     rmSync(dataDir, { recursive: true, force: true });
   });
   const handlers = { ...setupHandlers(), ...createDeviceHandlers(devices, noBuilds) };
-  function connect(modern = true, control = false) {
+  function connect(modern = true, control = false, video = false) {
     const client = setupConnection({ handlers });
-    client.hello(modern ? [agentDesktopsFeature, ...(control ? [desktopControlFeature] : [])] : []);
+    client.hello([
+      ...(modern ? [agentDesktopsFeature] : []),
+      ...(control ? [desktopControlFeature] : []),
+      ...(video ? [desktopVideoFeature] : []),
+    ]);
     let id = 0;
     const call = async (method: string, params: unknown = {}) => {
       client.request(++id, method, params);
@@ -115,6 +123,13 @@ test.skipIf(process.platform !== "linux")(
     expect(await modern.call("devices.start", { session: "one" })).toMatchObject({
       error: { message: expect.stringContaining("openbox") },
     });
+    state.problem = { missing: ["ffmpeg"], forVideo: true };
+    expect(await modern.call("devices.list")).toMatchObject({
+      result: { ...list, desktopSetup: state.problem },
+    });
+    await service.stop(await service.start("two"));
+    launch.mockClear();
+    close.mockClear();
     state.problem = undefined;
     expect(await modern.call("devices.list")).toMatchObject({ result: list });
     expect(modern.events().at(-1)).toEqual({ type: "event", name: "devices.changed", data: list });
@@ -354,7 +369,7 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
     expect(inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)))[1]).toBe(12);
     confirm();
     await readExactly(peer, 10);
-    expect(performance.now() - next).toBeGreaterThan(quality === "high" ? 60 : 190);
+    expect(performance.now() - next).toBeGreaterThan(quality === "low" ? 190 : 60);
     expect(performance.now() - start).toBeGreaterThan(220);
     if (quality === "still") await clipboard(peer, client.send);
     if (quality === "low") {
@@ -421,6 +436,120 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
     await vi.waitFor(() => expect(peer.readableEnded).toBe(true));
     if (quality === "still")
       await vi.waitFor(() => expect(keepClipboard).toHaveBeenCalledWith("old"));
+  },
+);
+
+/** Shows a desktop of 32 × 18 to a client that takes video. `paint` fills it with one grey. */
+async function film() {
+  const { service, socket, connect } = setup();
+  const device = await service.start("one");
+  const client = connect(true, false, true);
+  const paint = await paintsFor(socket, () =>
+    client.call("devices.attach", { device, transfer: 1, quality: "high" }),
+  );
+  const pictures = new DevicePictures();
+  const answer = (value: Parameters<typeof encodeDeviceAnswer>[0]) =>
+    client.send(encodeDeviceAnswer(value));
+  let read = 0;
+  let received = 0;
+  const next = async () => {
+    for (;;) {
+      await vi.waitFor(() => expect(client.data.length).toBeGreaterThan(read));
+      const { bytes } = client.data[read++]!;
+      received += bytes.length;
+      const whole = pictures.receive(bytes);
+      answer({ type: "confirm", received });
+      if (whole && "bytes" in whole) return whole;
+    }
+  };
+  return { paint, next, answer };
+}
+
+/** A screen of 32 × 18 for whoever `watch` lets connect. The result fills it with one grey. */
+async function paintsFor(socket: string, watch: () => unknown) {
+  const server = createServer();
+  onTestFinished(() => {
+    server.close();
+  });
+  server.listen(socket);
+  await once(server, "listening");
+  const connected = once(server, "connection");
+  await watch();
+  const peer = (await connected)[0] as Socket;
+  onTestFinished(() => {
+    peer.destroy();
+  });
+  await handshake(peer, [0, 32, 0, 18]);
+  return async (grey: number) => {
+    await readExactly(peer, 10);
+    peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 32, 0, 18, 0, 0, 0, 0));
+    peer.write(Buffer.alloc(32 * 18 * 4, grey));
+  };
+}
+
+const withoutEncoder = findEncoder() ? "" : " (missing ffmpeg)";
+test.skipIf(process.platform !== "linux" || !!withoutEncoder)(
+  "a desktop is a video, sharper at rest and full again on request" + withoutEncoder,
+  async () => {
+    const { paint, next, answer } = await film();
+    await paint(40);
+    const first = await next();
+    expect(first).toMatchObject({ isFull: true, isImage: false });
+    expect([...first.bytes.subarray(0, 5)]).toEqual([0, 0, 0, 1, 0x67]);
+    await paint(90);
+    expect(await next()).toMatchObject({ isFull: false, isImage: false });
+    expect(await next()).toMatchObject({ isFull: false, isImage: false });
+    answer({ type: "renew" });
+    await vi.waitFor(async () => expect((await next()).isFull).toBe(true));
+  },
+);
+
+test.skipIf(process.platform !== "linux" || !!withoutEncoder)(
+  "a video goes on when its line turns out slow, and starts over only once" + withoutEncoder,
+  async () => {
+    const { socket } = setup();
+    const line = new PictureLine({ write: () => {}, renew: () => {} });
+    vi.spyOn(line, "hasRoom", "get").mockReturnValue(true);
+    const picture = vi.spyOn(line, "picture");
+    let view: DesktopView | undefined;
+    const paint = await paintsFor(socket, () => {
+      const work = { path: socket, quality: "high", encoder: findEncoder() } as const;
+      view = new DesktopView(
+        work,
+        line,
+        () => {},
+        () => {},
+      );
+    });
+    onTestFinished(() => view!.stop());
+    const fulls = () => picture.mock.calls.filter(([{ isFull }]) => isFull).length;
+    await paint(40);
+    await vi.waitFor(() => expect(fulls()).toBe(1));
+    // One of these comes while a picture is being made.
+    const lower = setInterval(() => view!.lower(), 1);
+    onTestFinished(() => clearInterval(lower));
+    await paint(90);
+    await vi.waitFor(() => expect(fulls()).toBe(2));
+    const before = picture.mock.calls.length;
+    await paint(140);
+    await vi.waitFor(() => expect(picture.mock.calls.length).toBeGreaterThan(before + 1));
+    expect(fulls()).toBe(2);
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
+  "an ffmpeg that cannot encode leaves the desktop with images",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ws-desk-encoder-"));
+    writeFileSync(join(dir, "ffmpeg"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    vi.stubEnv("PATH", dir + ":/usr/bin:/bin");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const { paint, next } = await film();
+    await paint(40);
+    expect(await next()).toMatchObject({ isFull: true, isImage: true });
   },
 );
 
