@@ -109,10 +109,19 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         ScreenPlayer(machine.screenDecoders, machine.clock) { words.trySend(Word.Note(it)) }
 
     /** Sends what the person does, while a stream runs. */
-    @Volatile private var input: ((ByteArray) -> Unit)? = null
+    @Volatile private var input: Pair<Connected, Long>? = null
 
     fun act(frame: ByteArray) {
-        input?.invoke(frame)
+        val (connection, transfer) = input ?: return
+        machine.link.sendData(connection, transfer, frame)
+    }
+
+    fun paste(text: String, failed: (String) -> Unit) {
+        val (connection, transfer) = input ?: return failed("Could not paste on the desktop.")
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val reply = calls.paste(connection, transfer, text)
+            if (reply is Failure) failed(reply.message)
+        }
     }
 
     /** Tells how large the whole screen is shown, in pixels of the phone. */
@@ -230,7 +239,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                         End.REFUSED
                     }
                     is Success -> {
-                        input = { machine.link.sendData(connection, transfer, it) }
+                        input = connection to transfer
                         launch {
                             place.filterNotNull().collect {
                                 val answer = DeviceAnswers.shown(it.width, it.height)

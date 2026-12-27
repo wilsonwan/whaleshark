@@ -9,6 +9,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.PlatformTextInputModifierNode
 import androidx.compose.ui.platform.establishTextInputSession
 import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
 import io.github.wilsonwan.whaleshark.protocol.DeviceKey
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -60,6 +62,7 @@ internal fun typing(): Boolean {
 /** What the person types on the phone, as frames for a device that get to [send]. */
 internal class DeviceTyping(
     val modifiers: HeldKeys? = null,
+    val paste: ((String, (String) -> Unit) -> Unit)? = null,
     private val transmit: (ByteArray) -> Unit,
 ) {
     private fun send(frame: ByteArray) {
@@ -152,6 +155,14 @@ internal class DeviceField(private val view: View, private val typing: DeviceTyp
         return batches > 0
     }
 
+    override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
+        val enter = batches > 0 && typing.modifiers != null && text.contentEquals("\n")
+        if (enter) sendChanges()
+        val committed = super.commitText(text, newCursorPosition)
+        if (enter) sendChanges()
+        return committed
+    }
+
     override fun setSelection(start: Int, end: Int) = super.setSelection(start, end).also { pass() }
 
     override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
@@ -177,6 +188,10 @@ internal class DeviceField(private val view: View, private val typing: DeviceTyp
     /** Forgets the text, as the person may be somewhere else on the device now. */
     fun leave() {
         finishComposingText()
+        forget()
+    }
+
+    private fun forget() {
         if (written.isEmpty()) return
         written.clear()
         sent = ""
@@ -188,7 +203,10 @@ internal class DeviceField(private val view: View, private val typing: DeviceTyp
         get() = view.context.getSystemService(InputMethodManager::class.java)
 
     private fun pass() {
-        if (batches > 0) return
+        if (batches == 0) sendChanges()
+    }
+
+    private fun sendChanges() {
         val end = Selection.getSelectionEnd(written)
         val composedFrom = getComposingSpanStart(written)
         keyboards?.updateSelection(
@@ -205,9 +223,31 @@ internal class DeviceField(private val view: View, private val typing: DeviceTyp
             if (same > 0 && sent[same - 1].isHighSurrogate()) same--
             var rest = sent.drop(same).commonSuffixWith(next.drop(same)).length
             if (rest > 0 && sent[sent.length - rest].isLowSurrogate()) rest--
+            val added = next.substring(same, next.length - rest)
+            val paste = typing.modifiers != null && added != "\n" && added.any { it in "\r\n\t" }
+            val problem =
+                when {
+                    !paste -> null
+                    typing.paste == null -> "Update the server to paste on the desktop."
+                    added.length > ProtocolLimits.MAX_DATA_BYTES -> "Too much text to paste."
+                    else -> null
+                }
+            if (problem != null) {
+                Toast.makeText(view.context, problem, Toast.LENGTH_SHORT).show()
+                written.replace(0, written.length, sent)
+                Selection.setSelection(written, cursor)
+                return
+            }
             move(sent.length - rest)
             typing.key(DeviceKey.BACKSPACE, backspaces(sent.substring(same, cursor)))
-            typing.text(next.substring(same, next.length - rest))
+            if (paste) {
+                forget()
+                typing.paste?.invoke(added) {
+                    Toast.makeText(view.context, it, Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+            typing.text(added)
             sent = next
             cursor = next.length - rest
         }

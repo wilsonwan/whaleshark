@@ -158,6 +158,7 @@ describe("client connection", () => {
           "queue-actions",
           "agent-desktops",
           "desktop-control",
+          "desktop-paste",
           "desktop-video",
           "devices",
           "device-input",

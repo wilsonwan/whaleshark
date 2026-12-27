@@ -23,6 +23,10 @@ const caps = 1 << 24,
   notify = 1 << 27,
   provide = 1 << 28;
 const utf8 = 1;
+const shortcutModifiers = [0xffe3, 0xffe4, 0xffe7, 0xffe8, 0xffe9, 0xffea, 0xffeb, 0xffec];
+
+type Paste = { type: "paste"; text: string; done: (sent: boolean) => void };
+type Input = DesktopInput | DeviceInput | Paste;
 
 export class DesktopControl {
   readonly #write: (bytes: Buffer) => void;
@@ -36,7 +40,8 @@ export class DesktopControl {
   #clipboard = "";
   #paste: string | undefined;
   #pasting = false;
-  readonly #pending: { input: DesktopInput | DeviceInput; size: ScreenSize }[] = [];
+  #done: Paste["done"] | undefined;
+  readonly #pending: { input: Input; size: ScreenSize }[] = [];
   #restore: NodeJS.Timeout | undefined;
   #extended = false;
   #ownsClipboard = false;
@@ -78,7 +83,7 @@ export class DesktopControl {
     return steps % 1;
   }
 
-  act(input: DesktopInput | DeviceInput, size: ScreenSize) {
+  act(input: Input, size: ScreenSize) {
     if (this.#pasting) {
       this.#pending.push({ input, size });
       return;
@@ -110,16 +115,23 @@ export class DesktopControl {
         if (input.finger !== 0 || (input.phase !== "down" && !this.#buttons)) return;
         this.#buttons = input.phase === "up" || input.phase === "cancel" ? 0 : 1;
         break;
+      case "paste":
+        if (!this.#extended) return input.done(false);
+        this.#done = input.done;
+        return this.#triggerPaste(input.text);
       case "text":
-        if (this.#extended && (this.#paste !== undefined || /[^ -~\n\t]/.test(input.text))) {
-          this.#triggerPaste(input.text);
-        } else
-          for (const char of input.text) {
-            const code = char.codePointAt(0)!;
-            this.#press(
-              code === 10 ? 0xff0d : code === 9 ? 0xff09 : code > 255 ? 0x1000000 + code : code,
-            );
-          }
+        if (
+          this.#extended &&
+          (/[^ -~]/.test(input.text) ||
+            (this.#paste !== undefined &&
+              !shortcutModifiers.some((symbol) => this.#held.has(symbol))))
+        )
+          return this.#triggerPaste(input.text);
+        if (/[\r\n\t]/.test(input.text)) return;
+        for (const char of input.text) {
+          const code = char.codePointAt(0)!;
+          this.#press(code > 255 ? 0x1000000 + code : code);
+        }
         return;
     }
     this.#pointer(this.#buttons);
@@ -134,7 +146,7 @@ export class DesktopControl {
   }
 
   #offer(text: string) {
-    const value = Buffer.from(text.replaceAll("\n", "\r\n") + "\0");
+    const value = Buffer.from(text.replace(/\r?\n/g, "\r\n") + "\0");
     const length = Buffer.alloc(4);
     length.writeUInt32BE(value.length);
     this.#send(provide | utf8, deflateSync(Buffer.concat([length, value])));
@@ -175,7 +187,7 @@ export class DesktopControl {
         .replaceAll("\r\n", "\n");
     } else if (flags & request && flags & utf8) {
       this.#offer(this.#paste ?? this.#clipboard);
-      if (this.#pasting) this.#nextPaste();
+      if (this.#pasting) this.#nextPaste(true);
     }
   }
 
@@ -190,10 +202,12 @@ export class DesktopControl {
     this.#press(0xff63);
     if (!held) this.#key(shift, false);
     clearTimeout(this.#restore);
-    this.#restore = setTimeout(() => this.#nextPaste(), 2000);
+    this.#restore = setTimeout(() => this.#nextPaste(false), 2000);
   }
 
-  #nextPaste() {
+  #nextPaste(sent: boolean) {
+    this.#done?.(sent);
+    this.#done = undefined;
     clearTimeout(this.#restore);
     this.#pasting = false;
     while (!this.#pasting && this.#pending.length) {
@@ -210,6 +224,9 @@ export class DesktopControl {
   }
 
   release() {
+    this.#done?.(false);
+    this.#done = undefined;
+    for (const { input } of this.#pending) if (input.type === "paste") input.done(false);
     this.#pending.length = 0;
     this.#pasting = false;
     clearTimeout(this.#restore);

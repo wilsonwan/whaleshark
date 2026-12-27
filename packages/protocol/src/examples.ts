@@ -6182,6 +6182,7 @@ const deviceExamples = {
     params: [
       { transfer: 1, action: "take" },
       { transfer: 1, action: "copy" },
+      { transfer: 1, action: "paste", text: "one\ttwo\nthree" },
     ],
     result: [{}, { text: "Hello" }],
   },

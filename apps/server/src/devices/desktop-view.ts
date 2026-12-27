@@ -19,6 +19,7 @@ export class DesktopView {
   #sent: { isImage: boolean } | undefined;
   readonly #keys = new Set<number>();
   #buttons = 0;
+  readonly #pastes: ((sent: boolean) => void)[] = [];
   clipboard = "";
   controls = false;
   #stopped = false;
@@ -35,7 +36,8 @@ export class DesktopView {
     });
     this.#line = line;
     this.#worker = worker;
-    worker.on("message", (message: string | { clipboard: string } | SentPicture) => {
+    worker.on("message", (message: boolean | string | { clipboard: string } | SentPicture) => {
+      if (typeof message === "boolean") return this.#pastes.shift()?.(message);
       if (typeof message === "string") return keepClipboard(message);
       if ("clipboard" in message) {
         this.clipboard = message.clipboard;
@@ -53,6 +55,7 @@ export class DesktopView {
     });
     this.#closed = new Promise((resolve) =>
       worker.on("exit", () => {
+        for (const done of this.#pastes) done(false);
         resolve();
         if (!this.#stopped) failed();
       }),
@@ -72,6 +75,13 @@ export class DesktopView {
     if (input.type === "touch")
       this.#buttons = input.phase === "up" || input.phase === "cancel" ? 0 : 1;
     this.#worker.postMessage(input);
+  }
+
+  paste(text: string) {
+    return new Promise<boolean>((resolve) => {
+      this.#pastes.push(resolve);
+      this.#worker.postMessage({ type: "paste", text });
+    });
   }
 
   giveBack() {

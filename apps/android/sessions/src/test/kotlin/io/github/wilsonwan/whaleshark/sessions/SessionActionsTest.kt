@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +36,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionActionsTest {
+    @Test
+    fun desktopPasteIsEnqueuedBeforeLaterInputWithoutWaitingForAReply() = runTest {
+        val machine = fake()
+        val devices = testActions(machine).devices
+        val source = machine.state.value as MachineState.Connected
+        machine.answers("devices.control") { JsonObject(emptyMap()) }
+        val paste =
+            async(start = CoroutineStart.UNDISPATCHED) { devices.paste(source, 1L, "one\ntwo") }
+        assertEquals(1, machine.calls("devices.control").size)
+        machine.sendData(source, 1L, byteArrayOf(6, 122))
+        assertFalse(paste.isCompleted)
+        assertTrue(paste.await() is SessionResult.Success)
+    }
+
     @Test
     fun onlySteeringAndSendingNowAskAnOfferingServerForAQuickReply() = runTest {
         for (offers in listOf(false, true)) {

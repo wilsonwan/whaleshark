@@ -1,4 +1,9 @@
-import { agentDesktopsFeature, desktopControlFeature, errorCode } from "@whaleshark/protocol";
+import {
+  agentDesktopsFeature,
+  desktopControlFeature,
+  desktopPasteFeature,
+  errorCode,
+} from "@whaleshark/protocol";
 import type { Builds } from "../builds/builds.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers, Call } from "../methods.ts";
@@ -78,11 +83,14 @@ export function createDeviceHandlers(
       await devices.attach(params, call);
       return {};
     },
-    "devices.control": ({ transfer, action }, call) => {
+    "devices.control": (params, call) => {
       requireDesktop(call);
-      if (!call.features?.includes(desktopControlFeature))
+      const hasControl = call.features?.includes(desktopControlFeature) ?? false;
+      if (params.action !== "paste" && !hasControl)
         throw new MethodError(errorCode.unsupported, "Desktop control is unavailable.");
-      return devices.control(call.transfers, transfer, action);
+      if (params.action === "paste" && !call.features?.includes(desktopPasteFeature))
+        throw new MethodError(errorCode.unsupported, "Desktop paste is unavailable.");
+      return devices.control(call.transfers, params, hasControl);
     },
     "devices.giveBack": ({ device }, call) => {
       if (desktopId(device)) requireDesktop(call);

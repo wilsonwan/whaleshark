@@ -12,6 +12,7 @@ import { boundedText } from "./messages.ts";
 
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
+export const desktopPasteFeature = "desktop-paste";
 export const desktopControlFeature = "desktop-control";
 /** The server sends a desktop as H.264 to a client that also announces it, and not as images. */
 export const desktopVideoFeature = "desktop-video";
@@ -227,7 +228,18 @@ export const deviceMethods = {
     result: z.object({}),
   },
   "devices.control": {
-    params: z.object({ transfer: transferSchema, action: z.enum(["take", "copy"]) }),
+    params: z.union([
+      z.object({ transfer: transferSchema, action: z.enum(["take", "copy"]) }),
+      z.object({
+        transfer: transferSchema,
+        action: z.literal("paste"),
+        text: z
+          .string()
+          .min(1)
+          .max(maxDataBytes)
+          .refine((text) => !text.includes("\0")),
+      }),
+    ]),
     result: z.object({ text: z.string().optional() }),
   },
   /** Lets the agent go on that waits because a person used the device. */

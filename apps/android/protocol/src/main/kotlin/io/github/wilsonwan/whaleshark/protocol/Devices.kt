@@ -8,6 +8,7 @@ import kotlinx.serialization.json.put
 /** Feature of servers that show the devices of their computer. */
 const val DEVICES = "devices"
 const val AGENT_DESKTOPS = "agent-desktops"
+const val DESKTOP_PASTE = "desktop-paste"
 
 /** The server sends a desktop as video, and not as single images. */
 const val DESKTOP_VIDEO = "desktop-video"
@@ -231,6 +232,7 @@ object DeviceMethods {
     val list = SessionMethod("devices.list", ::readDevices)
     val unwatch = SessionMethod("devices.unwatch") { Unit }
     val attach = SessionMethod("devices.attach") { Unit }
+    val control = SessionMethod("devices.control") { Unit }
     val detach = SessionMethod("devices.detach") { Unit }
     val giveBack = SessionMethod("devices.giveBack") { Unit }
     val start = SessionMethod("devices.start", ::readId)
@@ -277,6 +279,16 @@ fun attachDevice(id: String, transfer: Long, quality: DeviceQuality) =
             put("device", id)
             transfer(transfer)
             put("quality", quality.name.lowercase())
+        },
+    )
+
+fun pasteDesktop(transfer: Long, text: String) =
+    SessionCall(
+        DeviceMethods.control,
+        buildJsonObject {
+            transfer(transfer)
+            put("action", "paste")
+            put("text", text)
         },
     )
 

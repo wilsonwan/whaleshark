@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_VIDEO
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
@@ -286,6 +287,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICE_INPUT,
         DEVICE_USE,
         AGENT_DESKTOPS,
+        DESKTOP_PASTE,
         DESKTOP_VIDEO,
         BUILDS,
         BUILD_FILES,

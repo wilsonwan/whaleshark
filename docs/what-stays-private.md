@@ -39,8 +39,9 @@ your own computers.
   holds nothing of the page.
 - A session’s Linux desktop has its own screen, clipboard and session bus. It does not show the
   screen of anyone signed in there. Its pictures and your input travel over your existing connection.
-  Guests cannot see or control it. To type characters such as emoji, the server can briefly put text
-  on that desktop’s clipboard and then restore the previous text. Programs on that desktop can
+  Guests cannot see or control it. **Paste text on desktop** puts the whole text, including tabs and line breaks,
+  on that desktop’s clipboard and then restores the previous text. Typing characters such as emoji
+  can also use the clipboard. Programs on that desktop can
   read the clipboard. **A separate screen is not a sandbox.** Programs run as the agent’s user
   and can read and change the files that user can access.
 - The screen of an emulator goes to your app while you look at it, and to an agent that you let work

@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 class DeviceKeyboardTest {
@@ -86,6 +87,66 @@ class DeviceKeyboardTest {
         assertTrue(press(KeyEvent.KEYCODE_DEL))
         field.deleteSurroundingText(1, 0)
         assertEquals(listOf("a", "<BACKSPACE>", "<BACKSPACE>", "<BACKSPACE>"), taken())
+    }
+
+    @Test
+    fun desktopEnterCommitIsAKeyWithOrWithoutPasteSupport() {
+        for (supported in listOf(false, true)) {
+            val frames = mutableListOf<ByteArray>()
+            val desktop =
+                DeviceTyping(
+                    HeldKeys(),
+                    paste = if (supported) { _, _ -> error("Unexpected paste") } else null,
+                ) {
+                    frames += it
+                }
+            val input = DeviceField(View(ApplicationProvider.getApplicationContext()), desktop)
+            input.commitText("\n", 1)
+            assertTrue(frames.single().contentEquals(DeviceInputs.key(DeviceKey.ENTER)))
+            frames.clear()
+            input.beginBatchEdit()
+            input.commitText("word", 1)
+            input.commitText("\n", 1)
+            input.endBatchEdit()
+            assertEquals(2, frames.size)
+            assertTrue(frames.first().contentEquals(DeviceInputs.text("word").single()))
+            assertTrue(frames.last().contentEquals(DeviceInputs.key(DeviceKey.ENTER)))
+        }
+    }
+
+    @Test
+    fun desktopPasteUsesOneRequestAndReportsFailureWithoutRecordingText() {
+        val text = "a".repeat(16 * 1024) + "\tb\nc"
+        val pastes = mutableListOf<String>()
+        var reject: ((String) -> Unit)? = null
+        val desktop =
+            DeviceTyping(
+                HeldKeys(),
+                paste = { value, failed ->
+                    pastes += value
+                    reject = failed
+                },
+            ) {
+                sent += it.decodeToString(1)
+            }
+        val input = DeviceField(View(ApplicationProvider.getApplicationContext()), desktop)
+        input.commitText(text, 1)
+        assertEquals(listOf(text), pastes)
+        assertTrue(taken().isEmpty())
+        checkNotNull(reject)("Could not paste on the desktop.")
+        assertEquals("Could not paste on the desktop.", ShadowToast.getTextOfLatestToast())
+        input.commitText("x", 1)
+        assertEquals(listOf("x"), taken())
+        assertEquals("x", input.getTextBeforeCursor(10, 0).toString())
+    }
+
+    @Test
+    fun desktopTextWithLineBreaksStaysLocalOnAnOlderServer() {
+        val desktop = DeviceTyping(HeldKeys()) { sent += it.decodeToString() }
+        val input = DeviceField(View(ApplicationProvider.getApplicationContext()), desktop)
+        input.commitText("one\ntwo", 1)
+        assertTrue(taken().isEmpty())
+        assertEquals("", input.getTextBeforeCursor(10, 0).toString())
     }
 
     @Test

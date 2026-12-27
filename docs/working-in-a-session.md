@@ -491,6 +491,11 @@ A session gets one desktop. Up to three can run on the computer if it has enough
 When you use the mouse, touch the screen or type, the agent waits. Give control back to let it
 continue right away, or leave the controls alone for 30 seconds.
 
+After **Take over**, press **Paste text on desktop** or use Ctrl+V (Cmd+V on Mac) with the
+desktop keyboard focused. On the phone, paste from your keyboard.
+Tabs and line breaks travel with the text. The program you paste into decides how to handle them.
+If the desktop cannot paste, you see a message.
+
 Closing the view lets programs keep running. After 30 minutes without anyone watching or using
 the desktop, it closes. Stopping it, archiving or deleting the session, or stopping the server
 also closes it and ends its programs. Save your work first. Files you saved stay on the computer.

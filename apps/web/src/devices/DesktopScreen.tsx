@@ -1,5 +1,10 @@
-import { useContext, useEffect, useRef, useState } from "react";
-import { desktopControlFeature, type Device } from "@whaleshark/protocol";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  desktopControlFeature,
+  desktopPasteFeature,
+  maxDataBytes,
+  type Device,
+} from "@whaleshark/protocol";
 import { ClipboardPaste, Copy, Keyboard } from "lucide-react";
 import { handleShortcut } from "../commands";
 import { hasFeature, useConnection } from "../sessions";
@@ -9,7 +14,6 @@ import { IconButton } from "../ui/IconButton";
 import { OwnWindowBody } from "../ui/own-window-body";
 import { usePageVisible } from "../ui/usePageVisible";
 import { listenToDesktop } from "./desktop-input";
-import { pieces } from "./input";
 import { followSize } from "./shown-size";
 import { showScreen } from "./screen";
 import type { DevicePort, ShownScreen } from "./source";
@@ -32,8 +36,15 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
   const own = useContext(OwnWindowBody)?.ownerDocument.defaultView ?? window;
   const canvas = useRef<HTMLCanvasElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const pending = useRef<(() => void)[] | null>(null);
+  const send = useCallback((action: () => void) => {
+    if (pending.current) pending.current.push(action);
+    else action();
+  }, []);
   const toggle = useRef<HTMLButtonElement>(null);
-  const canTake = hasFeature(useConnection(), desktopControlFeature);
+  const connection = useConnection();
+  const canTake = hasFeature(connection, desktopControlFeature);
+  const canPaste = hasFeature(connection, desktopPasteFeature);
   const { id, name } = device;
   const [size, setSize] = useState({ width: 1920, height: 1080 });
   const [density, setDensity] = useState(1);
@@ -75,7 +86,7 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
     const stop = listenToDesktop(
       canvas.current!,
       field.current!,
-      (input) => live.act(input),
+      (input) => send(() => live.act(input)),
       () => toggle.current?.focus(),
     );
     const shortcut = (event: KeyboardEvent) => {
@@ -86,10 +97,11 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
     if (own !== window) own.addEventListener("keydown", shortcut);
     return () => {
       own.removeEventListener("keydown", shortcut);
+      pending.current = null;
       stop();
       port.giveBack(id);
     };
-  }, [controlling, live, port, id, own]);
+  }, [controlling, live, port, id, own, send]);
   const take = async () => {
     if (!live) return;
     setNotice("");
@@ -107,6 +119,17 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
     }
     setOwner(live);
   };
+  const paste = async (text: string) => {
+    const input = field.current;
+    if (!controlling || !input) return;
+    setNotice("");
+    if (!text) return setNotice("No text to paste.");
+    if (!canPaste) return setNotice("Update the server to paste on the desktop.");
+    if (text.length > maxDataBytes) return setNotice("Too much text to paste.");
+    const result = await live.control({ paste: text });
+    if (input === field.current)
+      setNotice(result.ok ? "Pasted on the desktop" : result.failure.message);
+  };
   const clipboard = async (copy: boolean) => {
     const input = field.current;
     if (!controlling || !input) return;
@@ -120,10 +143,18 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
         await local.writeText(result.value.text);
         setNotice("Copied from the desktop");
       } else {
-        const text = await local.readText();
-        if (input !== field.current) return;
-        for (const piece of pieces(text)) live.act({ type: "text", text: piece });
-        setNotice(text ? "Pasted on the desktop" : "No text to paste.");
+        const queued: (() => void)[] = [];
+        pending.current = queued;
+        try {
+          const text = await local.readText();
+          if (input === field.current) void paste(text);
+        } finally {
+          if (pending.current === queued) {
+            pending.current = null;
+            for (const action of queued) send(action);
+          }
+        }
+        return;
       }
       field.current?.focus({ preventScroll: true });
     } catch {
@@ -206,6 +237,11 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
             ref={field}
             tabIndex={-1}
             data-desktop-input=""
+            onPaste={(event) => {
+              event.preventDefault();
+              const text = event.clipboardData.getData("text/plain");
+              send(() => void paste(text));
+            }}
             className="sr-only"
             aria-label="Control desktop. Press F8 for app shortcuts."
             autoCapitalize="off"
@@ -231,7 +267,10 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
           <IconButton
             label="Paste text on desktop"
             icon={<ClipboardPaste />}
-            onClick={() => void clipboard(false)}
+            onClick={() => {
+              field.current?.focus({ preventScroll: true });
+              send(() => void clipboard(false));
+            }}
           />
         </div>
       )}
