@@ -378,6 +378,95 @@ class SessionFilesTest {
     }
 
     @Test
+    fun refreshMovesTheHighlightedMatchAndUpdatesNames() = runTest {
+        start()
+        fake.foundFiles = fileReply("second")
+        files.change("sec", pattern = true, case = true)
+        files.submit()
+        testScheduler.runCurrent()
+        assertEquals(2L, files.search!!.files.single().lines.single().line)
+
+        fake.files.search = { fake.files.matches(line = 4) }
+        fake.files.read = { fake.files.page("a\nb\nc\nsecond\n") }
+        fake.foundFiles = fileReply("section")
+        files.refresh()
+        delay(150)
+        testScheduler.runCurrent()
+        val hit = files.search!!.files.single()
+        assertEquals(4L, hit.lines.single().line)
+        assertEquals(FoundFiles(listOf("section"), true), files.found)
+        val finds = fake.params("files.find")
+        assertFalse("refresh" in finds.first())
+        assertEquals(JsonPrimitive(true), finds.last()["refresh"])
+        val searches = fake.params("files.search")
+        assertEquals(searches.first(), searches.last())
+        files.open(hit.path, hit.lines.single().line)
+        testScheduler.runCurrent()
+        val book = files.book!!
+        assertTrue(book.mark)
+        assertEquals(4L, book.target)
+        assertEquals(book.target, book.jump)
+        assertEquals("second", book.line(3))
+    }
+
+    @Test
+    fun editingBeforeTheRefreshRunsStillRequestsFreshNames() = runTest {
+        start()
+        files.change("sec")
+        delay(401)
+        files.refresh()
+        delay(50)
+        files.change("seco")
+        delay(401)
+        assertEquals(listOf("sec", "seco"), queries("find"))
+        assertEquals(JsonPrimitive(true), fake.params("files.find").last()["refresh"])
+    }
+
+    @Test
+    fun refreshWaitsForTheRunningSearchAndRepeatsItOnce() = runTest {
+        start()
+        val gate = fake.hold("files.search")
+        files.change("sec")
+        delay(401)
+        files.refresh()
+        files.refresh()
+        delay(500)
+        assertEquals(listOf("sec"), queries("search"))
+        fake.files.search = { emptyFileSearch() }
+        gate.complete(Unit)
+        delay(501)
+        assertEquals(listOf("sec", "sec"), queries("search"))
+        assertEquals(listOf("sec", "sec"), queries("find"))
+        assertEquals(JsonPrimitive(true), fake.params("files.find").last()["refresh"])
+        assertTrue(files.search!!.files.isEmpty())
+    }
+
+    @Test
+    fun refreshKeepsASingleCharacterNameOnlyUntilSubmitted() = runTest {
+        start()
+        files.change("s")
+        delay(401)
+        files.refresh()
+        delay(401)
+        assertEquals(listOf("s", "s"), queries("find"))
+        assertTrue(queries("search").isEmpty())
+
+        files.submit()
+        testScheduler.runCurrent()
+        files.open("docs/note")
+        testScheduler.runCurrent()
+        assertNotNull(files.book)
+        fake.files.search = { emptyFileSearch() }
+        files.refresh()
+        delay(401)
+        assertTrue(files.back())
+        delay(401)
+        assertEquals(listOf("s", "s"), queries("search"))
+        assertEquals(JsonPrimitive(true), fake.params("files.find").last()["refresh"])
+        assertTrue(files.search!!.files.isEmpty())
+    }
+
+    @Test
     fun searchJumpAndAllCallsStayInTheSession() = runTest {
         start()
         files.change("second")
@@ -618,6 +707,87 @@ class SessionFilesTest {
         files.retry()
         testScheduler.runCurrent()
         assertEquals("docs", files.path)
+    }
+
+    @Test
+    fun anotherFailedOpenResumesTheInterruptedRefresh() = runTest {
+        start()
+        files.change("sec")
+        files.submit()
+        testScheduler.runCurrent()
+        val read = fake.hold("files.read")
+        fake.failNext("files.read", "not_found", "Gone")
+        files.open("second")
+        testScheduler.runCurrent()
+        files.refresh()
+        val search = fake.hold("files.search")
+        read.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("not_found", files.failure?.code)
+        assertTrue(files.loading)
+        fake.foundFiles = fileReply("section")
+        fake.files.search = { fake.files.matches(line = 4) }
+        fake.failNext("files.read", "not_found", "Still gone")
+        files.retry()
+        testScheduler.runCurrent()
+        search.complete(Unit)
+        delay(151)
+        assertEquals("Still gone", files.failure?.message)
+        assertEquals(listOf("section"), files.found?.paths)
+        assertEquals(4L, files.search!!.files.single().lines.single().line)
+        assertEquals(JsonPrimitive(true), fake.params("files.find").last()["refresh"])
+    }
+
+    @Test
+    fun returningResumesRefreshWithoutRetryingTheFailedFile() = runTest {
+        start()
+        files.change("sec")
+        delay(401)
+        fake.failNext("files.read", "not_found", "Gone")
+        files.open("second")
+        testScheduler.runCurrent()
+        files.refresh()
+        delay(50)
+        files.observe(false, machine.connection)
+        files.observe(true, machine.connection)
+        delay(401)
+        assertNotNull(files.search)
+        assertEquals(JsonPrimitive(true), fake.params("files.find").last()["refresh"])
+        assertEquals("Gone", files.failure?.message)
+        assertEquals(1, reads().size)
+    }
+
+    @Test fun refreshAfterFailedOpenKeepsFileRetry() = runTest { refreshFailedOpen(false) }
+
+    @Test fun refreshDuringFailedOpenKeepsFileRetry() = runTest { refreshFailedOpen(true) }
+
+    private suspend fun TestScope.refreshFailedOpen(refreshBeforeFailure: Boolean) {
+        start()
+        fake.foundFiles = fileReply("second", "section")
+        files.change("sec")
+        files.submit()
+        testScheduler.runCurrent()
+        val gate = fake.hold("files.read")
+        fake.failNext("files.read", "not_found", "Gone")
+        val hit = files.search!!.files.single()
+        files.open(hit.path, hit.lines.single().line)
+        testScheduler.runCurrent()
+        fake.foundFiles = fileReply("section")
+        fake.files.search = { fake.files.matches(line = 4) }
+        if (refreshBeforeFailure) files.refresh()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        if (!refreshBeforeFailure) files.refresh()
+        delay(151)
+        assertEquals(listOf("section"), files.found?.paths)
+        assertEquals(4L, files.search!!.files.single().lines.single().line)
+        assertEquals("not_found", files.failure?.code)
+        files.retry()
+        testScheduler.runCurrent()
+        assertEquals(hit.path, files.book!!.path)
+        assertNull(files.book!!.target)
+        assertFalse(files.book!!.mark)
+        assertNull(files.failure)
     }
 
     @Test
