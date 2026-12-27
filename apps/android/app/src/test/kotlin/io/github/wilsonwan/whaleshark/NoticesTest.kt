@@ -626,7 +626,7 @@ class NoticesTest {
         assertEquals("a computer without a connection keeps its notices", 2, active.size)
         notices.hideTexts()
         assertEquals("Needs you: Approval", text())
-        Notices(app).ended("computer", "computer", NoticeSubject("s"))
+        Notices(app).ended("computer", "computer", HubNotice.Ended("1", NoticeSubject("s")))
         assertTrue(active.isEmpty())
     }
 

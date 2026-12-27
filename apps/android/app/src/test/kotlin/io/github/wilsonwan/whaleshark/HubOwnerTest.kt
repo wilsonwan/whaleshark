@@ -19,6 +19,8 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionNotice
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
+import io.github.wilsonwan.whaleshark.watch.sessionData
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -301,6 +303,69 @@ class HubOwnerTest : ShellFixture() {
         send(HubNotice.Ended(id(2), NoticeSubject("s1")))
         assertTrue(shown.isEmpty())
         send(notice(2))
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test
+    fun aHubRequestShowsImmediatelyDuringReconnect() = runTest {
+        val (fake, _) = directApproval()
+        fake.drop()
+        val reply = fake.hold("directory.subscribe")
+        val reconnect = launch { fake.connect() }
+        flush()
+        assertTrue(fake.directory.activity.value.pending)
+        send(notice(3, "s1", "needs-you"))
+        val during = shown.single().extras.getString("id")
+        reply.complete(Unit)
+        reconnect.join()
+        assertEquals(id(3), during)
+    }
+
+    @Test
+    fun anUnseenOldEndingLeavesTheDirectApprovalAndItsButtonsInPlace() = runTest {
+        checkDirectApproval(HubNotice.Ended(id(1), NoticeSubject("s1")))
+    }
+
+    @Test
+    fun anOldQuestionLeavesTheDirectApprovalAndItsButtonsInPlace() = runTest {
+        checkDirectApproval(notice(1, "s1", "needs-you"))
+    }
+
+    private suspend fun TestScope.directApproval(): Pair<FakeMachine, HubNotice.Standing> {
+        val fake = open()
+        follow()
+        fake.play("s1", Turn.APPROVAL)
+        flush()
+        val request = checkNotNull(fake.directory.snapshot.value.sessionData("s1")?.request)
+        val approval =
+            HubNotice.Standing(
+                SessionNotice(id(2), "s1", "needs-you", NoticeRequest(request.id, request.kind), 1),
+                "Title of s1",
+                null,
+                null,
+            )
+        fake.notifySession(approval.json())
+        flush()
+        return fake to approval
+    }
+
+    private suspend fun TestScope.checkDirectApproval(delayed: HubNotice) {
+        val (_, approval) = directApproval()
+        val original = shown.single()
+        val buttons = original.actions.map { it.actionIntent }
+        assertEquals(2, buttons.size)
+        fun checkApproval() {
+            assertEquals(
+                original.extras.getString("token"),
+                shown.single().extras.getString("token"),
+            )
+            assertEquals(buttons, shown.single().actions.map { it.actionIntent })
+        }
+        send(delayed)
+        checkApproval()
+        send(approval)
+        checkApproval()
+        send(HubNotice.Ended(approval.id, approval.subject))
         assertTrue(shown.isEmpty())
     }
 

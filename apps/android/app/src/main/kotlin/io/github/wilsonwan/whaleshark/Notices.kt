@@ -517,6 +517,16 @@ internal class Notices(
 
     fun shows(target: NoticeDestination, id: String) = children[target]?.notice?.id == id
 
+    private val Child.directRequest
+        get() = epoch.isNotEmpty() && notice.cause == "needs-you"
+
+    fun showsRequest(target: NoticeDestination, directory: DirectorySnapshot): Boolean {
+        val child = children[target] ?: return false
+        return child.directRequest &&
+            child.epoch == directory.cursor?.epoch &&
+            child.notice.matches(directory)
+    }
+
     /** Shows what the hub brought of a session on [computer]. */
     fun showFromHub(
         target: NoticeDestination,
@@ -600,8 +610,9 @@ internal class Notices(
         }
     }
 
-    fun ended(computer: String, machine: String, subject: NoticeSubject) = remove { key, child ->
-        key.subject == subject &&
+    fun ended(computer: String, machine: String, notice: HubNotice.Ended) = remove { key, child ->
+        key.subject == notice.subject &&
+            (!child.directRequest || child.notice.id == notice.id) &&
             (child.hub?.computer == computer || key.machine == machine) &&
             child.actions?.sent != true &&
             !child.works
