@@ -508,7 +508,12 @@ export class Guests {
   }
 
   #serveOwn(link: StoredLink): Live | undefined {
-    const own = copyOf(this.#copies, link, (change) => this.#pass(link.id, change));
+    const own = copyOf(
+      this.#copies,
+      link,
+      (change) => this.#pass(link.id, change),
+      () => this.#replace(link.id),
+    );
     return own && { link, watching: 0, source: { of: "own", rename: own.rename }, shown: own };
   }
 
@@ -519,12 +524,7 @@ export class Guests {
     if (lent.isOver) return undefined;
     const link = { ...stored, away: this.#awayOf(stored, lent.isHere) };
     lent.events = {
-      copied: () => {
-        if (!this.#isLive(link.id)) return;
-        this.#host.send({ kind: "copy", link: link.id, copy: lent.copy.name });
-        this.#pass(link.id, lent.copy.all);
-        this.#host.send({ kind: "copied", link: link.id });
-      },
+      copied: () => this.#replace(link.id),
       items: (change) => this.#pass(link.id, change),
       title: () => {
         if (this.#isLive(link.id))
@@ -552,6 +552,14 @@ export class Guests {
   #isLive(link: string): boolean {
     this.#endDue();
     return this.#live.has(link);
+  }
+
+  #replace(link: string): void {
+    if (!this.#isLive(link)) return;
+    const { copy } = this.#get(link).shown;
+    this.#host.send({ kind: "copy", link, copy: copy.name });
+    this.#pass(link, copy.all);
+    this.#host.send({ kind: "copied", link });
   }
 
   #pass(link: string, change: CopyChange): void {
