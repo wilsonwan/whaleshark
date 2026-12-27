@@ -663,6 +663,16 @@ describe("pull request actions", () => {
     await press("Comment on selected lines");
     change("Line comment", "please keep");
   }
+  const canUnload = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  test("leaving the page needs confirmation until the last pending comment is discarded", async () => {
+    await open();
+    await line();
+    await press("Start a review");
+    expect(canUnload()).toBe(false);
+    expect(field("Pending comment 1").value).toBe("please keep");
+    await press("Discard comment 1");
+    expect(canUnload()).toBe(true);
+  });
   test("pending lines stay local through Back and a session link and post in a single review", async () => {
     const forge = await open();
     const single = vi.spyOn(forge, "lineComment");
@@ -686,6 +696,7 @@ describe("pull request actions", () => {
     await press(/^Session s/);
     await click(within(dialog()).getByText("Leave"));
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
+    expect(canUnload()).toBe(false);
     await act(async () => goBack());
     await click(within(waiting()).getByRole("button", { name: "Finish review" }));
     expect(field("Pending comment 1").value).toBe("edited");
@@ -693,6 +704,7 @@ describe("pull request actions", () => {
     change("Review body", "change this");
     expect(review).not.toHaveBeenCalled();
     await press("Submit review");
+    expect(canUnload()).toBe(true);
     expect(review).toHaveBeenCalledExactlyOnceWith({
       ...destination,
       commit: head,

@@ -25,6 +25,11 @@ export interface Work {
   stale?: boolean;
 }
 
+export function hasPendingComments(work: Work | undefined) {
+  const review = work?.drafts.get("review");
+  return review?.form === "review" && review.draft.comments.length > 0;
+}
+
 export function projectWork() {
   return Object.assign(new Map<string, Work>(), { methods: new Map<string, Method>() });
 }
