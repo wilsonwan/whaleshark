@@ -11,7 +11,7 @@ import {
   encodeDeviceSize,
   type Device,
 } from "@whaleshark/protocol";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showToolsTab } from "../shell";
 import { getLayout } from "../layout";
@@ -358,8 +358,9 @@ test("sleep, a lost connection and a stopped screen explain how to continue", as
   await at.user.click(button("Try again"));
   await at.attached();
   await act(async () => at.fake.setState({ state: "connecting", ...onLocal }));
-  await screen.findByText(/Connection lost.*wake it first/);
-  await at.user.click(button("Reconnect"));
+  // The line beside the message box offers it too.
+  const lost = await screen.findByText(/Connection lost.*wake it first/);
+  await at.user.click(within(lost.parentElement!).getByRole("button", { name: "Reconnect" }));
   expect(at.fake.retry).toHaveBeenCalledOnce();
 });
 
