@@ -12,6 +12,7 @@ import { Directory } from "./directory.ts";
 import { Sessions, idleCloseMs, maxSessions, maxQueued } from "./sessions.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { TestClock, MemoryProcesses, testAttachments, testPages } from "./test-sessions.ts";
+import { resolveReset } from "./usage/continuations.ts";
 import { PlanLimits, normaliseLimits, nextLimitObservation } from "./usage/limits.ts";
 import {
   connect,
@@ -420,7 +421,21 @@ test("a sparse update retains pending figures and a window arriving exactly at t
   await cache.close();
 });
 
-test("a pending full window schedules snooze and continuation at settlement without publishing twice", async () => {
+test("only full windows of the same Codex allowance extend an inferred reset", () => {
+  const now = new TestClock().now();
+  const full = (seconds: number) => ({ usedPercent: 100, resetsAt: now / 1000 + seconds });
+  const limits = codexLimits(
+    {
+      rateLimits: { limitId: "a", limitName: "Shared", primary: full(60), secondary: full(120) },
+      rateLimitsByLimitId: { b: { limitName: "Shared", primary: full(180) } },
+    },
+    plainText,
+  );
+  expect(resolveReset("codex", null, now, limits)).toBe(now + 120_000);
+  expect(resolveReset("codex", now + 30_000, now, limits)).toBe(now + 30_000);
+});
+
+test("snooze and continuation wait for both pending Codex windows to reset", async () => {
   const { clock, cache, adapter, env } = setup();
   const directory = new Directory();
   const db = memoryDatabase();
@@ -475,7 +490,7 @@ test("a pending full window schedules snooze and continuation at settlement with
     const data = () => directory.get("session", session)?.data;
     sessions.send({ session, text: "limit-stop" });
     await vi.waitFor(() => expect(data()?.state).toBe("error"), { timeout: 10000, interval: 5 });
-    const resetsAt = clock.now() + 2_400_000;
+    const resetsAt = clock.now() + 2 * 86_400_000;
     expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(25);
     expect(data()).toMatchObject({
       snoozedUntil: resetsAt,
@@ -488,6 +503,9 @@ test("a pending full window schedules snooze and continuation at settlement with
     });
     clock.advance(10_000);
     expect(cache.latest("codex")?.windows[0]?.percentUsed).toBe(100);
+    clock.advance(3_660_000);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(data()?.state).toBe("error");
     expect(data()?.limitWait).toEqual({ resetsAt, action: "continue" });
     expect(JSON.stringify([raw.mock.calls, log.mock.calls]).includes("private account")).toBe(
       false,

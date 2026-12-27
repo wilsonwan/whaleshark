@@ -85,7 +85,7 @@ export type StartMode = (typeof startModes)[number];
 
 export const releaseFileName = "release";
 
-const limitResetSeconds = 1_765_453_200;
+const limitStartSeconds = 1_765_450_800;
 
 export const standInModel = "codex-stand-in";
 
@@ -538,7 +538,8 @@ async function limitStop(player: StandInPlayer, update: boolean) {
   if (update) {
     await player.notify("account/rateLimits/updated", {
       rateLimits: {
-        primary: { usedPercent: 100, resetsAt: limitResetSeconds },
+        primary: { usedPercent: 100, resetsAt: limitStartSeconds + 3600 },
+        secondary: { usedPercent: 100, resetsAt: limitStartSeconds + 2 * 86400 },
         credits: { hasCredits: true, unlimited: false, balance: "private account data" },
       },
     });

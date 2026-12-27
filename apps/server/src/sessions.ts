@@ -6131,6 +6131,7 @@ export class Sessions implements ToolSessions {
       outcome.kind === "failed" && outcome.limit
         ? {
             resetsAt: resolveReset(
+              live.record.agent,
               outcome.limit.resetsAt,
               now,
               this.#options.limits?.latest(live.record.agent),
