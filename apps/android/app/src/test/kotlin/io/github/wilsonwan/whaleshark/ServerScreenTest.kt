@@ -880,6 +880,7 @@ class ServerScreenTest : ShellFixture() {
     fun aRealAutomaticProbeNeverPromptsAndThePersonCanCheckAgain() {
         openSavedMachine()
         tap("side-sheet-open")
+        tap("menu-connections")
         card()
         compose.waitUntil(10000) {
             shell.machines.value!!.single().setup!!.progress.value.result is Outcome.Failure

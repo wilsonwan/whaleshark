@@ -542,7 +542,7 @@ internal fun StartScreen(add: () -> Unit, scan: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Action(
-            "Add a connection",
+            "Connect manually",
             "add",
             look = Look.FILLED,
             icon = LineIcons.plus,

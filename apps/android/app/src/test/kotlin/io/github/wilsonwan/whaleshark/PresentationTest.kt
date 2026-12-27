@@ -32,6 +32,23 @@ internal fun snapshot(vararg items: Pair<String, EntityData>) =
 
 class PresentationTest {
     @Test
+    fun theMenuCountsConnectionsUnlessOneNeedsAttention() {
+        fun source(name: String, state: MachineState) =
+            HomeSource(name, name, MachineIcon.LAPTOP, state, snapshot())
+        val six = (1..6).map { source("office $it", connected) }
+        val mars = source("mars", MachineState.Idle)
+        assertEquals("No connections yet", connectionSummary(emptyList(), emptyMap()))
+        assertEquals("6 of 7 connected", connectionSummary(six + mars, emptyMap()))
+        val waiting = mars.copy(state = MachineState.NeedsPerson(NeedsPersonReason.KeyNotKnown))
+        assertEquals("mars needs you", connectionSummary(six + waiting, emptyMap()))
+        assertEquals("mars needs you", connectionSummary(listOf(waiting), emptyMap()))
+        assertEquals(
+            "6 of 7 connected",
+            connectionSummary(six + waiting.copy(installs = true), emptyMap()),
+        )
+    }
+
+    @Test
     fun connectionStatesAndWarnings() =
         with(ColorTokens) {
             val address = Address("box.ts.net", 22)

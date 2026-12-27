@@ -70,7 +70,9 @@ class AboutPageTest : ShellFixture() {
             assertEquals(REPOSITORY, it.dataString)
         }
         press("about-guide")
-        assertEquals("$REPOSITORY/blob/main/docs/README.md", opened()?.dataString)
+        awaitTag("guide-README.md")
+        assertNull(opened())
+        leaveGuide("README.md")
         assertControls()
         press("about-licence")
         awaitTag("licence-text")

@@ -391,6 +391,22 @@ abstract class GenerateThemeSource : DefaultTask() {
 
 val repository = rootProject.layout.projectDirectory.dir("../..")
 
+abstract class BundleGuides : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val docs: DirectoryProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun bundle() {
+        files.sync {
+            from(docs) { include("*.md") }
+            into(outputDirectory.dir("docs"))
+        }
+    }
+}
+
 abstract class GenerateLicences : DefaultTask() {
     /** A JSON object for each library: its id and the notices in it. */
     @get:Input abstract val libraries: ListProperty<String>
@@ -486,6 +502,13 @@ val releaseLibraries = provider {
 }
 
 androidComponents.onVariants { variant ->
+    val guides =
+        tasks.register<BundleGuides>(
+            "bundle${variant.name.replaceFirstChar(Char::uppercase)}Guides"
+        ) {
+            docs = repository.dir("docs")
+        }
+    variant.sources.assets?.addGeneratedSourceDirectory(guides, BundleGuides::outputDirectory)
     val licences =
         tasks.register<GenerateLicences>(
             "generate${variant.name.replaceFirstChar(Char::uppercase)}Licences"

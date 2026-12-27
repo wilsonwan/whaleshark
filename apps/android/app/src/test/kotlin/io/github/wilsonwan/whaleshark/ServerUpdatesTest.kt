@@ -166,11 +166,12 @@ class ServerUpdatesTest : ShellFixture() {
             )
         for ((stage, line) in lines) {
             updates.stage.value = stage
-            tag("open-m").assert(hasText(line)).assert(hasStateDescription("Connected"))
+            tag("menu-connections").assert(hasText("office · $line"))
             text("Keep the app open.").assertDoesNotExist()
             for (name in doing) tag(name).assertDoesNotExist()
         }
         updates.stage.value = older
+        tap("menu-connections")
         tap("open-m")
         tag("connection").assertExists()
         tag("server-update-m").assertIsDisplayed().performClick()
@@ -229,7 +230,8 @@ class ServerUpdatesTest : ShellFixture() {
             office(session("a", "Paint the shed", "working"), features = listOf(SESSIONS_GO_ON))
         updates.stage.value = UpdateStage.Waiting(busy = false, keepOpen = false)
         tap("side-sheet-open")
-        tag("open-m").assert(hasText("Waits for 1 agent to finish"))
+        tag("menu-connections").assert(hasText("office · Waits for 1 agent to finish"))
+        tap("menu-connections")
         tap("open-m")
         text("Waits for 1 agent to finish").assertExists()
         tap("server-now-m")

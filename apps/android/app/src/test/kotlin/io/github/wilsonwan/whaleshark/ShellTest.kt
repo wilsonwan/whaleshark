@@ -406,8 +406,24 @@ abstract class ShellFixture(
         tap("session-search-close")
     }
 
+    internal fun awaitPermission(permission: String) {
+        compose.waitUntil(10000) {
+            shadowOf(compose.activity)
+                .lastRequestedPermission
+                ?.requestedPermissions
+                ?.contains(permission) == true
+        }
+    }
+
+    internal fun leaveGuide(file: String) {
+        compose
+            .onNode(hasTestTag("back") and hasAnyAncestor(hasTestTag("guide-$file")))
+            .performClick()
+    }
+
     internal fun openConnection(id: String = "m") {
         tap("side-sheet-open")
+        tap("menu-connections")
         tap("open-$id")
     }
 
@@ -621,7 +637,7 @@ class ShellTest : ShellFixture() {
 
     @Test
     fun rotateWhileAddingAPairedMachine() {
-        tap("add")
+        tap("start-scan")
         tag("paste").performTextReplacement(EXAMPLE.replace("192.168.1.20", "work.example"))
         val started = CountDownLatch(1)
         val resume = CountDownLatch(1)
@@ -679,7 +695,7 @@ class ShellTest : ShellFixture() {
         tap("back")
         fake.disconnect(signIn)
         tap("side-sheet-open")
-        tag("open-m").assert(hasText("Needs you to sign in"))
+        tag("menu-connections").assert(hasText("office needs you"))
         tag("fix-m").assertDoesNotExist()
     }
 
@@ -804,6 +820,7 @@ class ShellTest : ShellFixture() {
         openSavedMachine()
         tap("side-sheet-open")
         tap("add")
+        tap("start-scan")
         val code =
             EXAMPLE.replace("100.101.102.103", "WORK.EXAMPLE").replace("user sam", "user joe")
         tag("paste").performTextReplacement(code)
@@ -876,8 +893,7 @@ class ShellTest : ShellFixture() {
     fun theFormSaysWhatUserAndHostAre() {
         tap("add")
         awaitTag("user")
-        for (hint in
-            listOf("The name you log in with", "Such as 192.168.1.20", "Next, you type")) compose
+        for (hint in listOf("The name you log in with", "Such as 192.168.1.20")) compose
             .onNodeWithText(hint, substring = true, useUnmergedTree = true)
             .assertExists()
     }
@@ -901,11 +917,15 @@ class ShellTest : ShellFixture() {
     fun aPastedCodeIsNotKeptForTheNextTime() {
         tap("add")
         tag("host0").performTextInput("work.example")
+        systemBack()
+        tap("start-scan")
         tag("paste").performScrollTo().performTextInput("my secret")
         systemBack()
-        tap("add")
+        tap("start-scan")
         tag("paste").performScrollTo()
         compose.onNodeWithText("my secret").assertDoesNotExist()
+        systemBack()
+        tap("add")
         tag("host0").assertTextContains("work.example")
     }
 
@@ -972,7 +992,7 @@ class ShellTest : ShellFixture() {
 
     @Test
     fun pasteAndEditSurviveRecreation() {
-        tap("add")
+        tap("start-scan")
         tag("paste").performTextReplacement(EXAMPLE.replace("192.168.1.20", "work.example"))
         tag("user").performTextReplacement("joe")
         compose.activityRule.scenario.recreate()
@@ -1013,6 +1033,9 @@ class ShellTest : ShellFixture() {
         val key = runBlocking(Dispatchers.IO) { keys.getOrMake() }
         compose.onNodeWithText(key.fingerprint).assertExists()
         tag("public-key").assertTextEquals(key.openSshLine)
+        tag("phone-guide").performScrollTo().performClick()
+        awaitTag("guide-connect-your-phone.md")
+        leaveGuide("connect-your-phone.md")
         tap("copy")
         val clip = app.getSystemService(ClipboardManager::class.java).primaryClip!!
         assertEquals(key.openSshLine, clip.getItemAt(0).text)
@@ -1037,6 +1060,7 @@ class ShellTest : ShellFixture() {
     }
 
     private fun refuse(permission: String) {
+        awaitPermission(permission)
         val activity = compose.activity
         val request = shadowOf(activity).lastRequestedPermission
         assertEquals(listOf(permission), request.requestedPermissions.toList())
@@ -1047,23 +1071,21 @@ class ShellTest : ShellFixture() {
 
     @Test
     fun cameraRefusalKeepsTheForm() {
-        tap("add")
-        tap("scan")
+        tap("start-scan")
         refuse(Manifest.permission.CAMERA)
         tag("app-settings").assertExists()
-        tag("user").performTextInput("sam")
+        tag("host0").assertDoesNotExist()
         tag("paste").performTextReplacement(EXAMPLE)
         tag("save").assertIsEnabled()
     }
 
     @Test
     fun lanRefusalKeepsTailnetConnectionAndBothPins() {
-        tap("add")
+        tap("start-scan")
         compose.onNodeWithText(LAN_ASKED).assertDoesNotExist()
         tag("paste").performTextReplacement(EXAMPLE)
         compose.onNodeWithText(LAN_ASKED).assertExists()
         tag("save").performScrollTo().performClick()
-        compose.waitUntil(10000) { shadowOf(compose.activity).lastRequestedPermission != null }
         refuse(Manifest.permission.ACCESS_LOCAL_NETWORK)
         awaitTag("answer")
         tap("cancel")
@@ -1124,6 +1146,8 @@ class ShellTest : ShellFixture() {
         awaitTag("connection")
         tag("home").assertDoesNotExist()
         tap("back")
+        tag("connections").assertIsDisplayed()
+        tap("back")
         tag("home").assertIsDisplayed()
     }
 
@@ -1165,6 +1189,7 @@ class ShellTest : ShellFixture() {
         runBlocking { current.load() }
         awaitTag("search")
         tap("side-sheet-open")
+        tap("menu-connections")
         awaitTag("open-a")
         assertTrue(
             tag("open-a").getUnclippedBoundsInRoot().top <
@@ -1742,6 +1767,7 @@ class ShellTest : ShellFixture() {
         replace("192.168.1.3")
         assertNull(shell.machines.value!!.single().sessions)
         tap("side-sheet-open")
+        tag("menu-connections").assert(hasText("office needs you")).performClick()
         compose.onNodeWithText("Needs access to your local network").assertIsDisplayed()
     }
 

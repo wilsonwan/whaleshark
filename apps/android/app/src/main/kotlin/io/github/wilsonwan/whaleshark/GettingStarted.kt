@@ -177,9 +177,8 @@ internal fun GettingStarted(
             else MainAction("Continue", "start-next") { setting.connects = false }
         },
         {
-            if (machine == null)
-                QuietAction("Use address and password", "start-add") { open("add", null) }
-            else QuietAction("Add another", "start-add") { open("add", null) }
+            if (machine == null) QuietAction("Connect manually", "start-add") { open("add", null) }
+            else QuietAction("Add another", "start-add") { open("choose-add", null) }
         },
         later = setting::finish,
     ) {

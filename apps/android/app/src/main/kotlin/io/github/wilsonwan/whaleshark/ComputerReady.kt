@@ -95,7 +95,15 @@ private fun Ready(
     Column(Modifier.fillMaxSize().bottomInset().testTag("computer-ready")) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Heading(machine.name.marked())
-            Agents(sessions, connection)
+            Group("Agents")
+            Column(
+                Modifier.fillMaxWidth()
+                    .height(156.dp)
+                    .testTag("ready-agents")
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Agents(sessions, connection)
+            }
             if (machines.size == 1) Permissions(sessions, machine)
             Folders(machine, sessions, connection, machines) { open("projects") }
             if (notices != null) ThisPhone(notices)
@@ -144,7 +152,6 @@ private fun Agents(sessions: MachineSessions, connection: Connected) {
     val preferences = sessions.agentPreferences.current
     val listed = agents.listed(connection)?.filter { !preferences.off(it.id) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
-    Group("Agents")
     if (listed == null) return Caption("Checking…", Modifier.padding(horizontal = 20.dp))
     val (missing, found) =
         listed.partition {
