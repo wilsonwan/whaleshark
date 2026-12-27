@@ -102,7 +102,7 @@ private fun keyTypeOf(algorithm: String) =
 internal fun unreachableKind(failure: IOException): UnreachableKind =
     when (failure) {
         is UnknownHostException -> UnreachableKind.Dns
-        is NoRouteToHostException -> UnreachableKind.Unreachable
+        is NoRouteToHostException -> UnreachableKind.NoRoute
         is InterruptedIOException -> UnreachableKind.TimeOut
         is ConnectException ->
             if (failure.message.orEmpty().lowercase(Locale.ROOT).contains("timed out")) {

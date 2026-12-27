@@ -2,6 +2,7 @@ import { linux, type Platform } from "../platform";
 import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import type { AttemptKind, CarrierEvents, OpenCarrier } from "../server-connection";
+import { tailscaleOffMessage } from "./tailnet";
 import type { FailureOutcome } from "../server-state";
 import type { AskpassServer, Lead, SignIn } from "./askpass-server";
 import { sshArguments, sshSpawnOptions, type Trust } from "./command";
@@ -333,16 +334,17 @@ export function sshTransport(deps: SshCarrierDeps): SshTransport {
       if (isThroughHub) isHubInDoubt = false;
     },
     async explain(printed, code) {
-      const { classification, outcome, unreachable } = classify(printed, code);
+      const { classification, outcome, unreachable, isSilent } = classify(printed, code);
       if (unreachable && outcome.state === "unavailable") {
         const hint = await deps.hint(deps.entry()).catch(() => undefined);
         if (hint)
           return {
             classification,
             outcome: { ...outcome, message: `${outcome.message}\n${hint}` },
+            isSilent: isSilent && hint !== tailscaleOffMessage,
           };
       }
-      return { classification, outcome };
+      return { classification, outcome, isSilent };
     },
     explainSetup(printed, code, started) {
       if (code !== sshFailedExit) return;
@@ -688,8 +690,8 @@ class Run implements AttemptRun {
       if (!refusal) return this.#failDirect("through-hub");
       return this.#fail(refusal.classification, refusal.outcome, exit);
     }
-    const { classification, outcome } = await transport.explain(printed, code);
-    this.#fail(classification, outcome, exit);
+    const { classification, outcome, isSilent } = await transport.explain(printed, code);
+    this.#fail(classification, outcome, exit, isSilent);
   }
 
   #startAgain(): void {
@@ -718,6 +720,7 @@ class Run implements AttemptRun {
     classification: string,
     outcome: FailureOutcome,
     exit: number | string = this.#exitCode(),
+    isSilent = false,
   ): void {
     if (this.#phase === "done" || this.#closed) return;
     const keeps = classification === "not-installed" && this.#keepsSignIn();
@@ -728,7 +731,11 @@ class Run implements AttemptRun {
     this.#deps.log(
       `${this.#deps.transport.label} ${this.#entry?.id ?? "unknown"}${this.#way ? ` by ${wayName(this.#way)}` : ""}: ${classification} (exit ${exit})`,
     );
-    this.#events.failed({ message: "message" in outcome ? outcome.message : "", outcome });
+    this.#events.failed({
+      message: "message" in outcome ? outcome.message : "",
+      outcome,
+      ...(isSilent && { isSilent }),
+    });
     if (keeps) return this.#resolveExited();
     this.#terminate();
     this.#resolveWithoutChild();

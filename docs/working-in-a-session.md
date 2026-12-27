@@ -433,12 +433,16 @@ settings of the computer turns this off.
 
 A Linux computer can give a session its own screen in memory. It works without a monitor and without
 anyone signed in at the computer. The screen starts at 1280 × 800 and takes the session's name.
-Watching and taking over need an app that supports Linux desktops. The server support comes first.
+Watching and taking over need an app that supports Linux desktops.
 
 If programs are missing, the server lists them and, on systems it recognises, gives you one command
 to run on that computer. It never installs them or asks for your password. On Ubuntu or Debian, run
-`sudo apt install tigervnc-standalone-server openbox dbus-daemon`. Ask for the device list again
-after installation.
+`sudo apt install tigervnc-standalone-server openbox dbus-daemon ffmpeg`. Ask for the device list
+again after installation.
+
+You see the desktop as video, and it stays sharp enough to read small text. The server makes the
+video with `ffmpeg`. Without that program, or with an older app, you see separate pictures instead,
+which move less smoothly and use more data.
 
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
 When you use the mouse, touch the screen or type, the agent waits. Give control back to let it

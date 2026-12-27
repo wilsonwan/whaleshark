@@ -12,6 +12,12 @@
     "button": "Try again"
   },
   {
+    "refusal": "offline",
+    "short": "Offline",
+    "sentence": "office is offline.",
+    "button": "Try again"
+  },
+  {
     "refusal": "stopped",
     "short": "The server is not running",
     "sentence": "The server on office is not running.",

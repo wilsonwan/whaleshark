@@ -134,7 +134,7 @@ export class Desktops {
     if ((options.memory().free ?? 0) < minFree)
       throw new DeviceRefused("There is too little free memory to start a desktop.");
     this.check();
-    if (this.#problem)
+    if (this.#problem && !this.#problem.forVideo)
       throw new DeviceRefused(
         "The desktop needs " +
           this.#problem.missing.join(", ") +

@@ -28,6 +28,8 @@ export interface TransportFailure {
   /** Goes to the log, so it never holds what the program printed. */
   classification: string;
   outcome: FailureOutcome;
+  /** Nothing at all answered, as when the computer is off. */
+  isSilent?: boolean;
 }
 
 export interface OpenOptions {

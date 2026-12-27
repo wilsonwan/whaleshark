@@ -5,6 +5,7 @@ import { inSentence } from "../machines";
 export type Refusal =
   | "off"
   | "unreachable"
+  | "offline"
   | "stopped"
   | "sign-in"
   | "not-let-in"
@@ -37,6 +38,11 @@ export const refusalWords: Record<Refusal, RefusalWords> = {
   unreachable: {
     short: "Cannot be reached",
     sentence: (name) => `${name} cannot be reached.`,
+    button: tryAgain,
+  },
+  offline: {
+    short: "Offline",
+    sentence: (name) => `${name} is offline.`,
     button: tryAgain,
   },
   stopped: {
@@ -106,7 +112,7 @@ export function refusalOf(state: ServerState): Refusal | undefined {
     case "not-running":
       return "stopped";
     case "unavailable":
-      return "unreachable";
+      return state.isOffline ? "offline" : "unreachable";
     case "incompatible":
       return state.serverProtocol < state.appProtocol ? "server-old" : "app-old";
     case "needs-person":
@@ -120,7 +126,7 @@ export function refusalOf(state: ServerState): Refusal | undefined {
 
 /** What else there is to say after the sentence. The rest of what `ssh` printed is for the details. */
 export function reasonOf(state: ServerState): string | null {
-  if (state.state === "unavailable") return state.message;
+  if (state.state === "unavailable") return state.isOffline ? null : state.message;
   if (state.state !== "needs-person" || state.reason === "host-key-unknown") return null;
   const isPlainRefusal =
     state.reason === "auth" &&

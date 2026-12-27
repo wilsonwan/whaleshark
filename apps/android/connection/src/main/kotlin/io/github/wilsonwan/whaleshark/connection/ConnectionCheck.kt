@@ -71,7 +71,7 @@ object SocketProbe : AddressProbe {
             } catch (_: SocketTimeoutException) {
                 UnreachableKind.TimeOut
             } catch (_: NoRouteToHostException) {
-                UnreachableKind.Unreachable
+                UnreachableKind.NoRoute
             } catch (_: IOException) {
                 UnreachableKind.Unreachable
             }

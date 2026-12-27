@@ -24,7 +24,6 @@ export function showScreen(
   device: string,
   canvas: HTMLCanvasElement,
   view: ScreenView,
-  desktop = false,
 ): OpenScreen {
   const context = canvas.getContext("2d", { alpha: false });
   let shown: ShownScreen | undefined;
@@ -56,7 +55,10 @@ export function showScreen(
       view.ended("failed");
     };
     const decoder = new ScreenDecoder(
-      (frame) => draw(frame, frame.displayWidth, frame.displayHeight, true),
+      (frame) => {
+        drawn = ++imageNumber;
+        draw(frame, frame.displayWidth, frame.displayHeight, true);
+      },
       (isBroken) => {
         if (isBroken && ++breaks >= maxBreaks) again();
         else shown?.answer({ type: "renew" });
@@ -94,7 +96,7 @@ export function showScreen(
         image.close();
       }, again);
     };
-    const quality = desktop || (canDecode() && breaks < maxBreaks) ? "high" : "still";
+    const quality = canDecode() && breaks < maxBreaks ? "high" : "still";
     shown = port.show(device, quality, receive);
     void shown.reply.then((outcome) => {
       if (isCurrent() && !outcome.ok) view.ended("refused", outcome.failure.message);

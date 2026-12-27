@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
@@ -10,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
+import io.github.wilsonwan.whaleshark.protocol.DeviceImage
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.nio.ByteBuffer
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -140,6 +143,57 @@ class DesktopScreenTest : ShellFixture() {
         tap("device-$DESKTOP")
         settle()
         picture()
+    }
+
+    @Test
+    fun aVideoPlaysOnASurfaceThatZoomsWithThePicture() = runTest {
+        enter()
+        tap("watch-desktop")
+        settle()
+        devices.size(transfer, 1280, 800)
+        settle()
+        compose.onNodeWithText("Waiting for the desktop…").assertIsDisplayed()
+        // Nothing draws the window here, which is when a real one makes the surface.
+        compose.runOnIdle {
+            val view = compose.activity.window.decorView.allViews.last { it is TextureView }
+            (view as TextureView)
+                .surfaceTextureListener!!
+                .onSurfaceTextureAvailable(SurfaceTexture(0), 1280, 800)
+        }
+        settle()
+        devices.picture(transfer, "full".encodeToByteArray(), full = true)
+        devices.picture(transfer, "next".encodeToByteArray())
+        settle()
+        compose.onNodeWithText("Waiting for the desktop…").assertDoesNotExist()
+        val player = decoders.open.single()
+        assertEquals(DeviceImage.Size(1280, 800), player.size)
+        assertEquals(listOf("full", "next"), player.pictures)
+        tag("device-screen").performTouchInput { doubleClick(center) }
+        compose.mainClock.advanceTimeBy(500)
+        tag("device-screen").assert(hasStateDescription("Zoomed in"))
+        tap("take-control")
+        settle()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertTrue(input.any { it[0].toInt() == 8 })
+        assertEquals(listOf(player), decoders.open)
+    }
+
+    @Test
+    fun aDesktopThatOnlyLacksVideoSaysWhatMakesItSmoother() = runTest {
+        enter(running = false)
+        devices.offerTools(hasNone = true)
+        devices.desktopSetup = buildJsonObject {
+            put("missing", JsonArray(listOf(JsonPrimitive("ffmpeg"))))
+            put("command", "apt install ffmpeg")
+            put("forVideo", true)
+        }
+        devices.becomes("desktop/other", "ready")
+        settle()
+        tap("menu-New session")
+        tap("session-device")
+        settle()
+        compose.onNodeWithText("Install ffmpeg for a smoother picture.").assertIsDisplayed()
     }
 
     @Test

@@ -14,11 +14,27 @@ import { DeviceRefused } from "./platform.ts";
 function installation(os: string) {
   const systems = linuxSystems(os);
   if (systems.includes("debian") || systems.includes("ubuntu"))
-    return "sudo apt install tigervnc-standalone-server openbox dbus-daemon";
+    return {
+      desktop: "sudo apt install tigervnc-standalone-server openbox dbus-daemon ffmpeg",
+      video: "sudo apt install ffmpeg",
+    };
   if (systems.includes("fedora"))
-    return "sudo dnf install tigervnc-server-minimal openbox dbus-daemon";
-  if (systems.includes("arch")) return "sudo pacman -S tigervnc openbox dbus";
+    return {
+      desktop:
+        "sudo dnf install --allowerasing tigervnc-server-minimal openbox dbus-daemon ffmpeg-free openh264",
+      video: "sudo dnf install --allowerasing ffmpeg-free openh264",
+    };
+  if (systems.includes("arch"))
+    return {
+      desktop: "sudo pacman -S tigervnc openbox dbus ffmpeg",
+      video: "sudo pacman -S ffmpeg",
+    };
   return undefined;
+}
+
+/** The program that makes the video of a desktop. */
+export function findEncoder(path = process.env.PATH): string | undefined {
+  return findProgram("ffmpeg", pathFolders(path));
 }
 
 export function desktopSetup(
@@ -29,9 +45,11 @@ export function desktopSetup(
   const missing = [["Xtigervnc", "Xvnc"], ["openbox"], ["dbus-daemon"]]
     .filter((names) => !names.some((name) => findProgram(name, folders)))
     .map((names) => names.join(" or "));
+  const forVideo = !missing.length;
+  if (!findEncoder(path)) missing.push("ffmpeg");
   if (!missing.length) return;
-  const command = installation(os);
-  return { missing, ...(command && { command }) };
+  const command = installation(os)?.[forVideo ? "video" : "desktop"];
+  return { missing, ...(command && { command }), ...(forVideo && { forVideo }) };
 }
 
 export interface DesktopHost {

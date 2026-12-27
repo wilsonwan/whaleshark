@@ -52,6 +52,12 @@ sealed interface MachineState {
         val nextAttemptAt: Long,
         val programExited: Boolean = false,
     ) : MachineState
+
+    /**
+     * Nothing answered several times, so the computer is most likely off. No attempt follows until
+     * the person asks, the app comes to the foreground, the network changes or the hub leads there.
+     */
+    data class Offline(val message: String) : MachineState
 }
 
 /** Whether every session there goes on by itself after an update of the server. */

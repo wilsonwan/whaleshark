@@ -9,6 +9,9 @@ import kotlinx.serialization.json.put
 const val DEVICES = "devices"
 const val AGENT_DESKTOPS = "agent-desktops"
 
+/** The server sends a desktop as video, and not as single images. */
+const val DESKTOP_VIDEO = "desktop-video"
+
 /** Feature of servers that say which agent acts on a device. */
 const val DEVICE_USE = "device-use"
 
@@ -217,6 +220,7 @@ private fun readDevices(f: Fields) =
             DesktopSetup(
                 setup.texts("missing", 12, 80),
                 setup.optional("command") { text, at -> readText(text, at, 400) },
+                setup.isTrue("forVideo"),
             )
         },
     )
@@ -366,7 +370,8 @@ object DeviceAnswers {
     fun renew() = byteArrayOf(RENEW)
 }
 
-data class DesktopSetup(val missing: List<String>, val command: String?)
+/** With [forVideo] a desktop works without them, but its picture is no video. */
+data class DesktopSetup(val missing: List<String>, val command: String?, val forVideo: Boolean)
 
 fun startDesktop(session: String) =
     SessionCall(DeviceMethods.start, buildJsonObject { put("session", session) })
