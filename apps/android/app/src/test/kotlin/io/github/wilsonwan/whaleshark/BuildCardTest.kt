@@ -373,6 +373,38 @@ class BuildCardTest : ShellFixture() {
     }
 
     @Test
+    fun aDropWhileReportingProgressPausesTheDownload() = runTest {
+        enter()
+        val machine = shell.machines.value!!.single().sessions!!
+        val gate = fake.hold("builds.read")
+        var moving = true
+        var dropped = false
+        val download = async {
+            machine.readParts(
+                file.size.toLong(),
+                read = { connection, offset, length ->
+                    machine.actions.builds.read(connection, "b1", offset, length)
+                },
+                progress = { received, active ->
+                    if (received > 0 && !dropped) {
+                        dropped = true
+                        fake.drop()
+                    }
+                    moving = active
+                },
+                take = phone.stored::write,
+            )
+        }
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(false, moving)
+        fake.connect()
+        assertEquals(null, download.await())
+        assertArrayEquals(file, phone.stored.toByteArray())
+    }
+
+    @Test
     fun aRetiredConnectionStopsWaitingForABuild() = runTest {
         enter()
         val gate = fake.hold("builds.read")
