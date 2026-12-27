@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { guestNoticesFeature } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { claudeCodeId } from "../claude-code.ts";
 import { readEvents } from "../record/test-reading.ts";
 import {
   connect,
@@ -13,6 +14,7 @@ import {
   start,
   startSession,
   stop,
+  timeline,
   turn,
   useSessionServers,
   waitForSession,
@@ -78,6 +80,47 @@ test("a person makes a link, a guest watches the agent live, and the stop ends i
   );
   const record = JSON.stringify(readEvents(join(dataDir, "record")));
   for (const value of [...secrets, id, "Kim", "Fly the kite"]) expect(record).not.toContain(value);
+});
+
+test("open and reopened guest pages follow going back, undo and a replacement", async () => {
+  await start("guests");
+  const client = await connect();
+  const session = await startSession(client, claudeCodeId);
+  await becomeHub(client);
+  await turn(client, session, "Keep the kite");
+  await turn(client, session, "Paint it red");
+  const item = (await timeline(client, session)).findLast((one) => one.kind === "user")!.id;
+  const { guest, id, secret } = browser(
+    await client.client.call("guests.make", { session, name: "Kim", scope: "all" }),
+  );
+  await guest.post("/open", { id, secret });
+  const page = await guest.watch(id);
+  await page.has("Paint it red");
+  const check = async (copies: number, ...expected: string[]) => {
+    await page.until(() => page.lines.filter((line) => line.kind === "start").length === copies);
+    const again = await guest.watch(id);
+    for (const view of [page, again]) {
+      await view.has("Keep the kite");
+      const start = view.lines.findLastIndex((line) => line.kind === "start" && line.fresh);
+      const messages = view.lines
+        .slice(start)
+        .flatMap((line) =>
+          "items" in line
+            ? line.items.filter((one) => one.kind === "person").map((one) => one.text)
+            : [],
+        );
+      expect(messages).toEqual(["Keep the kite", ...expected]);
+    }
+    again.response.destroy();
+  };
+  await client.client.call("sessions.goBack", { session, item, keepFiles: true });
+  await check(2);
+  await client.client.call("sessions.undoGoBack", { session, keepFiles: true });
+  await check(3, "Paint it red");
+  await client.client.call("sessions.goBack", { session, item, keepFiles: true });
+  await turn(client, session, "Paint it blue");
+  await page.has("Paint it blue");
+  await check(4, "Paint it blue");
 });
 
 const runtime = `/run/user/${userInfo().uid}`;

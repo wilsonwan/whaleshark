@@ -83,6 +83,19 @@ test("a guest of the hub watches a session of another computer, live and cleaned
   expect(JSON.stringify(kept)).not.toMatch(/Fly|Mend|Up it goes/);
 });
 
+test("going back replaces a lent conversation and discards waiting answers", async () => {
+  lamp.played.say(session, "Before the link");
+  const { link } = await shared({ scope: "new" });
+  lamp.played.say(session, "Keep this");
+  const removed = lamp.played.say(session, "Remove this");
+  await world.pass(1000);
+  expect(hub.seen(link.id)?.texts).toEqual(["Keep this", "Remove this"]);
+  lamp.played.say(session, "Still waiting");
+  lamp.played.goBack(session, removed);
+  await world.pass(1000);
+  expect(hub.seen(link.id)).toMatchObject({ away: false, texts: ["Keep this"] });
+});
+
 test("the hub hides its own secrets again, also those that the computer cannot know", async () => {
   hub.secrets = ["kept-by-the-hub"];
   lamp.played.say(session, "It said kept-by-the-hub in /home/1/keys");

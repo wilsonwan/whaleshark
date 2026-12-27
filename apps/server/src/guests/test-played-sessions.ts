@@ -3,14 +3,14 @@ import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import type { GuestsOptions } from "./index.ts";
 
-type Follower = (change: { items: TimelineItem[] }) => void;
+type Follower = (change: { previous: number; seq: number; items: TimelineItem[] }) => void;
 
 /** Sessions whose agents say what a test wants. What was said outlasts a restart of the server. */
 export class PlayedSessions {
   readonly #items = new Map<string, TimelineItem[]>();
   #followers = new Map<string, Set<Follower>>();
   #directory: Directory | undefined;
-  #seq = 0;
+  readonly #seq = new Map<string, number>();
   /** How often a session was looked into. */
   reads = 0;
 
@@ -34,7 +34,9 @@ export class PlayedSessions {
   }
 
   say(id: string, text: string, more: { item?: string; streaming?: boolean } = {}): TimelineItem {
-    const rev = ++this.#seq;
+    const previous = this.#seq.get(id) ?? 0;
+    const rev = previous + 1;
+    this.#seq.set(id, rev);
     const all = this.items(id);
     const before = all.find((item) => item.id === more.item);
     const item = {
@@ -49,8 +51,20 @@ export class PlayedSessions {
       streaming: more.streaming ?? false,
     } as TimelineItem;
     this.#items.set(id, [...all.filter((one) => one !== before), item]);
-    for (const follower of this.#followers.get(id) ?? []) follower({ items: [item] });
+    for (const follower of this.#followers.get(id) ?? [])
+      follower({ previous, seq: rev, items: [item] });
     return item;
+  }
+
+  goBack(id: string, from: TimelineItem): void {
+    const seq = (this.#seq.get(id) ?? 0) + 2;
+    this.#seq.set(id, seq);
+    this.#items.set(
+      id,
+      this.items(id).filter((item) => item.seq < from.seq),
+    );
+    for (const follower of this.#followers.get(id) ?? [])
+      follower({ previous: seq - 1, seq, items: [] });
   }
 
   /** The sessions as a server that starts with this directory gives them. */
@@ -63,7 +77,7 @@ export class PlayedSessions {
       const all = followers.get(session) ?? new Set();
       followers.set(session, all.add(follower));
       const items = this.items(session);
-      const seq = items.reduce((most, item) => Math.max(most, item.seq), 0);
+      const seq = this.#seq.get(session) ?? 0;
       return {
         result: { epoch: "e", seq, reset: true, older: false, items },
         unsubscribe: () => all.delete(follower),
@@ -74,7 +88,7 @@ export class PlayedSessions {
         if (!directory.get("session", id)) throw new MethodError(errorCode.notFound, "No session");
       },
       subscribe: subscribe as unknown as GuestsOptions["sessions"]["subscribe"],
-      fetch: () => ({ items: [], older: false }),
+      fetch: ({ session }) => ({ items: this.items(session), older: false }),
       sharedChanged: shared,
     };
   }

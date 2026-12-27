@@ -3,6 +3,7 @@ import {
   maxSessionLineLength,
   type GuestLinkLasts,
   type Notification,
+  type Result,
   type TimelineItem,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
@@ -74,11 +75,24 @@ export function copyOf(
   { directory, sessions, around, hider, clock }: CopyOptions,
   { session, after }: { session: string; after: number },
   changed: (change: CopyChange) => void,
+  replaced: () => void,
 ): OwnCopy | undefined {
   if (!isOpen(directory, session)) return undefined;
   const clean = (title: string) =>
     visibleLine(cleaned(title, { grows: false }, around(session), hider), maxTitleLength) ?? "";
-  const copy = new GuestCopy({ around: () => around(session), hider, after });
+  function load(page: Result<"timeline.fetch">) {
+    const copy = new GuestCopy({ around: () => around(session), hider, after });
+    const items = [...page.items];
+    while (page.older && items.length < maxCopyItems) {
+      const before = items.reduce((least, { seq }) => Math.min(least, seq), Infinity);
+      if (before <= after) break;
+      page = sessions.fetch({ session, before });
+      if (!page.items.length) break;
+      items.push(...page.items);
+    }
+    copy.take(items);
+    return copy;
+  }
   const waiting = new Map<string, TimelineItem>();
   let timer: unknown;
   const pass = () => {
@@ -87,25 +101,32 @@ export function copyOf(
     waiting.clear();
     if (change.items.length) changed(change);
   };
-  const { result, unsubscribe } = sessions.subscribe({ session }, ({ items }) => {
-    for (const item of items) if (item.seq > after) waiting.set(item.id, item);
-    if (!waiting.size || timer !== undefined) return;
-    const isLong = items.some((item) => item.kind === "agent" && item.text.length > longText);
-    timer = clock.setTimeout(pass, isLong ? slowMs : quickMs);
-  });
-  const items = [...result.items];
-  for (let { older } = result; older && items.length < maxCopyItems;) {
-    const before = items.reduce((least, { seq }) => Math.min(least, seq), Infinity);
-    if (before <= after) break;
-    const page = sessions.fetch({ session, before });
-    if (!page.items.length) break;
-    items.push(...page.items);
-    ({ older } = page);
-  }
-  copy.take(items);
+  const { result, unsubscribe } = sessions.subscribe(
+    { session },
+    ({ previous, seq: next, items }) => {
+      const gap = previous !== seq;
+      seq = next;
+      if (gap) {
+        clock.clearTimeout(timer);
+        timer = undefined;
+        waiting.clear();
+        copy = load(sessions.fetch({ session }));
+        replaced();
+        return;
+      }
+      for (const item of items) if (item.seq > after) waiting.set(item.id, item);
+      if (!waiting.size || timer !== undefined) return;
+      const isLong = items.some((item) => item.kind === "agent" && item.text.length > longText);
+      timer = clock.setTimeout(pass, isLong ? slowMs : quickMs);
+    },
+  );
+  let seq = result.seq;
+  let copy = load(result);
   let title = clean(directory.get("session", session)?.data.title ?? "");
   return {
-    copy,
+    get copy() {
+      return copy;
+    },
     get title() {
       return title;
     },
