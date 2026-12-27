@@ -510,6 +510,23 @@ class ServerUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun anAutomaticHandoverLeavesAManualUpdateStartedAfterTheFirstLook() = loopback {
+        computer(allowed = true)
+        scripts.before = { command, _ ->
+            if (command == "probe" && scripts.calls.count { it == "probe" } == 2)
+                scripts.told("$OTHER person wait 1.1.0")
+        }
+        open()
+        stage<UpdateStage.Waiting>()
+        assertTrue(setup.probe() is Outcome.Checked)
+        val waiting = checkNotNull(setup.ready().facts.update)
+        assertEquals(OTHER, waiting.id)
+        assertEquals("1.1.0", waiting.version.text)
+        assertTrue(waiting.byPerson)
+        assertTrue(handed().isEmpty())
+    }
+
+    @Test
     fun anUpdateThatAPersonPressedIsNotReplacedByItself() = loopback {
         computer(allowed = true)
         scripts.told(update = "$OTHER person wait 1.1.0")
