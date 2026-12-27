@@ -33,6 +33,45 @@ describe("choosing a model", () => {
     expect(next.opened[0]?.options.fast).toBe(true);
   });
 
+  test.each(["standard", null])(
+    "Codex keeps Fast when starting anew with a compatible model, then clears it for %s",
+    async (target) => {
+      const agent = "codex";
+      const { sessions, listing, opened, report } = setup({ agent });
+      listing.models = listing.models.flatMap((entry) => [
+        { ...entry, fast: true },
+        ...(entry.id === "small" ? [{ ...entry, id: "standard", name: "Standard" }] : []),
+      ]);
+      const { id } = sessions.start({
+        project: projectId,
+        agent,
+        model: "large",
+        fast: true,
+      }).session;
+      sessions.send({ session: id, text: "go" });
+      await tick();
+      expect(opened[0]?.options.fast).toBe(true);
+
+      async function startAnew(model: string | null) {
+        report({ type: "reference", reference: String(opened.length) });
+        report({ type: "turn-ended", outcome: "done" });
+        await sessions.setModel({ session: id, model, thinkingLevel: null });
+        await sessions.switchAgent(
+          { session: id, agent, giveSummary: false },
+          { get: async () => ({ state: "ready", version: null }) },
+        );
+        sessions.send({ session: id, text: "again" });
+        await tick();
+        const options = opened.at(-1)?.options;
+        expect(options?.model).toBe(model);
+        return options?.fast;
+      }
+
+      expect(await startAnew("small")).toBe(true);
+      expect(await startAnew(target)).toBeUndefined();
+    },
+  );
+
   test.each(["start", "change", "disable", "switch model"])(
     "Claude Code choices survive a restart after %s",
     async (action) => {

@@ -370,7 +370,7 @@ describe("starting and sending", () => {
       processes: new MemoryProcesses(),
       idleCloseMs,
       maxQueued,
-      models: { checkChoice: async () => {} },
+      models: { checkChoice: async () => undefined },
       clock: first.clock,
       pages: testPages,
       attachments: testAttachments(first.db, first.clock),
