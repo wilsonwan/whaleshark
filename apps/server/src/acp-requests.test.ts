@@ -7,6 +7,7 @@ import { AcpMapping } from "./acp-mapping.ts";
 import { AcpRequests } from "./acp-requests.ts";
 import { antigravity } from "./antigravity.ts";
 import { acpTest } from "./test-acp-hooks.ts";
+import { setup, tick } from "./sessions-test-support.ts";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
 
 function harness(hooks = acpTest) {
@@ -314,6 +315,43 @@ test("retained JSON counts keys and values, releases slots and cancels all calls
   expect(await requests.question("x", form(huge))).toEqual({ action: "cancel" });
   expect(sink.overflow).toHaveBeenCalledOnce();
   expect(await Promise.all(pending)).toEqual(Array(16).fill({ action: "cancel" }));
+});
+
+test.each([
+  ["integer", Number.MAX_SAFE_INTEGER],
+  ["number", Number.MIN_SAFE_INTEGER],
+  ["integer", "Infinity"],
+  ["number", "-Infinity"],
+  ["number", "1e309"],
+] as const)("%s rejects unsafe integers and accepts %s on retry", async (type, expected) => {
+  const { requests, events } = harness();
+  const params = form({ id: { type } });
+  const response = requests.question(1, params);
+  const event = events.find((e) => e.type === "request")!;
+  const { running, sessions, items, report, last } = setup();
+  const session = await running();
+  report(event);
+  const line = () => items(session).find((item) => item.kind === "request")!;
+  const request = line().request;
+  const answer = (written: string) => ({
+    kind: "question" as const,
+    answers: [{ chosen: [], written }],
+  });
+  for (const written of ["9007199254740992", "9007199254740993", "-9007199254740992"]) {
+    expect(() => sessions.answer({ session, request, answer: answer(written) })).toThrow(
+      /exactly/u,
+    );
+    expect(line().outcome).toBe("open");
+    requests.answer(event.key, answer(written));
+  }
+  await tick();
+  expect(last().answers).toEqual([]);
+  sessions.answer({ session, request, answer: answer(String(expected)) });
+  await tick();
+  expect(line().outcome).toBe("answered");
+  const reply = last().answers[0]!;
+  requests.answer(reply.key, reply.answer);
+  expect(await response).toEqual({ action: "accept", content: { id: expected } });
 });
 
 test("forms map titled arrays, written numbers and original property keys without coercing invalid numbers", () => {
