@@ -3,7 +3,7 @@ import { goBack, undoGoBack } from "./store";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { appFailures, failed, ok } from "../sessions";
-import { agentWith, allCapabilities } from "../test/agents";
+import { agentWith, allCapabilities, deferred } from "../test/agents";
 import { createMockSource, renderApp, showView, type MockSource } from "../test/app";
 import { project, session, T0 } from "../test/sessions";
 
@@ -579,6 +579,94 @@ test("cancelling another edit leaves Undo in charge of the restored words and fi
   expect((await box()).value).toBe("");
   expect(files()).toHaveLength(1);
 });
+
+async function pickedReviewWithQuote(caption?: string) {
+  const app = await start((source) => {
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [] }));
+    vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({ known: true, commands: [{ name: "review", description: null, hint: null }] }),
+    );
+  }, caption);
+  const send = vi.spyOn(app.source, "send");
+  await app.user.type(await box(), "/rev");
+  await app.user.click(await screen.findByRole("option", { name: /review/ }));
+  expect(sessionDraft(app.source, "a").read().command).toBe("/review");
+  await app.user.click(screen.getAllByRole("button", { name: "Quote reply" })[1]!);
+  return { app, send };
+}
+
+test("Undo removes the returned words and file even if the command was deleted while waiting", async () => {
+  const { app } = await pickedReviewWithQuote();
+  await choose(app, 1, "Go back to here");
+  const reply = deferred<void>();
+  const undo = app.source.undoGoBack;
+  const pending = vi.spyOn(app.source, "undoGoBack").mockImplementationOnce(async (id) => {
+    await reply.promise;
+    return undo(id);
+  });
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(pending).toHaveBeenCalled();
+  const field = await box();
+  await app.user.click(field);
+  field.setSelectionRange("Fix that\n".length, field.value.length);
+  await app.user.keyboard("{Backspace}");
+  expect(field.value).toBe("Fix that\n");
+  await act(async () => reply.resolve());
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect(field.value).toBe("");
+  expect(sessionDraft(app.source, "a").read().chips).toHaveLength(0);
+});
+
+test("Undo leaves a manually retyped command after the linked quote", async () => {
+  const { app, send } = await pickedReviewWithQuote("/review earlier");
+  await choose(app, 1, "Go back to here");
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  const field = await box();
+  field.setSelectionRange("/review earlier\n".length, field.value.length);
+  await app.user.keyboard("{Backspace}");
+  expect(field.value).toBe("/review earlier\n");
+  await app.user.keyboard("/review is the command I tried");
+  await app.user.click(undo);
+  await app.user.type(await box(), "{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    "a",
+    "> It sleeps.\n\n/review is the command I tried",
+    "start",
+    [],
+    undefined,
+    undefined,
+    undefined,
+    [expect.objectContaining({ item: "one-answer", start: 0, end: 12 })],
+  );
+});
+
+test.each(["Undo", "Undo after reopening", "Stop editing"])(
+  "%s keeps a picked command ahead of a linked quote",
+  async (action) => {
+    const { app, send } = await pickedReviewWithQuote();
+    const editing = action === "Stop editing";
+    await choose(app, 1, editing ? "Edit and send again" : "Go back to here");
+    if (action === "Undo after reopening") {
+      await screen.findByText("Went back");
+      app.unmount();
+      resetDrafts();
+      renderApp({ source: { ...app.source } });
+      await act(async () => showView({ kind: "session", id: "a" }));
+    }
+    await app.user.click(await screen.findByRole("button", { name: editing ? action : "Undo" }));
+    await app.user.type(await box(), "{Enter}");
+    expect(send).toHaveBeenCalledWith(
+      "a",
+      "/review\n\n> It sleeps.",
+      "start",
+      [],
+      undefined,
+      undefined,
+      undefined,
+      [expect.objectContaining({ item: "one-answer", start: 9, end: 21 })],
+    );
+  },
+);
 
 test("undo after reopening removes the returned words and files", async () => {
   const app = await start();

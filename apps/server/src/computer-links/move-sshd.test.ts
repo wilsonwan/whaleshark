@@ -94,7 +94,7 @@ describe.skipIf(withoutSshd)("Move over SSH", { timeout: 90000 }, () => {
       const project = await add(lamp, here);
       const target = await add(desk, there);
       await stop(lamp.server);
-      const db = new DatabaseSync(join(lamp.data, "server.db"));
+      const db = new DatabaseSync(join(lamp.data, "server.db"), { timeout: 5000 });
       const session = "first";
       const seed = () => {
         try {

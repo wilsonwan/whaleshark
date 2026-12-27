@@ -93,6 +93,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   are written, or Escape to cancel. If nothing is heard for some seconds, the message box says so.
   On the phone, the check mark keeps the words, **Send** sends them and the cross cancels.
   If dictation fails, the phone keeps the live text in the message box and sends nothing.
+- In your dictation word list, include punctuation in **Heard as** if the speech model writes it.
+  For example, save `CPP` with `C++` under **Heard as** to turn `Use C++.` into `Use CPP.`
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.
@@ -265,8 +267,8 @@ You can write while the agent works. Here is what Send does by default.
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
-hold Send on the phone. On the web and desktop, the same setting applies to spoken messages,
-line comments and proof reviews.
+hold Send on the phone. The same setting applies to line comments and proof reviews. On the web
+and desktop, it also applies to spoken messages.
 
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
@@ -372,8 +374,8 @@ first, then the lines that hold those words. The choices **Match case** and **Re
 appear once you type, and count for the words only. On the phone they are behind the button in the
 field. To look inside files for a single character on the phone, press **Search** on the keyboard.
 
-On the web and desktop, while **Files** is open, results update when a turn ends or you return to
-the window. Choose **Files: Refresh** to update them at any time.
+While **Files** is open, search results update when a turn ends. On the web and desktop, they
+also update when you return to the window. Choose **Files: Refresh** there to update them at any time.
 
 If you see **Not every file was searched**, some file names may be missing from the results.
 If Files cannot search file names, press **Try again** to search the names again. Matching lines
@@ -782,6 +784,9 @@ On the desktop, Ctrl+K opens search by default. You can find a session, a folder
 You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.
+
+On your phone, tap a computer below the search box to search only that computer. Tap **All**
+to search every computer again.
 
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
 order and `timeout` anywhere in the message. Open a result to go straight to the message. Scroll up

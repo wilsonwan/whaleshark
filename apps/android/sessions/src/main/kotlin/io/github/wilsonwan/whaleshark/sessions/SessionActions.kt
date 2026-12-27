@@ -393,10 +393,12 @@ class SessionActions(
         connection: Connected,
         target: FileTarget,
         query: String,
+        refresh: Boolean = false,
         beforeCall: () -> Boolean = { true },
     ) =
         withContext(dispatcher) {
-            if (beforeCall()) client.call(findFiles(target, query), writeOn = connection) else null
+            if (beforeCall()) client.call(findFiles(target, query, refresh), writeOn = connection)
+            else null
         }
 
     /** The file that each of [names] means in the session's folder, or null for none. */

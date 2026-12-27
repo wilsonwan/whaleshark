@@ -365,6 +365,65 @@ class WordSearchTest : ConversationFixture() {
     }
 
     @Test
+    fun selectingAllSearchesOnlyNewlyIncludedComputers() = runTest {
+        val office = fake()
+        val attic = fake()
+        val archive = office.hold("sessions.archived")
+        val conversation = office.hold("sessions.search")
+        show("attic" to attic, "office" to office)
+        compose.onNodeWithTag("filter-office").performClick()
+        type("icons")
+        for (method in listOf("sessions.archived", "sessions.search")) {
+            assertEquals(1, office.params(method).size)
+            assertEquals(0, attic.params(method).size)
+        }
+
+        compose.onNodeWithTag("filter-all").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        repeat(3) { settle() }
+        for (method in listOf("sessions.archived", "sessions.search")) {
+            assertEquals(1, office.params(method).size)
+            assertEquals(1, attic.params(method).size)
+        }
+
+        archive.complete(Unit)
+        conversation.complete(Unit)
+        repeat(3) { settle() }
+        assertEquals(2, shown("session-old"))
+        assertEquals(2, shown("inside-old"))
+
+        office.call("sessions.delete", buildJsonObject { put("session", "old") })
+        repeat(3) { settle() }
+        assertEquals(1, shown("session-old"))
+        assertEquals(1, shown("inside-old"))
+    }
+
+    @Test
+    fun filteringOutASlowComputerShowsTheEmptyResultImmediately() = runTest {
+        val office = fake()
+        val attic = fake()
+        attic.hold("sessions.search")
+        show("office" to office, "attic" to attic)
+        type("garden")
+        compose.mainClock.advanceTimeBy(1000)
+        settle()
+        compose.onNodeWithText("Searching on attic…").assertExists()
+
+        compose.onNodeWithTag("filter-office").performClick()
+        settle()
+        compose.onNodeWithText("Nothing has “garden” in it with this filter.").assertIsDisplayed()
+        compose.onNodeWithTag("search-note").assertDoesNotExist()
+
+        type("orchard")
+        assertEquals(
+            listOf("garden", "orchard"),
+            office.params("sessions.search").map { it.word() },
+        )
+        assertEquals(listOf("garden"), attic.params("sessions.search").map { it.word() })
+        assertEquals(listOf("garden"), attic.params("sessions.archived").map { it.word() })
+    }
+
+    @Test
     fun anOlderServerIsAskedForItsTitlesOnly() = runTest {
         val fake = fake(searches = false)
         show("office" to fake)

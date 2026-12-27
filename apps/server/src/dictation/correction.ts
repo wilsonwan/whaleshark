@@ -13,15 +13,33 @@ interface Candidate {
   limit: number;
 }
 
-interface Window {
-  first: number;
-  last: number;
+interface Alias {
+  punctuated: boolean;
+  term: string;
+  prefix: string;
+  suffix: string;
+}
+
+interface Span {
+  start: number;
+  end: number;
+}
+
+interface Window extends Span {
+  spaced: boolean;
+  width: number;
   text: string;
 }
 
 interface Match extends Window {
   term: string;
   distance: number;
+}
+
+function edges(value: string) {
+  const prefix = value.match(/^[^\p{L}\p{Nd}]+/u)?.[0] ?? "";
+  const suffix = value.match(/[^\p{L}\p{Nd}]+$/u)?.[0] ?? "";
+  return { prefix, suffix };
 }
 
 function keyOf(text: string) {
@@ -77,9 +95,21 @@ function indexTerms(entries: readonly Spelling[]) {
   ]
     .filter((group) => group.length)
     .map((group) => {
-      const aliases = new Map<string, string>();
-      for (const { term, heardAs } of group)
-        for (const value of heardAs) aliases.set(value.toLowerCase(), term);
+      const aliases = new Map<string, Alias[]>();
+      for (const { term, heardAs } of group) {
+        for (const value of heardAs) {
+          const { prefix, suffix } = edges(value);
+          const key = value.slice(prefix.length, value.length - suffix.length).toLowerCase();
+          const choices = aliases.get(key) ?? [];
+          const punctuated = /[^\p{L}\p{Nd} ]/u.test(value);
+          choices.push({ term, prefix, suffix, punctuated });
+          aliases.set(key, choices);
+        }
+      }
+      for (const choices of aliases.values())
+        choices.sort(
+          (a, b) => b.prefix.length + b.suffix.length - a.prefix.length - a.suffix.length,
+        );
       return { aliases, preferred: preferredSpellings(group) };
     });
   return { byCode, exact, priorities };
@@ -90,7 +120,7 @@ function soundMatches(window: Window, index: ReturnType<typeof indexTerms>) {
   const points = Array.from(key);
   if (points.length < 4) return [];
   const candidates = new Set(index.exact.get(key));
-  if (window.first !== window.last || !commonWords.has(window.text)) {
+  if (window.width > 1 || !commonWords.has(window.text)) {
     for (const code of codes(key)) {
       for (const candidate of index.byCode.get(code) ?? []) candidates.add(candidate);
     }
@@ -108,26 +138,29 @@ function soundMatches(window: Window, index: ReturnType<typeof indexTerms>) {
   return matches;
 }
 
-function overlaps(window: Window, occupied: Set<number>) {
-  for (let i = window.first; i <= window.last; i++) if (occupied.has(i)) return true;
+function overlaps(window: Span, occupied: Set<number>) {
+  for (let i = window.start; i < window.end; i++) if (occupied.has(i)) return true;
   return false;
+}
+
+function blocksAlias(preferred: Span, alias: Span, punctuated: boolean) {
+  if (preferred.end <= alias.start || preferred.start >= alias.end) return false;
+  if (!punctuated || preferred.start < alias.start || preferred.end > alias.end) return true;
+  return preferred.start === alias.start && preferred.end === alias.end;
 }
 
 function unambiguous(matches: Match[]) {
   const owners = new Map<number, string>();
   const tied = new Set<number>();
   for (const match of matches) {
-    for (let i = match.first; i <= match.last; i++) {
+    for (let i = match.start; i < match.end; i++) {
       if (owners.has(i) && owners.get(i) !== match.term) tied.add(i);
       owners.set(i, match.term);
     }
   }
   return matches
     .filter((match) => !overlaps(match, tied))
-    .sort(
-      (a, b) =>
-        a.distance - b.distance || b.last - b.first - (a.last - a.first) || a.first - b.first,
-    );
+    .sort((a, b) => a.distance - b.distance || b.width - a.width || a.start - b.start);
 }
 
 function correct(text: string, index: ReturnType<typeof indexTerms>) {
@@ -135,35 +168,61 @@ function correct(text: string, index: ReturnType<typeof indexTerms>) {
   const occupied = new Set<number>();
   const widths: Window[][] = [[], [], [], []];
   for (let first = 0; first < words.length; first++) {
+    let spaced = true;
     for (let last = first; last < words.length && last < first + 4; last++) {
       if (last > first) {
         const previous = words[last - 1];
-        if (text.slice(previous.index + previous[0].length, words[last].index) !== " ") break;
+        if (text.slice(previous.index + previous[0].length, words[last].index) !== " ")
+          spaced = false;
       }
-      const value = text.slice(words[first].index, words[last].index + words[last][0].length);
-      widths[last - first].push({ first, last, text: value.toLowerCase() });
+      const start = words[first].index;
+      const end = words[last].index + words[last][0].length;
+      const width = last - first + 1;
+      widths[width - 1].push({
+        start,
+        end,
+        width,
+        spaced,
+        text: text.slice(start, end).toLowerCase(),
+      });
     }
   }
-  const replacements = new Map<number, { last: number; term: string }>();
-  function take({ first, last }: Window, term: string) {
-    replacements.set(first, { last, term });
-    for (let i = first; i <= last; i++) occupied.add(i);
+  const replacements: (Span & { term: string })[] = [];
+  function reserve({ start, end }: Span) {
+    for (let i = start; i < end; i++) occupied.add(i);
+  }
+  function take({ start, end }: Span, term: string) {
+    replacements.push({ start, end, term });
+    reserve({ start, end });
   }
   const windows = widths.reverse().flat();
   for (const priority of index.priorities) {
+    const preferredSpans: Span[] = [];
     for (let first = 0; first < words.length; first++) {
       const preferred = priority.preferred(text, words, first);
-      if (preferred) for (let i = first; i < first + preferred.length; i++) occupied.add(i);
+      if (preferred) {
+        const start = words[first].index - preferred.prefix;
+        preferredSpans.push({ start, end: start + preferred.term.length });
+      }
     }
     for (const window of windows) {
-      const alias = priority.aliases.get(window.text);
-      if (alias && !overlaps(window, occupied)) take(window, alias);
+      const choices = priority.aliases.get(window.text);
+      if (!choices) continue;
+      for (const { term, prefix, suffix, punctuated } of choices) {
+        if (!text.endsWith(prefix, window.start) || !text.startsWith(suffix, window.end)) continue;
+        const span = { start: window.start - prefix.length, end: window.end + suffix.length };
+        if (overlaps(span, occupied)) continue;
+        if (preferredSpans.some((preferred) => blocksAlias(preferred, span, punctuated))) continue;
+        take(span, term);
+        break;
+      }
     }
+    for (const span of preferredSpans) reserve(span);
   }
   const cache = new Map<string, ReturnType<typeof soundMatches>>();
   const matches: Match[] = [];
   for (const window of windows) {
-    if (overlaps(window, occupied)) continue;
+    if (!window.spaced || overlaps(window, occupied)) continue;
     let hits = cache.get(window.text);
     if (!hits) {
       hits = soundMatches(window, index);
@@ -175,17 +234,17 @@ function correct(text: string, index: ReturnType<typeof indexTerms>) {
 
   let result = "";
   let from = 0;
-  for (let first = 0; first < words.length; first++) {
-    const replacement = replacements.get(first);
-    if (!replacement) continue;
-    const { last, term } = replacement;
-    const start = words[first].index;
-    const end = words[last].index + words[last][0].length;
-    const prefix = term.match(/^[^\p{L}\p{Nd}]+/u)?.[0] ?? "";
-    const suffix = term.match(/[^\p{L}\p{Nd}]+$/u)?.[0] ?? "";
+  for (const { start, end, term } of replacements.sort((a, b) => a.start - b.start)) {
+    const { prefix, suffix } = edges(term);
+    const heard = text.slice(start, end);
     const before = text.slice(from, start);
-    result += (prefix && before.endsWith(prefix) ? before.slice(0, -prefix.length) : before) + term;
-    from = text.startsWith(suffix, end) ? end + suffix.length : end;
+    const paired =
+      (/^[\p{Ps}\p{Pi}<]/u.test(prefix) && /[\p{Pe}\p{Pf}>]$/u.test(suffix)) ||
+      (prefix === suffix && /^["'`]/u.test(prefix));
+    const left = !heard.startsWith(prefix) && before.endsWith(prefix);
+    const right = !heard.endsWith(suffix) && text.startsWith(suffix, end);
+    result += (left && (!paired || right) ? before.slice(0, -prefix.length) : before) + term;
+    from = right && (!paired || left) ? end + suffix.length : end;
   }
   return result + text.slice(from);
 }

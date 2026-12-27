@@ -205,12 +205,12 @@ internal class ReviewComments(
     }
 
     /** Sends all that wait as one message, the way the message box would send it now. */
-    fun send(done: () -> Unit) {
+    fun send(waitForEnd: Boolean, done: () -> Unit) {
         save()
         val comments = waiting
         if (busy || comments.isEmpty()) return
         val text = commentsMessage(comments)
-        val way = machine.messageWay(session, "comments")
+        val way = machine.messageWay(session, "comments", waitForEnd)
         failure =
             when {
                 way is MessageWay.Closed -> way.why

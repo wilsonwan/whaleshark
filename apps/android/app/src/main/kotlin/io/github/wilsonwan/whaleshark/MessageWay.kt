@@ -21,7 +21,11 @@ internal sealed interface MessageWay {
 }
 
 /** The way that the message box would send [what] to the [session] now. */
-internal fun MachineSessions.messageWay(session: String, what: String): MessageWay {
+internal fun MachineSessions.messageWay(
+    session: String,
+    what: String,
+    waitForEnd: Boolean = false,
+): MessageWay {
     val connection = connection
     val row = link.directory.snapshot.value.session(session)?.data as? EntityData.Session
     if (connection == null || row == null) return MessageWay.Closed("Not connected to $name.")
@@ -34,7 +38,8 @@ internal fun MachineSessions.messageWay(session: String, what: String): MessageW
                 "Whaleshark can’t find this session’s worktree. Check its folder or start a new session."
             )
         action == null -> MessageWay.Closed("The agent is busy. Send the $what when it is done.")
-        else -> MessageWay.Open(connection, agent, action.delivery)
+        else ->
+            MessageWay.Open(connection, agent, action.preferred(connection, waitForEnd).delivery)
     }
 }
 

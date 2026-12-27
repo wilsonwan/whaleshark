@@ -147,6 +147,7 @@ internal fun LostComments(comments: ReviewComments, lost: List<LineComment>) {
 /** Sends the comments that wait. It takes no room while there are none. */
 @Composable
 internal fun CommentPanel(comments: ReviewComments, sent: () -> Unit) {
+    val waitForEnd = LocalPhoneSettings.current.waitForEnd
     val count = comments.waiting.size
     val removed = comments.removed != null
     if (count == 0 && !removed && !comments.unsaved) return
@@ -183,7 +184,7 @@ internal fun CommentPanel(comments: ReviewComments, sent: () -> Unit) {
                 enabled = !comments.busy,
                 look = Look.FILLED,
             ) {
-                comments.send(sent)
+                comments.send(waitForEnd, sent)
             }
     }
 }

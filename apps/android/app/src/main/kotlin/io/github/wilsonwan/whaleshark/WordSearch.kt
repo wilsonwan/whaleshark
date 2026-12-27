@@ -25,14 +25,6 @@ private val typing = 250.milliseconds
 private val slow = 800.milliseconds
 private val retry = 2.seconds
 
-internal data class SearchedComputer(
-    val id: String,
-    val name: String,
-    val sessions: MachineSessions,
-    val connection: Connected,
-    val project: String?,
-)
-
 /** A place in a conversation where the words are. */
 internal data class InsideRow(val home: HomeRow, val place: FoundPlace) {
     val key
@@ -51,115 +43,83 @@ private data class Found(
     val complete: Boolean = true,
 )
 
-private typealias Question = Pair<SearchedComputer, Part>
-
-/** What the connected computers find beyond the sessions that the phone already has. */
 @Stable
-internal class WordSearch {
-    private val answers = mutableStateMapOf<Pair<String, Part>, Found>()
-    private var waiting by mutableStateOf(emptyList<Question>())
-    private var late by mutableStateOf(false)
-    private var answered by mutableStateOf("")
+internal class SearchedComputer(
+    val id: String,
+    val name: String,
+    private val sessions: MachineSessions,
+    private val connection: Connected,
+    private val project: String?,
+) {
+    private val answers = mutableStateMapOf<Part, Found>()
+    var answered by mutableStateOf("")
+        private set
 
-    /** Whether every computer has answered for [words]. */
-    fun done(words: String) = words == answered
+    var late by mutableStateOf(false)
+        private set
 
-    /** What is missing from the answers, for the person to read. */
-    val notes: List<String>
-        get() {
-            fun on(names: List<String>) = names.distinct().joinToString()
-            val slow = if (late) waiting.map { it.first.name } else emptyList()
-            val asked = names.filter { (id) -> id in shownIds }
-            val failed = asked.filter { (id) ->
-                Part.entries.any { answers[id to it]?.failed == true }
-            }
-            val reading = asked.filter { (id) -> answers[id to Part.INSIDE]?.complete == false }
-            return listOfNotNull(
-                slow.ifEmpty { null }?.let { "Searching on ${on(it)}…" },
-                failed
-                    .ifEmpty { null }
-                    ?.let { "Could not search everything on ${on(it.values.toList())}" },
-                reading
-                    .ifEmpty { null }
-                    ?.let {
-                        "Older conversations on ${on(it.values.toList())} are still being read"
-                    },
-            )
-        }
+    val failed
+        get() = answers.values.any { it.failed }
 
-    private var names by mutableStateOf(emptyMap<String, String>())
-    private val shownIds
-        get() = answers.keys.mapTo(HashSet()) { it.first }
+    val reading
+        get() = answers[Part.INSIDE]?.complete == false
 
-    /**
-     * Asks each of the [computers] by itself, so that a slow one holds up no other. What was found
-     * for earlier words stays until the new answer comes, or until it takes long.
-     */
-    suspend fun look(words: String, computers: List<SearchedComputer>) {
+    val archived
+        get() = answers[Part.ARCHIVED]?.sessions.orEmpty()
+
+    val places
+        get() = answers[Part.INSIDE]?.places.orEmpty()
+
+    suspend fun look(words: String) {
+        answered = ""
         late = false
-        waiting = emptyList()
-        names = computers.associate { it.id to it.name }
-        answers.keys.retainAll { it.first in names }
-        if (words.isEmpty()) {
-            answers.clear()
-            for (computer in computers) computer.sessions.archives.hold(emptyList())
-        }
-        if (words.isEmpty() || computers.isEmpty()) {
-            answered = words
-            return
-        }
         delay(typing)
-        waiting = computers.flatMap { computer ->
-            Part.entries
-                .filter {
-                    it != Part.INSIDE || CONVERSATION_SEARCH in computer.connection.features
-                }
-                .map { computer to it }
-        }
+        val waiting =
+            Part.entries.filterTo(mutableSetOf()) {
+                it != Part.INSIDE || CONVERSATION_SEARCH in connection.features
+            }
         coroutineScope {
             val clock = launch {
                 delay(slow)
                 late = true
-                for ((computer, part) in waiting) answers.remove(computer.id to part)
+                for (part in waiting) answers.remove(part)
             }
-            for (question in waiting) launch {
-                val directory = question.first.sessions.link.directory.snapshot
+            for (part in waiting.toList()) launch {
+                val directory = sessions.link.directory.snapshot
                 val revisions = directory.map {
                     val archive =
-                        if (question.second == Part.ARCHIVED) it.reset to it.archiveRevision
-                        else null
+                        if (part == Part.ARCHIVED) it.reset to it.archiveRevision else null
                     it.deletionRevision to archive
                 }
                 var revision = revisions.first()
-                var found = question.update(words)
-                waiting -= question
+                var found = part.update(words)
+                waiting -= part
                 if (waiting.isEmpty()) {
                     clock.cancel()
+                    late = false
                     answered = words
                 }
                 while (true) {
                     if (!found.complete) delay(retry)
                     val next = revisions.first { !found.complete || it != revision }
-                    found = question.update(words, found.takeIf { next.first == revision.first })
+                    found = part.update(words, found.takeIf { next.first == revision.first })
                     revision = next
                 }
             }
         }
     }
 
-    private suspend fun Question.update(words: String, previous: Found? = null): Found {
-        val (computer, part) = this
-        val actions = computer.sessions.actions
+    private suspend fun Part.update(words: String, previous: Found? = null): Found {
         var found =
-            when (part) {
-                Part.ARCHIVED -> computer.searchArchive(words)
+            when (this) {
+                Part.ARCHIVED -> searchArchive(words)
                 Part.INSIDE ->
-                    actions
+                    sessions.actions
                         .searchConversations(
-                            computer.connection,
+                            connection,
                             words,
-                            computer.project.takeIf {
-                                PROJECT_CONVERSATION_SEARCH in computer.connection.features
+                            project.takeIf {
+                                PROJECT_CONVERSATION_SEARCH in connection.features
                             },
                         )
                         .found {
@@ -167,15 +127,15 @@ internal class WordSearch {
                         }
             }
         if (found.failed && previous != null) {
-            if (part == Part.INSIDE) return previous
+            if (this == Part.INSIDE) return previous
             found = previous.copy(failed = true)
         }
-        answers[computer.id to part] = found
-        computer.hold()
+        answers[this] = found
+        hold()
         return found
     }
 
-    private suspend fun SearchedComputer.searchArchive(words: String): Found {
+    private suspend fun searchArchive(words: String): Found {
         val matches = mutableListOf<Entity>()
         var before: ArchivePlace? = null
         do {
@@ -201,8 +161,8 @@ internal class WordSearch {
             is SessionResult.Failure -> Found(failed = true)
         }
 
-    private fun SearchedComputer.hold() {
-        val archived = sessions(id).values.filter { it.archived }
+    private fun hold() {
+        val archived = matches().values.filter { it.archived }
         sessions.archives.hold(archived.map { it.id })
         val directory = sessions.link.directory
         val snapshot = directory.snapshot.value
@@ -214,17 +174,41 @@ internal class WordSearch {
         )
     }
 
-    private fun sessions(id: String) =
+    fun matches() =
         Part.entries
-            .flatMap { answers[id to it]?.sessions.orEmpty() }
+            .flatMap { answers[it]?.sessions.orEmpty() }
             .sortedBy { it.seq }
             .associateBy { it.id }
+}
+
+/** What the connected computers find beyond the sessions that the phone already has. */
+@Stable
+internal class WordSearch(computers: List<SearchedComputer>) {
+    private val byId = computers.associateBy { it.id }
+
+    fun done(words: String) = byId.values.all { it.answered == words }
+
+    val notes: List<String>
+        get() {
+            fun names(include: (SearchedComputer) -> Boolean) =
+                byId.values
+                    .filter(include)
+                    .map { it.name }
+                    .distinct()
+                    .ifEmpty { null }
+                    ?.joinToString()
+            return listOfNotNull(
+                names { it.late }?.let { "Searching on $it…" },
+                names { it.failed }?.let { "Could not search everything on $it" },
+                names { it.reading }?.let { "Older conversations on $it are still being read" },
+            )
+        }
 
     /** The archived sessions with the words in their title, the last active first. */
     fun archived(sources: List<HomeSource>, filter: HomeFilter): List<HomeRow> =
         sources
             .flatMap { source ->
-                answers[source.id to Part.ARCHIVED]?.sessions.orEmpty().mapNotNull {
+                byId[source.id]?.archived.orEmpty().mapNotNull {
                     source.row(it, filter)?.takeIf { row -> row.row.session.archivedAt != null }
                 }
             }
@@ -234,8 +218,9 @@ internal class WordSearch {
     fun inside(sources: List<HomeSource>, filter: HomeFilter): List<InsideRow> =
         sources
             .flatMap { source ->
-                val sessions = sessions(source.id)
-                answers[source.id to Part.INSIDE]?.places.orEmpty().mapNotNull { place ->
+                val computer = byId[source.id] ?: return@flatMap emptyList()
+                val sessions = computer.matches()
+                computer.places.mapNotNull { place ->
                     val row = sessions[place.session]?.let { source.row(it, filter) }
                     row?.let { InsideRow(it, place) }
                 }
@@ -272,19 +257,21 @@ internal fun rememberWordSearch(
     sources: List<HomeSource>,
     filter: HomeFilter,
 ): WordSearch {
-    val search = remember(filter) { WordSearch() }
     val computers = sources.mapNotNull { source ->
+        if (words.isEmpty()) return@mapNotNull null
         val connection = source.connected ?: return@mapNotNull null
-        SearchedComputer(
-            source.id,
-            source.name,
-            source.sessions ?: return@mapNotNull null,
-            connection,
-            filter.project?.places?.get(source.id),
-        )
+        val sessions = source.sessions ?: return@mapNotNull null
+        val project = filter.project?.places?.get(source.id)
+        key(source.id, source.name, sessions, connection, project) {
+            val computer = remember {
+                SearchedComputer(source.id, source.name, sessions, connection, project)
+            }
+            DisposableEffect(Unit) { onDispose { sessions.archives.hold(emptyList()) } }
+            LaunchedEffect(words) { computer.look(words) }
+            computer
+        }
     }
-    LaunchedEffect(search, words, computers) { search.look(words, computers) }
-    return search
+    return remember(computers) { WordSearch(computers) }
 }
 
 @Composable

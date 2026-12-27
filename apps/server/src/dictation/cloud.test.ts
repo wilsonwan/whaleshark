@@ -404,6 +404,21 @@ test("withdrawal while the detector loads drops queued audio even after a new gr
   expect(server.requests).toBe(0);
 });
 
+test("recordings replace the full heard spelling and keep surrounding punctuation", async () => {
+  const { client, start } = await world((req, res) => {
+    req.resume();
+    res.end('{"text":"Use C++, then (.NET)."}');
+  });
+  client.call("dictation.addTerm", { project: null, term: "C", heardAs: [] });
+  client.call("dictation.addTerm", { project: null, term: "CPP", heardAs: ["C++"] });
+  client.call("dictation.addTerm", { project: null, term: "dotnet", heardAs: [".NET"] });
+  const session = start();
+  session.send(firstPiece);
+  session.finish();
+  await session.untilEnded();
+  expect(session.pieces()).toEqual(["Use CPP, then (dotnet)."]);
+});
+
 test("recordings correct provider text locally without sending the stored terms", async () => {
   let body = "";
   const { client, start } = await world(

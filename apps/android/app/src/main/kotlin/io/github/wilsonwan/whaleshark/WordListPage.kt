@@ -96,8 +96,9 @@ private class Words(
             .filter { it.project == project }
             .collectLatest { read() }
 
-    fun forget() {
+    fun edit(entry: WordListTerm?): Editing {
         failure = null
+        return Editing(sessions.machineId, project, entry)
     }
 
     fun forgetDeleted() {
@@ -163,7 +164,7 @@ private fun rememberWords(machine: Machine?, project: String?): Words? {
 }
 
 /** What the sheet of a word is open for. A new word has no [entry]. */
-private class Editing(val entry: WordListTerm?) {
+private class Editing(val computer: String, val project: String?, val entry: WordListTerm?) {
     var term by mutableStateOf(entry?.term.orEmpty())
     val heardAs = entry?.heardAs.orEmpty().toMutableStateList()
     var checked by mutableStateOf(false)
@@ -177,16 +178,22 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
     var computer by rememberSaveable { mutableStateOf(machine?.entry?.id) }
     var project by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
-    val shown = able.find { it.entry.id == computer } ?: able.firstOrNull()
+    var editing by retain { mutableStateOf<Editing?>(null) }
+    val draft = editing
+    val shown =
+        if (draft != null) able.find { it.entry.id == draft.computer }
+        else able.find { it.entry.id == computer } ?: able.firstOrNull()
     val projects =
         shown
             ?.let {
                 key(it.entry.id) { it.directory().orderedFolders(it.state() as? Connected) }
             }
             .orEmpty()
-    val chosen = projects.find { it.id == project }
-    var editing by retain(shown?.entry?.id, chosen?.id) { mutableStateOf<Editing?>(null) }
-    val words = key(shown?.entry?.id) { rememberWords(shown, chosen?.id) }
+    val selected = if (draft != null) draft.project else project
+    val chosen = projects.find { it.id == selected }
+    val words =
+        if (draft != null && draft.project != chosen?.id) null
+        else key(shown?.entry?.id) { rememberWords(shown, chosen?.id) }
     val terms = words?.terms
     val conflicts =
         remember(terms) {
@@ -209,8 +216,7 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
                         }
                         .takeIf { terms.isNotEmpty() },
                     HeaderAction(LineIcons.plus, "Add a word", "add-word", enabled = !full) {
-                        words.forget()
-                        editing = Editing(null)
+                        editing = words.edit(null)
                     },
                 ),
         search =
@@ -299,16 +305,13 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
                         .takeIf { it.isNotEmpty() }
                         ?.joinToString(prefix = "Heard as ") { "“${it.oneLine()}”" },
                 ) {
-                    words.forget()
-                    editing = Editing(entry)
+                    editing = words.edit(entry)
                 }
             }
         }
-        editing?.let { draft ->
-            if (draft.entry?.id !in conflicts)
-                draft.WordSheet(words) { if (editing === draft) editing = null }
-        }
     }
+    if (draft != null && draft.entry?.id !in conflicts)
+        draft.WordSheet(words?.takeIf { terms != null }) { if (editing === draft) editing = null }
 }
 
 @Composable
@@ -334,14 +337,14 @@ private fun DeletedLine(entry: WordListTerm, words: Words) {
 }
 
 @Composable
-private fun Editing.WordSheet(words: Words, close: () -> Unit) {
+private fun Editing.WordSheet(words: Words?, close: () -> Unit) {
     fun problem(heard: String) =
         spellingProblem(heard)?.words
             ?: SAME_WORD.takeIf { spelling(heard).equals(spelling(term), ignoreCase = true) }
     fun save() {
         checked = true
         if (spellingProblem(term) != null || heardAs.any { problem(it) != null }) return
-        words.save(this, spelling(term), heardAs.map(::spelling), close)
+        words?.save(this, spelling(term), heardAs.map(::spelling), close)
     }
     Sheet(if (entry == null) "Add a word" else "Edit word", close) {
         Column(
@@ -387,7 +390,7 @@ private fun Editing.WordSheet(words: Words, close: () -> Unit) {
                 "Save",
                 "save-word",
                 Modifier.fillMaxWidth(),
-                enabled = !words.saving,
+                enabled = words != null && !words.saving,
                 look = Look.FILLED,
                 onClick = ::save,
             )
@@ -396,10 +399,10 @@ private fun Editing.WordSheet(words: Words, close: () -> Unit) {
                     "Delete",
                     "delete-word",
                     Modifier.fillMaxWidth(),
-                    enabled = !words.saving,
+                    enabled = words != null && !words.saving,
                     look = Look.DANGER,
                 ) {
-                    words.delete(this@WordSheet, close)
+                    words?.delete(this@WordSheet, close)
                 }
         }
     }

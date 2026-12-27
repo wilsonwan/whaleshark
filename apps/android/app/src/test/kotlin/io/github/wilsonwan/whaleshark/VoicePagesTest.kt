@@ -338,6 +338,61 @@ class VoicePagesTest : ShellFixture() {
     }
 
     @Test
+    fun aNewProjectWordStaysOpenAcrossReconnect() = runTest {
+        open("word-list")
+        press("words-list")
+        press("words-list-p")
+        tap("add-word")
+        editAcrossDrop()
+        press("save-word")
+        assertEquals("p", fake.params("dictation.addTerm").single().string("project"))
+    }
+
+    @Test
+    fun anEditStaysOnItsComputerAcrossReconnect() = runTest {
+        terms = listOf(term("t", "Minke"))
+        open("word-list")
+        val other = FakeMachine(backgroundScope, emptyList())
+        other.features = fake.features
+        other.connect()
+        supply(other)
+        val first = shell.machines.value!!.single().entry
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(listOf(first, first.copy(id = "second", name = "Desk")))
+        shell.load()
+        flush()
+        tag("words-computer").assertExists()
+        press("word-t")
+        editAcrossDrop()
+        press("save-word")
+        assertEquals("t", fake.params("dictation.updateTerm").single().string("id"))
+        assertTrue(other.params("dictation.updateTerm").isEmpty())
+    }
+
+    private suspend fun TestScope.editAcrossDrop() {
+        tag("word").performTextReplacement("Beluga")
+        press("add-heard-as")
+        tag("heard-as-0").performTextInput("blue ga")
+        press("add-heard-as")
+        tag("heard-as-1").performTextInput("bell uga")
+        fun checkDraft() {
+            tag("word").assertTextContains("Beluga")
+            tag("heard-as-0").assertTextContains("blue ga")
+            tag("heard-as-1").assertTextContains("bell uga")
+        }
+        fake.drop()
+        flush()
+        checkDraft()
+        tag("save-word").assertIsNotEnabled()
+        if (terms.isNotEmpty()) tag("delete-word").assertIsNotEnabled()
+        fake.connect()
+        flush()
+        checkDraft()
+        tag("save-word").assertIsEnabled()
+        if (terms.isNotEmpty()) tag("delete-word").assertIsEnabled()
+    }
+
+    @Test
     fun savingAWordSurvivesRotation() = runTest {
         open("word-list")
         val held = fake.hold("dictation.addTerm")

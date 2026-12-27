@@ -249,7 +249,7 @@ internal class ProofReview(
     }
 
     /** Sends the notes, or that the person takes the proof when there are none. */
-    fun send(colors: MarkColors, done: () -> Unit) {
+    fun send(colors: MarkColors, waitForEnd: Boolean, done: () -> Unit) {
         if (sending || open != null) return
         val sent = notes
         failure = null
@@ -257,8 +257,8 @@ internal class ProofReview(
         machine.scope.launch {
             failure =
                 try {
-                    if (sent.isEmpty()) deliver(sent, takenMessage(proof.title))
-                    else deliver(sent, colors)
+                    if (sent.isEmpty()) deliver(sent, takenMessage(proof.title), waitForEnd)
+                    else deliver(sent, colors, waitForEnd)
                 } finally {
                     sending = false
                 }
@@ -285,7 +285,11 @@ internal class ProofReview(
         return machine.messageWay(session, "notes")
     }
 
-    private suspend fun deliver(sent: List<WaitingNote>, colors: MarkColors): String? {
+    private suspend fun deliver(
+        sent: List<WaitingNote>,
+        colors: MarkColors,
+        waitForEnd: Boolean,
+    ): String? {
         val way = notesWay()
         if (way !is MessageWay.Open) return (way as MessageWay.Closed).why
         val pictures =
@@ -293,7 +297,7 @@ internal class ProofReview(
         val text = notesMessage(proof.title, sent.map { it.note }, pictures)
         if (text.codePointCount(0, text.length) > ProtocolLimits.MAX_MESSAGE_LENGTH)
             return "The notes are too long for one message. Remove some of them."
-        if (!pictures) return deliver(sent, text)
+        if (!pictures) return deliver(sent, text, waitForEnd)
         if (machine.closing()) return CLOSING
         val files = mutableListOf<Attachment>()
         machine.uploads++
@@ -308,7 +312,7 @@ internal class ProofReview(
         } finally {
             machine.uploads--
         }
-        return deliver(sent, text, files)
+        return deliver(sent, text, waitForEnd, files)
     }
 
     private suspend fun upload(connection: Connected, name: String, file: ByteArray) =
@@ -329,9 +333,13 @@ internal class ProofReview(
     private suspend fun deliver(
         sent: List<WaitingNote>,
         text: String,
+        waitForEnd: Boolean,
         files: List<Attachment> = emptyList(),
     ): String? =
-        when (val way = machine.messageWay(session, if (files.isEmpty()) "answer" else "notes")) {
+        when (
+            val way =
+                machine.messageWay(session, if (files.isEmpty()) "answer" else "notes", waitForEnd)
+        ) {
             is MessageWay.Closed -> way.why
             is MessageWay.Open ->
                 when (

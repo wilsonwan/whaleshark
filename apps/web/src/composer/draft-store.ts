@@ -46,6 +46,7 @@ export interface SavedMessage {
     item: string;
     text: string;
     restoration?: string;
+    command?: string;
     changed?: true;
     offset?: number;
   };
@@ -171,12 +172,13 @@ export function restoreNotes(excerpts: readonly Excerpt[], files: DraftFile[]) {
 }
 
 export function replacedOf(value: unknown): SavedDraft["replaces"] {
-  const { item, text, restoration, changed, offset } = record(value) ?? {};
+  const { item, text, restoration, command, changed, offset } = record(value) ?? {};
   if (typeof item !== "string" || typeof text !== "string") return;
   return {
     item,
     text,
     restoration: string(restoration),
+    command: string(command),
     ...(changed === true && { changed: true }),
     ...(typeof offset === "number" && Number.isSafeInteger(offset) && offset > 0 && { offset }),
   };

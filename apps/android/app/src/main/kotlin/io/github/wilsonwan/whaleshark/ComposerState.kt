@@ -41,6 +41,15 @@ internal enum class SendAction(val label: String, val delivery: Delivery?) {
     SAVE("Save", null),
 }
 
+internal fun SendAction.preferred(connection: Connected?, waitForEnd: Boolean) =
+    if (
+        this == SendAction.STEER &&
+            waitForEnd &&
+            connection?.features?.contains(SavedSettings.FEATURE) == true
+    )
+        SendAction.INSTEAD
+    else this
+
 internal fun EntityData.Session.sendAction(agent: Agent?) =
     when {
         !running -> SendAction.SEND
