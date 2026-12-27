@@ -463,6 +463,36 @@ describe("tool calls", () => {
     ]);
   });
 
+  test("an Edit followed by a Write counts the created file in the added lines", () => {
+    const run = start();
+    run.feed(
+      assistant("m1", [toolUse("t1", "Edit", { file_path: "/p/a.ts" })]),
+      user([toolResult("t1", "ok")], {
+        structuredPatch: [{ oldStart: 1, newStart: 1, lines: ["-old", "+new"] }],
+      }),
+      assistant("m2", [toolUse("t2", "Write", { file_path: "/p/new.ts" })]),
+      user([toolResult("t2", "ok")], {
+        type: "create",
+        content: "export const created = true;\n",
+        structuredPatch: [],
+      }),
+    );
+    const hunks = run.events.flatMap((event) => {
+      if (event.type !== "item-changed") return [];
+      const item = itemContentSchema.parse(event.content);
+      if (item.kind !== "tool" || item.tool.kind !== "edit") return [];
+      return item.tool.changes.flatMap((change) => change.hunks ?? []);
+    });
+    expect(hunks[1]).toEqual({
+      oldStart: 0,
+      newStart: 1,
+      lines: [{ kind: "added", text: "export const created = true;" }],
+    });
+    const lines = hunks.flatMap((hunk) => hunk.lines);
+    expect(lines.filter((line) => line.kind === "added")).toHaveLength(2);
+    expect(lines.filter((line) => line.kind === "removed")).toHaveLength(1);
+  });
+
   test("a Write that creates a file becomes added, one that updates it stays modified, and so does a failed Edit, with no hunks", () => {
     const run = start();
     run.feed(
@@ -472,7 +502,7 @@ describe("tool calls", () => {
         toolUse("t3", "Edit", { file_path: "/p/a.ts" }),
       ]),
       user([toolResult("t1", "ok")], { type: "create", structuredPatch: [] }),
-      user([toolResult("t2", "ok")], { type: "update", structuredPatch: [] }),
+      user([toolResult("t2", "ok")], { type: "update", content: "existing", structuredPatch: [] }),
       user([toolResult("t3", "no match", true)]),
     );
     expect(run.events.slice(3)).toEqual([

@@ -1,4 +1,5 @@
 import { ClaudeCodeBackground } from "./claude-code-background.ts";
+import { diffLines } from "./claude-code-permissions.ts";
 import { boundedId, ClaudeCodeTasks } from "./claude-code-tasks.ts";
 import type { SessionClock } from "./timeline.ts";
 import { ClaudeCodeUsage } from "./claude-code-usage.ts";
@@ -902,7 +903,12 @@ function parseEdit(value: unknown): { created: boolean; hunks: Hunk[] } | undefi
     if (oldStart === undefined || newStart === undefined) return undefined;
     hunks.push({ oldStart, newStart, lines: raw.lines.map(diffLine) });
   }
-  return { created: value.type === "create", hunks };
+  const created = value.type === "create";
+  if (created && hunks.length === 0) {
+    const lines = diffLines("added", text(value.content));
+    if (lines.length > 0) hunks.push({ oldStart: 0, newStart: 1, lines });
+  }
+  return { created, hunks };
 }
 
 function diffLine(line: string): DiffLine {
