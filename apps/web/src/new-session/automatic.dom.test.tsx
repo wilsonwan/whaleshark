@@ -60,10 +60,10 @@ async function start(
           ],
         }),
         "worktrees.bases": () => ({
-          current: { branch: "main", commit: null },
+          current: { branch: "main", commit: "abcdef0" },
           local: [],
-          remote: [],
-          default: { kind: "current" },
+          remote: [{ remote: "origin", branch: "main" }],
+          default: { kind: "remote", remote: "origin", branch: "main" },
           truncated: false,
           omitted: 0,
           defaults: { worktreeByDefault: false, defaultBase: null, copyIgnored: [] },
@@ -111,6 +111,28 @@ test("a new session begins with Automatic and starts on the chosen computer", as
   expect(h.kiln.of("computerLinks.choose")).toEqual([
     expect.objectContaining({ project: "p1", agent: "fake", among: [h.kiln.id, h.lamp.id] }),
   ]);
+});
+
+test("choosing the original computer drops the fetch retry for the automatic choice", async () => {
+  const h = await start();
+  h.answers(() => ({ state: "chosen", computer: h.lamp.id }));
+  const request = h.lamp.server.request.bind(h.lamp.server);
+  const attempts = vi.fn();
+  h.lamp.server.request = async (method, params) => {
+    if (method !== "sessions.start") return request(method, params);
+    attempts(params);
+    return { outcome: "error", code: "fetch_failed", message: "Fetch failed" };
+  };
+  await h.user.click(screen.getByRole("combobox", { name: "Folder or worktree" }));
+  await h.user.click(await screen.findByRole("option", { name: "In a new worktree" }));
+  await h.send("Build it");
+  await screen.findByText("Start without fetching");
+  await h.user.click(h.connection);
+  await h.user.click(await screen.findByRole("option", { name: "Kiln" }));
+  expect(screen.queryByText("Start without fetching")).toBeNull();
+  await h.user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(h.kiln.of("sessions.start")).toHaveLength(1));
+  expect(attempts).toHaveBeenCalledOnce();
 });
 
 test("it says that it waits in line, goes on by itself, and can be stopped", async () => {
