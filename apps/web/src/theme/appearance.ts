@@ -2,7 +2,7 @@ import { colourThemeSchema, savedSettings, type ColourTheme } from "@whaleshark/
 import { useSyncExternalStore } from "react";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import type { DesktopZoom } from "../desktop";
-import { ownKept } from "../saved-settings/kept";
+import { ownKept } from "../saved-settings";
 import { applyColours } from "./colours";
 import { followWindowZoom, windowZooms, zoomWindow } from "./zoom";
 

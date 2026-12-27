@@ -2,7 +2,7 @@ import type { SavedSetting, SettingStamp } from "@whaleshark/protocol";
 import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { ColourThemes } from "../settings/ColourThemes";
+import { ColourThemes } from "../settings";
 import { InStepText } from "../settings";
 import { connectedState, fakeServer, result } from "../test/server";
 import { restoreRealTimers } from "../test/timers";

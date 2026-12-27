@@ -1,4 +1,6 @@
 export {
+  customThemes,
+  saveCustomTheme,
   codeFontLabels,
   codeFonts,
   fontPresetLabels,
@@ -11,5 +13,7 @@ export {
   subscribeAppearance,
   useAppearance,
 } from "./appearance";
+export { chosen, derive, fields, presets } from "./colours";
+export { exportTheme, importTheme } from "./theme-file";
 export { showsDark, subscribeSystem, systemDark, useShowsDark } from "./scheme";
 export { nextZoom, windowZooms, zoomSteps } from "./zoom";
