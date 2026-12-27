@@ -139,6 +139,7 @@ internal fun TerminalScreen(
     var link by remember(shown, canForward) { mutableStateOf<TerminalAddress?>(null) }
     var choosing by remember(shown) { mutableStateOf(false) }
     val runs = shown?.typing == true
+    val typing = runs && shown.ready
     if (choosing && shown != null) {
         TerminalLines({ terminals.read(shown.record) }, awayFrom, { choosing = false }) { text ->
             choosing = false
@@ -205,14 +206,14 @@ internal fun TerminalScreen(
                         shown.drawing.Show(
                             look,
                             shown.kept,
-                            typing = runs,
-                            keyboard = keyboard && runs,
+                            typing = typing,
+                            keyboard = keyboard && typing,
                             TerminalActs(
                                 tapped = {
                                     keyboard = true
                                     shown.take()
                                 },
-                                keyboardShown = { if (!it) keyboard = false },
+                                keyboardShown = { if (!it && typing) keyboard = false },
                                 paste = { shown.paste(context.copiedText()) },
                                 openLink = { link = terminalAddress(it, canForward) },
                             ),
@@ -227,7 +228,7 @@ internal fun TerminalScreen(
         LinkDialog(address.url, open) { link = null }
     }
     shown?.pasting?.let { text ->
-        PasteDialog(text, { shown.paste(text, sure = true) }) { shown.pasting = null }
+        PasteDialog(text, typing, { shown.paste(text, sure = true) }) { shown.pasting = null }
     }
     terminals.closing?.let { record ->
         CloseDialog(record, { terminals.close(record, sure = true) }) { terminals.closing = null }
@@ -385,6 +386,8 @@ private fun Notes(terminals: SessionTerminals, awayFrom: String?) {
                 if (shown == null) "" else " The terminal goes on when the connection is back."
         )
     if (awayFrom != null) return
+    if (shown?.typing == true && !shown.ready && shown.failure == null && terminals.failure == null)
+        Note("Typing paused.")
     terminals.notice?.let { Note(it.marked(), problem = true) }
     if (shown != null)
         terminals.failure?.let {
@@ -453,7 +456,7 @@ private fun ColumnScope.NoTerminal(terminals: SessionTerminals, online: Boolean)
 }
 
 @Composable
-private fun PasteDialog(text: String, paste: () -> Unit, dismiss: () -> Unit) {
+private fun PasteDialog(text: String, enabled: Boolean, paste: () -> Unit, dismiss: () -> Unit) {
     val lines = text.trimEnd('\r', '\n').lines().size
     AlertDialog(
         onDismissRequest = dismiss,
@@ -472,7 +475,13 @@ private fun PasteDialog(text: String, paste: () -> Unit, dismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            Action("Paste", "terminal-paste-confirm", look = Look.FILLED, onClick = paste)
+            Action(
+                "Paste",
+                "terminal-paste-confirm",
+                enabled = enabled,
+                look = Look.FILLED,
+                onClick = paste,
+            )
         },
         dismissButton = { Action("Cancel", "terminal-paste-cancel", onClick = dismiss) },
     )

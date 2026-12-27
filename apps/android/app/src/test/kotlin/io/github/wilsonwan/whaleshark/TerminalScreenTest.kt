@@ -465,6 +465,21 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aPendingPasteWaitsForTheTerminalToReconnect() = runTest {
+        enter()
+        copy("one\ntwo")
+        choose("terminal-paste")
+        fake.drop()
+        settle()
+        tag("terminal-paste-confirm").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tap("terminal-paste-confirm")
+        settle()
+        assertEquals(listOf("one\rtwo"), typed)
+    }
+
+    @Test
     fun severalLinesFromThePhonesKeyboardAskFirstToo() = runTest {
         enter()
         compose.runOnIdle {
@@ -527,6 +542,37 @@ class TerminalScreenTest : ShellFixture() {
         assertTrue(drawing.keyboard)
         assertEquals(before + 1, fake.params("terminals.resize").size)
         assertEquals("50", fake.sent("terminals.resize", "cols").last())
+    }
+
+    @Test
+    fun typingWaitsForTheLastByteAtTheNewWidth() = runTest {
+        enter()
+        choose("terminal-keyboard")
+        settle()
+        assertTrue(drawing.typing)
+        assertTrue(drawing.keyboard)
+        terminals.snapshot = 4
+        compose.runOnIdle { drawing.fits(TerminalSize(40, 30)) }
+        settle()
+        assertFalse(drawing.typing)
+        assertFalse(drawing.keyboard)
+        tag("terminal-note").assertTextEquals("Typing paused.")
+        compose.runOnIdle { drawing.acts.keyboardShown(false) }
+        print("t1", "abc")
+        assertFalse(drawing.typing)
+        assertFalse(drawing.keyboard)
+        compose.runOnIdle { drawing.type("reply") }
+        print("t1", "d")
+        assertTrue(drawing.printed.endsWith("abcd"))
+        assertTrue(drawing.keyboard)
+        assertTrue(drawing.typing)
+        tag("terminal-note").assertDoesNotExist()
+        compose.runOnIdle { drawing.type("x") }
+        settle()
+        assertEquals(listOf("x"), typed)
+        compose.runOnIdle { drawing.acts.keyboardShown(false) }
+        settle()
+        assertFalse(drawing.keyboard)
     }
 
     @Test
