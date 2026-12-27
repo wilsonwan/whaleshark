@@ -883,7 +883,8 @@ internal class GitWork(
         send: suspend () -> SessionResult<T>,
     ): SessionResult<T> {
         sending = repository?.let {
-            SentCommit(it, chosen.map { file -> file.path }.toSet(), text, formMessage)
+            val paths = choosable.filter(::checked).mapTo(mutableSetOf()) { file -> file.path }
+            SentCommit(it, paths, text, formMessage)
         }
         return send()
     }

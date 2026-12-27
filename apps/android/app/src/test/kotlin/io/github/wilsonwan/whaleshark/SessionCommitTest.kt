@@ -1300,6 +1300,25 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun aLostCommitReplyClearsTheMessageWhenOnlyUnstagedFilesRemain() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val unstaged = files.changed("b.kt")
+        files.status =
+            files.status(files.changed("a.kt", staged = "modified", unstaged = null), unstaged)
+        files.after["git.commit"] =
+            files.status(unstaged).with("head" to JsonPrimitive("b".repeat(40)))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        tag("git-problem").assertTextContains("The outcome is unknown", substring = true)
+        fake.connect()
+        settle()
+        assertFalse(exists("git-problem"))
+        tag("git-message").assert(hasText("Add the form").not())
+    }
+
+    @Test
     fun aPullRequestOpenedWhileTheConnectionWasLostTakesTheMessageAlong() = runTest {
         val fake = openList()
         val files = fake.files
