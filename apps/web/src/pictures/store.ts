@@ -4,6 +4,17 @@ export interface PictureRef extends MessagePicture {
   session: string;
 }
 
+type Consumer = {
+  priority: "preview" | "open";
+  receive: (outcome: Outcome<string>) => void;
+};
+
+type Read = {
+  picture: PictureRef;
+  consumers: Set<Consumer>;
+  running: boolean;
+};
+
 const readsAtOnce = 3;
 
 /** How much of the pictures shown last is kept, in characters of their addresses. */
@@ -15,8 +26,7 @@ const keyOf = ({ session, kind, item, id }: PictureRef) =>
 export class Pictures {
   readonly #source: Pick<SessionSource, "readPicture">;
   readonly #kept = new Map<string, string>();
-  readonly #reads = new Map<string, Promise<Outcome<string>>>();
-  readonly #waiting: (() => void)[] = [];
+  readonly #reads = new Map<string, Read>();
   #length = 0;
   #running = 0;
 
@@ -29,35 +39,63 @@ export class Pictures {
     return this.#kept.get(keyOf(picture));
   }
 
-  /** Reads the picture. All who ask at the same time share one read. */
-  read(picture: PictureRef): Promise<Outcome<string>> {
+  /** Shares a running read until the current page returns. Returns the unsubscribe function. */
+  read(picture: PictureRef, priority: Consumer["priority"], receive: Consumer["receive"]) {
     const key = keyOf(picture);
     const known = this.#kept.get(key);
     if (known !== undefined) {
       this.#kept.delete(key);
       this.#kept.set(key, known);
-      return Promise.resolve({ ok: true, value: known });
+      receive({ ok: true, value: known });
+      return () => {};
     }
-    const running = this.#reads.get(key);
-    if (running) return running;
-    const read = this.#load(key, picture).finally(() => this.#reads.delete(key));
-    this.#reads.set(key, read);
-    return read;
+    const consumer = { priority, receive };
+    let read = this.#reads.get(key);
+    if (!read) {
+      read = { picture, consumers: new Set(), running: false };
+      this.#reads.set(key, read);
+    }
+    read.consumers.add(consumer);
+    this.#startNext();
+    return () => {
+      if (read.consumers.delete(consumer) && !read.running && !read.consumers.size)
+        this.#reads.delete(key);
+    };
   }
 
-  async #load(key: string, picture: PictureRef) {
-    if (this.#running >= readsAtOnce)
-      await new Promise<void>((resolve) => this.#waiting.push(resolve));
-    else this.#running++;
+  #startNext() {
+    if (this.#running >= readsAtOnce) return;
+    let next: Read | undefined;
+    for (const read of this.#reads.values()) {
+      if (read.running) continue;
+      next ??= read;
+      if ([...read.consumers].some(({ priority }) => priority === "open")) {
+        next = read;
+        break;
+      }
+    }
+    if (!next) return;
+    this.#running++;
+    void this.#load(next);
+  }
+
+  async #load(read: Read) {
+    const { session, ...named } = read.picture;
+    const key = keyOf(read.picture);
+    read.running = true;
     try {
-      const { session, ...named } = picture;
-      const outcome = await this.#source.readPicture(session, named);
+      const outcome = await this.#source.readPicture(session, named, () => {
+        if (read.consumers.size) return true;
+        this.#reads.delete(key);
+        return false;
+      });
+      if (!read.consumers.size) return;
       if (outcome.ok) this.#keep(key, outcome.value);
-      return outcome;
+      for (const consumer of read.consumers) consumer.receive(outcome);
     } finally {
-      const next = this.#waiting.shift();
-      if (next) next();
-      else this.#running--;
+      if (this.#reads.get(key) === read) this.#reads.delete(key);
+      this.#running--;
+      this.#startNext();
     }
   }
 

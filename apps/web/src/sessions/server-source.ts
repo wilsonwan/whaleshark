@@ -2077,7 +2077,7 @@ export function createServerSource(
         stop?.();
       }
     },
-    readPicture: async (session, { kind, item, id }) => {
+    readPicture: async (session, { kind, item, id }, wanted) => {
       const source: Params<"images.read">["source"] =
         kind === "file"
           ? { kind, session, path: id, version: item }
@@ -2098,6 +2098,7 @@ export function createServerSource(
           },
           (result) => result,
         );
+        if (wanted && !wanted()) return failed("Picture loading stopped.");
         if (!page.ok) return page;
         const { mediaType, version, data, next } = page.value;
         bytes += atob(data);
