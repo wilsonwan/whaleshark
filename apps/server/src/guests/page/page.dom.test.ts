@@ -10,7 +10,7 @@ const id = "AAAAAAAAAAAAAAAA";
 const text = () => document.body.innerText ?? document.body.textContent;
 const shown = (name: string) => document.getElementById(name) as HTMLElement;
 
-type Reply = { status: number; body?: string | ReadableStream<Uint8Array> };
+type Reply = { status: number; delay?: number; body?: string | ReadableStream<Uint8Array> };
 let replies: Record<string, Reply[]>;
 let asked: { path: string; body: Record<string, unknown> }[];
 
@@ -33,6 +33,7 @@ beforeEach(() => {
       asked.push({ path, body: JSON.parse(init.body) as Record<string, unknown> });
       const reply = replies[path]?.shift();
       if (!reply) throw new TypeError("Failed to fetch");
+      if (reply.delay) await new Promise((resolve) => setTimeout(resolve, reply.delay));
       if (reply.body instanceof ReadableStream) {
         const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         reply.body.pipeTo(writable, init.signal ? { signal: init.signal } : {}).catch(() => {});
@@ -333,14 +334,71 @@ test("without a connection it asks again from where it was, and forgets what it 
   expect(shown("title").textContent).toBe("");
 });
 
-test("earlier items are put before the others", async () => {
-  const page = back();
-  page.take(
+test("a late update after a minute offline is replaced with a fresh conversation", async () => {
+  const live = stream();
+  const fresh = stream();
+  replies.watch = [{ status: 200, body: live.readable }];
+  void back().begin();
+  await live.say(start());
+  await live.end();
+  await vi.advanceTimersByTimeAsync(54_000);
+  replies.watch = [
+    { status: 200, delay: 6000, body: `${JSON.stringify(start({ fresh: false, items: [] }))}\n` },
+    { status: 200, body: fresh.readable },
+  ];
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(asked.at(-1)?.body).toEqual({ id, key, copy: "one", rev: 2 });
+  expect(shown("items").textContent).toBe("Fly itDone");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(shown("items").children).toHaveLength(0);
+  expect(shown("message").textContent).toContain("Trying again");
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(asked.at(-1)?.body).toEqual({ id, key, rev: 0 });
+  await fresh.say(start());
+  expect(shown("items").textContent).toBe("Fly itDone");
+  expect(shown("message").hidden).toBe(true);
+});
+
+test("a late failure to load earlier items cannot change a restored copy", async () => {
+  const live = stream();
+  const fresh = stream();
+  const older = shown("older") as HTMLButtonElement;
+  replies.watch = [{ status: 200, body: live.readable }];
+  replies.older = [
+    { status: 502, delay: 70_000 },
+    { status: 200, delay: 10_000, body: JSON.stringify({ items: [], older: false }) },
+  ];
+  void back().begin();
+  await live.say(start({ older: true }));
+  older.click();
+  await live.end();
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(shown("items").children).toHaveLength(0);
+  replies.watch = [{ status: 200, body: fresh.readable }];
+  await vi.advanceTimersByTimeAsync(5000);
+  await fresh.say(start({ older: true }));
+  expect(shown("items").textContent).toBe("Fly itDone");
+  older.click();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(older.textContent).toBe("Show earlier");
+  expect(older.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(older.hidden).toBe(true);
+});
+
+test("earlier items load on retry while the live connection stays quiet", async () => {
+  const live = stream();
+  replies.watch = [{ status: 200, body: live.readable }];
+  void back().begin();
+  await live.say(
     start({
       older: true,
       items: [{ n: 5, rev: 5, kind: "step", text: "e", state: "done" }],
-    }) as never,
+    }),
   );
+  shown("older").click();
+  await live.say({ kind: "alive" });
+  expect(shown("older").textContent).toBe("Try loading earlier messages again");
   expect(shown("older").hidden).toBe(false);
   replies.older = [
     {
@@ -353,7 +411,9 @@ test("earlier items are put before the others", async () => {
   ];
   shown("older").click();
   await vi.advanceTimersByTimeAsync(10);
-  expect(asked[0]?.body).toEqual({ id, key, before: 5 });
+  expect(asked.at(-1)?.body).toEqual({ id, key, before: 5 });
+  expect(shown("message").hidden).toBe(true);
+  expect(shown("older").textContent).toBe("Show earlier");
   expect(shown("items").textContent).toBe("34e");
   expect(shown("older").hidden).toBe(true);
 });

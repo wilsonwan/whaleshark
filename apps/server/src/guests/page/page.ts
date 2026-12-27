@@ -136,6 +136,7 @@ export class Page {
   readonly #title = part("title", HTMLHeadingElement);
   readonly #main = part("main", HTMLElement);
   readonly #older = part("older", HTMLButtonElement);
+  readonly #olderLabel = this.#older.textContent;
   readonly #items = part("items", HTMLElement);
   readonly #message = part("message", HTMLElement);
   readonly #down = part("down", HTMLButtonElement);
@@ -162,6 +163,7 @@ export class Page {
   #forget: ReturnType<typeof setTimeout> | undefined;
   #expiry: ReturnType<typeof setTimeout> | undefined;
   #reading: AbortController | undefined;
+  #loadingOlder: AbortController | undefined;
 
   constructor(fragment: string) {
     const [id = "", secret] = fragment.replace(/^#/, "").split(".");
@@ -251,6 +253,7 @@ export class Page {
     let silent = setTimeout(() => reading.abort(), silentMs);
     try {
       const reply = await this.#post("watch", body, reading.signal);
+      if (body.copy !== this.#copy || body.rev !== this.#rev) return true;
       if (reply.status === 429) {
         this.#say("This link is open in three places already. Close one of them to watch here.");
         return false;
@@ -287,11 +290,7 @@ export class Page {
         this.#copy = line.copy;
         this.#rev = line.rev;
         this.#name(line.title);
-        if (line.fresh) {
-          this.#shown.clear();
-          this.#items.replaceChildren();
-          this.#older.hidden = !line.older;
-        }
+        if (line.fresh) this.#resetItems(line.older);
         this.#quiet.hidden = false;
         this.#form.hidden = !line.suggest;
         this.#endAt(line.until, Date.now() + line.left);
@@ -331,14 +330,21 @@ export class Page {
     this.#say(why);
     clearTimeout(this.#expiry);
     clearTimeout(this.#forget);
-    this.#reading?.abort();
+  }
+
+  #resetItems(older: boolean): void {
+    this.#loadingOlder?.abort();
+    this.#older.disabled = false;
+    this.#older.textContent = this.#olderLabel;
+    this.#older.hidden = !older;
+    this.#shown.clear();
+    this.#items.replaceChildren();
   }
 
   #clear(): void {
-    this.#shown.clear();
-    this.#items.replaceChildren();
+    this.#reading?.abort();
+    this.#resetItems(false);
     this.#away.hidden = true;
-    this.#older.hidden = true;
     this.#down.hidden = true;
     this.#copy = undefined;
     this.#rev = 0;
@@ -420,22 +426,24 @@ export class Page {
 
   async #showOlder(): Promise<void> {
     const before = Math.min(...this.#shown.keys());
-    const copy = this.#copy;
+    const loading = new AbortController();
+    this.#loadingOlder = loading;
     this.#older.disabled = true;
     try {
-      const reply = await this.#post("older", { before });
+      const reply = await this.#post("older", { before }, loading.signal);
       if (!reply.ok) return;
       const page = (await reply.json()) as { items: Item[]; older: boolean };
-      if (this.#ended || copy !== this.#copy) return;
+      if (loading.signal.aborted) return;
       const { scrollHeight, scrollTop } = this.#main;
       this.#atBottom = false;
       this.#put(page.items);
+      this.#older.textContent = this.#olderLabel;
       this.#older.hidden = !page.older;
       this.#main.scrollTop = scrollTop + this.#main.scrollHeight - scrollHeight;
     } catch {
-      this.#say(lostText);
+      if (!loading.signal.aborted) this.#older.textContent = "Try loading earlier messages again";
     } finally {
-      this.#older.disabled = false;
+      if (!loading.signal.aborted) this.#older.disabled = false;
     }
   }
 

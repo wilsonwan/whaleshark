@@ -32,6 +32,9 @@ choose **New link**. The old one then ends. There can be ten links at one time.
 - One line for each step, such as "Ran a command" or "Edited src/kite.ts". A line can have the name of a
   file in the folder, but never what is in the file, the command or its output.
 
+In a long conversation, guests can press **Show earlier** to see older messages. If those messages
+fail to load, they can press the same button to try again.
+
 A guest cannot write, answer a question, open a file or see another session.
 
 Whaleshark hides the secrets it can recognise. That is a help and not a promise: look at what the
