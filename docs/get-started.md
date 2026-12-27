@@ -175,6 +175,9 @@ brings the folder to a computer that does not have it yet.
 4. If Whaleshark asks **Trust this folder?**, press **Trust** only if you know where the folder
    comes from. A trusted folder may run its own agent settings and tools, and tell agents what to do.
 
+On the web and desktop, you can open another conversation and come back to **New session**.
+Your unfinished message keeps its folder.
+
 Already started in a terminal? On **New session**, choose the computer and press
 [**Continue from the command line**](working-in-a-session.md#continue-from-the-command-line).
 On your phone, it’s below the message box.

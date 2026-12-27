@@ -82,7 +82,6 @@ composer/drafts.ts <- new-session/memory.ts
 composer/drafts.ts <- new-session/propose.ts
 composer/drafts.ts <- new-session/start.ts
 composer/drafts.ts <- permissions/ModePicker.tsx
-composer/drafts.ts <- projects/Clones.dom.test.tsx
 composer/drafts.ts <- start/GettingStarted.tsx
 composer/drafts.ts <- terminals/TerminalPane.tsx
 composer/drafts.ts <- terminals/context.tsx
@@ -611,7 +610,6 @@ new-session/memory.ts <- forge/Forge.dom.test.tsx
 new-session/memory.ts <- forge/Start.tsx
 new-session/memory.ts <- machines/memory.ts
 new-session/memory.ts <- machines/workspace.dom.test.tsx
-new-session/memory.ts <- projects/Clones.dom.test.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
 new-session/memory.ts <- shell/SessionView.tsx

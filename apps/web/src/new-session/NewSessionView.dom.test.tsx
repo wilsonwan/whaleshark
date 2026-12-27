@@ -203,13 +203,14 @@ describe("opening the New session view", () => {
   });
 
   test("Whaleshark returns home with the unsent draft, the sidebar button and Ctrl+N show it with the composer focused, and Back returns to the session", async () => {
-    const { user } = start({ sessions: [session("s1", { title: "Fix it" })] });
+    const { user } = start({ sessions: [session("s1", { title: "Fix it", project: "p2" })] });
     await user.type(field(), "Unsent");
     await show({ kind: "session", id: "s1" });
     expect(newSessionView()).toBeNull();
     await user.click(sidebarButton("Whaleshark"));
     expect(newSessionView()).toBeTruthy();
     expect(field().value).toBe("Unsent");
+    expect(projectPicker().textContent).toContain("alpha");
     await waitFor(() => expect(document.activeElement).toBe(field()));
     await show({ kind: "session", id: "s1" });
     await user.click(sidebarButton("New session"));
@@ -776,6 +777,29 @@ describe("choosing the machine", () => {
     await chooseModel(user, /^Sample small/);
     expect(screen.queryByText(/is not on build-linux/)).toBeNull();
   });
+
+  test.each(["current", "saved"])(
+    "visiting another folder keeps the %s computer's draft in its own folder",
+    async (computer) => {
+      const { remote, local, there, user } = await sample();
+      await remote();
+      await user.click(picker("Folder"));
+      await user.click(await screen.findByRole("option", { name: "whaleshark" }));
+      write("Keep this here");
+      if (computer === "saved") await local();
+      await show({ kind: "session", id: build + "/s02" });
+      await user.keyboard("{Control>}n{/Control}");
+      if (computer === "saved") await remote();
+      expect(message().value).toBe("Keep this here");
+      const start = vi.spyOn(there, "startSession");
+      await user.click(send());
+      await waitFor(() =>
+        expect(start).toHaveBeenCalledWith(
+          expect.objectContaining({ project: build + "/whaleshark", text: "Keep this here" }),
+        ),
+      );
+    },
+  );
 
   test("a shared pin leads the remote folder picker and chooses the copy on that computer", async () => {
     writeSavedSetting("sidebar.pinnedFolders", ["shared:github.com/acme/whaleshark"]);
