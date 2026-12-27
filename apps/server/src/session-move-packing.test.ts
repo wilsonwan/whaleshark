@@ -932,6 +932,73 @@ test("checkout permissions respect the umask", async () => {
     expect(statSync(join(folder, path)).mode & 0o777).toBe(mode & ~process.umask());
 });
 
+test("without code starts at the latest default branch commit even when the clone is behind", async () => {
+  write(source, "file", "updated");
+  commitAll(env, source);
+  const tree = (await roundTrip(false)).worktree!;
+  expect(git(env, tree.folder, "rev-parse", "HEAD")).toBe(git(env, source, "rev-parse", "HEAD"));
+  expect(readFileSync(join(tree.folder, "file"), "utf8")).toBe("updated");
+});
+
+function partialClone(filter: string) {
+  const partial = join(root, "partial");
+  git(env, source, "config", "uploadpack.allowFilter", "true");
+  git(env, root, "clone", "--filter=" + filter, "file://" + source, partial);
+  b.projectFolder = () => partial;
+  b.db.prepare("UPDATE projects SET path=?").run(partial);
+  return partial;
+}
+
+test.each([
+  ["blob:none", false],
+  ["blob:none", true],
+  ["tree:0", true],
+] as const)(
+  "without code gets missing files in a partial clone (%s, already fetched %s)",
+  async (filter, fetched) => {
+    const partial = partialClone(filter);
+    write(source, "dir/file", "updated");
+    commitAll(env, source);
+    if (fetched) git(env, partial, "fetch", "origin");
+    const tree = (await roundTrip(false)).worktree!;
+    expect(readFileSync(join(tree.folder, "dir/file"), "utf8")).toBe("updated");
+  },
+);
+
+test.each(["ls-remote", "fetch"])(
+  "without code reports a default branch problem when %s times out",
+  async (operation) => {
+    write(source, "file", "updated");
+    commitAll(env, source);
+    const run = b.git;
+    b.git = (command) =>
+      run(command.args[0] === operation ? { ...command, startedAt: 0 } : command);
+    await expect(roundTrip(false)).rejects.toMatchObject({
+      kind: "default_branch",
+      message: expect.stringContaining("default branch"),
+    });
+  },
+);
+
+test.each(["commit", "blob"])(
+  "without code stops if a missing %s cannot be fetched",
+  async (missing) => {
+    const destination = missing === "blob" ? partialClone("blob:none") : target;
+    write(source, "file", "updated");
+    commitAll(env, source);
+    if (missing === "blob") git(env, destination, "fetch", "origin");
+    const run = b.git;
+    b.git = async (command) => {
+      const result = await run(command);
+      if (command.args.includes("ls-remote"))
+        git(env, destination, "remote", "set-url", "origin", join(root, "missing"));
+      return result;
+    };
+    await expect(roundTrip(false)).rejects.toMatchObject({ kind: "default_branch" });
+    expect(git(env, destination, "branch", "--list", "session")).toBe("");
+  },
+);
+
 test.each(["main", "-d"])(
   "without code follows a changed default with cached remote HEAD %s",
   async (cached) => {
@@ -980,6 +1047,16 @@ test("without code checks out the destination's submodules uninitialized", async
   expect(readFileSync(join(folder, ".gitmodules"), "utf8")).toContain("lib");
   expect(git(env, folder, "ls-files", "-s", "lib")).toContain("160000");
   expect(git(env, folder, "status", "--porcelain")).toBe("");
+});
+
+test("without code follows the remote even when the destination has no commits yet", async () => {
+  const empty = join(root, "empty");
+  initRepository(env, empty);
+  git(env, empty, "remote", "add", "origin", source);
+  b.projectFolder = () => empty;
+  b.db.prepare("UPDATE projects SET path=?").run(empty);
+  const tree = (await roundTrip(false)).worktree!;
+  expect(git(env, tree.folder, "rev-parse", "HEAD")).toBe(git(env, source, "rev-parse", "HEAD"));
 });
 
 test("without code isolates an empty destination from uncommitted files", async () => {

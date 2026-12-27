@@ -30,7 +30,8 @@ The notice stays there until you edit the message or dismiss it.
 
 In a Git project you get a new worktree. It has your commits, staged and unstaged changes and new
 files. The branch keeps its name if it is free. Nothing is pushed. Files Git ignores, such as
-`.env`, stay behind. If you leave out the code, you start from the remote’s default branch instead.
+`.env`, stay behind. If you leave out the code, you start at the latest commit on the remote’s
+default branch. If the other computer can’t get that commit, the move stops.
 Outside Git you start in the project folder already there.
 
 ## What stays
