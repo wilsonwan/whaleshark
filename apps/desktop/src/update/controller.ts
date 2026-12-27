@@ -60,6 +60,7 @@ export class Updates {
   private wake?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
   private starting = true;
+  private manualCheckPending = false;
   readonly pending: boolean;
 
   constructor(options: Options) {
@@ -121,7 +122,10 @@ export class Updates {
       }
     } finally {
       this.starting = false;
-      this.restore();
+      if (this.manualCheckPending) {
+        this.manualCheckPending = false;
+        void this.check();
+      } else this.restore();
       if (!this.timer) this.tick();
     }
     return this.state.problem !== "interrupted";
@@ -214,7 +218,11 @@ export class Updates {
   }
 
   async check(automatic = false) {
-    if (this.starting || this.stopped || this.checkAbort || this.attempt) return;
+    if (this.stopped || this.checkAbort || this.attempt) return;
+    if (this.starting) {
+      if (!automatic) this.manualCheckPending = true;
+      return;
+    }
     const { store, feed, version } = this.options;
     if (automatic) {
       if (!this.state.automatic || this.state.problem === "storage") return;
