@@ -268,7 +268,7 @@ internal fun HomePane(
                     RowFailure(source.sessions?.rowActions)
                 }
                 if (search == null) FilterChips(sources, filter, actions.filter)
-                notice()
+                ListNotices(notice)
                 if (opening) SlimText("Opening the session…")
                 Box(Modifier.weight(1f).testTag("home").endsAboveUndo()) {
                     if (list.all.isEmpty() && archived.isEmpty() && inside.isEmpty()) {
@@ -379,6 +379,15 @@ private fun StayAtTop(state: LazyListState, first: String?) {
         Snapshot.withoutReadObservation {
             if (state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0)
                 state.requestScrollToItem(0)
+        }
+    }
+}
+
+@Composable
+internal fun ListNotices(content: @Composable () -> Unit) {
+    BoxWithConstraints {
+        Column(Modifier.heightIn(max = maxHeight / 2).verticalScroll(rememberScrollState())) {
+            content()
         }
     }
 }

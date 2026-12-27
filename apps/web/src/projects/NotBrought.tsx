@@ -3,6 +3,7 @@ import { ready, useClones, useConnection, useSource } from "../sessions";
 import { cx } from "../ui/classes";
 import { isBroughtBy, useBringing } from "./bringing";
 import { BringingState } from "./BringingState";
+import { useFollowedClones } from "./followed-clones";
 
 /** The projects that the source's computer did not get, apart from clones, which show themselves. */
 export function NotBrought({ className }: { className?: string }) {
@@ -10,7 +11,10 @@ export function NotBrought({ className }: { className?: string }) {
   const name = useMachineName();
   const isReady = ready(useConnection());
   const { clones, dismissed } = useClones();
-  const failed = clones.filter(({ state, id }) => state === "failed" && !dismissed.has(id));
+  const { seen } = useFollowedClones();
+  const failed = clones.filter(
+    ({ state, id }) => state === "failed" && seen.has(id) && !dismissed.has(id),
+  );
   return useBringing()
     .filter(
       (entry) =>

@@ -9,7 +9,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { ready } from "../sessions";
-import { openAddProject, openSettings } from "../shell";
+import { closeSettings, openAddProject, openSettings } from "../shell";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { chooseScope } from "../settings";
 import { createWorkspace, renderApp } from "../test/app";
@@ -42,7 +42,12 @@ const project = (id: string, name: string, data: object = {}): Entity => ({
 });
 
 /** An app that knows the computers office, laptop and shelf, of which shelf is off. */
-async function start({ office = [] as Entity[], laptop = [] as Entity[], relocate = false } = {}) {
+async function start({
+  office = [] as Entity[],
+  laptop = [] as Entity[],
+  relocate = false,
+  controlClones = false,
+} = {}) {
   resetAlsoOn();
   const states = [
     connectedState(1, "1", features),
@@ -54,8 +59,8 @@ async function start({ office = [] as Entity[], laptop = [] as Entity[], relocat
     sshSummary(forgeId, "laptop", undefined, { state: states[1] }),
     sshSummary(anvilId, "shelf", off),
   ]);
-  const a = fakeServer(states[0]);
-  const b = fakeServer(states[1]);
+  const a = fakeServer(states[0], controlClones);
+  const b = fakeServer(states[1], controlClones);
   const c = fakeServer(off);
   machines.part.server = (id) => (id === "local" ? a.server : id === forgeId ? b.server : c.server);
   const desktop = { machines: machines.part, server: a.server };
@@ -176,6 +181,27 @@ test("a failure says why at the computer, and Try again asks once more", async (
   expect(page.queryByRole("alert")).toBeNull();
   await user.click(page.getByRole("button", { name: "Cancel" }));
   expect(page.getByRole("button", { name: "Add atlas on laptop" })).toBeTruthy();
+});
+
+test("reopening without a folder shows the other computer’s failed clone in the sidebar", async () => {
+  const { office, laptop, user } = await start({ controlClones: true });
+  const clone = { ...refused(2), url: address };
+  localStorage.setItem(
+    "whaleshark.projects-to-bring",
+    JSON.stringify([
+      { machine: forgeId, key: atlas.sharedKey, name: "atlas", what: { address }, clone: clone.id },
+    ]),
+  );
+  await act(async () => {
+    office.replyTo("clones.subscribe", result({ clones: [{ ...refused(), url: address }] }));
+    laptop.replyTo("clones.subscribe", result({ clones: [clone] }));
+    closeSettings();
+  });
+  const notice = within(await screen.findByRole("region", { name: "atlas on laptop" }));
+  expect(notice.getByRole("alert").textContent).toBe(clone.message);
+  expect(notice.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  await user.click(notice.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(asked(laptop, "projects.bring")).toEqual([{ address }]));
 });
 
 test("a failed clone that was to bring a project shows once, and is tried again in the way of its computer", async () => {

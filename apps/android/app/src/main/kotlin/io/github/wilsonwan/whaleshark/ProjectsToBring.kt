@@ -32,6 +32,7 @@ internal data class Bringing(
     val way: BringWay,
     /** Why it did not come. It then waits for the person. */
     val failure: BringFailure? = null,
+    val clone: String? = null,
 ) {
     fun isBroughtBy(clone: Clone) = addressKey(clone.url) == key
 }
@@ -45,6 +46,7 @@ internal val BringWay.key
         }
 
 private const val WAITS = "waits "
+private const val CLONES = "clones "
 private const val ALSO_ON = "also-on "
 
 /**
@@ -78,17 +80,22 @@ internal class ProjectsToBring(
         for (machine in machines) put(Bringing(machine, key, name, way))
     }
 
+    fun cloning(entry: Bringing, id: String) = change(entry) { it.copy(clone = id) }
+
     fun again(entry: Bringing) = change(entry) { it.copy(failure = null) }
 
     fun failed(entry: Bringing, failure: BringFailure) =
-        change(entry) { it.copy(failure = failure) }
+        change(entry) { it.copy(failure = failure, clone = null) }
 
     private fun change(entry: Bringing, next: (Bringing) -> Bringing) {
         all.value.find { it.isFor(entry) }?.let { put(next(it)) }
     }
 
     private fun put(entry: Bringing) {
-        waiting.value = all.value.filterNot { it.isFor(entry) } + entry
+        val entries = all.value.toMutableList()
+        val index = entries.indexOfFirst { it.isFor(entry) }
+        if (index < 0) entries.add(entry) else entries[index] = entry
+        waiting.value = entries
         store.save { putString(entry.place, entry.json()) }
     }
 
@@ -108,10 +115,22 @@ internal class ProjectsToBring(
         store.save { putBoolean(ALSO_ON + machine, on) }
     }
 
+    suspend fun pendingClones(machine: String) =
+        store.read { it.getStringSet(CLONES + machine, null) }.orEmpty()
+
+    fun keepClones(machine: String, ids: Set<String>) {
+        store.save {
+            if (ids.isEmpty()) remove(CLONES + machine) else putStringSet(CLONES + machine, ids)
+        }
+    }
+
     fun forget(machine: String) {
         on(machine).forEach(::stop)
         alsoOn = alsoOn - machine
-        store.save { remove(ALSO_ON + machine) }
+        store.save {
+            remove(ALSO_ON + machine)
+            remove(CLONES + machine)
+        }
     }
 }
 
@@ -137,6 +156,7 @@ private fun Bringing.json() = buildJsonObject {
         is BringWay.Address -> put("address", way.url)
         is BringWay.Folder -> put("folder", way.name)
     }
+    clone?.let { put("clone", it) }
     failure?.let {
         put("message", it.message)
         put("code", it.code)
@@ -159,6 +179,7 @@ private fun readBringing(text: String): Bringing? =
                 name,
                 way,
                 stored.text("message")?.let { BringFailure(it, stored.text("code")) },
+                stored.text("clone"),
             )
     } catch (_: IllegalArgumentException) {
         null

@@ -30,6 +30,7 @@ export interface Bringing {
   key: string;
   name: string;
   what: Params<"projects.bring">;
+  clone?: string;
   /** Why it did not come. It then waits for the person. */
   failure?: Failure;
 }
@@ -67,6 +68,7 @@ function readStored(text: string | null): Bringing[] {
         key,
         name,
         what,
+        ...(typeof entry.clone === "string" && { clone: entry.clone }),
         ...(typeof message === "string" && {
           failure: { message, ...(code !== undefined && { code }) },
         }),
@@ -168,7 +170,7 @@ export function bringTo(
 /** Tries once more to bring one that failed. */
 export function bringAgain(entry: Bringing) {
   asked.delete(idOf(entry));
-  change(entry, ({ failure: _failure, ...rest }) => rest);
+  change(entry, ({ failure: _failure, clone: _clone, ...rest }) => rest);
 }
 
 export function stopBringing(entry: Pick<Bringing, "machine" | "key">) {
@@ -235,8 +237,9 @@ async function ask(source: SessionSource, entry: Bringing) {
   if (asked.get(id)?.connection !== connection) return;
   if (outcome.ok) {
     if ("project" in outcome.value) return stopBringing(entry);
-    asked.set(id, { connection, clone: outcome.value.clone });
-    return publish();
+    const { clone } = outcome.value;
+    asked.set(id, { connection, clone });
+    return change(entry, (now) => ({ ...now, clone }));
   }
   const { failure } = outcome;
   if (isLost(failure.message)) return;
@@ -259,11 +262,11 @@ async function ask(source: SessionSource, entry: Bringing) {
 export function goOn(
   source: SessionSource,
   machine: string,
-  clones: readonly Clone[],
+  clones: readonly Clone[] | undefined,
   keys: ReadonlySet<string>,
 ) {
   const connection = connectionOf(source.getConnection());
-  const running = clones.filter(({ state }) => state === "running").length;
+  const running = (clones ?? []).filter(({ state }) => state === "running").length;
   for (const entry of read()) {
     if (entry.machine !== machine) continue;
     if (keys.has(entry.key)) {
@@ -271,15 +274,20 @@ export function goOn(
       continue;
     }
     if (entry.failure) continue;
-    const now = asked.get(idOf(entry));
+    let now = asked.get(idOf(entry));
     if (now?.connection !== connection) {
-      void ask(source, entry);
-      continue;
+      if (entry.clone === undefined) {
+        void ask(source, entry);
+        continue;
+      }
+      now = { connection, clone: entry.clone, isListed: true };
+      asked.set(idOf(entry), now);
     }
     if (now.clone === undefined) {
       if (now.waits && running < maxRunningClones) void ask(source, entry);
       continue;
     }
+    if (!clones) continue;
     const clone = clones.find(({ id }) => id === now.clone);
     if (clone?.state === "failed") {
       const { code, message } = clone;

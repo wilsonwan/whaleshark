@@ -117,8 +117,8 @@ internal fun CloneProgress(state: CloneState.Running) {
 }
 
 /**
- * The clones that run on a computer, and those that failed while the app was open. A project that
- * is brought there tells of its failure itself, and with [apart] of its clone too.
+ * Running clones and failures awaiting a decision. A project that is brought there tells of its
+ * failure itself, and with [apart] of its clone too.
  */
 @Composable
 internal fun CloneNotices(
