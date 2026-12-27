@@ -157,6 +157,7 @@ export function useSuggestions(
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
   const known = useCommands(slash, { agent, target, reports });
   const files = useFiles(target, tooLong ? undefined : query);
+  const loading = slash ? !known : !tooLong && !files;
   const warning =
     !slash && files?.ok && !files.value.complete ? "Not every file was searched." : null;
   const rows: Offer[] = [];
@@ -164,7 +165,7 @@ export function useSuggestions(
   if (slash) {
     if (known) rows.push(...offersOf(known.skills, prompts, known.commands, word.query));
     // Most words with a slash in them are paths, so only a bare / says that there is nothing.
-    if (!rows.length && !word.query)
+    if (loading || (!rows.length && !word.query))
       message = known ? (known.failure ?? "No skills found.") : "Loading…";
   } else if (word) {
     if (files?.ok)
@@ -215,8 +216,8 @@ export function useSuggestions(
     if (!shown || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const row = rows[active];
     if (event.key === "Escape") close();
-    else if (row && (event.key === "Enter" || event.key === "Tab")) {
-      if (!event.repeat) pick(row);
+    else if ((event.key === "Enter" && (row || loading)) || (event.key === "Tab" && row)) {
+      if (row && !event.repeat) pick(row);
     } else if (row && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       setIndex((active + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
     } else return false;

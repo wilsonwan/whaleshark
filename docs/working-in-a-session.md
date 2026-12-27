@@ -66,6 +66,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
+  On the web and desktop, Enter does nothing while the list says “Loading…”. Press Enter when a
+  choice appears to select it, or Escape to close the list.
 - Press **+**, then **Attach files or images** to add a picture or a file.
   On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before

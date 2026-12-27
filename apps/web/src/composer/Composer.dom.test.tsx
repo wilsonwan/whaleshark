@@ -1462,6 +1462,13 @@ describe("suggestions", () => {
     await openSession();
     typeInto("/");
     expect(screen.getByText("Loading…")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(source.send).not.toHaveBeenCalled();
+    typeInto("/rev");
+    await user.keyboard("{Enter}");
+    expect(source.send).not.toHaveBeenCalled();
+    expect(messageField().value).toBe("/rev");
+    expect(screen.getByText("Loading…")).toBeTruthy();
     await user.keyboard("{Escape}");
     typeInto("say /");
     await screen.findByText("No skills found.");
@@ -1475,6 +1482,22 @@ describe("suggestions", () => {
     typeInto("say /");
     await screen.findByRole("option", { name: /review/ });
     expect(screen.queryByText("Cannot list commands")).toBeNull();
+  });
+
+  test("Enter waits for file suggestions before picking a mention", async () => {
+    const { source, user } = startTwo();
+    const result = deferred<Outcome<FilesFindResult>>();
+    const find = vi.spyOn(source, "findFiles").mockReturnValue(result.promise);
+    await openSession();
+    typeInto("Check @comp");
+    await waitFor(() => expect(find).toHaveBeenCalledWith({ session: "a" }, "comp"));
+    await user.keyboard("{Enter}");
+    expect(source.send).not.toHaveBeenCalled();
+    expect(messageField().value).toBe("Check @comp");
+    await act(async () => result.resolve(files("src/composer.ts")));
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toBe("Check @src/composer.ts ");
+    expect(source.send).not.toHaveBeenCalled();
   });
 
   test("while the next search runs, the files found before that still match stay", async () => {
