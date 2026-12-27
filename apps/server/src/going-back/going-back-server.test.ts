@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { encodeMessage, type LostFiles, type SessionPoint } from "@whaleshark/protocol";
-import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { testApk } from "../builds/test-apk.ts";
 import { SessionStore } from "../session-store.ts";
 import { systemSessionClock, Timeline } from "../timeline.ts";
@@ -20,11 +21,10 @@ import { backgroundEndedText } from "../claude-code-stand-in-scripts.ts";
 import { claudeCodeId } from "../claude-code.ts";
 import { git, testGitEnvironment, type GitEnvironment } from "../git-test-support.ts";
 import {
-  addProject,
   connect,
   dataDir,
   entityData,
-  folder,
+  folder as projectFolder,
   home,
   known,
   refusal,
@@ -45,17 +45,17 @@ import { RawClient, type ProtocolClient } from "../test-support.ts";
 
 vi.setConfig({ testTimeout: 90_000 });
 
-useSessionServers();
-
+let folder: string;
 let env: GitEnvironment;
 
-beforeEach(() => {
+function makeRepository() {
+  folder = projectFolder;
   env = testGitEnvironment(root);
   git(env, folder, "init", "-q");
   write("app.ts", "one\n");
   git(env, folder, "add", "app.ts");
   git(env, folder, "commit", "-qm", "Start");
-});
+}
 
 const file = (name: string) => join(folder, name);
 const write = (name: string, text: string) => writeFileSync(file(name), text);
@@ -130,15 +130,365 @@ async function turnWithFiles(client: ProtocolClient, session: string, text: stri
   await keeps(some + 2);
 }
 
-async function begin(...messages: string[]) {
-  const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
-  const client = await connect();
-  const session = await startSession(client, claudeCodeId);
-  for (const text of messages) await turnWithFiles(client, session, text);
-  return { server, client, session };
+const kept = (dir = folder) =>
+  git(env, dir, "for-each-ref", "--format=%(refname)", "refs/whaleshark/points")
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((ref) => git(env, dir, "ls-tree", "--name-only", ref).split("\n").filter(Boolean));
+
+async function addProject(client: ProtocolClient) {
+  const { project } = await client.client.call("projects.add", { path: folder });
+  await client.client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  return project.id;
 }
 
+async function begin(...messages: string[]) {
+  const client = await connect();
+  const session = await startSession(client, claudeCodeId, await addProject(client));
+  for (const text of messages) await turnWithFiles(client, session, text);
+  return { client, session, folder };
+}
+
+function copyRepository() {
+  folder = join(root, randomUUID());
+  cpSync(projectFolder, folder, { recursive: true });
+}
+
+function shareServer() {
+  useSessionServers("all");
+  beforeAll(async () => {
+    makeRepository();
+    await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
+  });
+  beforeEach(copyRepository);
+}
+
+describe("going back on a fresh server", () => {
+  useSessionServers();
+  beforeEach(makeRepository);
+
+  async function fresh(...messages: string[]) {
+    const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
+    return { server, ...(await begin(...messages)) };
+  }
+
+  test("after restart, go back and undo leave expired files alone and cleanup retries offline repositories", async () => {
+    const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
+    copyRepository();
+    const back = await begin("write app.ts two");
+    const item = await message(back.client, back.session, "write app.ts two");
+    back.client.close();
+    copyRepository();
+    const undo = await begin("write app.ts two");
+    await goBack(undo.client, undo.session, "write app.ts two");
+    undo.client.close();
+    copyRepository();
+    const offline = await begin("write app.ts two");
+    offline.client.close();
+    await stop(server);
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
+    expect(
+      db
+        .prepare(
+          "SELECT json_extract(went_back, '$.files.capturedAt') AS at FROM sessions WHERE id = ?",
+        )
+        .get(undo.session)?.at,
+    ).toEqual(expect.any(Number));
+    const old = Date.now() - 31 * 24 * 60 * 60_000;
+    const expire = db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?");
+    expire.run(old, back.session);
+    expire.run(old, undo.session);
+    expire.run(0, offline.session);
+    db.prepare(
+      "UPDATE sessions SET went_back = json_set(went_back, '$.files.capturedAt', ?) WHERE id = ?",
+    ).run(old, undo.session);
+    db.close();
+
+    const gitDir = join(offline.folder, ".git");
+    const away = join(offline.folder, "offline");
+    renameSync(gitDir, away);
+    const next = await start("sessions");
+    const client = await connect();
+    expect(await points(client, back.session)).toMatchObject([{ item, goBack: "conversation" }]);
+    await vi.waitFor(() => expect(kept(back.folder)).toEqual([]), 10_000);
+    await client.client.call("sessions.goBack", { session: back.session, item });
+    expect(await timeline(client, back.session)).toEqual([]);
+    expect(readFileSync(join(back.folder, "app.ts"), "utf8")).toBe("two\n");
+    expect((await entityData(client, "session", undo.session)).wentBack).toEqual({ files: false });
+    await client.client.call("sessions.undoGoBack", { session: undo.session });
+    expect(await words(client, undo.session)).toContain("write app.ts two");
+    expect(readFileSync(join(undo.folder, "app.ts"), "utf8")).toBe("one\n");
+    await vi.waitFor(() => expect(kept(undo.folder)).toEqual([]), 10_000);
+    client.close();
+    await stop(next);
+    renameSync(away, gitDir);
+    await start("sessions");
+    await vi.waitFor(() => expect(kept(offline.folder)).toEqual([]), 10_000);
+  });
+
+  test("can be undone after a restart, and twice as one", async () => {
+    const { server, client, session } = await fresh(
+      "remember one",
+      "write app.ts two",
+      "write app.ts three",
+    );
+    const all = await words(client, session);
+    expect(await goBack(client, session, "write app.ts three")).toBeUndefined();
+    expect(read("app.ts")).toBe("two\n");
+    expect(await goBack(client, session, "write app.ts two")).toBeUndefined();
+    expect(read("app.ts")).toBe("one\n");
+    client.close();
+    await stop(server);
+    await start("sessions");
+    const again = await connect();
+    await again.client.call("sessions.undoGoBack", { session });
+    expect(await words(again, session)).toEqual(all);
+    expect(read("app.ts")).toBe("three\n");
+  });
+
+  function addProofAndBuild(session: string) {
+    const proof = randomUUID();
+    const build = randomUUID();
+    const video = Buffer.from("recorded video");
+    const apk = testApk();
+    const folder = join(dataDir, "proofs", session, proof);
+    const builds = join(dataDir, "builds", session);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    mkdirSync(builds, { recursive: true, mode: 0o700 });
+    writeFileSync(join(folder, "video"), video);
+    writeFileSync(join(folder, "picture"), "last frame");
+    writeFileSync(join(builds, build + ".apk"), apk);
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    const store = new SessionStore(db);
+    const history = new Timeline({
+      sessionId: session,
+      store,
+      clock: systemSessionClock,
+      seq: store.session(session)!.seq,
+      save: (seq) => db.prepare("UPDATE sessions SET seq = ? WHERE id = ?").run(seq, session),
+      fail: (error) => {
+        throw error;
+      },
+    });
+    history.commit(() => {
+      history.addNow(
+        proof,
+        {
+          kind: "proof",
+          proof,
+          title: "Pantry",
+          advice: "Try it.",
+          state: "ready",
+          shows: {
+            kind: "video",
+            width: 576,
+            height: 1280,
+            size: video.length,
+            duration: 4000,
+            sentences: [],
+          },
+        },
+        Date.now(),
+      );
+      history.addNow(
+        build,
+        {
+          kind: "build",
+          build,
+          name: "Pantry",
+          about: "Quick add",
+          platform: "android",
+          app: "com.example.pantry",
+          size: apk.length,
+          state: "ready",
+        },
+        Date.now(),
+      );
+    });
+    db.close();
+
+    return { session, proof, build, video, apk, folder, builds };
+  }
+
+  test("undo restores a video proof and a build after a restart and marks missing files gone", async () => {
+    const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
+    copyRepository();
+    const present = await begin("remember one", "remember two");
+    present.client.close();
+    copyRepository();
+    const missing = await begin("remember one", "remember two");
+    missing.client.close();
+    await stop(server);
+    const ready = addProofAndBuild(present.session);
+    const gone = addProofAndBuild(missing.session);
+    const next = await start("sessions");
+    const connected = await connect();
+    for (const { session } of [ready, gone]) await goBack(connected, session, "remember two");
+    connected.close();
+    await stop(next);
+    rmSync(gone.folder, { recursive: true });
+    rmSync(join(gone.builds, gone.build + ".apk"));
+    await start("sessions");
+    const again = await connect();
+    for (const { session, proof, build } of [ready, gone]) {
+      await again.client.call("sessions.undoGoBack", { session });
+      const state = session === gone.session ? "gone" : "ready";
+      expect(known(await timeline(again, session))).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ proof, state }),
+          expect.objectContaining({ build, state }),
+        ]),
+      );
+    }
+    const { folder, builds, video, apk, build } = ready;
+    expect(readFileSync(join(folder, "video"))).toEqual(video);
+    expect(readFileSync(join(folder, "picture"), "utf8")).toBe("last frame");
+    expect(readFileSync(join(builds, build + ".apk"))).toEqual(apk);
+  });
+
+  test.each([false, true])(
+    "counts the full usage after going back to the first message (restart: %s)",
+    async (restart) => {
+      const { server, client: original, session } = await fresh("usage-10");
+      await goBack(original, session, "usage-10");
+      let client = original;
+      if (restart) {
+        await original.client.call("sessions.send", { session, text: "slow" });
+        await vi.waitFor(async () => expect(await words(original, session)).toHaveLength(2), 10000);
+        original.close();
+        await stop(server);
+        await start("sessions");
+        client = await connect();
+        expect(await turn(client, session, "recall")).toBe("done");
+      }
+      expect(await turn(client, session, "usage-15")).toBe("done");
+      const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
+      const rows = db
+        .prepare("SELECT input, cost_micros FROM usage WHERE session_id = ? ORDER BY id")
+        .all(session);
+      db.close();
+      expect(rows).toEqual([
+        { input: 10, cost_micros: 10 },
+        { input: 15, cost_micros: 15 },
+      ]);
+      const now = Date.now();
+      const { totals } = await client.client.call("usage.report", {
+        by: "session",
+        since: now - 86400000,
+        until: now + 86400000,
+      });
+      expect(totals).toMatchObject({ input: 25, reportedCostMicros: 25 });
+    },
+  );
+
+  test.each([false, true])(
+    "two approved Codex commands require confirmation (personal line after an edit tool: %s)",
+    async (mixed) => {
+      const text = mixed ? "shell-lines mixed" : "shell-lines 2";
+      await start("codex", { GIT_CONFIG_NOSYSTEM: "1" });
+      const client = await connect();
+      const session = await startSession(client, codexId, undefined, "ask");
+      const standIn = join(home, ".codex-stand-in");
+      mkdirSync(standIn, { recursive: true });
+      for (const step of [1, 2]) {
+        const from = client.events.length;
+        await client.client.call("sessions.send", {
+          session,
+          text: step === 1 ? "shell-lines 1" : text,
+        });
+        await vi.waitFor(() => expect(kept()).toHaveLength(step * 2 - 1), 20_000);
+        writeFileSync(join(standIn, `step-${step}`), "");
+        const [prompt] = await waitForOpenRequests(client, session);
+        if (mixed && step === 2) {
+          expect(read("notes.md")).toBe("edited\n");
+          appendFileSync(file("notes.md"), "mine\n");
+        }
+        await client.client.call("sessions.answer", {
+          session,
+          request: prompt!.request,
+          answer: { kind: "approval", choice: "allow-once" },
+        });
+        await waitForState(client, session, "done", from);
+        await vi.waitFor(() => expect(kept()).toHaveLength(step * 2), 20_000);
+      }
+      const { item } = await pointOf(client, session, text);
+      const lost = await goBack(client, session, text);
+      expect(lost?.paths).toEqual(["notes.md"]);
+      const contents = mixed ? "edited\nmine\ntwo\n" : "one\ntwo\n";
+      expect(read("notes.md")).toBe(contents);
+      expect(await olderApp("sessions.goBack", { session, item })).toMatchObject({
+        result: { lost },
+      });
+      expect(
+        await olderApp("sessions.goBack", { session, item, confirmed: lost!.token }),
+      ).toMatchObject({ result: {} });
+      expect(read("notes.md")).toBe("one\n");
+      await client.client.call("sessions.undoGoBack", { session });
+      expect(read("notes.md")).toBe(contents);
+    },
+  );
+
+  test("a following client reloads and search loses words until undo brings them back", async () => {
+    const { client, session } = await fresh("remember one", "remember walnut");
+    const places = async (query: string) =>
+      (await client.client.call("sessions.search", { query })).places.length;
+    expect(await places("walnut")).toBeGreaterThan(0);
+    const { epoch, seq } = await client.client.call("timeline.subscribe", { session });
+    await goBack(client, session, "remember walnut");
+    const gap = await client.waitForEvent(
+      (event) => event.name === "timeline.changed" && event.data.items.length === 0,
+    );
+    expect(gap.data).toMatchObject({ previous: seq + 1, seq: seq + 2 });
+    const later = await client.client.call("timeline.subscribe", {
+      session,
+      cursor: { epoch, seq },
+    });
+    expect(later).toMatchObject({ reset: true });
+    expect(later.items).toHaveLength(2);
+    expect(await places("walnut")).toBe(0);
+    expect(await places("remember")).toBeGreaterThan(0);
+    await client.client.call("sessions.undoGoBack", { session });
+    expect(await places("walnut")).toBeGreaterThan(0);
+  });
+
+  test("a message that could not go out leaves undo as it was", async () => {
+    const { client, session } = await fresh("remember one", "remember two");
+    const all = await words(client, session);
+    await goBack(client, session, "remember two");
+    const records = join(home, ".claude-stand-in");
+    const saved = readdirSync(records).map((name) => join(records, name));
+    const contents = saved.map((path) => readFileSync(path));
+    for (const path of saved) writeFileSync(path, "[]");
+    expect(await turn(client, session, "remember three")).toBe("error");
+    saved.forEach((path, index) => writeFileSync(path, contents[index]!));
+    expect((await entityData(client, "session", session)).wentBack).toEqual({ files: true });
+    await client.client.call("sessions.undoGoBack", { session });
+    expect(await words(client, session)).toEqual(all);
+    await turn(client, session, "remember");
+    expect((await words(client, session)).at(-1)).toBe(
+      "I know: remember one | remember two | remember",
+    );
+  });
+});
+
 describe("going back to a message", () => {
+  shareServer();
+
+  test("leaves files alone after 30 days without restarting", async () => {
+    const { client, session } = await begin("write app.ts two");
+    const item = await message(client, session, "write app.ts two");
+    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
+    db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?").run(
+      Date.now() - 31 * 24 * 60 * 60_000,
+      session,
+    );
+    db.close();
+    expect(await points(client, session)).toMatchObject([{ item, goBack: "conversation" }]);
+    await client.client.call("sessions.goBack", { session, item });
+    expect(await timeline(client, session)).toEqual([]);
+    expect(read("app.ts")).toBe("two\n");
+  });
+
   test("takes it and all after it out, with the files, and undo brings all of it back", async () => {
     const { client, session } = await begin(
       "remember one",
@@ -181,181 +531,6 @@ describe("going back to a message", () => {
     ]);
   });
 
-  test.each([false, true])("leaves files alone after 30 days (restart: %s)", async (restart) => {
-    const { server, client, session } = await begin("write app.ts two");
-    const item = await message(client, session, "write app.ts two");
-    if (restart) {
-      client.close();
-      await stop(server);
-    }
-    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
-    db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?").run(
-      Date.now() - 31 * 24 * 60 * 60_000,
-      session,
-    );
-    db.close();
-    if (restart) await start("sessions");
-    const current = restart ? await connect() : client;
-    expect(await points(current, session)).toMatchObject([{ item, goBack: "conversation" }]);
-    if (restart) await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
-    await current.client.call("sessions.goBack", { session, item });
-    expect(await timeline(current, session)).toEqual([]);
-    expect(read("app.ts")).toBe("two\n");
-  });
-
-  test("undo restores only the conversation after its files expire", async () => {
-    const { server, client, session } = await begin("write app.ts two");
-    await goBack(client, session, "write app.ts two");
-    client.close();
-    await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
-    expect(
-      db
-        .prepare(
-          "SELECT json_extract(went_back, '$.files.capturedAt') AS at FROM sessions WHERE id = ?",
-        )
-        .get(session)?.at,
-    ).toEqual(expect.any(Number));
-    const old = Date.now() - 31 * 24 * 60 * 60_000;
-    db.prepare("UPDATE turn_points SET at = ? WHERE session_id = ?").run(old, session);
-    db.prepare(
-      "UPDATE sessions SET went_back = json_set(went_back, '$.files.capturedAt', ?) WHERE id = ?",
-    ).run(old, session);
-    db.close();
-    await start("sessions");
-    const again = await connect();
-    expect((await entityData(again, "session", session)).wentBack).toEqual({ files: false });
-    await again.client.call("sessions.undoGoBack", { session });
-    expect(await words(again, session)).toContain("write app.ts two");
-    expect(read("app.ts")).toBe("one\n");
-    await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
-  });
-
-  test("retries expired files when the repository returns", async () => {
-    const { server, client, session } = await begin("write app.ts two");
-    client.close();
-    await stop(server);
-    const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
-    db.prepare("UPDATE turn_points SET at = 0 WHERE session_id = ?").run(session);
-    db.close();
-    renameSync(file(".git"), file("offline"));
-    await stop(await start("sessions"));
-    renameSync(file("offline"), file(".git"));
-    await start("sessions");
-    await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
-  });
-
-  test("can be undone after a restart, and twice as one", async () => {
-    const { server, client, session } = await begin(
-      "remember one",
-      "write app.ts two",
-      "write app.ts three",
-    );
-    const all = await words(client, session);
-    expect(await goBack(client, session, "write app.ts three")).toBeUndefined();
-    expect(read("app.ts")).toBe("two\n");
-    expect(await goBack(client, session, "write app.ts two")).toBeUndefined();
-    expect(read("app.ts")).toBe("one\n");
-    client.close();
-    await stop(server);
-    await start("sessions");
-    const again = await connect();
-    await again.client.call("sessions.undoGoBack", { session });
-    expect(await words(again, session)).toEqual(all);
-    expect(read("app.ts")).toBe("three\n");
-  });
-
-  test.each([false, true])(
-    "undo restores a video proof and a build after a restart (missing: %s)",
-    async (missing) => {
-      const { server, client, session } = await begin("remember one", "remember two");
-      client.close();
-      await stop(server);
-      const proof = randomUUID();
-      const build = randomUUID();
-      const video = Buffer.from("recorded video");
-      const apk = testApk();
-      const folder = join(dataDir, "proofs", session, proof);
-      const builds = join(dataDir, "builds", session);
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
-      mkdirSync(builds, { recursive: true, mode: 0o700 });
-      writeFileSync(join(folder, "video"), video);
-      writeFileSync(join(folder, "picture"), "last frame");
-      writeFileSync(join(builds, build + ".apk"), apk);
-      const db = new DatabaseSync(join(dataDir, "server.db"));
-      const store = new SessionStore(db);
-      const history = new Timeline({
-        sessionId: session,
-        store,
-        clock: systemSessionClock,
-        seq: store.session(session)!.seq,
-        save: (seq) => db.prepare("UPDATE sessions SET seq = ? WHERE id = ?").run(seq, session),
-        fail: (error) => {
-          throw error;
-        },
-      });
-      history.commit(() => {
-        history.addNow(
-          proof,
-          {
-            kind: "proof",
-            proof,
-            title: "Pantry",
-            advice: "Try it.",
-            state: "ready",
-            shows: {
-              kind: "video",
-              width: 576,
-              height: 1280,
-              size: video.length,
-              duration: 4000,
-              sentences: [],
-            },
-          },
-          Date.now(),
-        );
-        history.addNow(
-          build,
-          {
-            kind: "build",
-            build,
-            name: "Pantry",
-            about: "Quick add",
-            platform: "android",
-            app: "com.example.pantry",
-            size: apk.length,
-            state: "ready",
-          },
-          Date.now(),
-        );
-      });
-      db.close();
-      const next = await start("sessions");
-      const connected = await connect();
-      await goBack(connected, session, "remember two");
-      connected.close();
-      await stop(next);
-      if (missing) {
-        rmSync(folder, { recursive: true });
-        rmSync(join(builds, build + ".apk"));
-      }
-      await start("sessions");
-      const again = await connect();
-      await again.client.call("sessions.undoGoBack", { session });
-      const state = missing ? "gone" : "ready";
-      expect(known(await timeline(again, session))).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ proof, state }),
-          expect.objectContaining({ build, state }),
-        ]),
-      );
-      if (missing) return;
-      expect(readFileSync(join(folder, "video"))).toEqual(video);
-      expect(readFileSync(join(folder, "picture"), "utf8")).toBe("last frame");
-      expect(readFileSync(join(builds, build + ".apk"))).toEqual(apk);
-    },
-  );
-
   test("does not take the agent's own changes for others', also after the files stayed", async () => {
     const { client, session } = await begin("write app.ts two", "write app.ts three", "remember");
     await goBack(client, session, "write app.ts three", { keepFiles: true });
@@ -373,41 +548,6 @@ describe("going back to a message", () => {
     await turn(client, session, "remember");
     expect(await words(client, session)).toEqual(["remember", "I know: remember"]);
   });
-
-  test.each([false, true])(
-    "counts the full usage after going back to the first message (restart: %s)",
-    async (restart) => {
-      const { server, client: original, session } = await begin("usage-10");
-      await goBack(original, session, "usage-10");
-      let client = original;
-      if (restart) {
-        await original.client.call("sessions.send", { session, text: "slow" });
-        await vi.waitFor(async () => expect(await words(original, session)).toHaveLength(2), 10000);
-        original.close();
-        await stop(server);
-        await start("sessions");
-        client = await connect();
-        expect(await turn(client, session, "recall")).toBe("done");
-      }
-      expect(await turn(client, session, "usage-15")).toBe("done");
-      const db = new DatabaseSync(join(dataDir, "server.db"), { timeout: 5000 });
-      const rows = db
-        .prepare("SELECT input, cost_micros FROM usage WHERE session_id = ? ORDER BY id")
-        .all(session);
-      db.close();
-      expect(rows).toEqual([
-        { input: 10, cost_micros: 10 },
-        { input: 15, cost_micros: 15 },
-      ]);
-      const now = Date.now();
-      const { totals } = await client.client.call("usage.report", {
-        by: "session",
-        since: now - 86400000,
-        until: now + 86400000,
-      });
-      expect(totals).toMatchObject({ input: 25, reportedCostMicros: 25 });
-    },
-  );
 
   test("asks before losing a personal change after a declined edit", async () => {
     const { client, session } = await begin("write app.ts mine");
@@ -475,53 +615,10 @@ describe("going back to a message", () => {
     await client.client.call("sessions.switchAgent", { session, agent: "fake" });
     await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
   });
+});
 
-  test.each([false, true])(
-    "two approved Codex commands require confirmation (personal line after an edit tool: %s)",
-    async (mixed) => {
-      const text = mixed ? "shell-lines mixed" : "shell-lines 2";
-      await start("codex", { GIT_CONFIG_NOSYSTEM: "1" });
-      const client = await connect();
-      const session = await startSession(client, codexId, undefined, "ask");
-      const standIn = join(home, ".codex-stand-in");
-      mkdirSync(standIn, { recursive: true });
-      for (const step of [1, 2]) {
-        const from = client.events.length;
-        await client.client.call("sessions.send", {
-          session,
-          text: step === 1 ? "shell-lines 1" : text,
-        });
-        await vi.waitFor(() => expect(kept()).toHaveLength(step * 2 - 1), 20_000);
-        writeFileSync(join(standIn, `step-${step}`), "");
-        const [prompt] = await waitForOpenRequests(client, session);
-        if (mixed && step === 2) {
-          expect(read("notes.md")).toBe("edited\n");
-          appendFileSync(file("notes.md"), "mine\n");
-        }
-        await client.client.call("sessions.answer", {
-          session,
-          request: prompt!.request,
-          answer: { kind: "approval", choice: "allow-once" },
-        });
-        await waitForState(client, session, "done", from);
-        await vi.waitFor(() => expect(kept()).toHaveLength(step * 2), 20_000);
-      }
-      const { item } = await pointOf(client, session, text);
-      const lost = await goBack(client, session, text);
-      expect(lost?.paths).toEqual(["notes.md"]);
-      const contents = mixed ? "edited\nmine\ntwo\n" : "one\ntwo\n";
-      expect(read("notes.md")).toBe(contents);
-      expect(await olderApp("sessions.goBack", { session, item })).toMatchObject({
-        result: { lost },
-      });
-      expect(
-        await olderApp("sessions.goBack", { session, item, confirmed: lost!.token }),
-      ).toMatchObject({ result: {} });
-      expect(read("notes.md")).toBe("one\n");
-      await client.client.call("sessions.undoGoBack", { session });
-      expect(read("notes.md")).toBe(contents);
-    },
-  );
+describe("keeping changes to files", () => {
+  shareServer();
 
   test("an older app can keep files before Undo would lose changes", async () => {
     const { client, session } = await begin("write app.ts two");
@@ -662,382 +759,354 @@ describe("going back to a message", () => {
   });
 });
 
-const kept = () =>
-  git(env, folder, "for-each-ref", "--format=%(refname)", "refs/whaleshark/points")
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((ref) => git(env, folder, "ls-tree", "--name-only", ref).split("\n").filter(Boolean));
+describe("editing and copying messages", () => {
+  shareServer();
 
-test.each([true, false])("editing keeps the surviving quote (remove first: %s)", async (remove) => {
-  const { client, session } = await begin("remember one");
-  const answer = known(await timeline(client, session)).find((item) => item.kind === "agent")!;
-  const quotes = [{ item: answer.id, seq: answer.seq, start: 0, end: 5 }];
-  const text = remove ? "> x\n\n> one\n\nWhy?" : "> one\n\nWhy?";
-  const original = remove
-    ? [
-        { item: answer.id, seq: answer.seq, start: 0, end: 3 },
-        { item: answer.id, seq: answer.seq, start: 5, end: 10 },
-      ]
-    : quotes;
-  const from = client.events.length;
-  await client.client.call("sessions.send", { session, text, quotes: original });
-  await waitForState(client, session, "done", from);
-  const replaces = await message(client, session, text);
-  await client.client.call("sessions.send", { session, replaces, text: "> one\n\nWhen?" });
-  expect(
-    known(await timeline(client, session)).findLast((item) => item.kind === "user"),
-  ).toMatchObject({ quotes });
-});
+  test.each([true, false])(
+    "editing keeps the surviving quote (remove first: %s)",
+    async (remove) => {
+      const { client, session } = await begin("remember one");
+      const answer = known(await timeline(client, session)).find((item) => item.kind === "agent")!;
+      const quotes = [{ item: answer.id, seq: answer.seq, start: 0, end: 5 }];
+      const text = remove ? "> x\n\n> one\n\nWhy?" : "> one\n\nWhy?";
+      const original = remove
+        ? [
+            { item: answer.id, seq: answer.seq, start: 0, end: 3 },
+            { item: answer.id, seq: answer.seq, start: 5, end: 10 },
+          ]
+        : quotes;
+      const from = client.events.length;
+      await client.client.call("sessions.send", { session, text, quotes: original });
+      await waitForState(client, session, "done", from);
+      const replaces = await message(client, session, text);
+      await client.client.call("sessions.send", { session, replaces, text: "> one\n\nWhen?" });
+      expect(
+        known(await timeline(client, session)).findLast((item) => item.kind === "user"),
+      ).toMatchObject({ quotes });
+    },
+  );
 
-test("deleting a copy with a queued resend keeps the original upload", async () => {
-  const { client, session } = await begin("remember one");
-  const bytes = Buffer.from("shared");
-  const { attachment } = await client.client.upload({ name: "sample.txt", bytes });
-  const send = { session, text: "remember two", attachments: [attachment.id] };
-  const from = client.events.length;
-  await client.client.call("sessions.send", send);
-  await waitForState(client, session, "done", from);
-  const item = await message(client, session, send.text);
-  const { session: copy } = await client.client.call("sessions.copy", { session, item });
-  await client.client.call("sessions.send", { session: copy, text: "slow" });
-  await client.client.call("sessions.send", {
-    ...send,
-    session: copy,
-    again: true,
-    delivery: "queue",
+  test("deleting a copy with a queued resend keeps the original upload", async () => {
+    const { client, session } = await begin("remember one");
+    const bytes = Buffer.from("shared");
+    const { attachment } = await client.client.upload({ name: "sample.txt", bytes });
+    const send = { session, text: "remember two", attachments: [attachment.id] };
+    const from = client.events.length;
+    await client.client.call("sessions.send", send);
+    await waitForState(client, session, "done", from);
+    const item = await message(client, session, send.text);
+    const { session: copy } = await client.client.call("sessions.copy", { session, item });
+    await client.client.call("sessions.send", { session: copy, text: "slow" });
+    await client.client.call("sessions.send", {
+      ...send,
+      session: copy,
+      again: true,
+      delivery: "queue",
+    });
+    await client.client.call("sessions.stop", { session: copy });
+    expect((await client.client.call("sessions.queue", { session: copy })).entries).toHaveLength(1);
+    await client.client.call("sessions.archive", { session: copy, archived: true });
+    await client.client.call("sessions.delete", { session: copy });
+    expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(
+      bytes,
+    );
+    const before = client.events.length;
+    await client.client.call("sessions.send", { ...send, again: true });
+    await waitForState(client, session, "done", before);
   });
-  await client.client.call("sessions.stop", { session: copy });
-  expect((await client.client.call("sessions.queue", { session: copy })).entries).toHaveLength(1);
-  await client.client.call("sessions.archive", { session: copy, archived: true });
-  await client.client.call("sessions.delete", { session: copy });
-  expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(bytes);
-  const before = client.events.length;
-  await client.client.call("sessions.send", { ...send, again: true });
-  await waitForState(client, session, "done", before);
-});
 
-test("a replaced message leaves no uploaded file after its session is deleted", async () => {
-  const { client, session } = await begin("remember one");
-  const { attachment } = await client.client.upload({
-    name: "example.txt",
-    bytes: Buffer.from("sample"),
-  });
-  const path = join(dataDir, "attachments", attachment.id);
-  const from = client.events.length;
-  await client.client.call("sessions.send", {
-    session,
-    text: "remember two",
-    attachments: [attachment.id],
-  });
-  await waitForState(client, session, "done", from);
-  expect(existsSync(path)).toBe(true);
-  const replaces = await message(client, session, "remember two");
-  const before = client.events.length;
-  await client.client.call("sessions.send", { session, text: "remember", replaces });
-  await waitForState(client, session, "done", before);
-  await client.client.call("sessions.archive", { session, archived: true });
-  await client.client.call("sessions.delete", { session });
-  expect(existsSync(path)).toBe(false);
-});
-
-test("a message replaced twice keeps the upload that goes with it", async () => {
-  const { client, session } = await begin("remember one");
-  const bytes = Buffer.from("sample");
-  const { attachment } = await client.client.upload({ name: "example.txt", bytes });
-  const send = async (text: string, replaced?: string) => {
+  test("a replaced message leaves no uploaded file after its session is deleted", async () => {
+    const { client, session } = await begin("remember one");
+    const { attachment } = await client.client.upload({
+      name: "example.txt",
+      bytes: Buffer.from("sample"),
+    });
+    const path = join(dataDir, "attachments", attachment.id);
     const from = client.events.length;
     await client.client.call("sessions.send", {
       session,
-      text,
+      text: "remember two",
       attachments: [attachment.id],
-      ...(replaced && { replaces: await message(client, session, replaced), again: true }),
     });
     await waitForState(client, session, "done", from);
-  };
-  await send("remember two");
-  await send("remember three", "remember two");
-  await send("remember four", "remember three");
-  expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(bytes);
-  await client.client.call("sessions.archive", { session, archived: true });
-  await client.client.call("sessions.delete", { session });
-  expect(existsSync(join(dataDir, "attachments", attachment.id))).toBe(false);
-});
-
-test("a message sent in the place of an earlier one takes what came after it away", async () => {
-  const { client, session } = await begin("remember one", "write app.ts two", "remember three");
-  const replaces = await message(client, session, "write app.ts two");
-  const from = client.events.length;
-  await client.client.call("sessions.send", { session, text: "remember", replaces });
-  await client.waitForEvent(
-    (event) =>
-      event.name === "directory.changed" &&
-      JSON.stringify(event.data).includes('"state":"done"') &&
-      client.events.indexOf(event) >= from,
-  );
-  const seen = await words(client, session);
-  expect(seen.slice(0, 3)).toEqual(["remember one", "I know: remember one", "remember"]);
-  expect(seen[3]).toMatch(/^I know: remember one \| \[From Whaleshark/);
-  expect(read("app.ts")).toBe("two\n");
-});
-
-test("the same message again, in the place of an earlier one, waits for the first and adds nothing", async () => {
-  const { client, session } = await begin("remember one", "remember two");
-  const replaces = await message(client, session, "remember two");
-  const key = randomUUID();
-  const send = () =>
-    client.client.call("sessions.send", { session, text: "remember", key, replaces });
-  await Promise.all([send(), send()]);
-  await vi.waitFor(async () => expect(await words(client, session)).toHaveLength(4), 10_000);
-  await send();
-  expect((await words(client, session)).slice(0, 3)).toEqual([
-    "remember one",
-    "I know: remember one",
-    "remember",
-  ]);
-  expect((await words(client, session))[3]).toMatch(/^I know: remember one \| /);
-});
-
-test("going back ends what the agent runs in the background", async () => {
-  const { client, session } = await begin("remember one");
-  await turn(client, session, "background-long");
-  expect((await entityData(client, "session", session)).background).toHaveLength(1);
-  const item = await message(client, session, "background-long");
-  await client.client.call("sessions.goBack", { session, item, keepFiles: true });
-  expect((await entityData(client, "session", session)).background).toBeUndefined();
-  expect(known(await timeline(client, session)).map(({ kind }) => kind)).toEqual(["user", "agent"]);
-});
-
-test("a turn that the agent began by itself stays when a later message leaves", async () => {
-  const { client, session } = await begin("remember one");
-  await turn(client, session, "background");
-  const own = async () =>
-    known(await timeline(client, session)).some(
-      (item) => item.kind === "notice" && item.startsTurn,
-    );
-  await vi.waitFor(
-    async () => expect((await words(client, session)).at(-1)).toBe(backgroundEndedText),
-    10_000,
-  );
-  await vi.waitFor(
-    async () => expect((await entityData(client, "session", session)).state).toBe("done"),
-    10_000,
-  );
-  const before = await words(client, session);
-  await turn(client, session, "remember two");
-  const item = await message(client, session, "remember two");
-  await client.client.call("sessions.goBack", { session, item, keepFiles: true });
-  expect(await words(client, session)).toEqual(before);
-  expect(await own()).toBe(true);
-  expect(await turn(client, session, "remember three")).toBe("done");
-  expect((await words(client, session)).at(-1)).toContain("remember three");
-});
-
-test("a copy knows the conversation up to an answer and goes on alone", async () => {
-  const { client, session } = await begin("remember one", "remember two", "remember three");
-  const item = await message(client, session, "remember two");
-  const { session: copy } = await client.client.call("sessions.copy", { session, item });
-  const { title } = await entityData(client, "session", session);
-  expect((await entityData(client, "session", copy)).title).toBe(`Copy of ${title}`);
-  expect(await words(client, copy)).toHaveLength(4);
-  await turn(client, copy, "remember");
-  expect((await words(client, copy)).at(-1)).toBe("I know: remember one | remember two | remember");
-  expect(await words(client, session)).toHaveLength(6);
-});
-
-test("a client that followed the conversation loads it anew", async () => {
-  const { client, session } = await begin("remember one", "remember two");
-  const { epoch, seq } = await client.client.call("timeline.subscribe", { session });
-  await goBack(client, session, "remember two");
-  const gap = await client.waitForEvent(
-    (event) => event.name === "timeline.changed" && event.data.items.length === 0,
-  );
-  expect(gap.data).toMatchObject({ previous: seq + 1, seq: seq + 2 });
-  const later = await client.client.call("timeline.subscribe", { session, cursor: { epoch, seq } });
-  expect(later).toMatchObject({ reset: true });
-  expect(later.items).toHaveLength(2);
-});
-
-test("words that left the conversation are not found until they come back", async () => {
-  const { client, session } = await begin("remember one", "remember walnut");
-  const places = async (query: string) =>
-    (await client.client.call("sessions.search", { query })).places.length;
-  expect(await places("walnut")).toBeGreaterThan(0);
-  await goBack(client, session, "remember walnut");
-  expect(await places("walnut")).toBe(0);
-  expect(await places("remember")).toBeGreaterThan(0);
-  await client.client.call("sessions.undoGoBack", { session });
-  expect(await places("walnut")).toBeGreaterThan(0);
-});
-
-test("a message that could not go out leaves undo as it was", async () => {
-  const { client, session } = await begin("remember one", "remember two");
-  const all = await words(client, session);
-  await goBack(client, session, "remember two");
-  const records = join(home, ".claude-stand-in");
-  const saved = readdirSync(records).map((name) => join(records, name));
-  const contents = saved.map((path) => readFileSync(path));
-  for (const path of saved) writeFileSync(path, "[]");
-  expect(await turn(client, session, "remember three")).toBe("error");
-  saved.forEach((path, index) => writeFileSync(path, contents[index]!));
-  expect((await entityData(client, "session", session)).wentBack).toEqual({ files: true });
-  await client.client.call("sessions.undoGoBack", { session });
-  expect(await words(client, session)).toEqual(all);
-  await turn(client, session, "remember");
-  expect((await words(client, session)).at(-1)).toBe(
-    "I know: remember one | remember two | remember",
-  );
-});
-
-test("a session goes back only to messages that its agent now got", async () => {
-  const { client, session } = await begin("remember one");
-  await client.client.call("sessions.switchAgent", { session, agent: "fake" });
-  expect(await points(client, session)).toEqual([]);
-  await client.client.call("sessions.switchAgent", { session, agent: claudeCodeId });
-  expect(await turn(client, session, "remember two")).toBe("done");
-  const [point, ...more] = await points(client, session);
-  expect(more).toEqual([]);
-  expect(point!.item).toBe(await message(client, session, "remember two"));
-});
-
-test("a copy of a session in a worktree works in the same folder, which stays for it", async () => {
-  await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
-  const client = await connect();
-  const project = await addProject(client);
-  const { session: made } = await client.client.call("sessions.start", {
-    project,
-    agent: claudeCodeId,
-    worktree: { base: { kind: "current" }, branch: "topic" },
+    expect(existsSync(path)).toBe(true);
+    const replaces = await message(client, session, "remember two");
+    const before = client.events.length;
+    await client.client.call("sessions.send", { session, text: "remember", replaces });
+    await waitForState(client, session, "done", before);
+    await client.client.call("sessions.archive", { session, archived: true });
+    await client.client.call("sessions.delete", { session });
+    expect(existsSync(path)).toBe(false);
   });
-  const session = made.id;
-  await turn(client, session, "remember one");
-  const item = await message(client, session, "remember one");
-  const { session: copy } = await client.client.call("sessions.copy", { session, item });
-  const place = await client.client.call("sessions.worktree", { session });
-  expect(await client.client.call("sessions.worktree", { session: copy })).toMatchObject({
-    folder: place.folder,
-    branch: "topic",
-  });
-  expect(await turn(client, copy, "write in-copy.txt yes")).toBe("done");
-  expect(existsSync(join(place.folder, "in-copy.txt"))).toBe(true);
-  const { fingerprint } = await client.client.call("worktrees.check", { session: copy });
-  expect(await client.client.call("worktrees.remove", { session: copy, fingerprint })).toEqual({
-    removed: true,
-  });
-  for (const id of [session, copy])
-    expect((await entityData(client, "session", id)).worktree).toEqual({
-      branch: "topic",
-      state: "removed",
-    });
-});
 
-test("removing the project lets go of the files that were kept", async () => {
-  const { client, session } = await begin("write app.ts two");
-  expect(kept()).toHaveLength(2);
-  const { project } = await entityData(client, "session", session);
-  await client.client.call("projects.remove", { id: project });
-  await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
-});
-
-test("starting anew leaves earlier messages visible but only later ones can be changed", async () => {
-  const { client, session } = await begin("remember one");
-  await client.client.call("sessions.switchAgent", {
-    session,
-    agent: claudeCodeId,
-    giveSummary: false,
-  });
-  expect(await points(client, session)).toEqual([]);
-  expect(await turn(client, session, "remember two")).toBe("done");
-  expect(await words(client, session)).toEqual([
-    "remember one",
-    "I know: remember one",
-    "remember two",
-    "I know: remember two",
-  ]);
-  await goBack(client, session, "remember two");
-  expect(await turn(client, session, "remember three")).toBe("done");
-  expect((await words(client, session)).at(-1)).toBe("I know: remember three");
-});
-
-test("a newer turn survives a pending edit until the person sends again", async () => {
-  const { client, session } = await begin("remember one");
-  const replaces = await message(client, session, "remember one");
-  const position = async () =>
-    Math.max(...known(await timeline(client, session)).map((item) => item.seq));
-  const edit = { session, replaces, text: "remember better", replaceThrough: await position() };
-  await turnWithFiles(await connect(), session, "remember two");
-  const before = await words(client, session);
-  expect(await refusal(client.client.call("sessions.send", edit))).toMatchObject({
-    code: "not_allowed",
-    message: expect.stringContaining("Send again"),
-  });
-  expect(await words(client, session)).toEqual(before);
-  await client.client.call("sessions.send", { ...edit, replaceThrough: await position() });
-  expect(await words(client, session)).not.toContain("remember two");
-});
-
-test("a pending edit leaves a newer turn running", async () => {
-  const { client, session } = await begin("remember one");
-  const original = known(await timeline(client, session)).find((item) => item.kind === "user")!;
-  const other = await connect();
-  await other.client.call("sessions.send", { session, text: "slow" });
-  await waitForState(other, session, "working");
-  expect(
-    await refusal(
-      client.client.call("sessions.send", {
+  test("a message replaced twice keeps the upload that goes with it", async () => {
+    const { client, session } = await begin("remember one");
+    const bytes = Buffer.from("sample");
+    const { attachment } = await client.client.upload({ name: "example.txt", bytes });
+    const send = async (text: string, replaced?: string) => {
+      const from = client.events.length;
+      await client.client.call("sessions.send", {
         session,
-        text: "remember better",
-        replaces: original.id,
-        replaceThrough: original.seq,
-      }),
-    ),
-  ).toMatchObject({ code: "not_allowed" });
-  expect((await entityData(other, "session", session)).state).toBe("working");
-  await other.client.call("sessions.stop", { session });
-});
+        text,
+        attachments: [attachment.id],
+        ...(replaced && { replaces: await message(client, session, replaced), again: true }),
+      });
+      await waitForState(client, session, "done", from);
+    };
+    await send("remember two");
+    await send("remember three", "remember two");
+    await send("remember four", "remember three");
+    expect(readFileSync(join(dataDir, "attachments", attachment.id, attachment.name))).toEqual(
+      bytes,
+    );
+    await client.client.call("sessions.archive", { session, archived: true });
+    await client.client.call("sessions.delete", { session });
+    expect(existsSync(join(dataDir, "attachments", attachment.id))).toBe(false);
+  });
 
-test("a pending edit keeps a newer steer and its answer in the same turn", async () => {
-  await start();
-  const client = await connect();
-  const other = await connect();
-  const session = await startSession(client, claudeCodeId, undefined, "full-access");
-  await client.client.call("sessions.send", { session, text: "steer" });
-  await vi.waitFor(
-    async () =>
-      expect(known(await timeline(client, session)).some((item) => item.kind === "tool")).toBe(
-        true,
+  test("a message sent in the place of an earlier one takes what came after it away", async () => {
+    const { client, session } = await begin("remember one", "write app.ts two", "remember three");
+    const replaces = await message(client, session, "write app.ts two");
+    const from = client.events.length;
+    await client.client.call("sessions.send", { session, text: "remember", replaces });
+    await client.waitForEvent(
+      (event) =>
+        event.name === "directory.changed" &&
+        JSON.stringify(event.data).includes('"state":"done"') &&
+        client.events.indexOf(event) >= from,
+    );
+    const seen = await words(client, session);
+    expect(seen.slice(0, 3)).toEqual(["remember one", "I know: remember one", "remember"]);
+    expect(seen[3]).toMatch(/^I know: remember one \| \[From Whaleshark/);
+    expect(read("app.ts")).toBe("two\n");
+  });
+
+  test("the same message again, in the place of an earlier one, waits for the first and adds nothing", async () => {
+    const { client, session } = await begin("remember one", "remember two");
+    const replaces = await message(client, session, "remember two");
+    const key = randomUUID();
+    const send = () =>
+      client.client.call("sessions.send", { session, text: "remember", key, replaces });
+    await Promise.all([send(), send()]);
+    await vi.waitFor(async () => expect(await words(client, session)).toHaveLength(4), 10_000);
+    await send();
+    expect((await words(client, session)).slice(0, 3)).toEqual([
+      "remember one",
+      "I know: remember one",
+      "remember",
+    ]);
+    expect((await words(client, session))[3]).toMatch(/^I know: remember one \| /);
+  });
+
+  test("going back ends what the agent runs in the background", async () => {
+    const { client, session } = await begin("remember one");
+    await turn(client, session, "background-long");
+    expect((await entityData(client, "session", session)).background).toHaveLength(1);
+    const item = await message(client, session, "background-long");
+    await client.client.call("sessions.goBack", { session, item, keepFiles: true });
+    expect((await entityData(client, "session", session)).background).toBeUndefined();
+    expect(known(await timeline(client, session)).map(({ kind }) => kind)).toEqual([
+      "user",
+      "agent",
+    ]);
+  });
+
+  test("a turn that the agent began by itself stays when a later message leaves", async () => {
+    const { client, session } = await begin("remember one");
+    await turn(client, session, "background");
+    const own = async () =>
+      known(await timeline(client, session)).some(
+        (item) => item.kind === "notice" && item.startsTurn,
+      );
+    await vi.waitFor(
+      async () => expect((await words(client, session)).at(-1)).toBe(backgroundEndedText),
+      10_000,
+    );
+    await vi.waitFor(
+      async () => expect((await entityData(client, "session", session)).state).toBe("done"),
+      10_000,
+    );
+    const before = await words(client, session);
+    await turn(client, session, "remember two");
+    const item = await message(client, session, "remember two");
+    await client.client.call("sessions.goBack", { session, item, keepFiles: true });
+    expect(await words(client, session)).toEqual(before);
+    expect(await own()).toBe(true);
+    expect(await turn(client, session, "remember three")).toBe("done");
+    expect((await words(client, session)).at(-1)).toContain("remember three");
+  });
+
+  test("a copy knows the conversation up to an answer and goes on alone", async () => {
+    const { client, session } = await begin("remember one", "remember two", "remember three");
+    const item = await message(client, session, "remember two");
+    const { session: copy } = await client.client.call("sessions.copy", { session, item });
+    const { title } = await entityData(client, "session", session);
+    expect((await entityData(client, "session", copy)).title).toBe(`Copy of ${title}`);
+    expect(await words(client, copy)).toHaveLength(4);
+    await turn(client, copy, "remember");
+    expect((await words(client, copy)).at(-1)).toBe(
+      "I know: remember one | remember two | remember",
+    );
+    expect(await words(client, session)).toHaveLength(6);
+  });
+
+  test("a copy of a session in a worktree works in the same folder, which stays for it", async () => {
+    const client = await connect();
+    const project = await addProject(client);
+    const { session: made } = await client.client.call("sessions.start", {
+      project,
+      agent: claudeCodeId,
+      worktree: { base: { kind: "current" }, branch: "topic" },
+    });
+    const session = made.id;
+    await turn(client, session, "remember one");
+    const item = await message(client, session, "remember one");
+    const { session: copy } = await client.client.call("sessions.copy", { session, item });
+    const place = await client.client.call("sessions.worktree", { session });
+    expect(await client.client.call("sessions.worktree", { session: copy })).toMatchObject({
+      folder: place.folder,
+      branch: "topic",
+    });
+    expect(await turn(client, copy, "write in-copy.txt yes")).toBe("done");
+    expect(existsSync(join(place.folder, "in-copy.txt"))).toBe(true);
+    const { fingerprint } = await client.client.call("worktrees.check", { session: copy });
+    expect(await client.client.call("worktrees.remove", { session: copy, fingerprint })).toEqual({
+      removed: true,
+    });
+    for (const id of [session, copy])
+      expect((await entityData(client, "session", id)).worktree).toEqual({
+        branch: "topic",
+        state: "removed",
+      });
+  });
+
+  test("a pending edit keeps a newer steer and its answer in the same turn", async () => {
+    const client = await connect();
+    const other = await connect();
+    const session = await startSession(
+      client,
+      claudeCodeId,
+      await addProject(client),
+      "full-access",
+    );
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await vi.waitFor(
+      async () =>
+        expect(known(await timeline(client, session)).some((item) => item.kind === "tool")).toBe(
+          true,
+        ),
+      30000,
+    );
+    const before = known(await timeline(client, session));
+    const replaces = await message(client, session, "steer");
+    const replaceThrough = Math.max(...before.map((item) => item.seq));
+    await other.client.call("sessions.send", {
+      session,
+      text: "Also reply blue",
+      delivery: "steer",
+    });
+    await waitForEmptyQueue(other, session);
+    const after = await words(client, session);
+    expect(after).toContain("Also reply blue");
+    expect(
+      await refusal(
+        client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
       ),
-    30000,
-  );
-  const before = known(await timeline(client, session));
-  const replaces = await message(client, session, "steer");
-  const replaceThrough = Math.max(...before.map((item) => item.seq));
-  await other.client.call("sessions.send", { session, text: "Also reply blue", delivery: "steer" });
-  await waitForEmptyQueue(other, session);
-  const after = await words(client, session);
-  expect(after).toContain("Also reply blue");
-  expect(
-    await refusal(
-      client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
-    ),
-  ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
-  expect(await words(client, session)).toEqual(after);
-});
+    ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
+    expect(await words(client, session)).toEqual(after);
+  });
+  test("a session goes back only to messages that its agent now got", async () => {
+    const { client, session } = await begin("remember one");
+    await client.client.call("sessions.switchAgent", { session, agent: "fake" });
+    expect(await points(client, session)).toEqual([]);
+    await client.client.call("sessions.switchAgent", { session, agent: claudeCodeId });
+    expect(await turn(client, session, "remember two")).toBe("done");
+    const [point, ...more] = await points(client, session);
+    expect(more).toEqual([]);
+    expect(point!.item).toBe(await message(client, session, "remember two"));
+  });
 
-test("Undo restores messages beyond the last item visible to an offline editor", async () => {
-  const { client, session } = await begin("remember one", "remember two");
-  const replaces = await message(client, session, "remember one");
-  await goBack(client, session, "remember two", { keepFiles: true });
-  const replaceThrough = Math.max(
-    ...known(await timeline(client, session)).map((item) => item.seq),
-  );
-  const other = await connect();
-  await other.client.call("sessions.undoGoBack", { session, keepFiles: true });
-  const restored = await words(other, session);
-  expect(restored).toContain("remember two");
-  expect(
-    await refusal(
-      client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
-    ),
-  ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
-  expect(await words(other, session)).toEqual(restored);
+  test("removing the project lets go of the files that were kept", async () => {
+    const { client, session } = await begin("write app.ts two");
+    expect(kept()).toHaveLength(2);
+    const { project } = await entityData(client, "session", session);
+    await client.client.call("projects.remove", { id: project });
+    await vi.waitFor(() => expect(kept()).toEqual([]), 10_000);
+  });
+
+  test("starting anew leaves earlier messages visible but only later ones can be changed", async () => {
+    const { client, session } = await begin("remember one");
+    await client.client.call("sessions.switchAgent", {
+      session,
+      agent: claudeCodeId,
+      giveSummary: false,
+    });
+    expect(await points(client, session)).toEqual([]);
+    expect(await turn(client, session, "remember two")).toBe("done");
+    expect(await words(client, session)).toEqual([
+      "remember one",
+      "I know: remember one",
+      "remember two",
+      "I know: remember two",
+    ]);
+    await goBack(client, session, "remember two");
+    expect(await turn(client, session, "remember three")).toBe("done");
+    expect((await words(client, session)).at(-1)).toBe("I know: remember three");
+  });
+
+  test("a newer turn survives a pending edit until the person sends again", async () => {
+    const { client, session } = await begin("remember one");
+    const replaces = await message(client, session, "remember one");
+    const position = async () =>
+      Math.max(...known(await timeline(client, session)).map((item) => item.seq));
+    const edit = { session, replaces, text: "remember better", replaceThrough: await position() };
+    await turnWithFiles(await connect(), session, "remember two");
+    const before = await words(client, session);
+    expect(await refusal(client.client.call("sessions.send", edit))).toMatchObject({
+      code: "not_allowed",
+      message: expect.stringContaining("Send again"),
+    });
+    expect(await words(client, session)).toEqual(before);
+    await client.client.call("sessions.send", { ...edit, replaceThrough: await position() });
+    expect(await words(client, session)).not.toContain("remember two");
+  });
+
+  test("a pending edit leaves a newer turn running", async () => {
+    const { client, session } = await begin("remember one");
+    const original = known(await timeline(client, session)).find((item) => item.kind === "user")!;
+    const other = await connect();
+    await other.client.call("sessions.send", { session, text: "slow" });
+    await waitForState(other, session, "working");
+    expect(
+      await refusal(
+        client.client.call("sessions.send", {
+          session,
+          text: "remember better",
+          replaces: original.id,
+          replaceThrough: original.seq,
+        }),
+      ),
+    ).toMatchObject({ code: "not_allowed" });
+    expect((await entityData(other, "session", session)).state).toBe("working");
+    await other.client.call("sessions.stop", { session });
+  });
+
+  test("Undo restores messages beyond the last item visible to an offline editor", async () => {
+    const { client, session } = await begin("remember one", "remember two");
+    const replaces = await message(client, session, "remember one");
+    await goBack(client, session, "remember two", { keepFiles: true });
+    const replaceThrough = Math.max(
+      ...known(await timeline(client, session)).map((item) => item.seq),
+    );
+    const other = await connect();
+    await other.client.call("sessions.undoGoBack", { session, keepFiles: true });
+    const restored = await words(other, session);
+    expect(restored).toContain("remember two");
+    expect(
+      await refusal(
+        client.client.call("sessions.send", { session, replaces, replaceThrough, text: "instead" }),
+      ),
+    ).toMatchObject({ code: "not_allowed", message: expect.stringContaining("Send again") });
+    expect(await words(other, session)).toEqual(restored);
+  });
 });
