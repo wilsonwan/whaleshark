@@ -77,6 +77,50 @@ class WordSearchTest : ConversationFixture() {
     }
 
     @Test
+    fun removesBothMatchesWhenAnotherDeviceDeletesAnArchivedSession() = runTest {
+        removesBothMatches { it.call("sessions.delete", buildJsonObject { put("session", "old") }) }
+    }
+
+    @Test
+    fun removesBothMatchesWhenAnotherDeviceRemovesTheFolder() = runTest {
+        removesBothMatches { it.removeFolder() }
+    }
+
+    @Test
+    fun removesBothMatchesWhenARefreshCoversFolderRemoval() = runTest {
+        removesBothMatches {
+            it.holdDirectory = true
+            it.removeFolder()
+            it.directory.refresh()
+            it.flushDirectory()
+        }
+    }
+
+    private suspend fun FakeMachine.removeFolder() {
+        call(
+            "projects.remove",
+            buildJsonObject {
+                put("id", "p")
+                put("sessions", 2)
+            },
+        )
+    }
+
+    private suspend fun TestScope.removesBothMatches(remove: suspend (FakeMachine) -> Unit) {
+        val office = fake()
+        show("office" to office)
+        type("icons")
+        compose.onNodeWithTag("session-old").assertIsDisplayed()
+        compose.onNodeWithTag("inside-old").assertIsDisplayed()
+
+        remove(office)
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-old").assertDoesNotExist()
+        compose.onNodeWithTag("inside-old").assertDoesNotExist()
+        assertNull(office.directory.snapshot.value.session("old"))
+    }
+
+    @Test
     fun keepsAMatchingTitleWhenAnotherDeviceArchivesIt() = runTest {
         val office = fake()
         show("office" to office)

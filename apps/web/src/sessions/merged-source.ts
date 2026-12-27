@@ -238,6 +238,7 @@ export function mergedSource(
         removedProjects.add(translate.key(id));
       }
       for (const id of change.removedOnServer ?? []) removedOnServer.add(translate.key(id));
+      if (change.deletedSessions?.length && (!filter || filter === row.id)) archive.refreshSearch();
       for (const id of change.deletedSessions ?? []) deleted.add(translate.key(id));
       for (const id of change.removedSessions) removed.add(translate.key(id));
       schedule();

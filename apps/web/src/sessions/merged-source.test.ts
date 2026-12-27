@@ -73,8 +73,10 @@ test("a permanent deletion names the computer that held the session", async () =
   clean.push(source.subscribe(changed));
   await parts[1]!.archive(raw);
   await tick();
+  const revision = source.getState()!.archived.searchRevision;
   await parts[1]!.deleteSession(raw);
   await tick();
+  expect(source.getState()!.archived.searchRevision).not.toBe(revision);
   expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ deletedSessions: [key] }));
   expect(parts[0]!.getState()?.sessions[0]?.id).toBe(raw);
 });

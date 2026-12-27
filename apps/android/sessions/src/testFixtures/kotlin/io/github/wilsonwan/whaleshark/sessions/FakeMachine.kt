@@ -1334,9 +1334,7 @@ class FakeMachine(
             "projects.remove" -> {
                 val key = EntityKey("project", params.string("id"))
                 if (key in entries) {
-                    for (session in sessionsIn(key.id)) entries.remove(
-                        EntityKey("session", session.string("id"))
-                    )
+                    for (session in sessionsIn(key.id)) deleteSession(session.string("id"))
                     change(
                         buildJsonObject {
                             put("kind", "project")
@@ -1614,7 +1612,7 @@ class FakeMachine(
                     }
                 )
             "sessions.delete" -> {
-                entries.remove(EntityKey("session", id))
+                deleteSession(id)
                 countArchives(id)
                 return ok(
                     buildJsonObject {
@@ -1963,6 +1961,11 @@ class FakeMachine(
 
     /** The worktrees `projects.removal` and `projects.remove` keep, as folder and branch. */
     var keptWorktrees = emptyList<Pair<String, String>>()
+
+    private fun deleteSession(id: String) {
+        entries.remove(EntityKey("session", id))
+        history.remove(id)
+    }
 
     private fun sessionsIn(project: String) =
         entries.values.filter {
