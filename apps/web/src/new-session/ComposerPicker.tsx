@@ -113,7 +113,7 @@ interface Props {
     session: string;
     name: string;
     switchReason?: string;
-    switchAgent: (id: string) => void;
+    switchAgent: (id: string, model: string | null) => void;
     changeModel: (model: string | null, level: string | null, fast?: boolean) => void;
     /** The mode a switch that still runs goes to. */
     nextMode?: PermissionMode;
@@ -358,7 +358,7 @@ export function ComposerPicker({
     if (controls) {
       if (switched) {
         setActive(null);
-        controls.switchAgent(id);
+        controls.switchAgent(id, next);
       } else if (next !== model) {
         const keepFast = fast && findModel(models, next)?.fast;
         controls.changeModel(next, level, keepFast ? true : undefined);

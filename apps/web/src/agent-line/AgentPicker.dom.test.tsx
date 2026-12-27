@@ -25,7 +25,8 @@ import {
   picker,
   pickerName,
 } from "../test/composer-picker";
-import { needing, session, T0 } from "../test/sessions";
+import { createMockSource, renderApp, sampleSettings } from "../test/app";
+import { needing, project, session, T0 } from "../test/sessions";
 import { listAgents, listModels } from "../new-session";
 import { contextLevel, contextPercent, ringShare } from "./context";
 
@@ -668,6 +669,62 @@ describe("switching agent", () => {
     await closed();
     expect(await blockedReason(user)).toContain("Wait for the agent");
     expect(source.switchAgent).toHaveBeenCalledExactlyOnceWith("a", "opal");
+  });
+
+  function withStartingModel(startWith: string) {
+    const source = createMockSource(
+      {
+        projects: [project("p1")],
+        sessions: [row({ model: "large", thinkingLevel: "high" })],
+        settings: { ...sampleSettings, agentPreferences: { opal: { startWith } } },
+      },
+      { agents: [first, second], models: { quill: sampleModels, opal: sampleModels } },
+    );
+    return { ...renderApp({ source }), source };
+  }
+
+  test("switches to the saved starting model and resets the thinking level", async () => {
+    const { user, source } = withStartingModel("small");
+    await openSession();
+    await choose(user);
+    await user.click(button("Switch"));
+    await closed();
+    expect(source.getState()?.sessions[0]).toMatchObject({
+      agent: "opal",
+      model: "small",
+      thinkingLevel: null,
+    });
+    expect(pickerName()).toContain("Opal Small model");
+  });
+
+  test("keeps the switch and reports a refused starting model separately", async () => {
+    const { user, source } = withStartingModel("retired");
+    await openSession();
+    await choose(user);
+    await user.click(button("Switch"));
+    await closed();
+    expect(source.getState()?.sessions[0]).toMatchObject({ agent: "opal", model: null });
+    expect(screen.getByRole("alert").textContent).toContain("The agent switched");
+    expect(screen.getByRole("alert").textContent).toContain("retired");
+    await chooseModel(user, "Small model");
+    expect(source.getState()?.sessions[0]).toMatchObject({ agent: "opal", model: "small" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("shows a model refusal when the directory catches up with the switch", async () => {
+    const { user, source } = withStartingModel("retired");
+    vi.spyOn(source, "switchAgent").mockResolvedValueOnce(done());
+    vi.spyOn(source, "setModel").mockResolvedValueOnce(failure("Model unavailable"));
+    await openSession();
+    await choose(user);
+    await user.click(button("Switch"));
+    await closed();
+    expect(screen.queryByRole("alert")).toBeNull();
+    act(() => source.put({ sessions: [row({ agent: second.id })] }));
+    expect(screen.getByRole("alert").textContent).toContain("Model unavailable");
+    act(() => source.put({ sessions: [row()] }));
+    act(() => source.put({ sessions: [row({ agent: second.id })] }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   test("changes only through the directory and follows the new capabilities, modes, models and context", async () => {
