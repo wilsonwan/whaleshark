@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -465,6 +466,47 @@ class FilesScreenTest : ShellFixture() {
             listOf("timeline.subscribe s1", "timeline.unsubscribe s1", "timeline.subscribe s2"),
             fake.timelineCalls(),
         )
+    }
+
+    @Test
+    fun singleCharacterWaitsForSearchToLookInsideFiles() = runTest {
+        val fake = openList()
+        fake.files.list = { fake.files.listing("", listOf("note.md")) }
+        fake.foundFiles = fileReply()
+        fake.files.search = {
+            buildJsonObject {
+                putJsonArray("files") {
+                    addJsonObject {
+                        put("path", "note.md")
+                        put("more", 0)
+                        putJsonArray("lines") {
+                            addJsonObject {
+                                put("line", 1)
+                                put("text", "six")
+                                put("column", 2)
+                                put("length", 1)
+                                put("cut", "none")
+                            }
+                        }
+                    }
+                }
+                put("skipped", 0)
+                put("complete", true)
+            }
+        }
+        enter()
+        tag("file-query").performTextInput("x")
+        delay(500)
+        settle()
+        assertEquals(1, fake.params("files.find").size)
+        assertTrue(fake.params("files.search").isEmpty())
+        val prompt = compose.onNodeWithText("Press Search to look inside files")
+        prompt.assertIsDisplayed()
+        compose.onNodeWithText("No results").assertDoesNotExist()
+        tag("file-query").performImeAction()
+        settle()
+        prompt.assertDoesNotExist()
+        tag("match-0-0").assertTextContains("six")
     }
 
     @Test
