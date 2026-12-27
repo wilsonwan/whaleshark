@@ -78,30 +78,26 @@ export async function beginMove(
   session: Session,
   computer: string,
   params: Params<"sessions.expectMove">,
+  ticket: string,
   compareHistory = false,
 ) {
   const failedHere = (why: string) => why + " The session is still here.";
   const target = splitId(params.project);
   if (!target) return failedHere("Folder unavailable.");
-  const receiver = source.forMachine?.(target.machine);
   const sender = source.forMachine?.(session.machine);
-  const available = () => {
-    const machines = source.getState()?.machines;
-    return (
-      machines?.some(
-        (m) => m.id === session.machine && m.serverId === params.computer && connected(m),
-      ) && machines.some((m) => m.id === target.machine && m.serverId === computer && connected(m))
-    );
-  };
-  if (!receiver || !sender || !available()) return failedHere("A computer disconnected.");
-  const expected = await receiver.expectMove(params);
-  if (!expected.ok) return failedHere(expected.failure.message);
-  if (expected.value.state === "refused") return failedHere(expected.value.message);
-  if (!available()) return failedHere("A computer disconnected.");
+  const machines = source.getState()?.machines;
+  if (
+    !sender ||
+    !machines?.some(
+      (m) => m.id === session.machine && m.serverId === params.computer && connected(m),
+    ) ||
+    !machines.some((m) => m.id === target.machine && m.serverId === computer && connected(m))
+  )
+    return failedHere("A computer disconnected.");
   const result = await sender.startMove({
     session: session.id,
     computer,
-    ticket: expected.value.ticket,
+    ticket,
     ...(compareHistory && { compareHistory }),
     code: params.code,
   });

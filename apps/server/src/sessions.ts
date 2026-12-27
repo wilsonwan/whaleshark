@@ -4222,6 +4222,7 @@ export class Sessions implements ToolSessions {
   async moveChoice(
     wanted: ParsedParams<"sessions.expectMove">["wanted"],
     checks: Pick<AgentChecks, "get">,
+    refresh?: "now",
   ) {
     const { agent, model, thinkingLevel } = wanted;
     const adapter = this.adapter(agent);
@@ -4235,7 +4236,13 @@ export class Sessions implements ToolSessions {
     if (model && adapter.capabilities.models) {
       for (const level of new Set([thinkingLevel, null])) {
         try {
-          await models.checkChoice(adapter, model, level);
+          await models.checkChoice(
+            adapter,
+            model,
+            level,
+            false,
+            level === thinkingLevel ? refresh : undefined,
+          );
           return { agent, mode, model, thinkingLevel: level };
         } catch (error) {
           if (!(error instanceof MethodError && error.code === errorCode.modelUnavailable))

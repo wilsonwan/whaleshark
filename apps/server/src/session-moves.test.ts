@@ -140,7 +140,14 @@ async function pair() {
       packing,
       project: (id) => id === projectId && state.project,
       guest: () => state.guest,
-      choose: async (wanted) => (state.agent ? wanted : undefined),
+      choose: async (wanted, refresh) =>
+        state.agent
+          ? local.sessions.moveChoice(
+              wanted,
+              { get: async () => ({ state: "ready", version: null }) },
+              refresh,
+            )
+          : undefined,
       links: {
         source: (id) =>
           state.linked && id === lamp ? { name: "Lamp", most: state.most } : undefined,
@@ -494,6 +501,41 @@ test("an app connecting during recovery can retry a move without reconnecting", 
   first.request(3, "sessions.expectMove", p.offer);
   await tick();
   expect(first.sent.at(-1)).toMatchObject({ result: { state: "refused", reason: "link" } });
+});
+
+test.each(["model", "thinking level"])(
+  "a move stops before packing if the confirmed %s disappears",
+  async (missing) => {
+    const p = await pair();
+    p.offer.wanted = { ...p.offer.wanted, model: "large", thinkingLevel: "high" };
+    const ticket = await p.ask();
+    expect(p.next.listings).toHaveLength(1);
+    p.next.listing.models =
+      missing === "model"
+        ? []
+        : p.next.listing.models.map((model) => ({
+            ...model,
+            thinkingLevels: [{ id: "low", name: "Low" }],
+          }));
+    await p.begin(ticket);
+    await expect.poll(p.progress).toMatchObject({ step: "failed", reason: "ticket" });
+    expect(p.next.listings).toHaveLength(2);
+    expect(p.state.packed).toBe(0);
+    expect(p.old.sessions.isArchived(p.session)).toBe(false);
+  },
+);
+
+test("a model becoming available does not replace the confirmed defaults", async () => {
+  const p = await pair();
+  p.offer.wanted = { ...p.offer.wanted, model: "large", thinkingLevel: "low" };
+  const models = p.next.listing.models;
+  p.next.listing.models = [];
+  const ticket = await p.ask();
+  p.next.listing.models = models;
+  await p.begin(ticket);
+  await expect.poll(() => p.progress()?.step).toBe("done");
+  expect(p.next.listings).toHaveLength(1);
+  expect(p.state.incoming?.chosen).toMatchObject({ model: null, thinkingLevel: null });
 });
 
 test("the source ceiling and destination limit both apply even if the app asks for more", async () => {

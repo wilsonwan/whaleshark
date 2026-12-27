@@ -1,4 +1,9 @@
-import { maxSessionMoveBytes, moveHistoryFeature } from "@whaleshark/protocol";
+import {
+  maxSessionMoveBytes,
+  moveHistoryFeature,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
 import { useEffect, useState, useSyncExternalStore, useEffectEvent } from "react";
 import { isOff, openAgentSettings, states } from "../agents";
 import { draftFor, sizeText } from "../composer";
@@ -96,6 +101,52 @@ function Agents({
     };
   }, [source]);
   return null;
+}
+
+type Offer = Params<"sessions.expectMove">;
+type Invitation = Extract<Result<"sessions.expectMove">, { state: "ready" }>;
+
+function useInvitation(
+  receiver: SessionSource | undefined,
+  destination: string | undefined,
+  params: Offer | undefined,
+  ahead: number,
+) {
+  const key = JSON.stringify([destination, params, ahead]);
+  const [request, setRequest] = useState({ key, receiver, params, ahead });
+  const [reply, setReply] = useState<Invitation | string>();
+  function refresh() {
+    setReply(undefined);
+    setRequest({ key, receiver, params, ahead });
+  }
+  if (request.key !== key || request.receiver !== receiver) refresh();
+  useEffect(() => {
+    if (!request.receiver || !request.params) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    void request.receiver.expectMove(request.params).then((result) => {
+      if (!current) return;
+      const reply = !result.ok
+        ? result.failure.message
+        : result.value.state === "refused"
+          ? result.value.message
+          : result.value;
+      setReply(reply);
+      if (typeof reply !== "string")
+        timer = setTimeout(
+          () => {
+            setReply(undefined);
+            setRequest({ ...request });
+          },
+          reply.expires - Date.now() - request.ahead,
+        );
+    });
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [request]);
+  return { reply, refresh };
 }
 
 export interface MoveChoices {
@@ -211,31 +262,37 @@ export function MoveDialog({
   const code = !!repo && !repo.problem && include;
   const bytes = (info?.bytes ?? 0) + (code ? repo.bytes : 0);
   const over = (info?.bytes ?? 0) > maxSessionMoveBytes;
-  const move =
+  const receiver = selected?.target;
+  const connection = selected?.machine.connection;
+  const ahead =
+    connection?.source === "server" && connection.state.state === "connected"
+      ? (connection.state.clockAhead ?? 0)
+      : 0;
+  const params: Offer | undefined =
     info && !over && place && chosen && origin && computer && local
-      ? () =>
-          submit({ computer, folder: place, agent: chosen, code }, () =>
-            beginMove(
-              source,
-              session,
-              computer,
-              {
-                session: local,
-                computer: origin,
-                project: place,
-                code,
-                bytes: info.bytes,
-                wanted: {
-                  agent: chosen,
-                  mode: mode && isPermissionMode(mode) ? mode : "ask",
-                  model: same ? model : null,
-                  thinkingLevel: same ? thinkingLevel : null,
-                },
-              },
-              selected?.manual,
-            ),
-          )
+      ? {
+          session: local,
+          computer: origin,
+          project: place,
+          code,
+          bytes: info.bytes,
+          wanted: {
+            agent: chosen,
+            mode: mode && isPermissionMode(mode) ? mode : "ask",
+            model: same ? model : null,
+            thinkingLevel: same ? thinkingLevel : null,
+          },
+        }
       : undefined;
+  const { reply, refresh } = useInvitation(receiver, computer, params, ahead);
+  const invitation = typeof reply === "object" ? reply : undefined;
+  function move() {
+    if (!params || !computer || !invitation) return;
+    if (Date.now() + ahead >= invitation.expires) return refresh();
+    submit({ computer, folder: params.project, agent: params.wanted.agent, code }, () =>
+      beginMove(source, session, computer, params, invitation.ticket, selected?.manual),
+    );
+  }
   return (
     <Dialog
       open
@@ -249,7 +306,7 @@ export function MoveDialog({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="primary" disabled={!move} onClick={move}>
+          <Button variant="primary" disabled={!invitation} onClick={move}>
             Move
           </Button>
         </>
@@ -322,6 +379,23 @@ export function MoveDialog({
               onValueChange={setAgent}
               items={agents.map((a) => ({ value: a.id, label: a.name }))}
             />
+          )}
+          {params && (
+            <div aria-live="polite" className="wrap-anywhere">
+              {invitation ? (
+                <p>
+                  {invitation.chosen.model ?? "Default model"} ·{" "}
+                  {invitation.chosen.thinkingLevel ?? "Default thinking"}
+                </p>
+              ) : typeof reply === "string" ? (
+                <>
+                  <p role="alert">{reply}</p>
+                  <Button onClick={refresh}>Try again</Button>
+                </>
+              ) : (
+                "Checking the destination…"
+              )}
+            </div>
           )}
           {repo && (
             <Checkbox

@@ -1214,10 +1214,10 @@ function serverHandlers(
   projectVariables.prune();
   sessions.load();
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
-  const choose: MovePackingOptions["choose"] = async (wanted) => {
+  const choose: MovePackingOptions["choose"] = async (wanted, refresh) => {
     try {
       refuseTurnedOff(wanted.agent);
-      return await sessions.moveChoice(wanted, checks);
+      return await sessions.moveChoice(wanted, checks, refresh);
     } catch (error) {
       if (error instanceof MethodError) return;
       throw error;
