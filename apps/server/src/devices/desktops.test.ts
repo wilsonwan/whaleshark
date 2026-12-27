@@ -284,6 +284,43 @@ test.skipIf(process.platform !== "linux")(
   },
 );
 
+function mockDriver() {
+  const install = vi.spyOn(DesktopInstall.prototype, "program").mockResolvedValue("installed");
+  const ready = vi.spyOn(DesktopDriver.prototype, "ready").mockResolvedValue();
+  onTestFinished(() => {
+    install.mockRestore();
+    ready.mockRestore();
+  });
+}
+
+test("a queued click keeps the picture it was based on across a takeover", async () => {
+  const { service, devices } = setup();
+  mockDriver();
+  const device = await service.start("one");
+  const signal = new AbortController().signal;
+  const ask = async () => false;
+  const look = () => service.drive("one", "look", signal, ask, async () => "picture");
+  const send = vi.fn(async () => "sent");
+  await look();
+  devices.uses.take(device, "one");
+  const click = service.drive("one", "tap", signal, ask, send);
+  await delay(0);
+  devices.uses.touched(device);
+  const typing = service.drive("one", "type", signal, ask, send);
+  await delay(0);
+  expect(send).not.toHaveBeenCalled();
+  await look();
+  devices.uses.giveBack(device);
+  const results = await Promise.allSettled([click, typing]);
+  expect(send).not.toHaveBeenCalled();
+  for (const result of results)
+    expect(result).toMatchObject({
+      status: "rejected",
+      reason: { message: expect.stringContaining("desktop_look") },
+    });
+  expect(await service.drive("one", "tap", signal, ask, send)).toBe("sent");
+});
+
 test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
   "RFB in %s waits for confirmation, skips unchanged pixels and lets go on detach",
   async (quality) => {
@@ -401,12 +438,7 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
         Buffer.of(4, 1, 0, 0, 0, 0, 255, 225),
       ]),
     );
-    const install = vi.spyOn(DesktopInstall.prototype, "program").mockResolvedValue("installed");
-    const ready = vi.spyOn(DesktopDriver.prototype, "ready").mockResolvedValue();
-    onTestFinished(() => {
-      install.mockRestore();
-      ready.mockRestore();
-    });
+    mockDriver();
     const signal = new AbortController().signal;
     const ask = async () => false;
     expect(await service.drive("one", "look", signal, ask, async () => "visible")).toBe("visible");
@@ -424,16 +456,22 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
       await delay(0);
       expect(work).not.toHaveBeenCalled();
       clock.advance(1001);
-      expect(await result).toBe(true);
+      await expect(result).rejects.toThrow("desktop_look");
+      expect(work).not.toHaveBeenCalled();
       await client.call("devices.detach", { transfer: 1 });
       return;
     }
     await client.call("devices.giveBack", { device });
-    expect(await result).toBe(true);
+    expect(work).not.toHaveBeenCalled();
     await client.call("devices.detach", { transfer: 1 });
+    clock.advance(31000);
+    await expect(result).rejects.toThrow("desktop_look");
+    expect(work).not.toHaveBeenCalled();
     expect(await readExactly(peer, 14)).toEqual(
       Buffer.concat([Buffer.of(4, 0, 0, 0, 0, 0, 255, 225), pointer(0, edge)]),
     );
+    await service.drive("one", "look", signal, ask, async () => "visible");
+    expect(await service.drive("one", "tap", signal, ask, work)).toBe(true);
     peer.resume();
     await vi.waitFor(() => expect(peer.readableEnded).toBe(true));
     if (quality === "still")
@@ -646,7 +684,7 @@ async function clipboard(peer: Socket, send: (bytes: Uint8Array) => void) {
 test.skipIf(process.platform !== "linux")(
   "control belongs to one attached view until give back or detach, even across an idle minute",
   async () => {
-    const { service, clock, socket, connect } = setup();
+    const { service, clock, socket, connect, devices } = setup();
     const server = createServer();
     onTestFinished(() => {
       server.close();
@@ -692,6 +730,12 @@ test.skipIf(process.platform !== "linux")(
     const first = await attach(true);
     const second = await attach(true);
     expect(await first.request("copy")).toHaveProperty("error");
+    phone.client.send(encodeDesktopInput({ type: "pointer", buttons: 1, x: 0, y: 0 }));
+    expect(await first.request("take")).toMatchObject({ error: { code: "conflict" } });
+    phone.client.send(encodeDesktopInput({ type: "pointer", buttons: 0, x: 1, y: 0 }));
+    expect(await readExactly(phone.peer, 12)).toEqual(
+      Buffer.of(5, 1, 0, 0, 0, 0, 5, 0, 0, 1, 0, 0),
+    );
     expect(await first.request("take")).toMatchObject({ result: {} });
     expect(await second.request("take")).toMatchObject({ error: { code: "conflict" } });
     expect(await second.request("copy")).toHaveProperty("error");
@@ -742,12 +786,17 @@ test.skipIf(process.platform !== "linux")(
     first.client.send(encodeDeviceInput({ type: "text", text: "一" }));
     await readExactly(first.peer, 44);
     pointer(1);
+    const beforeRelease = devices.uses.touches(device);
     await first.client.call("devices.giveBack", { device });
+    expect(devices.uses.touches(device)).toBe(beforeRelease + 1);
     expect((await readExactly(first.peer, 12))[8]).toBe(8);
     expect(await waiting).toEqual([true, true]);
     pointer(0);
     expect(await readExactly(first.peer, 6)).toEqual(Buffer.of(5, 0, 0, 1, 0, 0));
     expect(phone.peer.readableLength).toBe(0);
+    expect(await first.request("take")).toMatchObject({ result: {} });
+    first.client.send(encodeDeviceInput({ type: "touch", phase: "down", finger: 0, x: 1, y: 0 }));
+    await first.client.call("devices.giveBack", { device });
     expect(await second.request("take")).toMatchObject({ result: {} });
     const again = run();
     await delay(0);

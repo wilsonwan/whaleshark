@@ -174,6 +174,8 @@ describe("the devices of a server", () => {
     touching.act(7, { type: "touch", phase: "down", finger: 0, x: 0.5, y: 0.5 });
     expect(uses().at(-1)).toEqual({ session: "one", person: {} });
     const waiting = tap();
+    await watching.call("devices.giveBack", { device: pixel.id });
+    expect(uses().at(-1)).toEqual({ session: "one", person: {} });
     for (let second = 0; second < 40; second++) clock.advance(1_000);
     expect(uses().at(-1)).toEqual({ session: "one", person: {} });
     touching.act(7, { type: "touch", phase: "up", finger: 0, x: 0.5, y: 0.5 });

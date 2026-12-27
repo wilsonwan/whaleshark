@@ -81,9 +81,15 @@ export class DeviceUses {
     return this.#uses.get(device)?.touches ?? 0;
   }
 
+  releasedInput(device: string): void {
+    const use = this.#uses.get(device);
+    if (use) use.touches++;
+  }
+
   touched(device: string): void {
     const use = this.#use(device);
-    const isKnown = this.#personLeft(device, use) > maxDeviceCountdown * 1_000;
+    const isKnown =
+      use.touchedAt !== undefined && this.#personLeft(device, use) > maxDeviceCountdown * 1_000;
     use.touches++;
     use.touchedAt = this.#options.clock.now();
     if (!isKnown) this.#update();
@@ -272,9 +278,8 @@ export class DeviceUses {
 
   /** The milliseconds until the agent goes on, or 0 when no person uses the device. */
   #personLeft(device: string, use: Use): number {
-    if (use.taken || use.opening) return personMs;
+    if (use.taken || use.opening || this.#options.isHeld(device)) return personMs;
     if (use.touchedAt === undefined) return 0;
-    if (this.#options.isHeld(device)) return personMs;
     return Math.max(0, use.touchedAt + personMs - this.#options.clock.now());
   }
 
