@@ -24,7 +24,9 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   remove one to make room when you have 20 in this session.
 - When the computer is not connected, "Waiting for connection" stands above the box. You can still
   write and send. The message waits on your device and goes out once by itself when the computer is
-  back, also after you close the app. Until then you can change or remove it. Files can be attached
+  back, also after you close the app. Until then you can change or remove it. If you archive the
+  session on another device, waiting messages and their files return to the box in order.
+  On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
 - Type `@` to name a file from the folder, or `/` for the commands of the agent. On the desktop, `/`

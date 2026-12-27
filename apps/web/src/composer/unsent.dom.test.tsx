@@ -38,6 +38,7 @@ import {
   uploaded,
   unsavedText,
 } from "./drafts";
+import { readDraft } from "./draft-store";
 import { editSent } from "./put-back";
 import { archivedText, removedText, resetUnsent } from "./unsent";
 import { readUnsent, writeUnsent } from "./unsent-store";
@@ -789,15 +790,86 @@ test.each(["sent", "tried"] as const)(
   },
 );
 
-test("a message for a session that was archived meanwhile is kept in the box, which says why", async () => {
+test("archiving returns offline messages and attachments in order before the unfinished draft", async () => {
   const { user, source } = start();
   await openSession();
   act(() => source.disconnect());
-  await write(user, "Still open?");
+  const draft = sessionDraft(source, "a");
+  const files = [1, 2, 3].map((index) => ({
+    id: `00000000-0000-4000-8000-00000000000${index}`,
+    name: `file-${index}.txt`,
+    size: 4,
+    kind: "file" as const,
+    mediaType: null,
+  }));
+  act(() => draft.update({ chips: uploaded([files[0]!]) }));
+  await write(user, "First");
+  act(() => draft.update({ chips: uploaded([files[1]!]) }));
+  await write(user, "Second");
+  act(() => draft.update({ chips: uploaded([files[2]!]) }));
+  await user.type(field(), "Third");
   act(() => source.put({ sessions: [session("a", { archivedAt: Date.now() })] }));
   await act(async () => source.reconnect());
   expect(await screen.findByText(archivedText)).toBeTruthy();
-  expect(field().value).toBe("Still open?");
+  expect(field().value).toBe("First\nSecond\nThird");
+  expect(draft.read().chips).toMatchObject(files.map((file) => ({ file })));
+  expect(waiting()).toBeNull();
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("archiving keeps the missing key warning when an earlier message has no key", async () => {
+  const first = start();
+  await openSession();
+  act(() => first.source.disconnect());
+  await write(first.user, "First");
+  await write(first.user, "Use ghp_" + "a1B2".repeat(9));
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const { source } = start([session("a", { archivedAt: Date.now() })]);
+  const place = { machine: machineOf(source.getConnection()), session: "a" };
+  await waitFor(() => expect(readUnsent(place).messages).toEqual([]));
+  expect(sessionDraft(source, "a").read()).toMatchObject({
+    text: "First\nUse ghp_••••••••a1B2",
+    failure: hiddenKeyText,
+  });
+  expect(readDraft(place).saved?.hidden).toBe(true);
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("an undelivered masked message returns before later offline messages after archiving", async () => {
+  const first = start();
+  await openSession();
+  first.source.send.mockReturnValueOnce(deferred<Outcome<void>>().promise);
+  await write(first.user, "Use ghp_" + "a1B2".repeat(9));
+  act(() => first.source.disconnect());
+  await write(first.user, "Second");
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const { source } = start([session("a", { archivedAt: Date.now() })]);
+  const place = { machine: machineOf(source.getConnection()), session: "a" };
+  await waitFor(() => expect(readUnsent(place).messages).toEqual([]));
+  expect(sessionDraft(source, "a").read()).toMatchObject({
+    text: "Use ghp_••••••••a1B2\nSecond",
+    failure: hiddenKeyText,
+  });
+  expect(readDraft(place).saved?.hidden).toBe(true);
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("archiving waits for an edit to end before returning messages in order", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "First");
+  await write(user, "Second");
+  await user.click(within(rows()[1]!).getByRole("button", { name: "Edit" }));
+  act(() => source.put({ sessions: [session("a", { archivedAt: Date.now() })] }));
+  await act(async () => source.reconnect());
+  expect(rows()).toHaveLength(2);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(field().value).toBe("First\nSecond");
   expect(waiting()).toBeNull();
   expect(source.send).not.toHaveBeenCalled();
 });
@@ -807,12 +879,13 @@ test("permanent deletion leaves the offline message in New session even with its
   const machine = machineOf(source.getConnection());
   await openSession();
   act(() => source.disconnect());
-  await write(user, "Keep me");
+  await write(user, "First");
+  await write(user, "Second");
   source.queue.mockResolvedValue(failed("No such session", errorCode.notFound));
   act(() => source.remove({ sessions: ["a"] }));
   await act(async () => source.reconnect());
   expect(draftFor(newSessionKey, machine).read()).toMatchObject({
-    text: "Keep me",
+    text: "First\nSecond",
     failure: removedText,
   });
   expect(source.send).not.toHaveBeenCalled();
@@ -823,14 +896,15 @@ test("a failed check keeps an unlisted session's message until the archive is re
   const place = { machine: machineOf(source.getConnection()), session: "a" };
   await openSession();
   act(() => source.disconnect());
-  await write(user, "Keep me");
+  await write(user, "First");
+  await write(user, "Second");
   act(() => source.remove({ sessions: ["a"] }));
   source.queue.mockResolvedValueOnce(failed("Try later"));
   await act(async () => source.reconnect());
-  expect(readUnsent(place).messages).toMatchObject([{ text: "Keep me" }]);
+  expect(readUnsent(place).messages).toMatchObject([{ text: "First" }, { text: "Second" }]);
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(draftFor("a", place.machine).read()).toMatchObject({
-    text: "Keep me",
+    text: "First\nSecond",
     failure: archivedText,
   });
   expect(source.send).not.toHaveBeenCalled();
@@ -856,12 +930,35 @@ test("full storage cannot cause two attempts across restart", async () => {
   expect(next.source.send).toHaveBeenCalledOnce();
 });
 
+test("a deleted session keeps the missing key warning in New session after restart", async () => {
+  const first = start();
+  const machine = machineOf(first.source.getConnection());
+  await openSession();
+  act(() => first.source.disconnect());
+  await write(first.user, "First");
+  await write(first.user, "Use ghp_" + "a1B2".repeat(9));
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const source = createAgentSource({ sessions: [session("b")] });
+  source.queue.mockResolvedValue(failed("No such session", errorCode.notFound));
+  renderApp({ source });
+  await waitFor(() => expect(readUnsent({ machine, session: "a" }).messages).toEqual([]));
+  expect(draftFor(newSessionKey, machine).read()).toMatchObject({
+    text: "First\nUse ghp_••••••••a1B2",
+    failure: hiddenKeyText,
+  });
+  expect(readDraft({ machine, session: newSessionKey }).saved?.hidden).toBe(true);
+  expect(source.send).not.toHaveBeenCalled();
+});
+
 test("restart resumes a deleted session's return to New session", async () => {
   const { user, source } = start();
   const machine = machineOf(source.getConnection());
   await openSession();
   act(() => source.disconnect());
-  await write(user, "Keep me");
+  await write(user, "First");
+  await write(user, "Use ghp_" + "a1B2".repeat(9));
   source.queue.mockResolvedValue(failed("No such session", errorCode.notFound));
   act(() => source.remove({ sessions: ["a"] }));
   const writeItem = localStorage.setItem.bind(localStorage);
@@ -870,7 +967,7 @@ test("restart resumes a deleted session's return to New session", async () => {
     writeItem(key, value);
   });
   await act(async () => source.reconnect());
-  expect(draftFor(newSessionKey, machine).read().text).toBe("Keep me");
+  expect(draftFor(newSessionKey, machine).read().text).toBe("First\nUse ghp_" + "a1B2".repeat(9));
   cleanup();
   resetDrafts();
   resetUnsent();
@@ -878,9 +975,10 @@ test("restart resumes a deleted session's return to New session", async () => {
   const next = start([session("b")]);
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(draftFor(newSessionKey, machine).read()).toMatchObject({
-    text: "Keep me",
-    failure: removedText,
+    text: "First\nUse ghp_••••••••a1B2",
+    failure: hiddenKeyText,
   });
+  expect(readDraft({ machine, session: newSessionKey }).saved?.hidden).toBe(true);
   expect(readUnsent({ machine, session: "a" }).messages).toEqual([]);
   expect(next.source.send).not.toHaveBeenCalled();
 });
@@ -929,6 +1027,7 @@ test("a message whose key was masked on this device goes back to the box after a
   await openSession();
   act(() => first.source.disconnect());
   await write(first.user, `Use ${key}`);
+  await write(first.user, `Keep ${key}`);
   expect(JSON.stringify(localStorage)).not.toContain(key);
   cleanup();
   resetDrafts();
@@ -936,7 +1035,7 @@ test("a message whose key was masked on this device goes back to the box after a
   const { source } = start();
   await openSession();
   expect(await screen.findByText(hiddenKeyText)).toBeTruthy();
-  expect(field().value).toBe("Use ghp_••••••••a1B2");
+  expect(field().value).toBe("Use ghp_••••••••a1B2\nKeep ghp_••••••••a1B2");
   expect(source.send).not.toHaveBeenCalled();
 });
 
