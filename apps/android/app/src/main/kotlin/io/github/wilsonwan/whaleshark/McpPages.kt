@@ -342,24 +342,31 @@ internal fun What(server: McpServer) {
 
 @Composable
 private fun SignInAndKeys(book: McpBook, server: McpServer, computer: String, free: Boolean) {
-    var leaving by rememberSaveable { mutableStateOf(false) }
     val transport = server.transport
     val signIn = transport is McpTransport.Remote && transport.signIn
+    val signedIn = signIn && server.status == McpStatus.OK
+    var leaving by rememberSaveable(signedIn) { mutableStateOf(false) }
     val keys = transport.keys()
     if (signIn) {
         Group("Sign-in")
-        val out = server.status == McpStatus.NEEDS_SIGN_IN
+        val status = server.status
         RowText(
-            if (out) "Signed out" else "Signed in",
+            when (status) {
+                McpStatus.OK -> "Signed in"
+                McpStatus.NEEDS_SIGN_IN -> "Signed out"
+                McpStatus.NEEDS_SECRET -> "Add the key to check sign-in."
+                null -> "Sign-in status unknown."
+            },
             Modifier.padding(horizontal = besideRow, vertical = 8.dp),
             "For all agents on $computer",
         )
         Box(Modifier.padding(horizontal = besideRow)) {
-            if (out)
+            if (status == McpStatus.NEEDS_SIGN_IN)
                 Action("Sign in", "mcp-sign-in", enabled = free, look = Look.FILLED) {
                     book.signIn.start(server)
                 }
-            else Action("Sign out…", "mcp-sign-out", enabled = free) { leaving = true }
+            else if (signedIn)
+                Action("Sign out…", "mcp-sign-out", enabled = free) { leaving = true }
         }
     }
     if (keys.isNotEmpty()) {
@@ -374,7 +381,7 @@ private fun SignInAndKeys(book: McpBook, server: McpServer, computer: String, fr
             book.entering = McpEntry(server.id, slot.key)
         }
     }
-    if (leaving)
+    if (signedIn && leaving)
         AlertDialog(
             onDismissRequest = { leaving = false },
             title = { Text("Sign out of ${server.name}?") },

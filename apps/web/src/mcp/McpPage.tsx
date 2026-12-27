@@ -1,7 +1,7 @@
 import { HubList } from "./HubList";
 import { useHubNow } from "../hub";
 import { useOrderedFolders } from "../folder-pins";
-import { useChanges, markLost } from "./changes";
+import { addedLine, savedLine, useChanges, markLost } from "./changes";
 import { Transfers } from "./Transfers";
 import { maxMcpServers, type McpServer } from "@whaleshark/protocol";
 import { ChevronRight, Plus } from "lucide-react";
@@ -112,13 +112,6 @@ function Machine({ name, id, local = false }: { local?: boolean; name: string; i
     />
   );
 }
-
-const savedLines: Partial<Record<Action["method"], string>> = {
-  "mcp.add": "Added. Agents get it the next time they start.",
-  "mcp.update": "Saved. Agents get it the next time they start.",
-  "mcp.remove": "Removed.",
-  "mcp.signOut": "Signed out.",
-};
 
 function ServerRow({
   row,
@@ -375,7 +368,7 @@ function Servers({
     if (answer && !("message" in answer)) forgetUnfinishedServer(source);
     if (!alive.current || !answer) return stale;
     if ("message" in answer) return answer.message;
-    show("Added on the hub. Agents get it the next time they start.");
+    show(params.enabled ? "Added on the hub. Switched on." : addedLine(false, "Added on the hub."));
     return undefined;
   }
   async function run(action: Action | HubAdd | LocalAdd, signal: AbortSignal) {
@@ -390,7 +383,7 @@ function Servers({
       );
       if (!result.ok) return result.failure.message;
       forgetUnfinishedServer(source);
-      show(`Added only on ${computer.name}.`);
+      show(addedLine(params.enabled, `Added only on ${computer.name}.`));
       return;
     }
     if (action.method === "hub.mcpAdd") return addToHub(action);
@@ -413,7 +406,7 @@ function Servers({
       if (!alive.current || source.getConnection() !== target.connection || signal.aborted)
         return stale;
       if (result.ok) {
-        show(action.method === "signIn" ? "Signed in." : (savedLines[action.method] ?? "Saved."));
+        show(savedLine(action));
         return;
       }
       const { code, message } = result.failure;

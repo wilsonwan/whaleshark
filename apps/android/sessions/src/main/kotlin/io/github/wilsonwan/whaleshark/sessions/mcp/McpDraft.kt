@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.validMcpCommand
 import io.github.wilsonwan.whaleshark.protocol.validMcpName
 import io.github.wilsonwan.whaleshark.protocol.validPlainValue
 import io.github.wilsonwan.whaleshark.protocol.validSecretValue
+import java.net.URLEncoder
 
 private const val AUTHORIZATION = "Authorization"
 private const val SHORTEST_KEY = 4
@@ -169,12 +170,36 @@ data class McpDraft(
 }
 
 private val origins =
-    Regex("(https?)://(\\[[^]]*]|[^/?#:]+)(?::([0-9]*))?.*", RegexOption.IGNORE_CASE)
+    Regex(
+        "(https?)://(\\[[^]]*]|[^/?#:]+)(?::([0-9]*))?([^?#]*)([?][^#]*)?(#.*)?",
+        RegexOption.IGNORE_CASE,
+    )
 
 private fun origin(address: String): Triple<String, String, String>? {
     val (scheme, host, port) = origins.matchEntire(address)?.destructured ?: return null
     val usual = if (scheme.equals("https", true)) "443" else "80"
     return Triple(scheme.lowercase(), host.lowercase(), port.ifEmpty { usual })
+}
+
+private val pathEscapes = Regex("[^\\x21-\\x7E]+|[\"<>^`{}]")
+private val queryEscapes = Regex("[^\\x21-\\x7E]+|[\"'<>]")
+private val fragmentEscapes = Regex("[^\\x21-\\x7E]+|[\"<>`]")
+
+private fun Regex.escapePart(part: String) = replace(part) { URLEncoder.encode(it.value, "UTF-8") }
+
+internal fun McpTransport.sameSettings(other: McpTransport): Boolean {
+    if (this == other) return true
+    if (this !is McpTransport.Remote || other !is McpTransport.Remote) return false
+    if (copy(url = other.url) != other) return false
+    fun target(address: String): String {
+        val (_, _, _, path, query, fragment) =
+            origins.matchEntire(address)?.destructured ?: return address
+        return pathEscapes.escapePart(path.ifEmpty { "/" }) +
+            queryEscapes.escapePart(query) +
+            fragmentEscapes.escapePart(fragment)
+    }
+    val base = origin(url) ?: return false
+    return base == origin(other.url) && target(url) == target(other.url)
 }
 
 /** A sign-in never goes over plain HTTP, not even to the computer itself. */

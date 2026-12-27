@@ -36,7 +36,10 @@ Whaleshark also tries again when it reconnects if the step is in view. Neither r
 2. Type a **Name** and the **Web address** that the maker of the server gives you.
 3. Press **Add** at the bottom.
 
-If the server wants you to sign in, Whaleshark offers that next. Press **Sign in**. The page opens in
+If the server needs both a key and sign-in, add the key first. Whaleshark can then show whether
+you are signed in.
+
+If the server asks you to sign in, press **Sign in**. The page opens in
 the browser of your phone, also when the computer has no screen. When you are done there, Whaleshark
 comes back by itself. If it does not, the page says so, and you go back to Whaleshark yourself.
 
@@ -67,8 +70,9 @@ trust.
 
 ## Choose who gets it
 
-A server is on for every session unless you turn it off with its switch. Turning it off keeps its key
-and its sign-in.
+On the phone, a new server is on for every session by default. On desktop, a new local server is
+off unless you select **Offer to every session**. A copy added from a folder on desktop starts off too.
+Turning a server off keeps its key and its sign-in.
 
 Open the server to choose for one agent or one folder: **As usual**, **On** or **Off**. **Off** for
 the folder or the agent always wins.
