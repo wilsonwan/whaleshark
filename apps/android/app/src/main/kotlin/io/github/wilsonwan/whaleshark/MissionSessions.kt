@@ -15,7 +15,7 @@ internal fun DirectorySnapshot.missionOf(id: String): MissionOf? {
 }
 
 internal val EntityData.Session.coordinates
-    get() = mission?.let { it.part == null } == true
+    get() = parent == null && mission?.let { it.part == null } == true
 
 /** How much waits for the person in all projects that are not archived. */
 internal fun DirectorySnapshot.missionsWaiting(): Long =

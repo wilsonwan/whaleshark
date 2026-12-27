@@ -236,6 +236,20 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun aChildOfTheCoordinatorCanBeAnsweredOnTheOverview() = runTest {
+        val fake = open()
+        fake.change(member("child").sessionData { put("parent", "chat") })
+        fake.play("child", Turn.QUESTION)
+        overview()
+        tag("project-coordinator-asks").assertDoesNotExist()
+        scrollTo("written-0").performTextInput("index.md")
+        scrollTo("send-answer").performClick()
+        settle()
+        assertEquals(JsonPrimitive("child"), fake.params("sessions.answer").single()["session"])
+        tag("asking-child").assertDoesNotExist()
+    }
+
+    @Test
     fun aRequestOfASessionIsAnsweredOnTheOverview() = runTest {
         val fake = open()
         overview()

@@ -119,10 +119,13 @@ export function watchNotifications(
     if (!session?.unread || session.archivedAt !== null) return false;
     if (request === undefined || session.request?.id === request) return true;
     const { mission, machine } = session;
-    if (!mission || mission.part !== undefined) return false;
+    if (!mission) return false;
     const store = missions(machine);
     const row = store?.snapshot().rows.get(mission.id);
     if (!row?.data.needsYou) return false;
+    const coordinator = row.data.session;
+    if (coordinator === null || resolve(`${machine}/${coordinator}`).session !== session)
+      return false;
     const detail = store?.known(mission.id);
     return (
       !detail ||
