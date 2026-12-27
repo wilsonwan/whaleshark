@@ -1,6 +1,28 @@
 import { useSyncExternalStore } from "react";
 import { useSource, type SessionSource } from "../sessions";
 import type { Action, Directory, Target } from "./source";
+
+export function addedLine(enabled: boolean, destination = "Added.") {
+  return enabled
+    ? `${destination} Offered to every session.`
+    : `${destination} Turn it on before agents can use it.`;
+}
+
+export function savedLine(action: Action) {
+  switch (action.method) {
+    case "mcp.add":
+      return addedLine(action.params.enabled);
+    case "mcp.remove":
+      return "Removed.";
+    case "mcp.signOut":
+      return "Signed out.";
+    case "signIn":
+      return "Signed in.";
+    default:
+      return "Saved.";
+  }
+}
+
 function changes() {
   const pending = new Set<string>();
   const listeners = new Set<() => void>();

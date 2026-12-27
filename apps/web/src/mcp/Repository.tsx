@@ -4,7 +4,7 @@ import { inSentence } from "../machines/name";
 import { ready, useSource, useSourceState, useConnection, type Project } from "../sessions";
 import { Button } from "../ui/Button";
 import { Actions } from "./Actions";
-import { current, markLost, useChanges } from "./changes";
+import { savedLine, current, markLost, useChanges } from "./changes";
 import { definitionDraft, type Draft } from "./draft";
 import { repositoryFiles, refusal, type RepositoryFile } from "./preview";
 import { Review, Text } from "./Review";
@@ -164,7 +164,7 @@ export function useRepository(project: Project, machine: string) {
               if (!result.ok) {
                 if (result.failure.code === "uncertain") markLost(source, add.target, store);
                 else return "Could not add this server. Check the name and destination limits.";
-              } else if (!signal.aborted) report("Added. Agents get it the next time they start.");
+              } else if (!signal.aborted) report(savedLine(action));
             } catch {
               markLost(source, add.target, store);
             } finally {
