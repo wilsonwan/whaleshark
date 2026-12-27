@@ -39,6 +39,7 @@ export type AdapterCapabilities = Omit<AgentCapabilities, "sideChat">;
 export interface CliOptions extends CheckOptions {
   onReadError?: () => void;
   beforeLoad?: (row: CliConversation) => void;
+  checkedModels?: readonly ReportedModel[];
   project?: { folder: string; trusted: boolean; ask: boolean };
 }
 
@@ -46,6 +47,7 @@ export interface AgentAdapter {
   readonly dynamicModels?: boolean;
   readonly sessionModelDefaults?: boolean;
   readonly cliCommand?: string;
+  readonly usesInheritedModel?: boolean;
   /** Lists resumable conversations. With a reference, reads its recent history too. */
   cli?(options: CliOptions, reference?: string): Promise<CliConversation[]>;
   readonly setup?: {
@@ -149,7 +151,10 @@ export interface AgentAdapter {
    * the server does after 10 seconds. It rejects only for a failure it did not foresee, which the
    * server reads as `unknown`.
    */
-  check(options: CheckOptions): Promise<AgentCheck>;
+  check(
+    options: CheckOptions,
+    onModels?: (models: readonly ReportedModel[]) => void,
+  ): Promise<AgentCheck>;
 }
 
 type IsolatedTextOperation = (
@@ -231,6 +236,8 @@ export interface AdapterOpenOptions {
   promptSuggestions?: boolean;
   ultracode?: boolean;
   imported?: boolean;
+  /** Only for an inherited choice. Continue with the current settings if restoration fails. */
+  onModelFallback?: (keepModel?: boolean) => void;
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
   sessionId: string;

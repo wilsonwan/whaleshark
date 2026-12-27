@@ -13,6 +13,7 @@ import { programBeside } from "./paths.ts";
 import type { SDKSessionInfo, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CheckOptions, CliOptions } from "./adapter.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
+import { piModelId } from "./pi-models.ts";
 import { PiTurn } from "./pi-turn.ts";
 import { piSessionFolder, validSessionId } from "./pi-program.ts";
 import { fields } from "./usage/native-log.ts";
@@ -107,6 +108,42 @@ export async function lines(path: string, limit: number, tail?: "pi" | "claude")
   }
 }
 
+export async function lastTurnContext(path: string, signal: AbortSignal) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) return;
+    const parts: Buffer[] = [];
+    for (let end = info.size; end > 0;) {
+      signal.throwIfAborted();
+      const chunk = Buffer.alloc(Math.min(end, 64 * 1024));
+      end -= chunk.length;
+      const { bytesRead } = await file.read(chunk, 0, chunk.length, end);
+      if (bytesRead !== chunk.length) return;
+      let stop = chunk.length;
+      while (stop > 0 || end === 0) {
+        const newline = stop ? chunk.lastIndexOf(10, stop - 1) : -1;
+        parts.push(chunk.subarray(newline + 1, stop));
+        if (newline < 0 && end > 0) break;
+        const line = parts.length === 1 ? parts[0]! : Buffer.concat(parts.reverse());
+        parts.length = 0;
+        if (line.includes('"turn_context"')) {
+          try {
+            const row = fields(JSON.parse(line.toString()));
+            if (row.type === "turn_context") return fields(row.payload);
+          } catch {
+            // Codex may still be writing the last line.
+          }
+        }
+        if (newline < 0) break;
+        stop = newline;
+      }
+    }
+  } finally {
+    await file.close();
+  }
+}
+
 export async function claudeCli(
   { clean, env, signal }: CheckOptions,
   reference?: string,
@@ -186,6 +223,16 @@ export async function claudeCli(
           sink.user(message.content);
           mapping.message(entry);
         } else if (entry.type === "assistant") {
+          if (
+            typeof message.model === "string" &&
+            message.model &&
+            message.model !== "<synthetic>"
+          ) {
+            row.model = message.model;
+            const effort =
+              message.effort ?? message.effortLevel ?? fields(message.output_config).effort;
+            row.thinkingLevel = typeof effort === "string" ? effort : undefined;
+          }
           const content =
             typeof message.content === "string"
               ? [{ type: "text", text: message.content }]
@@ -216,6 +263,43 @@ function piBranch(records: Record<string, unknown>[]) {
     id = row.parentId;
   }
   return branch.reverse();
+}
+
+type PiChoice = Pick<CliConversation, "model" | "thinkingLevel">;
+
+function updateChoice(choice: PiChoice, record: Record<string, unknown>) {
+  if (record.type === "thinking_level_change" && typeof record.thinkingLevel === "string")
+    choice.thinkingLevel = record.thinkingLevel;
+  const message = fields(record.message);
+  if (record.type === "model_change")
+    choice.model = piModelId({ provider: record.provider, id: record.modelId }) ?? choice.model;
+  else if (message.role === "assistant")
+    choice.model = piModelId({ provider: message.provider, id: message.model }) ?? choice.model;
+}
+
+async function piChoice(path: string, signal: AbortSignal) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!(await file.stat()).isFile()) return;
+    const choices = new Map<string, PiChoice>();
+    let choice: PiChoice = {};
+    for await (const line of file.readLines({ signal, autoClose: false })) {
+      let record;
+      try {
+        record = fields(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (typeof record.id === "string" && "parentId" in record) {
+        choice = typeof record.parentId === "string" ? { ...choices.get(record.parentId) } : {};
+        choices.set(record.id, choice);
+      }
+      updateChoice(choice, record);
+    }
+    return choice;
+  } finally {
+    await file.close();
+  }
 }
 
 export async function piCli({ clean, env, signal, onReadError }: CliOptions, reference?: string) {
@@ -271,6 +355,7 @@ export async function piCli({ clean, env, signal, onReadError }: CliOptions, ref
               const message = fields(record.message);
               sink.at(message.timestamp ?? record.timestamp);
               if (record.type === "compaction") turn.compactEnd("auto", record, false, undefined);
+              if (reference) updateChoice(row, record);
               if (message.role === "user") sink.user(message.content);
               if (message.role === "assistant") {
                 if (Array.isArray(message.content))
@@ -294,7 +379,11 @@ export async function piCli({ clean, env, signal, onReadError }: CliOptions, ref
             }
             const items = sink.items(log.cut);
             if (!items.length) return;
-            if (reference) row.items = items;
+            if (reference) {
+              if (log.cut && (!row.model || !row.thinkingLevel))
+                Object.assign(row, await piChoice(path, signal));
+              row.items = items;
+            }
           }
           rows.push(row);
         }),

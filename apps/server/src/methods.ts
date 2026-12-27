@@ -650,6 +650,7 @@ function serverHandlers(
   const cli = cliConversations(
     parts.db,
     options.adapters,
+    models,
     stores,
     (folder) => folders.checkProjectFolder(folder),
     async (adapter, choice) => {
@@ -1843,7 +1844,12 @@ function serverHandlers(
         refuseTurnedOff(agent);
         const project = projects.at(path) ?? (await shared.joined(projects.add(path)));
         return (
-          current() ?? sessions.start({ agent, project: project.id }, undefined, row).session.id
+          current() ??
+          sessions.start(
+            { agent, project: project.id, model: row.model, thinkingLevel: row.thinkingLevel },
+            undefined,
+            row,
+          ).session.id
         );
       }),
     "sessions.start": start,

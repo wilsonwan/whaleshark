@@ -93,6 +93,7 @@ export function piAdapter(
       if (checked.state !== "ready") throw new Error(checked.message);
       return piBranchName(checked.program, options, clock);
     },
+    usesInheritedModel: true,
     cli: piCli,
     async listModels(input) {
       const options = { ...input, env: piEnvironment(input.env) };
@@ -101,7 +102,7 @@ export function piAdapter(
       await refreshPiModels(program, options, clock);
       return listPiModels(program, options, clock);
     },
-    async check(input) {
+    async check(input, onModels) {
       const options = { ...input, env: piEnvironment(input.env) };
       const program = locate(options.env);
       const checked = await checkPi(program, options, clock);
@@ -109,7 +110,10 @@ export function piAdapter(
       const { version } = checked;
       try {
         const models = await listPiModels(program, options, clock);
-        if (models.length) return { state: "ready", version };
+        if (models.length) {
+          onModels?.(models);
+          return { state: "ready", version };
+        }
       } catch {
         return checked;
       }

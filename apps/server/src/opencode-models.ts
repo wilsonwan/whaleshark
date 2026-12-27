@@ -259,12 +259,12 @@ export class OpenCodeModels {
     }
   }
 
-  async apply(
-    session: string,
+  async resolve(
     model: string | null,
     level: string | null,
     needsImages: () => boolean,
     current: () => boolean,
+    inherited = false,
   ) {
     const choice = await this.find(model, current);
     if (!choice && current() && model === null)
@@ -273,20 +273,29 @@ export class OpenCodeModels {
       throw new ModelUnlisted(
         `OpenCode does not offer the model ${this.#clean.line(model!, maxModelNameLength)} now. Choose another model, then try again.`,
       );
-    if (
-      !choice ||
-      (needsImages() && !choice.images) ||
-      (level !== null && !choice.model.thinkingLevels.some((v) => v.id === level)) ||
-      !current()
-    )
-      throw new ModelRefused();
+    if (!choice || (needsImages() && !choice.images) || !current()) throw new ModelRefused();
+    const missingLevel = level !== null && !choice.model.thinkingLevels.some((v) => v.id === level);
+    if (missingLevel && !inherited) throw new ModelRefused();
     const slash = choice.model.id.indexOf("/");
     const providerID = choice.model.id.slice(0, slash);
     const id = choice.model.id.slice(slash + 1);
-    const variant = level ?? choice.model.defaultThinkingLevel ?? unsetVariant;
+    const variant =
+      (missingLevel ? null : level) ?? choice.model.defaultThinkingLevel ?? unsetVariant;
+    return { model: { providerID, id, variant }, images: choice.images, missingLevel };
+  }
+
+  async apply(
+    session: string,
+    model: string | null,
+    level: string | null,
+    needsImages: () => boolean,
+    current: () => boolean,
+  ) {
+    const choice = await this.resolve(model, level, needsImages, current);
+    const { providerID, id, variant } = choice.model;
     const path = "/session/" + session;
     try {
-      await this.#http.empty(path + "/model", { model: { providerID, id, variant } });
+      await this.#http.empty(path + "/model", { model: choice.model });
     } catch (error) {
       if (error instanceof OpenCodeError && [400, 403, 404, 409, 422].includes(error.status))
         throw new ModelRefused();

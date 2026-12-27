@@ -341,6 +341,7 @@ export async function acpCli(
   const sink = transcript(options.clean);
   const mapping = new AcpMapping(hooks, { ...sink, replayingHistory: true });
   let loading = false;
+  let selection: ReturnType<typeof modelOptions>;
   let user:
     | { id: unknown; text: string; parts: unknown[]; images: number; timestamp: unknown }
     | undefined;
@@ -363,6 +364,8 @@ export async function acpCli(
       )
         return;
       const { sessionUpdate, content, messageId, timestamp } = params.update;
+      if (sessionUpdate === "config_option_update")
+        selection = modelOptions(params.update, options.clean, true) ?? selection;
       if (sessionUpdate === "user_message_chunk" && isObject(content)) {
         if (user?.id !== messageId) flushUser();
         user ??= { id: messageId, text: "", parts: [], images: 0, timestamp };
@@ -405,7 +408,7 @@ export async function acpCli(
             mapping.setSession(reference);
             mapping.beginTurn();
             loading = true;
-            await ask("session/load", {
+            const loaded = await ask("session/load", {
               sessionId,
               cwd,
               mcpServers: [],
@@ -416,6 +419,16 @@ export async function acpCli(
               throw error;
             });
             loading = false;
+            const state = modelOptions(loaded, options.clean, true) ?? selection;
+            if (hooks.models && state && (state.current || state.retired)) {
+              const { current } = state;
+              row.offered = !!current && options.clean.whole(current.id) === current.id;
+              if (current && row.offered) {
+                row.model = current.id;
+                const level = current.defaultThinkingLevel;
+                if (level && options.clean.whole(level) === level) row.thinkingLevel = level;
+              }
+            }
             flushUser();
             mapping.endTurn({ outcome: "done" });
             row.items = sink.items();
