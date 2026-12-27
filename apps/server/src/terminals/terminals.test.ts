@@ -615,8 +615,10 @@ describe("the limits of the terminal host", () => {
 test("an adopted shell without a reported pid is identified by its terminal marker", async () => {
   const first = start();
   const terminal = await first.create({ session: "s1" }, { cols: 80, rows: 24 }, "user");
-  const [pid] = processesWith("WHALESHARK_TERMINAL=" + terminal.id + "\0");
-  expect(pid).toBeDefined();
+  await until(
+    () => processesWith("WHALESHARK_TERMINAL=" + terminal.id + "\0").length > 0,
+    "the shell to start",
+  );
   first.stop();
   const probe = HostConnection.probe.bind(HostConnection);
   const spy = vi.spyOn(HostConnection, "probe").mockImplementation((path, events, ...args) =>
