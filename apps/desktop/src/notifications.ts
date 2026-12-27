@@ -78,9 +78,9 @@ export function installNotifications(
   platform: Platform,
 ) {
   const current = new Map<string, { item: Delivery; finish: () => void }>();
-  let closing = false;
+  let closed = false;
   let flashing = false;
-  const alive = () => !closing && !window.isDestroyed() && !window.webContents.isDestroyed();
+  const alive = () => !closed && !window.isDestroyed() && !window.webContents.isDestroyed();
   const own = (event: Pick<IpcMainEvent, "sender" | "senderFrame">) =>
     alive() && fromOwnPage(window, event);
   const focused = () => window.isVisible() && !window.isMinimized() && window.isFocused();
@@ -222,7 +222,7 @@ export function installNotifications(
     for (const key of current.keys()) close(key);
   }
   function shutdown() {
-    closing = true;
+    closed = true;
     retirePage();
   }
   window.webContents.on("did-start-navigation", (event) => {
@@ -230,9 +230,6 @@ export function installNotifications(
   });
   window.webContents.on("did-navigate", retirePage);
   window.webContents.on("render-process-gone", retirePage);
-  window.webContents.on("destroyed", retirePage);
-  window.on("close", (event) => {
-    if (!event.defaultPrevented) shutdown();
-  });
+  window.webContents.on("destroyed", shutdown);
   window.on("closed", shutdown);
 }
