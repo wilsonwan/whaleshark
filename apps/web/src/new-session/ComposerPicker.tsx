@@ -76,7 +76,10 @@ const navigable = "button[data-model-stop]:not(:disabled)";
 function moveFocus(event: KeyboardEvent<HTMLDivElement>, search: HTMLInputElement | null) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
   const stops = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(navigable)];
-  const at = stops.findIndex((stop) => stop.parentElement?.contains(document.activeElement));
+  const active = document.activeElement;
+  const at = stops.findIndex(
+    (stop) => stop === active || stop.closest("[data-model-row]")?.contains(active),
+  );
   const target = {
     ArrowDown: stops[Math.min(stops.length - 1, at + 1)],
     ArrowUp: at > 0 ? stops[at - 1] : search,
@@ -402,6 +405,7 @@ export function ComposerPicker({
     return (
       <div
         key={JSON.stringify([item.agent, item.model])}
+        data-model-row
         className={cx("flex items-center rounded-row", selected && "bg-accent-soft")}
       >
         <button
@@ -671,6 +675,7 @@ export function ComposerPicker({
                         onChange={(event) => setQuery(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.defaultPrevented) return;
+                          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                           const first = rows.current?.querySelector<HTMLButtonElement>(navigable);
                           const inUse = rows.current?.querySelector<HTMLButtonElement>(
                             `${navigable}[aria-pressed=true]`,
