@@ -27,6 +27,9 @@ If you change the same setting on two devices, the later change counts. You can 
 without a connection. They go out the next time the app connects.
 Lists are joined: a word you add on one device and a word you add on another are both there.
 
+If your phone loses its connection while you add or edit a word, the word and its “Heard as”
+entries stay open. You can save or delete the word once the same computer reconnects.
+
 If a dictation word changes while you have it open, the server asks you to reopen it before
 you save or delete it. Copy any edits you want to keep before you close it.
 
