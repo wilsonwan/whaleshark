@@ -133,13 +133,14 @@ export class BuildOpens {
   ): Promise<void> {
     const { platform, uses } = this.#options;
     const { signal } = opening.end;
+    let release: (() => void) | undefined;
     try {
       const device = await started;
       this.#place(opening, device);
       signal.throwIfAborted();
       await this.#ready(opening);
       signal.throwIfAborted();
-      uses.touched(device);
+      release = uses.holdForBuild(device);
       this.#tell(opening, { id: build.id, state: "installing" });
       const handle = await open(build.file).catch((error: unknown) => {
         if (isSystemError(error) && error.code === "ENOENT")
@@ -155,6 +156,7 @@ export class BuildOpens {
       }
       signal.throwIfAborted();
       await platform.open(device, { app: build.app, isFresh: true });
+      signal.throwIfAborted();
       uses.touched(device);
       this.#tell(opening, { id: build.id, state: "open" });
     } catch (error) {
@@ -169,6 +171,7 @@ export class BuildOpens {
         problem: problem.slice(0, maxBuildProblemLength),
       });
     } finally {
+      release?.();
       stop();
     }
   }

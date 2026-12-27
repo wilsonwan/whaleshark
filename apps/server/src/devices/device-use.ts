@@ -39,6 +39,7 @@ interface Use {
   actedAt: number;
   touchedAt?: number;
   taken?: boolean;
+  opening?: symbol;
   touches: number;
 }
 
@@ -86,6 +87,19 @@ export class DeviceUses {
     use.touches++;
     use.touchedAt = this.#options.clock.now();
     if (!isKnown) this.#update();
+  }
+
+  holdForBuild(device: string): () => void {
+    const use = this.#use(device);
+    const opening = Symbol();
+    use.opening = opening;
+    use.touches++;
+    this.#update();
+    return () => {
+      if (use.opening !== opening) return;
+      use.opening = undefined;
+      this.#update();
+    };
   }
 
   take(device: string, session: string) {
@@ -147,7 +161,7 @@ export class DeviceUses {
 
   /**
    * Does the work once no person and no other agent uses the device. Rejects with `DeviceBusy` after
-   * a minute outside an explicit takeover, unless a person holds a desktop. Cancellation always
+   * a minute outside a takeover or build opening, unless a person holds a desktop. Cancellation always
    * ends the wait.
    */
   async run<T>(
@@ -165,7 +179,7 @@ export class DeviceUses {
         signal,
         (busy) => {
           const now = this.#options.clock.now();
-          if (use.taken) until = now + maxWaitMs;
+          if (use.taken || use.opening) until = now + maxWaitMs;
           const person = busy.session === undefined && desktopId(device);
           return person ? personMs : until - now;
         },
@@ -258,7 +272,7 @@ export class DeviceUses {
 
   /** The milliseconds until the agent goes on, or 0 when no person uses the device. */
   #personLeft(device: string, use: Use): number {
-    if (use.taken) return personMs;
+    if (use.taken || use.opening) return personMs;
     if (use.touchedAt === undefined) return 0;
     if (this.#options.isHeld(device)) return personMs;
     return Math.max(0, use.touchedAt + personMs - this.#options.clock.now());

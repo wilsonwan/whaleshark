@@ -145,12 +145,82 @@ describe("a build", () => {
     expect(row(pixel.id)?.use?.person).toEqual({});
   });
 
+  test("keeps a key press waiting through installation and for 30 seconds after launch", async () => {
+    const { opens, build, devices, reaches, platform, clock } = await setup(pixel);
+    let finish = () => {};
+    const installing = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const install = platform.install.bind(platform);
+    platform.install = async (device, file) => {
+      await install(device, file);
+      await installing;
+    };
+    await opens.open(build);
+    await expect.poll(() => platform.installed).toHaveLength(1);
+    const signal = new AbortController().signal;
+    const key = devices.uses.run(pixel.id, build.session, "key", signal, () =>
+      platform.act(pixel.id, { type: "key", key: "back" }),
+    );
+    await delay(0);
+    clock.advance(31_000);
+    await delay(0);
+    finish();
+    expect(platform.done).toEqual([]);
+    await reaches(pixel.id, "open");
+    clock.advance(29_000);
+    await delay(0);
+    expect(platform.done).toEqual([]);
+    clock.advance(1_000);
+    await key;
+    expect(platform.done).toEqual([{ device: pixel.id, action: { type: "key", key: "back" } }]);
+  });
+
+  test("giving back the latest build does not wait for a cancelled launch", async () => {
+    const { opens, build, devices, platform, reaches } = await setup(pixel);
+    let finish = () => {};
+    const first = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const launch = vi.spyOn(platform, "open").mockReturnValueOnce(first);
+    await opens.open(build, pixel.id);
+    await expect.poll(() => launch.mock.calls).toHaveLength(1);
+    await opens.open({ ...build, id: "build-2" }, pixel.id);
+    await reaches(pixel.id, "open");
+    const signal = new AbortController().signal;
+    const key = devices.uses.run(pixel.id, build.session, "key", signal, () =>
+      platform.act(pixel.id, { type: "key", key: "back" }),
+    );
+    await delay(0);
+    expect(platform.done).toEqual([]);
+    devices.uses.giveBack(pixel.id);
+    await delay(0);
+    expect(platform.done).toHaveLength(1);
+    finish();
+    await key;
+  });
+
+  test("releases the device without a countdown when cancelled during launch", async () => {
+    const { opens, build, devices, platform, row } = await setup(pixel);
+    const signal = new AbortController().signal;
+    await devices.uses.run(pixel.id, build.session, "tap", signal, () => Promise.resolve());
+    platform.open = async () => {
+      opens.stop();
+    };
+    await opens.open(build);
+    await expect.poll(() => row(pixel.id)?.build).toBeUndefined();
+    expect(row(pixel.id)?.use?.person).toBeUndefined();
+  });
+
   test("tells the person why it was not installed", async () => {
-    const { opens, build, row, reaches, platform } = await setup(pixel);
+    const { opens, build, row, reaches, platform, devices } = await setup(pixel);
+    const signal = new AbortController().signal;
+    await devices.uses.run(pixel.id, build.session, "tap", signal, () => Promise.resolve());
     platform.install = () => Promise.reject(new DeviceRefused("The device has too little space."));
     await opens.open(build);
     await reaches(pixel.id, "failed");
     expect(row(pixel.id)?.build?.problem).toBe("The device has too little space.");
+    expect(row(pixel.id)?.use?.person).toBeUndefined();
     platform.install = () => Promise.reject(new Error("adb: 192.168.0.7 is gone"));
     await opens.open(build);
     await expect.poll(() => row(pixel.id)?.build?.problem).toBe("The device did not answer.");
