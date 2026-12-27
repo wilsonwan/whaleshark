@@ -253,10 +253,15 @@ export class Files {
   }
 
   find(params: ParsedParams<"files.find">): Promise<FilesFindResult> {
-    return this.#withListing("files.find", params.target, ({ paths, complete }) => ({
-      paths: bestMatches(paths, params.query),
-      complete,
-    }));
+    return this.#withListing(
+      "files.find",
+      params.target,
+      ({ paths, complete }) => ({
+        paths: bestMatches(paths, params.query),
+        complete,
+      }),
+      params.refresh,
+    );
   }
 
   locate(params: ParsedParams<"files.locate">): Promise<FilesLocateResult> {
@@ -269,6 +274,7 @@ export class Files {
     method: "files.find" | "files.locate",
     target: GitTarget,
     use: (listing: FileListing, root: string) => T,
+    refresh = false,
   ): Promise<T> {
     return this.#call(
       method,
@@ -279,7 +285,7 @@ export class Files {
         unloggedCode: errorCode.notFound,
       },
       async (call, subject) => {
-        const listing = await this.#listings.get(call, (reason) =>
+        const listing = await this.#listings.get(call, refresh, (reason) =>
           this.#options.log(`${subject} listed the folder without Git: ${reason}`),
         );
         return use(listing, call.root.toString());

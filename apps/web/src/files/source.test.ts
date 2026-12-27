@@ -1,3 +1,4 @@
+import { filesFindParamsSchema } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { connectedState, fakeServer, result } from "../test/server";
 import { appFailures, type Outcome } from "../sessions";
@@ -47,6 +48,18 @@ test("uses session paths, byte offsets and known versions, omitting the root and
   for (const reply of await Promise.all(calls))
     expect(reply).toEqual({ ok: true, value: { path: "ok" } });
 });
+test("refresh sends a field that older filename searches ignore", async () => {
+  const fake = fakeServer(connectedState(1));
+  const source = createFilesServerSource(fake.server);
+  const pending = source.find("s1", "retry", true);
+  const params = { target: { session: "s1" }, query: "retry" };
+  expect(fake.requests[0].params).toEqual({ ...params, refresh: true });
+  const previous = filesFindParamsSchema.omit({ refresh: true });
+  expect(previous.parse(fake.requests[0].params)).toEqual(params);
+  fake.reply(result({ paths: [], complete: true }));
+  expect((await pending).ok).toBe(true);
+});
+
 test("keeps failures and rejects excluded paths before making a request", async () => {
   const fake = fakeServer(connectedState(1));
   const source = createFilesServerSource(fake.server);
