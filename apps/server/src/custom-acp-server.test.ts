@@ -4,6 +4,7 @@ import {
   renameSync,
   chmodSync,
   rmdirSync,
+  rmSync,
   mkdirSync,
   existsSync,
   readFileSync,
@@ -13,9 +14,15 @@ import {
 import { join } from "node:path";
 import { settingsEntityId } from "@whaleshark/protocol";
 import { acpTexts } from "./acp-texts.ts";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
-import { begin, lastAgentText } from "./acp-server-support.ts";
+import {
+  begin,
+  chooseStartScript,
+  lastAgentText,
+  releaseStartScript,
+  sentMethods,
+} from "./acp-server-support.ts";
 import { askText, historyText } from "./acp-stand-in-scripts.ts";
 import { acpStandIn } from "./test-setups.ts";
 import {
@@ -574,8 +581,19 @@ test.each([true, false])(
   60000,
 );
 
-async function listedCommand() {
-  const { peer, agent } = await added(true);
+async function listedCommand(scenario = "") {
+  const { peer, agent } = await added(
+    true,
+    scenario === "broken"
+      ? { STAND_IN_FIRST_MODEL: "broken" }
+      : scenario === "signed-out"
+        ? { STAND_IN_LOGIN: "required" }
+        : {},
+  );
+  if (scenario === "signed-out") {
+    await peer.client.call("agents.setSecret", { agent, name: "STAND_IN_LOGIN", value: "stored" });
+    await peer.client.call("agents.models", { agent, refresh: "now" });
+  }
   const project = await addProject(peer);
   await peer.client.call("projects.setVariables", {
     project,
@@ -609,10 +627,100 @@ test("custom command line conversations can be listed and loaded", async () => {
     id,
     confirmed: true,
   });
+  expect(await entityData(peer, "session", session)).toMatchObject({
+    model: "one",
+    thinkingLevel: "low",
+  });
   expect(lastAgentText(known(await timeline(peer, session)))).toBe("Earlier reply 1");
+  writeFileSync(join(home, ".acp-stand-in", "resume-two"), "");
   expect(await turn(peer, session, "history")).toBe("done");
   expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
 }, 60000);
+
+test.each(["update-only", "resume-update", "retired-model", "broken"])(
+  "restores the model on load with %s",
+  async (scenario) => {
+    const { peer, id } = await listedCommand(scenario);
+    const dir = join(home, ".acp-stand-in");
+    const retired = scenario === "retired-model" || scenario === "broken";
+    writeFileSync(join(dir, retired ? "retired-model" : "update-only"), "");
+    if (scenario === "broken") writeFileSync(join(dir, "ready"), "");
+    if (scenario === "resume-update") writeFileSync(join(dir, scenario), "");
+    const before = readdirSync(dir);
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    expect(readdirSync(dir)).toEqual(before);
+    if (!retired) writeFileSync(join(dir, "resume-two"), "");
+    expect(await turn(peer, session, "models")).toBe("done");
+    const items = known(await timeline(peer, session));
+    expect(items.filter((item) => item.kind === "notice")).toHaveLength(retired ? 1 : 0);
+    expect(lastAgentText(items)).toBe(retired ? "gone low" : "one low");
+  },
+  60000,
+);
+
+test.each([true, false])(
+  "keeps the replacement chosen before sending: %s",
+  async (explicit) => {
+    const { peer, id } = await listedCommand();
+    writeFileSync(join(home, ".acp-stand-in", explicit ? "retired-model" : "retired-thinking"), "");
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    if (explicit)
+      await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: "high" });
+    else
+      expect(await entityData(peer, "session", session)).toMatchObject({
+        model: "two",
+        thinkingLevel: null,
+      });
+    expect(await turn(peer, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe(
+      explicit ? "two high" : "two low",
+    );
+  },
+  60000,
+);
+
+test("stopping a refused restoration keeps the inherited model for the next message", async () => {
+  const { peer, id } = await listedCommand();
+  const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+  const dir = join(home, ".acp-stand-in");
+  writeFileSync(join(dir, "resume-two"), "");
+  writeFileSync(join(dir, "missing-selector"), "");
+  chooseStartScript("held-open");
+  await peer.client.call("sessions.send", { session, text: "models" });
+  await vi.waitFor(() => expect(sentMethods(session)).toContain("session/load"), {
+    timeout: 10000,
+  });
+  const stopping = peer.client.call("sessions.stop", { session });
+  await timeline(peer, session);
+  releaseStartScript();
+  await stopping;
+  expect(await entityData(peer, "session", session)).toMatchObject({
+    model: "one",
+    thinkingLevel: "low",
+    state: "stopped",
+  });
+  rmSync(join(dir, "missing-selector"));
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
+}, 60000);
+
+test.each(["ready", "signed-out"])(
+  "a refused import keeps the running choice and gives one notice when added %s",
+  async (scenario) => {
+    const { peer, id } = await listedCommand(scenario);
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    for (const file of ["resume-two", "missing-selector"])
+      writeFileSync(join(home, ".acp-stand-in", file), "");
+    expect(await turn(peer, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe("two low");
+    expect(
+      known(await timeline(peer, session)).filter((item) => item.kind === "notice"),
+    ).toHaveLength(1);
+  },
+  60000,
+);
 
 test("a custom Node script open in a terminal warns on listing and opening", async () => {
   const { peer, agent, id } = await listedCommand();

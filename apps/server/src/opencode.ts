@@ -153,6 +153,7 @@ export function openCodeAdapter({
     async readLimits(options) {
       return readOpenCodeLimits(locate(options.env), options);
     },
+    usesInheritedModel: true,
     async cli(check, reference) {
       const program = locate(check.env);
       return program ? openCodeCli(program, check, clock, reference) : [];
@@ -308,6 +309,7 @@ export class OpenCodeSession {
   #modelChanges = new Set<Promise<ModelSwitch>>();
   #generation = 0;
   #images?: boolean;
+  #promptModel?: { providerID: string; id: string; variant: string };
   #commands?: AgentCommand[];
   #reading?: Promise<void>;
   #dirty = false;
@@ -536,6 +538,7 @@ export class OpenCodeSession {
         () => !!this.#turn?.images,
         () => generation === this.#generation && !this.closed,
       );
+      this.#promptModel = undefined;
       return { outcome: "switched" };
     } catch (error) {
       if (!this.closed && error instanceof ModelRefused)
@@ -680,14 +683,29 @@ export class OpenCodeSession {
     if (data.agent === "plan") await http.empty(`/session/${data.id}/agent`, { agent: "build" });
     if (source !== undefined && this.#capabilities.steer) await clearOpenCodeInbox(http, data.id);
     const { model, thinkingLevel } = this.#open;
-    if (this.#capabilities.models && (model !== null || data.model !== undefined))
-      this.#images = await this.#models.apply(
-        data.id,
-        model,
-        thinkingLevel,
-        () => false,
-        () => !this.closed && !this.#turn?.stopping,
-      );
+    if (this.#capabilities.models && (model !== null || data.model !== undefined)) {
+      const current = () => !this.closed && !this.#turn?.stopping;
+      if (this.#open.onModelFallback) {
+        const choice = await this.#models
+          .resolve(model, thinkingLevel, () => false, current, true)
+          .catch(() => {
+            if (current()) this.#open.onModelFallback?.();
+            else this.#id = undefined;
+          });
+        if (choice) {
+          if (choice.missingLevel && current()) this.#open.onModelFallback(true);
+          this.#images = choice.images;
+          this.#promptModel = choice.model;
+        }
+      } else
+        this.#images = await this.#models.apply(
+          data.id,
+          model,
+          thinkingLevel,
+          () => false,
+          current,
+        );
+    }
     if (this.#capabilities.commands) await this.#readCommands();
   }
 
@@ -806,6 +824,7 @@ export class OpenCodeSession {
       }
       const body =
         text === undefined ? { id: turn.id } : openCodeInput(turn.id, text, attachments, command);
+      if (this.#promptModel) Object.assign(body, { model: this.#promptModel });
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
       if (this.#applied.length && !this.#mcp.actions.length) {

@@ -32,6 +32,7 @@ type Output = Pick<
   | "copyOf"
   | "usageSoFar"
   | "imported"
+  | "onModelFallback"
 > &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
 interface Active {
@@ -280,20 +281,34 @@ export class PiConversation {
         !this.#source
       )
         return this.#fail("Pi could not use the requested model and thinking level.");
+      if (
+        this.#output.onModelFallback &&
+        model != null &&
+        current?.id === model &&
+        thinkingLevel == null
+      )
+        return ready();
       if (this.#source && this.#defaults) {
         const desired =
           model != null && thinkingLevel != null
             ? Promise.resolve({ id: model, level: thinkingLevel })
             : this.#defaults(model ?? null);
-        void desired
-          .then(async (pair) => {
+        const failed = (text: string) => {
+          if (this.#closed || this.#active !== active || active.stopped) return;
+          if (!this.#output.onModelFallback) return this.#fail(text);
+          this.#output.onModelFallback();
+          ready();
+        };
+        void desired.then(
+          async (pair) => {
             if (current?.id !== pair.id || current.level !== pair.level) {
               const result = await this.#selection.switch(pair);
-              if (result.outcome !== "switched") return this.#fail(result.text);
+              if (result.outcome !== "switched") return failed(result.text);
             }
             ready();
-          })
-          .catch(() => this.#fail("Pi could not restore the requested model and thinking level."));
+          },
+          () => failed("Pi could not restore the requested model and thinking level."),
+        );
       } else ready();
     });
   }

@@ -14,6 +14,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { AgentAdapter, AdapterEvent, CliOptions } from "./adapter.ts";
+import type { AgentModels } from "./agent-models.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import { closed } from "./timeline.ts";
 import { jsonBytes, keepEnd } from "./item-size.ts";
@@ -67,6 +68,9 @@ export interface CliConversation {
   log?: string;
   sessions?: Map<number, string>;
   items?: CliItem[];
+  model?: string;
+  thinkingLevel?: string;
+  offered?: boolean;
 }
 
 export function textParts(value: unknown): string {
@@ -226,6 +230,7 @@ type Choice = {
 export function cliConversations(
   db: DatabaseSync,
   adapters: readonly AgentAdapter[],
+  models: AgentModels,
   stores: (
     agent: string,
     base: CliOptions["env"],
@@ -246,10 +251,15 @@ export function cliConversations(
     return typeof id === "string" ? id : undefined;
   }
   async function availability(adapter: AgentAdapter, options: CliOptions) {
-    return adapter.check({
-      ...options,
-      signal: AbortSignal.any([options.signal, AbortSignal.timeout(checkMs)]),
-    });
+    return adapter.check(
+      {
+        ...options,
+        signal: AbortSignal.any([options.signal, AbortSignal.timeout(checkMs)]),
+      },
+      (listed) => {
+        options.checkedModels = listed;
+      },
+    );
   }
   async function list(): Promise<Result<"sessions.cli">> {
     const problems = new Map<AgentAdapter, "signed-out" | "unreadable">();
@@ -400,6 +410,22 @@ export function cliConversations(
     const title = sessionTitleSchema.safeParse(options.clean.line(row.title, maxTitleLength)).data;
     if (!title || !Number.isSafeInteger(row.updated) || row.updated < 0) throw gone;
     beforeLoad(row);
+    if (!row.model) row.thinkingLevel = undefined;
+    const saved = row.model;
+    if (row.model && row.offered === undefined) {
+      const offered = await models
+        .forConversation(adapter, options, row.model)
+        .catch(() => undefined);
+      row.model = offered?.id;
+      if (!offered?.thinkingLevels.some(({ id }) => id === row.thinkingLevel))
+        row.thinkingLevel = undefined;
+    }
+    if (row.offered === false || (saved && !row.model))
+      row.items.push({
+        kind: "notice",
+        time: 0,
+        text: "The previous model is unavailable. Using the default.",
+      });
     row.title = title;
     row.folder = choice.path;
     return { session: await start(row, adapter.id, current) };

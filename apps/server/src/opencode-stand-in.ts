@@ -154,6 +154,7 @@ async function serve() {
       capabilities: { input: ["text"] },
     },
   ];
+  if (existsSync(join(process.cwd(), "opencode.json"))) models.push({ ...models[0]!, id: "local" });
   const account = { ...models[0]!, id: "own", name: "Own", providerID: "account" };
   let listed = scenario === "models-steps" || scenario === "models-late" ? [] : models;
   let loading = false;

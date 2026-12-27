@@ -67,6 +67,7 @@ function program(row: Definition, env: AgentEnvironment) {
   return { command, args: [] };
 }
 function hooks(row: Definition): AcpHooks {
+  const initial = row.models.find((model) => model.default);
   return {
     custom: true,
     id: row.id,
@@ -77,6 +78,10 @@ function hooks(row: Definition): AcpHooks {
     readVersion: async () => parseVersion(row.version ?? "0.0.0"),
     modes: row.modes,
     models: !!row.models.length,
+    defaults: initial && {
+      model: initial.id,
+      level: (id) => (id === initial.id ? initial.defaultThinkingLevel : undefined),
+    },
     sessionModelDefaults: !!row.models.length,
     images: row.images,
     contextUsage: true,
@@ -118,6 +123,9 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
     },
     get permissionModes() {
       return base.permissionModes;
+    },
+    get usesInheritedModel() {
+      return base.usesInheritedModel;
     },
     get sessionModelDefaults() {
       return base.sessionModelDefaults;

@@ -510,6 +510,10 @@ export class SessionStore {
       fast INTEGER NOT NULL,
       ultracode INTEGER NOT NULL
     ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS cli_model_choices (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      reference TEXT NOT NULL
+    ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS delayed_queues (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
     ) STRICT`);
@@ -971,7 +975,19 @@ export class SessionStore {
       .run(id, Number(!!fast), Number(!!ultracode));
   }
 
-  setModel(record: SessionRecord): void {
+  inheritModel(id: string, reference: string) {
+    this.db.prepare("INSERT INTO cli_model_choices VALUES (?, ?)").run(id, reference);
+  }
+
+  inheritedModel(id: string, reference: string) {
+    return !!this.db
+      .prepare("SELECT 1 FROM cli_model_choices WHERE session_id = ? AND reference = ?")
+      .get(id, reference);
+  }
+
+  setModel(record: SessionRecord, inherited = false): void {
+    if (!inherited)
+      this.db.prepare("DELETE FROM cli_model_choices WHERE session_id = ?").run(record.id);
     this.#setModel.run(record.model, record.thinkingLevel, record.id);
     this.#setChoices(record.id, record);
   }

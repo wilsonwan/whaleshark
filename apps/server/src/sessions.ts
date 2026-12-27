@@ -1050,7 +1050,7 @@ export class Sessions implements ToolSessions {
     history?: CliConversation,
   ): Result<"sessions.start"> {
     const source = activeSender(params);
-    const { mode } = this.checkStart(params);
+    const { adapter, mode } = this.checkStart(params);
     if (source) this.#message(source.session, mode);
     const schedule = scheduled(params);
     const now = this.#clock.now();
@@ -1103,6 +1103,7 @@ export class Sessions implements ToolSessions {
       this.#store.insertSession(record);
       if (history) {
         this.usage.takeOver(record.agent, history.reference, record.created);
+        if (adapter.usesInheritedModel) this.#store.inheritModel(record.id, history.reference);
         this.#store.setReference(record.id, history.reference);
         for (const item of items) {
           if (item.kind === "user" && item.attachments)
@@ -4968,6 +4969,24 @@ export class Sessions implements ToolSessions {
     this.#options.log(`Set the mode of session ${live.record.id} to ${mode}`);
   }
 
+  #modelFallback(live: Live, generation: number, keepModel = false) {
+    if (generation !== live.generation || live.record.model === null) return;
+    const next = {
+      ...live.record,
+      model: keepModel ? live.record.model : null,
+      thinkingLevel: null,
+    };
+    inTransaction(this.#options.db, () => this.#store.setModel(next, true));
+    live.record = next;
+    this.#put(live);
+    this.#notice(
+      live,
+      keepModel
+        ? "The previous thinking level is unavailable. Using the model’s default."
+        : "Could not restore the model or thinking level. Using the current settings.",
+    );
+  }
+
   #storeModel(
     live: Live,
     model: string | null,
@@ -5111,6 +5130,12 @@ export class Sessions implements ToolSessions {
             adapter.open({
               sessionId: id,
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
+              onModelFallback:
+                adapter.usesInheritedModel &&
+                !!live.record.reference &&
+                this.#store.inheritedModel(id, live.record.reference)
+                  ? (keepModel) => this.#modelFallback(live, generation, keepModel)
+                  : undefined,
               imported:
                 ["claudecode", "codex", "pi"].includes(adapter.id) &&
                 !!live.record.reference &&

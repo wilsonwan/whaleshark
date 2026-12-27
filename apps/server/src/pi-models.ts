@@ -31,7 +31,7 @@ export function modelParts(id: string) {
   return { provider: id.slice(0, slash), modelId: id.slice(slash + 1) };
 }
 
-function identity(value: unknown, clean: TextCleaner) {
+export function piModelId(value: unknown) {
   if (
     !fields(value) ||
     typeof value.provider !== "string" ||
@@ -42,8 +42,12 @@ function identity(value: unknown, clean: TextCleaner) {
     !value.id
   )
     return;
-  const id = modelIdSchema.safeParse(`${value.provider}/${value.id}`).data;
-  if (!id) return;
+  return modelIdSchema.safeParse(`${value.provider}/${value.id}`).data;
+}
+
+function identity(value: unknown, clean: TextCleaner) {
+  const id = piModelId(value);
+  if (!id || !fields(value)) return;
   const name =
     typeof value.name === "string" && value.name ? clean.line(value.name, maxModelNameLength) : id;
   return { id, name, images: Array.isArray(value.input) && value.input.includes("image") };

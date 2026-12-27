@@ -9,7 +9,7 @@ import {
   type AgentModel,
   type AgentPreferences,
 } from "@whaleshark/protocol";
-import type { AgentAdapter, AgentCheck } from "./adapter.ts";
+import type { AgentAdapter, AgentCheck, CliOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import {
   agentEnvironment,
@@ -130,6 +130,21 @@ export class AgentModels {
       );
     }
     return offered;
+  }
+
+  async forConversation(adapter: AgentAdapter, options: CliOptions, id: string) {
+    if (!adapter.capabilities.models) return;
+    const reported = options.checkedModels ?? (await adapter.listModels(options));
+    const listed = this.#read(adapter.id, reported);
+    const exact = listed.find((model) => model.id === id);
+    if (exact || adapter.id !== "claudecode") return exact;
+    const alias = reported.find((row) => row.resolvedModel === id);
+    return (
+      listed.find((model) => model.id === alias?.id) ??
+      withAddedModels(listed, this.#options.added?.(adapter.id) ?? []).find(
+        (model) => model.id === id,
+      )
+    );
   }
 
   /** Drops the kept list. A listing that runs answers only those who already wait for it. */

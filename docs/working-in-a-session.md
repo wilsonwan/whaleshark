@@ -29,6 +29,13 @@ When the conversation opens, you can type straight into the message box.
 Messages show their original times when known. If a picture could not be brought over, you’ll
 see “Image” in its place.
 
+Whaleshark keeps the last model and thinking level when the tool reports them and still offers
+them. If the model is gone, a message tells you that the default will be used. If the tool cannot
+restore the choice when you send your first message, Whaleshark tells you and sends it with the
+tool’s current settings. Permissions follow
+your settings for new sessions in that folder. If the tool only offers more access, the
+conversation stays closed.
+
 For a long conversation, a line tells you where earlier messages were left out. Your next message
 continues the original conversation. To open it again, look in **Sessions**.
 

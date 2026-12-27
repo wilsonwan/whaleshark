@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { fixture } from "./pi-fixture.ts";
 const delta = {
   type: "message_update",
@@ -795,6 +795,25 @@ test("a late command list cannot replace a newer one", () => {
   ]);
   expect(events.filter((e) => e.type === "commands")).toEqual([{ type: "commands", commands: [] }]);
 });
+
+test.each(["interrupt", "close"] as const)(
+  "%s during pending model restoration keeps the choice",
+  async (action) => {
+    const onModelFallback = vi.fn();
+    const { pi, commands, reply } = fixture("ref", false, {
+      model: "other/two/b",
+      thinkingLevel: "high",
+      onModelFallback,
+    });
+    pi.start("text");
+    reply(0, initialState);
+    await Promise.resolve();
+    expect(commands.at(-1)).toMatchObject({ type: "set_model" });
+    pi[action]();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(onModelFallback).not.toHaveBeenCalled();
+  },
+);
 
 test("a clamped thinking level fails before sending the prompt", () => {
   const { pi, commands, events, reply, closed } = fixture(undefined, false, {
