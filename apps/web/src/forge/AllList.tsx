@@ -331,7 +331,15 @@ export function AllList({
   const keyOf = (item?: ForgeView) => item?.item && item.project + "/" + item.item;
   const only = successful.length === 1 ? successful[0] : undefined;
   useLayoutEffect(() => {
-    if (view.all === "default" && !open && settled && only && !failures.length && !accounts.size)
+    if (
+      view.all === "default" &&
+      !open &&
+      settled &&
+      only &&
+      !failures.length &&
+      !accounts.size &&
+      !limits.size
+    )
       replaceView(listView(only, tab));
   });
 

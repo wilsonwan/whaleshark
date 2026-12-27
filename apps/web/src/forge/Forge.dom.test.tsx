@@ -1838,6 +1838,18 @@ describe("All folders", () => {
     );
   });
 
+  test("Forge stays on All folders when one computer reaches its GitHub rate limit", async () => {
+    const { beta } = twoComputers();
+    const message = "GitHub's rate limit for this sign-in is used up until 14:30. Try again then.";
+    vi.spyOn(beta, "pullRequests").mockResolvedValue(failed(message, "forge_rate_limited"));
+    await act(async () => openForge());
+    await settle();
+    expect(within(region()).getByRole("combobox", { name: "Folder" }).textContent).toContain(
+      "All folders",
+    );
+    expect(within(region()).getByRole("alert").textContent).toContain(message);
+  });
+
   test("projects of the same name on two connections are told apart by connection", async () => {
     const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Build box")]);
     const store = createMachinesStore(machines.part);
