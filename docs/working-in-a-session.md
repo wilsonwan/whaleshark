@@ -804,6 +804,8 @@ shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
 **Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
 Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+If a session starts another on a different computer, you can snooze or archive
+one without hiding the other on Android.
 On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
