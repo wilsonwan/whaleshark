@@ -1256,6 +1256,19 @@ async function projectAsking(count = 3) {
   return { fake, shown, click, mission, missionId };
 }
 
+test("a child's notice closes even while its project still needs an answer", async () => {
+  const { fake, shown, missionId } = await projectAsking();
+  const child = { parent: id, mission: { id: missionId } };
+  fake.changed(1, "e", 2, 3, [sessionEntity("child", 3, { ...needs, ...child })]);
+  send(fake, { ...waiting, session: "child" });
+  expect(shown.show).toHaveBeenCalledOnce();
+  await act(async () => {
+    fake.changed(1, "e", 3, 4, [sessionEntity("child", 4, { ...done, ...child })]);
+    await settle();
+  });
+  expect(shown.close).toHaveBeenCalledWith("local/child");
+});
+
 test("a project counts what waits for the person, and a click on its notice opens the project", async () => {
   const { fake, shown, click, mission, missionId } = await projectAsking();
   expect(shown.setBadge).toHaveBeenLastCalledWith(3);

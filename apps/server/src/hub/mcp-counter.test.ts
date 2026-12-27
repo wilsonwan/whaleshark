@@ -13,6 +13,7 @@ import type { Call } from "../methods.ts";
 import type { ChangeNotice } from "../notifications/changes.ts";
 import type { Ssh } from "../phones/ssh.ts";
 import { memoryDatabase } from "../test-connection.ts";
+import { maxPayload } from "../tools/relay-buffers.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { Hub } from "./index.ts";
 import { maxCalls, maxPrograms, maxSessions } from "./mcp-counter.ts";
@@ -200,6 +201,7 @@ test("a computer lists and calls a server, and the hub alone adds the key", asyn
     is: "result",
     result: { received: { method: "tools/call", params: { arguments: { number: 7 } } } },
   });
+  expect(docs.received[0]!.body).not.toHaveProperty("params.capabilities.extensions");
   expect(docs.received.at(-1)!.headers.authorization).toBe(key);
   expect(docs.received.map(({ body }) => body?.method)).toEqual([
     "initialize",
@@ -217,6 +219,93 @@ test("a computer lists and calls a server, and the hub alone adds the key", asyn
       .mcp![0]!.uses.map(({ computer }) => computer)
       .sort(),
   ).toEqual([hubId, lampId]);
+});
+
+test("the hub advertises apps for a session that requested them", async () => {
+  const server = add("tickets", http());
+  const lamp = join1(lampId);
+  lamp.send({ do: "tools", id: 1, session: 1, server: server.id, apps: true });
+  expect(await lamp.answer(1)).toMatchObject({ is: "tools" });
+  expect(docs.received[0]!.body).toMatchObject({
+    params: {
+      capabilities: {
+        extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } },
+      },
+    },
+  });
+});
+
+test("a changed list on a hub response stops app calls until the next listing", async () => {
+  const server = add("tickets", http());
+  const lamp = join1(lampId);
+  const tools = { do: "tools", session: 1, server: server.id, apps: true };
+  lamp.send({ ...tools, id: 1 });
+  const first = await lamp.answer(1);
+  let calls = 0;
+  docs.handle = (req, res) => {
+    if (req.body?.method !== "tools/call") return serveDocs(req, res);
+    calls++;
+    const event = (data: object) => "data: " + JSON.stringify({ jsonrpc: "2.0", ...data }) + "\n\n";
+    res
+      .writeHead(200, { "Content-Type": "text/event-stream" })
+      .end(
+        event({ method: "notifications/tools/list_changed" }) +
+          event({ id: req.body.id, result: { content: [] } }),
+      );
+  };
+  const appCall = {
+    ...call(2, server),
+    apps: true,
+    fromApp: (first.result as { appListing: unknown }).appListing,
+  };
+  lamp.send(appCall);
+  expect(await lamp.answer(2)).toMatchObject({ is: "result", result: { content: [] } });
+  lamp.send({ ...appCall, id: 3 });
+  expect(await lamp.answer(3)).toMatchObject({ is: "result", result: { refreshTools: true } });
+  expect(calls).toBe(1);
+  lamp.send({ ...tools, id: 4 });
+  const fresh = await lamp.answer(4);
+  lamp.send({ ...appCall, id: 5, fromApp: (fresh.result as { appListing: unknown }).appListing });
+  expect(await lamp.answer(5)).toMatchObject({ is: "result", result: { content: [] } });
+});
+
+test("an app receives a size error when a hub tool exceeds the relay limit", async () => {
+  const server = add("tickets", http());
+  const lamp = join1(lampId);
+  lamp.send({ do: "tools", session: 1, server: server.id, apps: true, id: 1 });
+  const first = await lamp.answer(1);
+  docs.handle = ({ body }, res) =>
+    reply(res, body?.id, { content: [{ type: "text", text: "a".repeat(maxPayload) }] });
+  lamp.send({
+    ...call(2, server),
+    apps: true,
+    fromApp: (first.result as { appListing: unknown }).appListing,
+  });
+  expect(await lamp.answer(2)).toMatchObject({
+    is: "result",
+    result: { isError: true, content: [{ text: expect.stringContaining("too large") }] },
+  });
+});
+
+test("a replacement hub connection needs a fresh tool list for app calls", async () => {
+  const server = add("tickets", http());
+  const lamp = join1(lampId);
+  const tools = { do: "tools", session: 1, server: server.id, apps: true };
+  lamp.send({ ...tools, id: 1 });
+  const first = await lamp.answer(1);
+  list.update({ id: server.id, transport: http({ headers: { "X-Test": "new" } }) });
+  const appCall = {
+    ...call(2, server),
+    apps: true,
+    fromApp: (first.result as { appListing: unknown }).appListing,
+  };
+  lamp.send(appCall);
+  expect(await lamp.answer(2)).toMatchObject({ is: "result", result: { refreshTools: true } });
+  lamp.send({ ...tools, id: 3 });
+  const next = await lamp.answer(3);
+  lamp.send({ ...appCall, id: 4 });
+  expect(await lamp.answer(4)).toMatchObject({ is: "result", result: { refreshTools: true } });
+  expect(next.result).not.toEqual(first.result);
 });
 
 test("a server for chosen computers is not there for another one, also after joining again", async () => {

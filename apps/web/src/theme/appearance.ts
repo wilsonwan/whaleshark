@@ -1,7 +1,9 @@
-import { savedSettings } from "@whaleshark/protocol";
+import { colourThemeSchema, savedSettings, type ColourTheme } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import type { DesktopZoom } from "../desktop";
+import { ownKept } from "../saved-settings";
+import { applyColours } from "./colours";
 import { followWindowZoom, windowZooms, zoomWindow } from "./zoom";
 
 export const modes = savedSettings.theme.values;
@@ -43,6 +45,22 @@ export const codeFontLabels: Record<CodeFont, string> = {
   system: "System",
 };
 
+const themePrefix = "colourTheme/";
+
+export function customThemes() {
+  const own = new Map<string, ColourTheme>();
+  for (const key of ownKept.names()) {
+    if (!key.startsWith(themePrefix)) continue;
+    const theme = colourThemeSchema.safeParse(ownKept.get(key)?.value);
+    if (theme.success) own.set(key.slice(themePrefix.length), theme.data);
+  }
+  return own;
+}
+
+export function saveCustomTheme(id: string, theme: ColourTheme | null) {
+  ownKept.change(themePrefix + id, theme);
+}
+
 function readAppearance(): Appearance {
   return {
     mode: readSavedSetting("theme"),
@@ -60,6 +78,11 @@ export function applyAppearance(
   root: HTMLElement = document.documentElement,
 ) {
   root.dataset.mode = appearance.mode;
+  applyColours(root, {
+    light: readSavedSetting("theme.light"),
+    dark: readSavedSetting("theme.dark"),
+    own: customThemes(),
+  });
   root.dataset.font = appearance.font;
   root.style.setProperty("--ui-scale", windowZooms() ? "1" : String(appearance.zoom / 100));
   root.style.setProperty("--message-size", `${appearance.messageSize}px`);
@@ -86,7 +109,17 @@ export function initAppearance(window?: DesktopZoom) {
   stopWatching?.();
   const stopZoom = followWindowZoom(window);
   const stopSettings = watchSavedSettings(
-    ["theme", "font", "interfaceSize", "messageTextSize", "codeTextSize", "codeFont"],
+    [
+      "theme",
+      "theme.light",
+      "theme.dark",
+      "colourTheme",
+      "font",
+      "interfaceSize",
+      "messageTextSize",
+      "codeTextSize",
+      "codeFont",
+    ],
     refresh,
   );
   stopWatching = () => {

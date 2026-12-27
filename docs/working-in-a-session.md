@@ -34,6 +34,7 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+  On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
@@ -54,16 +55,24 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.
 - If a recording fails to upload, reconnect or make room in the message, then press **Try again**
-  beside the recording.
+  beside the recording. If the desktop app asks whether to close with an unsaved recording, press
+  **Cancel** to keep it. This also stops a restart, including one for an update.
+- If the model cannot hear a recording, press **Turn into text**. The words replace the recording
+  when conversion finishes. If it stops partway through, you can try again without repeating words.
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
+- If the connection drops while you send a spoken message, the conversation ends. When you
+  reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
+  go back in the message box.
 
 ## Read a long answer
 
 - The name of a file in an answer is a link when the file is in the folder. Press it to open the file,
   at the line when the answer says one. A name that several files share stays plain, unless the answer
   also writes the path of one of them.
+- If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
+  another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
@@ -148,6 +157,7 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
 - It goes on when you open another page, leave the app or lock the phone. The lock screen has the same
   buttons, and never shows what is read.
 - It pauses for a call and for the sound of another app.
+- It stays paused while you dictate. When you finish, press **Go on reading** to continue.
 - Code is left out, unless you turn off **Skip code blocks** in the settings.
 
 ## Answer the agent
@@ -197,7 +207,8 @@ You can write while the agent works. Here is what Send does by default.
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
-hold Send on the phone.
+hold Send on the phone. On the web and desktop, the same setting applies to spoken messages,
+line comments and proof reviews.
 
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
@@ -286,6 +297,9 @@ field. To look inside files for a single character on the phone, press **Search*
 On the web and desktop, while **Files** is open, results update when a turn ends or you return to
 the window. Choose **Files: Refresh** to update them at any time.
 
+If Files cannot search file names, press **Try again** to search the names again. Matching lines
+stay on screen.
+
 For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
 your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
 table, with the first row kept in sight.
@@ -309,6 +323,9 @@ The arrow beside the button has the other ways: only commit, do all of it in one
 the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
 new branch first.
 
+While **Conflicts** lists any files, **Stage all** and **Unstage all** are unavailable.
+Resolve each conflict and stage that file with its **+** button.
+
 If another device switches branches or makes a commit while this view is open, your commit stops.
 Refresh and check the branch and files before trying again.
 
@@ -326,8 +343,11 @@ files, and is not read for the text. The page says so. Press **Include** to take
    changes to a new branch first.
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
-The arrow beside the button has the other ways: only commit, do it all in one go, or choose files. A
-file that is left out because it likely holds a secret stands below the button, with **Include**.
+The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
+changes, only those files are checked. Opening the list keeps your staged changes as they are. If you
+change the selection, the commit takes the checked files as they are on disk.
+
+A file left out because it likely holds a secret stands below the button, with **Include**.
 
 **Fetch**, **Pull** and **Push** are in the menu of that page too. If files are in conflict, **Ask the
 agent** puts a request into the message box.
@@ -361,10 +381,12 @@ You can also ask for one. The desktop app and the phone app both show the cards.
 1. Press the card. What the agent built opens over the whole window.
 2. Press the place that should be different, and type or say what you want there. Each note has a number,
    on the picture and in the list. Press it to change it, or remove it. A prototype works as you try it.
-   Choose **Mark it** to mark a place on it. Prototypes do not open in a plain browser. A video stops where
-   you press it, and each note remembers its moment.
+   Choose **Mark it** to mark a place on it. When you edit an earlier note on the phone, you see the screen
+   you marked. Close the note to return to the live prototype. Prototypes do not open in a plain browser.
+   A video stops where you press it, and each note remembers its moment.
 3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
-   it can take pictures. If nothing should change, press **Take it**.
+   it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
+   notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
 
 A video shows the screen of an Android device, or the page in the browser that you share, while the
 agent uses it, for at most 3 minutes. What the
@@ -416,7 +438,7 @@ If a session has no terminal, press **Start a terminal** in the bottom pane.
    ends what runs, as Ctrl+C does. **All keys** shows the others. **ctrl** and **alt** hold for the
    next key.
 3. Press and hold to select and copy. **Paste** is in the menu, and asks first when the text has more
-   than one line.
+   than one line. You can tap **Back** while the paste finishes.
 
 To ask about what a terminal printed, choose **Ask about lines** in its menu, then tap the first and
 the last line. For one line, tap it twice. The lines wait in the message box. If the menu does not have

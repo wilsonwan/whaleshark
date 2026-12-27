@@ -1354,7 +1354,10 @@ describe("suggestions", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     typeInto("Please /re now", 10);
     expect(selected()?.textContent).toContain("/review");
-    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    await user.keyboard("{ArrowDown}");
+    expect(selected()?.classList).toContain("aria-selected:outline-2");
+    expect(selected()?.classList).toContain("aria-selected:outline-accent");
+    await user.keyboard("{ArrowUp}{Enter}");
     expect(messageField().value).toBe("Please /review  now");
     expect(messageField().selectionStart).toBe("Please /review ".length);
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -1832,6 +1835,44 @@ describe("attachments", () => {
     drop(...Array.from({ length: maxMessageAttachments }, () => note()));
     expect(pasteText(field(), text)).toBe(true);
     expect(upload).toHaveBeenCalledOnce();
+  });
+
+  test("ten files upload four at a time and send in selection order", async () => {
+    const { source, user } = startTwo();
+    const replies = Array.from({ length: 10 }, () => deferred<void>());
+    const bytes = new Uint8Array(2 * 1024 * 1024);
+    const files = replies.map((_, index) => new File([bytes], String(index)));
+    const names = files.map((file) => file.name);
+    const upload = vi.spyOn(source, "upload").mockImplementation(async (name) => {
+      await replies[Number(name)]!.promise;
+      return ok({ ...stored, id: name, name, size: bytes.length });
+    });
+    await openSession();
+    await user.upload(screen.getByLabelText("Choose files or images"), files);
+    for (const [index, reply] of [replies[1]!, replies[0]!, ...replies.slice(2)].entries()) {
+      expect(upload.mock.calls.map(([name]) => name)).toEqual(names.slice(0, index + 4));
+      await act(async () => reply.resolve());
+    }
+    await user.click(control("Send"));
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "", "start", names);
+  });
+
+  test("removed files and files waiting on a previous connection never start", async () => {
+    const { source, user } = startTwo();
+    const reply = deferred<Outcome<Attachment>>();
+    const upload = vi.spyOn(source, "upload").mockReturnValue(reply.promise);
+    await openSession();
+    drop(note("1"), note("2"), note("3"), note("4"));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(4));
+    await openSession("b");
+    drop(note("remove"), note("waiting"));
+    await user.click(await screen.findByRole("button", { name: "Remove remove" }));
+    expect(upload).toHaveBeenCalledTimes(4);
+    await act(async () => source.reconnect());
+    drop(note("new"));
+    await waitFor(() => expect(upload).toHaveBeenCalledTimes(5));
+    await act(async () => reply.resolve(ok(stored)));
+    expect(upload.mock.calls.map(([name]) => name)).toEqual(["1", "2", "3", "4", "new"]);
   });
 
   test("the chooser takes several files, announces readiness, and the server decides the kind; the timeline shows sent chips without controls", async () => {

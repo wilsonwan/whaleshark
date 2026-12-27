@@ -1964,7 +1964,7 @@ class ForgeScreenTest : ShellFixture() {
                 },
             )
         }
-        fake.forge.enqueue("issue", incomplete, incomplete)
+        fake.forge.enqueue("issue", incomplete, incomplete, incomplete)
         issues()
         for (field in listOf("LABELS", "ASSIGNEES", "MILESTONE")) {
             op("write-$field")

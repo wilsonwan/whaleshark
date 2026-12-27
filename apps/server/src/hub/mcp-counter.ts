@@ -16,7 +16,7 @@ import { maxPayload, RelayBudget } from "../tools/relay-buffers.ts";
 import { RelayLink } from "../tools/relay-link.ts";
 import { relayedHttp } from "../tools/relayed-http.ts";
 import { LineReader, maxRequestBytes, readRequest, type McpRequest } from "./mcp-requests.ts";
-import { McpSession, type Outcome } from "./mcp-session.ts";
+import { appReply, McpSession, type Outcome } from "./mcp-session.ts";
 import type { McpShares } from "./mcp-shares.ts";
 import { MemberDoor, type Caller } from "./member-door.ts";
 import { hubSocketName } from "./program.ts";
@@ -48,7 +48,12 @@ export interface CounterOptions {
 
 type Asked = Extract<McpRequest, { server: string }>;
 type Reply =
-  | { is: "servers"; servers: Pick<McpServer, "id" | "name" | "status">[]; traces: true }
+  | {
+      is: "servers";
+      servers: Pick<McpServer, "id" | "name" | "status">[];
+      traces: true;
+      apps: true;
+    }
   | { is: "tools" | "result"; id: number; result: Record<string, unknown> }
   | { is: "failed"; id: number; message: string };
 
@@ -213,7 +218,7 @@ class Customer {
     const text = JSON.stringify(list);
     if (text === this.#told) return;
     this.#told = text;
-    void this.#write({ is: "servers", servers: list, traces: true });
+    void this.#write({ is: "servers", servers: list, traces: true, apps: true });
   }
 
   #refuse(what: string): void {
@@ -250,17 +255,33 @@ class Customer {
     const server = this.#shared.shares.for(this.#computer).find(({ id }) => id === request.server);
     const reply = (outcome: Outcome) => this.#reply(request, signal, outcome);
     if (!server) return reply({ failure: notAvailable });
-    const open = this.#session(server, request.session);
+    const open = this.#session(server, request.session, request.apps);
     if (typeof open === "string") return reply({ failure: open });
     open.running++;
     try {
+      if (request.do === "app") return await reply(await open.session.readApp(request.uri, signal));
       if (request.do === "tools") {
-        await reply(await open.session.tools(signal, maxPayload));
+        const revision = open.session.link.toolRevision;
+        const listing = await open.session.tools(signal, maxPayload);
+        if (request.apps && "result" in listing)
+          listing.result.appListing = { connection: open.session.link.id, revision };
+        await reply(listing);
         return;
       }
+      if (
+        request.fromApp &&
+        (request.fromApp.connection !== open.session.link.id ||
+          request.fromApp.revision !== open.session.link.toolRevision)
+      )
+        return await reply({ result: { refreshTools: true } });
       if (this.#shared.shares.used(server.id, this.#computer)) this.#shared.used();
       await record.run(readTrace(request.trace), () =>
-        open.session.call(request.tool, request.arguments, signal, reply),
+        open.session.call(
+          request.tool,
+          request.arguments,
+          signal,
+          request.fromApp ? (outcome) => reply(appReply(open.session.link, outcome)) : reply,
+        ),
       );
     } finally {
       open.running--;
@@ -296,7 +317,7 @@ class Customer {
     });
   }
 
-  #session(server: McpServer, number: number): Open | string {
+  #session(server: McpServer, number: number, apps = false): Open | string {
     const key = `${number} ${server.id}`;
     const known = this.#open.get(key);
     if (known && !known.session.link.closed) return known;
@@ -305,7 +326,7 @@ class Customer {
       return "The hub has too many sessions of this computer open. Try again.";
     const link = this.#link(server);
     if (typeof link === "string") return link;
-    const session = new McpSession(link);
+    const session = new McpSession(link, apps ? "apps" : "tools");
     const open: Open = {
       server: server.id,
       number,

@@ -237,14 +237,23 @@ data class ForgeDestination(
             put("body", body)
         }
 
-    fun labels(number: Int, values: List<String>) =
-        call(ForgeWrites.setLabels, number) { names(values, false) }
+    fun labels(number: Int, values: List<String>, expectedUpdatedAt: Long? = null) =
+        call(ForgeWrites.setLabels, number) {
+            names(values, false)
+            expectedUpdatedAt?.let { put("expectedUpdatedAt", it) }
+        }
 
-    fun assignees(number: Int, values: List<String>) =
-        call(ForgeWrites.setAssignees, number) { names(values, true) }
+    fun assignees(number: Int, values: List<String>, expectedUpdatedAt: Long? = null) =
+        call(ForgeWrites.setAssignees, number) {
+            names(values, true)
+            expectedUpdatedAt?.let { put("expectedUpdatedAt", it) }
+        }
 
-    fun milestone(number: Int, value: Int?) =
-        call(ForgeWrites.setMilestone, number) { optionalNumber("milestone", value) }
+    fun milestone(number: Int, value: Int?, expectedUpdatedAt: Long? = null) =
+        call(ForgeWrites.setMilestone, number) {
+            optionalNumber("milestone", value)
+            expectedUpdatedAt?.let { put("expectedUpdatedAt", it) }
+        }
 
     fun child(number: Int, child: Int, remove: Boolean) =
         call(if (remove) ForgeWrites.removeSubIssue else ForgeWrites.addSubIssue, number) {

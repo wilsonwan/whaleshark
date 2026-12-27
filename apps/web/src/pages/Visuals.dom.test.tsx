@@ -306,6 +306,19 @@ test.each(["Full screen", "Show all"])(
   },
 );
 
+test("a reply stays unread behind a full-screen visual", async () => {
+  const { loaded, show, source, user } = await setup();
+  await loaded(1);
+  await show();
+  fireEvent.click(button("Full screen"));
+  const dialog = await screen.findByRole("dialog");
+  const seen = vi.spyOn(source, "markSeen");
+  act(() => source.put({ sessions: [session("s1", { unread: true })] }));
+  expect(seen).not.toHaveBeenCalled();
+  await user.click(button("Close", dialog));
+  await waitFor(() => expect(seen).toHaveBeenCalledWith("s1"));
+});
+
 test("full screen closes with its button and with Escape in the app", async () => {
   const { loaded, show, user } = await setup();
   await loaded(1);
@@ -609,10 +622,8 @@ test("a live page supplies only selected text, and the app names it in the draft
   );
 });
 
-test("a selection in a prototype closes the review and opens the session's side chat", async () => {
-  const { source, user, report, loaded, show } = await setup();
-  await loaded(1);
-  await show();
+async function reviewPrototype(at: Awaited<ReturnType<typeof setup>>) {
+  const { source, user } = at;
   act(() => {
     source.write("s1", {
       kind: "proof",
@@ -626,6 +637,97 @@ test("a selection in a prototype closes the review and opens the session's side 
     });
   });
   await user.click(await screen.findByRole("button", { name: "Review Try the graph" }));
+}
+
+async function beforeHistory(chart: ReturnType<typeof page>) {
+  const messages = Array.from({ length: 49 }, (_, i) => ({
+    kind: "user" as const,
+    id: "u" + i,
+    text: "Message " + i,
+    time: 1700000000000 + i,
+  }));
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("s1")],
+    timelines: { s1: [chart, ...messages, page("b", "Map")] },
+  });
+  const at = await setup([], false, source);
+  expect(screen.queryByRole("figure", { name: "Visual: Chart" })).toBeNull();
+  return at;
+}
+
+async function reviewBeforeHistory() {
+  const at = await beforeHistory(versioned(3));
+  await reviewPrototype(at);
+  await waitFor(() => expect(at.current()).toBeDefined());
+  at.report({ state: "ready", height: 300 });
+  await at.user.click(button("Close", screen.getByRole("dialog", { name: "Try the graph" })));
+  return at;
+}
+
+function scrollBack() {
+  const region = screen.getByRole("region", { name: "Conversation" });
+  Object.defineProperties(region, {
+    scrollHeight: { value: 5000 },
+    clientHeight: { value: 500 },
+  });
+  fireEvent.wheel(region, { deltaY: -100 });
+  fireEvent.scroll(region);
+}
+
+test("a visual fetched after prototype review can step through its versions", async () => {
+  const { user, current } = await reviewBeforeHistory();
+  scrollBack();
+  await screen.findByRole("figure", { name: "Visual: Chart" });
+  expect(steps()?.textContent).toBe("3 of 3");
+  await user.click(button("Earlier version"));
+  expect(current().version).toBe(2);
+  expect(steps()?.textContent).toBe("2 of 3");
+  await user.click(button("Later version"));
+  expect(current().version).toBeUndefined();
+  expect(steps()?.textContent).toBe("3 of 3");
+});
+
+async function openChartBeside({ user }: Awaited<ReturnType<typeof setup>>) {
+  await user.click(button("More about this visual", visual("Map")));
+  await user.click(await screen.findByRole("menuitem", { name: "Other visuals" }));
+  const option = await screen.findByRole("menuitem", { name: "Chart" });
+  act(() => option.focus());
+  await user.keyboard("{Enter}");
+  await screen.findByRole("tab", { name: "Visual: Chart" });
+}
+
+test("loading older history keeps an unversioned visual running beside the conversation", async () => {
+  const at = await beforeHistory(page());
+  await openChartBeside(at);
+  await at.loaded(2);
+  const chart = await at.show();
+  const first = at.current();
+  scrollBack();
+  await screen.findByText("Open beside the conversation");
+  expect(chart.isConnected).toBe(true);
+  expect(at.desktop.close).not.toHaveBeenCalledWith(first);
+  await at.choose("Reload", chart.closest<HTMLElement>("figure")!);
+  await at.loaded(3);
+  const reloaded = at.current();
+  expect(reloaded.rev).toBe(1);
+  at.write(page());
+  await at.loaded(4);
+  expect(at.desktop.close).toHaveBeenCalledWith(reloaded);
+  expect(at.current().rev).toBeGreaterThan(1);
+});
+
+test("Other visuals supplies the versions of a page first seen in a prototype", async () => {
+  await openChartBeside(await reviewBeforeHistory());
+  expect(screen.queryByRole("group", { name: "Versions" })?.textContent).toBe("3 of 3");
+});
+
+test("a selection in a prototype closes the review and opens the session's side chat", async () => {
+  const at = await setup();
+  const { user, report, loaded, show } = at;
+  await loaded(1);
+  await show();
+  await reviewPrototype(at);
   report({ state: "selection", words: { text: "Product", x: 0.5, top: 0.2, bottom: 0.3 } });
   const review = screen.getByRole("dialog", { name: "Try the graph" });
   await user.click(within(review).getByRole("button", { name: "Ask in side chat" }));

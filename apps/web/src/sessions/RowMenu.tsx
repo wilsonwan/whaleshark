@@ -111,7 +111,7 @@ export function RowMenuItems({
   onMakeFolder: (target: { source: SessionSource; session: string }) => void;
   onDelete?: () => void;
   /** Opens the session, unless the menu belongs to its page. */
-  enter: () => void;
+  enter: (onShown?: () => void) => void;
   /** More places, after those of every session. */
   places?: ReactNode;
   invoker: () => HTMLElement | null;
@@ -132,10 +132,7 @@ export function RowMenuItems({
     const Icon = toolTabIcons[tab];
     return {
       icon: <Icon />,
-      onClick: () => {
-        enter();
-        showToolsTab(tab);
-      },
+      onClick: () => enter(() => showToolsTab(tab)),
     };
   };
   const linked = session.links

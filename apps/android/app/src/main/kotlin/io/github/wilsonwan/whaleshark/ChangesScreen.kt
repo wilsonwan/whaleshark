@@ -371,16 +371,16 @@ private fun BranchLine(
 private fun ChooseAll(changes: SessionChanges) {
     val work = changes.work
     if (work.choosable.isEmpty()) return
-    val chosen = work.chosen.size
+    val chosen = work.checkedCount
     TriStateCheckbox(
         when {
             chosen == 0 -> ToggleableState.Off
-            work.allChosen -> ToggleableState.On
+            work.allChecked -> ToggleableState.On
             else -> ToggleableState.Indeterminate
         },
         {
             changes.choosing = true
-            work.chooseAll(!work.allChosen)
+            work.chooseAll(!work.allChecked)
         },
         Modifier.size(touchTarget).testTag("choose-all").semantics {
             contentDescription = "Choose all files"

@@ -18,7 +18,7 @@ import { agentButton, openPicker, pickerName } from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { connectedState, fakeServer, liveSource, onLocal, restart, result } from "../test/server";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { listAgents } from "../new-session";
+import { listAgents, listModels } from "../new-session";
 import { AgentsPage } from "./Agents";
 import { openAgentSettings } from "./open";
 import { sampleSetup } from "./mock";
@@ -1467,7 +1467,11 @@ describe("the agents of several computers", () => {
     size = {},
   } = {}) {
     const local = localSummary(
-      connectedState(1, "1", both ? ["agent-updates", "quick-replies"] : []),
+      connectedState(
+        1,
+        "1",
+        both ? ["agent-updates", "quick-replies", "changed-quick-replies"] : [],
+      ),
       {
         name: "desk",
       },
@@ -1712,6 +1716,7 @@ describe("the agents of several computers", () => {
     await user.click(screen.getByRole("switch", { name: /Quick replies while it works on desk/ }));
     expect(a.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
       quickReplies: { future: expect.any(Boolean) },
+      changed: { quickReplies: ["future"] },
     });
     expect(b.waiting()).not.toContain("settings.update");
     await act(async () =>
@@ -1758,6 +1763,56 @@ describe("the agents of several computers", () => {
     );
   });
 
+  test("checking all computers inspects each custom command on its computer", async () => {
+    const { user, a, b, listed } = await start({ both: true });
+    await listed([
+      { ...target, acp: { auth: [] } },
+      { ...target, id: "other", acp: { auth: [] } },
+      { ...target, id: "built-in" },
+    ]);
+    await user.click(button("Check again"));
+    for (const fake of [a, b]) {
+      expect(
+        fake.requests.filter((r) => r.method === "agents.models").map((r) => r.params),
+      ).toEqual([
+        { agent: "future", refresh: "now" },
+        { agent: "other", refresh: "now" },
+      ]);
+      for (let i = 0; i < 2; i++)
+        await act(async () => fake.replyTo("agents.models", result({ models: [] })));
+      expect(fake.waiting()).toContain("agents.list");
+    }
+  });
+  test("checking a custom command can discover its first models", async () => {
+    const { user, a, listed } = await start({ both: true });
+    await listed([{ ...target, acp: { auth: [] } }], true);
+    await user.click(button("Check again on desk"));
+    expect(a.requests.find((r) => r.method === "agents.models")?.params).toEqual({
+      agent: "future",
+      refresh: "now",
+    });
+    act(() =>
+      a.emit({
+        kind: "event",
+        connection: 1,
+        name: "agents.modelsChanged",
+        data: { agent: "future" },
+      }),
+    );
+    await act(async () =>
+      a.replyTo("agents.models", {
+        outcome: "error",
+        code: "agent_unavailable",
+        message: "Inspection failed.",
+      }),
+    );
+    await act(async () =>
+      a.replyTo("agents.models", { outcome: "error", code: "unsupported", message: "No models." }),
+    );
+    expect(
+      within(screen.getByRole("region", { name: "desk" })).getByRole("alert").textContent,
+    ).toContain("Inspection failed.");
+  });
   test("checking desk refreshes its models and agents together", async () => {
     const { user, a, b, listed } = await start({ both: true });
     await listed([capable], true);
@@ -1949,4 +2004,126 @@ test("automatic updates can be changed before any agent is installed", async () 
   await screen.findByRole("heading", { name: "No agents installed yet" });
   await user.click(screen.getByRole("switch", { name: /Update agents/ }));
   expect(save.mock.calls[0]?.[0]).toMatchObject({ updateAgents: true });
+});
+
+test("adding a command asks once before sending any secret", async () => {
+  const source = sample([target]);
+  const change = vi
+    .spyOn(source, "changeAcp")
+    .mockResolvedValue({ ok: true, value: { entries: [] } });
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add agent" }));
+  await user.click(screen.getByText("Use your own command"));
+  await user.type(screen.getByLabelText("Name"), "Pebble");
+  await user.type(screen.getByLabelText("Command"), "pebble");
+  await user.type(screen.getByLabelText("Arguments"), "--acp");
+  await user.type(screen.getByLabelText("Environment variables"), "KEY=made-up-value");
+  await user.click(button("Continue"));
+  expect(screen.getByText("pebble --acp")).toBeTruthy();
+  expect(screen.queryByText(/made-up-value/)).toBeNull();
+  expect(change).toHaveBeenCalledTimes(1);
+  await user.click(button("Add"));
+  expect(change).toHaveBeenLastCalledWith({
+    action: "add",
+    name: "Pebble",
+    command: "pebble",
+    args: ["--acp"],
+    env: { KEY: "made-up-value" },
+  });
+});
+
+test("the registry opens on demand, filters entries and updates only on request", async () => {
+  const source = sample([target]);
+  const release = {
+    key: "pebble",
+    name: "Pebble",
+    command: "npx",
+    version: "2.0.0",
+    args: ["-y", "pebble@2.0.0"],
+    description: "Writes tests",
+    missing: false,
+    update: "acpone",
+    defaults: { FAST_AGENT_MODE: "chat" },
+  };
+  const change = vi.spyOn(source, "changeAcp").mockResolvedValue({
+    ok: true,
+    value: {
+      cached: true,
+      entries: [
+        release,
+        {
+          ...release,
+          key: "leaf",
+          name: "Leaf",
+          description: "Reads files",
+          missing: true,
+          update: undefined,
+        },
+      ],
+    },
+  });
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  const add = await screen.findByRole("button", { name: "Add agent" });
+  expect(change).not.toHaveBeenCalled();
+  await user.click(add);
+  expect(screen.getByText("Showing the saved list.")).toBeTruthy();
+  expect(button(/Leaf.*npx is missing/).disabled).toBe(true);
+  await user.type(screen.getByLabelText("Search agents"), "tests");
+  expect(screen.queryByText("Leaf")).toBeNull();
+  expect(change).toHaveBeenCalledTimes(1);
+  await user.click(button(/Update to 2.0.0/));
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("npx -y pebble@2.0.0")).toBeTruthy();
+  expect(screen.getByText("FAST_AGENT_MODE=chat")).toBeTruthy();
+  expect(screen.getByText(/runs as you on/)).toBeTruthy();
+  await user.click(button("Update"));
+  expect(change).toHaveBeenLastCalledWith({
+    action: "install",
+    key: "pebble",
+    version: "2.0.0",
+    command: "npx",
+    args: release.args,
+    defaults: release.defaults,
+  });
+});
+
+test("a failed custom inspection is visible before any models are known", async () => {
+  const source = sample([{ ...target, state: "ready", message: null, acp: { auth: [] } }]);
+  vi.spyOn(source, "listModels").mockResolvedValue(failed("Inspection failed."));
+  const { user } = renderApp({ source });
+  act(() => openAgentSettings("future", undefined));
+  await user.click(await screen.findByRole("button", { name: "Actions for Future" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Check again" }));
+  expect(screen.getByRole("alert").textContent).toContain("Inspection failed.");
+});
+
+test("cached models keep a failed custom inspection visible", async () => {
+  const source = sample([
+    {
+      ...target,
+      state: "ready",
+      message: null,
+      capabilities: { ...noCapabilities, models: true },
+      acp: { auth: [] },
+    },
+  ]);
+  vi.spyOn(source, "listModels").mockImplementation(async (_, refresh) =>
+    refresh === "now" ? failed("Inspection failed.") : { ok: true, value: [] },
+  );
+  const { user } = renderApp({ source });
+  act(() => openAgentSettings("future", undefined));
+  await user.click(await screen.findByRole("button", { name: "Actions for Future" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Check again" }));
+  await act(async () => listModels(source, "future", "recent"));
+  expect(screen.getByText("Inspection failed.")).toBeTruthy();
 });

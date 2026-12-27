@@ -740,20 +740,44 @@ internal class Shell(
         return JoinResult.Joined(next.id)
     }
 
+    private suspend fun saveAddresses(
+        entry: MachineEntry,
+        pins: Map<Address, HostKey>,
+    ): MachineEntry? {
+        val extra = pins.keys.filter { entry.addresses.none(it::same) }
+        if (entry.addresses.size + extra.size > MAX_ADDRESSES) throw IOException(SAVE_FAILED)
+        val next = entry.copy(addresses = entry.addresses + extra)
+        val updated = entries.map { if (it.id == entry.id) next else it }
+        val agrees =
+            withContext(Dispatchers.IO) {
+                if (
+                    pins.any { (address, key) ->
+                        known.find(entry.id, address) !in listOf(null, key)
+                    }
+                )
+                    return@withContext false
+                if (extra.isEmpty())
+                    return@withContext pins.all { (address, key) ->
+                        known.trustIfUnknown(entry.id, address, key) == key
+                    }
+                file.write(updated, next, pins)
+                true
+            }
+        if (!agrees) return null
+        if (extra.isNotEmpty()) publish(updated)
+        return next
+    }
+
     private suspend fun pinTo(
         entry: MachineEntry,
         pins: Map<Address, HostKey>,
         automatic: Boolean,
     ): JoinResult {
-        val agrees =
-            withContext(Dispatchers.IO) {
-                val own = pins.filterKeys { entry.addresses.any(it::same) }
-                own.all { (address, pin) -> known.find(entry.id, address) in listOf(null, pin) } &&
-                    own.all { (address, pin) ->
-                        known.trustIfUnknown(entry.id, address, pin) == pin
-                    }
-            }
-        if (!agrees) return JoinResult.OtherKey
+        try {
+            if (saveAddresses(entry, pins) == null) return JoinResult.OtherKey
+        } catch (_: IOException) {
+            return JoinResult.NotSaved(SAVE_FAILED)
+        }
         if (automatic) connections.get(entry.id)?.admitted()
         else {
             added.add(entry.id)
@@ -792,15 +816,8 @@ internal class Shell(
         }
 
     val lettingIn =
-        LettingIn(scope, allowed, engine::askToLetIn) { code, already ->
-            val once = code.once?.publicKey?.takeIf { already }
-            val saved = code.form.duplicate(entries)
-            if (saved == null) add(code.form, code.pins, once)
-            else {
-                added.add(saved.id)
-                addState.value = AddState.Saved(saved)
-                if (once != null) tellArrived(saved.id, once)
-            }
+        LettingIn(scope, allowed, engine::askToLetIn) { code, address, already ->
+            add(code.form, code.pins, code.once?.publicKey?.takeIf { already }, pairedAt = address)
         }
 
     private fun tellArrived(id: String, oneTimeKey: ByteArray) {
@@ -828,12 +845,24 @@ internal class Shell(
         pins: Map<Address, HostKey>,
         arrived: ByteArray? = null,
         listed: ListedComputer? = null,
+        pairedAt: Address? = null,
     ) {
         if (!addState.compareAndSet(AddState.Idle, AddState.Saving)) return
         scope.launch {
             try {
                 changes.withLock {
-                    if (pins.isNotEmpty()) require(form.duplicate(entries) == null)
+                    val saved = if (pins.isEmpty()) null else form.duplicate(entries)
+                    if (saved != null) {
+                        val address = requireNotNull(pairedAt)
+                        val next =
+                            checkNotNull(
+                                saveAddresses(saved, mapOf(address to pins.getValue(address)))
+                            )
+                        added.add(next.id)
+                        addState.value = AddState.Saved(next)
+                        if (arrived != null) tellArrived(next.id, arrived)
+                        return@withLock
+                    }
                     val next = form.entry(UUID.randomUUID().toString())
                     val updated = entries + next
                     if (listed != null) {

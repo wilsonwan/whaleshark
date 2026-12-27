@@ -40,13 +40,15 @@ function setup() {
     on: (event: string, listener: () => void) => windowEvents.set(event, listener),
   } satisfies ControlledWindow;
   const restart = vi.fn();
-  installWindowControls(ipc, window, restart);
+  const cancelClose = vi.fn();
+  installWindowControls(ipc, window, cancelClose, restart);
   const send = (channel: string, event: unknown, value?: unknown) =>
     listeners.get(channel)!(event, value);
   const own = { sender: webContents, senderFrame: mainFrame };
   return {
     window,
     restart,
+    cancelClose,
     send,
     own,
     windowEvents,
@@ -73,6 +75,8 @@ describe("window controls", () => {
     expect(window.unmaximize).toHaveBeenCalledOnce();
     send(windowChannels.close, own);
     expect(window.close).toHaveBeenCalledOnce();
+    send(windowChannels.cancelClose, own);
+    expect(context.cancelClose).toHaveBeenCalledOnce();
   });
 
   test("zoom the window within limits, for its own page only", () => {
@@ -109,12 +113,14 @@ describe("window controls", () => {
       windowChannels.minimise,
       windowChannels.toggleMaximise,
       windowChannels.close,
+      windowChannels.cancelClose,
     ]) {
       send(channel, event);
     }
     expect(window.minimize).not.toHaveBeenCalled();
     expect(window.maximize).not.toHaveBeenCalled();
     expect(window.unmaximize).not.toHaveBeenCalled();
+    expect(context.cancelClose).not.toHaveBeenCalled();
     expect(window.close).not.toHaveBeenCalled();
     context.setMaximised(true);
     expect(send(windowChannels.isMaximised, event)).toBeUndefined();

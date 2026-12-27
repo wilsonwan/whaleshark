@@ -42,6 +42,10 @@ fails or someone comments. It stops after five times in a row that did not fix t
 **Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
+On the phone, **Cancel** keeps your draft. If someone changes the labels, assignees or milestone
+you were editing, you can’t press **Apply** on that draft. Press **Discard draft**, open the field
+again and make your change on the latest issue.
+
 When pull requests build on each other, the page shows them in order, and you can press one to open it.
 The **Merge** button says which branch your changes go into and which pull request you are waiting for.
 
@@ -74,7 +78,8 @@ the file changes. For a file marked **Changed since you looked**, choose **Only 
 what changed since you ticked it, or the whole change if the earlier commit is gone.
 
 When you choose **Start a review**, your comments wait until you send them together. A bar at the
-bottom says how many wait. Press **Finish review** to send them.
+bottom says how many wait. Press **Finish review** to send them. Pending comments stay in this
+window. If your browser asks whether to leave or reload the page, cancel to keep them.
 
 If you have write access, press **Revert** on a merged pull request. Fill in the title and description
 or keep the ones shown, choose whether to make it a draft, and the new pull request opens.
@@ -107,6 +112,10 @@ Whaleshark reads the time on your own device, in English, and only when the word
 Choose an automation in the list to see what it does and what came of each run. There you turn it on
 or off, press **Edit**, or open **…** to duplicate or delete it. A right click in the list does the
 last two as well.
+
+If another device changes the automation while you edit it, **Take the new one** discards your edits.
+**Keep my changes** keeps your edits and picks up changes to other fields. If you changed the time
+and the other device switched from daily to hourly, you keep your daily schedule. Press **Save**.
 
 On the phone, open **Automate** and press **+**. The form asks for the same things. It keeps what you
 typed until you save or discard it.

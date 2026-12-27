@@ -1,5 +1,5 @@
 import { hubDevicesFeature } from "./hub-devices.ts";
-import { moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
+import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature } from "./webhooks.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
@@ -17,7 +17,7 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
-import { mcpEditsFeature } from "./mcp.ts";
+import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import { missionEditsFeature, missionsFeature } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -70,13 +70,16 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
+export const customAcpFeature = "custom-acp";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeSinceLookFeature = "forge-since-look";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
+export const forgeCommentKindFeature = "forge-comment-kind";
 export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
+export const forgeIssueVersionFeature = "forge-issue-version";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
 export const keptFiltersFeature = "kept-filters";
@@ -107,6 +110,7 @@ export const quotePlacesFeature = "quote-places";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const changedQuickRepliesFeature = "changed-quick-replies";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
@@ -136,9 +140,11 @@ export const supportedFeatures: readonly string[] = [
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
+  forgeCommentKindFeature,
   forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
+  forgeIssueVersionFeature,
   forgeRevertFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
@@ -210,6 +216,7 @@ export const supportedFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  changedQuickRepliesFeature,
   replaceVariableFeature,
   goOnFeature,
   sessionsGoOnFeature,
@@ -231,12 +238,15 @@ export const supportedFeatures: readonly string[] = [
   privateFilesFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveSettingsFeature,
   missionsFeature,
   missionEditsFeature,
+  mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
+  customAcpFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
 ];
@@ -271,8 +281,10 @@ export const androidAppName = "whaleshark-android";
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
+ * `forge-comment-kind`: comment reads can select the issue or pull request repository.
  * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
+ * `forge-issue-version`: it checks the issue version before replacing labels, assignees or a milestone.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
@@ -317,6 +329,7 @@ export const androidAppName = "whaleshark-android";
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
+ * `changed-quick-replies`: it takes `changed.quickReplies` too.
  * `queue-actions`: it moves, sends and puts back queued messages with `sessions.moveQueued`,
  * `sessions.sendQueued` and `sessions.restoreQueued`.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
@@ -375,6 +388,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `session-move-settings`: it can negotiate Fast mode and Ultracode on moves.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
@@ -389,6 +403,7 @@ export const androidAppName = "whaleshark-android";
  * shared for use, with the client method `browser.film`.
  */
 export const serverFeatures: readonly string[] = [
+  customAcpFeature,
   agentDesktopsFeature,
   desktopControlFeature,
   desktopVideoFeature,
@@ -421,9 +436,11 @@ export const serverFeatures: readonly string[] = [
   phoneDoorFeature,
   forgeSignInFeature,
   forgeToolFeature,
+  forgeCommentKindFeature,
   forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
+  forgeIssueVersionFeature,
   forgeRevertFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
@@ -464,6 +481,7 @@ export const serverFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  changedQuickRepliesFeature,
   replaceVariableFeature,
   queueActionsFeature,
   recordReceiverFeature,
@@ -516,10 +534,12 @@ export const serverFeatures: readonly string[] = [
   suggestNameFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveSettingsFeature,
   deleteSessionFeature,
   privateFilesFeature,
   missionsFeature,
   missionEditsFeature,
+  mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
   computerUseFeature,

@@ -27,6 +27,7 @@ import { workingPath } from "./git-path";
 import { hour, needing, session } from "../test/sessions";
 import type { SampleFolder } from "./mock-source";
 import { showToolsTab } from "../shell";
+import { flush, liveSource, result } from "../test/server";
 import { agentItem } from "../test/timeline";
 import { restoreRealTimers } from "../test/timers";
 
@@ -477,6 +478,64 @@ describe("viewing and searching", () => {
     expect(files.read).toHaveBeenCalledTimes(2);
   });
 
+  test("a selected picture file gets the next reader ahead of queued message previews", async () => {
+    const { source } = setup({ "map.png": { hidden: "binary", size: 2048 } });
+    const first = deferred<Outcome<string>>();
+    const rest = deferred<Outcome<string>>();
+    const read = vi
+      .spyOn(source, "readPicture")
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementation(() => rest.promise);
+    await openSession("s1");
+    await act(async () =>
+      source.write("s1", agentItem(1, "![A](a.png) ![B](b.png) ![C](c.png) ![D](d.png)")),
+    );
+    await shortcut("e");
+    await click(item(/^map/));
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => first.resolve(ok("data:image/png;base64,AA==")));
+    expect(read.mock.calls.map(([, picture]) => picture.id)).toEqual([
+      "a.png",
+      "b.png",
+      "c.png",
+      "map.png",
+    ]);
+  });
+
+  test("returning to a picture file shares its unfinished read", async () => {
+    const { source } = setup({
+      "a.png": { hidden: "binary", size: 2048 },
+      "b.png": { hidden: "binary", size: 2048 },
+    });
+    const { fake, source: server } = await liveSource();
+    vi.spyOn(source, "readPicture").mockImplementation(server.readPicture);
+    const pending = () => fake.requests.filter(({ method }) => method === "images.read");
+    const page = (next: number | null) =>
+      fake.replyTo(
+        "images.read",
+        result({ mediaType: "image/png", version: "1", size: 6, data: "AAAA", next }),
+      );
+    await openSession("s1");
+    await shortcut("e");
+    await click(item(/^a.png/));
+    await click(item(/^b.png/));
+    await click(item(/^a.png/));
+    expect(pending()).toMatchObject([
+      { params: { source: { path: "a.png" } } },
+      { params: { source: { path: "b.png" } } },
+    ]);
+    await act(async () => {
+      page(3);
+      page(3);
+      await flush();
+    });
+    expect(pending()).toMatchObject([
+      { params: { source: { path: "a.png" }, after: { offset: 3 } } },
+    ]);
+    await act(async () => page(null));
+    expect(screen.getByRole("button", { name: "Open picture, a.png" })).toBeTruthy();
+  });
+
   test("a picture file is shown and opens over the window", async () => {
     const app = setup({ "public/map.png": { hidden: "binary", size: 2048 } });
     const { items, write } = clipboardItems();
@@ -486,11 +545,15 @@ describe("viewing and searching", () => {
     await shortcut("e");
     await click(item("public, folder"));
     await click(item(/^map/));
-    expect(readPicture).toHaveBeenCalledWith("s1", {
-      kind: "file",
-      item: "binary",
-      id: "public/map.png",
-    });
+    expect(readPicture).toHaveBeenCalledWith(
+      "s1",
+      {
+        kind: "file",
+        item: "binary",
+        id: "public/map.png",
+      },
+      expect.any(Function),
+    );
     const shown = await screen.findByRole("button", { name: "Open picture, map.png" });
     await click(screen.getByRole("button", { name: "Copy picture" }));
     expect(write).toHaveBeenCalledOnce();
@@ -654,6 +717,17 @@ describe("viewing and searching", () => {
     type("part-1");
     await enter();
     expect(screen.getByText("File names could not be searched. Busy")).toBeTruthy();
+    expect(screen.queryByText("No results")).toBeNull();
+    const retry = deferred<Awaited<ReturnType<FilesSource["find"]>>>();
+    files.find.mockReturnValueOnce(retry.promise);
+    await click(toggle("Try again"));
+    expect(files.find).toHaveBeenLastCalledWith("s1", "part-1", true);
+    expect(screen.queryByText("No results")).toBeNull();
+    expect(screen.getByText("Searching file names…")).toBeTruthy();
+    await act(async () => retry.resolve(ok({ paths: ["part-1.txt"], complete: true })));
+    expect(names().textContent).toContain("part-1.txt");
+    expect(screen.queryByText(/could not be searched/)).toBeNull();
+    expect(files.search).toHaveBeenCalledTimes(3);
   });
 
   test("rejects malformed queries, marks invalid expressions, and permits listing and reading after errors", async () => {

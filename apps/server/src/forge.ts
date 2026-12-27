@@ -152,6 +152,9 @@ type WriteFields<P> = P extends unknown
 type WriteInput<
   M extends
     | "forge.createIssue"
+    | "forge.setLabels"
+    | "forge.setAssignees"
+    | "forge.setMilestone"
     | "forge.editIssue"
     | "forge.setIssueState"
     | "forge.lineComment"
@@ -280,19 +283,19 @@ export interface Forge {
   setLabels(
     repository: ForgeRepository,
     number: number,
-    labels: string[],
+    input: WriteInput<"forge.setLabels">,
     request: ForgeWriteRequest,
   ): Promise<ForgeLabel[]>;
   setAssignees(
     repository: ForgeRepository,
     number: number,
-    logins: string[],
+    input: WriteInput<"forge.setAssignees">,
     request: ForgeWriteRequest,
   ): Promise<ForgePerson[]>;
   setMilestone(
     repository: ForgeRepository,
     number: number,
-    milestone: number | null,
+    input: WriteInput<"forge.setMilestone">,
     request: ForgeWriteRequest,
   ): Promise<ForgeMilestone | null>;
   addSubIssue(

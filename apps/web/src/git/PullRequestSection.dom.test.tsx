@@ -101,6 +101,7 @@ test("a linked pull request shows its Forge view, and pending review comments su
     target: { value: "keep this line" },
   });
   await press("Start a review");
+  expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
   act(() => git.setConnected(false));
   await act(async () => git.setConnected(true));
   await screen.findByRole("region", { name });

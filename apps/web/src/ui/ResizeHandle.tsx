@@ -100,7 +100,7 @@ export function ResizeHandle({
     event.preventDefault();
     const delta = back[event.key] ? -handleStep : handleStep;
     const next = clamp(value + direction * delta, min, max);
-    onResize(next, true);
+    if (next !== value) onResize(next, true);
   }
 
   return (

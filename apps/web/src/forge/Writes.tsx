@@ -56,6 +56,24 @@ const buttons: Record<Form, [string, string, string]> = {
   setMilestone: ["Milestone", "Apply", "Milestone updated."],
   addSubIssue: ["Add sub-issue", "Add", "Sub-issue added."],
 };
+function fieldChanged(form: Edit["form"] | undefined, before?: ForgeIssue, after?: ForgeIssue) {
+  if (!before || !after) return before !== after;
+  if (form === "setMilestone") return before.milestone?.number !== after.milestone?.number;
+  if (form === "setLabels")
+    return (
+      before.labels.length !== after.labels.length ||
+      before.labels.some(({ name }) => !after.labels.some((label) => label.name === name))
+    );
+  if (form === "setAssignees")
+    return (
+      before.assignees.length !== after.assignees.length ||
+      before.assignees.some(
+        ({ login }) => !after.assignees.some((person) => person.login === login),
+      )
+    );
+  return false;
+}
+
 const fieldForms = new Set<Form>(["setLabels", "setAssignees", "setMilestone", "addSubIssue"]);
 function editable(form: Form, issue: ForgeIssue) {
   if (form === "addComment") return issue.viewer.canComment;
@@ -209,6 +227,7 @@ export function Writes({
         ("issue" in snapshot &&
           issue &&
           (snapshot.issue.updatedAt !== issue.updatedAt ||
+            fieldChanged(action.edit?.form, issue, snapshot.issue) ||
             (action.edit?.form === "editIssue" && snapshot.issue.cut !== issue.cut) ||
             snapshot.issue.state !== issue.state ||
             snapshot.issue.labelsMore !== issue.labelsMore ||
@@ -380,6 +399,7 @@ export function Writes({
       (form !== "addComment" &&
         form !== "setIssueState" &&
         (issue?.updatedAt !== edit.original?.updatedAt ||
+          fieldChanged(edit.form, edit.original, issue) ||
           (form === "editIssue" && issue?.cut !== edit.original?.cut) ||
           issue?.labelsMore !== edit.original?.labelsMore ||
           issue?.assigneesMore !== edit.original?.assigneesMore)));

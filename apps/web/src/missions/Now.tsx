@@ -55,7 +55,7 @@ export function Now({ store, detail, sessions, away, disabled, toChat }: NowProp
         <RowGroup title="Needs you">
           {asking.map((session) => {
             const part = partOf(session.mission?.part);
-            if (session.mission && !session.mission.part)
+            if (session.id === sessions.get(mission.session)?.id)
               return (
                 <ItemRow
                   key={session.id}

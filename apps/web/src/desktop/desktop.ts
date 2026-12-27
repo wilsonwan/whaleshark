@@ -15,9 +15,11 @@ import { readServers, unavailableServer, type DesktopServer } from "./server";
 
 export interface DesktopWindow {
   restart?(): void;
+  onBeforeRestart?(listener: (starting: boolean) => Promise<boolean>): () => void;
   minimise(): void;
   toggleMaximise(): void;
   close(): void;
+  cancelClose?(): void;
   isMaximised(): Promise<boolean>;
   /** Calls the listener whenever the window is maximised or restored. Returns an unsubscribe. */
   onMaximisedChange(listener: (maximised: boolean) => void): () => void;
@@ -84,7 +86,11 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   }
   const raw = methods as unknown as DesktopWindow;
   return {
+    ...(callable(source.cancelClose) && { cancelClose: source.cancelClose }),
     ...(callable(source.restart) && { restart: source.restart }),
+    ...(callable(source.onBeforeRestart) && {
+      onBeforeRestart: source.onBeforeRestart as NonNullable<DesktopWindow["onBeforeRestart"]>,
+    }),
     ...(callable(source.onScreenLock) && {
       onScreenLock: (listener: () => void) => {
         const unsubscribe: unknown = (source.onScreenLock as (listener: () => void) => unknown)(

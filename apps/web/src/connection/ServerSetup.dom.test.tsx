@@ -240,6 +240,29 @@ test("a failure follows connection changes until dismissed, with a local retry",
   expect(screen.queryByText("Failed to install")).toBeNull();
 });
 
+test.each(["before", "after"])(
+  "Getting started shows a startup warning received %s connection",
+  async (when) => {
+    localStorage.clear();
+    const fresh: typeof renderApp = (options) => renderApp({ ...options, fresh: true });
+    const { user, fake, result } = setup(offline, {}, fresh);
+    const step = within(await screen.findByRole("region", { name: "This computer" }));
+    await user.click(await step.findByRole("button", { name: "Install the server" }));
+    expect(screen.getByText(/It usually starts with the computer/)).toBeTruthy();
+    await confirmInstall(user);
+    const message =
+      "The server starts at your first login and stops at your last logout. " +
+      "Ask an administrator to run sudo loginctl enable-linger tester";
+    const finish = () => act(async () => result.resolve({ ok: true, message }));
+    if (when === "before") await finish();
+    act(() => fake.setState(connectedState(1)));
+    await act(async () => fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] }));
+    expect(step.getByText("Whaleshark is running on this computer")).toBeTruthy();
+    if (when === "after") await finish();
+    expect(step.getByText(message).getAttribute("role")).toBe("status");
+  },
+);
+
 test("a skipped menu entry stays visible after reconnection until the next operation", async () => {
   const { user, fake, result, install } = setup(offline);
   await user.click(await screen.findByRole("button", { name: "Install the server" }));
@@ -362,7 +385,7 @@ test("a computer from before installs at its button, with the folders under clos
   expect(details.open).toBe(false);
   expect(details.textContent).toContain("~/.local/share/whaleshark/server");
   expect(details.textContent).toContain("~/.whaleshark");
-  expect(details.textContent).toContain("It starts with the computer.");
+  expect(details.textContent).toContain("It usually starts with the computer.");
   expect(install).not.toHaveBeenCalled();
   screen.getByRole("button", { name: "Install the server" }).focus();
   await user.keyboard("{Enter}");
@@ -929,26 +952,57 @@ test.each([
   expect(row.queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
-test("a stopped server without its service offers the same release again", async () => {
-  const report = {
-    ...available,
-    current: carriedServer.version,
-    system: { ...system, tools: [...system.tools], service: false },
-  };
-  const install = vi
-    .fn<DesktopSetup["install"]>()
-    .mockResolvedValue({ ok: false, message: "Download failed", report });
-  const { user, api } = remoteSetup(
-    report,
-    { state: "not-running", connectedBefore: false },
-    { install },
-  );
-  await user.click(await screen.findByRole("button", { name: "Install the server" }));
-  expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId);
-  await screen.findByText("Download failed");
-  await user.click(screen.getByRole("button", { name: "Try again" }));
-  expect(install).toHaveBeenCalledTimes(2);
-});
+test.each([carriedServer.version, "1.0.0"])(
+  "a stopped server without its service can reinstall over %s",
+  async (current) => {
+    const report = {
+      ...available,
+      current,
+      system: { ...system, tools: [...system.tools], service: false },
+    };
+    const install = vi
+      .fn<DesktopSetup["install"]>()
+      .mockResolvedValue({ ok: false, message: "Download failed", report });
+    const { user, api } = remoteSetup(
+      report,
+      { state: "not-running", connectedBefore: false },
+      { install },
+    );
+    await user.click(await screen.findByRole("button", { name: "Install the server" }));
+    expect(api.install).toHaveBeenCalledExactlyOnceWith(forgeId);
+    await screen.findByText("Download failed");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(install).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each([false, true])(
+  "a stopped server with its unit can be repaired after an interrupted install (reopened=%s)",
+  async (reopened) => {
+    const report = {
+      ...available,
+      current: carriedServer.version,
+      system: { ...system, tools: [...system.tools], service: true, linger: "yes" as const },
+    };
+    const install = vi.fn<DesktopSetup["install"]>().mockResolvedValue({ ok: true });
+    const { user } = remoteSetup(
+      report,
+      { state: "not-running", connectedBefore: false },
+      {
+        install,
+        jobs: async () =>
+          reopened ? [] : [{ machine: forgeId, step: "install", installing: true }],
+        resume: async () => ({ ok: false, message: "Start failed", report }),
+      },
+    );
+    await screen.findByText(`Installed server ${report.current}`);
+    expect(install).not.toHaveBeenCalled();
+    expect(screen.queryByText(upToDate)).toBeNull();
+    expect(screen.getByText(/Repair replaces the service/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Repair" }));
+    expect(install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+  },
+);
 
 test("only the exact release can restore a missing target", () => {
   const report = {

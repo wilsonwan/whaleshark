@@ -1,6 +1,7 @@
 export {
   type Desktop,
   type DesktopPlatform,
+  type DesktopWindow,
   type DesktopSetup,
   type Progress,
   readDesktop,

@@ -30,7 +30,8 @@ internal class TerminalInput(
 ) {
     private val waiting = StringBuilder()
     private var bytes = 0
-    private var sending: Job? = null
+    var sending: Job? = null
+        private set
 
     fun push(text: String) {
         val size = utf8Size(text)

@@ -202,12 +202,13 @@ test("a lost Undo reply clears the error after the returned words were replaced"
 });
 
 test.each([
-  { target: 5, lost: false },
-  { target: 11, lost: false },
-  { target: 11, lost: true },
+  { target: 5, lost: false, running: false },
+  { target: 11, lost: false, running: false },
+  { target: 11, lost: true, running: false },
+  { target: 11, lost: false, running: true },
 ])(
-  "a lost Undo reply after going back to message $target of 60 (Go back reply lost: $lost)",
-  async ({ target, lost }) => {
+  "a lost Undo reply after going back to message $target of 60 (Go back reply lost: $lost, running: $running)",
+  async ({ target, lost, running }) => {
     const messages = Array.from({ length: 60 }, (_, i) =>
       said(String(i + 1), `Message ${i + 1}`, i + 1 === target ? [sheet] : undefined),
     );
@@ -233,7 +234,7 @@ test.each([
       await goBack(source, "a", messages[19]!, ids.slice(-50));
       await goBack(source, "a", messages[4]!, ids.slice(0, 19));
     } else {
-      await goBack(source, "a", messages[10]!, ids.slice(-50));
+      await goBack(source, "a", messages[10]!, ids.slice(-50, running ? -1 : undefined));
     }
     const { user } = renderApp({ source });
     await act(async () => showView({ kind: "session", id: "a" }));

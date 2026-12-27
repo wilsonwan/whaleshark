@@ -176,6 +176,7 @@ export default defineConfig({
       {
         test: {
           name: "node",
+          css: { include: [/tokens\.css/] },
           include: runsDeepGroup ? deepTestPatterns : [...testFilePatterns],
           exclude: runsDeepGroup ? [] : [domTestPattern, ...deepTestPatterns],
           setupFiles: ["apps/server/src/test-record-setup.ts"],
@@ -188,6 +189,7 @@ export default defineConfig({
             {
               test: {
                 name: "dom",
+                css: { include: [/tokens\.css/] },
                 include: [domTestPattern],
                 environment: "jsdom",
                 setupFiles: ["apps/web/src/test/dom-setup.ts"],

@@ -73,6 +73,8 @@ internal class ReadAloudPlayer(
     val turn: SoundTurn,
     private val speed: () -> Double,
 ) {
+    var dictating: () -> Boolean = { false }
+
     var target by mutableStateOf<ReadTarget?>(null)
         private set
 
@@ -241,6 +243,7 @@ internal class ReadAloudPlayer(
     }
 
     fun resume() {
+        if (dictating()) return
         val reading = reading
         if (reading == null) paused = false
         else if (failure != null) {
@@ -264,6 +267,7 @@ internal class ReadAloudPlayer(
     fun forward() = move { forward() }
 
     private fun move(to: Reading.() -> Unit) {
+        if (dictating()) return
         val reading = reading ?: return
         if (paused || failure != null) {
             failure = null

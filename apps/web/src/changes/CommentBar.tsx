@@ -1,3 +1,4 @@
+import { useFollowUpDelivery } from "../delivery";
 import { maxMessageLength } from "@whaleshark/protocol";
 import { List, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -57,6 +58,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
   const source = useSource();
   const connection = useConnection();
   const { steer } = useCapabilities(source, session.agent);
+  const followUp = useFollowUpDelivery(connection, steer);
   const waiting = useSyncExternalStore(comments.subscribe, comments.waiting, comments.waiting);
   const editing = useSyncExternalStore(comments.subscribe, comments.draft, comments.draft);
   const detached = useSyncExternalStore(comments.subscribe, comments.detached, comments.detached);
@@ -106,7 +108,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     }
     setFailure(null);
     setSending(true);
-    const delivery = agentRunning(session) ? (steer ? "steer" : "queue") : "start";
+    const delivery = agentRunning(session) ? followUp : "start";
     const outcome = await source.send(session.id, text, delivery);
     setSending(false);
     if (outcome.ok) comments.sent(written);

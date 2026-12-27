@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
+import { setRestarting } from "../update";
+import type { DesktopWindow } from "../desktop";
 import { finishOngoing, forgetOngoing, startOngoing, type DictationSource } from "../dictation";
 import { currentView, getHistory, showView } from "../history";
 import { showSession, type SessionSource } from "../sessions";
@@ -252,10 +254,29 @@ const recordingAtRisk = () =>
   entries.some((entry) => !entry.dictation && !entry.over) || hasUnsavedRecording();
 
 /** A second close can skip waiting for words. Discarding unsaved audio requires confirmation. */
-export function useFinishBeforeClosing(window: { close(): void } | undefined) {
+export function useFinishBeforeClosing(window: DesktopWindow | undefined) {
   useEffect(() => {
     let waiting = false;
     let closing = false;
+    async function canClose(finished: Promise<void> | undefined) {
+      waiting = true;
+      const limit = new Promise<void>((resolve) => setTimeout(resolve, closingLimitMs));
+      await Promise.race([finished, limit]);
+      waiting = false;
+      return !recordingAtRisk() || globalThis.confirm("The recording is not saved. Close anyway?");
+    }
+    const off = window?.onBeforeRestart?.(async (starting) => {
+      if (!starting) {
+        setRestarting(false);
+        closing = false;
+        return false;
+      }
+      if (waiting || closing) return false;
+      setRestarting(true);
+      closing = await canClose(finishOngoing());
+      if (!closing) setRestarting(false);
+      return closing;
+    });
     const hold = (event: BeforeUnloadEvent) => {
       if (closing) return;
       if (waiting) {
@@ -266,18 +287,21 @@ export function useFinishBeforeClosing(window: { close(): void } | undefined) {
       if (!finished && !recordingAtRisk()) return;
       event.preventDefault();
       if (!window) return;
-      waiting = true;
-      const limit = new Promise<void>((resolve) => setTimeout(resolve, closingLimitMs));
-      void Promise.race([finished, limit]).then(() => {
-        waiting = false;
-        if (recordingAtRisk() && !globalThis.confirm("The recording is not saved. Close anyway?"))
+      void canClose(finished).then((allowed) => {
+        if (!allowed) {
+          window.cancelClose?.();
           return;
+        }
         closing = true;
         setTimeout(() => window.close());
       });
     };
     globalThis.addEventListener("beforeunload", hold);
-    return () => globalThis.removeEventListener("beforeunload", hold);
+    return () => {
+      off?.();
+      setRestarting(false);
+      globalThis.removeEventListener("beforeunload", hold);
+    };
   }, [window]);
 }
 

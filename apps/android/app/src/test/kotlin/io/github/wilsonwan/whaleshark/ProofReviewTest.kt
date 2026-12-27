@@ -2,7 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.core.graphics.createBitmap
@@ -20,6 +22,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 private const val ASKS = "What should be different here?"
 
@@ -214,6 +217,48 @@ class ProofReviewTest : ConversationFixture() {
     }
 
     @Test
+    fun notesWaitForPictureSupportAfterReconnect() = runTest {
+        val fake = start(picture)
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        val gate = fake.hold("agents.list")
+        fake.drop()
+        pass(100)
+        fake.connect()
+        pass(100)
+        tag("proof-send").performClick()
+        pass(100)
+        assertTrue(fake.sent().isEmpty())
+        gate.complete(Unit)
+        until { count("proof-review") == 0 }
+        assertEquals(1, fake.sent().single().getValue("attachments").jsonArray.size)
+    }
+
+    @Test
+    fun aFailedPictureCheckKeepsTheNotesForRetry() = runTest {
+        val fake = start(picture)
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        fake.drop()
+        pass(100)
+        val gate = fake.hold("agents.list")
+        fake.failNext("agents.list", "failed", "Try later.")
+        fake.connect()
+        pass(100)
+        tag("proof-send").performClick()
+        pass(100)
+        gate.complete(Unit)
+        pass(100)
+        assertTrue(fake.sent().isEmpty())
+        tag("proof-note-1").assertTextContains("Bigger")
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        assertEquals(1, fake.sent().single().getValue("attachments").jsonArray.size)
+    }
+
+    @Test
     fun anAgentWithoutPicturesGetsTheWordsAlone() = runTest {
         val fake = start(picture, images = false)
         look()
@@ -361,6 +406,7 @@ class ProofReviewTest : ConversationFixture() {
     }
 
     @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
     fun aPrototypeIsTriedOrMarked() = runTest {
         val item = proof {
             put("kind", "prototype")
@@ -374,6 +420,8 @@ class ProofReviewTest : ConversationFixture() {
         assertEquals(0, count("proof-touch"))
         tag("proof-mark").performClick()
         until { canMark() }
+        val page = compose.activity.window.decorView.webViews().single { it.isShown }
+        compose.runOnUiThread { page.foreground = ColorDrawable(Color.RED) }
         PageCalls.everyAnswer = """["BUTTON","","","Connect"]"""
         tag("proof-touch").performTouchInput { click(center) }
         pass(400)
@@ -381,11 +429,52 @@ class ProofReviewTest : ConversationFixture() {
         compose.onNodeWithText("On the button “Connect”").assertExists()
         write("Call it Pair")
         assertEquals(1, count("proof-pin-1"))
+        compose.runOnUiThread { page.foreground = ColorDrawable(Color.BLUE) }
+        fun screen() =
+            tag("proof-stage").captureToImage().asAndroidBitmap().let {
+                it.getPixel(it.width / 2, it.height / 4)
+            }
+        pass(400)
+        assertEquals(Color.BLUE, screen())
+        tag("proof-pin-1").performClick()
+        pass(400)
+        val reopened = screen()
+        assertTrue(Color.red(reopened) > 200 && Color.blue(reopened) < 50)
+        tag("proof-touch").assertDoesNotExist()
+        tag("proof-cancel").performClick()
+        pass(400)
+        tag("proof-touch").performTouchInput { click(center / 2f) }
+        pass(400)
+        write("Second slide")
         tag("proof-try").performClick()
         repeat(3) { settle() }
         assertEquals(0, count("proof-pin-1") + count("proof-touch"))
+        tag("proof-mark").performClick()
+        until { canMark() }
+        tag("proof-note-1").performClick()
+        pass(400)
+        assertEquals(reopened, screen())
+        tag("proof-pin-1").assertExists()
+        write("Pair instead")
+        pass(400)
+        assertEquals(Color.BLUE, screen())
+        tag("proof-pin-1").assertDoesNotExist()
+        tag("proof-try").performClick()
+        repeat(3) { settle() }
+        tag("proof-note-1").performClick()
+        pass(400)
+        assertEquals(reopened, screen())
+        tag("proof-pin-1").assertExists()
+        tag("proof-pin-2").assertDoesNotExist()
+        tag("proof-cancel").performClick()
+        pass(400)
+        assertEquals(Color.BLUE, screen())
+        tag("proof-touch").assertDoesNotExist()
         tag("proof-send").performClick()
         until { count("proof-review") == 0 }
+        val file = fake.uploaded.first()
+        val attached = BitmapFactory.decodeByteArray(file, 0, file.size)
+        assertEquals(reopened, attached.getPixel(attached.width / 2, attached.height / 4))
         val text = fake.sent().single().text()
         assertTrue(
             text,

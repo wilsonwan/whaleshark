@@ -49,6 +49,13 @@ test("a kind chosen by hand is not changed by the words", () => {
   expect(timeFrom(base, at830, zone).time).toMatchObject({ zone: "UTC", days: workdays });
 });
 
+test("keeping only a zone change preserves the daily timing after a switch to once", () => {
+  const london: typeof base = { ...base, zone: "Europe/London", days: ["mon"] };
+  const mine = { ...london, zone: "UTC" };
+  const chosen = choose(undefined, london, mine, true);
+  expect(timeFrom({ kind: "once", at: 123 }, undefined, chosen).time).toEqual(mine);
+});
+
 test("keeping weekdays takes the latest clock and zone unless chosen locally", () => {
   const london = { ...base, zone: "Europe/London" };
   const latest = { ...base, zone: "America/New_York", times: ["14:00"] };

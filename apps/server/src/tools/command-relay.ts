@@ -32,6 +32,7 @@ export interface HubOffer {
 }
 
 export interface HubLinkOptions {
+  apps?: boolean;
   id: string;
   name: string;
   output: (bytes: Buffer) => void;
@@ -48,6 +49,7 @@ export interface HubServersForAgents {
 }
 
 export interface RelayOptions {
+  apps?: import("../mcp/apps.ts").McpApps;
   hub?: HubServersForAgents;
   list: McpList;
   /** Hears of each call of a tool, with the id of its server. */
@@ -65,6 +67,7 @@ const onHub = "hub-";
 type HubTransport = { kind: "hub"; id: string };
 
 interface Route {
+  apps?: RelayOptions["apps"];
   id: string;
   name: string;
   transport: McpDefinition["transport"] | HubTransport;
@@ -109,6 +112,7 @@ export class CommandRelay {
     const add = (server: Pick<Route, "id" | "name" | "transport">) => {
       routes.set(server.id, {
         ...server,
+        apps: context.agent === "codex" ? this.#options.apps : undefined,
         context,
         listener: new URL(url),
         links: new Set(),
@@ -129,6 +133,10 @@ export class CommandRelay {
     });
     return {
       servers: [...servers, ...this.#hubServers(grant.session, context).map(add)],
+      mcpApp: (server: string, tool: string, input: unknown, result: Record<string, unknown>) => {
+        const route = Array.from(routes.values()).find((r) => r.confirmed && r.name === server);
+        return route?.apps?.match(route.session, route.links, tool, input, result);
+      },
       confirmServers: (names: readonly string[]) => {
         for (const route of routes.values()) {
           if (names.includes(route.name)) route.confirmed = true;
@@ -286,8 +294,6 @@ export class CommandRelay {
       return res.writeHead(406).end();
     const { clock, trusted, log } = this.#options;
     const elapsed = clock.now() - since;
-    if (existing && body?.message.kind === "request" && body.message.method === "tools/call")
-      this.#options.used?.(route.id);
     if (req.headers["mcp-session-id"] !== undefined)
       return existing?.handle(res, method, version, body, elapsed);
     if (!body || body.message.kind !== "request" || body.message.method !== "initialize")
@@ -323,6 +329,8 @@ export class CommandRelay {
       const link: RelayLink = new RelayLink({
         clock,
         budget: this.budget,
+        apps: route.apps,
+        used: () => this.#options.used?.(route.id),
         secrets: context.secrets,
         name,
         refused,
@@ -375,6 +383,8 @@ export class CommandRelay {
     const link = new RelayLink({
       clock,
       budget: this.budget,
+      apps: route.apps,
+      used: () => this.#options.used?.(route.id),
       secrets: context.secrets,
       name,
       refused,
@@ -442,8 +452,11 @@ export class CommandRelay {
     if (!this.#makeRoom(route)) return undefined;
     const { name, context, links } = route;
     const link: RelayLink = new RelayLink({
+      hub: true,
       clock: this.#options.clock,
       budget: this.budget,
+      apps: route.apps,
+      used: () => this.#options.used?.(route.id),
       secrets: context.secrets,
       name,
       refused,
@@ -458,6 +471,7 @@ export class CommandRelay {
       },
     });
     const speaker = this.#options.hub!.speak({
+      apps: !!route.apps,
       id,
       name,
       output: (bytes) => link.read(bytes),

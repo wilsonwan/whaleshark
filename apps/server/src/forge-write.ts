@@ -133,14 +133,14 @@ export function forgeWrites(forges: Forges) {
     },
     "forge.setLabels": async (params: ParsedParams<"forge.setLabels"> & { tool?: ToolWrite }) => {
       const { forge, repo, request } = await resolve(params);
-      return { labels: await forge.setLabels(repo, params.number, params.labels, request) };
+      return { labels: await forge.setLabels(repo, params.number, params, request) };
     },
     "forge.setAssignees": async (
       params: ParsedParams<"forge.setAssignees"> & { tool?: ToolWrite },
     ) => {
       const { forge, repo, request } = await resolve(params);
       return {
-        assignees: await forge.setAssignees(repo, params.number, params.assignees, request),
+        assignees: await forge.setAssignees(repo, params.number, params, request),
       };
     },
     "forge.setMilestone": async (
@@ -148,7 +148,7 @@ export function forgeWrites(forges: Forges) {
     ) => {
       const { forge, repo, request } = await resolve(params);
       return {
-        milestone: await forge.setMilestone(repo, params.number, params.milestone, request),
+        milestone: await forge.setMilestone(repo, params.number, params, request),
       };
     },
     "forge.addSubIssue": async (params: ParsedParams<"forge.addSubIssue">) => {

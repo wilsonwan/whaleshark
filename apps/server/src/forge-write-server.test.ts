@@ -50,6 +50,18 @@ async function setup() {
   };
 }
 
+test("stale issue replacements stop before writing", async () => {
+  const { gh, params, client } = await setup();
+  const stale = { ...params, expectedUpdatedAt: 0 };
+  for (const result of [
+    await refusal(client.call("forge.setLabels", { ...stale, labels: [] })),
+    await refusal(client.call("forge.setAssignees", { ...stale, assignees: [] })),
+    await refusal(client.call("forge.setMilestone", { ...stale, milestone: null })),
+  ])
+    expect(result.code).toBe("forge_conflict");
+  expect(changes(gh)).toEqual([]);
+});
+
 test("a second client can approve the shown fork run of a session only while its head is current", async () => {
   const { gh, peer, destination, server } = await setup();
   const session = await startSession(peer, "fake", destination.target.project);

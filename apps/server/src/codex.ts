@@ -373,6 +373,7 @@ class CodexSession implements AdapterSession {
     this.#mapping = new CodexMapping(
       {
         clean: open.clean,
+        mcpApp: tools?.mcpApp,
         requests: this.#requests,
         clock,
         scrubChild: (text) => this.#tools?.output?.childText(text) ?? text,

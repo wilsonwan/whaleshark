@@ -26,7 +26,7 @@ type Reader = {
 };
 type List = "forge.issues" | "forge.pullRequests";
 
-type ReadSource = "pullRequest" | ForgeDestination["repository"];
+type ReadSource = "issue" | "pullRequest" | ForgeDestination["repository"];
 
 export async function resolveForge(
   forges: Forges,
@@ -424,10 +424,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       );
     },
     "forge.startText": async (params: ParsedParams<"forge.startText">) => {
-      const { forge, repo, read, remote } = await resolve(
-        params,
-        params.repository ?? (params.kind === "pullRequest" ? "pullRequest" : undefined),
-      );
+      const { forge, repo, read, remote } = await resolve(params, params.repository ?? params.kind);
       const { number, kind } = params;
       const proposal = await read(["forge.startText", kind, number], async (request) =>
         startText(repo, await forge.readStartItem(repo, kind, number, request)),
@@ -435,7 +432,10 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return params.repository ? { ...proposal, remote } : proposal;
     },
     "forge.comments": async (params: ParsedParams<"forge.comments"> & Reader) => {
-      const { forge, repo, read, comments, binding } = await resolve(params, "pullRequest");
+      const { forge, repo, read, comments, binding } = await resolve(
+        params,
+        params.kind ?? "pullRequest",
+      );
       const { number, cursor } = params;
       const { after } = cursors.open(binding("forge.comments", number), cursor);
       return comments(
@@ -446,7 +446,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       );
     },
     "forge.comment": async (params: ParsedParams<"forge.comment"> & Reader) => {
-      const { forge, repo, read } = await resolve(params, "pullRequest");
+      const { forge, repo, read } = await resolve(params, params.kind ?? "pullRequest");
       return {
         comment: await read(["forge.comment", params.id], (request) =>
           forge.readComment(repo, params.id, request),

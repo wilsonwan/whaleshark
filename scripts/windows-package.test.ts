@@ -152,6 +152,7 @@ test("Windows archive paths, contents and bounded manifest", () => {
     "web/assets",
     "web/assets/main.js",
     "web/index.html",
+    "web/mcp-app.html",
   ].map((name) => "\\" + name.replaceAll("/", "\\"));
   checkArchive(files, true);
   for (const file of ["/dist/askpass.cjs", "/server", "/" + helperName, "/ssh.exe"])

@@ -1,0 +1,401 @@
+import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { settingsEntityId } from "@whaleshark/protocol";
+import { acpTexts } from "./acp-texts.ts";
+import { expect, test } from "vite-plus/test";
+import { begin, lastAgentText } from "./acp-server-support.ts";
+import { askText, historyText } from "./acp-stand-in-scripts.ts";
+import { acpStandIn } from "./test-setups.ts";
+import {
+  connect,
+  dataDir,
+  entityData,
+  known,
+  startSession,
+  stop,
+  timeline,
+  turn,
+  useSessionServers,
+  waitForOpenRequests,
+  waitForState,
+} from "./test-session-server.ts";
+
+useSessionServers();
+
+test("a local command asks permission, loads after restart and leaves readable history", async () => {
+  const server = await begin();
+  let peer = await connect();
+  const { command, args } = acpStandIn({ capabilities: ["load", "close"] });
+  const { id } = await peer.client.call("agents.acp", {
+    action: "add",
+    name: "Pebble",
+    command,
+    args: [...args],
+    env: { SERVICE_TOKEN: "invented-value" },
+  });
+  const listed = await peer.client.call("agents.list", {});
+  expect(JSON.stringify(listed)).not.toContain("invented-value");
+  expect(listed.agents.find((agent) => agent.id === id)).toMatchObject({
+    name: "Pebble",
+    permissionModes: [{ mode: "accept-edits" }, { mode: "auto" }],
+    capabilities: { steer: false, models: false },
+  });
+  const session = await startSession(peer, id, undefined, "accept-edits");
+  expect(await turn(peer, session, "ask allow_once,reject_once")).toBe("needs-you");
+  const [request] = await waitForOpenRequests(peer, session);
+  if (request?.details.kind !== "approval") throw new Error("Expected permission");
+  const choice = request.details.choices.find((option) => option.allows)!;
+  const from = peer.events.length;
+  await peer.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "approval", choice: choice.id },
+  });
+  await waitForState(peer, session, "done", from);
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(askText("allow_once"));
+  expect(await turn(peer, session, "ask")).toBe("needs-you");
+  await expect(peer.client.call("agents.acp", { action: "remove", id: id! })).rejects.toThrow(
+    /running/,
+  );
+  const stopping = peer.events.length;
+  await peer.client.call("sessions.stop", { session });
+  await waitForState(peer, session, "stopped", stopping);
+  await stop(server);
+  await begin();
+  peer = await connect();
+  expect(await turn(peer, session, "history")).toBe("done");
+  await peer.client.call("agents.acp", { action: "remove", id: id! });
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(2));
+  expect((await peer.client.call("agents.list", {})).agents.some((a) => a.id === id)).toBe(false);
+}, 60000);
+
+test("a missing command is named", async () => {
+  await begin();
+  const peer = await connect();
+  const preferences = async () =>
+    (await entityData(peer, "settings", settingsEntityId)).agentPreferences;
+  const before = await preferences();
+  await expect(
+    peer.client.call("agents.acp", {
+      action: "add",
+      name: "Pebble",
+      command: "missing-pebble-cli",
+      args: [],
+      env: { TOKEN: "invented-value" },
+    }),
+  ).rejects.toThrow(/missing-pebble-cli/);
+  expect(await preferences()).toEqual(before);
+}, 60000);
+
+async function added(load: boolean, env: Record<string, string> = {}) {
+  const server = await begin();
+  const peer = await connect();
+  const { command, args } = acpStandIn({ capabilities: load ? ["conversation", "load"] : [] });
+  const { id } = await peer.client.call("agents.acp", {
+    action: "add",
+    command,
+    args: [...args],
+    name: "Pebble",
+    env,
+  });
+  return { server, peer, agent: id! };
+}
+test("a program without permission controls decides when to ask", async () => {
+  await begin();
+  const peer = await connect();
+  const { command, args } = acpStandIn({ capabilities: [] });
+  const { id } = await peer.client.call("agents.acp", {
+    action: "add",
+    command,
+    args: [...args],
+    name: "Pebble",
+    env: { STAND_IN_MODES: "none" },
+  });
+  expect(
+    (await peer.client.call("agents.list", {})).agents.find((a) => a.id === id)?.permissionModes,
+  ).toEqual([{ mode: "auto", enforcedBy: "agent" }]);
+  const session = await startSession(peer, id, undefined, "auto");
+  expect(await turn(peer, session, "default")).toBe("done");
+}, 60000);
+test("a program without load cannot silently start over", async () => {
+  const { server, peer, agent } = await added(false);
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  expect(await turn(peer, session, "default")).toBe("done");
+  await stop(server);
+  await begin();
+  const again = await connect();
+  expect(await turn(again, session, "history")).toBe("error");
+  expect(known(await timeline(again, session)).at(-1)).toMatchObject({
+    error: acpTexts.noResume("Pebble"),
+  });
+}, 60000);
+test.each([false, true])(
+  "return to the original model after loading (discovered later: %s)",
+  async (later) => {
+    const { server, peer, agent } = await added(
+      true,
+      later ? { STAND_IN_FIRST_MODEL: "empty" } : {},
+    );
+    if (later) {
+      await peer.client.call("agents.setSecret", {
+        agent,
+        name: "STAND_IN_FIRST_MODEL",
+        value: "alternate",
+      });
+      await peer.client.call("agents.models", { agent, refresh: "now" });
+    }
+    const session = await startSession(peer, agent, undefined, "accept-edits");
+    await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: null });
+    expect(await turn(peer, session, "models")).toBe("done");
+    await stop(server);
+    await begin();
+    const again = await connect();
+    expect(await turn(again, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(again, session)))).toBe("two low");
+    await again.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+    expect(await turn(again, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(again, session)))).toBe("one low");
+  },
+  60000,
+);
+test("refresh asks the program for models and saves the answer", async () => {
+  const { server, peer, agent } = await added(true, { STAND_IN_FIRST_MODEL: "empty" });
+  const models = async () =>
+    (await peer.client.call("agents.list", {})).agents.find((a) => a.id === agent)?.capabilities
+      ?.models;
+  expect(await models()).toBe(false);
+  await peer.client.call("agents.setSecret", {
+    agent,
+    name: "STAND_IN_FIRST_MODEL",
+    value: "alternate",
+  });
+  const fresh = await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(fresh.models[0]?.id).toBe("extra");
+  expect(await models()).toBe(true);
+  await stop(server);
+  await begin();
+  expect(await (await connect()).client.call("agents.models", { agent })).toEqual(fresh);
+}, 60000);
+
+test.each(["stored", "hidden"])(
+  "sign-in is explicit when the method is %s",
+  async (login) => {
+    const { peer, agent } = await added(false, { STAND_IN_LOGIN: "save-" + login });
+    await peer.client.call("agents.acp", { action: "signIn", id: agent, method: "silent" });
+    const session = await startSession(peer, agent, undefined, "accept-edits");
+    expect(await turn(peer, session, "hello")).toBe("done");
+  },
+  60000,
+);
+
+test("a permission change preserves the legacy model selector", async () => {
+  const { peer, agent } = await added(false, { STAND_IN_FIRST_MODEL: "legacy" });
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  expect(await turn(peer, session, "models")).toBe("done");
+  await peer.client.call("sessions.setMode", { session, mode: "auto" });
+  await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: null });
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("two low");
+}, 60000);
+
+test("refresh recognises external login and keeps the discovered capabilities", async () => {
+  const { peer, agent, server } = await added(true, { STAND_IN_LOGIN: "required" });
+  const listed = async (client: typeof peer) =>
+    (await client.client.call("agents.list", {})).agents.find((a) => a.id === agent);
+  expect(await listed(peer)).toMatchObject({ state: "signed-out" });
+  const from = peer.events.length;
+  await expect(peer.client.call("agents.models", { agent, refresh: "now" })).rejects.toThrow(
+    /sign in/i,
+  );
+  expect(peer.events.slice(from).some((event) => event.name === "agents.modelsChanged")).toBe(true);
+  await peer.client.call("agents.setSecret", { agent, name: "STAND_IN_LOGIN", value: "stored" });
+  await peer.client.call("agents.models", { agent, refresh: "now" });
+  const ready = {
+    state: "ready",
+    capabilities: { models: true },
+    permissionModes: [{ mode: "accept-edits" }, { mode: "auto" }],
+  };
+  expect(await listed(peer)).toMatchObject(ready);
+  await stop(server);
+  await begin();
+  expect(await listed(await connect())).toMatchObject(ready);
+}, 60000);
+
+test("an open conversation can select a newly available model", async () => {
+  const { peer, agent } = await added(true, { STAND_IN_FIRST_MODEL: "later" });
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  expect(await turn(peer, session, "hello")).toBe("done");
+  const fresh = await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(fresh.models.some((m) => m.id === "two")).toBe(true);
+  await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: null });
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("two low");
+  await peer.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
+}, 60000);
+
+test("process-only authentication leaves the program signed out", async () => {
+  const { peer, agent } = await added(false, { STAND_IN_LOGIN: "required" });
+  await expect(
+    peer.client.call("agents.acp", { action: "signIn", id: agent, method: "silent" }),
+  ).rejects.toThrow(/sign in/i);
+  expect(
+    (await peer.client.call("agents.list", {})).agents.find((a) => a.id === agent)?.state,
+  ).toBe("signed-out");
+}, 60000);
+
+test("a conversation that cannot reopen keeps its model when a new model is unavailable", async () => {
+  const { peer, agent } = await added(false, { STAND_IN_FIRST_MODEL: "legacy" });
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  expect(await turn(peer, session, "hello")).toBe("done");
+  const fresh = await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(fresh.models[0]?.id).toBe("extra");
+  await expect(
+    peer.client.call("sessions.setModel", { session, model: "extra", thinkingLevel: null }),
+  ).rejects.toThrow();
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
+}, 60000);
+
+test("a failed inspection does not announce cached models as new", async () => {
+  const { peer, agent } = await added(true, { STAND_IN_FIRST_MODEL: "broken" });
+  const cached = await peer.client.call("agents.models", { agent });
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  expect(await turn(peer, session, "hello")).toBe("done");
+  const from = peer.events.length;
+  await expect(peer.client.call("agents.models", { agent, refresh: "now" })).rejects.toThrow();
+  expect(await peer.client.call("agents.models", { agent })).toEqual(cached);
+  expect(peer.events.slice(from).some((e) => e.name === "agents.modelsChanged")).toBe(false);
+}, 60000);
+
+test("an environment credential works without interactive sign-in", async () => {
+  const { peer, agent } = await added(true, { STAND_IN_LOGIN: "environment" });
+  const listed = async () =>
+    (await peer.client.call("agents.list", {})).agents.find((a) => a.id === agent);
+  expect(await listed()).toMatchObject({ state: "signed-out", acp: { auth: [] } });
+  await peer.client.call("agents.setSecret", {
+    agent,
+    name: "STAND_IN_KEY",
+    value: "invented-key",
+  });
+  await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(await listed()).toMatchObject({ state: "ready" });
+}, 60000);
+
+test("a program without a selector saves no model defaults", async () => {
+  const { peer, agent } = await added(false);
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  expect(await turn(peer, session, "hello")).toBe("done");
+  expect(existsSync(join(dataDir, "model-defaults", encodeURIComponent(session) + ".json"))).toBe(
+    false,
+  );
+}, 60000);
+
+test.each(["refresh", "restart"])(
+  "a retired model gives way to the loaded default after %s",
+  async (action) => {
+    const { peer, agent, server } = await added(true, { STAND_IN_FIRST_MODEL: "retire" });
+    const session = await startSession(peer, agent, undefined, "accept-edits");
+    expect(await turn(peer, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
+    let client = peer;
+    if (action === "restart") {
+      await stop(server);
+      await begin();
+      client = await connect();
+    } else {
+      const fresh = await peer.client.call("agents.models", { agent, refresh: "now" });
+      expect(fresh.models[0]?.id).toBe("replacement");
+    }
+    expect(await turn(client, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(client, session)))).toBe("replacement low");
+  },
+  60000,
+);
+
+test("a retired model chosen explicitly is still refused after restart", async () => {
+  const { peer, agent, server } = await added(true, { STAND_IN_FIRST_MODEL: "retire" });
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  await peer.client.call("sessions.setModel", { session, model: "one", thinkingLevel: null });
+  expect(await turn(peer, session, "models")).toBe("done");
+  await stop(server);
+  await begin();
+  expect(await turn(await connect(), session, "models")).toBe("error");
+}, 60000);
+
+test("an explicit model is refused when the selector disappears", async () => {
+  const { peer, agent } = await added(true);
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: null });
+  expect(await turn(peer, session, "models")).toBe("done");
+  await peer.client.call("agents.setSecret", {
+    agent,
+    name: "STAND_IN_FIRST_MODEL",
+    value: "empty",
+  });
+  await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(await turn(peer, session, "models")).toBe("error");
+  expect(known(await timeline(peer, session)).at(-1)).toMatchObject({
+    error: acpTexts.modelRefused("Pebble"),
+  });
+  await peer.client.call("sessions.setModel", { session, model: null, thinkingLevel: null });
+  expect(await turn(peer, session, "hello")).toBe("done");
+}, 60000);
+
+test.each([false, true])(
+  "a retired thinking level is replaced only for defaults (explicit: %s)",
+  async (explicit) => {
+    const { peer, agent } = await added(true, { STAND_IN_FIRST_MODEL: "level" });
+    const session = await startSession(peer, agent, undefined, "accept-edits");
+    if (explicit)
+      await peer.client.call("sessions.setModel", { session, model: "one", thinkingLevel: "low" });
+    expect(await turn(peer, session, "models")).toBe("done");
+    await peer.client.call("agents.models", { agent, refresh: "now" });
+    expect(await turn(peer, session, "models")).toBe(explicit ? "error" : "done");
+    if (!explicit) expect(lastAgentText(known(await timeline(peer, session)))).toBe("one medium");
+  },
+  60000,
+);
+
+test("other selectable models report their thinking levels", async () => {
+  const { peer, agent } = await added(true);
+  const session = await startSession(peer, agent, undefined, "accept-edits");
+  await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: "high" });
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("two high");
+}, 60000);
+
+test.each([true, false])(
+  "unreadable definitions do not block startup or disappear on save (damaged: %s)",
+  async (damaged) => {
+    const { server, agent } = await added(false);
+    await stop(server);
+    const path = join(dataDir, "custom-acp.json");
+    const raw = damaged
+      ? "[broken"
+      : JSON.stringify([...JSON.parse(readFileSync(path, "utf8")), { future: true }]);
+    writeFileSync(path, raw);
+    const again = await begin();
+    const peer = await connect();
+    const { agents } = await peer.client.call("agents.list", {});
+    expect(agents.some((a) => a.id !== agent)).toBe(true);
+    expect(agents.some((a) => a.id === agent)).toBe(!damaged);
+    expect(again.stderr()).toContain("custom-acp.json");
+    const { command, args } = acpStandIn({ capabilities: [] });
+    await peer.client.call("agents.acp", {
+      action: "add",
+      name: "Second",
+      command,
+      args: [...args],
+      env: {},
+    });
+    expect(
+      readdirSync(dataDir).some(
+        (name) =>
+          name.startsWith("custom-acp.json.") && readFileSync(join(dataDir, name), "utf8") === raw,
+      ),
+    ).toBe(true);
+  },
+  60000,
+);

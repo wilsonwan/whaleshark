@@ -188,6 +188,24 @@ const everywherePerComputer = <Values>(values: Values) => ({
   ...values,
 });
 
+const hexColour = z.string().regex(/^#[0-9a-f]{6}$/i);
+const themeName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(maxNameLength)
+  .refine((name) => !/\p{Cc}/u.test(name));
+export const colourThemeSchema = z.strictObject({
+  name: themeName,
+  scheme: z.enum(["light", "dark"]),
+  background: hexColour,
+  surface: hexColour,
+  text: hexColour,
+  accent: hexColour,
+  border: hexColour,
+});
+export type ColourTheme = z.infer<typeof colourThemeSchema>;
+
 const alerts = ["sound", "quiet", "quiet-away", "off"] as const;
 
 /**
@@ -202,6 +220,8 @@ export const savedSettings = {
   /** The computers of the person's list that this device does not show. */
   "computers.hidden": onDevice(computers()),
 
+  "theme.light": everywhere(text("Original")),
+  "theme.dark": everywhere(text("Original")),
   theme: everywhere(oneOf(["system", "light", "dark"], "system")),
   font: everywhere(oneOf(["geist", "inter", "system"], "geist")),
   codeFont: everywhere(oneOf(["match", "geist-mono", "jetbrains-mono", "system"], "match")),

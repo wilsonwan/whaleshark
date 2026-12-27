@@ -42,7 +42,7 @@ internal class LettingIn(
     private val scope: CoroutineScope,
     private val localNetworkAllowed: () -> Boolean,
     private val ask: AskToLetIn,
-    private val letIn: (code: Pairing, already: Boolean) -> Unit,
+    private val letIn: (code: Pairing, address: Address, already: Boolean) -> Unit,
 ) {
     private val mutableRequest = MutableStateFlow<LetInRequest?>(null)
     val request: StateFlow<LetInRequest?> = mutableRequest.asStateFlow()
@@ -82,10 +82,17 @@ internal class LettingIn(
                 } finally {
                     once.forget()
                 }
-            if (result is PairingResult.LetIn || result is PairingResult.AlreadyIn) {
-                mutableRequest.value = null
-                letIn(code, result is PairingResult.AlreadyIn)
-            } else show(code, LetInStep.Over(result))
+            val address =
+                when (result) {
+                    is PairingResult.LetIn -> result.address
+                    is PairingResult.AlreadyIn -> result.address
+                    else -> {
+                        show(code, LetInStep.Over(result))
+                        return@launch
+                    }
+                }
+            mutableRequest.value = null
+            letIn(code, address, result is PairingResult.AlreadyIn)
         }
     }
 

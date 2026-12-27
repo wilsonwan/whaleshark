@@ -369,6 +369,20 @@ describe("archived sessions from the server in the palette", () => {
     return { gate, release: (failure?: { message: string }) => release(failure) };
   }
 
+  test("waits for the archive before saying there are no matches", async () => {
+    const held = heldSearches();
+    const { user, source } = start([session("a", { title: "Moonstone", archivedAt: T0 })], {
+      gate: held.gate,
+    });
+    const search = vi.spyOn(source, "searchArchived");
+    const dialog = await openPalette(user);
+    await user.paste("moonstone");
+    await waitFor(() => expect(search).toHaveBeenCalledWith("moonstone"));
+    expect(within(dialog).queryByText("No matches for “moonstone”")).toBeNull();
+    await act(async () => held.release());
+    await waitFor(() => expect(options(dialog, "Sessions")).toEqual(["Moonstone"]));
+  });
+
   test("the sessions not archived show at once, and the archived matches fill the group in order to 10 without moving the highlight", async () => {
     const held = heldSearches();
     const { user } = start(reconnect(), { gate: held.gate });

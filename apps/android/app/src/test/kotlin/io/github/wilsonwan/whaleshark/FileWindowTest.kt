@@ -48,10 +48,7 @@ class FileWindowTest : ConversationFixture() {
         compose.onNodeWithTag("file-entries").performTouchInput { swipeDown() }
         settle()
         assertEquals(2, fake.params("files.list").size)
-        fake.foundFiles = buildJsonObject {
-            putJsonArray("files") {}
-            put("complete", true)
-        }
+        fake.foundFiles = fileReply()
         fake.files.search = {
             buildJsonObject {
                 putJsonArray("files") {}

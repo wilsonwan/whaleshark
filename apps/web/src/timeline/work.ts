@@ -17,7 +17,9 @@ export type TimelineRow = ReaderRow | RequestRow | WorkRow | NewsRow | OpenedPul
 
 const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
   row.kind === "files" ||
-  (row.kind === "entry" && (row.item.kind === "tool" || row.item.kind === "thinking"));
+  (row.kind === "entry" &&
+    ((row.item.kind === "tool" && !(row.item.tool.kind === "other" && row.item.tool.app)) ||
+      row.item.kind === "thinking"));
 
 export function groupWork(rows: ReadonlyArray<ReaderRow | RequestRow>): TimelineRow[] {
   const grouped: TimelineRow[] = [];

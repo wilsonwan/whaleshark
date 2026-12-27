@@ -20,7 +20,12 @@ import { testWave } from "./read-aloud/test-cloud-voice.ts";
 import { AttachmentStore } from "./attachments/store.ts";
 import { addMoveFamily, seedMoveSession, checkMoveFamily } from "./test-move-family.ts";
 import { LinkStore } from "./link-store.ts";
-import { subagentWord, awaySessionId, timelineItemSchema } from "@whaleshark/protocol";
+import {
+  permissionModeSchema,
+  subagentWord,
+  awaySessionId,
+  timelineItemSchema,
+} from "@whaleshark/protocol";
 import * as disk from "./full-disk.ts";
 import { gitRunner } from "./git-run.ts";
 import {
@@ -33,8 +38,9 @@ import {
 } from "./git-test-support.ts";
 import type { IncomingMove, MovePackingOptions } from "./session-move-pack.ts";
 import { SessionMovePacking } from "./session-move-packing.ts";
+import { session as published } from "./session-entity.ts";
 import { SessionStore } from "./session-store.ts";
-import { setup } from "./sessions-test-support.ts";
+import { setup, tick } from "./sessions-test-support.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { markFile } from "./worktree-presence.ts";
 import { worktreeFolder } from "./worktrees.ts";
@@ -104,6 +110,7 @@ afterEach(() => {
 function offer(bytes: number, code = true): IncomingMove {
   return {
     id: "ticket-id",
+    refreshed: new Set(),
     name: "Laptop",
     computer,
     session,
@@ -761,13 +768,18 @@ test("keeps a free branch and a staged deletion, and streams a large file", asyn
   expect(readFileSync(join(tree.folder, "big")).equals(Buffer.alloc(2_000_000, 17))).toBe(true);
 });
 
-test("a folder outside Git takes only the conversation and never creates a worktree", async () => {
-  const plain = join(root, "plain");
+function outsideGit(b: MovePackingOptions) {
+  const plain = b.dataDir + "-plain";
   mkdirSync(plain);
   b.projectFolder = () => plain;
   b.db.prepare("UPDATE projects SET path=?").run(plain);
   const run = b.git;
   b.git = (cmd) => run({ ...cmd, args: ["--git-dir=" + join(plain, ".git"), ...cmd.args] });
+  return plain;
+}
+
+test("a folder outside Git takes only the conversation and never creates a worktree", async () => {
+  const plain = outsideGit(b);
   const packed = await sender.pack(session, false, []);
   const move = offer(packed.bytes, false);
   await receiver.receive(move, packed.stream);
@@ -1186,6 +1198,66 @@ test("holds all queue kinds", async () => {
   );
 });
 
+test.each([
+  { agent: "codex", model: "large", fast: true },
+  { agent: "claudecode", model: null, ultracode: true },
+  { agent: "claudecode", model: "large", fast: true, ultracode: true },
+])("keeps model settings there and back for %o", async (settings) => {
+  outsideGit(a);
+  outsideGit(b);
+  const { agent, model } = settings;
+  a.db.prepare("UPDATE sessions SET agent=?, model=? WHERE id='first'").run(agent, model);
+  a.db
+    .prepare("INSERT INTO session_model_choices VALUES ('first', ?, ?)")
+    .run(Number(!!settings.fast), Number(!!settings.ultracode));
+  let id = session;
+  for (const [from, to] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    const { agent, mode, model, thinkingLevel, fast, ultracode } = published(
+      new SessionStore(from.db).session(id)!,
+      undefined,
+      0,
+    ).data;
+    if (agent === "codex") expect(fast).toBeUndefined();
+    const preview = await new SessionMovePacking(from).look(id);
+    if (preview.state !== "ready") throw Error(preview.reason);
+    to.db.exec("UPDATE projects SET trust='trusted'");
+    const next = setup({ db: to.db, agent, capabilities: { models: true } });
+    next.listing.models = next.listing.models.map((m) => ({ ...m, fast: true }));
+    const chosen = await next.sessions.moveChoice(
+      {
+        agent,
+        mode: permissionModeSchema.parse(mode),
+        model: model ?? null,
+        thinkingLevel: thinkingLevel ?? null,
+        fast: preview.fast ?? fast,
+        ultracode,
+      },
+      { get: async () => ({ state: "ready", version: null }) },
+    );
+    expect(chosen).toMatchObject(settings);
+    const packed = await new SessionMovePacking(from).pack(id, false, []);
+    const destination = new SessionMovePacking(to);
+    await destination.receive(
+      { ...offer(packed.bytes, false), session: id, chosen: chosen! },
+      packed.stream,
+    );
+    id = await destination.finish("ticket-id");
+    expect(new SessionStore(to.db).session(id)).toMatchObject(settings);
+    next.sessions.publishMove(id);
+    next.sessions.send({ session: id, text: "Continue" });
+    await tick();
+    expect(next.opened[0]?.options).toMatchObject({
+      ...(settings.fast && { fast: true }),
+      ...(ultracode && { ultracode }),
+    });
+    next.report({ type: "turn-ended", outcome: "done" });
+    await next.sessions.close();
+  }
+});
+
 test("moves clean default worktrees there and back and carries new files on the next move", async () => {
   a.worktreeFolder = () => worktreeFolder(null, a.dataDir);
   b.worktreeFolder = () => worktreeFolder(null, b.dataDir);
@@ -1239,6 +1311,49 @@ test("looking past stale file times leaves the original index alone", async () =
   expect(readFileSync(join(source, ".git/index"))).toEqual(before);
 });
 
+test.each(["model", "thinking level"])(
+  "rejects a child losing its confirmed %s with Ultracode",
+  async (missing) => {
+    addMoveFamily(a, "p");
+    a.db.exec(
+      "UPDATE sessions SET model='small', thinking_level='high' WHERE id='child'; INSERT INTO session_model_choices VALUES ('child', 0, 1)",
+    );
+    const preview = await sender.look(session);
+    if (preview.state !== "ready") throw Error(preview.reason);
+    b.choose = async (wanted) => ({
+      ...wanted,
+      model: missing === "model" ? null : wanted.model,
+      thinkingLevel: null,
+    });
+    const packed = await sender.pack(session, false, []);
+    await expect(
+      receiver.receive(
+        { ...offer(packed.bytes, false), children: preview.children },
+        packed.stream,
+      ),
+    ).rejects.toMatchObject({ name: "MoveProblem" });
+  },
+);
+
+test("a finished child's accepted speed is checked again on import", async () => {
+  addMoveFamily(a, "p");
+  a.db.exec(
+    "UPDATE sessions SET model='small' WHERE id='child'; INSERT INTO session_model_choices VALUES ('child', 1, 0)",
+  );
+  const preview = await sender.look(session);
+  if (preview.state !== "ready") throw Error(preview.reason);
+  expect(preview.children).toMatchObject([{ id: "child", fast: true, model: "small" }]);
+  const choose = vi.fn(async (wanted: IncomingMove["chosen"]) => ({ ...wanted, fast: false }));
+  b.choose = choose;
+  const packed = await sender.pack(session, false, []);
+  const move = { ...offer(packed.bytes, false), children: preview.children };
+  move.refreshed.add("fake");
+  await expect(receiver.receive(move, packed.stream)).rejects.toMatchObject({
+    name: "MoveProblem",
+  });
+  expect(choose).toHaveBeenCalledWith(expect.objectContaining({ fast: true }), move.refreshed);
+});
+
 test.each([
   ["small", "high"],
   ["small", null],
@@ -1248,6 +1363,7 @@ test.each([
   async (model, thinkingLevel) => {
     addMoveFamily(a, "p");
     a.db.exec("UPDATE sessions SET model='small',thinking_level='high' WHERE id='child'");
+    a.db.exec("INSERT INTO session_model_choices VALUES ('child', 1, 1)");
     const choose = vi.fn(async (wanted: IncomingMove["chosen"]) => ({
       ...wanted,
       model,
@@ -1257,7 +1373,14 @@ test.each([
     const root = await roundTrip(false);
     const store = new SessionStore(b.db);
     expect(choose).toHaveBeenCalledWith(
-      expect.objectContaining({ agent: "fake", model: "small", thinkingLevel: "high" }),
+      expect.objectContaining({
+        agent: "fake",
+        model: "small",
+        thinkingLevel: "high",
+        fast: true,
+        ultracode: true,
+      }),
+      expect.any(Set),
     );
     expect(store.session(store.runChild(root.id, "run")!)).toMatchObject({ model, thinkingLevel });
   },

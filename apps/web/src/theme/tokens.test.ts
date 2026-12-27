@@ -1,3 +1,7 @@
+import type { ColourTheme } from "@whaleshark/protocol";
+import { providers } from "../usage";
+import { derive, presets } from "./colours";
+import { importTheme } from "./theme-file";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
 
@@ -82,6 +86,7 @@ function contrast(foreground: Rgb, background: Rgb) {
 const surfaces = [
   "--bg-window",
   "--bg-window-hover",
+  "--bg-window-chosen",
   "--bg-sheet",
   "--bg-fill",
   "--bg-fill-strong",
@@ -89,6 +94,7 @@ const surfaces = [
 ];
 const restingSurfaces = ["--bg-window", "--bg-sheet", "--bg-fill", "--bg-float"];
 const syntax = ["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"];
+const ultracode = Array.from({ length: 6 }, (_, i) => `--ultracode-${i + 1}`);
 const pairs: Array<readonly [foreground: string, background: string]> = [
   ...["--text-primary", "--text-muted", "--text-subtle"].flatMap((text) =>
     [...surfaces, "--user-msg-bg", "--status-appr-badge-bg"].map(
@@ -102,6 +108,7 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
   ...["--status-working", "--status-done", "--status-error"].flatMap((status) =>
     restingSurfaces.map((surface) => [status, surface] as const),
   ),
+  ["--status-working", "--working-soft"],
   ["--diff-hunk-fg", "--diff-hunk-bg"],
   ["--text-primary", "--diff-add-word"],
   ["--text-primary", "--diff-del-word"],
@@ -145,6 +152,10 @@ describe("contrast", () => {
         return ratio < least ? [`${foreground} on ${background} is ${ratio.toFixed(2)}:1`] : [];
       });
 
+    test("the New badge keeps the original soft background", () => {
+      expect(token("--working-soft", mode)).toBe(token("--accent-soft", mode));
+    });
+
     test("every text reads at 4.5:1 on each surface it stands on", () => {
       const letters = projectTiles.map((tile) => ["--project-fg", tile] as const);
       expect(below(4.5, [...pairs, ...letters])).toEqual([]);
@@ -156,5 +167,108 @@ describe("contrast", () => {
       );
       expect(below(3, [...iconPairs, ...thumbPairs, ...tiles])).toEqual([]);
     });
+  });
+});
+
+const derivedPairs = [
+  ...pairs,
+  ...["--github-open", "--github-closed", "--github-merged"].flatMap((status) =>
+    restingSurfaces.map((surface) => [status, surface] as const),
+  ),
+  ...ultracode.flatMap((text) =>
+    ["--bg-float", "--bg-fill-strong", "--accent-soft"].map((surface) => [text, surface] as const),
+  ),
+];
+
+describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
+  const check = (theme: ColourTheme) => {
+    const { tokens, adjusted } = derive(theme);
+    expect(derive(adjusted).changed).toBe(false);
+    const read = (name: string) => hexChannels(tokens[name] ?? token(name, scheme));
+    expect(contrast(read("--bg-window"), read("--bg-window-hover"))).toBeGreaterThanOrEqual(1.08);
+    expect(contrast(read("--bg-window"), read("--bg-window-chosen"))).toBeGreaterThanOrEqual(1.15);
+    const failures = derivedPairs.filter(([fg, bg]) => contrast(read(fg), read(bg)) < 4.5);
+    expect(failures, theme.name).toEqual([]);
+    const text = read("--text-primary");
+    const mixText = (base: Rgb, amount: number): Rgb => {
+      const channel = (i: number) =>
+        Math.round((base[i]! * (1 - amount) + text[i]! * amount) * 255) / 255;
+      return [channel(0), channel(1), channel(2)];
+    };
+    const fill = read("--bg-fill");
+    const controls = [
+      fill,
+      read("--bg-fill-strong"),
+      ...(scheme === "dark"
+        ? [fill, read("--bg-window-hover")].map((base) => mixText(base, 0.08))
+        : [read("--bg-sheet")]),
+    ];
+    for (const control of controls) {
+      for (const key of ["--text-primary", "--text-muted", "--text-subtle"]) {
+        expect(contrast(read(key), control)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(read(key), mixText(control, 0.07))).toBeGreaterThanOrEqual(4.5);
+        if (scheme === "dark")
+          expect(contrast(read(key), mixText(control, 0.12))).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    for (const [fg, bg] of [...thumbPairs, ...iconPairs])
+      expect(contrast(read(fg), read(bg))).toBeGreaterThanOrEqual(3);
+  };
+  test("usage bars stay visible when the border matches the Codex fill", () => {
+    const theme = { ...presets[scheme][1]!, border: token("--usage-codex", scheme) };
+    const { tokens } = derive(theme);
+    const track = hexChannels(tokens["--bar-track"]!);
+    const agents = [...providers.keys()].map((id) => "--usage-" + id);
+    for (const key of [...agents, "--text-muted"])
+      expect(contrast(hexChannels(tokens[key]!), track), key).toBeGreaterThanOrEqual(3);
+  });
+  test("each built-in keeps text, code, diffs and all four states readable", () => {
+    expect(presets[scheme]).toHaveLength(4);
+    for (const theme of presets[scheme].slice(1)) check(theme);
+  });
+  test("the sidebar selection stands out when the editor supplies both backgrounds", () => {
+    const theme = importTheme(
+      JSON.stringify({
+        colors: {
+          "editor.background": scheme === "light" ? "#aaaaaa" : "#222222",
+          "editor.foreground": "#777777",
+        },
+      }),
+    );
+    expect(theme.scheme).toBe(scheme);
+    check(theme);
+  });
+  test("hovered and selected controls stay readable on grey", () => {
+    check({ ...presets[scheme][0]!, background: "#777777", surface: "#000000", text: "#ffffff" });
+    check({ ...presets[scheme][0]!, background: "#000000", surface: "#444444", text: "#ffffff" });
+    check({ ...presets[scheme][0]!, surface: "#aaaaaa", text: "#444444" });
+    check({ ...presets[scheme][0]!, surface: "#444444", text: "#aaaaaa" });
+  });
+  test("a highlighted menu item stays distinct on an adjusted surface", () => {
+    const { tokens } = derive({ ...presets[scheme][0]!, surface: "#777777" });
+    expect(
+      contrast(hexChannels(tokens["--bg-float"]!), hexChannels(tokens["--bg-fill-strong"]!)),
+    ).toBeGreaterThanOrEqual(1.15);
+  });
+  test("linked pull request states and Ultracode stay readable on grey", () => {
+    check({ ...presets[scheme][0]!, background: "#aaaaaa", surface: "#aaaaaa", accent: "#000000" });
+  });
+  test("five arbitrary colours work even when the two grounds are opposites", () => {
+    let seed = 123;
+    const next = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return "#" + (seed >>> 8).toString(16).padStart(6, "0");
+    };
+    for (let i = 0; i < 48; i++) {
+      check({
+        scheme,
+        name: String(i),
+        background: i ? next() : "#000000",
+        surface: i ? next() : "#ffffff",
+        text: next(),
+        accent: next(),
+        border: next(),
+      });
+    }
   });
 });

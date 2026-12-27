@@ -6,7 +6,7 @@ import { licenceList } from "../../scripts/licences/vite-plugin.ts";
 import { withheldGrammars } from "../../scripts/licences/withheld-grammars.ts";
 
 const productionPolicy =
-  "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob: 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; frame-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob: 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
 export default defineConfig({
   base: "./",
   define: {
@@ -43,6 +43,12 @@ export default defineConfig({
           },
         ];
       },
+    },
+    {
+      name: "colours-before-paint",
+      apply: "build",
+      transformIndexHtml: (html) =>
+        html.replace('<script type="module"', '<script type="module" blocking="render"'),
     },
   ],
   worker: {

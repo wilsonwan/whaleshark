@@ -335,6 +335,12 @@ class SessionExamplesTest {
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
                                     fields["ultracode"] ?: JsonPrimitive(false)
+                                (value is MoveChoice || value is MovePreview) &&
+                                    it.name in listOf("fast", "ultracode") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
+                                (value is MovePreview || value is MoveTicket) &&
+                                    it.name == "children" ->
+                                    fields["children"] ?: JsonArray(emptyList())
                                 value is EntityData.Project && it.name == "variables" ->
                                     JsonArray(
                                         fields["env"]?.jsonArray?.map { row ->

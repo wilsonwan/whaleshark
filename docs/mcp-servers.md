@@ -8,6 +8,19 @@ Open **Settings**, then **MCP servers**. With more than one computer, choose one
 
 This page describes the phone app. The desktop app has the same page and does the same.
 
+## Use an app in a conversation
+
+In the desktop app, a tool used by Codex can show a small app under its step.
+Scroll to the step to load it. Press **Full screen** for more room.
+
+The app can use read-only tools on the same server. For other tools, check the name and
+what will be sent before you press **Allow**. You also choose whether to open a link or
+add text to your message. You still press **Send** yourself.
+
+When you return, Whaleshark shows the saved view if it still has it. If the server is away,
+you can still read the step. Scroll away and back to try loading the app again. Whaleshark
+also tries again when it reconnects if the step is in view. Neither runs the tool again.
+
 ## Add one with a web address
 
 1. Press **Add**, or **+** when you already have some.

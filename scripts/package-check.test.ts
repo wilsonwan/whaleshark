@@ -66,10 +66,14 @@ test("only the built desktop and web app belong in the archive", () => {
     "/dist/askpass.cjs",
     "/web",
     "/web/index.html",
+    "/web/mcp-app.html",
     "/web/assets",
     "/web/assets/index.js",
   ];
   checkArchive(files);
+  expect(() => checkArchive(files.filter((file) => file !== "/web/mcp-app.html"))).toThrow(
+    /mcp-app/,
+  );
   expect(() => checkArchive(files.filter((file) => file !== "/dist/askpass.cjs"))).toThrow(
     /askpass/,
   );

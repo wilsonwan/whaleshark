@@ -100,7 +100,7 @@ export class FakeEmulators implements PlatformEmulators {
     const id = `emulator-${(this.#port += 2)}`;
     this.#replace(device, (row) => {
       this.#off.set(id, row);
-      return { ...row, id, state: "starting" };
+      return { ...row, id, offId: row.id, state: "starting" };
     });
     return Promise.resolve(id);
   }

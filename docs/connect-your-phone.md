@@ -27,6 +27,7 @@ the computer, or on another computer that is connected to it:
 3. Both now show a number. When it is the same, press **Let in** on the computer.
 
 The phone connects by itself, so go on with step 4. The code works for five minutes.
+If the code matches a saved connection, the phone keeps the address that worked for next time.
 
 **With its address**, when Whaleshark is not on the computer yet, or the computer has no screen. The
 computer needs an SSH server.

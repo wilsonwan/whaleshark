@@ -36,11 +36,13 @@ describe("the desktop interface", () => {
   });
 
   test("calls through to the exposed functions", async () => {
-    const exposed = fullWindow();
+    const exposed = { ...fullWindow(), cancelClose: vi.fn() };
     const window = readDesktop({ window: exposed }).window!;
     window.minimise();
     window.toggleMaximise();
     window.close();
+    window.cancelClose?.();
+    expect(exposed.cancelClose).toHaveBeenCalledOnce();
     expect(exposed.minimise).toHaveBeenCalledOnce();
     expect(exposed.toggleMaximise).toHaveBeenCalledOnce();
     expect(exposed.close).toHaveBeenCalledOnce();

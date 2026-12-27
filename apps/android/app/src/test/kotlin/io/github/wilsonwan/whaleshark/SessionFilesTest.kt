@@ -9,6 +9,12 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
+internal fun emptyFileSearch() = buildJsonObject {
+    putJsonArray("files") {}
+    put("skipped", 0)
+    put("complete", true)
+}
+
 class SessionFilesTest {
     private lateinit var machine: MachineSessions
     private lateinit var fake: FakeMachine
@@ -235,15 +241,95 @@ class SessionFilesTest {
     }
 
     @Test
+    fun returningFromAMatchResumesOnlyTheUnfinishedFilenameSearch() = runTest {
+        start()
+        fake.foundFiles = fileReply("retry.kt")
+        files.change("retry")
+        delay(401)
+        val gate = fake.hold("files.find")
+        fake.foundFiles = fileReply("send.kt")
+        files.change("send")
+        delay(401)
+        assertEquals(listOf("retry", "send"), queries("find"))
+        assertEquals(listOf("retry.kt"), files.found?.paths)
+        val hit = files.search!!.files.single()
+        files.open(hit.path, hit.lines.single().line)
+        testScheduler.runCurrent()
+        assertNotNull(files.book)
+        assertTrue(files.back())
+        gate.complete(Unit)
+        delay(401)
+        assertEquals(listOf("send.kt"), files.found?.paths)
+        assertEquals(listOf("retry", "send", "send"), queries("find"))
+        assertEquals(listOf("retry", "send"), queries("search"))
+    }
+
+    @Test
+    fun unsupportedNameSearchNeedsAContentResultToFallBackOn() = runTest {
+        start()
+        fake.failNext("files.find", "unknown_method", "Unsupported")
+        files.change("s")
+        delay(400)
+        testScheduler.runCurrent()
+        assertTrue(queries("search").isEmpty())
+        assertEquals("unknown_method", files.failure?.code)
+
+        fake.failNext("files.find", "unknown_method", "Unsupported")
+        files.retry()
+        testScheduler.runCurrent()
+        assertEquals(listOf("s"), queries("search"))
+        assertNotNull(files.search)
+        assertNull(files.failure)
+        assertFalse(files.namesFailed)
+    }
+
+    @Test
     fun wordsAreShownWhenTheNamesFail() = runTest {
         start()
         fake.failNext("files.find", "files_busy", "Busy")
         files.change("second")
         delay(400)
         testScheduler.runCurrent()
-        assertNotNull(files.search)
+        assertEquals("docs/note", files.search!!.files.single().path)
         assertNull(files.found)
         assertNull(files.failure)
+        assertTrue(files.namesFailed)
+
+        fake.files.search = { emptyFileSearch() }
+        fake.failNext("files.find", "files_busy", "Busy")
+        files.change("settings.json")
+        delay(400)
+        testScheduler.runCurrent()
+        val empty = files.search!!
+        assertTrue(empty.summary().isEmpty())
+        assertTrue(files.namesFailed)
+
+        fake.foundFiles = fileReply("settings.json")
+        files.retry()
+        testScheduler.runCurrent()
+        assertEquals(listOf("settings.json"), files.found?.paths)
+        assertFalse(files.namesFailed)
+        assertSame(empty, files.search)
+        assertEquals(listOf("second", "settings.json"), queries("search"))
+    }
+
+    @Test
+    fun returningResumesOnlyTheUnfinishedNameSearch() = runTest {
+        start()
+        val gate = fake.hold("files.find")
+        files.change("note")
+        delay(400)
+        testScheduler.runCurrent()
+        val words = files.search!!
+        files.observe(false, machine.connection)
+        fake.foundFiles = fileReply("note")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        files.observe(true, machine.connection)
+        testScheduler.runCurrent()
+        assertEquals(listOf("note"), files.found?.paths)
+        assertSame(words, files.search)
+        assertEquals(listOf("note"), queries("search"))
     }
 
     @Test

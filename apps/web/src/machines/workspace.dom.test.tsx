@@ -169,6 +169,28 @@ test("the computers in the filter window and the switch to one connection are on
   expect(pressed()).toEqual(["build-linux", "vps-eu"]);
 });
 
+test("switching computers in the palette overrides the sidebar choice in every section", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await user.click(button("Sort and filter"));
+  const computers = within(await screen.findByRole("group", { name: "Computers" }));
+  await user.click(computers.getByRole("button", { name: "workstation" }));
+  await user.keyboard("{Escape}");
+  expect(row("local/s07")).toBeTruthy();
+  expect(row(build + "/s08")).toBeNull();
+
+  await search(user, "show sessions from");
+  await user.click(screen.getByRole("option", { name: "Show sessions from build-linux" }));
+  await waitFor(() => expect(notice()?.textContent).toContain("Only build-linux"));
+  expect(row("local/s07")).toBeNull();
+  expect(row(build + "/s08")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+  expect(row(build + "/s17")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /^Archived/ }));
+  await waitFor(() => expect(row(build + "/s20")).toBeTruthy());
+});
+
 test("without several connections there is nothing to choose", async () => {
   const { user } = renderApp();
   expect(await search(user, "show sessions from")).toEqual([]);
@@ -346,6 +368,33 @@ test("an offline message lost before the timeline catches up stays uncertain", a
   await act(async () => b.subscribed(1, { epoch: "e", seq: 1, reset: false, entities: [] }));
   expect(await screen.findByText("May not have arrived")).toBeTruthy();
   expect(send).toHaveBeenCalledOnce();
+});
+
+test("only a connected workspace can load a managed app", async () => {
+  const app = "aab164ff-c062-4f74-9def-947abd645e13";
+  const sample = createWorkspace({});
+  try {
+    expect((await sample.source.mcpApp!({ session: "local/s07", app })).ok).toBe(false);
+  } finally {
+    sample.close();
+  }
+  const { workspace, a, b } = await desktopApp(["mcp-apps"]);
+  const answer = workspace.source.mcpApp!({ session: key, app });
+  await waitFor(() => expect(b.waiting()).toContain("mcp.app"));
+  expect(a.waiting()).not.toContain("mcp.app");
+  b.replyTo("mcp.app", result({ html: "<p>Hello</p>" }));
+  expect(await answer).toEqual({ ok: true, value: { html: "<p>Hello</p>" } });
+  const call = workspace.source.mcpApp!({
+    session: key,
+    app,
+    call: { name: "export", arguments: {} },
+  });
+  await waitFor(() => expect(b.waiting()).toContain("mcp.app"));
+  expect(b.requests.findLast((r) => r.method === "mcp.app")?.options).toMatchObject({
+    timeoutMs: 330_000,
+  });
+  b.replyTo("mcp.app", result({ result: { content: [] } }));
+  expect((await call).ok).toBe(true);
 });
 
 test("Find in Changes is available in the sample workspace", async () => {

@@ -8,6 +8,8 @@ import type {
   QuoteLink,
   ChangedEntries,
   ModelsRefresh,
+  AcpChange,
+  AcpResult,
   Agent as ProtocolAgent,
   ArchiveAfterMerge,
   BranchNamingChoice,
@@ -366,6 +368,7 @@ export interface ForgeSignInSource {
 }
 
 export interface Agent {
+  acp?: ProtocolAgent["acp"];
   canWriteTitles?: boolean;
   tools?: boolean;
   setup?: ProtocolAgent["setup"];
@@ -496,6 +499,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   changeMcp?: Dispatch;
   scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
   importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
+  mcpApp?: (params: Params<"mcp.app">) => Promise<Outcome<Result<"mcp.app">>>;
   repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
   currentMcp?: (target: Target, project?: string) => boolean;
   watch: (params: Params<"pullRequests.watch">) => Promise<Outcome<Result<"pullRequests.watch">>>;
@@ -628,7 +632,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Playback>>;
   /** A picture of a message, as a `data:` URL. */
   favicon: (session: string, host: string) => Promise<Outcome<string | null>>;
-  readPicture: (session: string, picture: MessagePicture) => Promise<Outcome<string>>;
+  readPicture: (
+    session: string,
+    picture: MessagePicture,
+    wanted?: () => boolean,
+  ) => Promise<Outcome<string>>;
   /** The MP4 file of a proof, which has `size` bytes. Stops early when `signal` fires. */
   readVideo: (
     session: string,
@@ -868,6 +876,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
+  changeAcp: (...args: [...T, AcpChange]) => Promise<Outcome<AcpResult>>;
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }

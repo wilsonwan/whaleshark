@@ -95,8 +95,8 @@ export function SetupDialog({
               .
             </p>
             <p>
-              It starts with {linux ? "Linux" : "the computer"}. A Whaleshark server that is already
-              set up there is replaced.
+              It usually starts with {linux ? "Linux" : "the computer"}. A Whaleshark server that is
+              already set up there is replaced.
             </p>
             <details open={!!failure}>
               <summary className="cursor-pointer text-muted">Details</summary>

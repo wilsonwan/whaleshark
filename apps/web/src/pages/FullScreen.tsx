@@ -1,3 +1,4 @@
+import { useFullScreenDialog } from "../layout";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
@@ -48,6 +49,7 @@ function grow(
 }
 
 function Content({ visuals, full }: { visuals: Visuals; full: Full }) {
+  useFullScreenDialog();
   const content = useRef<HTMLDivElement>(null);
   const { visual, from, closing } = full;
   const layer = () => content.current?.parentElement ?? null;

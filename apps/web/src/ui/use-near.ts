@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { useScrollRoot } from "./keep-in-place";
-/** Whether the element was within a screen of what is in view. */
-export function useNear<Element extends HTMLElement = HTMLSpanElement>() {
+/** Tracks proximity within one screen, stopping at the first intersection by default. */
+export function useNear<Element extends HTMLElement = HTMLSpanElement>(
+  mode: "once" | "continuous" = "once",
+) {
   const place = useRef<Element>(null);
   const root = useScrollRoot();
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  const done = near && mode === "once";
   useEffect(() => {
-    if (near || !place.current) return;
+    if (done || !place.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setNear(true);
-      },
+      (entries) => setNear(entries.at(-1)?.isIntersecting ?? false),
       { root, rootMargin: "100% 0px" },
     );
     observer.observe(place.current);
     return () => observer.disconnect();
-  }, [near, root]);
+  }, [done, root]);
   return { place, near };
 }

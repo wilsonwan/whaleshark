@@ -76,7 +76,13 @@ export {
 export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
-export { openSession, placeOf as placeOfSession, showSession } from "./open";
+export {
+  markVisible,
+  openSession,
+  placeOf as placeOfSession,
+  showSession,
+  clearOpeningRead,
+} from "./open";
 export { whenListed } from "./when-listed";
 export {
   appFailures,

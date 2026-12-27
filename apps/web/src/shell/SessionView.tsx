@@ -1,4 +1,4 @@
-import { QuickReplies } from "../sessions";
+import { markVisible, QuickReplies, clearOpeningRead } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -32,35 +32,36 @@ function useRequestArrivals(session: Session) {
   return said;
 }
 
-function useMarkSeen(source: SessionSource, session: Session) {
-  const { id, unread } = session;
-  const unreadNow = useRef(unread);
-  unreadNow.current = unread;
+function useMarkSeen(source: SessionSource, { id, unread }: Session, visible: boolean) {
   useEffect(() => {
-    const see = () => {
-      if (unreadNow.current && document.hasFocus()) void source.markSeen(id);
-    };
+    if (!unread) {
+      clearOpeningRead(id);
+      return;
+    }
+    if (!visible) return;
+    const see = () => markVisible(source, id);
+    see();
     window.addEventListener("focus", see);
     const stop = source.subscribeTimeline(id, { item: see, reload: see });
     return () => {
       window.removeEventListener("focus", see);
       stop();
     };
-  }, [source, id]);
-  useEffect(() => {
-    if (unread && document.hasFocus()) void source.markSeen(id);
-  }, [source, id, unread]);
+  }, [source, id, unread, visible]);
 }
 
 /** `coordinates` says that it is the chat with the coordinator of a project. */
 export function SessionView({
   session,
+  visible,
   coordinates = false,
 }: {
   session: Session;
+  visible: boolean;
   coordinates?: boolean;
 }) {
   const source = useSource();
+  useMarkSeen(source, session, visible);
   const { machine, id } = session;
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   return (
@@ -92,7 +93,6 @@ function Conversation({ session, coordinates }: { session: Session; coordinates:
   const said = useRequestArrivals(session);
   const source = useSource();
   useListAgentsWhenShown(source, session.id);
-  useMarkSeen(source, session);
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);

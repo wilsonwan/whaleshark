@@ -91,7 +91,7 @@ export class BuildOpens {
       const device = choose(await list, build.session, wanted);
       opening = {
         device: device.id,
-        before: device.id,
+        before: device.offId ?? device.id,
         build: { id: build.id, state: "starting", seq: ++this.#seq },
         end: new AbortController(),
       };

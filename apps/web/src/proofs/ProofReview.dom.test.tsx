@@ -1,11 +1,11 @@
 import { writeSavedSetting } from "../saved-settings";
 import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
 import { createMockDictationSource, resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
-import { flush, result } from "../test/server";
+import { connectedState, flush, result, sessionEntity } from "../test/server";
 import { resetReviews } from "./reviews";
 
 vi.mock("./marked-picture", () => ({
@@ -92,6 +92,79 @@ async function start(shown: object = item, features = ["proofs", "image-read"]) 
   return app;
 }
 
+test("a reply stays unread behind a proof review", async () => {
+  const at = await start();
+  await at.open();
+  act(() => at.fake.changed(1, "e", 3, 4, [sessionEntity("s1", 4, { unread: true })]));
+  await waitFor(() => expect(at.workspace.source.getState()?.sessions[0]?.unread).toBe(true));
+  expect(at.requests("sessions.markRead")).toHaveLength(0);
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(at.requests("sessions.markRead")).toHaveLength(1));
+  expect(at.requests("sessions.markRead")[0]!.params).toEqual({ session: "s1", seq: 1 });
+});
+
+test("a proof review waits for the end when selected", async () => {
+  const at = await start(item, ["proofs", "image-read", "saved-settings"]);
+  await at.open();
+  await act(async () => {
+    writeSavedSetting("sessions.waitForEnd", true);
+    at.fake.changed(1, "e", 3, 4, [sessionEntity("s1", 4, { state: "working" })]);
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { steer: true })] }));
+      await flush();
+    }
+  });
+  await at.user.click(review().getByRole("button", { name: "Take it" }));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({ delivery: "queue" });
+});
+
+test("an open proof gets the next reader and skipped previews stop at the current page", async () => {
+  const observers = new Map<Element, (near: boolean) => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      readonly notify;
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        this.notify = notify;
+      }
+      observe(target: Element) {
+        observers.set(target, (near) => this.notify([{ isIntersecting: near }]));
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const at = await startApp(["proofs", "image-read"]);
+  const ids = [1, 2, 3, 4, 5, 6, 7];
+  await at.timeline(...ids.map((seq) => ({ ...item, seq, id: "i" + seq, title: "Proof " + seq })));
+  const buttons = screen.getAllByRole("button", { name: /^Review Proof/ });
+  const near = (seq: number, value: boolean) => {
+    const target = [...observers.keys()].find((element) => buttons[seq - 1]!.contains(element));
+    act(() => observers.get(target!)!(value));
+  };
+  for (const seq of ids) near(seq, true);
+  const pending = () => at.requests("images.read").map(({ params }) => params);
+  const picture = (seq: number) => ({ source: { item: "i" + seq } });
+  expect(pending()).toMatchObject([picture(1), picture(2), picture(3)]);
+  await at.user.click(buttons[6]!);
+  for (const seq of [1, 4, 5, 7]) near(seq, false);
+  const page = async (next: number | null) => {
+    await act(async () => {
+      at.fake.replyTo(
+        "images.read",
+        result({ mediaType: "image/png", version: "1", size: 6, data: "AAAA", next }),
+      );
+      await flush();
+    });
+  };
+  await page(3);
+  expect(pending()).toMatchObject([picture(2), picture(3), picture(7)]);
+  await page(null);
+  expect(pending()).toMatchObject([picture(3), picture(7), picture(6)]);
+  await page(null);
+  expect(pending()).toMatchObject([picture(7), picture(6)]);
+});
+
 test("a card says what it is, and one press takes the work", async () => {
   const at = await start();
   expect(card().textContent).toBe("Pairing a phoneTake it: the phone is found by itself.Picture");
@@ -130,13 +203,11 @@ test("marks are numbered, changed and removed, and stay while the review is clos
   expect(rows()).toEqual(["Another colour1"]);
 });
 
-async function acceptPictures(at: Awaited<ReturnType<typeof start>>, wait?: Promise<void>) {
-  await act(async () => {
-    while (at.fake.waiting().includes("agents.list")) {
-      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { images: true })] }));
-      await flush();
-    }
-  });
+async function acceptPictures(
+  at: Awaited<ReturnType<typeof start>>,
+  wait?: Promise<void>,
+  connection = 1,
+) {
   at.fake.upload.mockImplementation(async ({ name }) => {
     await wait;
     const attachment = {
@@ -146,9 +217,69 @@ async function acceptPictures(at: Awaited<ReturnType<typeof start>>, wait?: Prom
       mediaType: "image/jpeg",
       size: 3,
     };
-    return result({ attachment });
+    return result({ attachment }, connection);
+  });
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo(
+        "agents.list",
+        result({ agents: [agentWith("fake", { images: true })] }, connection),
+      );
+      await flush();
+    }
   });
 }
+
+async function withoutPictures(at: Awaited<ReturnType<typeof start>>) {
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { images: false })] }));
+      await flush();
+    }
+  });
+}
+
+test("marked notes wait for the new connection even after a text-only listing", async () => {
+  const at = await start();
+  await withoutPictures(at);
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits");
+  await act(async () => {
+    at.fake.setState(connectedState(2, "0.0.0", ["proofs", "image-read"]));
+    await flush();
+    at.fake.subscribed(2, { epoch: "e", seq: 3, reset: false, entities: [] });
+    await flush();
+  });
+  await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await acceptPictures(at, undefined, 2);
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({ attachments: ["note-1"] });
+});
+
+test("marked notes wait for picture support and survive a failed lookup", async () => {
+  const at = await start();
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits");
+  const send = () => at.user.click(review().getByRole("button", { name: "Send my notes" }));
+  await send();
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", { outcome: "error", code: "failed", message: "Failed." });
+      await flush();
+    }
+  });
+  expect(review().getByRole("alert").textContent).not.toBe("");
+  expect(rows()).toEqual(["Bigger digits1"]);
+  await send();
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await acceptPictures(at);
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({ attachments: ["note-1"] });
+});
 
 async function reopenDuringUpload() {
   const at = await start();
@@ -192,6 +323,7 @@ test("a dictated note stays locked until its words are sent", async () => {
     },
   });
   const at = await start();
+  await withoutPictures(at);
   at.workspace.tools.get("local")!.dictation = dictation;
   await at.open();
   await at.mark(50, 50);

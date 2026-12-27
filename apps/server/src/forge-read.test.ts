@@ -138,6 +138,8 @@ function fixture() {
     clock,
     cache,
     read: forgeReads(forges, db),
+    issue,
+    pull,
     listRuns,
     listIssues,
   };
@@ -158,6 +160,46 @@ test("browsing follows the tracked parent while publishing still targets the for
     db.close();
   }
 });
+
+test.each(["issue", "pullRequest"] as const)(
+  "%s comment pages and whole comments follow the item across split remotes",
+  async (kind) => {
+    const { db, env, read, forge, issue, pull } = fixture();
+    try {
+      git(env, folder, "remote", "add", "upstream", "parent");
+      git(env, folder, "config", "branch.main.remote", "upstream");
+      git(env, folder, "config", "remote.pushDefault", "origin");
+      const item = { target, number: 41 };
+      const note = issue.commentPage.items[0]!;
+      const commentPage = { items: Array(50).fill(note), next: "after-50" };
+      forge.readIssue = async () => ({ ...issue, commentPage });
+      forge.readPullRequestFull = async () => ({ ...pull, commentPage });
+      const first =
+        kind === "issue"
+          ? (await read["forge.issue"](item)).issue
+          : (await read["forge.pullRequest"](item)).pullRequest;
+      const repo = expect.objectContaining({ name: kind === "issue" ? "local" : "parent" });
+      const last = { ...note, id: "last" };
+      const list = vi.spyOn(forge, "listComments").mockResolvedValue({ items: [last], next: null });
+      const whole = vi.spyOn(forge, "readComment").mockResolvedValue(last);
+      const params = methods["forge.comments"].params.parse({
+        ...item,
+        kind,
+        cursor: first.commentPage.next,
+      });
+      expect(params.kind).toBe(kind);
+      const page = await read["forge.comments"](params);
+      expect(page).toEqual({ items: [last], next: null });
+      expect(list).toHaveBeenCalledWith(repo, 41, "after-50", expect.anything());
+      const comment = methods["forge.comment"].params.parse({ target, kind, id: last.id });
+      expect(comment.kind).toBe(kind);
+      await read["forge.comment"](comment);
+      expect(whole).toHaveBeenCalledWith(repo, last.id, expect.anything());
+    } finally {
+      db.close();
+    }
+  },
+);
 
 test("a changed owner stops before the sign-in read", async () => {
   const { db, forge, forges } = fixture();

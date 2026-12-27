@@ -77,7 +77,7 @@ export function restoreIndex(rows: readonly Shown[], { before, after }: Removed)
 
 /** Whether no server is being asked to take it. */
 export const canChange = ({ state }: Shown) => state === "waiting" || state === "unsure";
-type Settled = (outcome: Outcome<void>, message: UnsentMessage) => void;
+type Settled = (outcome: Outcome<void> | null, message: UnsentMessage) => void;
 
 interface Written {
   id: string;
@@ -181,16 +181,37 @@ class Unsent {
     for (const listener of this.#listeners) listener();
   }
 
+  #movePending(key: string, next: string) {
+    const pending = this.#settled.get(key);
+    if (pending) {
+      this.#settled.delete(key);
+      this.#settled.set(next, pending);
+    }
+    if (this.#waited.delete(key)) this.#waited.add(next);
+  }
+
   /** Takes over what another window changed. This window keeps the keys in what it wrote. */
   follow() {
     const { raw, messages } = readUnsent(this.place);
     if (raw === this.#raw) return;
     this.#raw = raw;
-    const own = new Map(this.#messages.map((message) => [message.key, message]));
+    const own = new Map(this.#messages.map((message) => [placementKey(message), message]));
     this.#messages = messages.map((message) => {
-      const mine = own.get(message.key);
-      return mine && message.hidden && !mine.hidden ? { ...mine, state: message.state } : message;
+      const key = placementKey(message);
+      const mine = own.get(key);
+      if (!mine) return message;
+      own.delete(key);
+      if (mine.key !== message.key) {
+        this.#movePending(mine.key, message.key);
+        return message;
+      }
+      return message.hidden && !mine.hidden ? { ...mine, state: message.state } : message;
     });
+    for (const message of own.values()) {
+      this.#settled.get(message.key)?.settled(null, message);
+      this.#settled.delete(message.key);
+      this.#waited.delete(message.key);
+    }
     this.#notify();
   }
 
@@ -212,7 +233,7 @@ class Unsent {
     return this.#change((all) => all.map((row) => (row.key === key ? { ...row, ...change } : row)));
   }
 
-  /** `settled` hears the final outcome. Only a successful first attempt calls `accepted`. */
+  /** `settled` hears the final outcome, or null on removal. Only a successful first attempt calls `accepted`. */
   add(message: UnsentMessage, settled?: Settled, accepted?: () => void, taking = false) {
     this.follow();
     const messages = [...this.#messages, message];
@@ -235,7 +256,10 @@ class Unsent {
   }
 
   remove(key: string, requireSave = true) {
-    return this.#change((all) => all.filter((row) => row.key !== key), requireSave);
+    const message = this.#messages.find((row) => row.key === key);
+    const saved = this.#change((all) => all.filter((row) => row.key !== key), requireSave);
+    if (saved && message) this.#settled.get(key)?.settled(null, message);
+    return saved;
   }
 
   /** While a message is changed, neither it nor what was written after it goes out. */
@@ -271,12 +295,7 @@ class Unsent {
     const messages = this.#messages.map((message) => (message === row ? replacement : message));
     const result = writeUnsent(this.place, messages);
     if (!result.saved) return hold();
-    const pending = this.#settled.get(key);
-    if (pending) {
-      this.#settled.delete(key);
-      this.#settled.set(replacement.key, pending);
-    }
-    if (this.#waited.delete(key)) this.#waited.add(replacement.key);
+    this.#movePending(key, replacement.key);
     this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();

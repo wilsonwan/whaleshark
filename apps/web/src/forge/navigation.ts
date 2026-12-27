@@ -1,5 +1,5 @@
 import { columnFocus } from "../ui/ListDetail";
-import { projectWork } from "./work";
+import { hasPendingComments, projectWork } from "./work";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import type { SessionSource, SourceMachine, SourceState, Project } from "../sessions";
 import type {
@@ -64,6 +64,14 @@ export function createForgeNavigation(directory: SessionSource) {
         projects.set(id, memory);
       }
       return memory;
+    },
+    beforeUnload(this: void, event: BeforeUnloadEvent) {
+      for (const { work } of projects.values()) {
+        if (Array.from(work.values()).some(hasPendingComments)) {
+          event.preventDefault();
+          return;
+        }
+      }
     },
     record() {
       const view = currentView(getHistory());

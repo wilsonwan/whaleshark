@@ -148,6 +148,15 @@ export function knownAgent(source: SessionSource, id: string): Agent | null {
   return storeOf(source).known?.agents.find((agent) => agent.id === id) ?? null;
 }
 
+export async function currentAgent(source: SessionSource, id: string): Promise<Agent | null> {
+  const current = () =>
+    storeOf(source).known?.connection === connectionOf(source) ? knownAgent(source, id) : null;
+  const agent = current();
+  if (agent) return agent;
+  await relistAgents(source, false, true);
+  return current();
+}
+
 /** What the agent offers. Nothing, until a listing has said so. */
 export function capabilitiesOf(source: SessionSource, id: string): AgentCapabilities {
   const capabilities = knownAgent(source, id)?.capabilities ?? noCapabilities;

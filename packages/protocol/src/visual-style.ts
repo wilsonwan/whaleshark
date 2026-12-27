@@ -102,3 +102,8 @@ export function visualBaseStyle(style: VisualStyle): string {
     "}",
   ].join("");
 }
+
+export function visualPolicy(resources = "", connections = "") {
+  const extra = resources ? " " + resources : "";
+  return `default-src 'none'; script-src 'unsafe-inline'${extra}; style-src 'unsafe-inline'${extra}; img-src data: blob:${extra}; font-src data:${extra}; media-src data: blob:${extra}; connect-src ${connections || "'none'"}; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
+}

@@ -6,6 +6,8 @@ import type { Reading } from "./sentence";
 export interface Chosen {
   /** A time with the chosen kind and its days, interval or date. */
   when?: Time;
+  /** The full timing for a clock or zone edit if the schedule stops being daily. */
+  daily?: Daily;
   times?: readonly string[];
   zone?: string;
 }
@@ -34,6 +36,8 @@ export function timeFrom(
   chosen: Chosen = {},
 ): { time: Time; read: Read } {
   const { when } = chosen;
+  if (!when && base.kind !== "daily" && chosen.daily)
+    return { time: chosen.daily, read: undefined };
   if (written?.minutes && !when && !chosen.times)
     return { time: { kind: "every", minutes: written.minutes }, read: "all" };
   const days = when ? undefined : written?.days;
@@ -61,12 +65,18 @@ function sameWhen(a: Time, b: Time) {
 }
 
 /** Adds to `chosen` what the person changed when they made `next` out of the time `shown`. */
-export function choose(chosen: Chosen | undefined, shown: Time, next: Time): Chosen {
+export function choose(
+  chosen: Chosen | undefined,
+  shown: Time,
+  next: Time,
+  editing = false,
+): Chosen {
   const result = { ...chosen };
   if (!sameWhen(shown, next)) result.when = next;
   if (shown.kind === "daily" && next.kind === "daily") {
     if (!same(shown.times, next.times)) result.times = next.times;
     if (shown.zone !== next.zone) result.zone = next.zone;
+    if (editing && !result.when && (result.times || result.zone)) result.daily = next;
   }
   return result;
 }

@@ -9,7 +9,7 @@ import { forgetAllProjectsAnswers } from "../forge/AllList";
 import { resetShowOnly } from "../sidebar-filter";
 import { leaveAllComputers, resetSavedSettings } from "../saved-settings";
 import { resetToolTabs } from "../shell/tool-tabs";
-import { setToolsWide } from "../shell/tools-wide";
+import { setToolsWide } from "../layout";
 import { restoreRealTimers } from "./timers";
 
 afterEach(() => {

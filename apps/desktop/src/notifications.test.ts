@@ -357,18 +357,31 @@ test("a window that only goes to the background still notifies", () => {
   expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, item.key);
 });
 
-test("window close refuses clicks and new shows before closed", () => {
+test.each([true, false])("a cancelled unload keeps notifications working (linux: %s)", (linux) => {
+  const { show, window, webContents, platform } = setup(linux);
+  const first = show("0123456789ab/first");
+  window.emit("close", { defaultPrevented: false });
+  webContents.emit("will-prevent-unload");
+  const alert = show("test", testAlert);
+  const question = show("0123456789ab/second", { answer: approve });
+  expect(platform.create).toHaveBeenCalledTimes(3);
+  expect(alert.show).toHaveBeenCalledOnce();
+  expect(question.show).toHaveBeenCalledOnce();
+  first.emit("click");
+  expect(webContents.send).toHaveBeenCalledExactlyOnceWith(channels.click, "0123456789ab/first");
+});
+
+test("a closed window refuses clicks and new shows", () => {
   const { show, window, webContents, platform, send } = setup();
   const first = show();
   window.emit("close", { defaultPrevented: false });
+  window.emit("closed");
   first.emit("click");
   send(channels.show, item);
   expect(window.show).not.toHaveBeenCalled();
   expect(window.focus).not.toHaveBeenCalled();
   expect(webContents.send).not.toHaveBeenCalled();
   expect(platform.create).toHaveBeenCalledOnce();
-  expect(first.close).toHaveBeenCalledOnce();
-  window.emit("closed");
   expect(first.close).toHaveBeenCalledOnce();
 });
 

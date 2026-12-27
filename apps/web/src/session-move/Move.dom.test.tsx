@@ -1,3 +1,4 @@
+import { connectedState } from "../test/server";
 import { idOf } from "../test/hub";
 import { forgeId, anvilId } from "../test/machines";
 import { deferred } from "../test/agents";
@@ -296,6 +297,115 @@ test("a high code estimate still allows a move, and ignored paths never appear",
   await user.click(button("Move"));
   expect(invite).toHaveBeenCalledWith(expect.objectContaining({ bytes: 2000000, code: true }));
 });
+test.each([
+  ["codex", false, true],
+  ["claudecode", true, false],
+  ["claudecode", false, true],
+] as const)(
+  "uses the current Fast setting for %s after starting at %s",
+  async (agent, before, after) => {
+    const { source, remote, dialog, user, invite, start } = await setup();
+    const local = source.forMachine!("local");
+    const state = local.getState()!;
+    const show = (fast: boolean) => ({
+      ...state,
+      sessions: state.sessions.map((s) =>
+        s.id === id ? { ...s, agent, fast, ultracode: true, model: "large" } : s,
+      ),
+    });
+    const read = vi.spyOn(local, "getState").mockReturnValue(show(before));
+    vi.spyOn(remote, "listAgents").mockResolvedValue(ok([{ ...sampleAgents[0]!, id: agent }]));
+    const preview = await source.inspectMove(id);
+    if (!preview.ok || preview.value.state !== "ready") throw Error("Inspection failed");
+    vi.spyOn(local, "inspectMove").mockResolvedValue(
+      ok({ ...preview.value, fast: agent === "codex" || before }),
+    );
+    invite.mockImplementation(async ({ wanted }) =>
+      ok({
+        state: "ready",
+        ticket: wanted.fast ? "fast" : "normal",
+        expires: Date.now() + 5000,
+        chosen: { ...wanted, ultracode: false },
+      }),
+    );
+    const panel = await dialog();
+    expect(panel.getByText("Ultracode will be off.")).toBeTruthy();
+    if (agent === "claudecode") {
+      read.mockReturnValue(show(after));
+      await act(async () => {
+        await source.setModel(id, "sample-large", null, true, after);
+        vi.advanceTimersByTime(100);
+      });
+      expect(invite).toHaveBeenCalledTimes(2);
+    }
+    expect(invite.mock.calls.at(-1)?.[0].wanted.fast).toBe(after || undefined);
+    await user.click(button("Move"));
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ ticket: after ? "fast" : "normal" }),
+    );
+  },
+);
+
+test("an older source warns about unknown settings", async () => {
+  const { source, dialog, start } = await setup();
+  vi.spyOn(source.forMachine!("local"), "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1, undefined, ["session-move"]),
+    machine: "Desk",
+    live: true,
+    tooOld: false,
+  });
+  const panel = await dialog();
+  expect(start).not.toHaveBeenCalled();
+  expect(panel.getByText(/Fast mode and Ultracode may turn off/)).toBeTruthy();
+});
+
+test("a destination that drops model settings needs confirmation", async () => {
+  const { source, dialog, user, invite, start, expectMove } = await setup();
+  await act(async () => {
+    expect((await source.setModel(id, "sample-large", null, true, true)).ok).toBe(true);
+  });
+  invite.mockImplementation(({ wanted, ...params }) =>
+    expectMove({ ...params, wanted: { ...wanted, fast: undefined, ultracode: undefined } }),
+  );
+  const panel = await dialog();
+  expect(invite).toHaveBeenCalledWith(
+    expect.objectContaining({
+      wanted: expect.objectContaining({ fast: true, ultracode: true }),
+    }),
+  );
+  expect(start).not.toHaveBeenCalled();
+  expect(panel.getByText("Fast mode will be off.")).toBeTruthy();
+  expect(panel.getByText("Ultracode will be off.")).toBeTruthy();
+  await user.click(button("Move"));
+  expect(start).toHaveBeenCalledOnce();
+});
+
+test("a child losing Fast mode needs confirmation even when the parent is unchanged", async () => {
+  const { source, dialog, user, invite, start } = await setup();
+  const preview = await source.inspectMove(id);
+  if (!preview.ok || preview.value.state !== "ready") throw Error("Inspection failed");
+  const children = [
+    {
+      id: "child",
+      agent: "codex",
+      mode: "ask" as const,
+      model: "large",
+      thinkingLevel: null,
+      fast: true,
+    },
+  ];
+  vi.spyOn(source.forMachine!("local"), "inspectMove").mockResolvedValue(
+    ok({ ...preview.value, children }),
+  );
+  await dialog();
+  expect(invite).toHaveBeenCalledWith(expect.objectContaining({ children }));
+  expect(start).not.toHaveBeenCalled();
+  expect(screen.getByText("Some child sessions will lose Fast mode.")).toBeTruthy();
+  await user.click(button("Cancel"));
+  expect(start).not.toHaveBeenCalled();
+});
+
 test("a missing agent requires choosing a ready one and drops the old model", async () => {
   const { remote, dialog, user, invite } = await setup();
   const replacement = { ...sampleAgents[0]!, id: "other", name: "Other agent" };

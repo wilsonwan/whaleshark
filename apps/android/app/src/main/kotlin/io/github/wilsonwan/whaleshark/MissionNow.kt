@@ -70,7 +70,7 @@ internal fun LazyListScope.now(view: MissionView) {
         return nothing(if (view.row.reached) "Nothing is left to do." else "Nothing is going on.")
     if (asking.isNotEmpty() || asks.isNotEmpty()) heading("Needs you")
     items(asking, { "asking-${it.id}" }, { "asking" }) { one ->
-        if (one.part == null)
+        if (one.id == view.row.session)
             ItemRow(
                 "The coordinator asks for something",
                 "project-coordinator-asks",

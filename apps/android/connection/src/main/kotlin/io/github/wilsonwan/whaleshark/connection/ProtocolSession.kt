@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
+import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
@@ -105,6 +106,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
@@ -238,17 +240,21 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DELETE_SESSION,
         SESSION_MOVE,
         SESSION_MOVE_HISTORY,
+        SESSION_MOVE_SETTINGS,
         PRIVATE_FILES,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
+        CHANGED_QUICK_REPLIES,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",
+        "forge-issue-version",
         GITHUB_REVERT,
         NEW_FOLDER,
         "review-requests",
         "pull-chains",
         "forge-since-look",
+        "forge-comment-kind",
         "forge-start-remote",
         NO_FOLDER,
         GITHUB_REPOSITORIES,

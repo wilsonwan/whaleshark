@@ -215,7 +215,7 @@ export async function startNewSession(
         prepared: {},
       });
       if (currentView(getHistory()).kind !== "new") return;
-      if (failure === null) continueIn(id);
+      continueIn(id);
       openSession(source, session);
       focusComposer(id);
     },

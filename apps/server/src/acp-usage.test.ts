@@ -314,3 +314,103 @@ test("a duplicate total after a switch creates no row for the new model", () => 
   usage.flush();
   expect(events).toMatchObject([{ model: "one", cost: 1e6 }]);
 });
+
+test("ACP usage can report both dollars and cumulative tokens", () => {
+  const events: UsageEvent[] = [];
+  const usage = new AcpUsage(
+    "s",
+    {
+      reference: undefined,
+      report: (event) => {
+        if (event.type === "usage") events.push(event);
+      },
+      drop: () => {},
+    },
+    (result, model) => ({
+      model,
+      input: result === "more" ? 30 : 25,
+      output: 5,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: 0,
+    }),
+    true,
+  );
+  usage.start("small");
+  usage.read(usd(1));
+  usage.prompt({});
+  usage.flush();
+  expect(events.at(-1)).toMatchObject({ model: "small", input: 25, output: 5, cost: 1000000 });
+  usage.start("small");
+  usage.read(usd(2));
+  usage.prompt({});
+  usage.flush();
+  expect(events.at(-1)).toMatchObject({ model: "small", input: 0, output: 0, cost: 1000000 });
+  usage.start("small");
+  usage.read(usd(3));
+  usage.change("large");
+  usage.read(usd(5));
+  usage.prompt("more");
+  usage.flush();
+  expect(events.slice(-2)).toMatchObject([
+    { model: "small", cost: 1000000, more: true },
+    { model: "large", input: 5, cost: 2000000 },
+  ]);
+  usage.start("large");
+  usage.read(usd(6));
+  usage.prompt({});
+  usage.flush();
+  expect(events.at(-1)).toMatchObject({
+    model: "large",
+    input: 0,
+    cost: 1000000,
+    totals: { cost: "6" },
+  });
+  usage.start("large");
+  usage.read(usd(7));
+  usage.prompt("more");
+  usage.flush();
+  expect(events.at(-1)).toMatchObject({ model: "large", input: 5, cost: 1000000 });
+});
+
+function cumulative(saved?: UsageSoFar) {
+  const events: UsageEvent[] = [];
+  const usage = new AcpUsage(
+    "s",
+    {
+      reference: saved ? "s" : undefined,
+      usageSoFar: saved,
+      report: (event) => {
+        if (event.type === "usage") events.push(event);
+      },
+      drop: () => {},
+    },
+    (result, model) =>
+      typeof result === "number"
+        ? { model, input: result, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+        : undefined,
+    true,
+  );
+  return (model: string, input?: number, cost?: number) => {
+    usage.start(model);
+    if (cost !== undefined) usage.read(usd(cost));
+    usage.prompt(input);
+    usage.flush();
+    return events.at(-1)!;
+  };
+}
+test("token-only totals survive restart", () => {
+  const first = cumulative()("one", 10);
+  expect(first.totals?.models[0]?.cost).toBeNull();
+  expect(cumulative(first.totals)("one", 15)).toMatchObject({ input: 5, cost: null });
+});
+test("missing token counters leave charges intact and do not bill the next model", () => {
+  const record = cumulative();
+  record("one", 10, 1);
+  const gap = record("one", undefined, 2);
+  expect(gap.cost).toBe(1000000);
+  for (const next of [record, cumulative(gap.totals)]) {
+    expect(next("two", 20, 3)).toMatchObject({ input: 0, cost: 1000000 });
+    expect(next("two", 25, 4)).toMatchObject({ input: 5, cost: 1000000 });
+  }
+});

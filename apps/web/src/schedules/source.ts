@@ -213,6 +213,9 @@ export function createSchedules(request: Request, sample = false) {
         read: get(row, controller.signal).then(keep),
       };
       shared.set(row, entry);
+      void entry.read.catch(() => {
+        if (shared.get(row) === entry) shared.delete(row);
+      });
     }
     const current = entry;
     current.users++;

@@ -434,6 +434,21 @@ describe("issue and run writes", () => {
     expect(remember(work, "32", { form: "addComment", draft: initial("addComment") })).toBe(true);
   });
 
+  test("a label added at the same timestamp blocks a replacement", async () => {
+    const forge = await open(1);
+    const send = vi.spyOn(forge, "setLabels");
+    await press("Labels");
+    await press("Remove label design");
+    const latest = await forge.issue({ number: 1 });
+    if (!latest.ok) throw Error();
+    const { issue } = latest.value;
+    issue.labels = [...issue.labels, { ...issue.labels[0]!, name: "backend" }];
+    vi.spyOn(forge, "issue").mockResolvedValue(latest);
+    await press("Apply");
+    expect(send).not.toHaveBeenCalled();
+    expect(button("Apply").hasAttribute("disabled")).toBe(true);
+  });
+
   test("metadata changes require Apply and support clearing each whole field", async () => {
     const forge = await open(1);
     const labels = vi.spyOn(forge, "setLabels"),
@@ -446,15 +461,30 @@ describe("issue and run writes", () => {
     expect(labels).not.toHaveBeenCalled();
     await press("Labels");
     await press("Apply");
-    expect(labels).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, labels: [] });
+    expect(labels).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      number: 1,
+      expectedUpdatedAt: expect.any(Number),
+      labels: [],
+    });
     await press("Assignees");
     await press("Remove assignee ada");
     await press("Apply");
-    expect(people).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, assignees: [] });
+    expect(people).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      number: 1,
+      expectedUpdatedAt: expect.any(Number),
+      assignees: [],
+    });
     await press("Milestone");
     change("Milestone number", "");
     await press("Apply");
-    expect(milestone).toHaveBeenCalledExactlyOnceWith({ ...checks, number: 1, milestone: null });
+    expect(milestone).toHaveBeenCalledExactlyOnceWith({
+      ...checks,
+      number: 1,
+      expectedUpdatedAt: expect.any(Number),
+      milestone: null,
+    });
   });
 
   test("server outcomes distinguish accepted, uncertain, partial, conflict and refused changes", () => {
@@ -663,6 +693,16 @@ describe("pull request actions", () => {
     await press("Comment on selected lines");
     change("Line comment", "please keep");
   }
+  const canUnload = () => window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  test("leaving the page needs confirmation until the last pending comment is discarded", async () => {
+    await open();
+    await line();
+    await press("Start a review");
+    expect(canUnload()).toBe(false);
+    expect(field("Pending comment 1").value).toBe("please keep");
+    await press("Discard comment 1");
+    expect(canUnload()).toBe(true);
+  });
   test("pending lines stay local through Back and a session link and post in a single review", async () => {
     const forge = await open();
     const single = vi.spyOn(forge, "lineComment");
@@ -686,6 +726,7 @@ describe("pull request actions", () => {
     await press(/^Session s/);
     await click(within(dialog()).getByText("Leave"));
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "s" });
+    expect(canUnload()).toBe(false);
     await act(async () => goBack());
     await click(within(waiting()).getByRole("button", { name: "Finish review" }));
     expect(field("Pending comment 1").value).toBe("edited");
@@ -693,6 +734,7 @@ describe("pull request actions", () => {
     change("Review body", "change this");
     expect(review).not.toHaveBeenCalled();
     await press("Submit review");
+    expect(canUnload()).toBe(true);
     expect(review).toHaveBeenCalledExactlyOnceWith({
       ...destination,
       commit: head,

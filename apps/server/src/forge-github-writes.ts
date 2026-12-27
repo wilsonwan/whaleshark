@@ -171,18 +171,27 @@ export abstract class GitHubWrites extends GitHubReads {
     );
   }
 
+  async #checkVersion(
+    repo: ForgeRepository,
+    n: number,
+    request: ForgeWriteRequest,
+    expectedUpdatedAt?: number,
+  ) {
+    const current = await this.#item(repo, n, request);
+    if (expectedUpdatedAt !== undefined && time(current.updated_at) !== expectedUpdatedAt)
+      throw new MethodError(
+        errorCode.forgeConflict,
+        "This issue changed on GitHub since you opened it. Load it again, then make your change.",
+      );
+  }
+
   async editIssue(
     repo: ForgeRepository,
     n: number,
     { expectedUpdatedAt, ...fields }: Parameters<Forge["editIssue"]>[2],
     request: ForgeWriteRequest,
   ) {
-    const current = await this.#item(repo, n, request);
-    if (time(current.updated_at) !== expectedUpdatedAt)
-      throw new MethodError(
-        errorCode.forgeConflict,
-        "This issue changed on GitHub since you opened it. Load it again, then make your change.",
-      );
+    await this.#checkVersion(repo, n, request, expectedUpdatedAt);
     const data = await this.#patch(repo, n, "editIssue", fields, request);
     return changedIssue(data, "Edited the issue.");
   }
@@ -236,8 +245,9 @@ export abstract class GitHubWrites extends GitHubReads {
     fields: Parameters<typeof metadataFailure>[1],
     parse: (data: Record<string, unknown>) => T,
     request: ForgeWriteRequest,
+    expectedUpdatedAt?: number,
   ) {
-    await this.#item(repo, n, request);
+    await this.#checkVersion(repo, n, request, expectedUpdatedAt);
     if (fields.labels) await this.#labels(repo, fields.labels, request);
     const data = await this.#patch(repo, n, operation, fields, request);
     try {
@@ -249,21 +259,47 @@ export abstract class GitHubWrites extends GitHubReads {
     }
   }
 
-  setLabels(repo: ForgeRepository, n: number, labels: string[], request: ForgeWriteRequest) {
-    return this.#replace(repo, n, "setLabels", { labels }, issueLabels, request);
+  setLabels(
+    repo: ForgeRepository,
+    n: number,
+    { labels, expectedUpdatedAt }: Parameters<Forge["setLabels"]>[2],
+    request: ForgeWriteRequest,
+  ) {
+    return this.#replace(repo, n, "setLabels", { labels }, issueLabels, request, expectedUpdatedAt);
   }
 
-  setAssignees(repo: ForgeRepository, n: number, assignees: string[], request: ForgeWriteRequest) {
-    return this.#replace(repo, n, "setAssignees", { assignees }, issueAssignees, request);
+  setAssignees(
+    repo: ForgeRepository,
+    n: number,
+    { assignees, expectedUpdatedAt }: Parameters<Forge["setAssignees"]>[2],
+    request: ForgeWriteRequest,
+  ) {
+    return this.#replace(
+      repo,
+      n,
+      "setAssignees",
+      { assignees },
+      issueAssignees,
+      request,
+      expectedUpdatedAt,
+    );
   }
 
   setMilestone(
     repo: ForgeRepository,
     n: number,
-    milestone: number | null,
+    { milestone, expectedUpdatedAt }: Parameters<Forge["setMilestone"]>[2],
     request: ForgeWriteRequest,
   ) {
-    return this.#replace(repo, n, "setMilestone", { milestone }, issueMilestone, request);
+    return this.#replace(
+      repo,
+      n,
+      "setMilestone",
+      { milestone },
+      issueMilestone,
+      request,
+      expectedUpdatedAt,
+    );
   }
 
   #link(repo: ForgeRepository, n: number, id: number, request: ForgeWriteRequest, remove: boolean) {

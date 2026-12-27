@@ -2,6 +2,7 @@ import type { SavedSetting, SettingStamp } from "@whaleshark/protocol";
 import { act, render, renderHook, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { ColourThemes } from "../settings";
 import { InStepText } from "../settings";
 import { connectedState, fakeServer, result } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
@@ -321,4 +322,55 @@ test("a theme change still goes out after correcting the clock while connected",
   writeSavedSetting("theme", "light");
   await quiet();
   expect(sent(server)).toEqual([[["theme", "light"]]]);
+});
+
+test("an older peer can change mode without losing the new themes", async () => {
+  await connect([
+    setting("theme.light", "Paper"),
+    setting("theme.dark", "Black"),
+    setting("theme", "light"),
+  ]);
+  const older = await connect([setting("theme", "dark", now)], "studio");
+  await quiet();
+  expect(readSavedSetting("theme")).toBe("dark");
+  expect(readSavedSetting("theme.light")).toBe("Paper");
+  expect(readSavedSetting("theme.dark")).toBe("Black");
+  expect(sent(older).flat()).toEqual(
+    expect.arrayContaining([
+      ["theme.light", "Paper"],
+      ["theme.dark", "Black"],
+    ]),
+  );
+});
+
+test("offline themes survive a newer preset and deleted themes stay deleted", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(<ColourThemes />);
+  await user.click(screen.getAllByRole("button", { name: "Make your own" })[0]!);
+  await user.click(screen.getByRole("button", { name: "Save theme" }));
+  const server = await connect([setting("theme.light", "Paper", now + 1000)]);
+  await quiet();
+  const copy = screen.getByRole("button", { name: "Original copy" });
+  expect(screen.getByRole("button", { name: "Paper" }).getAttribute("aria-pressed")).toBe("true");
+  const [[name, value]] = sent(server).flat() as [[string, unknown]];
+  expect(name).toMatch(/^colourTheme\//);
+  expect(value).toMatchObject({ name: "Original copy" });
+  server.leave();
+  await user.click(copy);
+  await user.click(screen.getByRole("button", { name: "Delete" }));
+  const stale = await connect([setting(name, value)]);
+  await quiet();
+  expect(screen.queryByRole("button", { name: "Original copy" })).toBeNull();
+  expect(sent(stale).flat()).toContainEqual([name, null]);
+});
+
+test("offline choices of a light and a dark theme both survive reconnecting", async () => {
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  render(<ColourThemes />);
+  await user.click(screen.getByRole("button", { name: "Paper" }));
+  const other = await connect([setting("theme.dark", "Midnight", now + 1000)]);
+  await quiet();
+  for (const name of ["Paper", "Midnight"])
+    expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("true");
+  expect(sent(other)).toEqual([[["theme.light", "Paper"]]]);
 });

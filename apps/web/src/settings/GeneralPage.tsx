@@ -1,3 +1,4 @@
+import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
 import { useSavedSetting } from "../saved-settings";
 import { codeFontLabels, codeFonts, fontPresetLabels, fontPresets, modeLabels } from "../theme";
@@ -45,6 +46,7 @@ export function GeneralPage() {
             />
           )}
         />
+        <ColourThemes />
         <SettingsRow
           name="Font"
           description="For the interface, and for code unless you choose another"

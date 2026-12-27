@@ -594,3 +594,31 @@ test.each(["tab", "Favorites"])(
     expect(screen.getByRole("button", { name: "Effort, High" })).toBeTruthy();
   },
 );
+
+test("reset a stored custom model after model selection disappears", async () => {
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [
+        session("a", { state: "done", agent: "pebble", model: "old", thinkingLevel: "high" }),
+      ],
+    },
+    {
+      agents: [
+        {
+          ...claude,
+          id: "pebble",
+          name: "Pebble",
+          capabilities: noCapabilities,
+          acp: { auth: [] },
+        },
+      ],
+    },
+  );
+  const change = vi.spyOn(source, "setModel");
+  const { user } = renderApp({ source });
+  act(() => showView({ kind: "session", id: "a" }));
+  await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
+  await user.click(screen.getByRole("button", { name: "Agent's default" }));
+  expect(change).toHaveBeenCalledWith("a", null, null);
+});

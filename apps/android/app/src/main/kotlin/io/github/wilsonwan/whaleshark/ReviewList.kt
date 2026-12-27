@@ -164,7 +164,7 @@ private fun FileHeading(
             if (entry.kind == GitEntryKind.CONFLICTED) Spacer(Modifier.width(touchTarget))
             else
                 Checkbox(
-                    changes.work.chosen(entry),
+                    changes.work.checked(entry),
                     {
                         changes.choosing = true
                         changes.work.choose(entry, it)

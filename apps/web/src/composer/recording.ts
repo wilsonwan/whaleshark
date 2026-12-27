@@ -8,7 +8,7 @@ import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
 import { decodeWav, durationOf, encodeWav, levelsOf } from "../dictation/wav";
 import { type SessionSource, newKey, appFailures } from "../sessions";
-import { attachmentLimit } from "./attachments";
+import { attachmentLimit, withUploadSlot } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
 import { boxInFront, startInBox } from "./ongoing";
@@ -28,7 +28,10 @@ async function upload(
   clip: Clip,
 ) {
   const machine = machineOf(source.getConnection());
-  const outcome = await source.uploadRecording(recordingName, clip.wav, chip.controller.signal);
+  const { signal } = chip.controller;
+  const outcome = await withUploadSlot(source, signal, () =>
+    source.uploadRecording(recordingName, clip.wav, signal),
+  );
   if (chip.controller.signal.aborted) return false;
   if (!outcome.ok || machineOf(source.getConnection()) !== machine) {
     const message = outcome.ok ? appFailures.connection_lost : outcome.failure.message;
@@ -305,10 +308,10 @@ export async function turnIntoText(
   field.setSelectionRange(field.value.length, field.value.length);
   dictate(draft, target, home, sessions, id, field, newSession, {
     microphone: replayMicrophone(samples, () => activeRecording(draft)?.recording.finish()),
-    transcribed: () => {
+    transcribed: ({ text, spans, insertion }) => {
       const current = currentChip();
       if (!current) return;
-      const { chips, insertion } = draft.read();
+      const { chips } = draft.read();
       if (current.state === "uploading") current.controller.abort();
       const removed: Chip =
         current.state === "uploading"
@@ -320,8 +323,10 @@ export async function turnIntoText(
             }
           : current;
       draft.update({
+        text,
+        spans,
         chips: chips.filter((item) => item !== current),
-        insertion: insertion && {
+        insertion: {
           ...insertion,
           recording: { chip: removed, index: chips.indexOf(current) },
         },

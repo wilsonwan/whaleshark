@@ -277,12 +277,24 @@ export function tooOld(state: ConnectionState) {
 }
 
 export function canRepair(info: Report, state: ConnectionState, replace = false) {
-  if (!info.system || info.current !== info.version) return false;
+  if (!info.system) return false;
+  if (info.current !== info.version)
+    return (
+      state.state === "not-running" &&
+      !info.system.service &&
+      !info.system.incomplete &&
+      version(info.current) &&
+      version(info.version) &&
+      compare(info.current, info.version) < 0
+    );
   if (state.state === "unavailable") return replace || !!info.system.incomplete;
   const stopped =
     state.state === "not-running" ||
     (state.state === "not-installed" && state.reason === "missing");
-  return stopped && (replace || !info.system.service || !!info.system.incomplete);
+  return (
+    stopped &&
+    (state.machine === "local" || replace || !info.system.service || !!info.system.incomplete)
+  );
 }
 
 export function checkChange(

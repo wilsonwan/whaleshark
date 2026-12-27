@@ -1095,6 +1095,10 @@ const offered = {
   transport: { ...mcpCommand, env: {}, secretEnv: [{ name: "TOKEN", set: true }] },
 };
 const mcpExamples = {
+  "mcp.app": {
+    params: [{ session: "s", app: "aab164ff-c062-4f74-9def-947abd645e13" }],
+    result: [{ html: "<p>Blue</p>", input: {}, result: { content: [] } }],
+  },
   "mcp.add": {
     params: [notes, docs],
     result: [
@@ -8646,6 +8650,7 @@ export const methodExamples: Record<
     ],
     result: [{}],
   },
+  "agents.acp": { params: [{ action: "registry" }], result: [{ entries: [], cached: false }] },
   "agents.setSecret": {
     params: [
       { agent: "claudecode", name: "SERVICE_TOKEN", value: "example-value" },

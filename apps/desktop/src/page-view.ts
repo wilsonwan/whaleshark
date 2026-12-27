@@ -1,4 +1,4 @@
-import { visualBaseStyle, type VisualStyle } from "@whaleshark/protocol";
+import { visualPolicy, visualBaseStyle, type VisualStyle } from "@whaleshark/protocol";
 import {
   app,
   BaseWindow,
@@ -24,8 +24,7 @@ export function pageResponse(body: BodyInit) {
   return new Response(body, {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy":
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox allow-scripts",
+      "Content-Security-Policy": visualPolicy() + "; sandbox allow-scripts",
       "Connection-Allowlist": "()",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",

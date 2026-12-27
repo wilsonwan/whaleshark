@@ -4,7 +4,7 @@ import { AwayBar, composerOf, focusComposer, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
-import { setToolsWide, useToolsWide } from "./tools-wide";
+import { setToolsWide, useFullScreenDialogOpen, useToolsWide } from "../layout";
 import { Forge, type ForgeNavigation } from "../forge";
 import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
@@ -630,6 +630,12 @@ export function Shell({
   useFocusRescue(root, { ...state, sidebar, tools }, sidebarOver);
   const toolsWide = useToolsWide() && tools;
   const toolsOver = tools && !toolsWide && toolsOverlay(window);
+  const conversationVisible =
+    !useFullScreenDialogOpen() &&
+    !toolsWide &&
+    !toolsOver &&
+    !sidebarOver &&
+    currentView(history).kind !== "start";
   const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
   useEffect(() => {
     if (!state.tools) setToolsWide(false);
@@ -714,7 +720,14 @@ export function Shell({
     <MissionView
       key={`${workspace.machine}/${workspace.id}`}
       view={workspace}
-      chat={(session) => <SessionView key={session.id} session={session} coordinates />}
+      chat={(session, shown) => (
+        <SessionView
+          key={session.id}
+          session={session}
+          visible={shown && conversationVisible}
+          coordinates
+        />
+      )}
     />
   ) : null;
   const layout = (
@@ -755,6 +768,7 @@ export function Shell({
         />
       ) : null}
       <div
+        inert={sidebarOver}
         className={cx(
           "flex min-w-0 flex-1 flex-col py-2 pr-2 transition-[padding] duration-(--motion-panel) ease-out",
           !beside && "pl-2",
@@ -771,7 +785,7 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
-            inert={toolsWide || toolsOver || sidebarOver}
+            inert={toolsWide || toolsOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
             <TopBar
@@ -899,7 +913,7 @@ export function Shell({
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
               ) : shown ? (
-                <SessionView session={shown.session} />
+                <SessionView session={shown.session} visible={conversationVisible} />
               ) : (
                 <NewSessionView
                   key={scope.routeKey}

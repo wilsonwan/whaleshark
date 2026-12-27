@@ -341,6 +341,39 @@ test("a change made elsewhere is said, and keeping mine writes only what I touch
     ifUpdatedAt: 3,
   });
 });
+test("a clock edit preserves daily timing only for an existing automation", async () => {
+  const { user, fake, reply, requests } = await start();
+  await user.click(button("New automation"));
+  await user.click(await screen.findByRole("menuitem", { name: /^Pick this up tomorrow/ }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const once = () => dialog.getByLabelText<HTMLInputElement>("Date and time").value;
+  const tomorrow = once();
+  const prompt = dialog.getByLabelText("Prompt");
+  fireEvent.change(prompt, { target: { value: "Every weekday at 8:30, tell me what changed" } });
+  fireEvent.change(dialog.getByLabelText("Time"), { target: { value: "10:00" } });
+  fireEvent.change(prompt, { target: { value: "Tell me what changed" } });
+  expect(once()).toBe(tomorrow);
+  await user.click(button("Cancel"));
+
+  await user.click(rowOf());
+  await user.click(button("Edit"));
+  await reply();
+  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "10:00" } });
+  const hourly: Schedule = {
+    ...theirs,
+    trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
+  };
+  act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
+  await reply(hourly);
+  await reply(hourly);
+  await user.click(button("Keep my changes"));
+  await user.click(button("Save"));
+  expect(requests().find((r) => r.method === "schedules.update")?.params).toEqual({
+    id,
+    trigger: { kind: "time", time: { ...sample.trigger.time, times: ["10:00"] } },
+    ifUpdatedAt: 3,
+  });
+});
 test("a refusal by the server shows the newer automation, and it can replace my changes", async () => {
   const { user, fake, reply } = await edit();
   await user.type(screen.getByLabelText("Name"), "r");

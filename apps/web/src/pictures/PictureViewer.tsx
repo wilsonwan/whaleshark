@@ -1,3 +1,4 @@
+import { useFullScreenDialog } from "../layout";
 import { Dialog } from "@base-ui/react/dialog";
 import { ChevronLeft, ChevronRight, LoaderCircle, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, useLayoutEffect, useRef, useState } from "react";
@@ -88,6 +89,7 @@ export function PictureViewer({
   start: number;
   close: () => void;
 }) {
+  useFullScreenDialog();
   const [index, setIndex] = useState(start);
   const [zoom, setZoom] = useState<Zoom | null>(null);
   const area = useRef<HTMLDivElement>(null);

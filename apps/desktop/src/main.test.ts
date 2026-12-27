@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { windowChannels } from "./window-channels";
 import { startupSwitch } from "./server-channels";
 import { identity, linuxImage } from "./update/installation";
 import { keptPath, lastingName } from "./update/images";
@@ -63,8 +64,10 @@ vi.mock("./carried-server", async (original) => ({
   installer,
 }));
 const setApplicationMenu = vi.fn<(menu: { submenu: MenuItemConstructorOptions[] }[]) => void>();
+const show = vi.fn();
 const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
 const handle = vi.fn();
+const on = vi.fn();
 const showMessageBox =
   vi.fn<(parent: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>();
 const windowEvents = new EventEmitter();
@@ -79,7 +82,10 @@ const focus = vi.fn();
 const getAllWindows = vi.fn();
 const contents = Object.assign(new EventEmitter(), {
   reload,
+  mainFrame: {},
+  executeJavaScript: vi.fn(),
   session: {
+    flushStorageData: vi.fn(),
     protocol: { handle: vi.fn() },
     setPermissionCheckHandler,
     setPermissionRequestHandler: vi.fn(),
@@ -110,11 +116,12 @@ vi.mock("electron", () => ({
     isMinimized = () => false;
     isVisible = () => true;
     focus = focus;
+    show = show;
     maximize = maximize;
     webContents = contents;
     loadFile = loadFile;
   },
-  ipcMain: { on: vi.fn(), handle },
+  ipcMain: { on, handle },
   Menu: { buildFromTemplate: (template: unknown) => template, setApplicationMenu },
   dialog: { showMessageBox },
   nativeTheme: {},
@@ -328,6 +335,37 @@ test("the packaged window carries the icon, for a desktop without a menu entry",
   );
 });
 
+test("cancelling Restart leaves the running AppImage open", async () => {
+  vi.stubEnv("APPIMAGE", join(root, lastingName));
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  const { Successor } = await import("./restart");
+  const start = vi.spyOn(Successor.prototype, "start").mockResolvedValue();
+  const quit = vi.spyOn(app, "quit");
+  const exit = vi.spyOn(app, "exit");
+  await startPackaged();
+  const restart = on.mock.calls.find(([channel]) => channel === windowChannels.restart)![1];
+  contents.executeJavaScript.mockResolvedValueOnce(false);
+  vi.useFakeTimers();
+  try {
+    restart({ sender: contents, senderFrame: contents.mainFrame });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(start).not.toHaveBeenCalled();
+    expect(quit).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+    expect(contents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(
+      "whaleshark.window.prepareRestart(true)",
+    );
+    contents.executeJavaScript.mockResolvedValueOnce(true);
+    restart({ sender: contents, senderFrame: contents.mainFrame });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(start).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("the window opens again where it was closed", async () => {
   vi.spyOn(app, "whenReady").mockResolvedValue();
   await startPackaged();
@@ -335,6 +373,7 @@ test("the window opens again where it was closed", async () => {
     expect.objectContaining({ width: 1440, height: 900 }),
   );
   expect(maximize).not.toHaveBeenCalled();
+  windowEvents.emit("ready-to-show");
   mkdirSync(userData, { recursive: true });
   windowEvents.emit("close", {});
   app.emit("will-quit");
@@ -344,6 +383,8 @@ test("the window opens again where it was closed", async () => {
   expect(openWindow).toHaveBeenLastCalledWith(
     expect.objectContaining({ x: 30, y: 40, width: 900, height: 700 }),
   );
+  expect(maximize).not.toHaveBeenCalled();
+  windowEvents.emit("ready-to-show");
   expect(maximize).toHaveBeenCalledOnce();
 });
 
@@ -377,7 +418,11 @@ test("quitting from the tray before first show keeps the maximised window", asyn
     vi.resetModules();
     switches.mockReturnValue(false);
     await startPackaged();
-    expect(openWindow).toHaveBeenLastCalledWith(expect.objectContaining({ show: true }));
+    expect(openWindow).toHaveBeenLastCalledWith(expect.objectContaining({ show: false }));
+    expect(show).not.toHaveBeenCalled();
+    expect(maximize).not.toHaveBeenCalled();
+    windowEvents.emit("ready-to-show");
+    expect(show).toHaveBeenCalledOnce();
     expect(maximize).toHaveBeenCalledOnce();
   } finally {
     isMaximized.mockReturnValue(true);
@@ -486,7 +531,7 @@ test.each([
   }
 });
 
-test("MCP confirmation defaults to Cancel, Escape declines and quitting stops sign-in", async () => {
+test("MCP defaults to Cancel, Escape declines and a quit request leaves sign-in available", async () => {
   vi.spyOn(app, "whenReady").mockResolvedValue();
   const shutdown = vi.fn();
   const install = vi
@@ -519,5 +564,7 @@ test("MCP confirmation defaults to Cancel, Escape declines and quitting stops si
   expect(await confirm()).toBe(true);
   expect(shutdown).not.toHaveBeenCalled();
   app.emit("before-quit");
-  expect(shutdown).toHaveBeenCalledTimes(1);
+  expect(shutdown).not.toHaveBeenCalled();
+  app.emit("will-quit");
+  expect(shutdown).not.toHaveBeenCalled();
 });

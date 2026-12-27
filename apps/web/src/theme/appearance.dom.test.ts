@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { getAppearance, initAppearance, subscribeAppearance } from "./appearance";
+import { applyColours, presets } from "./colours";
 
 const root = document.documentElement;
 
@@ -82,4 +83,26 @@ describe("appearance", () => {
     expect(readSavedSetting("codeFont")).toBe("system");
     expect(listener).toHaveBeenCalledTimes(6);
   });
+});
+
+test("both saved themes are ready before rendering and reset without stale overrides", () => {
+  writeSavedSetting("theme.light", "Paper");
+  writeSavedSetting("theme.dark", "Midnight");
+  initAppearance();
+  const background = () => root.style.getPropertyValue("--bg-window");
+  expect(background()).toBe("light-dark(#f4ebda, #081629)");
+  writeSavedSetting("theme.light", "Original");
+  writeSavedSetting("theme.dark", "Original");
+  expect(background()).toBe("");
+});
+
+test("Original light keeps its GitHub and Ultracode colours alongside a custom dark theme", () => {
+  const element = document.createElement("div");
+  const dark = { ...presets.dark[0]!, name: "Dusk", background: "#123456" };
+  applyColours(element, { light: "Original", dark: "custom", own: new Map([["custom", dark]]) });
+  const value = (key: string) => element.style.getPropertyValue(key);
+  expect(value("--bg-window")).toContain("#123456");
+  expect(value("--github-open")).toMatch(/^light-dark\(#1a7f37,/);
+  expect(value("--github-merged")).toMatch(/^light-dark\(#8250df,/);
+  expect(value("--ultracode-6")).toMatch(/^light-dark\(#935d00,/);
 });

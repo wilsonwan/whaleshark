@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import type { View } from "../history";
 import { useSessionReference, type Session } from "../sessions";
 import { PageHeader } from "../shell";
@@ -14,7 +14,7 @@ export function MissionView({
 }: {
   view: Extract<View, { kind: "mission" }>;
   /** Draws the conversation with the coordinator. */
-  chat: (coordinator: Session) => ReactNode;
+  chat: (coordinator: Session, visible: boolean) => ReactNode;
 }) {
   const shown = useMission(view.id);
   const sessions = useSessionsOf(view.machine);
@@ -22,6 +22,16 @@ export function MissionView({
   const session = shown?.row.data.session ?? null;
   useSessionReference(session === null ? null : sessions.whole(session));
   const [side, setSide] = useState<"chat" | "pane">("chat");
+  const [beside, setBeside] = useState(false);
+  const watchChat = useCallback((element: HTMLDivElement | null) => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setBeside(element.clientWidth > 0));
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      setBeside(false);
+    };
+  }, []);
   if (!shown)
     return <p className="p-5 text-muted">This project is not here. Its computer may be away.</p>;
   const coordinator = sessions.get(session);
@@ -43,13 +53,14 @@ export function MissionView({
         </Button>
       </PageHeader>
       <div
+        ref={side === "pane" ? watchChat : undefined}
         className={cx(
           "min-h-0 min-w-0 flex-1 flex-col @3xl:flex",
           side === "chat" ? "flex" : "hidden",
         )}
       >
         {coordinator ? (
-          chat(coordinator)
+          chat(coordinator, side === "chat" || beside)
         ) : (
           <p className="p-5 text-muted">
             {session === null ? "The coordinator has not started yet." : "Loading the chat…"}

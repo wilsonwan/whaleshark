@@ -337,7 +337,7 @@ export function installPromptsBridge(
         window.flashFrame(showing && !window.isFocused());
         contents.send(promptChannels.changed, prompt);
       },
-      open: (address) => void open(address).catch(() => {}),
+      open: (address) => void open(address),
     };
     prompts.attach(page);
   });

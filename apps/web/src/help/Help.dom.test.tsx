@@ -42,6 +42,7 @@ test("after an update the help icon has a dot and What's new is marked New until
   await user.click(button("Help, new release notes"));
   const item = await screen.findByRole("menuitem", { name: /What's new/ });
   expect(item.textContent).toBe("What's newNew");
+  expect(within(item).getByText("New").closest(".bg-working-soft")).toBeTruthy();
   await user.click(item);
   const dialog = await screen.findByRole("dialog", { name: "What's new in 1.1.0" });
   expect(within(dialog).getByRole("button", { name: "Open the release page" })).toBeTruthy();

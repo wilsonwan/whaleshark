@@ -1,0 +1,214 @@
+import type { ColourTheme } from "@whaleshark/protocol";
+import css from "./tokens.css?raw";
+
+type Scheme = ColourTheme["scheme"];
+type Themes = Record<Scheme, string> & { own: Map<string, ColourTheme> };
+export const fields = ["background", "surface", "text", "accent", "border"] as const;
+type Tokens = Record<string, string>;
+
+const originals: Record<Scheme, Tokens> = { light: {}, dark: {} };
+for (const [, key, light, dark] of css.matchAll(/(--[\w-]+):\s*light-dark\((#\w+),\s*(#\w+)\)/g)) {
+  originals.light[key!] = light!;
+  originals.dark[key!] = dark!;
+}
+
+function builtIns(scheme: Scheme) {
+  const base = originals[scheme];
+  const themes: ColourTheme[] = [
+    {
+      name: "Original",
+      scheme,
+      background: base["--bg-window"]!,
+      surface: base["--bg-sheet"]!,
+      text: base["--text-primary"]!,
+      accent: base["--accent"]!,
+      border: base["--border-subtle"]!,
+    },
+  ];
+  for (const [light, dark] of [
+    ["Paper", "Black"],
+    ["Mist", "Midnight"],
+    ["Meadow", "Ember"],
+  ] as const) {
+    const prefix = "--" + light.toLowerCase() + "-" + dark.toLowerCase() + "-";
+    themes.push({
+      name: scheme === "light" ? light : dark,
+      scheme,
+      background: base[prefix + "background"]!,
+      surface: base[prefix + "surface"]!,
+      text: base[prefix + "text"]!,
+      accent: base[prefix + "accent"]!,
+      border: base[prefix + "border"]!,
+    });
+  }
+  return themes;
+}
+
+export const presets = { light: builtIns("light"), dark: builtIns("dark") };
+
+export function chosen(themes: Themes, scheme: Scheme) {
+  const id = themes[scheme];
+  const custom = themes.own.get(id);
+  return custom?.scheme === scheme
+    ? custom
+    : (presets[scheme].find((item) => item.name === id) ?? presets[scheme][0]!);
+}
+
+const channels = (hex: string) =>
+  [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
+export function luminance(hex: string) {
+  const [r, g, b] = channels(hex).map((value) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function mix(from: string, to: string, amount: number) {
+  const end = channels(to);
+  return (
+    "#" +
+    channels(from)
+      .map((start, i) =>
+        Math.round(start + (end[i]! - start) * amount)
+          .toString(16)
+          .padStart(2, "0"),
+      )
+      .join("")
+  );
+}
+
+function readable(value: string, towards: string, ground: number, minimum = 4.5) {
+  const passes = (hex: string) => {
+    const level = luminance(hex);
+    return towards === black
+      ? (ground + 0.05) / (level + 0.05) >= minimum
+      : (level + 0.05) / (ground + 0.05) >= minimum;
+  };
+  return adjust(value, towards, passes);
+}
+
+function adjust(value: string, towards: string, passes: (hex: string) => boolean) {
+  if (passes(value)) return value;
+  let low = 0,
+    high = 1;
+  for (let i = 0; i < 16; i++) {
+    const mid = (low + high) / 2;
+    if (passes(mix(value, towards, mid))) high = mid;
+    else low = mid;
+  }
+  return mix(value, towards, high);
+}
+
+const black = originals.dark["--paper-black-background"]!;
+const white = originals.light["--bg-sheet"]!;
+
+export function derive(theme: ColourTheme) {
+  const { scheme, border } = theme;
+  const base = originals[scheme];
+  const dark = scheme === "dark";
+  const ink = dark ? white : black;
+  const paper = dark ? black : white;
+  const states = ["--status-appr-badge-fg", "--status-working", "--status-done", "--status-error"];
+  const worst = (values: string[]) => (dark ? Math.max : Math.min)(...values.map(luminance));
+  const faintestState = worst(states.map((key) => mix(ink, base[key]!, 0.25)));
+  const ground = (value: string) => readable(value, paper, faintestState);
+  const windowHover = (background: string) => ground(mix(background, ink, 0.07));
+  const reserveHighlight = (value: string) => readable(value, paper, faintestState, 4.5 * 1.2);
+  const fill = (surface: string) => ground(mix(surface, ink, 0.045));
+  const strong = (surface: string) => ground(mix(surface, ink, 0.09));
+  const controlLimit = (surface: string, text: string, sidebar: string) => {
+    const normal = fill(surface);
+    const controls = dark
+      ? [normal, strong(surface), mix(normal, text, 0.08), mix(sidebar, text, 0.08)]
+      : [normal, strong(surface), surface];
+    return worst(controls.map((control) => mix(control, text, dark ? 0.12 : 0.07)));
+  };
+  const controlsReadable = (surface: string, text: string, sidebar: string) => {
+    const level = controlLimit(surface, text, sidebar);
+    const foreground = luminance(text);
+    return dark
+      ? (foreground + 0.05) / (level + 0.05) >= 4.5
+      : (level + 0.05) / (foreground + 0.05) >= 4.5;
+  };
+  const surface = adjust(reserveHighlight(theme.surface), paper, (value) =>
+    controlsReadable(value, ink, paper),
+  );
+  const background = adjust(reserveHighlight(theme.background), paper, (value) =>
+    controlsReadable(surface, ink, windowHover(value)),
+  );
+  const sidebar = windowHover(background);
+  const fills: Tokens = {
+    "--bg-window": background,
+    "--bg-sheet": surface,
+    "--bg-float": surface,
+    "--bg-window-hover": sidebar,
+    "--bg-window-chosen": ground(readable(sidebar, ink, luminance(sidebar), 1.08)),
+    "--bg-fill": fill(surface),
+    "--bg-fill-strong": strong(surface),
+  };
+  const limit = worst([
+    ...Object.values(fills),
+    ...["--diff-add-bg", "--diff-del-bg", "--diff-hunk-bg", "--status-appr-badge-bg"].map(
+      (key) => base[key]!,
+    ),
+  ]);
+  const foreground = (value: string) => readable(value, ink, limit);
+  const primary = readable(
+    theme.text,
+    ink,
+    (dark ? Math.max : Math.min)(
+      limit,
+      worst([base["--diff-add-word"]!, base["--diff-del-word"]!]),
+    ),
+  );
+  const text = adjust(primary, ink, (value) => controlsReadable(surface, value, sidebar));
+  const accent = foreground(theme.accent);
+  const tint = (amount: number) => readable(mix(surface, accent, amount), paper, limit, 1);
+  const textLimit = (dark ? Math.max : Math.min)(limit, controlLimit(surface, text, sidebar));
+  const secondary = (amount: number) => readable(mix(text, surface, amount), ink, textLimit);
+  const muted = secondary(0.32);
+  const tokens: Tokens = {
+    "--accent-soft": tint(0.1),
+    "--user-msg-bg": tint(0.15),
+    ...fills,
+    "--bar-track": fills["--bg-fill-strong"]!,
+    "--border-subtle": border,
+    "--border-strong": readable(mix(border, ink, 0.15), paper, luminance(muted), 3),
+    "--text-primary": text,
+    "--text-muted": muted,
+    "--text-subtle": secondary(0.44),
+    "--accent": accent,
+    "--accent-fg": paper,
+    "--accent-hover": mix(accent, ink, 0.16),
+    "--accent-border": mix(surface, accent, 0.36),
+  };
+  for (const [key, value] of Object.entries(base)) {
+    if (
+      /^--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-.*-fg)/.test(
+        key,
+      )
+    )
+      tokens[key] = foreground(value);
+    if (/^--(chart-|time-|usage-)/.test(key)) tokens[key] = readable(value, ink, limit, 3);
+  }
+  const adjusted = { ...theme, background, surface, text, accent };
+  return { tokens, adjusted, changed: fields.some((key) => adjusted[key] !== theme[key]) };
+}
+
+export function applyColours(root: HTMLElement, themes: Themes) {
+  const values = (scheme: Scheme) => {
+    const theme = chosen(themes, scheme);
+    return theme === presets[scheme][0] ? {} : derive(theme).tokens;
+  };
+  const light: Tokens = values("light"),
+    dark: Tokens = values("dark");
+  for (const key of Object.keys(originals.light)) {
+    if (light[key] || dark[key])
+      root.style.setProperty(
+        key,
+        `light-dark(${light[key] ?? originals.light[key]}, ${dark[key] ?? originals.dark[key]})`,
+      );
+    else root.style.removeProperty(key);
+  }
+}

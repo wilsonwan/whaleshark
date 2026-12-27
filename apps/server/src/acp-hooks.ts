@@ -56,6 +56,7 @@ export interface AcpSignIn {
 export type AcpCommand = (args: readonly string[], exchange?: LimitsExchange) => Promise<string>;
 
 export interface AcpHooks {
+  readonly custom?: boolean;
   readonly setup?: {
     install?: AgentInstall;
     signIn?: { args: readonly string[] };

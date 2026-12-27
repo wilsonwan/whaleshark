@@ -14,6 +14,13 @@ const recording = {
 };
 const image = { id: "i1", kind: "image", name: "a.png", size: 1, mediaType: "image/png" };
 
+test("only a client that shows MCP apps gets the view id", () => {
+  const tool = { kind: "other", name: "notes.show" };
+  const item = { kind: "tool", tool: { ...tool, app: "a" } };
+  expect(forFeatures(item, [])).toEqual({ kind: "tool", tool });
+  expect(forFeatures(item, ["mcp-apps"])).toBe(item);
+});
+
 describe("recordings for a client without the feature", () => {
   test("a recording anywhere in a reply is shown as a file, and nothing else changes", () => {
     const items = [

@@ -114,6 +114,18 @@ function setup(
 
 const step = () => screen.findByRole("region", { name: "This computer" });
 
+test("a stopped server in Linux on Windows can be repaired after the unit was written", async () => {
+  const { user, api } = setup(
+    { ...onLocal, state: "not-running", connectedBefore: false },
+    { report: { ...report, current: "2.0.0", system: { ...system, service: true } } },
+  );
+  const here = within(await step());
+  await user.click(await here.findByRole("button", { name: "Repair" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Install the server" }));
+  expect(api.install).toHaveBeenCalledExactlyOnceWith("local");
+});
+
 test("one press installs the server in the only Linux system, and says what is added first", async () => {
   const { user, api } = setup(missing("missing"), {
     report: { ...report, adds: ["curl", "ca-certificates"] },

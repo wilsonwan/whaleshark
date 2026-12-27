@@ -92,12 +92,18 @@ If the install fails, the row says why. Press **Try again** when that is solved.
 again by itself after a while, and when a lost connection is back or you open the app again, until it
 has worked once or you press **Cancel**.
 
+If setup stopped before the server started, press **Repair** in the computer’s row. This replaces
+the service and starts the server.
+
 If it says **This build of the app carries no server release**,
 [install the server by hand](../CONTRIBUTING.md#install-the-server-from-a-checkout) and press
 **Try again**.
 
 If you see **The server stops when you log out**, press **Keep it running**. The server then keeps
 running when you are away.
+
+If you removed the server service, press **Install the server** to set it up again. This also works
+if you have updated the app since then.
 
 Later the app also keeps that server new. See
 [Updates of the server](connect-your-phone.md#updates-of-the-server).

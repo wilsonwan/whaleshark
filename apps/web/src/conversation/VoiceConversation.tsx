@@ -24,15 +24,8 @@ import {
 } from "../read-aloud";
 import { currentView, getHistory } from "../history";
 import { agentRunning, openedSession } from "../sessions/current";
-import {
-  useSource,
-  type AgentCapabilities,
-  type SessionSource,
-  type Session,
-  splitId,
-} from "../sessions";
+import { useSource, type SessionSource, type Session, splitId } from "../sessions";
 import { startsTurn } from "../turns";
-import { worktreeBlock } from "../composer/worktree-block";
 import { openFirstTalk, openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
 import { SoundBars, type SoundFeed } from "../ui/SoundBars";
@@ -79,6 +72,10 @@ function keepEnded(note: string) {
 export function continueIn(session: string) {
   if (active !== beforeSession || endedNote !== null || !newConversation) return;
   setActive(session, { id: session, controls: newConversation.state() });
+}
+
+export function followManualStart(result: Promise<string | null>) {
+  void newConversation?.trackSend(result);
 }
 
 const readEndedNote = () => endedNote;
@@ -323,25 +320,19 @@ interface Setting {
   follow?: (conversation: Conversation) => () => void;
 }
 
-/**
-  The quiet panel above the message box while a voice conversation is on in `session`. `onSent`
-  runs as each spoken message goes out, as it does for a typed one.
-*/
 export function ConversationPanel({
   session: { id },
-  capabilities: { steer },
-  onSent,
+  send,
   onClosed,
 }: {
   session: Session;
-  capabilities: AgentCapabilities;
-  onSent: () => void;
+  send: ConversationSession["send"];
   /** Runs when the panel goes away while nothing else holds the focus. */
   onClosed: () => void;
 }) {
   const source = useSource();
-  const latest = useRef({ steer, onSent });
-  latest.current = { steer, onSent };
+  const latest = useRef(send);
+  latest.current = send;
   const read = (startedHere: boolean): Setting => {
     const find = () => source.getState()?.sessions.find((item) => item.id === id);
     const current = find();
@@ -350,22 +341,7 @@ export function ConversationPanel({
       agent: current?.agent,
       project: current?.project,
       session: {
-        async send(text) {
-          const now = find();
-          if (!now) return "The session is gone.";
-          const blocked = worktreeBlock(now);
-          if (blocked) return blocked;
-          if (now.worktree && now.worktree.state !== "ready")
-            return "The worktree is not ready yet.";
-          const { steer, onSent } = latest.current;
-          onSent();
-          const outcome = await source.send(
-            id,
-            text,
-            agentRunning(now) ? (steer ? "steer" : "queue") : "start",
-          );
-          return outcome.ok ? null : outcome.failure.message;
-        },
+        send: (text) => latest.current(text),
         async answer(request, answer) {
           const outcome = await source.answer(id, request, answer);
           return outcome.ok ? null : outcome.failure.message;
@@ -457,6 +433,7 @@ function RunningConversation({
       return;
     }
     const finished = beginActivity("dictation");
+    if (!finished) return setActive(null);
     const started = startedIn?.id === id ? startedIn : null;
     const pending = started?.pending;
     startedIn = null;
@@ -505,7 +482,7 @@ function RunningConversation({
           if (startedIn?.pending === conversation) setActive(null);
         });
       } else conversation.end();
-      finished?.();
+      finished();
       setConversation(null);
       if (active === id) {
         if (note) keepEnded(note);

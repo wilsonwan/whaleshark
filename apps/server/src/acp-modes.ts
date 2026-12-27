@@ -250,6 +250,10 @@ export class AcpModes {
       return { outcome: "switched" };
     }
     const id = currentMode(answer);
+    if (this.#hooks.custom && this.#mode === "auto" && this.#hooks.modes?.auto === "initial") {
+      this.#verified = true;
+      return { outcome: "switched" };
+    }
     if (id === null || !offeredModes(this.#hooks).some((offer) => offer.mode === this.#mode))
       return this.#refused();
     this.#initial = id === "auto" || id === this.#hooks.modes?.auto ? undefined : id;
@@ -267,6 +271,7 @@ export class AcpModes {
 
   /** True when the session must restore its mode. */
   update(update: Fields): boolean {
+    if (this.#hooks.custom && this.#hooks.modes?.auto === "initial") return false;
     if (this.#hooks.permissionOption) {
       if (update.sessionUpdate === "config_option_update") {
         this.#current = undefined;

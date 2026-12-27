@@ -238,13 +238,14 @@ class ForgeStoreTest {
                 flush()
             }
             assertEquals(4, calls("comments").size)
+            assertTrue(calls("comments").all { it["kind"] == JsonPrimitive("issue") })
             assertEquals(200, view.detail!!.commentPage.items.size)
             assertEquals(count > 200, view.detail!!.commentPage.next != null)
             assertFalse(view.moreComments)
             store.expand("note_0")
             flush()
             assertFalse(view.expanded!!.cut)
-            assertEquals(setOf("id", "target"), calls("comment").single().keys)
+            assertEquals(JsonPrimitive("issue"), calls("comment").single()["kind"])
             store.expand("note_4")
             flush()
             assertEquals("note_4", view.expanded!!.id)
@@ -2268,6 +2269,63 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun cancelledLabelsCannotReplaceLabelsAddedElsewhere() = runTest {
+        for (refresh in listOf(false, true)) with(Fixture(this)) {
+            open(item = "41")
+            val saved = form(ForgeOperation.LABELS) { copy(labels = labels + "urgent") }
+            store.cancelForm()
+            val page = script.example("issue")
+            val issue = page.getValue("issue").jsonObject
+            val labels = issue.getValue("labels").jsonArray
+            val backend = labels.first().jsonObject.patch { put("name", "backend") }
+            val changed = page.patch {
+                put("issue", issue.patch { put("labels", JsonArray(labels + backend)) })
+            }
+            script.enqueue("issue", changed, changed)
+            if (refresh) {
+                store.refresh()
+                flush()
+            }
+            val reopened = form(ForgeOperation.LABELS)
+            assertEquals(saved.labels, reopened.labels)
+            store.submit(reopened)
+            flush()
+            assertTrue(calls("setLabels").isEmpty())
+            assertEquals(JsonPrimitive(true), calls("issue").last()["refresh"])
+            assertTrue(view.detail!!.labels.any { it.name == "backend" })
+            store.cancelForm(discard = true)
+            val fresh = form(ForgeOperation.LABELS)
+            assertTrue("backend" in fresh.labels)
+            val version = view.detail!!.updatedAt
+            store.submit(fresh)
+            flush()
+            assertEquals(JsonPrimitive(version), calls("setLabels").single()["expectedUpdatedAt"])
+        }
+    }
+
+    @Test
+    fun milestoneDraftChecksOnlyTheMilestoneBeforeSendingTheLatestVersion() = runTest {
+        with(Fixture(this)) {
+            open(item = "41")
+            val draft = form(ForgeOperation.MILESTONE) { copy(milestone = "7") }
+            val issue = view.detail!!
+            assertNotNull(draft.problem(issue.copy(milestone = null)))
+            val page = script.example("issue")
+            val latest =
+                page.getValue("issue").jsonObject.patch {
+                    put("updatedAt", issue.updatedAt + 1)
+                }
+            script.enqueue("issue", page.patch { put("issue", latest) })
+            store.submit(draft)
+            flush()
+            assertEquals(
+                JsonPrimitive(issue.updatedAt + 1),
+                calls("setMilestone").single()["expectedUpdatedAt"],
+            )
+        }
+    }
+
+    @Test
     fun refreshedIncompleteSetsNeedExplicitReplacement() = runTest {
         for (action in listOf(ForgeOperation.LABELS, ForgeOperation.ASSIGNEES)) with(
             Fixture(this)
@@ -2295,6 +2353,11 @@ class ForgeStoreTest {
             store.submit(view.form!!)
             flush()
             assertTrue(fake.calls.none { it.method.startsWith("forge.set") })
+            store.cancelForm(discard = true)
+            val replacement = form(action) { copy(complete = true, replacementChosen = true) }
+            val partial = view.detail!!
+            assertNull(replacement.problem(partial))
+            assertNotNull(replacement.problem(partial.copy(updatedAt = partial.updatedAt + 1)))
         }
     }
 
@@ -2942,7 +3005,7 @@ class ForgeStoreTest {
             } else {
                 assertNull(view.form)
                 assertTrue(store.work.drafts.value.isEmpty())
-                assertEquals(2, calls("issue").size)
+                assertEquals(if (action == ForgeOperation.LABELS) 3 else 2, calls("issue").size)
             }
         }
     }

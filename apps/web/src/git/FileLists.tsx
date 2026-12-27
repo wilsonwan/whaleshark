@@ -17,6 +17,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { ActionButton } from "./ActionButton";
 import { focusTarget } from "./focus";
 import {
+  bulkStageAvailability,
   fileLists,
   listCount,
   listHasFiles,
@@ -308,7 +309,7 @@ export function FileLists({
         list === "staged" ? "Unstage every staged file" : "Stage every changed file, listed or not"
       }
       icon={list === "staged" ? <Minus /> : <Plus />}
-      availability={availability}
+      availability={bulkStageAvailability(repository, moment)}
       busy={snapshot.running === (list === "staged" ? "unstage" : "stage")}
       onClick={() => actOnList(list)}
     />

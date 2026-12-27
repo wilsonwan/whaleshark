@@ -78,18 +78,17 @@ test("the Settings button and the About entry say in words and with a dot when a
   const { desktop, emit } = api();
   const { user } = renderApp({ desktop });
   const settings = await screen.findByRole("button", { name: "Settings, update ready" });
-  const mark = (element: HTMLElement) =>
-    element.querySelector("[data-mark]")?.getAttribute("data-mark");
-  expect(mark(settings)).toBe("accent");
+  const mark = (element: HTMLElement) => element.querySelector("[data-mark]")?.classList;
+  expect(mark(settings)).toContain("bg-working");
   expect(screen.queryByText("Version 1.0.1 is available.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Download and restart" })).toBeNull();
   await user.click(settings);
   const about = await screen.findByRole("button", { name: /^About ?, update ready$/ });
-  expect(mark(about)).toBe("accent");
+  expect(mark(about)).toContain("bg-working");
   expect(about.getAttribute("aria-current")).toBe("page");
   emit({ kind: "failed", reason: "download" });
   expect(about.textContent).toBe("About, update failed");
-  expect(mark(about)).toBe("error");
+  expect(mark(about)).toContain("bg-error");
   for (const quiet of [
     {
       kind: "checking",
@@ -110,7 +109,7 @@ test("the Settings button and the About entry say in words and with a dot when a
     expect(mark(settings)).toBeUndefined();
   }
   emit({ kind: "available" });
-  expect(mark(about)).toBe("accent");
+  expect(mark(about)).toContain("bg-working");
   await user.click(await screen.findByRole("button", { name: "Later" }));
   expect(mark(about)).toBeUndefined();
   expect(screen.queryByRole("button", { name: "Later" })).toBeNull();

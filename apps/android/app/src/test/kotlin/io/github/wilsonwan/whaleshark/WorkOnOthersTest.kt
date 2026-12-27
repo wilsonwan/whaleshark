@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.LinkedTo
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -31,6 +32,7 @@ private const val CONTROLS_ALL =
     "Whoever controls the hub can then start work on your other computers."
 
 class WorkOnOthersTest : ComputersFixture() {
+    private var moveSettings = false
     private val ids = linkedMapOf("Kiln" to KILN, "Lamp" to LAMP, "Attic" to ATTIC)
     private val on = mutableMapOf<String, MutableSet<String>>()
 
@@ -137,6 +139,7 @@ class WorkOnOthersTest : ComputersFixture() {
             if (name != old) fake.features += ComputerLinks.FEATURE
             if (move != null && name != old)
                 fake.features += listOf(SESSION_MOVE, SESSION_MOVE_HISTORY)
+            if (moveSettings) fake.features += SESSION_MOVE_SETTINGS
             fake.answers("hub.subscribe") { hubState(id) }
             fake.answers("computerLinks.subscribe") { linkState(id, move != null) }
             fake.answers("computerLinks.switch") { params ->
@@ -554,6 +557,67 @@ class WorkOnOthersTest : ComputersFixture() {
             JsonPrimitive(false),
             destination.params("sessions.expectMove").single()["code"],
         )
+    }
+
+    @Test
+    fun childSettingsAreCheckedBeforeMoving() = runTest {
+        moveSettings = true
+        val children = buildJsonArray {
+            addJsonObject {
+                put("id", "child")
+                put("agent", "codex")
+                put("mode", "ask")
+                put("model", "large")
+                put("thinkingLevel", JsonNull)
+                put("fast", true)
+            }
+        }
+        val (_, destination) =
+            moveMenu { source, _ ->
+                source.change(FakeMachine.session("s").sessionData { put("model", "large") })
+                source.answers("sessions.inspectMove") {
+                    preview().changed {
+                        put("children", children)
+                        put("fast", true)
+                    }
+                }
+            }
+        assertEquals(
+            JsonPrimitive(true),
+            destination
+                .params("sessions.expectMove")
+                .single()
+                .getValue("wanted")
+                .jsonObject["fast"],
+        )
+        assertEquals(children, destination.params("sessions.expectMove").single()["children"])
+        compose
+            .onNodeWithText("Some child sessions will lose Fast mode.", substring = true)
+            .assertExists()
+    }
+
+    @Test
+    fun anOlderDestinationWarnsBeforeTurningSettingsOff() = runTest {
+        val (source, destination) =
+            moveMenu { here, _ ->
+                here.change(
+                    FakeMachine.session("s").sessionData {
+                        put("model", "large")
+                        put("fast", true)
+                        put("ultracode", true)
+                    }
+                )
+            }
+        val wanted =
+            destination.params("sessions.expectMove").single().getValue("wanted").jsonObject
+        assertFalse("fast" in wanted || "ultracode" in wanted)
+        row("confirm-move").assertIsEnabled()
+        compose
+            .onNodeWithText("Fast mode and Ultracode may turn off", substring = true)
+            .assertExists()
+        compose.onNodeWithText("Fast mode will be off.", substring = true).assertExists()
+        compose.onNodeWithText("Ultracode will be off.", substring = true).assertExists()
+        assertTrue(source.params("sessions.startMove").isEmpty())
     }
 
     @Test

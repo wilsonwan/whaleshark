@@ -1,5 +1,5 @@
 export { AttachmentChips } from "./AttachmentChips";
-export { sizeText, blockedBy } from "./attachments";
+export { sizeText, blockedBy, withUploadSlot } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
@@ -20,7 +20,7 @@ export {
   uploaded,
   readyFiles,
 } from "./drafts";
-export { writeUnsent } from "./unsent-store";
+export { readUnsent, writeUnsent } from "./unsent-store";
 export { mostSavedCharacters, savedPlaces } from "./draft-store";
 export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";

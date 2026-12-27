@@ -18,10 +18,16 @@ async function settle() {
 }
 
 function setup({
+  newSession = false,
   running = false,
   heard = ["Run the tests"],
   result,
-}: { running?: boolean; heard?: (string | Promise<string>)[]; result?: Promise<string> } = {}) {
+}: {
+  newSession?: boolean;
+  running?: boolean;
+  heard?: (string | Promise<string>)[];
+  result?: Promise<string>;
+} = {}) {
   const log: string[] = [];
   let feed: ((pcm: Int16Array, capturedAtMs?: number) => void) | undefined;
   let opened = 0;
@@ -32,6 +38,7 @@ function setup({
   const timers: { ms: number; run: () => void; cleared: boolean }[] = [];
   const answers: { request: string; answer: Answer }[] = [];
   const conversation = createConversation({
+    newSession,
     running,
     settings: () => ({ pauseMs: 800, read: "full" }),
     ears: {
@@ -142,6 +149,35 @@ describe("a voice conversation", () => {
     expect(t.log).toEqual(["send Run tests", "send Then build"]);
     expect(t.transcribed[1]).toBeGreaterThanOrEqual(1200 * 16);
   });
+
+  test.each(["speaking", "writing"])(
+    "waiting during a retry keeps the words while %s",
+    async (stage) => {
+      let finish!: (text: string) => void;
+      let retry!: (failure: string) => void;
+      const t = setup({
+        newSession: true,
+        heard: [new Promise<string>((resolve) => (finish = resolve))],
+      });
+      await settle();
+      await t.speak(stage === "speaking" ? joined(hush(600), voice(800)) : t.saying());
+      const pending = t.conversation.trackSend(new Promise<string>((resolve) => (retry = resolve)));
+      t.conversation.setWaiting(true);
+      if (stage === "speaking") {
+        expect(t.ears().open).toBe(true);
+        await t.speak(joined(voice(800), hush(1200)));
+      }
+      expect(t.ears().open).toBe(false);
+      finish("Follow up");
+      await settle();
+      expect(t.log).toEqual([]);
+      t.conversation.setWaiting(false);
+      retry("Try again");
+      await pending;
+      await settle();
+      expect(t.log).toEqual(["send Follow up"]);
+    },
+  );
 
   test("waiting closes the microphone but keeps completed follow-ups", async () => {
     let finish!: (text: string) => void;

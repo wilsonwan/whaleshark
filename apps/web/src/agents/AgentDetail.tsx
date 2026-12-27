@@ -74,7 +74,7 @@ export function AgentDetail({
   function recheck() {
     for (const each of new Set([source, ...preferences.targets.map((target) => target.source)])) {
       listAgents(each, true, true);
-      listModels(each, agent.id);
+      void listModels(each, agent.id);
     }
   }
   function change(edit: (setup: AgentSetup) => AgentSetup) {
@@ -122,6 +122,7 @@ export function AgentDetail({
               quickReplies && (quickReplies[agent.id] ?? quickReplyDefault(agent.id)),
             change: (enabled) => ({
               quickReplies: { ...settings.quickReplies, [agent.id]: enabled },
+              changed: { quickReplies: [agent.id] },
             }),
           }}
         />

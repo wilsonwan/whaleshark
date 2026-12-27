@@ -3,11 +3,12 @@ import { useCallback, useEffect, useEffectEvent, useSyncExternalStore } from "re
 import { useConnection, type Model, type SessionSource, type SetupEvent } from "../sessions";
 import { refreshAgents } from "./agents";
 
-export type ModelList =
+export type ModelList = (
   | { status: "loading" }
   | { status: "failed"; message: string }
   /** `outdated` says that the models could not be read again since. */
-  | { status: "listed"; models: readonly Model[]; outdated?: boolean };
+  | { status: "listed"; models: readonly Model[]; outdated?: boolean }
+) & { inspection?: { reading: number; failure?: string } };
 
 interface ModelStore {
   lists: Map<string, ModelList>;
@@ -58,7 +59,7 @@ function follow(source: SessionSource, event: SetupEvent) {
   const agent = changedAgent(event);
   if (agent === undefined) return;
   void refreshAgents(source);
-  if (storeOf(source).lists.has(agent)) listModels(source, agent);
+  if (storeOf(source).lists.has(agent)) void listModels(source, agent);
 }
 
 function set(store: ModelStore, agent: string, list: ModelList) {
@@ -72,26 +73,38 @@ export function listModels(source: SessionSource, agent: string, refresh?: Model
   const store = storeOf(source);
   const reading = (store.asked.get(agent) ?? 0) + 1;
   store.asked.set(agent, reading);
-  if (store.lists.get(agent)?.status !== "listed") set(store, agent, loading);
+  const prior = store.lists.get(agent);
+  if (refresh === "now" || prior?.status !== "listed")
+    set(store, agent, {
+      ...(prior?.status === "listed" ? prior : loading),
+      inspection: refresh === "now" ? { reading } : prior?.inspection,
+    });
   const answer = refresh ? source.listModels(agent, refresh) : source.listModels(agent);
-  void answer.then((outcome) => {
-    const list = store.lists.get(agent);
-    const shown = list?.status === "listed" ? list : undefined;
+  return answer.then((outcome) => {
+    const list = store.lists.get(agent) ?? loading;
+    const inspection =
+      list.inspection?.reading === reading && !outcome.ok
+        ? { reading, failure: outcome.failure.message }
+        : list.inspection;
+    const shown = list.status === "listed" ? list : undefined;
     if (outcome.ok) {
       if (reading < (store.answered.get(agent) ?? 0)) return;
       store.answered.set(agent, reading);
       const same = shown && JSON.stringify(shown.models) === JSON.stringify(outcome.value);
       if (same && !shown.outdated) return;
-      set(store, agent, { status: "listed", models: same ? shown.models : outcome.value });
+      set(store, agent, {
+        status: "listed",
+        models: same ? shown.models : outcome.value,
+        inspection,
+      });
     } else if (reading === store.asked.get(agent)) {
-      set(
-        store,
-        agent,
-        shown
+      set(store, agent, {
+        ...(shown
           ? { ...shown, outdated: true }
-          : { status: "failed", message: outcome.failure.message },
-      );
-    }
+          : { status: "failed" as const, message: outcome.failure.message }),
+        inspection,
+      });
+    } else if (inspection !== list.inspection) set(store, agent, { ...list, inspection });
   });
 }
 
@@ -115,10 +128,10 @@ export function useModelList(
     () => store.lists.get(agent) ?? loading,
     () => store.lists.get(agent) ?? loading,
   );
-  const reload = useCallback(() => listModels(source, agent), [source, agent]);
+  const reload = useCallback(() => void listModels(source, agent), [source, agent]);
   const away = connection.source === "server" && connected === null;
   useEffect(() => {
-    if (offered && !away) listModels(source, agent, refresh);
+    if (offered && !away) void listModels(source, agent, refresh);
   }, [source, agent, offered, connected, away, refresh]);
   return { list, reload };
 }
@@ -133,7 +146,7 @@ export function useModelLists(
   const read = () => store.version;
   useSyncExternalStore(store.subscribe, read, read);
   const ask = useEffectEvent(() => {
-    for (const agent of agents) listModels(source, agent, "recent");
+    for (const agent of agents) void listModels(source, agent, "recent");
   });
   const names = agents.join(" ");
   useEffect(() => {

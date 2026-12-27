@@ -507,23 +507,26 @@ class ForgeStore(
                         ForgeOperation.LABELS ->
                             ForgeForm(
                                 key,
+                                originalField = checkNotNull(issue).fieldValues(action),
                                 labels =
-                                    if (checkNotNull(issue).labelsMore) emptyList()
+                                    if (issue.labelsMore) emptyList()
                                     else issue.labels.map { it.name },
                                 complete = !issue.labelsMore,
                             )
                         ForgeOperation.ASSIGNEES ->
                             ForgeForm(
                                 key,
+                                originalField = checkNotNull(issue).fieldValues(action),
                                 assignees =
-                                    if (checkNotNull(issue).assigneesMore) emptyList()
+                                    if (issue.assigneesMore) emptyList()
                                     else issue.assignees.map { it.login },
                                 complete = !issue.assigneesMore,
                             )
                         ForgeOperation.MILESTONE ->
                             ForgeForm(
                                 key,
-                                milestone = issue?.milestone?.number?.toString().orEmpty(),
+                                originalField = checkNotNull(issue).fieldValues(action),
+                                milestone = issue.milestone?.number?.toString().orEmpty(),
                             )
                         ForgeOperation.APPROVE_RUN ->
                             ForgeForm(key, commit = checkNotNull(selected.run).summary.headCommit)
@@ -664,6 +667,14 @@ class ForgeStore(
             )
         val request = submission()
         if (!eligible(request, beforeCheck = true)) return
+        if (form.originalField != null) {
+            issue(checkNotNull(form.number), true) {
+                if (view.visit != request.visit || view.version != request.version) return@issue
+                val refreshed = submission()
+                if (eligible(refreshed)) dispatch(refreshed)
+            }
+            return
+        }
         if (form.action == ForgeOperation.MERGE) {
             selected = selected.copy(retryMerge = false)
             loadItem(true) {
@@ -1306,7 +1317,7 @@ class ForgeStore(
         return true
     }
 
-    private fun issue(number: Int, refresh: Boolean) {
+    private fun issue(number: Int, refresh: Boolean, afterRead: (() -> Unit)? = null) {
         val superseded = setOf(Part.COMMENTS, Part.EXPAND, Part.START)
         for (part in superseded) {
             jobs.remove(part)?.cancel()
@@ -1322,7 +1333,7 @@ class ForgeStore(
                 page()
                 return@read
             }
-            if (result.issue.number == number)
+            if (result.issue.number == number) {
                 view =
                     view.copy(
                         detail = result.issue,
@@ -1330,7 +1341,8 @@ class ForgeStore(
                         overflow = false,
                         staleSummary = null,
                     )
-            else {
+                afterRead?.invoke()
+            } else {
                 retries[Part.DETAIL] = { issue(number, true) }
                 view =
                     view.copy(
@@ -1340,11 +1352,15 @@ class ForgeStore(
         }
     }
 
+    private val commentKind
+        get() = if (view.detail != null) "issue" else "pullRequest"
+
     fun comments() {
         val first = view.commentPage ?: return
         val number = view.item?.toIntOrNull() ?: return
         if (!view.moreComments || Part.COMMENTS in view.busy || Part.DETAIL in view.busy) return
-        read(Part.COMMENTS, forgeComments(target, number, first.next), ::comments) { result ->
+        read(Part.COMMENTS, forgeComments(target, number, first.next, commentKind), ::comments) {
+            result ->
             val items = first.items + result.items
             val combined = ForgeComments(items.take(200), result.next)
             view =
@@ -1364,7 +1380,7 @@ class ForgeStore(
                     .none { it.id == id && it.cut }
         )
             return
-        read(Part.EXPAND, forgeComment(target, id), { expand(id) }) { result ->
+        read(Part.EXPAND, forgeComment(target, id, commentKind), { expand(id) }) { result ->
             if (result.comment.id == id) view = view.copy(expanded = result.comment)
             else {
                 retries[Part.EXPAND] = { expand(id) }

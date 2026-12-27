@@ -88,6 +88,18 @@ data class Original(val updatedAt: Long, val title: String, val body: String?, v
     ) : this(issue.updatedAt, issue.title, issue.body.takeUnless { issue.cut }, issue.cut)
 }
 
+data class IssueField(val values: Set<String>, val partialAt: Long? = null)
+
+internal fun ForgeDetail.fieldValues(action: ForgeOperation): IssueField? =
+    when (action) {
+        ForgeOperation.LABELS ->
+            IssueField(labels.map { it.name }.toSet(), updatedAt.takeIf { labelsMore })
+        ForgeOperation.ASSIGNEES ->
+            IssueField(assignees.map { it.login }.toSet(), updatedAt.takeIf { assigneesMore })
+        ForgeOperation.MILESTONE -> IssueField(setOfNotNull(milestone?.number?.toString()))
+        else -> null
+    }
+
 data class ForgeForm(
     val key: FormKey,
     val original: Original? = null,
@@ -114,6 +126,7 @@ data class ForgeForm(
     internal val protectedWrites: Set<List<Byte>> = emptySet(),
     internal val draftId: Long = 0,
     val reviewers: List<String> = emptyList(),
+    val originalField: IssueField? = null,
 ) {
     /** Whether the person wrote or chose something here, and did not only open the form. */
     internal val touched
@@ -195,6 +208,9 @@ data class ForgeForm(
             if (!forgeCommentValid(body))
                 return "Enter a non-blank comment without controls, up to 65,503 characters."
         }
+        val current = issue?.fieldValues(action)
+        if (current != originalField)
+            return "Discard this draft and start again with the latest values."
         if (needsReplacement(issue)) return "Choose a complete replacement or clear the field."
         if (!validNames(labels, false)) return "Choose up to 50 distinct non-blank labels."
         if (!validNames(assignees, true)) return "Choose up to 10 distinct logins without controls."
@@ -239,9 +255,11 @@ data class ForgeForm(
                             body.ifEmpty { null },
                         )
                     ForgeOperation.REOPEN -> state(n, false)
-                    ForgeOperation.LABELS -> labels(n, labels)
-                    ForgeOperation.ASSIGNEES -> assignees(n, assignees)
-                    ForgeOperation.MILESTONE -> milestone(n, milestone.toIntOrNull())
+                    ForgeOperation.LABELS -> labels(n, labels, confirmation?.issue?.updatedAt)
+                    ForgeOperation.ASSIGNEES ->
+                        assignees(n, assignees, confirmation?.issue?.updatedAt)
+                    ForgeOperation.MILESTONE ->
+                        milestone(n, milestone.toIntOrNull(), confirmation?.issue?.updatedAt)
                     ForgeOperation.ADD,
                     ForgeOperation.REMOVE ->
                         child(n, related.toInt(), action == ForgeOperation.REMOVE)

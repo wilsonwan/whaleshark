@@ -322,10 +322,16 @@ internal fun FileResults(files: SessionFiles, state: LazyListState, changes: Ses
                 if (found?.complete == false) Caption("Not every file was searched.")
                 val summary = search?.summary().orEmpty()
                 summary.forEach { Caption(it) }
-                if (!files.loading && files.failure == null && paths.isEmpty() && summary.isEmpty())
-                    Caption(
-                        if (search == null) "Press Search to look inside files" else "No results"
-                    )
+                if (!files.loading && files.failure == null) {
+                    if (files.namesFailed) {
+                        MessageLine("Could not search file names.")
+                        Action("Try again", "names-retry") { files.retry() }
+                    } else if (paths.isEmpty() && summary.isEmpty())
+                        Caption(
+                            if (search == null) "Press Search to look inside files"
+                            else "No results"
+                        )
+                }
             }
         }
         search?.files?.forEachIndexed { index, file ->

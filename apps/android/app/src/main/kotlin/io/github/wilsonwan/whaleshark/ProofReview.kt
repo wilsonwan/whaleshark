@@ -7,9 +7,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Attachment
-import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
@@ -19,6 +19,8 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -256,10 +258,25 @@ internal class ProofReview(
         }
     }
 
-    private suspend fun deliver(sent: List<WaitingNote>, colors: MarkColors): String? {
+    private suspend fun notesWay(): MessageWay {
         val way = machine.messageWay(session, "notes")
+        if (way !is MessageWay.Open || way.agent != null) return way
+        val connection = way.connection
+        machine.agents.refresh(connection)
+        combine(machine.link.state, snapshotFlow { machine.agents.current(connection) }) {
+                state,
+                result ->
+                state !== connection || result != null
+            }
+            .first { it }
+        return machine.messageWay(session, "notes")
+    }
+
+    private suspend fun deliver(sent: List<WaitingNote>, colors: MarkColors): String? {
+        val way = notesWay()
         if (way !is MessageWay.Open) return (way as MessageWay.Closed).why
-        val pictures = way.agent.takes(AttachmentKind.IMAGE)
+        val pictures =
+            way.agent?.images ?: return "Couldn’t check whether pictures are supported. Try again."
         val text = notesMessage(proof.title, sent.map { it.note }, pictures)
         if (text.codePointCount(0, text.length) > ProtocolLimits.MAX_MESSAGE_LENGTH)
             return "The notes are too long for one message. Remove some of them."

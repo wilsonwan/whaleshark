@@ -20,6 +20,7 @@ import { installNotifications } from "./notifications";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   Notification,
   ipcMain,
@@ -46,6 +47,7 @@ import { appThatStartedThis, storageHeldMessage, waitForStorage } from "./app-be
 import { keyMenu } from "./key-menu";
 import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
+import { externalLinkOpener } from "./links";
 import { allowOwnWindows, ownWindowProblem } from "./own-windows";
 import {
   installBackgroundBridge,
@@ -180,10 +182,22 @@ const windows =
     : undefined;
 let appWindow: BrowserWindow | undefined;
 const successor = new Successor(process.argv, process.env);
+async function prepareRestart(starting = true) {
+  const result: unknown = await appWindow?.webContents
+    .executeJavaScript(`whaleshark.window.prepareRestart(${starting})`)
+    .catch(() => undefined);
+  // A page that cannot answer has no recording to keep.
+  return result !== false;
+}
 async function replaceWith(image: string) {
   const window = appWindow;
   if (!window) throw new Error("The app has no window");
-  await successor.start(image, windowPlace(window));
+  try {
+    await successor.start(image, windowPlace(window));
+  } catch (error) {
+    await prepareRestart(false);
+    throw error;
+  }
   window.webContents.session.flushStorageData();
   setTimeout(() => app.exit(0), quitLimitMs);
   app.quit();
@@ -282,6 +296,7 @@ const updater =
         current.image?.path === copy.image?.path
       );
     },
+    beforeRestart: prepareRestart,
     restart: async (execPath, token) => {
       if (copy.platform === "linux")
         return replaceWith(execPath).catch((error: unknown) => {
@@ -457,19 +472,23 @@ async function openWindow() {
         sshMultiplexing: platform.sshMultiplexing,
       },
       linuxIcon,
-      startsHidden,
       place?.bounds,
     ),
   );
   appWindow = window;
   if (!areas.length) sizeWithoutScreen(window, place?.bounds);
-  let shown = !startsHidden;
+  let shown = false;
   const restore = () => {
     shown = true;
     if (place) restoreState(window, place.state);
   };
   if (startsHidden) window.once("show", restore);
-  else restore();
+  else if (smoke) restore();
+  else
+    window.once("ready-to-show", () => {
+      window.show();
+      restore();
+    });
   if (!smoke)
     window.on("close", () => {
       if (shown) rememberPlace(userData, window, log);
@@ -483,8 +502,10 @@ async function openWindow() {
     stopReporting();
   });
   checkWhenBack(registry, window, powerMonitor);
-  installWindowControls(ipcMain, window, () => {
-    if (smoke) return;
+  const cancelClose = () => background?.cancelQuit();
+  installWindowControls(ipcMain, window, cancelClose, () => void restart());
+  async function restart() {
+    if (smoke || !(await prepareRestart())) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
       app.exit(restartDevExitCode);
       return;
@@ -501,7 +522,7 @@ async function openWindow() {
     }
     app.relaunch({ args: ownArguments(process.argv) });
     app.quit();
-  });
+  }
   if (!smoke) recoverPage(window, () => void tellStopped(dialog, window).then(() => app.quit()));
   installNotifications(ipcMain, window, {
     supported: () => !smoke && Notification.isSupported(),
@@ -557,24 +578,21 @@ async function openWindow() {
       void background.start();
     }
   }
-  app.on(
-    "before-quit",
-    installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
-      open: (address) => shell.openExternal(address),
-      confirm: async (issuer, tokenEndpoint, signal) => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: "question",
-          message: "Send the saved MCP client secret to this provider?",
-          detail: `Issuer\n${plainText(issuer)}\n\nToken endpoint\n${plainText(tokenEndpoint)}`,
-          buttons: ["Cancel", "Continue"],
-          defaultId: 0,
-          cancelId: 0,
-          signal,
-        });
-        return response === 1;
-      },
-    }),
-  );
+  installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
+    open: (address) => shell.openExternal(address),
+    confirm: async (issuer, tokenEndpoint, signal) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: "Send the saved MCP client secret to this provider?",
+        detail: `Issuer\n${plainText(issuer)}\n\nToken endpoint\n${plainText(tokenEndpoint)}`,
+        buttons: ["Cancel", "Continue"],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+      });
+      return response === 1;
+    },
+  });
   installSetupBridge(ipcMain, window, setup, serverUpdates);
   if (platform.name === "windows")
     installMicrophoneBridge(
@@ -583,8 +601,13 @@ async function openWindow() {
       () => systemPreferences.getMediaAccessStatus("microphone") === "denied",
     );
   installMachinesBridge(ipcMain, window, registry.machines);
-  installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
-  allowOwnWindows(window.webContents, (url) => shell.openExternal(url), {
+  const openLink = externalLinkOpener(
+    (url) => shell.openExternal(url),
+    (options) => dialog.showMessageBox(window, options),
+    (url) => clipboard.writeText(url),
+  );
+  installPromptsBridge(ipcMain, window, prompts, openLink);
+  allowOwnWindows(window.webContents, openLink, {
     show: !smoke,
     ...(linuxIcon && { icon: linuxIcon }),
   });

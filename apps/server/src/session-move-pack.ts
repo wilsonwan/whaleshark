@@ -74,11 +74,23 @@ export type MoveLook =
     });
 export type MoveOffer = ParsedParams<"sessions.expectMove">;
 
+export function keepsMoveChoice(
+  confirmed: MoveOffer["wanted"],
+  current: MoveOffer["wanted"] | undefined,
+) {
+  return (
+    confirmed.model === (current?.model ?? null) &&
+    confirmed.thinkingLevel === (current?.thinkingLevel ?? null) &&
+    !!confirmed.fast === !!current?.fast &&
+    !!confirmed.ultracode === !!current?.ultracode
+  );
+}
+
 export interface MovePackingOptions {
   db: DatabaseSync;
   choose: (
     wanted: MoveOffer["wanted"],
-    refresh?: "now",
+    refreshed?: Set<string>,
   ) => Promise<MoveOffer["wanted"] | undefined>;
   agentName: (id: string) => string | undefined;
   log: (line: string) => void;
@@ -104,6 +116,7 @@ export interface IncomingMove extends Omit<MoveOffer, "wanted"> {
   id: string;
   name: string;
   chosen: MoveOffer["wanted"];
+  refreshed: Set<string>;
   ceiling: PermissionMode;
 }
 

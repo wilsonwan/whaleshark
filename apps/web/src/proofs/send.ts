@@ -1,4 +1,4 @@
-import { tooLong } from "../composer";
+import { tooLong, withUploadSlot } from "../composer";
 import { appFailures, type Delivery, type SessionSource } from "../sessions";
 import { begin } from "../update";
 import { markedPicture } from "./marked-picture";
@@ -23,7 +23,10 @@ export async function sendNotes(
       for (const [index, note] of written.entries()) {
         const file = await markedPicture(note, index + 1);
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const upload = await source.upload(file.name, bytes, new AbortController().signal);
+        const { signal } = new AbortController();
+        const upload = await withUploadSlot(source, signal, () =>
+          source.upload(file.name, bytes, signal),
+        );
         if (!upload.ok) return upload.failure.message;
         pictures.push(upload.value.id);
       }

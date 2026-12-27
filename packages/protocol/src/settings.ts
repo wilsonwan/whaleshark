@@ -113,12 +113,14 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  * taken from the list, one that the list leaves out is removed, and every other entry stays as the
  * server has it. A list that is not named here is replaced whole. A server that takes it announces
  * `changed-settings`. Entries of `priceOverrides` are named as `priceEntryName` does, and those of
- * `onlyModels` by the agent. An entry of `agentPreferences` is one field of an agent,
+ * `onlyModels` and `quickReplies` by the agent. `quickReplies` requires `changed-quick-replies`.
+ * An entry of `agentPreferences` is one field of an agent,
  * `<agent>/<field>`, or one of its variables, `<agent>/env/<name>`.
  */
 export const changedEntriesSchema = z.strictObject({
   priceOverrides: entryNames,
   onlyModels: entryNames,
+  quickReplies: entryNames,
   agentPreferences: entryNames,
 });
 export type ChangedEntries = z.output<typeof changedEntriesSchema>;

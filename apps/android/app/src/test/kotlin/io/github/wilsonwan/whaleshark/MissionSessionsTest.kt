@@ -4,7 +4,9 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SessionMission
 import io.github.wilsonwan.whaleshark.protocol.SessionState.DONE
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 internal fun mission(
@@ -52,6 +54,13 @@ class MissionSessionsTest {
             setOf("mine"),
             directory.forTheList().entities.values.map { it.id }.toSet() - "shop",
         )
+    }
+
+    @Test
+    fun onlyTheCoordinatorUsesTheProjectChat() {
+        val chat = session(DONE).copy(mission = SessionMission("shop"))
+        assertTrue(chat.coordinates)
+        assertFalse(chat.copy(parent = "chat").coordinates)
     }
 
     @Test

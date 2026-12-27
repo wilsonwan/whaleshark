@@ -36,7 +36,9 @@ import type {
 } from "@whaleshark/protocol";
 import {
   checkedSessionActionsFeature,
+  mcpAppsFeature,
   mcpEditsFeature,
+  changedQuickRepliesFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -252,6 +254,7 @@ function sessionOf(
 type ListedAgent = Result<"agents.list">["agents"][number];
 
 function agentOf({
+  acp,
   id,
   name,
   state,
@@ -265,6 +268,7 @@ function agentOf({
   capabilities,
 }: ListedAgent): Agent {
   return {
+    ...(acp && { acp }),
     id,
     name,
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
@@ -2073,7 +2077,7 @@ export function createServerSource(
         stop?.();
       }
     },
-    readPicture: async (session, { kind, item, id }) => {
+    readPicture: async (session, { kind, item, id }, wanted) => {
       const source: Params<"images.read">["source"] =
         kind === "file"
           ? { kind, session, path: id, version: item }
@@ -2094,6 +2098,7 @@ export function createServerSource(
           },
           (result) => result,
         );
+        if (wanted && !wanted()) return failed("Picture loading stopped.");
         if (!page.ok) return page;
         const { mediaType, version, data, next } = page.value;
         bytes += atob(data);
@@ -2359,13 +2364,10 @@ export function createServerSource(
         return failed("The port forwarding setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
+      const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
       return error
         ? failed(error, "invalid_params")
-        : call(
-            "settings.update",
-            changed && announces(changedSettingsFeature) ? change : values,
-            done,
-          );
+        : call("settings.update", changed && announces(feature) ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value, replace) => {
@@ -2479,6 +2481,13 @@ export function createServerSource(
     usageReport: (params) => call("usage.report", params, (result) => result),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
+    changeAcp: (change) =>
+      call(
+        "agents.acp",
+        change,
+        (result) => result,
+        change.action === "registry" ? undefined : 150_000,
+      ),
     listAgents,
     currentMcp,
     scanMcp: (target) => discover(target, "mcp.scanImports", {}),
@@ -2500,6 +2509,17 @@ export function createServerSource(
           reply.reason === "not_connected" ? reply.reason : "uncertain",
         );
       return reply.outcome === "result" ? ok(reply.result) : failed(reply.message, reply.code);
+    },
+    async mcpApp(params) {
+      const on = connection;
+      if (!announces(mcpAppsFeature) || on === undefined || closed) return failed(stale);
+      const reply = await ask("mcp.app", params, {
+        connection: on,
+        timeoutMs: params.call ? 330_000 : undefined,
+      });
+      return !closed && on === connection && reply.outcome === "result"
+        ? ok(reply.result)
+        : failed(stale);
     },
     async links(method, params) {
       const on = connection;

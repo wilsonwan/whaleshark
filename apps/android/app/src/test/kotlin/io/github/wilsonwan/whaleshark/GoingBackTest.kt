@@ -23,11 +23,12 @@ class GoingBackTest : ConversationFixture() {
 
     private suspend fun TestScope.show(
         offers: JsonObject? = offers(),
+        count: Int = 4,
         rowAt: (Int) -> JsonObject = { row(it) },
         setup: suspend FakeMachine.() -> Unit = {},
     ): FakeMachine {
         val fake =
-            open(4, rowAt) {
+            open(count, rowAt) {
                 drop()
                 if (offers != null) goesBack(offers)
                 capabilities("images", "files", "steer")
@@ -35,7 +36,7 @@ class GoingBackTest : ConversationFixture() {
                 connect()
             }
         settle()
-        await(hasText("message 4"))
+        await(hasText("message $count"))
         settle()
         return fake
     }
@@ -222,6 +223,8 @@ class GoingBackTest : ConversationFixture() {
 
     private suspend fun TestScope.showWithFile(
         fileOnly: Boolean = false,
+        count: Int = 4,
+        fileAt: Int = 4,
         setup: suspend FakeMachine.() -> Unit = {},
     ): FakeMachine {
         val file = buildJsonObject {
@@ -232,11 +235,12 @@ class GoingBackTest : ConversationFixture() {
             put("mediaType", JsonNull)
         }
         return show(
+            count = count,
             rowAt = { i ->
                 val message = row(i) + ("attachments" to JsonArray(listOf(file)))
                 when {
                     fileOnly && i == 3 -> JsonObject(message + ("text" to JsonPrimitive("")))
-                    !fileOnly && i == 4 -> JsonObject(message)
+                    !fileOnly && i == fileAt -> JsonObject(message)
                     else -> row(i)
                 }
             },
@@ -312,6 +316,46 @@ class GoingBackTest : ConversationFixture() {
         await(hasText("message 4"))
         tag("went-back").assertDoesNotExist()
         assertTrue(controls.draft.empty)
+    }
+
+    @Test
+    fun undoRemovesTheOldestListedMessageAndItsFile() = runTest {
+        undoOldestListed(lost = false)
+    }
+
+    @Test
+    fun undoRemovesTheOldestListedMessageAfterALostReply() = runTest {
+        undoOldestListed(lost = true)
+    }
+
+    @Test
+    fun undoRemovesTheOldestListedMessageWhenTheRunningTurnIsFilteredOut() = runTest {
+        undoOldestListed(lost = false, running = true)
+    }
+
+    private suspend fun TestScope.undoOldestListed(lost: Boolean, running: Boolean = false) {
+        val fake =
+            showWithFile(count = 51, fileAt = 2) {
+                if (running) goesBack(offers(), runningItem = "u51")
+            }
+        box.performTextInput("mine")
+        timeline.performScrollToKey("u2")
+        settle()
+        if (lost) loseTheReplyFor("message 2", fake)
+        else {
+            hold("message 2")
+            choose("message-go-back")
+        }
+        await(hasText("Went back"))
+        assertEquals("mine\n\nmessage 2", controls.draft.text)
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+        choose("undo-went-back")
+        assertEquals("mine", controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+        timeline.performScrollToKey("u2")
+        settle()
+        text("message 2").assertExists()
+        compose.onNodeWithContentDescription("notes.txt", substring = true).assertExists()
     }
 
     @Test

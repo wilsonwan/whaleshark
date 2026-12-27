@@ -38,7 +38,7 @@ export function GuestEye({ session: { id } }: { session: Session }) {
           data-watched={isWatched || undefined}
           className={cx(
             "inline-flex h-(--icon-button-size) shrink-0 items-center gap-1 rounded-(--icon-button-radius) px-1.5 text-small transition-colors hover:bg-hover",
-            isWatched ? "text-accent" : "text-muted",
+            isWatched ? "text-working" : "text-muted",
           )}
         >
           <Eye aria-hidden className="size-(--icon-button-icon) stroke-[1.75]" />
@@ -57,7 +57,7 @@ export function GuestEye({ session: { id } }: { session: Session }) {
 export function WatchedMark({ session }: { session: string }) {
   if (!useWatched(session)) return null;
   return (
-    <span title="A guest watches now" className="flex text-accent">
+    <span title="A guest watches now" className="flex text-working">
       <Eye role="img" aria-label="A guest watches now" className="size-3.5" />
     </span>
   );

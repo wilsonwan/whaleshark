@@ -130,6 +130,9 @@ internal class SessionFiles(
     var found by mutableStateOf<FoundFiles?>(null)
         private set
 
+    var namesFailed by mutableStateOf(false)
+        private set
+
     val searching
         get() = query.isNotEmpty()
 
@@ -170,6 +173,7 @@ internal class SessionFiles(
     private val requests = machine.fileRequests
     private var destination: Destination? = null
     private var submitted = false
+    private var namesPending = false
     private val readCall = SerialCall()
     @Volatile private var revision = 0L
     private var checkPending = false
@@ -233,7 +237,7 @@ internal class SessionFiles(
         }
         if (!searching) {
             if (listing == null) browse(path)
-        } else if (search == null) submit(typing = !submitted)
+        } else if (search == null) submit(typing = !submitted) else if (namesPending) retryNames()
     }
 
     fun back(): Boolean {
@@ -406,11 +410,13 @@ internal class SessionFiles(
         submitted = !typing
         val points = input.codePointCount(0, input.length)
         val asksWords = !typing || points >= 2
-        if (points > ProtocolLimits.MAX_FIND_QUERY_LENGTH) found = null
+        namesFailed = false
+        namesPending = points <= ProtocolLimits.MAX_FIND_QUERY_LENGTH
+        if (!namesPending) found = null
         request({ connection, token ->
             coroutineScope {
                 val names = async {
-                    if (points > ProtocolLimits.MAX_FIND_QUERY_LENGTH) null
+                    if (!namesPending) null
                     else {
                         if (typing) delay(NAMES_WAIT)
                         names(connection, token, input)
@@ -436,6 +442,11 @@ internal class SessionFiles(
         }) {}
     }
 
+    private fun retryNames() {
+        namesPending = true
+        request({ connection, token -> names(connection, token, query) as? Success }) {}
+    }
+
     private suspend fun names(connection: Connected, token: Long, input: String) =
         requests
             .find(machine.scope) {
@@ -445,8 +456,15 @@ internal class SessionFiles(
                         current(token, connection).also { if (it) requests.startedFind() }
                     }
             }
-            .also {
-                if (it != null && current(token, connection)) found = (it as? Success)?.value
+            .also { result ->
+                if (result != null && current(token, connection)) {
+                    namesPending = false
+                    found = (result as? Success)?.value
+                    namesFailed =
+                        result is Failure &&
+                            result.code != "superseded" &&
+                            result.code != "unknown_method"
+                }
             }
 
     /** Reads again what is shown. */
@@ -466,6 +484,7 @@ internal class SessionFiles(
             null ->
                 when {
                     book != null -> read(checkPending)
+                    searching && namesFailed && failure == null -> retryNames()
                     searching -> submit()
                     else -> browse(path, true)
                 }

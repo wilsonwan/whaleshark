@@ -1,6 +1,7 @@
 import { connectionId } from "./usage";
 import { createWorkspace } from "../machines/workspace";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Bar } from "./Bar";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { showView } from "../history/history";
 import { listAgents } from "../new-session/agents";
@@ -11,6 +12,11 @@ import { renderApp } from "../test/app";
 import { project, session, T0, useFakeClock, hour, day } from "../test/sessions";
 import { failed, ok } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
+
+test("a partially used allowance has its own track colour", () => {
+  const { container } = render(<Bar agent="codex" share={0.5} />);
+  expect(container.querySelector<HTMLElement>(".bg-bar-track > span")?.style.width).toBe("50%");
+});
 
 test("Usage hides the account until requested, requires reset confirmation, separates history from limits and totals the cost", async () => {
   const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
