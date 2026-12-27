@@ -17,6 +17,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private val typing = 250.milliseconds
@@ -121,6 +123,9 @@ internal class WordSearch {
                 for ((computer, part) in waiting) answers.remove(computer.id to part)
             }
             for (question in waiting) launch {
+                val directory = question.first.sessions.link.directory.snapshot
+                val revisions = directory.map { it.reset to it.archiveRevision }
+                var revision = revisions.first()
                 var found = question.update(words)
                 waiting -= question
                 if (waiting.isEmpty()) {
@@ -131,6 +136,12 @@ internal class WordSearch {
                     delay(retry)
                     found = question.update(words, found)
                 }
+                if (question.second == Part.ARCHIVED) {
+                    while (true) {
+                        revision = revisions.first { it != revision }
+                        found = question.update(words, found)
+                    }
+                }
             }
         }
     }
@@ -138,7 +149,7 @@ internal class WordSearch {
     private suspend fun Question.update(words: String, previous: Found? = null): Found {
         val (computer, part) = this
         val actions = computer.sessions.actions
-        val found =
+        var found =
             when (part) {
                 Part.ARCHIVED -> computer.searchArchive(words)
                 Part.INSIDE ->
@@ -154,7 +165,10 @@ internal class WordSearch {
                             Found(it.sessions, it.places, complete = it.complete)
                         }
             }
-        if (found.failed && previous != null) return previous
+        if (found.failed && previous != null) {
+            if (part == Part.INSIDE) return previous
+            found = previous.copy(failed = true)
+        }
         answers[computer.id to part] = found
         computer.hold()
         return found

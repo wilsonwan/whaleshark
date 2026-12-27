@@ -77,6 +77,38 @@ class WordSearchTest : ConversationFixture() {
     }
 
     @Test
+    fun keepsAMatchingTitleWhenAnotherDeviceArchivesIt() = runTest {
+        val office = fake()
+        show("office" to office)
+        type("Release")
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+        assertEquals(1, office.params("sessions.archived").size)
+
+        office.archive("open")
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+        assertEquals(2, office.params("sessions.archived").size)
+        assertEquals(1, office.params("sessions.search").size)
+    }
+
+    @Test
+    fun keepsAMatchingTitleWhenARefreshCoversTheArchiveChange() = runTest {
+        val office = fake()
+        show("office" to office)
+        type("Release")
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+
+        office.holdDirectory = true
+        office.archive("open")
+        office.directory.refresh()
+        office.flushDirectory()
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+        assertEquals(2, office.params("sessions.archived").size)
+        assertEquals(1, office.params("sessions.search").size)
+    }
+
+    @Test
     fun findsAnArchivedTitleAfterAnEmptyScan() = runTest {
         val machine =
             FakeMachine(
@@ -562,6 +594,25 @@ class WordSearchTest : ConversationFixture() {
             office.params("sessions.search").map { it.word() },
         )
         assertEquals(listOf("garden", "upload"), attic.params("sessions.search").map { it.word() })
+    }
+
+    @Test
+    fun aFailedArchiveRefreshKeepsMatchesUntilTheNextAnswer() = runTest {
+        val office = fake()
+        show("office" to office)
+        type("Upload")
+        compose.onNodeWithTag("session-old").assertIsDisplayed()
+
+        office.failNext("sessions.archived", "timeout", "Timed out")
+        office.archive("open")
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-old").assertIsDisplayed()
+        compose.onNodeWithText("Could not search everything on office").assertExists()
+
+        office.change(session("old", "Other", archived = true))
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-old").assertDoesNotExist()
+        compose.onNodeWithTag("search-note").assertDoesNotExist()
     }
 
     @Test
