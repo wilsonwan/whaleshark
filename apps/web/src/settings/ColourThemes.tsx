@@ -1,10 +1,18 @@
 import type { ColourTheme } from "@whaleshark/protocol";
 import { useRef, useState } from "react";
 import { useSavedSetting } from "../saved-settings";
-import { newKey } from "../sessions/message-key";
-import { customThemes, saveCustomTheme, useAppearance } from "../theme/appearance";
-import { chosen, derive, fields, presets } from "../theme/colours";
-import { exportTheme, importTheme } from "../theme/theme-file";
+import { newKey } from "../sessions";
+import {
+  chosen,
+  customThemes,
+  derive,
+  exportTheme,
+  fields,
+  importTheme,
+  presets,
+  saveCustomTheme,
+  useAppearance,
+} from "../theme";
 import { Button } from "../ui/Button";
 import { giveFile } from "../ui/give-file";
 import { Input } from "../ui/Input";

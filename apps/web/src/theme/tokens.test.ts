@@ -1,5 +1,5 @@
 import type { ColourTheme } from "@whaleshark/protocol";
-import { providers } from "../usage/dashboard";
+import { providers } from "../usage";
 import { derive, presets } from "./colours";
 import { importTheme } from "./theme-file";
 import { readFileSync } from "node:fs";
