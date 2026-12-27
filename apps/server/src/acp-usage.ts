@@ -14,9 +14,11 @@ export class AcpUsage {
   readonly #report: AdapterOpenOptions["report"];
   readonly #drop: AdapterOpenOptions["drop"];
   readonly #promptUsage: AcpHooks["promptUsage"];
+  readonly #reportsCost: boolean;
   #snapshot?: Omit<Usage<number>, "cost">;
   #highestCost?: number;
-  #hasBaseline: boolean;
+  #tokenBaseline: boolean;
+  #costBaseline: boolean;
   #currencyDropped = false;
   #turn?: {
     model: string | null;
@@ -31,19 +33,21 @@ export class AcpUsage {
     id: string,
     open: Pick<AdapterOpenOptions, "reference" | "usageSoFar" | "report" | "drop">,
     promptUsage?: AcpHooks["promptUsage"],
+    reportsCost = !promptUsage,
   ) {
     this.#promptUsage = promptUsage;
+    this.#reportsCost = reportsCost;
     this.#key = keyFor(id);
     this.#report = open.report;
     this.#drop = open.drop;
-    this.#hasBaseline = open.reference === undefined;
+    this.#costBaseline = this.#tokenBaseline = open.reference === undefined;
     if (open.reference !== id) return;
     const saved = open.usageSoFar;
     const row = saved?.models.find((entry) => entry.key === this.#key);
     if (!row || !saved) return;
     const high = Number(saved.cost);
     if (!Number.isFinite(high) || high < 0 || String(high) !== saved.cost) return;
-    if (promptUsage) {
+    if (promptUsage && (!reportsCost || row.reasoning !== null)) {
       const { input, output, cacheRead, cacheWrite, reasoning } = row;
       if (
         ![input, output, cacheRead, cacheWrite, reasoning].every(
@@ -57,7 +61,8 @@ export class AcpUsage {
       this.#snapshot = { input, output, cacheRead, cacheWrite, reasoning };
     }
     this.#highestCost = high;
-    this.#hasBaseline = row.cost === saved.cost;
+    this.#costBaseline = row.cost === saved.cost;
+    this.#tokenBaseline = reportsCost ? !!this.#snapshot : this.#costBaseline;
   }
 
   #model(id?: string) {
@@ -68,11 +73,18 @@ export class AcpUsage {
     return null;
   }
 
-  #totals(known: boolean): UsageSoFar {
+  #totals(costKnown: boolean, tokensKnown = false): UsageSoFar {
     const cost = String(this.#highestCost ?? 0);
     return {
       cost,
-      models: [{ ...zero, ...this.#snapshot, key: this.#key, cost: known ? cost : null }],
+      models: [
+        {
+          ...zero,
+          ...(tokensKnown && this.#snapshot),
+          key: this.#key,
+          cost: costKnown ? cost : null,
+        },
+      ],
     };
   }
 
@@ -81,7 +93,10 @@ export class AcpUsage {
   }
 
   start(id?: string) {
-    if (this.#hasBaseline && (this.#snapshot || this.#highestCost !== undefined))
+    if (
+      (this.#tokenBaseline && this.#snapshot) ||
+      (this.#costBaseline && this.#highestCost !== undefined)
+    )
       this.#baseline(this.#totals(false));
     this.#turn = {
       model: this.#model(id),
@@ -106,7 +121,7 @@ export class AcpUsage {
   }
 
   read(cost: unknown) {
-    if (this.#promptUsage) return;
+    if (!this.#reportsCost) return;
     const turn = this.#turn;
     if (!turn) return;
     if (cost == null) {
@@ -127,7 +142,7 @@ export class AcpUsage {
     }
     if (turn.latest === amount) return;
     const delta = dollarMicros(amount) - dollarMicros(previous);
-    if (this.#hasBaseline) {
+    if (this.#costBaseline) {
       const { rows } = turn;
       const model = turn.mixed || (rows.size === 32 && !rows.has(turn.model)) ? null : turn.model;
       const fold =
@@ -149,10 +164,13 @@ export class AcpUsage {
     const turn = this.#turn;
     if (!turn) return;
     this.#turn = undefined;
+    const next = this.#promptUsage?.(turn.result, turn.mixed ? null : turn.model);
+    this.#highestCost = turn.latest ?? this.#highestCost;
+    this.#costBaseline = turn.measured;
     if (this.#promptUsage) {
-      const next = this.#promptUsage(turn.result, turn.mixed ? null : turn.model);
       const prior = this.#snapshot ?? zero;
       if (next) {
+        const { model, ...snapshot } = next;
         const input = next.input - prior.input;
         const output = next.output - prior.output;
         const cacheRead = next.cacheRead - prior.cacheRead;
@@ -163,13 +181,13 @@ export class AcpUsage {
           (reasoning ?? 0) <= output
         ) {
           const count =
-            this.#hasBaseline && (!this.#snapshot || input + output + cacheRead + cacheWrite > 0);
-          this.#hasBaseline = true;
-          const { model, ...snapshot } = next;
+            this.#tokenBaseline && (!this.#snapshot || input + output + cacheRead + cacheWrite > 0);
+          this.#tokenBaseline = true;
           this.#snapshot = snapshot;
-          const totals = this.#totals(true);
-          if (!count) return this.#baseline(totals);
-          this.#report({
+          if (!count) return this.#emit(turn.rows);
+          const cost = turn.rows.get(model) ?? null;
+          turn.rows.delete(model);
+          return this.#emit(turn.rows, {
             type: "usage",
             model,
             input,
@@ -177,23 +195,27 @@ export class AcpUsage {
             cacheRead,
             cacheWrite,
             reasoning,
-            cost: null,
-            totals,
+            cost,
           });
-          return;
         }
         this.#drop("invalid ACP token delta");
+        if (this.#reportsCost) this.#snapshot = snapshot;
       }
-      this.#hasBaseline = false;
-      return this.#baseline(this.#totals(false));
+      if (!next) this.#snapshot = undefined;
+      this.#tokenBaseline = this.#reportsCost && !!next;
     }
-    this.#hasBaseline = turn.measured;
-    this.#highestCost = turn.latest ?? this.#highestCost;
-    const totals = this.#totals(this.#hasBaseline);
+    this.#emit(turn.rows);
+  }
+
+  #emit(rows: Map<string | null, number>, tokens?: UsageEvent) {
+    const totals = this.#totals(
+      this.#reportsCost ? this.#costBaseline : this.#tokenBaseline,
+      this.#tokenBaseline,
+    );
     const events: UsageEvent[] = [];
-    for (const [model, amount] of turn.rows)
+    for (const [model, amount] of rows)
       events.push({ type: "usage", model, ...zero, cost: amount });
-    const last = events.pop();
+    const last = tokens ?? events.pop();
     for (const event of events) this.#report({ ...event, more: true });
     if (last) this.#report({ ...last, totals });
     else this.#baseline(totals);

@@ -102,13 +102,11 @@ export function agentVariableOwners(settings: Pick<Settings, "values" | "update"
     check: () => {},
     rows: (agent) => settings.values.agentPreferences?.[agent]?.env ?? [],
     save: (agent, rows) => {
-      const preferences = settings.values.agentPreferences ?? {};
-      settings.update("person", {
-        agentPreferences: {
-          ...preferences,
-          [agent]: withVariables(preferences[agent] ?? {}, rows),
-        },
-      });
+      const agentPreferences = { ...settings.values.agentPreferences };
+      const preference = withVariables(agentPreferences[agent] ?? {}, rows);
+      if (Object.keys(preference).length) agentPreferences[agent] = preference;
+      else delete agentPreferences[agent];
+      settings.update("person", { agentPreferences });
     },
     all: () =>
       Object.entries(settings.values.agentPreferences ?? {}).map(

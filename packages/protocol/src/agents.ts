@@ -1,3 +1,4 @@
+import { acpAuthentication } from "./custom-acp.ts";
 import { agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import {
@@ -100,6 +101,7 @@ export const agentSetupSchema = z.object({
 });
 
 export const agentSchema = z.object({
+  acp: z.object({ auth: z.array(acpAuthentication).max(16) }).optional(),
   id: agentIdSchema,
   name: agentText,
   state: agentStateSchema,

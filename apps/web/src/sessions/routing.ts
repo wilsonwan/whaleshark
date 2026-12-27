@@ -391,6 +391,7 @@ export function routed(
         return Promise.resolve(staleReset);
       return call(machine, (source) => source.spendReset(params));
     },
+    changeAcp: (machine, change) => call(machine, (s) => s.changeAcp(change)),
     listAgents: (machine, fresh) => call(machine, (s) => s.listAgents(fresh)),
     listModels: (machine, ...args) => call(machine, (s) => s.listModels(...args)),
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
@@ -512,6 +513,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     usageReport: (params) => source.usageReport(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
+    changeAcp: (change) => source.changeAcp(machine, change),
     listAgents: (fresh) => source.listAgents(machine, fresh),
     listModels: (...args) => source.listModels(machine, ...args),
     upload: (...args) => source.upload(machine, ...args),

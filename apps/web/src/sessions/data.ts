@@ -8,6 +8,8 @@ import type {
   QuoteLink,
   ChangedEntries,
   ModelsRefresh,
+  AcpChange,
+  AcpResult,
   Agent as ProtocolAgent,
   ArchiveAfterMerge,
   BranchNamingChoice,
@@ -366,6 +368,7 @@ export interface ForgeSignInSource {
 }
 
 export interface Agent {
+  acp?: ProtocolAgent["acp"];
   canWriteTitles?: boolean;
   tools?: boolean;
   setup?: ProtocolAgent["setup"];
@@ -868,6 +871,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     Neither changes the source's sessions itself: the new session
     reaches the UI through a change, as every change does.
   */
+  changeAcp: (...args: [...T, AcpChange]) => Promise<Outcome<AcpResult>>;
   listAgents: (...args: [...T, fresh?: boolean]) => Promise<Outcome<readonly Agent[]>>;
   startSession: (request: StartRequest) => Promise<StartOutcome>;
 }

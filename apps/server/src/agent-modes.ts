@@ -38,19 +38,21 @@ export function checkAdapterModes(adapters: readonly AgentAdapter[]): void {
 }
 
 export class AgentModes {
-  #declared = new Map<string, readonly OfferedMode[]>();
+  #adapters: readonly AgentAdapter[];
   #refused = new Map<string, Set<PermissionMode>>();
   #log: (line: string) => void;
 
   constructor(adapters: readonly AgentAdapter[], log: (line: string) => void) {
     this.#log = log;
-    for (const adapter of adapters) this.#declared.set(adapter.id, adapter.permissionModes);
+    this.#adapters = adapters;
   }
 
   /** The modes the agent offers now, in ladder order. None for an agent the server lacks. */
   offered(agentId: string): OfferedMode[] {
     const refused = this.#refused.get(agentId);
-    return (this.#declared.get(agentId) ?? []).filter((offer) => !refused?.has(offer.mode));
+    return (this.#adapters.find((a) => a.id === agentId)?.permissionModes ?? []).filter(
+      (offer) => !refused?.has(offer.mode),
+    );
   }
 
   offers(agentId: string, mode: PermissionMode): boolean {

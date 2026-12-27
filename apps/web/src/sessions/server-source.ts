@@ -252,6 +252,7 @@ function sessionOf(
 type ListedAgent = Result<"agents.list">["agents"][number];
 
 function agentOf({
+  acp,
   id,
   name,
   state,
@@ -265,6 +266,7 @@ function agentOf({
   capabilities,
 }: ListedAgent): Agent {
   return {
+    ...(acp && { acp }),
     id,
     name,
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
@@ -2479,6 +2481,13 @@ export function createServerSource(
     usageReport: (params) => call("usage.report", params, (result) => result),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
+    changeAcp: (change) =>
+      call(
+        "agents.acp",
+        change,
+        (result) => result,
+        change.action === "registry" ? undefined : 150_000,
+      ),
     listAgents,
     currentMcp,
     scanMcp: (target) => discover(target, "mcp.scanImports", {}),

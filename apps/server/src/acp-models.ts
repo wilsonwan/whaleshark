@@ -52,11 +52,23 @@ export function label(value: unknown, limit: number, clean: TextCleaner) {
   return typeof value === "string" && value ? clean.line(value, limit) : null;
 }
 
-export function modelOptions(answer: unknown, clean: TextCleaner) {
-  if (!isObject(answer) || !Array.isArray(answer.configOptions)) return;
-  const model = selector(answer.configOptions, "model");
-  const level = selector(answer.configOptions, "thought_level");
+export function modelOptions(answer: unknown, clean: TextCleaner, legacy = false) {
+  if (!isObject(answer)) return;
+  const config = Array.isArray(answer.configOptions) ? answer.configOptions : [];
+  const selected = selector(config, "model");
+  const state = legacy && isObject(answer.models) ? answer.models : undefined;
+  const model =
+    selected === undefined && state && Array.isArray(state.availableModels)
+      ? {
+          id: null,
+          current: state.currentModelId,
+          options: state.availableModels
+            .filter(isObject)
+            .map((row) => ({ ...row, value: row.modelId })),
+        }
+      : selected;
   if (!model) return;
+  const level = model.id === null ? undefined : selector(config, "thought_level");
   const levels: ThinkingLevel[] = [];
   if (level)
     for (const entry of entries(level.options)) {
@@ -157,7 +169,16 @@ export class AcpModels {
   }
 
   observe(answer: unknown, fresh = false) {
-    const state = modelOptions(answer, this.#clean);
+    const state = modelOptions(answer, this.#clean, this.#hooks.custom);
+    if (
+      !fresh &&
+      this.#state?.modelId === null &&
+      isObject(answer) &&
+      !("models" in answer) &&
+      Array.isArray(answer.configOptions) &&
+      selector(answer.configOptions, "model") === undefined
+    )
+      return;
     this.#state = state;
     if (fresh) this.#initial = effective(state);
     const model = state?.current;
@@ -166,15 +187,28 @@ export class AcpModels {
   }
 
   conversationDefaults(path: string, reference: string, fresh: boolean) {
-    if (fresh) {
-      writeJsonFile(path, { reference, initial: this.#initial });
+    const saved = fresh ? undefined : readJsonFile(path);
+    if (fresh || (this.#hooks.custom && saved === undefined)) {
+      this.#initial = effective(this.#state);
+      if (this.#initial) writeJsonFile(path, { reference, initial: this.#initial });
       return;
     }
-    const saved = readJsonFile(path);
     if (!isObject(saved) || saved.reference !== reference || !isObject(saved.initial)) return;
     const model = modelIdSchema.safeParse(saved.initial.model);
     const level = thinkingLevelIdSchema.nullable().safeParse(saved.initial.level);
-    if (model.success && level.success) this.#initial = { model: model.data, level: level.data };
+    if (!model.success || !level.success) return;
+    const current = this.#state?.current;
+    if (
+      this.#hooks.custom &&
+      (!this.#state?.models.some((row) => row.id === model.data) ||
+        (current?.id === model.data &&
+          level.data !== null &&
+          !current.thinkingLevels.some((item) => item.id === level.data)))
+    ) {
+      this.#initial = effective(this.#state);
+      return;
+    }
+    this.#initial = { model: model.data, level: level.data };
   }
 
   async change(
@@ -211,6 +245,22 @@ export class AcpModels {
       !thinkingLevelIdSchema.safeParse(level).success
     )
       return refused;
+    if (this.#state.modelId === null) {
+      if (level !== null) return refused;
+      if (prior.model === target) return { outcome: "switched" };
+      try {
+        await link.request("session/set_model", { sessionId, modelId: target }, 9000);
+        const models = this.#state.models.map((row) => ({ ...row, default: row.id === target }));
+        const current = models.find((row) => row.default);
+        this.#state = { ...this.#state, models, current };
+        this.#show(target, current?.name);
+        return { outcome: "switched" };
+      } catch (error) {
+        if (error instanceof RequestError) return refused;
+        fail();
+        return failed;
+      }
+    }
     let wrote = false;
     let uncertain = false;
     const write = async (
@@ -273,7 +323,7 @@ export class AcpModels {
     };
     const apply = async (id: string, thinking: string | null | undefined) => {
       const state = this.#state;
-      if (!state) return false;
+      if (!state || state.modelId === null) return false;
       const changed = state.current?.id !== id;
       if (
         changed &&

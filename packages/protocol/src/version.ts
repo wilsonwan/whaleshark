@@ -70,6 +70,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
+export const customAcpFeature = "custom-acp";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeSinceLookFeature = "forge-since-look";
@@ -237,6 +238,7 @@ export const supportedFeatures: readonly string[] = [
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
+  customAcpFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
 ];
@@ -389,6 +391,7 @@ export const androidAppName = "whaleshark-android";
  * shared for use, with the client method `browser.film`.
  */
 export const serverFeatures: readonly string[] = [
+  customAcpFeature,
   agentDesktopsFeature,
   desktopControlFeature,
   desktopVideoFeature,

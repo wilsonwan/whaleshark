@@ -227,6 +227,8 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     }),
     name,
     permissionModes: offeredModes(hooks),
+    ...(hooks.sessionModelDefaults &&
+      (hooks.custom || hooks.id === "copilot") && { sessionModelDefaults: true }),
     reopenMode: hooks.reopenMode,
     skills: hooks.skills,
     capabilities: {
@@ -384,6 +386,9 @@ class AcpSession implements AdapterSession {
   #agent: AgentProcess | undefined;
   #sessionId: string | undefined;
   #facts: AgentFacts = noFacts;
+  get canResume() {
+    return this.#facts.load || this.#facts.resume;
+  }
   #evidence?: AcpOpening;
   readonly #modes: AcpModes;
   readonly #requests: AcpRequests;
@@ -611,6 +616,7 @@ class AcpSession implements AdapterSession {
       this.#sessionId,
       (answer) =>
         (!this.#hooks.sessionModelDefaults ||
+          this.#hooks.custom ||
           !!this.#hooks.opening ||
           currentMode(answer) !== undefined) &&
         !this.#modes.update({ ...answer, sessionUpdate: "config_option_update" }) &&
@@ -864,6 +870,8 @@ class AcpSession implements AdapterSession {
         this.#open.report({ type: "mode-refused", mode, text: result.text });
       throw new AcpFailure(result.text);
     }
+    if (this.#hooks.custom && !this.#hooks.models && this.#open.model !== null)
+      throw new AcpFailure(acpTexts.modelRefused(name));
     if (
       this.#hooks.models &&
       ((!fresh && this.#models.resetOnResume) ||
@@ -1011,7 +1019,7 @@ class AcpSession implements AdapterSession {
       : this.#facts.load
         ? "session/load"
         : undefined;
-    if (method === undefined) {
+    if (method === undefined && (!this.#hooks.custom || reference !== undefined)) {
       this.#open.log(`${this.#hooks.id} in session ${id} advertises neither resume nor load`);
       throw new AcpFailure(acpTexts.noResume(name));
     }
@@ -1038,7 +1046,7 @@ class AcpSession implements AdapterSession {
     if (replaying) link.startReplay();
     let answered: Answered;
     try {
-      answered = await this.#ask(method, { sessionId: reference, ...params }, limit);
+      answered = await this.#ask(method!, { sessionId: reference, ...params }, limit);
     } finally {
       if (replaying) link.finishReplay();
     }
@@ -1130,7 +1138,12 @@ class AcpSession implements AdapterSession {
     if (link === undefined || sessionId === undefined) return;
     this.#phase = { type: "prompting", cancelSent: false };
     if (this.#hooks.reportsCost || this.#hooks.promptUsage)
-      this.#mapping.startUsage(sessionId, this.#open, this.#hooks.promptUsage);
+      this.#mapping.startUsage(
+        sessionId,
+        this.#open,
+        this.#hooks.promptUsage,
+        this.#hooks.reportsCost,
+      );
     this.#prompted = true;
     this.#answered = false;
     this.#steering =

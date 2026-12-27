@@ -3,6 +3,26 @@
 Whaleshark does not contain an agent. It runs the ones you install: Claude Code, Codex, Antigravity,
 Pi, OpenCode, GitHub Copilot CLI and Grok Build. Each has its own account, price and limits.
 
+## Add an ACP agent
+
+In **Settings**, open **Agents** and press **Add agent**. Choose the computer where you want
+it to run. Search the ACP registry, or choose **Use your own command**. Enter the program name
+or its full path. Put each argument on a separate line, without quotes. Enter secret environment
+variables as `NAME=value`, one per line.
+
+Check the command and any variables supplied by the registry before you press **Add**.
+The program runs with your access to that computer. Open the entry to sign in if needed.
+You can now choose it for a new session.
+
+If the program has no recognised permission modes, **Auto** means it decides when to ask.
+A program that cannot reopen conversations needs a new session after it stops.
+If a program stops offering models, choose **Agent's default** to clear a saved model.
+Stop any running turns before removing a program.
+
+The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
+browse the last saved list. Open **Add agent** again to see newer versions and check the command
+before you press **Update**. Automatic updates skip these entries. **Remove** leaves your conversations readable.
+
 ## Install and sign in
 
 Open **Settings**, then **Agents**. With more than one computer, choose one at the top. Each has its

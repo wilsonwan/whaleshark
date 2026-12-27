@@ -78,14 +78,16 @@ export class AgentModels {
    * whose listing failed, and `timed_out` for a listing that passed 30 seconds.
    */
   async list(adapter: AgentAdapter, refresh?: ModelsRefresh): Promise<AgentModel[]> {
-    if (!adapter.capabilities.models) {
+    const inspect = adapter.dynamicModels && refresh === "now";
+    if (!adapter.capabilities.models && !inspect) {
       throw new MethodError(
         errorCode.unsupported,
         `The agent ${quote(adapter.id, 64)} offers no choice of model`,
       );
     }
     const check = await this.#options.check(adapter);
-    if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
+    if (check.state !== "ready" && !(inspect && check.state === "signed-out"))
+      throw new MethodError(errorCode.agentUnavailable, check.message);
     return withAddedModels(
       await this.#listing(adapter, refresh),
       this.#options.added?.(adapter.id) ?? [],
@@ -144,7 +146,7 @@ export class AgentModels {
       return Promise.resolve(kept.models);
     const running = this.#running.get(adapter.id);
     if (running) return running;
-    const next = this.#run(adapter);
+    const next = this.#run(adapter, refresh === "now");
     this.#running.set(adapter.id, next);
     const ended = () => {
       if (this.#running.get(adapter.id) !== next) return false;
@@ -154,12 +156,13 @@ export class AgentModels {
       if (!ended()) return;
       this.#kept.set(adapter.id, { models, listed: clock.now() });
       const { added, noModels } = this.#options;
-      if (!models.length && !added?.(adapter.id).length) noModels?.(adapter.id);
+      if (!adapter.dynamicModels && !models.length && !added?.(adapter.id).length)
+        noModels?.(adapter.id);
     }, ended);
     return next;
   }
 
-  async #run(adapter: AgentAdapter): Promise<AgentModel[]> {
+  async #run(adapter: AgentAdapter, refresh: boolean): Promise<AgentModel[]> {
     const { clock, environment, variables, log } = this.#options;
     const controller = new AbortController();
     let timer: unknown;
@@ -170,7 +173,10 @@ export class AgentModels {
     const listing = (async () => {
       const run = agentEnvironment(await environment(), adapter.id, variables);
       scrub = run.scrub;
-      return adapter.listModels({ env: run.env, clean: run.clean, signal: controller.signal });
+      return adapter.listModels(
+        { env: run.env, clean: run.clean, signal: controller.signal },
+        refresh,
+      );
     })();
     try {
       const reported = await Promise.race([listing, timedOut]);

@@ -44,26 +44,34 @@ export async function listAcpModels(
     async ({ answer, sessionId, ask }) => {
       const state = modelOptions(answer, options.clean);
       if (!state) throw new Error(listingFailure);
-      if (hooks.inspectLevels) {
-        for (const model of state.models) {
-          if (model.default) continue;
-          const selected = modelOptions(
-            await ask("session/set_config_option", {
-              sessionId,
-              configId: state.modelId,
-              value: model.id,
-            }),
-            options.clean,
-          );
-          if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
-            throw new Error(listingFailure);
-          model.thinkingLevels = selected.current.thinkingLevels;
-          model.defaultThinkingLevel = selected.current.defaultThinkingLevel;
-        }
-      }
+      if (hooks.inspectLevels) await inspectLevels(state, sessionId, ask, options.clean);
       return state.models;
     },
   );
+}
+
+export async function inspectLevels(
+  state: NonNullable<ReturnType<typeof modelOptions>>,
+  sessionId: string,
+  ask: TemporarySession["ask"],
+  clean: CheckOptions["clean"],
+) {
+  if (state.modelId === null) return;
+  for (const model of state.models) {
+    if (model.default) continue;
+    const selected = modelOptions(
+      await ask("session/set_config_option", {
+        sessionId,
+        configId: state.modelId,
+        value: model.id,
+      }),
+      clean,
+    );
+    if (!selected || selected.modelId !== state.modelId || selected.current?.id !== model.id)
+      throw new Error(listingFailure);
+    model.thinkingLevels = selected.current.thinkingLevels;
+    model.defaultThinkingLevel = selected.current.defaultThinkingLevel;
+  }
 }
 
 interface TemporarySession {
@@ -87,7 +95,14 @@ export async function isolatedAcp<T>(
   validate: (result: unknown) => AgentFacts,
   work:
     | ((session: TemporarySession) => Promise<T>)
-    | { initialized: (reply: unknown, ask: TemporarySession["ask"]) => Promise<T> },
+    | {
+        initialized: (
+          reply: unknown,
+          ask: TemporarySession["ask"],
+          folder: string,
+          facts: AgentFacts,
+        ) => Promise<T>;
+      },
   title?: TitleProcess,
 ) {
   const { env, signal } = options;
@@ -96,7 +111,7 @@ export async function isolatedAcp<T>(
     : typeof work === "function"
       ? listingFailure
       : sessionlessFailure;
-  const deadline = title ? Infinity : clock.now() + 20_000;
+  const deadline = title ? Infinity : clock.now() + (hooks.custom ? 120_000 : 20_000);
   let agent: AgentProcess | undefined;
   let folder: string | undefined;
   let pid: number | undefined;
@@ -149,7 +164,7 @@ export async function isolatedAcp<T>(
     return link.request(
       method,
       params,
-      method === "session/prompt" ? undefined : Math.min(remaining, 10_000),
+      method === "session/prompt" ? undefined : Math.min(remaining, hooks.custom ? 90_000 : 10_000),
     );
   };
   try {
@@ -186,7 +201,7 @@ export async function isolatedAcp<T>(
     if (typeof work !== "function") {
       await link.settled();
       if (decision || signal.aborted) throw new Error(failed);
-      return await work.initialized(reply, ask);
+      return await work.initialized(reply, ask, folder, facts);
     }
     const deletion = (!title || hooks.titleDelete) && facts.sessionCapabilities.includes("delete");
     const forget = title && hooks.titleDelete ? undefined : hooks.forget;

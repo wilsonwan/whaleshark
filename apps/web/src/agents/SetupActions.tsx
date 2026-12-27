@@ -12,7 +12,7 @@ import type { Selection } from "./SetupDialog";
 
 export function checkAgent(setups: Setups, agent: Agent) {
   listAgents(setups.source, true, true);
-  if (agent.capabilities.models) listModels(setups.source, agent.id, "now");
+  if (agent.capabilities.models || agent.acp) void listModels(setups.source, agent.id, "now");
 }
 
 export function InstallState({ words }: { words: string }) {

@@ -36,6 +36,8 @@ export interface AgentInstall {
 export type AdapterCapabilities = Omit<AgentCapabilities, "sideChat">;
 
 export interface AgentAdapter {
+  readonly dynamicModels?: boolean;
+  readonly sessionModelDefaults?: boolean;
   readonly setup?: {
     install?: AgentInstall;
     signIn?: {
@@ -94,7 +96,7 @@ export interface AgentAdapter {
    * no model usage. The server calls it only for an adapter whose capabilities have `models`, and
    * aborts the signal after 30 seconds.
    */
-  listModels(options: CheckOptions): Promise<readonly ReportedModel[]>;
+  listModels(options: CheckOptions, refresh?: boolean): Promise<readonly ReportedModel[]>;
   /** An id the agent accepts for its own default and `listModels` leaves out. */
   readonly defaultModelAlias?: string;
   /** No saved conversation, sign-in, MCP or model use. Reject with a safe diagnostic for people. */
@@ -326,6 +328,7 @@ export function letsThrough(mode: PermissionMode): boolean {
 }
 
 export interface AdapterSession {
+  readonly canResume?: boolean;
   /** A session shutting down that must be replaced before another turn. */
   readonly closing?: boolean;
   /** Resolves when a previous Stop has ended background work or shut down the process. */

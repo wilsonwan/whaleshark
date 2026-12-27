@@ -1,3 +1,4 @@
+import { customAcpMethods } from "./custom-acp.ts";
 import { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
 import { mediaMethods } from "./media.ts";
@@ -299,6 +300,7 @@ export const methods = {
   "browser.filmEnded": browserFilmEnded,
   ...mcpMethods,
   ...agentVariableMethods,
+  ...customAcpMethods,
   ...projectVariableMethods,
   ...projectRemovalMethods,
   ...favoritesMethods,
