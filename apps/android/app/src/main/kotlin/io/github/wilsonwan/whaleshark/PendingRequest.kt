@@ -302,8 +302,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         answers.forget(saved)
         instead.forget()
         if (taken && summary.kind == "question") machine.drafts.markHandled(saved)
-        if (!taken && !composer.files.answers(summary.id))
-            machine.returnWords(saved, summary.kind, words, chips)
+        if (!taken) machine.returnWords(saved, summary.kind, words, chips)
     }
 
     private fun current(connection: Connected): Boolean {
@@ -409,14 +408,19 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         return true
     }
 
-    fun finish(connection: Connected, sent: SessionResult<Unit>?, notify: Boolean = true) {
+    fun finish(
+        connection: Connected,
+        sent: SessionResult<Unit>?,
+        notify: Boolean = true,
+        wordsTaken: Boolean = sent is SessionResult.Success,
+    ) {
         busy = false
         if (sent is SessionResult.Success) composer.noteAnswered()
-        if (endsLater) end(taken = sent is SessionResult.Success)
+        if (endsLater) end(taken = wordsTaken)
         if (composer.request !== this || closed) return
         when (sent) {
             null -> Unit
-            is SessionResult.Success -> close(notify, taken = true)
+            is SessionResult.Success -> close(notify, taken = wordsTaken)
             is SessionResult.Failure -> {
                 val missingFile =
                     sent.code == ErrorCodes.NOT_FOUND &&
@@ -433,7 +437,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     } else if (summary.kind == "secret") {
                         if (ended) ENDED_REQUEST else "The answer could not be sent."
                     } else sent.message
-                if (ended) close(notify)
+                if (ended) close(notify, taken = wordsTaken)
             }
         }
     }

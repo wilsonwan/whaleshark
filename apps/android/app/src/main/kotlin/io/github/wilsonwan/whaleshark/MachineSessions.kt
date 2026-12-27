@@ -311,14 +311,12 @@ internal class MachineSessions(
                     val removed = known != null && known != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
                         controls.request?.let { old ->
+                            controls.request = null
                             if (summary != null) controls.files.carry(old, summary)
-                        }
-                        controls.request?.let { old ->
                             old.leave(ended = epoch != null && summary?.id != old.summary.id)
                         }
                         if (summary != null && controls.failure == ENDED_REQUEST)
                             controls.failure = null
-                        controls.request = null
                     }
                     removed
                 }

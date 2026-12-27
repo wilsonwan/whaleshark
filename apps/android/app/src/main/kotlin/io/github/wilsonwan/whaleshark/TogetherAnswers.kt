@@ -78,26 +78,25 @@ internal class TogetherAnswers(private val composer: ComposerState) {
                 if (inOrder && first.all { given[files[it].id]?.taken == true })
                     give(files.lastIndex)
             } finally {
-                settle(connection)
+                settle(connection, request)
             }
         }
     }
 
-    /** Whether the answer to [request] has arrived or is on its way. */
-    fun answers(request: String) =
-        given[request]?.taken == true || asking != null && sent.any { it.id == request }
-
-    private fun settle(connection: Connected) {
-        val left = sent.filter { given[it.id]?.taken != true }
+    private fun settle(connection: Connected, first: PendingRequest) {
+        val left = sent.firstOrNull { given[it.id]?.taken != true }
+        val wordsTaken = given[sent.last().id]?.result is SessionResult.Success
         val request = composer.request
-        if (left.isEmpty()) composer.noteAnswered()
-        val first = asking?.takeIf { it !== request }
+        val pending =
+            request?.summary
+                ?: composer.session()?.takeIf { it.state == SessionState.NEEDS_YOU }?.request
+        if (left == null) composer.noteAnswered()
         asking = null
+        if (left != null && request?.closed != true && sent.any { it.id == pending?.id })
+            carry(first, left.request)
         sent = emptyList()
-        first?.finish(connection, given[first.summary.id]?.result)
-        if (request == null) return
-        left.firstOrNull()?.let { carry(request, it.request) }
-        if (given[request.summary.id] == null) request.finish(connection, null) else arrive(request)
+        first.finish(connection, given[first.summary.id]?.result, wordsTaken = wordsTaken)
+        if (request != null && request !== first) arrive(request)
     }
 
     /** Gives a request that now stands first what became of it while it stood beside another. */
@@ -108,10 +107,13 @@ internal class TogetherAnswers(private val composer: ComposerState) {
 
     /** Keeps the words of what to do instead when another of the files shown now stands first. */
     fun carry(from: PendingRequest, to: SessionRequest) {
+        if (from === asking) return
         if (from.summary.id == to.id || from.summary.id !in shown || to.id !in shown) return
         val words = from.instead.draft
         if (words.text.isBlank()) return
         machine.drafts[DraftKey(machine.machineId, composer.id, to.id)] = words
         from.instead.forget()
+        if (composer.request == null && !composer.shown)
+            composer.request = PendingRequest(composer, to)
     }
 }
