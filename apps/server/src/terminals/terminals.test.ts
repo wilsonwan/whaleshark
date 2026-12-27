@@ -581,6 +581,27 @@ test("an adopted shell without a reported pid is identified by its terminal mark
   }
 });
 
+test("only the retry survives restart when a user terminal answers late", async () => {
+  const clock = { ...systemSessionClock };
+  const module = start(undefined, clock);
+  const size = { cols: 80, rows: 24 };
+  await module.create({ project: "p" }, size, "user");
+  const target = { session: "s" };
+  vi.spyOn(clock, "setTimeout").mockImplementationOnce((fn) => {
+    queueMicrotask(fn);
+    return undefined;
+  });
+  await expect(module.create(target, size, "user")).rejects.toMatchObject({
+    code: errorCode.terminalsUnavailable,
+  });
+  const retry = await module.create(target, size, "user");
+  await module.read(retry.id, 1);
+  module.stop();
+  const next = start(join(root, "bin", "test-shell"));
+  await next.settled();
+  expect(next.list(target)).toMatchObject([{ id: retry.id }]);
+});
+
 test("a saved command that answers late is announced and reused on retry", async () => {
   const clock = { ...systemSessionClock };
   const module = start(undefined, clock);
