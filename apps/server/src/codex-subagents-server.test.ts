@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { releaseFileName, subagentOutput, subagentSecretText } from "./codex-stand-in-scripts.ts";
+import { WorkWatch } from "./self-update/work.ts";
 import type { ServerProcess } from "./test-support.ts";
 import {
   addProject,
@@ -12,6 +13,7 @@ import {
   home,
   known,
   refusal,
+  socketPath,
   start,
   startSession,
   stop,
@@ -104,12 +106,21 @@ test("failure and closure settle independently and a late report cannot change t
   expect(JSON.stringify(client.events) + log()).not.toContain("private child failure");
 });
 
-test("an idle child's later figures and end reach a reconnected client on the same item", async () => {
-  const { play, children, release, stopChild, session } = await open();
+test("an update waits for a child that outlives its turn", async ({ onTestFinished }) => {
+  const { client, play, children, release, stopChild, session } = await open();
+  const watch = new WorkWatch(socketPath);
+  onTestFinished(() => watch.close());
+  const background = async () => (await entityData(client, "session", session)).background ?? [];
   expect(await play("subagent-after-turn")).toBe("done");
   const first = (await children())[0]!;
   expect(first.status).toBe("running");
   expect(await stopChild(first.id)).toMatchObject({ code: errorCode.unsupported });
+  expect((await watch.look()).kind).toBe("busy");
+  const works = await background();
+  expect(works).toMatchObject([{ id: first.id, kind: "subagent", item: first.id, canStop: false }]);
+  expect(
+    await refusal(client.client.call("sessions.stopBackground", { session, id: works[0]!.id })),
+  ).toMatchObject({ code: errorCode.unsupported });
   const again = await connect();
   await again.client.call("timeline.subscribe", { session });
   release();
@@ -121,6 +132,8 @@ test("an idle child's later figures and end reach a reconnected client on the sa
     { timeout: 10000 },
   );
   expect((await children())[0]!.rev).toBeGreaterThan(first.rev);
+  expect(await background()).toEqual([]);
+  expect((await watch.look()).kind).toBe("idle");
   expect(JSON.stringify(again.events)).not.toContain("idle-child");
 });
 
@@ -144,15 +157,21 @@ test("refusing a child stop leaves both children and the parent alone until they
 });
 
 test("Codex output ending retires the idle child before the session is resumed", async () => {
-  const { play, children } = await open();
+  const { client, session, play, children } = await open();
+  expect(await play("background-keeps")).toBe("done");
   expect(await play("subagent-after-turn")).toBe("done");
   const first = (await children())[0]!;
   expect(first.status).toBe("running");
+  expect((await entityData(client, "session", session)).background).toMatchObject([
+    { kind: "command", canStop: true },
+    { kind: "subagent", item: first.id, canStop: false },
+  ]);
   expect(await play("exit")).toBe("done");
   await vi.waitFor(
     async () => expect(await children()).toMatchObject([{ id: first.id, status: "stopped" }]),
     { timeout: 10000 },
   );
+  expect(await entityData(client, "session", session)).not.toHaveProperty("background");
   expect(await play("subagent")).toBe("done");
   expect(await children()).toMatchObject([{ id: first.id, status: "stopped" }, { status: "done" }]);
 });

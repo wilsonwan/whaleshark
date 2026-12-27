@@ -225,6 +225,9 @@ and the branch, the changes, the subagents, the pull requests and issues, how fu
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
 
+If a Codex subagent keeps working after the reply, it appears in the background list. A server
+update waits for it to finish unless you choose **Update now**.
+
 ## Follow the subagents on the phone
 
 An agent can give parts of the work to other agents, its subagents. In the conversation they are a

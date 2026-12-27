@@ -436,6 +436,7 @@ export interface BackgroundWork {
   since: number;
   /** The key of the subagent's item, where it has one. */
   subagent?: string;
+  canStop?: false;
   end?: { at: number; how: BackgroundEnd };
 }
 

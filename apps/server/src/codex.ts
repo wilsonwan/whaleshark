@@ -1116,6 +1116,8 @@ class CodexSession implements AdapterSession {
       this.stoppingBackground = this.#endBackground().finally(() => {
         this.stoppingBackground = undefined;
       });
+    if (ended || (event.type === "item-changed" && event.content.kind === "subagent"))
+      this.#background.setChildren(this.#mapping.subagents.background);
     if (ended && !stopped) void this.#background.turnEnded();
     if (this.#tools?.output) this.#tools.output.report(event, this.#open.report);
     else this.#open.report(event);

@@ -656,6 +656,91 @@ test("the turn summary alone finishes an activity and replay cannot reopen it", 
   expect(h.revisions()).toHaveLength(2);
 });
 
+test("an announced child with a confirmed turn keeps running after its parent finishes", () => {
+  const h = setup();
+  activity(h, "worker");
+  h.start("worker");
+  const { key } = h.latest();
+  h.finish();
+  expect(h.latest().content.status).toBe("running");
+  expect(h.mapping.subagents.background).toMatchObject([{ subagent: key }]);
+  summary(h);
+  expect(h.latest()).toMatchObject({ key, content: { status: "done", result: "OK" } });
+  expect(h.mapping.subagents.background).toEqual([]);
+});
+
+test("a late completion announcement ends only the run from its parent turn", () => {
+  const h = setup();
+  activity(h, "worker");
+  h.start("worker");
+  const { key } = h.latest();
+  h.finish();
+  activity(h, "worker", "completed");
+  expect(h.latest()).toMatchObject({ key, content: { status: "done" } });
+  expect(h.mapping.subagents.background).toEqual([]);
+
+  h.next("next");
+  h.start("worker", "second");
+  h.finish();
+  activity(h, "worker", "completed");
+  expect(h.latest().content.status).toBe("running");
+  expect(h.mapping.subagents.background).toHaveLength(1);
+  activity(h, "worker", "completed", {}, "next");
+  expect(h.latest().content.status).toBe("done");
+});
+
+test("a child restarted between turns keeps its root for a late completion", () => {
+  const h = setup();
+  activity(h, "worker");
+  h.start("worker", "first");
+  h.end("worker", "completed", "first");
+  h.finish();
+  h.notify("turn/started", {
+    threadId: "worker",
+    turn: { id: "second", rootTurnId: "turn", status: "inProgress" },
+  });
+  activity(h, "worker", "completed");
+  expect(h.mapping.subagents.background).toHaveLength(1);
+  activity(h, "worker", "completed", { id: "subagent-completed-second" });
+  expect(h.latest().content.status).toBe("done");
+  expect(h.mapping.subagents.background).toEqual([]);
+});
+
+test("a completion before the child start leaves a later run working", () => {
+  const h = setup();
+  activity(h, "worker");
+  activity(h, "worker", "completed", { id: "subagent-completed-first" });
+  const first = h.latest();
+  h.start("worker", "second");
+  const second = h.latest();
+  expect(second.content.status).toBe("running");
+  expect(second.key).not.toBe(first.key);
+  h.start("worker", "first");
+  h.finish();
+  expect(h.mapping.subagents.background).toMatchObject([{ subagent: second.key }]);
+});
+
+test.each(["before", "after"])(
+  "a reused child needs its own completion %s the parent finishes",
+  (when) => {
+    const h = setup();
+    activity(h, "worker");
+    h.start("worker", "first");
+    h.end("worker", "completed", "first");
+    h.start("worker", "second");
+    const { key } = h.latest();
+    if (when === "after") h.finish();
+    activity(h, "worker", "completed", { id: "subagent-completed-first" });
+    expect(h.latest().content.status).toBe("running");
+    activity(h, "worker", "completed");
+    expect(h.latest().content.status).toBe("running");
+    if (when === "after") expect(h.mapping.subagents.background).toMatchObject([{ subagent: key }]);
+    activity(h, "worker", "completed", { id: "subagent-completed-second" });
+    expect(h.latest()).toMatchObject({ key, content: { status: "done" } });
+    expect(h.mapping.subagents.background).toEqual([]);
+  },
+);
+
 test("a completion announcement settles immediately and an unfinished activity stops at parent end", () => {
   const h = setup();
   activity(h, "one");

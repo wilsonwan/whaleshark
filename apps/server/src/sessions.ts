@@ -1193,21 +1193,20 @@ export class Sessions implements ToolSessions {
   }: ParsedParams<"sessions.stopBackground">): Promise<Result<"sessions.stopBackground">> {
     this.checkComputerMove(session);
     const live = this.#get(session);
-    const key = live.background.runningKey(id);
+    const entry = live.background.runningEntry(id);
     const { adapter } = live;
-    if (key === undefined || !adapter)
-      throw new MethodError(errorCode.invalidParams, "It no longer runs");
-    if (!adapter.stopBackground)
+    if (!entry || !adapter) throw new MethodError(errorCode.invalidParams, "It no longer runs");
+    if (!entry.canStop || !adapter.stopBackground)
       throw new MethodError(errorCode.unsupported, "This agent cannot stop it alone");
     const deadline = this.#deadline();
     try {
-      const result = await Promise.race([deadline.expired, adapter.stopBackground(key)]);
+      const result = await Promise.race([deadline.expired, adapter.stopBackground(entry.key)]);
       if (result === "timed-out")
         throw new MethodError(
           errorCode.timedOut,
           "The agent did not confirm the stop within 10 seconds",
         );
-      if (result.outcome === "failed" && live.background.runningKey(id) !== undefined) {
+      if (result.outcome === "failed" && live.background.runningEntry(id) !== undefined) {
         const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
         throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
       }
