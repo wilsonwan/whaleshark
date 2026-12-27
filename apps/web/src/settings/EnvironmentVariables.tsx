@@ -7,7 +7,8 @@ import {
 } from "@whaleshark/protocol";
 import { useId, useState, type FormEvent } from "react";
 import { plainText } from "../git";
-import type { Outcome } from "../sessions";
+import { useSource, type Outcome } from "../sessions";
+import { useEditingComputer } from "./editing";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -68,6 +69,13 @@ export function EnvironmentVariables({
   ) => Promise<Outcome<void | "replaced">>;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const source = useSource();
+  const original = draft?.editing;
+  const changed =
+    draft &&
+    (draft.name !== (original?.name ?? "") ||
+      draft.value !== (original && "value" in original ? original.value : ""));
+  useEditingComputer(changed ? source : null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [saved, setSaved] = useState(true);

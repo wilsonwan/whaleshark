@@ -1,21 +1,31 @@
 import { useId, useState, type FormEvent } from "react";
-import type { Agent, Model } from "../sessions";
+import { useSource, type Agent, type Model } from "../sessions";
+import { useEditingComputer } from "../settings";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 
+export function useModelDraft() {
+  const [id, setId] = useState("");
+  const [name, setName] = useState("");
+  const source = useSource();
+  useEditingComputer(id || name ? source : null);
+  return { id, setId, name, setName };
+}
+
 export function AddModel({
+  draft,
   agent,
   models,
   locked,
   add,
 }: {
+  draft: ReturnType<typeof useModelDraft>;
   agent: Agent;
   models: readonly Model[];
   locked: boolean;
   add: (id: string, name: string) => string | Promise<boolean>;
 }) {
-  const [id, setId] = useState("");
-  const [name, setName] = useState("");
+  const { id, setId, name, setName } = draft;
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
   async function submit(event: FormEvent) {

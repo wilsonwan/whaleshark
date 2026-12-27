@@ -1460,6 +1460,7 @@ describe("the agents of several computers", () => {
 
   async function start({
     away = false,
+    remoteFirst = false,
     updates = false,
     both = false,
     own = false,
@@ -1470,7 +1471,7 @@ describe("the agents of several computers", () => {
       connectedState(
         1,
         "1",
-        both ? ["agent-updates", "quick-replies", "changed-quick-replies"] : [],
+        both ? ["agent-updates", "quick-replies", "changed-quick-replies"] : ["custom-acp"],
       ),
       {
         name: "desk",
@@ -1479,7 +1480,8 @@ describe("the agents of several computers", () => {
     const state = away
       ? ({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId } as const)
       : connectedState(1, "1", updates || both ? ["agent-updates"] : [], forgeId);
-    const machines = fakeMachines([local, sshSummary(forgeId, long, undefined, { state })]);
+    const remote = sshSummary(forgeId, long, undefined, { state });
+    const machines = fakeMachines(remoteFirst ? [remote, local] : [local, remote]);
     const a = fakeServer(local.state);
     const b = fakeServer(state);
     machines.part.server = (id) => (id === "local" ? a.server : b.server);
@@ -1505,7 +1507,7 @@ describe("the agents of several computers", () => {
                   data: {
                     ...sampleSettings,
                     updateAgents: fake === a,
-                    onlyHere: own && fake === b ? ["agentPreferences"] : [],
+                    onlyHere: own && (away || fake === b) ? ["agentPreferences"] : [],
                     newSessionAgent:
                       different && fake === a
                         ? { agent: "future", model: null, thinkingLevel: null, fast: false }
@@ -1935,6 +1937,213 @@ describe("the agents of several computers", () => {
     expect(button("Use the shared value on " + long)).toBeTruthy();
   });
 
+  test.each([false, true])(
+    "a draft model reaches both computers after reconnect (remote first: %s)",
+    async (remoteFirst) => {
+      const { user, a, b, listed } = await start({ both: true, away: true, remoteFirst });
+      await listed([capable], remoteFirst);
+      if (!remoteFirst) await user.click(button("Future"));
+      const field = () => screen.getByLabelText<HTMLInputElement>("Model id for Future");
+      await user.type(await screen.findByLabelText("Model id for Future"), "new-model");
+      await reconnect(b);
+      await waitFor(() => expect(b.waiting()).toContain("agents.list"));
+      await act(async () => b.replyTo("agents.list", result({ agents: [capable] }, 2)));
+      expect(field().value).toBe("new-model");
+      await user.click(
+        within(screen.getByRole("form", { name: "Add a model" })).getByRole("button", {
+          name: "Add",
+        }),
+      );
+      for (const fake of [a, b]) {
+        expect(fake.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
+          agentPreferences: { future: { added: [{ id: "new-model" }] } },
+        });
+      }
+    },
+  );
+
+  test("a shared model draft follows the new source while favorites stay on each computer", async () => {
+    const key = "whaleshark.favoriteModels.local";
+    const favorite = { agent: "future", model: "first", name: "First" };
+    localStorage.setItem(key, JSON.stringify([favorite]));
+    onTestFinished(() => localStorage.removeItem(key));
+    const { user, a, b, listed } = await start({ both: true, remoteFirst: true });
+    await listed([capable]);
+    await user.click(button(/Future/));
+    await user.type(await screen.findByLabelText("Model id for Future"), "part");
+    await user.type(screen.getByLabelText("Display name, optional"), "Partial");
+    expect(b.waiting()).toContain("agents.models");
+    act(() =>
+      b.setState({ ...onLocal, machine: forgeId, state: "not-running", connectedBefore: true }),
+    );
+    await screen.findByText(`Connect to ${long} to see its agents.`);
+    const models = [
+      { id: "second", name: "Second", description: null, isDefault: false, thinkingLevels: [] },
+    ];
+    await act(async () => a.replyTo("agents.models", result({ models })));
+    await user.click(await screen.findByRole("button", { name: "Favorite Second" }));
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual([
+      favorite,
+      { agent: "future", model: "second", name: "Second" },
+    ]);
+    expect(screen.getByDisplayValue("Partial")).toBeTruthy();
+    await user.click(
+      within(screen.getByRole("form", { name: "Add a model" })).getByRole("button", {
+        name: "Add",
+      }),
+    );
+    expect(a.waiting()).toContain("settings.update");
+    expect(screen.queryByDisplayValue("part")).toBeTruthy();
+  });
+
+  test("a changed model name survives reconnect until cancelled", async () => {
+    const { user, a, b, listed } = await start({ both: true, away: true, own: true });
+    await listed([capable]);
+    await user.click(button("Future"));
+    await waitFor(() => expect(a.waiting()).toContain("agents.models"));
+    await act(async () =>
+      a.replyTo(
+        "agents.models",
+        result({
+          models: [
+            {
+              id: "mine",
+              name: "mine",
+              added: true,
+              description: null,
+              isDefault: false,
+              thinkingLevels: [],
+            },
+          ],
+        }),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Actions for mine" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await user.type(screen.getByLabelText("Name of mine"), "Fresh");
+    await reconnect(b);
+    expect(screen.queryByDisplayValue("Fresh")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Name of mine")).toBeNull();
+    await waitFor(() => expect(b.waiting()).toContain("agents.setupRuns"));
+  });
+
+  test("clearing a model draft lets the returning computer join the page", async () => {
+    const { user, b, listed } = await start({ both: true, away: true, own: true });
+    await listed([capable]);
+    await user.click(button("Future"));
+    const field = screen.getByLabelText<HTMLInputElement>("Model id for Future");
+    await user.type(field, "part");
+    await reconnect(b);
+    expect(screen.getByDisplayValue("part")).toBe(field);
+    await user.clear(field);
+    await waitFor(() => expect(b.waiting()).toContain("agents.setupRuns"));
+  });
+
+  test("sign-in keeps its link when another computer disconnects", async () => {
+    const { user, a, b, listed } = await start({ both: true, own: true });
+    await listed([{ ...target, capabilities: capable.capabilities }]);
+    await user.click(button(/Future/));
+    await user.click(button(`Sign in to Future on ${long}`));
+    await user.click(button(`Start on ${long}`));
+    const run: SetupRun = {
+      id: crypto.randomUUID(),
+      agent: target.id,
+      action: "signIn",
+      started: 5,
+      state: "running",
+      ended: null,
+      check: null,
+      exitCode: null,
+    };
+    await act(async () => b.replyTo("agents.setupStart", result({ run })));
+    act(() =>
+      b.emit({
+        kind: "event",
+        connection: 1,
+        name: "agents.setupOutput",
+        data: { run: run.id, text: "Sign in", link: "https://example.org/login" },
+      }),
+    );
+    const link = screen.getByRole("link", { name: "Open the sign-in page" });
+    act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    await screen.findByText("Connect to desk to see its agents.");
+    expect(screen.queryByRole("link", { name: "Open the sign-in page" })).toBe(link);
+    expect(button(`Stop on ${long}`).disabled).toBe(false);
+    changed(b, { ...run, state: "stopped", ended: 8 });
+    await user.keyboard("{Escape}");
+    expect(await screen.findByText("Advanced")).toBeTruthy();
+  });
+
+  test("an idle detail page follows the remaining computer", async () => {
+    const { user, b, listed } = await start({ both: true });
+    await listed([target]);
+    await user.click(button(/Future/));
+    await screen.findByText("Advanced on desk");
+    act(() =>
+      b.setState({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId }),
+    );
+    expect(await screen.findByText("Advanced")).toBeTruthy();
+  });
+
+  test("a variable being entered on desk survives another computer reconnecting", async () => {
+    const { user, b, listed } = await start({ away: true, both: true });
+    await listed([target]);
+    await user.click(button("Future"));
+    await user.click(screen.getByText("Advanced"));
+    await user.click(button("Add variable"));
+    await user.type(screen.getByLabelText("Name"), "ZONE");
+    await reconnect(b);
+    expect(screen.queryByDisplayValue("ZONE")).toBeTruthy();
+    await user.click(button("Cancel"));
+    await waitFor(() => expect(b.waiting()).toContain("agents.setupRuns"));
+  });
+
+  async function reconnect(b: ReturnType<typeof fakeServer>) {
+    act(() => b.setState(connectedState(2, "1", ["custom-acp"], forgeId)));
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () =>
+      b.subscribed(2, {
+        epoch: "e",
+        seq: 1,
+        reset: true,
+        entities: [{ kind: "settings", id: "machine", seq: 1, data: sampleSettings }],
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(`Connect to ${long} to see its agents.`)).toBeNull(),
+    );
+  }
+
+  test.each(["reconnecting", "disconnecting"])(
+    "a command being entered on desk survives another computer %s",
+    async (change) => {
+      const { user, b, listed } = await start({ away: change === "reconnecting" });
+      await listed([target]);
+      await user.click(button("Add agent"));
+      await user.click(screen.getByText("Use your own command"));
+      await user.type(screen.getByLabelText("Name"), "Pebble");
+      await user.type(screen.getByLabelText("Command"), "pebble");
+      await user.type(screen.getByLabelText("Arguments"), "--ac");
+
+      if (change === "reconnecting") await reconnect(b);
+      else {
+        act(() =>
+          b.setState({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId }),
+        );
+        await screen.findByText(`Connect to ${long} to see its agents.`);
+      }
+      expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeTruthy();
+      expect(screen.getByLabelText<HTMLInputElement>("Command").value).toBe("pebble");
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Arguments").value).toBe("--ac");
+      await user.type(screen.getByLabelText("Arguments"), "p");
+
+      await user.click(button("Continue"));
+      expect(screen.getByText("pebble --acp")).toBeTruthy();
+      expect(screen.getByText(/It runs as you on desk/)).toBeTruthy();
+    },
+  );
+
   test("one connected computer stays simple and the other gets the last choice after reconnect", async () => {
     const { user, b, listed } = await start({ both: true, away: true });
     await listed([target]);
@@ -1952,6 +2161,22 @@ describe("the agents of several computers", () => {
         updateAgents: false,
       }),
     );
+  });
+
+  test("a draft on desk survives reconnecting the requested computer", async () => {
+    const { user, listed, b } = await start({ away: true, both: true });
+    await listed([target]);
+    act(() => closeSettings());
+    act(() => openAgentSettings("future", forgeId));
+    await user.click(await screen.findByText("Advanced on desk"));
+    await user.click(button("Add variable"));
+    await user.type(screen.getByLabelText("Name"), "ZONE");
+    await reconnect(b);
+    await waitFor(() => expect(b.waiting()).toContain("agents.list"));
+    await act(async () => b.replyTo("agents.list", result({ agents: [target] }, 2)));
+    expect(await screen.findByText(`Advanced on ${long}`)).toBeTruthy();
+    const desk = within(screen.getByRole("region", { name: "desk" }));
+    expect(desk.queryByDisplayValue("ZONE")).toBeTruthy();
   });
 
   test("one that is away says so and can be connected again", async () => {

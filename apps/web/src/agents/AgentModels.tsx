@@ -18,7 +18,7 @@ import { Input } from "../ui/Input";
 import { AnchoredMenu, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/SearchSelect";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { AddModel } from "./AddModel";
+import { AddModel, useModelDraft } from "./AddModel";
 import { ModelRow, modelMark, type ModelAction } from "./ModelRow";
 import {
   hide,
@@ -90,19 +90,28 @@ function useModelsInUse(agent: Agent, models: readonly Model[], setup: AgentSetu
   }, [agent.id, models, sessions, start, startWith]);
 }
 
-export function AgentModels({
-  agent,
-  setup,
-  locked,
-  change,
-  computers,
-}: {
+interface Props {
   computers?: SettingsTarget[];
   agent: Agent;
   setup: AgentSetup;
   locked: boolean;
   change: (edit: Edit) => Promise<boolean>;
-}) {
+}
+
+export function AgentModels(props: Props) {
+  const source = useSource();
+  const draft = useModelDraft();
+  return <ComputerModels key={source.machineId} {...props} draft={draft} />;
+}
+
+function ComputerModels({
+  agent,
+  setup,
+  locked,
+  change,
+  computers,
+  draft,
+}: Props & { draft: ReturnType<typeof useModelDraft> }) {
   const source = useSource();
   const runs = canRun(agent);
   const { list, reload } = useModelList(source, agent.id, runs, "recent");
@@ -553,6 +562,7 @@ export function AgentModels({
         )}
       </AnchoredMenu>
       <AddModel
+        draft={draft}
         agent={agent}
         models={models}
         locked={locked}

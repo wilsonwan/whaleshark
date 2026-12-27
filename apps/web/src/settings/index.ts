@@ -1,3 +1,4 @@
+export { EditingComputer, useEditingComputer } from "./editing";
 export { ColourThemes } from "./ColourThemes";
 export { InStepText } from "./InStepLine";
 export { InUseNow } from "./InUseNow";

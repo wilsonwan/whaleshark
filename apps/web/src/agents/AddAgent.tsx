@@ -8,7 +8,7 @@ import { Bot } from "lucide-react";
 import { useEffect, useState } from "react";
 import { listAgents, useModelList } from "../new-session";
 import { hasFeature, useSource, type Agent, type SessionSource } from "../sessions";
-import type { SettingsTarget } from "../settings";
+import { useEditingComputer, type SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -25,7 +25,10 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
     <Dialog
       title="Add agent"
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        if (next) choose(target.machine!);
+        setOpen(next);
+      }}
       trigger={<Button variant="quiet">Add agent</Button>}
     >
       {supported.length > 1 && (
@@ -73,6 +76,7 @@ function Registry({
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [variables, setVariables] = useState("");
+  useEditingComputer(name || command || args || variables ? source : null);
   useEffect(() => {
     let active = true;
     void source.changeAcp({ action: "registry" }).then((result) => {
