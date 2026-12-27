@@ -189,6 +189,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         private set
 
     private var historyTask: Job? = null
+    private var historyStale = false
     private var retryMore = false
 
     val entries
@@ -226,7 +227,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         val returningToList = commit == null && page != null && !more && historyFailure == null
         historyFailure = null
         readingHistory = false
-        if (returningToList) return
+        if (returningToList && !historyStale) return
         readingHistory = true
         historyTask =
             machine.scope.launch {
@@ -295,6 +296,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         } while (current.more && current.commits.size < target)
         historyFailure = null
         page = current
+        historyStale = false
     }
 
     /** Whether every file is read on its own, instead of when its heading shows. */
@@ -419,9 +421,11 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         val read = page.byPath()
         status = read
         if (history) {
+            historyStale = true
             val connection = source ?: return
             if (selected == null) {
                 historyTask?.cancel()
+                readingHistory = true
                 historyTask =
                     machine.scope.launch {
                         readCommits(connection, more = false)

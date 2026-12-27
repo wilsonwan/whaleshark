@@ -1052,13 +1052,17 @@ function Commits({
   const [page, setPage] = useState<BranchCommits>();
   const [failure, setFailure] = useState<string>();
   const [request, ask] = useState<{ more: boolean; before?: BranchCommits }>();
+  const [loading, setLoading] = useState(true);
+  const lastStatus = useRef<GitStatus | null>(undefined);
   const refresh = useEffectEvent(() => {
-    if (!selected) ask({ more: false, before: page });
+    setLoading(true);
+    ask({ more: false, before: page });
   });
   useEffect(() => {
-    if (status !== undefined) refresh();
-  }, [status]);
-  const [loading, setLoading] = useState(true);
+    if (selected || status === undefined || status === lastStatus.current) return;
+    lastStatus.current = status;
+    refresh();
+  }, [status, selected]);
   useEffect(() => {
     let live = true;
     if (!request) return;
