@@ -591,10 +591,32 @@ private fun LazyListScope.breakdown(state: UsageState, reports: List<UsageReport
 @Composable
 private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
     val tokens = state.metric == UsageMetric.TOKENS
-    val rows = reports.flatMap { it.rows }
-    fun size(row: UsageRow) =
-        if (tokens) row.figures.tokens.toDouble() else row.figures.costMicros.toDouble()
-    val most = rows.maxOfOrNull(::size)?.coerceAtLeast(1.0) ?: 1.0
+    fun size(row: UsageRow) = if (tokens) row.figures.tokens else row.figures.costMicros
+    val rows =
+        remember(reports, tokens) {
+            reports
+                .flatMap { it.rows }
+                .groupBy { row ->
+                    when (row) {
+                        is UsageRow.Model -> row.agent to row.model
+                        is UsageRow.Project -> null to row.project
+                        is UsageRow.Session -> row.agent to row.session
+                    }
+                }
+                .values
+                .map { group ->
+                    val first = group.first()
+                    if (group.size == 1) return@map first
+                    val figures = checkNotNull(combine(group.map { it.figures }))
+                    when (first) {
+                        is UsageRow.Model -> first.copy(figures = figures)
+                        is UsageRow.Project -> first.copy(figures = figures)
+                        is UsageRow.Session -> first.copy(figures = figures)
+                    }
+                }
+                .sortedByDescending(::size)
+        }
+    val most = rows.firstOrNull()?.let(::size)?.toDouble()?.coerceAtLeast(1.0) ?: 1.0
     val agents = reports.flatMap { report -> report.trend.orEmpty().map { it.agent } }.distinct()
     var choosing by remember { mutableStateOf(false) }
     val groups = listOf("Model", "Folder", "Session")
@@ -624,7 +646,7 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
         rows.take(SHOWN_ROWS).forEachIndexed { index, row ->
             val agent = row.agent() ?: agents.singleOrNull()
             val color = agent?.let { agentColor(it) } ?: MaterialTheme.colorScheme.primary
-            val share = (size(row) / most).toFloat().coerceIn(0f, 1f)
+            val share = (size(row).toDouble() / most).toFloat().coerceIn(0f, 1f)
             Column(
                 Modifier.fillMaxWidth()
                     .padding(vertical = 4.dp)

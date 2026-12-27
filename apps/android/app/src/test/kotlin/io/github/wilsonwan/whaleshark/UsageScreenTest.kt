@@ -604,12 +604,7 @@ class UsageScreenTest : ShellFixture() {
         text("Not up to date").assertDoesNotExist()
     }
 
-    @Test
-    fun theTotalSaysWhichConnectionItLeavesOut() = runTest {
-        val machines =
-            listOf("m", "n").associateWith {
-                FakeMachine(backgroundScope).apply { connect() }
-            }
+    private suspend fun TestScope.openBoth(machines: Map<String, FakeMachine>): List<MachineEntry> {
         app.sessions = { connection, project ->
             MachineSessions(
                 machines.getValue(connection.entry.id),
@@ -630,6 +625,68 @@ class UsageScreenTest : ShellFixture() {
         awaitTag("search")
         tap("place-USAGE")
         settle()
+        return entries
+    }
+
+    @Test
+    fun breakdownCombinesModelsAndRanksSessionsBeforeTheLimit() = runTest {
+        suspend fun computer(name: String, count: Int, tokens: Long, cost: Long) =
+            FakeMachine(backgroundScope).apply {
+                usage.report = { params ->
+                    val total = usage.figures(input = tokens * count, cost = cost * count)
+                    val rows =
+                        if (params["by"]?.jsonPrimitive?.content == "session")
+                            List(count) { index ->
+                                usage.figures(input = tokens, cost = cost).changed {
+                                    put("agent", "codex")
+                                    put("session", "$name-$index")
+                                    put("title", "$name task $index")
+                                }
+                            }
+                        else
+                            listOf(
+                                total.changed {
+                                    put("agent", "codex")
+                                    put("model", "shared")
+                                }
+                            )
+                    usage.report(total, null, rows).changed { put("sessions", count) }
+                }
+                connect()
+            }
+        openBoth(
+            mapOf(
+                "m" to computer("Office", 1, 200, 7_000_000),
+                "n" to computer("Laptop", 100, 500, 30_000),
+            )
+        )
+        val main = tag("usage-main")
+        main.performScrollToNode(hasTestTag("usage-breakdown"))
+        main.performScrollToNode(hasTestTag("usage-row-0"))
+        holds("usage-row-0", "shared")
+        holds("usage-row-0", "$10.00")
+        tag("usage-row-1").assertDoesNotExist()
+        main.performScrollToNode(hasTestTag("usage-by"))
+        tap("usage-by")
+        tap("usage-by-session")
+        settle()
+        main.performScrollToNode(hasTestTag("usage-row-0"))
+        holds("usage-row-0", "Office task 0")
+        text("Showing the first 100 of 101").assertExists()
+        tap("usage-tokens")
+        settle()
+        main.performScrollToNode(hasTestTag("usage-row-0"))
+        holds("usage-row-0", "Laptop task 0")
+    }
+
+    @Test
+    fun theTotalSaysWhichConnectionItLeavesOut() = runTest {
+        val machines =
+            listOf("m", "n").associateWith {
+                FakeMachine(backgroundScope).apply { connect() }
+            }
+        val entries = openBoth(machines)
+        val current = shell
         total("$5.00")
         machines.getValue("n").drop()
         settle()
