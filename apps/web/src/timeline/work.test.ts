@@ -20,8 +20,8 @@ const read = (path: string, status?: ToolStatus) =>
   step({ kind: "read", path, lines: null }, status);
 const edit = (path: string, status?: ToolStatus) =>
   step({ kind: "edit", changes: [{ change: "modified", path, binary: false, hunks: [] }] }, status);
-const use = (name: string) =>
-  step({ kind: "other", name, summary: null, input: null, output: null });
+const use = (name: string, input: string | null = null, status?: ToolStatus) =>
+  step({ kind: "other", name, summary: null, input, output: null }, status);
 const search = (query: string, status?: ToolStatus) =>
   step({ kind: "search", query, path: null, results: 0, output: null }, status);
 const thought = (text: string, streaming = false): TimelineItem => ({
@@ -163,6 +163,23 @@ describe("failed steps that matter", () => {
     const badEdit = edit("a.ts", "failed");
     expect(failed(badEdit)).toEqual([badEdit]);
     expect(failed(badEdit, edit("a.ts"))).toEqual([]);
+  });
+
+  test("stay visible when a different tool succeeds with the same input", () => {
+    const bad = use("notes.save", '{"id":1}', "failed");
+    expect(failed(bad, use("notes.load", '{"id":1}'))).toEqual([bad]);
+  });
+
+  test("stay visible when the same tool succeeds with different input", () => {
+    const bad = use("notes.save", '{"id":1}', "failed");
+    expect(failed(bad, use("notes.save", '{"id":2}'))).toEqual([bad]);
+  });
+
+  test("collapse when the same tool and input succeed with a different summary", () => {
+    const tool = { kind: "other", name: "notes.save", input: '{"id":1}', output: null } as const;
+    const bad = step({ ...tool, summary: "Save note" }, "failed");
+    const retry = step({ ...tool, summary: "Retry saving note" });
+    expect(failed(bad, retry)).toEqual([]);
   });
 
   test("are not looks that found nothing", () => {
