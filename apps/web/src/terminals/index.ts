@@ -3,6 +3,7 @@ export { chooseTerminalSource } from "./choose";
 export {
   canClose,
   canCreate,
+  useCanCreate,
   canSwitch,
   closeTerminal,
   newTerminal,

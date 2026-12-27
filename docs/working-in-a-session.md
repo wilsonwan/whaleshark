@@ -373,6 +373,7 @@ session and are deleted with it. When all of them take more than 2 GiB, the olde
 In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
+The palette hides these commands while the terminal list loads or a terminal starts.
 
 ## Open a link in the terminal
 
