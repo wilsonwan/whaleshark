@@ -44,6 +44,7 @@ sealed interface UpdateStage {
         val keepOpen: Boolean,
         val automatic: Boolean = false,
         val updateId: String? = null,
+        val problem: String? = null,
     ) : UpdateStage
 
     enum class Phase {
@@ -64,7 +65,10 @@ class ServerUpdate(
     owner: CoroutineScope,
 ) {
     private val carried = setup.carriedVersion
-    private val failure = MutableStateFlow<Outcome.Failure?>(null)
+
+    private data class Failure(val message: String, val updateId: String?)
+
+    private val failure = MutableStateFlow<Failure?>(null)
     private var checkedIdle = false
     private val pressed = MutableStateFlow(false)
     /** The attempts whose server was looked at, and on which an update was begun by itself. */
@@ -112,7 +116,7 @@ class ServerUpdate(
         ready: SetupState.Ready?,
         progress: Progress,
         busy: Boolean,
-        failure: Outcome.Failure?,
+        failure: Failure?,
         pressed: Boolean,
     ): UpdateStage {
         val carried = carried ?: return UpdateStage.None
@@ -120,15 +124,18 @@ class ServerUpdate(
         val update = ready?.facts?.update
         val result = ready?.facts?.result
         val asks = state.tooOld()
+        val problem = failure?.takeIf { it.updateId == update?.id }?.message
         val failed =
-            failure
-                ?: (progress.result as? Outcome.Failure)?.takeIf {
-                    progress.action == Action.UPDATE
-                }
+            (progress.result as? Outcome.Failure)?.takeIf { progress.action == Action.UPDATE }
         return when {
             progress.action == Action.UPDATE && progress.result == null ->
                 when {
-                    progress.canCancel -> UpdateStage.Waiting(busy, keepOpen = true)
+                    progress.canCancel ->
+                        UpdateStage.Waiting(
+                            busy,
+                            keepOpen = true,
+                            problem = progress.waitingProblem ?: problem,
+                        )
                     progress.restarting -> UpdateStage.Updating(true, UpdateStage.Phase.RESTARTING)
                     progress.step == Step.INSTALL || progress.step == Step.CLEANUP ->
                         UpdateStage.Updating(true)
@@ -145,6 +152,7 @@ class ServerUpdate(
                             false,
                             automatic = !update.byPerson,
                             updateId = update.id,
+                            problem = problem,
                         )
                     RunningUpdate.State.INSTALL -> UpdateStage.Updating(false)
                     RunningUpdate.State.CHECK,
@@ -153,6 +161,7 @@ class ServerUpdate(
                 }
             !older -> UpdateStage.None
             pressed -> UpdateStage.Updating(false, UpdateStage.Phase.PREPARING)
+            problem != null -> UpdateStage.Failed(problem, asks)
             failed != null -> UpdateStage.Failed(failed.message, asks)
             result?.outcome == UpdateResult.Outcome.FAILED &&
                 result.version.compareTo(carried) == 0 -> UpdateStage.Failed(result.problem, asks)
@@ -190,14 +199,16 @@ class ServerUpdate(
         checkedIdle = false
         report(
             if (updateId == null && staying()) setup.hurryWaiting(interrupt, stopOtherWork)
-            else setup.hurryHanded(interrupt, updateId, stopOtherWork)
+            else setup.hurryHanded(interrupt, updateId, stopOtherWork),
+            updateId,
         )
     }
 
     suspend fun cancel(updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId) {
         report(
             if (updateId == null && staying()) setup.cancelUpdate()
-            else setup.cancelHanded(updateId)
+            else setup.cancelHanded(updateId),
+            updateId,
         )
     }
 
@@ -217,8 +228,8 @@ class ServerUpdate(
     private fun staying() =
         setup.progress.value.let { it.action == Action.UPDATE && it.result == null }
 
-    private fun report(result: Outcome) {
-        failure.value = result as? Outcome.Failure
+    private fun report(result: Outcome, updateId: String? = null) {
+        failure.value = (result as? Outcome.Failure)?.let { Failure(it.message, updateId) }
     }
 
     private data class Signs(
@@ -301,10 +312,18 @@ private fun ServerVersion.nightly() = "-nightly." in text
 internal fun sameChannel(one: ServerVersion, other: ServerVersion) =
     one.nightly() == other.nightly()
 
-internal suspend fun MachineConnection.serverIdle(confirmingAgents: Boolean = false) =
-    withTimeoutOrNull(10.seconds) {
-        serverBusy(unsupported = false, confirmingAgents = confirmingAgents)
-    } == false
+internal suspend fun MachineConnection.serverIdle() = updateBlocker(false) == null
+
+internal suspend fun MachineConnection.updateBlocker(confirmingAgents: Boolean): String? =
+    when (
+        withTimeoutOrNull(10.seconds) {
+            serverBusy(unsupported = false, confirmingAgents = confirmingAgents)
+        }
+    ) {
+        false -> null
+        true -> "Other work was running when you tried to update. Try again once it finishes."
+        null -> "The app cannot tell whether $name is idle."
+    }
 
 private suspend fun MachineConnection.serverBusy(
     unsupported: Boolean? = null,

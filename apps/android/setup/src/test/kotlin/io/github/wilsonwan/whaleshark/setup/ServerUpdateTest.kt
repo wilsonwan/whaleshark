@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.setup
 
 import io.github.wilsonwan.whaleshark.connection.*
+import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import kotlinx.coroutines.CoroutineStart
@@ -44,7 +45,7 @@ class ServerUpdateTest : SetupFixture() {
         major: Long = 1,
         features: List<String> = emptyList(),
         busy: Boolean = false,
-    ) {
+    ): ScriptedServer {
         serverBusy = busy
         val setting = allowed?.let { ""","updateByItself":$it""" }.orEmpty()
         val entities =
@@ -67,6 +68,7 @@ class ServerUpdateTest : SetupFixture() {
         }
         scripts.probe = scripts.probe.replace(Regex("current=.*"), "current=$version")
         server.behaviour = peer.behind()
+        return peer
     }
 
     private suspend fun open() {
@@ -136,6 +138,83 @@ class ServerUpdateTest : SetupFixture() {
             listOf("stage", "install", "stage", "install", "stage", "install"),
             scripts.calls.filter { it in listOf("stage", "install") },
         )
+    }
+
+    @Test fun confirmingASessionExplainsWhyOtherWorkStillBlocksTheUpdate() = blockedUpdate(false)
+
+    @Test fun anUpdateFromThePhoneAlsoExplainsWhyItStillWaits() = blockedUpdate(true)
+
+    private fun blockedUpdate(keepOpen: Boolean) = loopback {
+        computer(state = "working", busy = true)
+        open()
+        looked()
+        if (keepOpen) scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        val waiting = stage<UpdateStage.Waiting> { it.busy && it.keepOpen == keepOpen }
+        assertEquals(true, update.busy())
+        update.updateNow(setOf("s"), waiting.updateId)
+        stage<UpdateStage.Waiting> { it.problem != null }
+        serverBusy = false
+        assertEquals(true, update.busy())
+        assertEquals(
+            waiting.copy(
+                problem =
+                    "Other work was running when you tried to update. Try again once it finishes."
+            ),
+            update.stage.value,
+        )
+        assertFalse("hurry" in scripts.calls || "install" in scripts.calls)
+        update.updateNow(setOf("s"), waiting.updateId)
+        if (keepOpen) assertTrue(setup.finished(Action.UPDATE) is Outcome.Installed)
+        else stage<UpdateStage.Updating>()
+    }
+
+    @Test
+    fun aNewSessionOnRetryReplacesTheEarlierRefusal() = loopback {
+        val peer = computer(state = "working", busy = true)
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        stage<UpdateStage.Waiting> { it.keepOpen }
+        update.updateNow(setOf("s"))
+        setup.progress.first { it.waiting && it.waitingProblem != null }
+        stage<UpdateStage.Waiting> { it.problem != null }
+
+        serverBusy = false
+        assertEquals(true, update.busy())
+        peer.links
+            .receive()
+            .send(Event("directory.changed", directory(2, "working", 1, id = "second")))
+        machine.directory.snapshot.first { it.cursor?.seq == 2L }
+        update.updateNow(setOf("s"))
+        assertNull(setup.progress.value.waitingProblem)
+        stage<UpdateStage.Waiting> {
+            it.problem == "An agent is working on ${machine.name}. Update when it finishes."
+        }
+        assertFalse("install" in scripts.calls)
+        update.cancel()
+    }
+
+    @Test
+    fun aSecondConfirmationCannotHideTheCompletedCheck() = loopback {
+        computer(state = "working", busy = true)
+        open()
+        looked()
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        update.update()
+        stage<UpdateStage.Waiting> { it.keepOpen }
+        val pause = LaunchPause()
+        scripts.before = { command, _ -> if (command == "probe") pause.pause() }
+        update.updateNow(setOf("s"))
+        pause.entered.await()
+        update.updateNow(setOf("s"))
+        stage<UpdateStage.Waiting> { it.problem == "Setup is already running on ${machine.name}." }
+        pause.resume.complete(Unit)
+        val refusal = setup.progress.first { it.waitingProblem != null }.waitingProblem
+        stage<UpdateStage.Waiting> { it.problem == refusal }
+        assertFalse("install" in scripts.calls)
+        update.cancel()
     }
 
     @Test
