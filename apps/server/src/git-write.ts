@@ -230,12 +230,13 @@ export class GitWriter {
 
   async #checkStage(scene: Scene, expected: ParsedParams<"git.stage">["expected"]) {
     if (!expected) return;
-    checkCheckout(await statusBefore(scene), expected);
+    const before = await statusBefore(scene);
+    checkCheckout(before, expected);
     if (!expected.repository) return;
     const { forges } = this.#options;
     if (!forges) throw new MethodError(errorCode.gitFailed, "Cannot check the push destination.");
     const target = await forges.forTarget(
-      { ...scene, folders: [...scene.folders], branch: expected.branch },
+      { ...scene, folders: [...scene.folders], branch: checkBranch(before) },
       forges.request(scene.folders),
     );
     checkDestination(expected.repository, target);
@@ -276,7 +277,12 @@ export class GitWriter {
 
   commit(params: ParsedParams<"git.commit">): Promise<Result<"git.commit">> {
     return this.#write("git.commit", params.target, async (scene) => {
-      const { branch } = await prepareCommit(scene, !!params.all, this.#options.dataDir);
+      const { branch } = await prepareCommit(
+        scene,
+        !!params.all,
+        this.#options.dataDir,
+        params.checkout,
+      );
       const destination = branch === null ? undefined : await commitDestination(scene, branch);
       const commit = await commitStaged(scene, params.message);
       const { gitDir } = scene.repository;
@@ -897,11 +903,17 @@ async function branchExists(scene: Scene, branch: string) {
   return heads.stdout.length > 0;
 }
 
-async function prepareCommit(scene: Scene, all: boolean, dataDir: string) {
+async function prepareCommit(
+  scene: Scene,
+  all: boolean,
+  dataDir: string,
+  checkout?: ParsedParams<"git.commit">["checkout"],
+) {
   const lock = all ? await lockCommitIndex(dataDir, scene.repository.gitDir) : undefined;
   if (all && !lock) throw new MethodError(errorCode.gitBusy, writeBusyMessage);
   try {
     const before = await statusBefore(scene);
+    checkCheckout(before, checkout, "The checkout changed. Refresh and try again.");
     checkNoOperation(before);
     checkCommit(before, all);
     if (!lock || before.counts.staged > 0) return before;
@@ -1138,7 +1150,7 @@ export function checkDestination(
 
 export function checkCheckout(
   before: GitRepository,
-  expected: ParsedParams<"pullRequests.publish">["expected"],
+  expected: ParsedParams<"git.commit">["checkout"],
   message = "The checkout or push destination changed.",
 ) {
   if (

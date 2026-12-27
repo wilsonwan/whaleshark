@@ -45,7 +45,7 @@ export function reviewedCheckout(repo: GitRepository, reading: PullRequestReadin
 
 export function checkoutChanged(
   repo: Pick<GitRepository, "root" | "branch" | "head"> | null,
-  expected: PublishFields["expected"],
+  expected: Pick<GitRepository, "root" | "branch" | "head"> | undefined,
 ) {
   return (
     !!expected &&

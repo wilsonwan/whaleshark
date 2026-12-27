@@ -310,7 +310,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       branches: (id) => call(id, (key) => git.branches(key)),
       switchBranch: (id, branch) => call(id, (key) => git.switchBranch(key, branch)),
       startBranch: (id, hint) => call(id, (key) => git.startBranch(key, hint)),
-      commit: (id, text) => call(id, (key) => git.commit(key, text)),
+      commit: (id, ...args) => call(id, (key) => git.commit(key, ...args)),
       fetch: (id, run) => call(id, (key) => git.fetch(key, run)),
       pull: (id, run) => call(id, (key) => git.pull(key, run)),
       push: (id, ...args) => call(id, (key) => git.push(key, ...args)),

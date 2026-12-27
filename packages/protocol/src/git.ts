@@ -332,15 +332,19 @@ export const gitCheckoutSchema = z.object({
   head: gitCommitIdSchema.nullable(),
 });
 
+const stageCheckout = gitCheckoutSchema.extend({
+  branch: gitCheckoutSchema.shape.branch.nullable(),
+});
+
 export const gitPathsParamsSchema = z.union([
   z.object({
-    expected: gitCheckoutSchema.optional(),
+    expected: stageCheckout.optional(),
     target: gitTargetSchema,
     paths: distinctPaths,
     all: z.never().optional(),
   }),
   z.object({
-    expected: gitCheckoutSchema.optional(),
+    expected: stageCheckout.optional(),
     target: gitTargetSchema,
     all: z.literal(true),
     paths: z.never().optional(),
@@ -353,6 +357,7 @@ const statusAfterWrite = gitStatusResultSchema.nullable();
 export const gitWriteResultSchema = z.object({ status: statusAfterWrite });
 
 export const gitCommitParamsSchema = z.object({
+  checkout: stageCheckout.omit({ repository: true }).optional(),
   target: gitTargetSchema,
   all: z.literal(true).optional(),
   /** Trimmed at both ends before it is checked. */

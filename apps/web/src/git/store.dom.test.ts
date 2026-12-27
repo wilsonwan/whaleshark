@@ -332,10 +332,16 @@ describe("writes", () => {
 
 describe("commit", () => {
   test("sends the message, clears the field and the draft, and tells the commit", async () => {
-    const { source, store } = await started();
+    const { source, store } = await started({ root: "/work" });
+    const commit = vi.spyOn(source, "commit");
     store.setMessage("Fix the thing");
     expect(getCommitDraft("s1")).toBe("Fix the thing");
     await store.commit();
+    expect(commit).toHaveBeenCalledWith("s1", "Fix the thing", false, {
+      root: "/work",
+      branch: "main",
+      head,
+    });
     expect(callsOf(source, "commit")).toEqual([
       { action: "commit", session: "s1", params: { message: "Fix the thing" } },
     ]);

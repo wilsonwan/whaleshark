@@ -10,6 +10,7 @@ import kotlinx.serialization.json.putJsonObject
 
 const val GIT_STATUS_PAGES = "git-status-pages"
 const val GIT_INIT = "git-init"
+const val GIT_COMMIT_CHECKOUT = "git-commit-checkout"
 const val GIT_PUSH_CHECKOUT = "git-push-checkout"
 const val GIT_PUSH_EXPECTED = "git-push-expected"
 const val GIT_COMMITS = "git-commits"
@@ -369,7 +370,7 @@ private fun staging(
         method,
         buildJsonObject {
             fileTarget(target)
-            expectedCheckout(expected, destination)
+            expectedCheckout(expected, destination, allowDetached = true)
             if (paths == null) put("all", true) else gitPaths(paths)
         },
     )
@@ -392,7 +393,12 @@ fun validCommitMessage(text: String) =
     text.trim().let { it.codePointCount(0, it.length) in 1..MAX_COMMIT_MESSAGE }
 
 /** With [all], stages changes first if the index has no staged changes. */
-fun gitCommit(target: FileTarget, message: String, all: Boolean = false) =
+fun gitCommit(
+    target: FileTarget,
+    message: String,
+    all: Boolean = false,
+    checkout: GitRepository? = null,
+) =
     SessionCall(
         GitWrites.commit,
         buildJsonObject {
@@ -400,6 +406,7 @@ fun gitCommit(target: FileTarget, message: String, all: Boolean = false) =
             fileTarget(target)
             put("message", message)
             if (all) put("all", true)
+            expectedCheckout(checkout, key = "checkout", allowDetached = true)
         },
     )
 
@@ -422,11 +429,12 @@ internal fun JsonObjectBuilder.expectedCheckout(
     expected: GitRepository?,
     repository: ForgeRepository? = null,
     key: String = "expected",
+    allowDetached: Boolean = false,
 ) {
     if (expected == null) return
     putJsonObject(key) {
         put("root", expected.root)
-        put("branch", requireNotNull(expected.branch))
+        put("branch", if (allowDetached) expected.branch else requireNotNull(expected.branch))
         put("head", expected.head)
         if (repository != null)
             putJsonObject("repository") {

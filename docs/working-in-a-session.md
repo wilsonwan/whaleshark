@@ -306,6 +306,9 @@ The arrow beside the button has the other ways: only commit, do all of it in one
 the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
 new branch first.
 
+If another device switches branches or makes a commit while this view is open, your commit stops.
+Refresh and check the branch and files before trying again.
+
 Press the branch name in **Git**, or in **Changes** on the phone, to filter and switch branches.
 If Git would overwrite your work, the list shows which files are in the way.
 
