@@ -11,6 +11,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.job
 
 private const val FIRST_PART = 128 * 1024
@@ -50,13 +51,16 @@ internal suspend fun MachineSessions.readParts(
         var length = FIRST_PART
         var tries = 0
         while (received < size) {
-            progress(received, connection != null)
-            val connected = link.state.filterIsInstance<Connected>().first()
+            val connected =
+                link.state
+                    .onEach { progress(received, it is Connected) }
+                    .filterIsInstance<Connected>()
+                    .first()
             val began = clock.markNow()
             when (val part = read(connected, received, length)) {
                 is SessionResult.Failure -> {
                     if (part.code != null || ++tries == MOST_TRIES) return part.message
-                    delay(pause)
+                    if (connection != null) delay(pause)
                 }
                 is SessionResult.Success -> {
                     if (part.value.isEmpty()) return "The file ended too early."
