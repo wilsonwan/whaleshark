@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
+import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
@@ -241,6 +242,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PRIVATE_FILES,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
+        CHANGED_QUICK_REPLIES,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

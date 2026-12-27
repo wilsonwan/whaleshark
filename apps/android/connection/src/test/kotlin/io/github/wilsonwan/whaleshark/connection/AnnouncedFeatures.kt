@@ -70,6 +70,7 @@ internal val announcedFeatures =
         "delete-session-files",
         "agent-fields",
         "changed-settings",
+        "changed-quick-replies",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

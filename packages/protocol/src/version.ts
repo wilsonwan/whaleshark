@@ -109,6 +109,7 @@ export const quotePlacesFeature = "quote-places";
 export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
+export const changedQuickRepliesFeature = "changed-quick-replies";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
@@ -213,6 +214,7 @@ export const supportedFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  changedQuickRepliesFeature,
   replaceVariableFeature,
   goOnFeature,
   sessionsGoOnFeature,
@@ -323,6 +325,7 @@ export const androidAppName = "whaleshark-android";
  * `message-keys`: `sessions.send` takes `key`, so that a message sent twice arrives once.
  * `changed-variables`: `projects.setVariables` takes `changed`, so that two apps can change
  * different variables at once. `changed-settings`: `settings.update` takes `changed` for its lists.
+ * `changed-quick-replies`: it takes `changed.quickReplies` too.
  * `queue-actions`: it moves, sends and puts back queued messages with `sessions.moveQueued`,
  * `sessions.sendQueued` and `sessions.restoreQueued`.
  * `record-receiver`: it can send its record to a receiver of the person, with the methods
@@ -472,6 +475,7 @@ export const serverFeatures: readonly string[] = [
   messageKeysFeature,
   changedVariablesFeature,
   changedSettingsFeature,
+  changedQuickRepliesFeature,
   replaceVariableFeature,
   queueActionsFeature,
   recordReceiverFeature,

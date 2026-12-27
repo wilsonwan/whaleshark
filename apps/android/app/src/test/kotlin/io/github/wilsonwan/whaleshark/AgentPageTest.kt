@@ -160,7 +160,7 @@ class AgentPageTest : ShellFixture() {
         val fake =
             connected(
                 withReplies,
-                listOf("quick-replies"),
+                listOf("quick-replies", CHANGED_SETTINGS),
                 capable("fake", "steer", "sideChat"),
             )
         tag("quick-replies")
@@ -176,6 +176,21 @@ class AgentPageTest : ShellFixture() {
             """{"quickReplies":{"pi":false,"fake":true}}""",
             fake.params("settings.update").single().toString(),
         )
+    }
+
+    @Test
+    fun namesTheChangedQuickReplyWhenSupported() = runTest {
+        val fake =
+            connected(
+                withReplies,
+                listOf("quick-replies", "changed-quick-replies"),
+                capable("fake", "steer", "sideChat"),
+            )
+        tag("quick-replies").performClick()
+        settle()
+        val update = fake.params("settings.update").single()
+        assertEquals("""{"quickReplies":["fake"]}""", update["changed"].toString())
+        assertEquals("""{"pi":false,"fake":true}""", update["quickReplies"].toString())
     }
 
     @Test

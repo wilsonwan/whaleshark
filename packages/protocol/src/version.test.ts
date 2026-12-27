@@ -81,6 +81,7 @@ describe("compatibility", () => {
       "message-keys",
       "changed-variables",
       "changed-settings",
+      "changed-quick-replies",
       "replace-variable",
       "queue-actions",
       "record-receiver",

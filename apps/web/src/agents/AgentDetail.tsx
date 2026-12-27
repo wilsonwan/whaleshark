@@ -122,6 +122,7 @@ export function AgentDetail({
               quickReplies && (quickReplies[agent.id] ?? quickReplyDefault(agent.id)),
             change: (enabled) => ({
               quickReplies: { ...settings.quickReplies, [agent.id]: enabled },
+              changed: { quickReplies: [agent.id] },
             }),
           }}
         />

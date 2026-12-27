@@ -176,6 +176,7 @@ describe("client connection", () => {
           "message-keys",
           "changed-variables",
           "changed-settings",
+          "changed-quick-replies",
           "replace-variable",
           "go-on",
           "sessions-go-on",

@@ -31,6 +31,7 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
@@ -344,7 +345,15 @@ private fun QuickReplySetting(
         enabled = !settings.saving,
     ) { enabled ->
         changedHere = true
-        settings.save(SettingsChange(quickReplies = replies + (agent.id to enabled))) {
+        settings.save(
+            SettingsChange(
+                quickReplies = replies + (agent.id to enabled),
+                changed =
+                    mapOf("quickReplies" to listOf(agent.id)).takeIf {
+                        CHANGED_QUICK_REPLIES in connection.features
+                    },
+            )
+        ) {
             changedHere = false
         }
     }

@@ -1358,6 +1358,17 @@ describe("answering and the other actions", () => {
     expect(request?.params).toEqual({ ...change, ...(known.sent && { changed }) });
   });
 
+  test("a server with only changed-settings gets the whole quick reply map", async () => {
+    const fake = fakeServer(connectedState(1, "0.0.0", [changedSettingsFeature]));
+    const source = createServerSource(fake.server);
+    await flush();
+    const quickReplies = { pi: false, codex: true };
+    void source.updateSettings({ quickReplies, changed: { quickReplies: ["codex"] } });
+    await flush();
+    const request = fake.requests.find(({ method }) => method === "settings.update");
+    expect(request?.params).toEqual({ quickReplies });
+  });
+
   test("starting passes the mode when there is one, and leaves it out when null", async () => {
     const withMode = await call((source) =>
       source.startSession({

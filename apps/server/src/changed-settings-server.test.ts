@@ -1,7 +1,14 @@
 import { settingsEntityId, type Params, type PriceRow } from "@whaleshark/protocol";
 import { beforeEach, expect, test } from "vite-plus/test";
-import { connect, entityData, refusal, start, useSessionServers } from "./test-session-server.ts";
-import type { ProtocolClient } from "./test-support.ts";
+import {
+  connect,
+  entityData,
+  refusal,
+  start,
+  stop,
+  useSessionServers,
+} from "./test-session-server.ts";
+import type { ProtocolClient, ServerProcess } from "./test-support.ts";
 
 useSessionServers();
 
@@ -24,12 +31,36 @@ const price = (model: string, input: number, agent: string | null = null): Price
   cacheWrite: 1,
 });
 
+let server: ServerProcess;
 let one: ProtocolClient;
 let two: ProtocolClient;
 
 beforeEach(async () => {
-  await start();
+  server = await start();
   [one, two] = await Promise.all([connect(), connect()]);
+});
+
+test("quick replies changed from the same snapshot survive a restart", async () => {
+  const { quickReplies } = await settings(one);
+  expect(quickReplies).toEqual({});
+  await Promise.all([
+    change(one, {
+      quickReplies: { ...quickReplies, codex: true },
+      changed: { quickReplies: ["codex"] },
+    }),
+    change(two, { quickReplies: { ...quickReplies, pi: true }, changed: { quickReplies: ["pi"] } }),
+  ]);
+  const both = { codex: true, pi: true };
+  expect((await settings(one)).quickReplies).toEqual(both);
+  expect((await settings(two)).quickReplies).toEqual(both);
+  await stop(server);
+  await start();
+  const next = await connect();
+  expect((await settings(next)).quickReplies).toEqual(both);
+  await change(next, { quickReplies: { pi: false }, changed: { quickReplies: ["codex"] } });
+  expect((await settings(next)).quickReplies).toEqual({ pi: true });
+  await change(next, { quickReplies: { codex: false } });
+  expect((await settings(next)).quickReplies).toEqual({ codex: false });
 });
 
 test("two apps that set up agents at once keep both changes", async () => {
