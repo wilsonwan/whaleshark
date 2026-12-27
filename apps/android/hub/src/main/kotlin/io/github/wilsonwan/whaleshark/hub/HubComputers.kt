@@ -93,6 +93,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     private val mutablePicture = MutableStateFlow(HubPicture())
     val picture: StateFlow<HubPicture> = mutablePicture.asStateFlow()
     private var joining = emptySet<String>()
+    private val addBack = mutableSetOf<String>()
     private var problems = emptyMap<String, JoinProblem>()
     private val waiting = mutableMapOf<String, Job>()
 
@@ -162,6 +163,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
         for (computer in waiting.keys.toList()) stopWaiting(computer)
         problems = emptyMap()
         tried.clear()
+        addBack.clear()
     }
 
     /**
@@ -219,10 +221,12 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     private fun joinAll(hub: Followed, id: String, others: Map<String, Followed>) {
         val state = checkNotNull(hub.state)
         val members = state.members ?: return
-        choice.removed = state.removed
+        addBack.retainAll(state.removed.map { it.computer })
+        val removed = state.removed.filterNot { it.computer in addBack }
+        choice.removed = removed
         for ((computer, one) in others) {
             val theirs = checkNotNull(one.state)
-            if (theirs.hub != id || state.removed.any { it.computer == computer }) continue
+            if (theirs.hub != id || removed.any { it.computer == computer }) continue
             val link = theirs.link
             val joined = members.any { it.computer == computer && it.key == link?.key }
             if (joined && link?.state == HubLink.REACHED) {
@@ -234,7 +238,7 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
             val pair = checkNotNull(hub.connected) to checkNotNull(one.connected)
             if (computer in joining || tried[computer] == pair) continue
             tried[computer] = pair
-            join(computer, again = false)
+            join(computer, again = computer in addBack)
         }
     }
 
@@ -334,16 +338,24 @@ class HubComputers(private val scope: CoroutineScope, private val choice: HubCho
     suspend fun choose(computer: String?) {
         val before = choice.state.value.computer
         if (computer != null && computer == before) return choice.confirm()
-        val next = computer?.let { talking()[it] }
+        val open = talking()
+        val next = open[computer]
+        val current = open[before]?.state
+        val removed =
+            current?.takeIf { it.members != null }?.removed?.filterNot { it.computer in addBack }
+        val previous = next?.state?.removed.orEmpty()
         if (next != null)
-            for (one in choice.removed) if (one.computer != computer) next.tell(Hub.remove(one))
+            for (one in removed ?: choice.removed) if (one.computer != computer)
+                next.tell(Hub.remove(one))
         if (before != null) {
-            val members = talking()[before]?.state?.members.orEmpty()
+            val members = current?.members.orEmpty()
             val left = members.map { NamedComputer(it.computer, it.name) }
             val hub = NamedComputer(before, nameOf(before))
             choice.leave(before, listOf(hub) + if (computer == null) left else emptyList())
         }
+        val joined = addBack + current?.members.orEmpty().map { it.computer }
         forgetTries()
+        for (gone in previous) if (gone.computer in joined) addBack += gone.computer
         askedToReach.clear()
         choice.choose(computer)
     }

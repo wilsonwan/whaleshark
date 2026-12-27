@@ -155,6 +155,69 @@ class HubComputersTest {
     }
 
     @Test
+    fun confirmingAnOfflineHubDoesNotUndoAnEarlierRemoval() = runTest {
+        val (choice, shared) = choice()
+        val home = Home(this, choice)
+        home.kiln.removed = listOf(LAMP)
+        home.kiln.fake.connect()
+        home.lamp.fake.connect()
+        home.update()
+        shared[Settings.hub] = DESK
+        home.hears(DESK)
+        testScheduler.runCurrent()
+        home.computers.choose(DESK)
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        assertTrue(home.kiln.calls("hub.admit").isEmpty())
+
+        home.desk.fake.connect()
+        testScheduler.runCurrent()
+        addLampOnDeskAndReturnToKiln(home)
+    }
+
+    @Test
+    fun aHubThatNeverSawLampCannotUndoItsRemoval() = runTest {
+        val (choice, shared) = choice()
+        val home = Home(this, choice)
+        home.kiln.removed = listOf(LAMP)
+        home.desk.fake.connect()
+        home.update()
+        shared[Settings.hub] = KILN
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        home.computers.choose(DESK)
+        home.hears(DESK)
+        home.kiln.fake.connect()
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        home.lamp.fake.connect()
+        testScheduler.runCurrent()
+        assertTrue(home.lamp.calls("hub.key").isEmpty())
+    }
+
+    @Test
+    fun replacingAnUnconfirmedHubUsesItsLiveList() = runTest {
+        val (choice, shared) = choice()
+        val home = Home(this, choice)
+        home.kiln.removed = listOf(LAMP)
+        home.desk.members = listOf(KILN, LAMP)
+        for (one in home.all) one.fake.connect()
+        home.update()
+        shared[Settings.hub] = DESK
+        home.hears(DESK)
+        testScheduler.runCurrent()
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        assertTrue(
+            json("""{"computer":"$LAMP","name":"lamp","key":"$KEY","again":true}""") in
+                home.kiln.calls("hub.admit")
+        )
+    }
+
+    @Test
     fun aHubThatTakesNobodyForAMomentIsAskedAgainWithoutThePerson() = runTest {
         val home = home()
         val admission = home.kiln.admission
@@ -206,19 +269,38 @@ class HubComputersTest {
         testScheduler.runCurrent()
         assertEquals(0, home.lamp.calls("hub.key").size)
         assertEquals(1, home.desk.calls("hub.join").size)
+        addLampOnDeskAndReturnToKiln(home)
+    }
+
+    private suspend fun TestScope.addLampOnDeskAndReturnToKiln(home: Home) {
         home.computers.choose(DESK)
         assertEquals(
             json("""{"computer":"$LAMP","name":"$LAMP"}"""),
             home.desk.calls("hub.remove").single(),
         )
-        home.computers.choose(KILN)
-        home.hears(KILN)
+        home.desk.removed = listOf(LAMP)
+        home.hears(DESK)
         testScheduler.runCurrent()
         home.computers.join(LAMP, again = true)
         testScheduler.runCurrent()
         assertEquals(
             json("""{"computer":"$LAMP","name":"lamp","key":"$KEY","again":true}"""),
-            home.kiln.calls("hub.admit").last(),
+            home.desk.calls("hub.admit").last(),
+        )
+        home.desk.removed = emptyList()
+        home.desk.members = listOf(KILN, LAMP)
+        home.lamp.link = "reached"
+        home.lamp.tell()
+        home.desk.tell()
+        testScheduler.runCurrent()
+
+        home.computers.choose(KILN)
+        home.hears(KILN)
+        testScheduler.runCurrent()
+        assertEquals(2, home.lamp.calls("hub.join").size)
+        assertTrue(
+            json("""{"computer":"$LAMP","name":"lamp","key":"$KEY","again":true}""") in
+                home.kiln.calls("hub.admit")
         )
     }
 
