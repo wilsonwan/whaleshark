@@ -13,6 +13,28 @@ internal fun DirectorySnapshot.home(now: Long = 0) =
 
 class SessionListTest {
     @Test
+    fun extendedSearchFindsTheDisplayedTitleOfAnUntitledSession() {
+        val active = HomeRow("m", SessionRow("a", session(IDLE), "Harbor"))
+        assertEquals(active, active.match("New session", true))
+        assertEquals(active.copy(reason = "Harbor"), active.match("new harbor", true))
+    }
+
+    @Test
+    fun extendedSearchFindsWordsAcrossTitleAndFolderBeforeAndAfterArchiving() {
+        val data = session(DONE, 10, title = "Fix broken login")
+        val active = HomeRow("m", SessionRow("a", data, "Harbor"))
+        val archived = HomeRow("m", active.row.copy(session = data.copy(archivedAt = 20)))
+        for ((query, reason) in listOf("fix login" to null, "harbor LOGIN" to "Harbor")) {
+            val found = homeList(listOf(active), 10, query, extended = setOf("m"))
+            assertEquals(listOf(active.copy(reason = reason)), found.all)
+            assertEquals(archived.copy(reason = reason), archived.match(query, true))
+            assertNull(active.match(query, false))
+        }
+        assertEquals(active, active.match("fix broken", false))
+        assertNull(active.match("fix missing", true))
+    }
+
+    @Test
     fun exactSearchResultsLeadAcrossComputersAndArchives() {
         val data = session(DONE, 10, title = "Review changes")
         val search =
