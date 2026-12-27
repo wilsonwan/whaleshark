@@ -95,12 +95,30 @@ internal fun DirectorySnapshot.subagents(id: String): List<SessionRow> =
         .mapNotNull(::sessionRow)
         .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
 
-/** Whether the item tells about a run of [child], which then has its own place in the list. */
-internal fun ItemContent.Subagent.tellsOf(child: SessionRow): Boolean {
-    if (on != null) return false
-    if (this.child != null) return this.child == child.id
-    val title = name?.oneLine()?.removeSuffix("…") ?: return false
-    return description == child.session.agent && child.session.title.oneLine().startsWith(title)
+private fun String.runTitle(): String {
+    val limit = ProtocolLimits.MAX_SUBAGENT_NAME_LENGTH
+    val title = oneLine()
+    if (title.codePointCount(0, title.length) <= limit) return title
+    return title.substring(0, title.offsetByCodePoints(0, limit - 1)) + "…"
+}
+
+internal fun ItemContent.Subagent.matchingChildren(
+    parent: String,
+    children: List<SessionRow>,
+    forBackground: Boolean = false,
+): Sequence<SessionRow> {
+    if (on != null) return emptySequence()
+    val direct = children.asSequence().filter { it.session.parent == parent }
+    if (child != null) return direct.filter { it.id == child }
+    val title = name?.oneLine()?.takeIf { it.isNotBlank() } ?: return emptySequence()
+    val sameAgent = direct.filter { it.session.agent == description }
+    if (forBackground) {
+        val prefix = title.removeSuffix("…")
+        return sameAgent.filter {
+            prefix.isNotBlank() && it.session.title.oneLine().startsWith(prefix)
+        }
+    }
+    return sameAgent.filter { it.session.title.runTitle() == title }
 }
 
 /** Those that wait for the person come first, then those that run, then the rest. */
@@ -109,9 +127,10 @@ internal fun subagentList(
     children: List<SessionRow>,
     runs: List<Subagent.Task>,
 ): List<Subagent> {
-    val own = children.filter { it.session.parent == session }
     val tasks =
-        runs.filterNot { run -> own.any(run.content::tellsOf) }.sortedByDescending { it.item.seq }
+        runs
+            .filter { it.content.matchingChildren(session, children).singleOrNull() == null }
+            .sortedByDescending { it.item.seq }
     return (children.map { Subagent.Child(it) } + tasks).sortedBy {
         minOf(it.state, SubagentState.DONE)
     }
