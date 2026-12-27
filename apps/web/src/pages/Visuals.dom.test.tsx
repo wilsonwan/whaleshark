@@ -306,6 +306,19 @@ test.each(["Full screen", "Show all"])(
   },
 );
 
+test("a reply stays unread behind a full-screen visual", async () => {
+  const { loaded, show, source, user } = await setup();
+  await loaded(1);
+  await show();
+  fireEvent.click(button("Full screen"));
+  const dialog = await screen.findByRole("dialog");
+  const seen = vi.spyOn(source, "markSeen");
+  act(() => source.put({ sessions: [session("s1", { unread: true })] }));
+  expect(seen).not.toHaveBeenCalled();
+  await user.click(button("Close", dialog));
+  await waitFor(() => expect(seen).toHaveBeenCalledWith("s1"));
+});
+
 test("full screen closes with its button and with Escape in the app", async () => {
   const { loaded, show, user } = await setup();
   await loaded(1);

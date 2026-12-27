@@ -32,6 +32,17 @@ const pictureButton = (id: string) =>
   screen.findByRole("button", { name: `Open picture, ${id}.png` });
 const viewer = () => screen.queryByRole("dialog");
 
+test("a reply stays unread behind a full-screen picture", async () => {
+  const { user, source } = await open([file("one")], async () => ok(url("one")));
+  await user.click(await pictureButton("one"));
+  const seen = vi.spyOn(source, "markSeen");
+  act(() => source.put({ sessions: [session("a", { unread: true })] }));
+  expect(seen).not.toHaveBeenCalled();
+  await user.click(within(viewer()!).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(viewer()).toBeNull());
+  await waitFor(() => expect(seen).toHaveBeenCalledWith("a"));
+});
+
 test("the pictures of a message open over the window, one after the other", async () => {
   const { user, readPicture } = await open(
     [file("one"), file("notes", "file"), file("two")],

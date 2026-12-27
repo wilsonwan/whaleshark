@@ -92,6 +92,17 @@ async function start(shown: object = item, features = ["proofs", "image-read"]) 
   return app;
 }
 
+test("a reply stays unread behind a proof review", async () => {
+  const at = await start();
+  await at.open();
+  act(() => at.fake.changed(1, "e", 3, 4, [sessionEntity("s1", 4, { unread: true })]));
+  await waitFor(() => expect(at.workspace.source.getState()?.sessions[0]?.unread).toBe(true));
+  expect(at.requests("sessions.markRead")).toHaveLength(0);
+  await at.user.click(review().getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(at.requests("sessions.markRead")).toHaveLength(1));
+  expect(at.requests("sessions.markRead")[0]!.params).toEqual({ session: "s1", seq: 1 });
+});
+
 test("a proof review waits for the end when selected", async () => {
   const at = await start(item, ["proofs", "image-read", "saved-settings"]);
   await at.open();

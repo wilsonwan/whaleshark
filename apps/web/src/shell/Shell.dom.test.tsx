@@ -11,6 +11,7 @@ import type { Session } from "../sessions";
 import { fakeDesktopWindow, renderApp, setWindowSize, showView } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
+import { agentItem } from "../test/timeline";
 import { project, session } from "../test/sessions";
 import {
   arrangementFor,
@@ -554,6 +555,54 @@ describe("read marks", () => {
       expect(unread("Other")).toBe(true);
     });
 
+    test("opening Files from a row waits for the conversation beneath Tools", async () => {
+      const { user, markRead, markSeen } = start([session("a", { title: "First", unread: true })]);
+      act(() => setWindowSize(800));
+      fireEvent.contextMenu(row("First"));
+      await user.click(await screen.findByRole("menuitem", { name: "Files" }));
+      expect(region("Main")!.hasAttribute("inert")).toBe(true);
+      expect(markRead).not.toHaveBeenCalled();
+      expect(markSeen).not.toHaveBeenCalled();
+      await user.keyboard("{Escape}");
+      expect(markRead).toHaveBeenCalledExactlyOnceWith("a");
+    });
+
+    test("an opening read cannot clear a later manual unread mark", async () => {
+      const { user, markRead } = start([session("a", { title: "First", unread: true })]);
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      await user.click(row("First"));
+      expect(markRead).not.toHaveBeenCalled();
+      fireEvent.contextMenu(row("First"));
+      await user.click(await screen.findByRole("menuitem", { name: "Mark as read" }));
+      await waitFor(() => expect(unread("First")).toBe(false));
+      await user.click(button("Show the conversation"));
+      fireEvent.contextMenu(row("First"));
+      await user.click(await screen.findByRole("menuitem", { name: "Mark as unread" }));
+      expect(markRead).toHaveBeenCalledOnce();
+      expect(unread("First")).toBe(true);
+      await user.click(row("First"));
+      expect(markRead).toHaveBeenCalledTimes(2);
+    });
+
+    test("opening waits for focus but Mark as read works even behind Tools", async () => {
+      const { user, markRead } = start([
+        session("a", { title: "First", unread: true }),
+        session("b", { title: "Other", unread: true }),
+      ]);
+      focused = false;
+      await user.click(row("First"));
+      expect(markRead).not.toHaveBeenCalled();
+      focused = true;
+      fireEvent.focus(window);
+      expect(markRead).toHaveBeenCalledWith("a");
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      fireEvent.contextMenu(row("Other"));
+      await user.click(await screen.findByRole("menuitem", { name: "Mark as read" }));
+      expect(markRead).toHaveBeenCalledWith("b");
+    });
+
     test("a shown session that becomes unread or gets an item is marked seen only with focus, and a mark the user made stays", async () => {
       const { user, source, markSeen } = start([session("a", { title: "Shown" }), session("b")]);
       await user.click(row("Shown"));
@@ -612,6 +661,75 @@ describe("read marks", () => {
         );
         await flush();
       });
+
+    test("opening behind Tools waits for a visible, focused conversation", async () => {
+      const { user, fake } = await startLive([["a", "First"]]);
+      await user.click(row("First"));
+      await startOver(fake, 1, 10);
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      act(() =>
+        fake.changed(1, "e1", 1, 2, [sessionEntity("a", 2, { title: "First", unread: true })]),
+      );
+      await user.click(row("First"));
+      expect(marks(fake)).toEqual([]);
+      focused = false;
+      await user.click(button("Show the conversation"));
+      expect(marks(fake)).toEqual([]);
+      focused = true;
+      fireEvent.focus(window);
+      expect(marks(fake)).toEqual([{ session: "a" }]);
+    });
+
+    test("a reply behind Getting started waits for the conversation", async () => {
+      const { user, fake } = await startLive([["a", "First"]]);
+      await user.click(row("First"));
+      await startOver(fake, 1, 10);
+      act(() => setWindowSize(650));
+      await user.click(button("Help"));
+      await user.click(await screen.findByRole("menuitem", { name: "Getting started" }));
+      await screen.findByRole("dialog", { name: "Getting started" });
+      act(() =>
+        fake.changed(1, "e1", 1, 2, [sessionEntity("a", 2, { title: "First", unread: true })]),
+      );
+      expect(marks(fake)).toEqual([]);
+      await user.click(button("Set up later"));
+      expect(marks(fake)).toEqual([{ session: "a", seq: 10 }]);
+    });
+
+    test("a reply behind Tools stays unread until the conversation is visible", async () => {
+      const { user, fake } = await startLive([["a", "First", { state: "working" }]]);
+      await user.click(row("First"));
+      await startOver(fake, 1, 10);
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      act(() =>
+        fake.changed(1, "e1", 1, 2, [
+          sessionEntity("a", 2, { title: "First", state: "done", unread: true }),
+        ]),
+      );
+      act(() => {
+        fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "timeline.changed",
+          data: {
+            session: "a",
+            epoch: "t1",
+            previous: 10,
+            seq: 11,
+            items: [agentItem(11)],
+          },
+        });
+        fireEvent.focus(window);
+      });
+      expect(marks(fake)).toEqual([]);
+      act(() => setWindowSize(800));
+      await user.click(button("Show the conversation"));
+      expect(marks(fake)).toEqual([]);
+      act(() => setWindowSize(1400));
+      expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
+    });
 
     test("going back to a session that became unread marks it once its timeline has loaded, and leaving it stops following its timeline", async () => {
       const { user, fake } = await startLive([

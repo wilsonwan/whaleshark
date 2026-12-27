@@ -1,7 +1,7 @@
 import { reviewOf, resetReviews } from "../proofs";
 import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { questionRequest } from "../test/requests";
 import {
@@ -303,6 +303,19 @@ test("on a narrow window the overview is behind a button that counts what needs 
   expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
   await user.click(button("Chat"));
   expect(screen.getByText(/^Joining works now/)).toBeTruthy();
+});
+
+test("a reply behind the project overview stays unread until Chat is shown", async () => {
+  const { user, source } = await open({ width: 760 });
+  await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => focus.mockRestore());
+  const seen = vi.spyOn(source, "markSeen");
+  const chat = source.getState()!.sessions.find((entry) => entry.id === "chat")!;
+  act(() => source.put({ sessions: [{ ...chat, unread: true }] }));
+  expect(seen).not.toHaveBeenCalled();
+  await user.click(button("Chat"));
+  expect(seen).toHaveBeenCalledWith("chat");
 });
 
 test("coordination needs project tools and compatible permissions, regardless of the agent's name", () => {

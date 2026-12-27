@@ -22,5 +22,5 @@ export {
 } from "./overlays";
 export { toolTabIcons, type ToolTab } from "./tool-tabs";
 export { hideToolsPane, showToolsTab } from "./tools-tab";
-export { setToolsWide } from "./tools-wide";
+export { setToolsWide } from "../layout";
 export { resetToolTabs } from "./tool-tabs";
