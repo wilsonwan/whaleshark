@@ -657,6 +657,10 @@ function steer(id: unknown, params: Fields): void {
     void fail(id, invalidRequest, "Too late");
     return;
   }
+  if (turn.script === "steer-drop") {
+    void respond(id, { turnId: turn.turn });
+    return;
+  }
   turn.pending.push({
     params,
     answer: async () => {

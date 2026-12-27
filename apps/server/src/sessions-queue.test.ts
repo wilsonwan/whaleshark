@@ -393,6 +393,30 @@ describe("the follow-up queue", () => {
       expect(summary(context, id)).toEqual({ count: 0, version: 4 });
     });
 
+    test("a steer Pi queued without confirming consumption waits for Send now", async () => {
+      const context = setup({ agent: "pi" });
+      const session = await context.running();
+      steerSend(context, session, "word");
+      const { key, text } = context.last().steers[0]!;
+      const pi = piFixture();
+      pi.running();
+      pi.pi.steer(key, text, []);
+      pi.reply(3, { disposition: "queued" });
+      pi.send({ type: "queue_update", steering: [] });
+      pi.settle();
+      for (const event of pi.events) context.report(event);
+      await tick();
+      expect(context.state(session)).toBe("error");
+      queueSend(context, session, "continue");
+      await tick();
+      await ends(context);
+      expect(queueOf(context, session)).toMatchObject([{ id: key, held: true }]);
+      expect(userTexts(context, session)).toEqual(["go", "continue"]);
+      context.sessions.sendQueued({ session, entry: key });
+      await tick();
+      expect(userTexts(context, session)).toEqual(["go", "continue", "word"]);
+    });
+
     test("a reply cut short by Pi's output limit leaves the follow-up queued", async () => {
       const context = setup({ agent: "pi" });
       const id = await context.running();

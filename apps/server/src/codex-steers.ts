@@ -13,7 +13,13 @@ interface Message {
 interface Steering {
   validateSkills(text: string): Promise<void>;
   input(message: Message): Promise<Fields[]>;
-  send(turn: string, clientUserMessageId: string, input: Fields[]): Promise<unknown>;
+  send(
+    turn: string,
+    clientUserMessageId: string,
+    input: Fields[],
+    beforeWrite: () => void,
+  ): Promise<unknown>;
+  pending(key: string, pending: boolean): void;
   taken(key: string): void;
   end(result: ReportedTurnEnd): void;
   failed(): void;
@@ -68,6 +74,7 @@ export class CodexSteers {
       const end = this.#ending;
       this.#ending = undefined;
       if (!this.#stopped && this.#sent.size > 0) this.#sink.failed();
+      else if (this.#writing) queueMicrotask(() => queueMicrotask(() => this.#sink.end(end)));
       else this.#sink.end(end);
       return;
     }
@@ -94,12 +101,15 @@ export class CodexSteers {
     const id = randomUUID();
     this.#sent.set(id, message.key);
     try {
-      const answer = await this.#sink.send(turn, id, input);
+      const answer = await this.#sink.send(turn, id, input, () =>
+        this.#sink.pending(message.key, true),
+      );
       if (!isFields(answer) || answer.turnId !== turn) this.#fail();
     } catch (error) {
-      if (error instanceof CodexAnswerError && this.#sent.delete(id))
+      if (error instanceof CodexAnswerError && this.#sent.delete(id)) {
+        this.#sink.pending(message.key, false);
         this.#sink.refused(message.key, error);
-      else this.#fail();
+      } else this.#fail();
     }
   }
 

@@ -568,16 +568,24 @@ test("early steers wait for acceptance and only taken messages release the next 
   send({ type: "queue_update", steering: [] });
   user("unrelated");
   user("expanded");
-  expect(events).toHaveLength(1);
+  expect(events).toEqual([
+    { type: "message-pending", key: "a", pending: true },
+    { type: "reference", reference: "ref" },
+  ]);
   reply(3, { disposition: "queued" });
   user("expanded");
   expect(commands[4]).toMatchObject({ type: "steer", message: "also" });
   reply(4, {}, { success: false, error: "refused" });
   expect(commands[5]).toMatchObject({ type: "steer", message: "last" });
   settle();
-  expect(events.slice(1)).toEqual([{ type: "message-taken", key: "a" }]);
-  reply(5, { disposition: "handled" });
   expect(events.slice(2)).toEqual([
+    { type: "message-taken", key: "a" },
+    { type: "message-pending", key: "b", pending: true },
+    { type: "message-pending", key: "b", pending: false },
+    { type: "message-pending", key: "c", pending: true },
+  ]);
+  reply(5, { disposition: "handled" });
+  expect(events.slice(6)).toEqual([
     { type: "message-taken", key: "c" },
     { type: "turn-ended", outcome: "done" },
   ]);
@@ -590,7 +598,10 @@ test("a queued steer without a matching user message cannot escape into the next
   reply(3, { disposition: "queued" });
   send({ type: "queue_update", steering: [] });
   settle();
-  expect(events.slice(1)).toMatchObject([{ type: "turn-ended", outcome: "failed" }]);
+  expect(events.slice(1)).toMatchObject([
+    { type: "message-pending", key: "key", pending: true },
+    { type: "turn-ended", outcome: "failed" },
+  ]);
   expect(closed()).toBe(1);
 });
 
@@ -925,6 +936,19 @@ test.each(["acceptance", "reply", "settlement", "stats"])(
     ]);
   },
 );
+
+test("a steer that finds the input closed never becomes pending", () => {
+  const { pi, input, events, running, commands, reply } = fixture();
+  running();
+  pi.steer("first", "correction", []);
+  expect(events.at(-1)).toEqual({ type: "message-pending", key: "first", pending: true });
+  reply(3, {}, { success: false, error: "refused" });
+  expect(events.at(-1)).toEqual({ type: "message-pending", key: "first", pending: false });
+  input.end();
+  pi.steer("next", "another correction", []);
+  expect(commands.filter((command) => command.type === "steer")).toHaveLength(1);
+  expect(events.slice(3)).toMatchObject([{ type: "turn-ended", outcome: "failed" }]);
+});
 
 test("a prompt that finds the input ended is told as untaken", () => {
   const { pi, input, events, running, settle } = fixture();

@@ -70,7 +70,7 @@ export class CodexEndedError extends Error {}
 
 export interface CodexRpcOptions {
   clean: TextCleaner;
-  write: (text: string) => void;
+  write: (text: string, beforeWrite?: () => void) => void;
   unreadBytes: () => number;
   onRequest?: (id: RpcId, method: string, params: unknown) => boolean;
   onInvalidRequest?: () => void;
@@ -161,8 +161,7 @@ export class CodexRpc {
         reject(new CodexSilentError(`Codex did not answer ${method} in time`));
       }, timeoutMs);
       this.#pending.set(id, { method, resolve, reject, timer, onResult });
-      sent?.(id);
-      this.#send(line);
+      this.#send(line, sent && (() => sent(id)));
     });
   }
 
@@ -207,10 +206,10 @@ export class CodexRpc {
     }
   }
 
-  #send(line: string): void {
+  #send(line: string, beforeWrite?: () => void): void {
     const logged = this.#options.scrub?.(line) ?? line;
     this.#options.rawLog(`sent: ${logged.replaceAll("Bearer [secret]", "Bearer [token]")}`);
-    this.#options.write(`${line}\n`);
+    this.#options.write(`${line}\n`, beforeWrite);
   }
 
   #line(line: string): void {

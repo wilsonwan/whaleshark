@@ -648,7 +648,7 @@ class ClaudeCodeSession implements AdapterSession {
       if (this.#cancelsQueued === false) return;
       const uuid = randomUUID();
       if (!this.#steers.add(uuid, key, isCompactCommand(text))) return;
-      const write = () => this.#writeSteer(uuid, text, attachments);
+      const write = () => this.#writeSteer(uuid, key, text, attachments);
       if (this.#cancelsQueued === undefined) this.#steersAwaitingInit.push(write);
       else write();
     } catch (error) {
@@ -656,7 +656,12 @@ class ClaudeCodeSession implements AdapterSession {
     }
   }
 
-  #writeSteer(uuid: UUID, text: string, attachments: readonly AdapterAttachment[]): void {
+  #writeSteer(
+    uuid: UUID,
+    key: string,
+    text: string,
+    attachments: readonly AdapterAttachment[],
+  ): void {
     this.#write(async () => {
       let content: UserContent;
       try {
@@ -667,7 +672,9 @@ class ClaudeCodeSession implements AdapterSession {
         this.#releaseHeldEnd();
         return undefined;
       }
-      return this.#steers.write(uuid) ? { uuid, content, priority: steerPriority } : undefined;
+      if (!this.#steers.write(uuid)) return undefined;
+      this.#report({ type: "message-pending", key, pending: true });
+      return { uuid, content, priority: steerPriority };
     }).catch(() => {});
   }
 
@@ -803,13 +810,16 @@ class ClaudeCodeSession implements AdapterSession {
     const interrupt: InterruptWith = this.#query.interrupt.bind(this.#query);
     try {
       const receipt = await interrupt(interruptOptions);
+      for (const uuid of receipt?.cancelled ?? []) {
+        const key = this.#steers.delete(uuid);
+        if (key !== undefined) this.#report({ type: "message-pending", key, pending: false });
+      }
       if (receipt?.still_queued?.some((uuid) => handed.has(uuid))) {
         this.#open.log(
           `Claude Code in session ${this.#open.sessionId} kept a steered message after a stop, so Whaleshark closed it`,
         );
         return await this.#endProcess({ type: "turn-ended", outcome: "interrupted" });
       }
-      for (const uuid of receipt?.cancelled ?? []) this.#steers.delete(uuid);
       this.#releaseHeldEnd();
     } catch (error) {
       this.#log("Cannot interrupt the turn of Claude Code", error);

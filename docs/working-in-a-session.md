@@ -284,7 +284,9 @@ Some agents cannot be corrected while they work. The button then says **Send whe
 If Pi reaches the model's output limit, you can still read the partial reply. Queued messages
 wait until a turn finishes successfully.
 
-Messages that wait are rows above the message box.
+Messages that wait are rows above the message box. If a row says **Delivery uncertain**, the
+correction may already have arrived. It stays there until you choose **Send now** to try again
+or remove it.
 
 - Press a row to change its text. It keeps its place.
 - **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.

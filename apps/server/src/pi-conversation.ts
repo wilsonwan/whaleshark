@@ -43,7 +43,6 @@ interface Active {
   stats?: string;
   workModel?: string | null;
   ending?: ReportedTurnEnd;
-  cleared?: boolean;
   phase: "starting" | "prompt" | "running" | "stopping";
   stopped: boolean;
   observed: boolean;
@@ -392,7 +391,6 @@ export class PiConversation {
         this.#shutdown();
         return;
       }
-      active.cleared = true;
       this.#rpc.send("abort", () => {});
     });
   }
@@ -460,7 +458,7 @@ export class PiConversation {
     const delivery = active.steering.stop();
     if (active.stopped) {
       this.#end({ outcome: "interrupted" });
-      if (delivery === "pending" || (delivery !== "empty" && !active.cleared)) this.#shutdown();
+      if (delivery !== "empty") this.#shutdown();
       return;
     }
     if (delivery === "pending") return;
