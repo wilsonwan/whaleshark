@@ -400,6 +400,11 @@ internal class Drafts(
         restored -= key
     }
 
+    fun forgetOrigin(key: DraftKey) {
+        settle(key)
+        origins -= key
+    }
+
     fun belongsTo(key: DraftKey, origin: Origin) {
         if (origins[key] != origin) origins += key to origin
     }

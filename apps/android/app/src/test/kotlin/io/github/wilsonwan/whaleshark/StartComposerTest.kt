@@ -59,6 +59,75 @@ class StartComposerTest : ShellFixture() {
         tag("new-place").assertDoesNotExist()
     }
 
+    private suspend fun TestScope.disconnectNoFolderDraft(): FakeMachine {
+        val fake = FakeMachine(backgroundScope)
+        fake.features = listOf("no-folder")
+        openList(fake)
+        tap("new-session")
+        testScheduler.runCurrent()
+        tap("new-project")
+        tap("new-project-none")
+        tag("message").performTextReplacement("Question")
+        fake.drop()
+        testScheduler.runCurrent()
+        return fake
+    }
+
+    @Test
+    fun draftKeepsNoFolderAcrossReconnect() = runTest {
+        val fake = disconnectNoFolderDraft()
+        tag("new-project").assertContentDescriptionEquals("Folder: No folder")
+        fake.connect()
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Folder: No folder")
+        tap("start")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("no-folder"), fake.params("sessions.start").single()["project"])
+    }
+
+    @Test
+    fun draftNeedsAChoiceWhenNoFolderIsNoLongerOffered() = runTest {
+        val fake = disconnectNoFolderDraft()
+        fake.features = emptyList()
+        fake.connect()
+        testScheduler.runCurrent()
+        tag("start").assertIsNotEnabled().assert(state("Choose a folder."))
+        tag("message").assertTextContains("Question")
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
+    fun draftWaitsForAChoiceWhenItsFolderIsRemoved() = runTest {
+        val fake = openList()
+        fake.change(projectEntry("q", "Other"))
+        testScheduler.runCurrent()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tap("new-project")
+        tap("new-project-q")
+        tag("message").performTextReplacement("Work")
+        fake.change(
+            buildJsonObject {
+                put("kind", "project")
+                put("id", "q")
+                putJsonObject("data") { put("removed", true) }
+            }
+        )
+        testScheduler.runCurrent()
+        tag("new-project").assertContentDescriptionEquals("Folder: none")
+        tag("message").assertTextContains("Work")
+        tag("start").assertIsNotEnabled().assert(state("Choose a folder."))
+        systemBack()
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("start").assertIsNotEnabled()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        tap("new-project")
+        tap("new-project-p")
+        testScheduler.runCurrent()
+        tag("start").assertIsEnabled()
+    }
+
     private fun state(value: String) =
         SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, value)
 

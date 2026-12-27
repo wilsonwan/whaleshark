@@ -192,6 +192,24 @@ class MachineProjectsTest {
     }
 
     @Test
+    fun addingForAMoveLeavesAnUnfinishedDraftInItsFolder() = runTest {
+        start()
+        val form = machine.newSession
+        form.open(null)
+        form.edit("Work")
+        form.close()
+        projects.add(opensSession = false)
+        testScheduler.runCurrent()
+        projects.addShown(connection, "/home", emptyList())
+        testScheduler.runCurrent()
+        assertNull(projects.adder)
+        assertFalse(projects.startsSession)
+        form.open(null)
+        assertEquals("p", form.choices(directory, directory.projectList(null)).project?.id)
+        assertEquals(Origin("p"), machine.drafts.origin(DraftKey("test", null)))
+    }
+
+    @Test
     fun addingWaitsForTheProjectToBeListedBeforeItGoesThere() = runTest {
         start()
         fake.publishProjects = false

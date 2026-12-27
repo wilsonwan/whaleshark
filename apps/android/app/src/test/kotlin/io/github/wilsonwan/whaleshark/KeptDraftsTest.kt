@@ -887,6 +887,51 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aRestoredDraftWaitsForItsMissingFolder() = runTest {
+        val drafts = load()
+        drafts[inNew] = Draft("Work")
+        drafts.belongsTo(inNew, Origin("gone"))
+        assertTrue(drafts.saveCurrent(inNew))
+
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val after = owner(fake, load())
+        after.newSession.open(null)
+        testScheduler.runCurrent()
+        val snapshot = fake.directory.snapshot.value
+        val choices = after.newSession.choices(snapshot, snapshot.projectList(null))
+        assertNull(choices.project)
+        assertEquals("Work", choices.draft.text)
+        assertEquals(Origin("gone"), after.drafts.origin(inNew))
+    }
+
+    @Test
+    fun clearingARestoredDraftOfflineLeavesItsFolderBehind() = runTest {
+        val drafts = load()
+        drafts[inNew] = Draft("Work")
+        drafts.belongsTo(inNew, Origin("gone"))
+        assertTrue(drafts.saveCurrent(inNew))
+
+        val fake = FakeMachine(backgroundScope)
+        val after = owner(fake, load())
+        val form = after.newSession
+        form.open(null)
+        testScheduler.runCurrent()
+        assertEquals("Work", form.draft.text)
+        form.edit("")
+        form.edit("New message")
+        assertTrue(after.drafts.saveCurrent(inNew))
+        val saved = load()
+        fake.connect()
+        testScheduler.runCurrent()
+        val snapshot = fake.directory.snapshot.value
+        val choices = form.choices(snapshot, snapshot.projectList(null))
+        assertEquals("p", choices.project?.id)
+        assertEquals("New message", choices.draft.text)
+        assertNull(saved.origin(inNew))
+    }
+
+    @Test
     fun aNewSessionGoesOnWithItsProjectAndIssueAfterARestart() = runTest {
         restart(StartedFrom(false, 12))
     }

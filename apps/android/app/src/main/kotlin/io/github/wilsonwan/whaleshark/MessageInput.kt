@@ -24,6 +24,7 @@ internal class MessageInput(
     private val editable: () -> Boolean,
     private val uploadAgent: () -> String?,
     private val project: () -> String?,
+    private val onEmpty: () -> Unit = {},
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -183,12 +184,12 @@ internal class MessageInput(
             return
         dismiss()
         attachmentErrors = emptyList()
-        machine.drafts[key] = shown.withChips(shown.chips - chip)
+        replaceDraft(shown.withChips(shown.chips - chip))
     }
 
     fun remove(shown: Draft, excerpt: Excerpt) {
         if (!editable() || machine.drafts.sending(key) || draft !== shown) return
-        machine.drafts[key] = shown.withExcerpts(shown.excerpts - excerpt)
+        replaceDraft(shown.withExcerpts(shown.excerpts - excerpt))
     }
 
     fun moveCaret(index: Int) {
@@ -321,9 +322,12 @@ internal class MessageInput(
         }
     }
 
-    fun applyDictation(next: Draft, replaced: TextRange) {
+    private fun replaceDraft(next: Draft, replaced: TextRange? = null) {
         machine.drafts.replace(key, next, replaced)
+        if (next.empty) onEmpty()
     }
+
+    fun applyDictation(next: Draft, replaced: TextRange) = replaceDraft(next, replaced)
 
     fun edit(
         text: String,
@@ -335,7 +339,7 @@ internal class MessageInput(
         invalidatePicker()
         val next =
             draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced, command)
-        machine.drafts.replace(key, next, replaced?.takeIf { next.text == text })
+        replaceDraft(next, replaced?.takeIf { next.text == text })
     }
 
     var pastedKey by mutableStateOf<PastedKey?>(null)
