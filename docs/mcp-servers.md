@@ -18,7 +18,8 @@ what will be sent before you press **Allow**. You also choose whether to open a 
 add text to your message. You still press **Send** yourself.
 
 When you return, Whaleshark shows the saved view if it still has it. If the server is away,
-you can still read the step.
+you can still read the step. Scroll away and back to try loading the app again. Whaleshark
+also tries again when it reconnects if the step is in view. Neither runs the tool again.
 
 ## Add one with a web address
 
