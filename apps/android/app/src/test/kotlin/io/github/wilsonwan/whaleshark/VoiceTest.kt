@@ -197,6 +197,37 @@ class DictationPageTest : ComputersFixture() {
             dictation.state = dictation.state.changed { put("cloud", cloud()) }
         }
 
+    private suspend fun TestScope.sharedDestination(kind: String) {
+        val other = FakeMachine(backgroundScope)
+        other.keepsSettings()
+        other.savedSettings.keep("dictation.with", JsonPrimitive(kind), 5)
+        other.savedSettings.keep("dictation.${kind}Computer", JsonPrimitive("kiln"), 6)
+        other.connect()
+        compose.runOnIdle { app.shared.follow("other", other) }
+        settle()
+        openSettings("dictation")
+        settle()
+    }
+
+    @Test
+    fun anOlderComputerCannotDictateForDesk() = runTest {
+        val kiln = pair().getValue("kiln")
+        kiln.drop()
+        kiln.features = listOf("dictation")
+        kiln.connect()
+        sharedDestination("model")
+        compose.onNodeWithText("From another device · Update the server on kiln").assertExists()
+        tag("try-dictation").assertDoesNotExist()
+    }
+
+    @Test
+    fun fallingBackToDeskStillNamesTheSourceOfTheCloudChoice() = runTest {
+        pair()
+        sharedDestination("cloud")
+        compose.onNodeWithText("From another device · Using desk").assertExists()
+        tag("trial-words").assertTextContains("on desk", substring = true)
+    }
+
     @Test
     fun differentEarlierChoicesAreShownUntilOneIsChosenForAll() = runTest {
         pair()

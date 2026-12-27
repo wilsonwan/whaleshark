@@ -58,14 +58,6 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
     val able = machines.thatDictate(states)
     Page("Dictation", back, Modifier.testTag("dictation-settings")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            if (able.isEmpty()) {
-                Quiet(
-                    LineIcons.mic,
-                    if (states.any(::loads)) CONNECTING
-                    else "Connect to a server that dictates to choose how it does.",
-                )
-                return@Column
-            }
             val several = able.size > 1
             val session = machines.find { it.entry.id == sessionId }
             val speeches = able.associateWith { key(it.entry.id) { rememberSpeech(it) } }
@@ -83,13 +75,36 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
                         service.state?.let { dictationEngine(chosen, it, true) == LOCAL_ENGINE } ==
                             true
             val tried = if (useModel) model else cloud
-            speeches[tried]?.let {
-                if (it.engines || tried == session)
-                    TryDictation(
-                        it,
-                        if (useModel) LOCAL_ENGINE else chosen,
-                        tried?.name?.takeIf { several },
-                    )
+            val trial = speeches[tried]?.takeIf { it.engines || tried == session }
+            val source = voice.source(chosen != LOCAL_ENGINE) ?: voice.source(!useModel)
+            source?.let { id ->
+                val listed by LocalSharers.current.settings.computers.entries.collectAsState()
+                val from =
+                    machines.find { it.serverId == id }?.name
+                        ?: listed.find { it.id == id }?.name
+                        ?: "another device"
+                val here =
+                    when {
+                        tried == null || tried !in able -> "Not connected here"
+                        trial == null -> "Update the server on ${tried.name}"
+                        else -> "Using ${tried.name}"
+                    }
+                Caption("From $from · $here", rowRoom)
+            }
+            if (able.isEmpty()) {
+                Quiet(
+                    LineIcons.mic,
+                    if (states.any(::loads)) CONNECTING
+                    else "Connect to a server that dictates to choose how it does.",
+                )
+                return@Column
+            }
+            trial?.let {
+                TryDictation(
+                    it,
+                    if (useModel) LOCAL_ENGINE else chosen,
+                    tried?.name?.takeIf { several },
+                )
             }
             fun description(cloud: Boolean) =
                 if (voice.computer(cloud) == null) "the computer of the session"

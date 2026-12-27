@@ -4,7 +4,7 @@ import { openSession, useSourceState, type SessionSource } from "../sessions";
 import { openSettings } from "../shell";
 import { showGuests } from "./asked";
 import type { GuestLinks, GuestPicture } from "./links";
-import { linksSetting, spokenName } from "./words";
+import { spokenName } from "./words";
 
 const Context = createContext<GuestLinks | undefined>(undefined);
 
@@ -46,7 +46,7 @@ export function openGuest(source: SessionSource, links: GuestLinks | undefined, 
     ?.picture()
     .guests.find(({ link, loan }) => [link?.id, link?.from?.loan, loan?.id].includes(id));
   const row = source.getState()?.sessions.find((one) => one.id === guest?.session);
-  if (!row) return openSettings("hub", linksSetting);
+  if (!row) return openSettings("hub-guests");
   openSession(source, row);
   showGuests(row.id);
 }

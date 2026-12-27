@@ -10,6 +10,7 @@ export {
   type SettingsTarget,
   useEveryTarget,
 } from "./scope";
+export { settingNameMark } from "./reveal";
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
 export { SwitchSetting } from "./SettingRows";
 export { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";

@@ -256,7 +256,7 @@ test("Link them opens Hub and does not invite the other computer", async () => {
   workspace.store.sample = false;
   const panel = await dialog();
   await user.click(panel.getByRole("button", { name: /Link them/ }));
-  expect(getOverlays().settings).toBe("hub");
+  expect(getOverlays().settings).toBe("hub-computers");
   expect(invite).not.toHaveBeenCalled();
 });
 test("the missing folder action opens Add folder on the receiving computer", async () => {

@@ -1,3 +1,4 @@
+import { ownKept } from "../saved-settings";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { type CloudProvider, type WordListTerm } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
@@ -514,10 +515,27 @@ describe("Dictation page", () => {
       line("Sound goes to the computer of the session and no further.");
     });
 
+    test("a shared choice cannot send speech to an older server on another computer", async () => {
+      writeSavedSetting("dictation.with", "model");
+      ownKept.write("dictation.modelComputer", "00000000-0000-4000-8000-000000000002", {
+        at: 1,
+        count: 0,
+        by: `server-${buildServer}`,
+      });
+      await open();
+      line("Chosen on build-linux");
+      line("The server on vps-eu is too old to dictate there for other connections.");
+    });
+
     test("a computer chosen on another device and not connected here says so and stays chosen", async () => {
       writeSavedSetting("dictation.with", "model");
-      writeSavedSetting("dictation.modelComputer", "a-server-elsewhere");
+      ownKept.write("dictation.modelComputer", "a-server-elsewhere", {
+        at: 1,
+        count: 0,
+        by: `server-${buildServer}`,
+      });
       const { user } = await open();
+      expect(screen.getByText("Chosen on build-linux")).toBeTruthy();
       expect(computer().textContent).toBe("Not connected here");
       line("The computer you chose is not connected here. Connect it, or choose another.");
       expect(screen.queryByRole("region", { name: /^Models/ })).toBeNull();

@@ -2,7 +2,7 @@ import { hubFeature, otherComputersFeature, savedSettingsFeature } from "@whales
 import { expect, test } from "vite-plus/test";
 import { flush } from "../test/server";
 import { idOf, testHub } from "../test/hub";
-import { reachedPlaces } from "./words";
+import { placesOf, reachedPlaces } from "./words";
 
 const stamp = (at: number) => ({ at, count: 0, by: "another-device" });
 const later = () => stamp(Date.now() + 1000);
@@ -19,6 +19,7 @@ async function chosen(...names: string[]) {
       all.hub.known(),
       all.hub.picture(),
       all.hub.choice.state().reach.leftOut,
+      300_042,
     ).map(({ name, text, isOn }) => [name, text, isOn]);
   return { ...all, asked, texts };
 }
@@ -144,11 +145,26 @@ test("says for each computer whether the hub leads to it, and offers no switch w
   expect(texts()).toEqual([
     ["Ash", "It has no SSH server, so it cannot be reached like this", undefined],
     ["Birch", "Its server is too old to be reached through the hub", undefined],
-    ["Cedar", "Not on the hub now. It follows when it is next connected.", true],
+    ["Cedar", "Member · Checking", true],
     ["Dogwood", "It tries again.", true],
   ]);
+  shelf!.tell({ members: shelf!.hub().members!.map((one) => ({ ...one, lastAt: 42 })) });
+  expect(texts()[2]).toEqual(["Cedar", "Member · Not reached now · Last heard 5m ago", true]);
+  shelf!.tell({ members: [] });
+  expect(texts()[2]).toEqual(["Cedar", "Not a member · Connect it and the hub to join", true]);
   shelf!.disconnect();
-  expect(texts()[2]).toEqual(["Cedar", "The hub is not connected", true]);
+  expect(texts()[2]).toEqual(["Cedar", "Checking", true]);
+});
+
+test("a delivery reaches the hub without a direct connection or a route", async () => {
+  const { hub, computers } = await chosen("Shelf", "Desk");
+  const shelf = computers[0]!;
+  computers[1]!.disconnect();
+  await flush();
+  shelf.tell({ members: shelf.hub().members!.map((one) => ({ ...one, lastAt: 1000 })) });
+  const status = (now: number) => placesOf(idOf(1), hub.known(), hub.picture(), now)[0]!.text;
+  expect(status(1001)).toBe("Member · Reached");
+  expect(status(61000)).toBe("Member · Not reached now · Last heard 1m ago");
 });
 
 test("a computer left out can lead to the others when it becomes the hub", async () => {

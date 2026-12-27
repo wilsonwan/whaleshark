@@ -1,16 +1,22 @@
-import { X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { GuideLink } from "../help";
 import { ConnectionIcon, useMachines } from "../machines";
-import { useSavedSetting } from "../saved-settings";
-import { agoText, useMinuteClock } from "../sessions";
-import { chooseScope, SameEverywhereSetting, SettingsGroup, SettingsPageBody } from "../settings";
-import { openSettings } from "../shell";
+import { chosenOn, useSavedSetting } from "../saved-settings";
+import { useMinuteClock } from "../sessions";
+import {
+  chooseScope,
+  SameEverywhereSetting,
+  settingNameMark,
+  SettingsGroup,
+  SettingsPageBody,
+} from "../settings";
+import { openSettings, useOverlays } from "../shell";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Command } from "../ui/Command";
 import { Dialog, DialogClose } from "../ui/Dialog";
-import { IconButton } from "../ui/IconButton";
+import { Switch } from "../ui/Switch";
 import type { NamedComputer } from "./choice";
 import type { HubComputers, HubPicture } from "./computers";
 import { useChosenHub, useHub, useHubPicture } from "./context";
@@ -23,16 +29,35 @@ import { UpdateHere, UpdateOf } from "../connection";
 
 const another = "Another computer";
 
+export const hubPages = {
+  Notices: "hub-notices",
+  "Computers on the hub": "hub-computers",
+  "Guest links": "hub-guests",
+  Tailscale: "hub-tailscale",
+  "What the hub can see": "hub-privacy",
+} as const;
+
+export function HubRow({ title, detail }: { title: keyof typeof hubPages; detail?: string }) {
+  return (
+    <div {...{ [settingNameMark]: title }}>
+      <button
+        type="button"
+        aria-label={title}
+        className="flex min-h-11 w-full items-center gap-3 rounded-row px-3.5 text-left text-ui hover:bg-hover"
+        onClick={() => openSettings(hubPages[title])}
+      >
+        <span className="flex-1">{title}</span>
+        {detail ? <span className="text-small text-muted">{detail}</span> : null}
+        <ChevronRight aria-hidden size={16} />
+      </button>
+    </div>
+  );
+}
+
 export function HubPage({ guests }: { guests?: ReactNode }) {
   const hub = useHub();
   return (
     <SettingsPageBody>
-      <p className="text-ui text-muted">
-        A hub is one of your computers that is always on. It collects the notices of the others, so
-        that your phone gets them also when its app is closed and nothing is working. It can also
-        lead this app to a computer that it cannot reach directly.{" "}
-        <GuideLink page="docs/hub.md">More about the hub</GuideLink>
-      </p>
       {hub ? (
         <Hub hub={hub} guests={guests} />
       ) : (
@@ -40,42 +65,37 @@ export function HubPage({ guests }: { guests?: ReactNode }) {
           This window shows sample data. It is not connected to a server.
         </p>
       )}
-      <SettingsGroup title="What the hub can see">
-        <Words>
-          The titles and short texts of these notices, and which computer sent them. It cannot open
-          your other computers or answer for you.
-        </Words>
-        <Words>
-          If you run MCP servers on the hub, the hub can see what your agents send to those servers
-          and what the servers send back.
-        </Words>
-        <Words>
-          When it leads to your computers: which device reaches which computer, when, and how much
-          goes through. Never what it is, because only the two of them can read it.
-        </Words>
-        <Words>
-          When your computers work for each other: which two are connected, when, and how much goes
-          through. It cannot start, read or change anything there.
-        </Words>
-      </SettingsGroup>
-      {hub ? <TurnOff hub={hub} /> : null}
     </SettingsPageBody>
   );
 }
 
 function Hub({ hub, guests }: { hub: HubComputers; guests: ReactNode }) {
+  const page = useOverlays().lastSettings;
   const [isShared] = useSavedSetting("sameEverywhere");
   const { computer, used, left } = useChosenHub(hub);
   const picture = useHubPicture(hub);
   const { machines } = useMachines();
+  const members = computer ? picture.states.get(computer)?.members : undefined;
+  const [ending, setEnding] = useState<string>();
   const [isChanging, setChanging] = useState(false);
   const [replacing, setReplacing] = useState<{ computer: string; text: string }>();
+  const cleanup = (
+    <>
+      <McpBefore hub={hub} used={used} picture={picture} />
+      <Unclean hub={hub} computer={computer} picture={picture} left={left} />
+      <TurnOff hub={hub} />
+    </>
+  );
   if (!isShared)
     return (
-      <SettingsGroup label="Shared settings">
-        <Words>Your computers hear which one is the hub through your shared settings.</Words>
-        <SameEverywhereSetting />
-      </SettingsGroup>
+      <>
+        <SettingsGroup label="Shared settings">
+          <Words>Your computers hear which one is the hub through your shared settings.</Words>
+          <SameEverywhereSetting />
+        </SettingsGroup>
+        <HubDevices previewOnly />
+        {cleanup}
+      </>
     );
   const choose = (id: string) => {
     setChanging(false);
@@ -88,34 +108,119 @@ function Hub({ hub, guests }: { hub: HubComputers; guests: ReactNode }) {
   };
   return (
     <>
+      {page === "hub-privacy" ? (
+        <SettingsGroup title="What the hub can see">
+          <details className="text-ui text-muted">
+            <summary className="cursor-pointer">How this works</summary>
+            <p className="text-ui text-muted">
+              A hub is one of your computers that is always on. It collects the notices of the
+              others, so that your phone gets them also when its app is closed and nothing is
+              working. It can also lead this app to a computer that it cannot reach directly.{" "}
+              <GuideLink page="docs/hub.md">More about the hub</GuideLink>
+            </p>
+          </details>
+
+          <Words>The titles and short texts of notices, and which computer sent them.</Words>
+          <Words>
+            Where you let in devices through the hub, whoever controls it can approve a device on
+            those computers.
+          </Words>
+          <Words>
+            If you run MCP servers on the hub, the hub can see what your agents send to those
+            servers and what the servers send back.
+          </Words>
+          <Words>
+            When it leads to your computers: which device reaches which computer, when, and how much
+            goes through. Never what it is, because only the two of them can read it.
+          </Words>
+          <Words>
+            When your computers work for each other: which two are connected, when, and how much
+            goes through. It cannot start, read or change anything there.
+          </Words>
+        </SettingsGroup>
+      ) : null}
       {computer !== null && used === null ? (
         <ChosenElsewhere hub={hub} computer={computer} />
       ) : null}
+      {page === "hub-computers" || (!computer && page === "hub") ? (
+        <HubDevices />
+      ) : page === "hub-notices" ? (
+        <HubDevices previewOnly />
+      ) : null}
       {used !== null ? (
         <>
-          <Used
-            hub={hub}
-            computer={used}
-            picture={picture}
-            onChange={isChanging ? undefined : () => setChanging(true)}
+          {page === "hub" || page === "hub-computers" ? (
+            <Used
+              hub={hub}
+              computer={used}
+              picture={picture}
+              onChange={page !== "hub" && !isChanging ? () => setChanging(true) : undefined}
+            />
+          ) : null}
+          {page === "hub-notices" || page === "hub-computers" ? (
+            <Computers hub={hub} computer={used} picture={picture} />
+          ) : null}
+          {page === "hub-computers" ? (
+            <>
+              {picture.withMcp.has(used) ? (
+                <Button onClick={() => openSettings("mcp")}>MCP servers on the hub</Button>
+              ) : null}
+              <Reaching hub={hub} computer={used} picture={picture} />
+              <Linked hub={hub} computer={used} picture={picture} />
+            </>
+          ) : null}
+          {page === "hub" ? (
+            <>
+              <div className="flex items-center gap-2 px-3.5">
+                Use it in this app
+                <Switch
+                  aria-label="Use it in this app"
+                  checked
+                  onCheckedChange={() => {
+                    const text = endsWay(throughHub(machines));
+                    if (text) setEnding(text);
+                    else hub.choice.stopUsing();
+                  }}
+                />
+              </div>
+            </>
+          ) : null}
+          {page === "hub-guests" || page === "hub-tailscale" ? guests : null}
+        </>
+      ) : null}
+      {page === "hub" && computer ? (
+        <>
+          <HubRow title="Notices" detail={members ? `${members.length + 1} sources` : "Checking"} />
+          <HubRow
+            title="Computers on the hub"
+            detail={members ? `${members.length} joined` : "Checking"}
           />
-          <Computers hub={hub} computer={used} picture={picture} />
+          {used ? (
+            guests
+          ) : (
+            <>
+              <HubRow title="Guest links" detail="Off here" />
+              <HubRow title="Tailscale" detail="Off here" />
+            </>
+          )}
         </>
       ) : null}
-      <HubDevices />
-      {used !== null ? (
-        <>
-          <Reaching hub={hub} computer={used} picture={picture} />
-          <Linked hub={hub} computer={used} picture={picture} />
-          {guests}
-        </>
-      ) : null}
-      {used === null || isChanging ? (
+      {page === "hub" ? <HubRow title="What the hub can see" /> : null}
+      {computer === null || ((!used || isChanging) && page === "hub-computers") ? (
         <Candidates
           chosen={computer}
           picture={picture}
           onChoose={askToChoose}
           onCancel={isChanging ? () => setChanging(false) : undefined}
+        />
+      ) : null}
+      {ending ? (
+        <EndsWay
+          title="Stop using the hub in this app?"
+          text={ending}
+          action="Stop using"
+          onConfirm={() => hub.choice.stopUsing()}
+          onClose={() => setEnding(undefined)}
         />
       ) : null}
       {replacing ? (
@@ -127,8 +232,7 @@ function Hub({ hub, guests }: { hub: HubComputers; guests: ReactNode }) {
           onClose={() => setReplacing(undefined)}
         />
       ) : null}
-      <McpBefore hub={hub} used={used} picture={picture} />
-      <Unclean hub={hub} computer={computer} picture={picture} left={left} />
+      {!computer || page === "hub-computers" ? cleanup : null}
     </>
   );
 }
@@ -149,7 +253,7 @@ function ChosenElsewhere({ hub, computer }: { hub: HubComputers; computer: strin
   return (
     <SettingsGroup title={`${name} is chosen as the hub`}>
       <Words>
-        It was chosen on another of your devices.{" "}
+        {chosenOn("hub.computer", hub.nameOf) ?? "Shared settings"} ·{" "}
         {isOwn
           ? "This app does not use it yet."
           : "This app has no connection to it. Add one to use it here."}
@@ -185,12 +289,17 @@ function Used({
   onChange: (() => void) | undefined;
 }) {
   const state = picture.states.get(computer);
+  const from = chosenOn("hub.computer", hub.nameOf);
   return (
     <SettingsGroup
       title={`${hub.nameOf(computer) ?? another} is the hub`}
       actions={onChange ? <Button onClick={onChange}>Choose another computer</Button> : null}
     >
-      <Words>{state ? asHub(state) : "Not connected"}</Words>
+      <Words>
+        {state?.members ? "Reached" : state ? "Checking" : "Not connected"}
+        {from ? ` · Chosen on ${from}` : null}
+      </Words>
+      {state?.closed !== undefined ? <Words>{asHub(state)}</Words> : null}
       {state?.problem ? <Failure>{state.problem}</Failure> : null}
     </SettingsGroup>
   );
@@ -208,7 +317,7 @@ function Computers({
   const now = useMinuteClock();
   useMachines();
   const [removing, setRemoving] = useState<NamedComputer>();
-  const places = placesOf(computer, hub.known(), picture, (time) => agoText(time, now));
+  const places = placesOf(computer, hub.known(), picture, now);
   const state = picture.states.get(computer);
   const removed = state?.removed ?? [];
   return (
@@ -264,6 +373,7 @@ function ComputerLine({
   mark,
   detail,
   below,
+  manage,
   end,
 }: {
   icon?: ReactNode;
@@ -271,17 +381,35 @@ function ComputerLine({
   mark?: ReactNode;
   detail?: string | undefined;
   below?: ReactNode;
+  manage?: (() => void) | undefined;
   end?: ReactNode;
 }) {
+  const label = (
+    <>
+      <span className="flex items-center gap-2 text-ui">
+        {name}
+        {mark}
+      </span>
+      {detail ? <span className="text-small text-muted">{detail}</span> : null}
+    </>
+  );
   return (
     <div role="group" aria-label={name} className="flex min-h-11 items-center gap-3 px-3.5 py-1.5">
       {icon}
       <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">
-        <span className="flex items-center gap-2 text-ui">
-          {name}
-          {mark}
-        </span>
-        {detail ? <span className="text-small text-muted">{detail}</span> : null}
+        {manage ? (
+          <button
+            type="button"
+            aria-label={`Manage ${name}`}
+            className="flex items-center justify-between rounded-row text-left hover:bg-hover"
+            onClick={manage}
+          >
+            <span className="flex flex-col">{label}</span>
+            <ChevronRight aria-hidden size={16} />
+          </button>
+        ) : (
+          label
+        )}
         {below}
       </div>
       {end}
@@ -304,17 +432,13 @@ function PlaceRow({
         name={name}
         detail={text}
         below={isOld ? <UpdateOf computer={computer} /> : null}
+        manage={onRemove}
         end={
-          <span className="flex items-center gap-2">
-            {canRetry ? (
-              <Button aria-label={`Try again with ${name}`} onClick={onRetry}>
-                Try again
-              </Button>
-            ) : null}
-            {onRemove ? (
-              <IconButton label={`Remove ${name} from the hub`} icon={<X />} onClick={onRemove} />
-            ) : null}
-          </span>
+          canRetry ? (
+            <Button aria-label={`Try again with ${name}`} onClick={onRetry}>
+              Try again
+            </Button>
+          ) : null
         }
       />
       {problem ? (
@@ -518,11 +642,10 @@ function Unclean({
 }
 
 function TurnOff({ hub }: { hub: HubComputers }) {
-  const [isShared] = useSavedSetting("sameEverywhere");
   const { computer, reach } = useChosenHub(hub);
   const { machines } = useMachines();
   const [isAsking, setAsking] = useState(false);
-  if (computer === null || !isShared) return null;
+  if (computer === null) return null;
   const name = hub.nameOf(computer) ?? another;
   const ends =
     endsWay(throughHub(machines)) ?? (reach.isUsed ? "Connections through the hub end." : "");

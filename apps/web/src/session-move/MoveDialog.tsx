@@ -295,7 +295,7 @@ export function MoveDialog({
                 onClick={() => {
                   close();
                   if (blocked) openAgentSettings(blocked.id, machine.id);
-                  else if (action === "link") openSettings("hub");
+                  else if (action === "link") openSettings("hub-computers");
                   else openAddProject("elsewhere", machine.id);
                 }}
               >

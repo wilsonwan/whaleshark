@@ -4,7 +4,7 @@ import { type InStep, ownSync } from "./sync";
 export { createKept, type Kept, ownKept } from "./kept";
 export { JoinedNotice } from "./JoinedNotice";
 export { MetNotice } from "./MetNotice";
-export { changedOnAnotherDevice, markSeen, seenBeside } from "./seen";
+export { chosenOn, changedOnAnotherDevice, markSeen, seenBeside } from "./seen";
 export {
   readSavedSetting,
   renameComputer,

@@ -1,9 +1,10 @@
 import { accessRandom, hubDevicesFeature, type Result, type Params } from "@whaleshark/protocol";
-import { act, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { JoinResult } from "../machines";
+import { InStepText } from "../settings";
 import { closeSettings } from "../shell";
-import { ownKept } from "../saved-settings";
+import { ownKept, writeSavedSetting } from "../saved-settings";
 import { openSettings, setWindowSize } from "../test/app";
 import { deferred } from "../test/agents";
 import { useFastClock } from "../test/fast-clock";
@@ -109,6 +110,8 @@ async function setup(
   );
   await act(async () => openSettings("hub"));
   await app.user.click(await screen.findByRole("button", { name: "Choose Shelf" }));
+  expect(screen.queryByText("Devices of the hub")).toBeNull();
+  await act(async () => openSettings("hub-computers"));
   await screen.findByText("Devices of the hub");
   await act(flush);
   return {
@@ -196,7 +199,7 @@ test("a hub without the feature hides the controls and stops discovery", async (
   await tick();
   expect(screen.queryByText("Devices of the hub")).toBeNull();
   expect(member.of("hub.devices")).toHaveLength(reads);
-  expect(screen.getByRole("button", { name: "Remove Barge from the hub" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Manage Barge" })).toBeTruthy();
 });
 
 test("approval on another device discovers computers in the background and retries only while approved", async () => {
@@ -289,16 +292,26 @@ test("leaving the hub asks the member first and the hub itself last", async () =
   expect(shelf.hub().hub).toBeNull();
 });
 
-test("a computer stays a member if the choice of devices is cancelled", async () => {
-  const { user, local, shelf, member } = await setup();
-  local.affected = [{ key: phone, name: "Pixel", connected: false }];
-  await user.click(button("Remove Barge from the hub"));
-  await user.click(button("Remove"));
-  const preview = within(await screen.findByRole("dialog", { name: "Which devices should stay?" }));
-  await user.click(preview.getByRole("button", { name: "Cancel" }));
-  expect(member.of("hub.switchDevices")).toEqual([{ hub, on: false }]);
-  expect(shelf.of("hub.remove")).toEqual([]);
-});
+test.each(["hub-computers", "hub-notices"] as const)(
+  "a computer stays a member if the device choice is cancelled from %s",
+  async (page) => {
+    const { user, local, shelf, member } = await setup();
+    local.affected = [{ key: phone, name: "Pixel", connected: false }];
+    if (page === "hub-notices") {
+      await user.click(button("Back to Hub"));
+      await user.click(button("Notices"));
+      expect(screen.queryByText("Devices of the hub")).toBeNull();
+    }
+    await user.click(button("Manage Barge"));
+    await user.click(button("Remove"));
+    const preview = within(
+      await screen.findByRole("dialog", { name: "Which devices should stay?" }),
+    );
+    await user.click(preview.getByRole("button", { name: "Cancel" }));
+    expect(member.of("hub.switchDevices")).toEqual([{ hub, on: false }]);
+    expect(shelf.of("hub.remove")).toEqual([]);
+  },
+);
 
 test("an earlier list cannot undo a removal and a hidden computer is not joined again", async () => {
   const { list, workspace, join } = await setup({ state: "no-access" });
@@ -339,6 +352,8 @@ test("a refused change from another app is offered again only after choosing whi
         ),
       );
   expect(changes()).toHaveLength(1);
+  render(<InStepText computer={member.connection} />);
+  expect(screen.getByText(/Choose which devices to keep in Connections/)).toBeTruthy();
   await user.click(button("Choose devices to keep"));
   expect(changes()).toHaveLength(1);
   await user.click(screen.getByRole("checkbox", { name: /Desk.*this app/ }));
@@ -432,4 +447,15 @@ test("a working hub route keeps a pending computer online after a direct disconn
   await user.click(button("Remove everywhere"));
   await user.click(button("Remove"));
   expect(screen.getByText("Still to do on Barge")).toBeTruthy();
+});
+
+test("turning off the hub with sharing off still asks which devices to keep", async () => {
+  const { user, local, shelf } = await setup();
+  local.affected = [{ key: phone, name: "Pixel", connected: false }];
+  await act(async () => writeSavedSetting("sameEverywhere", false));
+  await user.click(button("Turn off the hub"));
+  await user.click(button("Turn off"));
+  const preview = within(await screen.findByRole("dialog", { name: "Which devices should stay?" }));
+  await user.click(preview.getByRole("button", { name: "Cancel" }));
+  expect(shelf.hub().hub).toBe(hub);
 });

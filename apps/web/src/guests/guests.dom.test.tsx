@@ -187,6 +187,7 @@ async function openSettings(outside: Partial<GuestsOutside> = {}, features?: str
   const [hub] = fakes;
   await act(async () => app.workspace.hub!.choose(app.computers[0]!.id));
   await act(async () => hub!.tell({ outside: { ...closedWay, ...outside } }));
+  await app.user.click(app.page.getByRole("button", { name: "Guest links" }));
   return { ...app, hub: hub! };
 }
 
@@ -262,9 +263,13 @@ test("signing out asks once, and only somebody signed in can", async () => {
   const { user, page, hub, computers } = await openSettings({ signedIn: true });
   await act(async () => hub.tell({ links: [hub.linkOf(plain, "Maren")] }));
   expect(page.getByText("Maren")).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Tailscale" }));
+  expect(page.getByText("Signed in on Shelf")).toBeTruthy();
   await user.click(page.getByRole("button", { name: "Sign out of Tailscale" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Sign out of Tailscale?" }));
-  expect(dialog.getByText(/^Every guest link ends now\./)).toBeTruthy();
+  expect(
+    dialog.getByText(/^Every guest link ends now\. Webhooks are switched off too\./),
+  ).toBeTruthy();
   await user.click(dialog.getByRole("button", { name: "Sign out" }));
   expect(computers[0]!.of("guests.outside")).toMatchObject([{ to: "here", forget: true }]);
   await waitFor(() =>
@@ -278,4 +283,17 @@ test("a hub that cannot let guests in from outside offers no choice", async () =
   await act(async () => hub.tell({ ...rest, outside: undefined }));
   expect(page.getByRole("switch", { name: "Guest links" })).toBeTruthy();
   expect(page.queryByRole("radiogroup", { name: "Who can open them" })).toBeNull();
+});
+
+test("Tailscale shows the computer and keeps sign-out available with links off", async () => {
+  const { user, page, hub } = await openSettings();
+  await user.click(page.getByRole("button", { name: "Tailscale" }));
+  expect(page.getByText("Signed out on Shelf")).toBeTruthy();
+  expect(page.getByText(/^Guest links and webhooks use this sign-in\./)).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Sign in to Tailscale" }));
+  expect(page.getByText("Guest links will open on your Tailscale network.")).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Go on" }));
+  await act(async () => hub.tell({ on: false, outside: { ...closedWay, signedIn: true } }));
+  expect(page.getByText("Signed in on Shelf")).toBeTruthy();
+  expect(page.getByRole("button", { name: "Sign out of Tailscale" })).toBeTruthy();
 });

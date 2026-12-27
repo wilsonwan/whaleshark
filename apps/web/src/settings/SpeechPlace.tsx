@@ -1,3 +1,4 @@
+import { chosenOn, readSavedSetting } from "../saved-settings";
 import type { CloudProvider } from "@whaleshark/protocol";
 import type { ReactNode } from "react";
 import { localMachine } from "../desktop/server";
@@ -9,6 +10,7 @@ import {
   differsBySession,
   shownProvider,
   speechMachine,
+  speechTarget,
   useSpeechChoice,
   useSpeechMachines,
   useSpeechStatuses,
@@ -131,7 +133,17 @@ const kinds = [
 /** The choices that hold for every connection: what turns speech into text, and on which computer. */
 export function SpeechRows({ places }: { places: SpeechPlaces }) {
   const { choice, change, machines, statuses, differs } = places;
+  const session = useSource().machineId ?? localMachine;
+  const target = speechTarget(choice, machines, session, () => {});
   const shown = choice.cloud ? places.cloud : places.model;
+  const from = chosenOn(
+    readSavedSetting("dictation.with") === null
+      ? "dictation.computer"
+      : choice.cloud
+        ? "dictation.cloudComputer"
+        : "dictation.modelComputer",
+    (id) => machines.find((m) => computerOf(m) === id)?.name,
+  );
   return (
     <>
       <SettingsRow
@@ -164,7 +176,8 @@ export function SpeechRows({ places }: { places: SpeechPlaces }) {
         }}
       />
       <div className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
-        {whereSoundGoes(places)}
+        {from ? <p>Chosen on {from}</p> : null}
+        {!target.ok && target.outdated ? target.message : whereSoundGoes(places)}
         {differs && " Until you choose, each computer keeps what was chosen for it before."}
       </div>
       {machines.map(({ id, name }, index) =>

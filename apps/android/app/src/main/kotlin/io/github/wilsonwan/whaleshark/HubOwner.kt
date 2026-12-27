@@ -162,6 +162,8 @@ internal class HubOwner(
 
     suspend fun ownKey() = shell.keys.ownPublicKey()
 
+    fun hasConnection(computer: String) = machine(computer) != null
+
     private fun machine(computer: String) =
         shell.machines.value.orEmpty().find { it.serverId == computer }
 

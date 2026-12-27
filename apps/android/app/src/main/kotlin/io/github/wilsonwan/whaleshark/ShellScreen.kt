@@ -488,7 +488,7 @@ internal fun ShellScreen(shell: Shell) {
                     pending = at.session
                 },
             ) {
-                show("settings", "hub")
+                show("settings", "hub-guests")
             }
             if (pending == null) GuestSheets(hub, machines.orEmpty()) { show("settings", it) }
         }
@@ -899,7 +899,7 @@ internal fun ShellScreen(shell: Shell) {
                                     if (activity != null)
                                         UpdateLine((activity.application as WhalesharkApp).updates)
                                     app?.hub?.let { hub ->
-                                        HubLine(hub) { show("settings", "hub") }
+                                        HubLine(hub) { show("settings", "hub-computers") }
                                     }
                                     if (activity != null)
                                         RefusalLine(activity.watch) { event ->
@@ -1907,9 +1907,14 @@ private fun SettingsPage(
         "notifications" -> notifications()
         "diagnostics" -> diagnostics()
         "connections" -> connections(back)
-        "hub" ->
+        "hub",
+        "hub-notices",
+        "hub-computers",
+        "hub-guests",
+        "hub-tailscale",
+        "hub-privacy" ->
             hub?.let { owner ->
-                HubPage(owner, machines, back, open, { connect(it.entry) }) {
+                HubPage(owner, page, machines, back, open, { connect(it.entry) }) {
                     pick(it.entry.id)
                     open("mcp")
                 }
