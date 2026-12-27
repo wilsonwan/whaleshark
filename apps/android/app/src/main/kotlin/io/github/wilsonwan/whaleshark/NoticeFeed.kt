@@ -20,7 +20,11 @@ internal class NoticeFeed(
     private var subscription: Job? = null
     private var batch = NoticeBatch()
     private var result: StandingNotifications? = null
-    private var subscribed = false
+    var subscribed = false
+        private set
+
+    fun saved(sessions: Set<String>) = history.saved(sessions)
+
     private var grant = false
     private var freshStream = false
     var failed = false
@@ -100,7 +104,10 @@ internal class NoticeFeed(
         }
     }
 
-    fun drain(snapshot: DirectorySnapshot): List<SessionNotice> {
+    fun drain(
+        snapshot: DirectorySnapshot,
+        restored: Map<String, String?> = emptyMap(),
+    ): List<SessionNotice> {
         if (!subscribed || link.state.value !== source || !link.directory.activity.value.current)
             return emptyList()
         val reply = result
@@ -109,6 +116,14 @@ internal class NoticeFeed(
         if (reply == null && events.isEmpty()) return emptyList()
         val reconcileGrant = grant
         grant = false
-        return history.receive(snapshot, reply, events, reconcileGrant, freshStream, deliver)
+        return history.receive(
+            snapshot,
+            reply,
+            events,
+            reconcileGrant,
+            freshStream,
+            restored,
+            deliver,
+        )
     }
 }

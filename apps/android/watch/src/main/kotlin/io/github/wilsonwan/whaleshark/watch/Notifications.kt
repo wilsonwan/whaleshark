@@ -26,6 +26,9 @@ class NoticeHistory {
     private var epoch: String? = null
     private var first = true
 
+    fun saved(sessions: Set<String>): Map<String, String?> =
+        if (first) emptyMap() else sessions.associateWith { last[NoticeSubject(it)]?.id }
+
     fun closed() {
         first = true
     }
@@ -49,6 +52,7 @@ class NoticeHistory {
         events: List<SentNotification>,
         grant: Boolean,
         freshStream: Boolean = false,
+        restored: Map<String, String?> = emptyMap(),
         deliver: (SessionNotice, NoticeDelivery) -> Boolean,
     ): List<SessionNotice> {
         val current = directory.cursor?.epoch ?: return emptyList()
@@ -68,6 +72,11 @@ class NoticeHistory {
             if (!retry && (previous?.id == n.id || !seen.add(n.id))) return
             val mode =
                 when {
+                    standing &&
+                        n.subject.about == NoticeAbout.SESSION &&
+                        n.subject.id in restored &&
+                        restored[n.subject.id] != n.id &&
+                        (n.cause == "finished" || n.cause == "failed") -> NoticeDelivery.ALERT
                     standing && (first || retry || grant) ->
                         if (n.cause == "needs-you" || n.subject.spoken) NoticeDelivery.SILENT
                         else NoticeDelivery.SKIP

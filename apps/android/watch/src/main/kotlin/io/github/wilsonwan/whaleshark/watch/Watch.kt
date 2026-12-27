@@ -33,6 +33,9 @@ class Watch {
     var sessions: Set<String> = emptySet()
         private set
 
+    var restored: Map<String, String?> = emptyMap()
+        private set
+
     var outage: Long? = null
         private set
 
@@ -56,7 +59,8 @@ class Watch {
     val held
         get() = active || until != null
 
-    fun restore(since: Long) {
+    fun restore(since: Long, notices: Map<String, String?> = emptyMap()) {
+        restored = notices
         pending = true
         outage = since
     }
@@ -70,6 +74,7 @@ class Watch {
 
     fun clear() {
         pending = false
+        restored = emptyMap()
         reachUntil = null
         sessions = emptySet()
         outage = null
@@ -101,9 +106,16 @@ class Watch {
         outage = null
     }
 
-    fun update(snapshot: DirectorySnapshot, wall: Long, now: Long, drain: Boolean) {
+    fun update(
+        snapshot: DirectorySnapshot,
+        wall: Long,
+        now: Long,
+        drain: Boolean,
+        subscribed: Boolean = true,
+    ) {
         connected(now)
-        pending = false
+        pending = restored.isNotEmpty() && !subscribed
+        if (!pending) restored = emptyMap()
         reachUntil = null
         val next = watched(snapshot, wall)
         if (next.isNotEmpty() || !drain || now >= (until ?: Long.MAX_VALUE)) finish()
