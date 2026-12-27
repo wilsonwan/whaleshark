@@ -513,10 +513,13 @@ class QueueStateTest {
     private val edits
         get() = fake.params("sessions.editQueued")
 
-    private suspend fun TestScope.openEditable(entries: List<JsonObject>) {
+    private suspend fun TestScope.openEditable(
+        entries: List<JsonObject>,
+        revisions: Boolean = true,
+    ) {
         open(entries) {
             drop()
-            features = listOf(QUEUE_EDITS)
+            features = if (revisions) listOf(QUEUE_EDITS, QUEUE_REVISIONS) else listOf(QUEUE_EDITS)
             connect()
             play("s", Turn.QUESTION)
         }
@@ -573,6 +576,29 @@ class QueueStateTest {
             )
             assertNull(case, controls.failure)
             machine.cancel()
+        }
+    }
+
+    @Test
+    fun typingDuringSaveKeepsTheNewTextAndAdvancesTheQueuedRevision() = runTest {
+        for (revisions in listOf(true, false)) {
+            openEditable(listOf(queued()), revisions)
+            act(QueueAction.EDIT)
+            controls.input.edit("first")
+            val reply = fake.hold("sessions.editQueued")
+            send(SendAction.SAVE)
+            testScheduler.runCurrent()
+            controls.input.edit("second")
+            reply.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals("second", controls.draft.text)
+            assertEquals("one", controls.editing)
+
+            send(SendAction.SAVE)
+            testScheduler.runCurrent()
+            assertEquals(if (revisions) JsonPrimitive(1) else null, edits[1]["revision"])
+            assertEquals("second", rows.single().text)
+            assertNull(controls.editing)
         }
     }
 
