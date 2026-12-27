@@ -383,12 +383,14 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.connect()
         settle()
         jump().assertIsEnabled()
+        assertEquals(2, machine.calls.count { it.method == "timeline.subscribe" })
+        assertEquals(2, machine.calls.count { it.method == "timeline.unsubscribe" })
         timeline.performScrollToKey("u1000")
         jump().performClick()
         settle()
         await(hasText("message 1050"))
         assertFalse(store.snapshot.value.detached)
-        assertEquals(2, machine.calls.count { it.method == "timeline.subscribe" })
+        assertEquals(3, machine.calls.count { it.method == "timeline.subscribe" })
     }
 
     @Test

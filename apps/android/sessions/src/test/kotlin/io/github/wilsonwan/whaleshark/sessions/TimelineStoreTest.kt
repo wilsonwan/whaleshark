@@ -342,7 +342,51 @@ class TimelineStoreTest {
     }
 
     @Test
-    fun reconnectCatchesUpAndAnotherEpochResetsToOnlyTheNewestPage() = runTest {
+    fun aReplacementWhileDisconnectedInvalidatesTheDetachedPage() = runTest {
+        for ((count, cut, more) in
+            listOf(Triple(240, 30, false), Triple(240, 30, true), Triple(1050, 990, false))) {
+            val machine = fake(rows = (1..count).map { row(it) })
+            val store = testActions(machine).open("s")
+            settle()
+            if (count == 240) assertTrue(store.loadTo(40))
+            else {
+                repeat(20) {
+                    store.loadOlder()
+                    settle()
+                }
+                assertEquals(1, machine.unsubscribes.size)
+            }
+            assertTrue(store.view.detached)
+            machine.drop()
+            settle()
+            val reconnect = machine.stall("timeline.subscribe")
+            machine.connect()
+            settle()
+            machine.call(
+                "sessions.send",
+                JsonObject(
+                    mapOf(
+                        "session" to JsonPrimitive("s"),
+                        "replaces" to JsonPrimitive("item-$cut"),
+                        "text" to JsonPrimitive("replacement"),
+                    )
+                ),
+            )
+            if (more) machine.publish("s", *(244..303).map { row(it) }.toTypedArray())
+            reconnect.complete(Unit)
+            settle()
+            assertTrue(store.view.current)
+            assertTrue(store.view.items.last().seq > count)
+            if (more) assertEquals((254L..303L).toList(), store.view.items.map { it.seq })
+            else {
+                val remaining = (1L until cut.toLong()).toList().takeLast(49)
+                assertEquals(remaining, store.view.items.dropLast(1).map { it.seq })
+            }
+        }
+    }
+
+    @Test
+    fun reconnectCatchesUpAndAnotherEpochKeepsLoadedHistory() = runTest {
         val machine = fake(rows = (1..101).map { row(it) })
         val store = testActions(machine).open("s")
         settle()
@@ -362,12 +406,16 @@ class TimelineStoreTest {
         val oldPage = machine.hold("timeline.fetch")
         store.loadOlder()
         settle()
+        machine.drop()
+        machine.publish("s", row(20, 102, "after"))
         machine.restart()
         settle()
         oldPage.complete(Unit)
         settle()
         assertEquals(Cursor("epoch-2", 103), store.view.cursor)
-        assertEquals(50, store.view.items.size)
+        val preserved = store.view.items.single { it.seq == 20L }
+        assertEquals(102L, preserved.rev)
+        assertEquals("after", (preserved.content as ItemContent.User).text)
         assertTrue(store.view.current)
     }
 

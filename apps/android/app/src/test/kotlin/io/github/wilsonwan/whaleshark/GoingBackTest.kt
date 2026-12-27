@@ -302,6 +302,37 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun goingBackFromADistantResultShowsTheSurvivingEnd() = runTest {
+        show(
+            count = 240,
+            rowAt = { i ->
+                if (i !in 41..239) row(i)
+                else
+                    row(i).changed {
+                        put("kind", "agent")
+                        put("author", "Agent")
+                        put("model", JsonNull)
+                        put("streaming", false)
+                    }
+            },
+        )
+        sessions.place = SessionPlace("s", "u40", 40)
+        repeat(12) { settle() }
+        await(hasText("message 40"))
+        val store = sessions.timeline.value!!
+        assertTrue(store.snapshot.value.detached)
+        hold("message 40")
+        choose("message-go-back")
+        box.assertTextContains("message 40")
+        val state = store.snapshot.value
+        assertEquals(39L, state.items.last().seq)
+        assertTrue(state.current && !state.detached && !state.loadingOlder)
+        assertNull(state.newerUntil)
+        await(hasText("Went back"))
+        text("message 39").assertIsDisplayed()
+    }
+
+    @Test
     fun goingBackTakesTheMessagesAwayAndUndoBringsThemBack() = runTest {
         val fake = show()
         hold("message 3")
