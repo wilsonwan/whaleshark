@@ -19,7 +19,7 @@ import { openSettings } from "../shell/overlays";
 import { createServerSource } from "../sessions/server-source";
 import { friends } from "../test/missions";
 import { deferred } from "../test/agents";
-import { renderApp } from "../test/app";
+import { renderApp, setWindowSize } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import {
   agent,
@@ -186,6 +186,26 @@ test("a click racing removal reveals the list and reports that the session is go
   expect(getLayout().state).toMatchObject({ sidebar: true, drawer: null });
   expect(screen.getByText("This session no longer exists.")).toBeTruthy();
   expect(fake.waiting()).not.toContain("sessions.markRead");
+});
+
+test("an approval alerts through Tools until the focused conversation is uncovered", async () => {
+  const { fake, focus, part } = await page();
+  act(() => {
+    setWindowSize(800);
+    showView({ kind: "session", id });
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Tools pane" }));
+  focus(true);
+  act(() => fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]));
+  send(fake, waiting);
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ key, silent: false }),
+  );
+  focus(false);
+  focus(true);
+  expect(part.close).not.toHaveBeenCalled();
+  act(() => setWindowSize(1440));
+  expect(part.close).toHaveBeenCalledExactlyOnceWith(key);
 });
 
 test("native focus in a child view closes the open session's notification and suppresses duplicates across a reconnect", async () => {
@@ -1248,13 +1268,27 @@ async function projectAsking(count = 3) {
   });
   const chat = sessionEntity(id, 1, { ...done, mission: { id: missionId } });
   const part = sessionEntity("part", 1, { ...needs, mission: { id: missionId, part: "p" } });
-  const { fake, part: shown, click } = await page(false, [missionsFeature]);
+  const { fake, part: shown, click, focus } = await page(false, [missionsFeature]);
   await act(async () => {
     fake.changed(1, "e", 1, 2, [mission(count, 2), { ...chat, seq: 2 }, { ...part, seq: 2 }]);
     await settle();
   });
-  return { fake, shown, click, mission, missionId };
+  return { fake, shown, click, focus, mission, missionId };
 }
+
+test("a project question alerts while Overview hides the chat", async () => {
+  const { fake, shown, focus, missionId } = await projectAsking();
+  act(() => {
+    setWindowSize(480);
+    showView({ kind: "mission", machine: "local", id: missionId });
+  });
+  focus(true);
+  fireEvent.click(screen.getByRole("button", { name: /^Overview/ }));
+  send(fake, { ...waiting, request: { id: "ask", kind: "question" } });
+  expect(shown.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key }));
+  fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+  expect(shown.close).toHaveBeenCalledExactlyOnceWith(key);
+});
 
 test("a child's notice closes even while its project still needs an answer", async () => {
   const { fake, shown, missionId } = await projectAsking();

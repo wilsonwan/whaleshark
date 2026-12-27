@@ -1,6 +1,7 @@
 import { errorCode, type Notification } from "@whaleshark/protocol";
 import { gatherChanges } from "./changes";
-import { showView, subscribeHistory } from "../history/history";
+import { showView } from "../history";
+import { onSessionVisible } from "./visible";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
 import { type Asked, askedBy, endedWith, filesAsked, readRequest } from "./asked";
@@ -451,7 +452,7 @@ export function watchNotifications(
       badgeEnabled = enabled;
       updateBadge();
     }),
-    subscribeHistory(closeOld),
+    onSessionVisible(closeOld),
     ...sources.flatMap((source) => [
       source.subscribe(refresh),
       source.subscribeConnection(refresh),
