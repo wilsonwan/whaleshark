@@ -43,7 +43,7 @@ import type {
   MovePackingOptions,
 } from "./session-move-pack.ts";
 import { check, digestBytes, limit, Reader, spool, Writer } from "./session-move-stream.ts";
-import { MoveProblem, moveFailure, packingFailure } from "./session-move-pack.ts";
+import { moveFeatures, MoveProblem, moveFailure, packingFailure } from "./session-move-pack.ts";
 import { WorktreeTurns } from "./worktree-turns.ts";
 import { systemSessionClock } from "./timeline.ts";
 import { inTransaction, SessionStore } from "./session-store.ts";
@@ -173,11 +173,11 @@ export class SessionMovePacking implements MovePacking {
     code: boolean,
     have: readonly string[],
     signal?: AbortSignal,
-    familyDetails = true,
+    features = moveFeatures,
   ) {
     const found = family(this.#options, id);
     if (found.state === "refused") throw new MoveProblem(found.message);
-    if (!familyDetails && found.records.some((record) => record.archivedAt !== null))
+    if (!features.familyDetails && found.records.some((record) => record.archivedAt !== null))
       throw new MoveProblem("Update the receiving computer to keep archived children archived.");
     if (code) {
       const separate = found.records.find(
@@ -208,7 +208,7 @@ export class SessionMovePacking implements MovePacking {
       const writer = new Writer(path, signal);
       try {
         const { root, records } = found;
-        await conversation(this.#options, records, writer, code, familyDetails);
+        await conversation(this.#options, records, writer, code, features);
         if (code || have.length) {
           const place = await locate(
             this.#options,

@@ -120,6 +120,8 @@ export interface IncomingMove extends Omit<MoveOffer, "wanted"> {
   ceiling: PermissionMode;
 }
 
+export const moveFeatures = { familyDetails: true, quickReplies: true };
+
 export interface MovePacking {
   /** Run before accepting moves at startup. Removes abandoned transfers. */
   recover(): Promise<void>;
@@ -133,7 +135,7 @@ export interface MovePacking {
     code: boolean,
     have: readonly string[],
     signal?: AbortSignal,
-    familyDetails?: boolean,
+    features?: typeof moveFeatures,
   ): Promise<{
     bytes: number;
     stream: AsyncIterable<Uint8Array>;
