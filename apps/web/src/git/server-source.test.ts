@@ -587,6 +587,15 @@ test("publish checks follow the connected server", async () => {
   expect(source.checksPublish?.()).toBe(false);
 });
 
+test("commit checks status before writing on older servers", async () => {
+  const { fake, source } = await connected();
+  const checkout = { root: "/work/whale", branch: "topic", head: "a".repeat(40) };
+  const pending = source.commit("s1", "Save", false, checkout);
+  fake.replyTo("git.status", result<"git.status">(status));
+  expect(await pending).toMatchObject({ ok: false });
+  expect(fake.requests).toHaveLength(0);
+});
+
 test("ordinary push checks status on older servers and sends checkout to newer ones", async () => {
   const { fake, source } = await connected();
   const checkout = { root: "/work/whale", branch: "topic", head: "a".repeat(40) };

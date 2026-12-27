@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
+import io.github.wilsonwan.whaleshark.protocol.GIT_COMMIT_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
@@ -702,7 +703,7 @@ internal class GitWork(
         before: GitRepository,
     ) =
         when (step) {
-            GitStep.COMMIT -> commitChosen()
+            GitStep.COMMIT -> commitChosen(before)
             GitStep.FETCH -> send(gitFetch(target, id))
             GitStep.PULL -> send(gitPull(target, id))
             GitStep.PUSH ->
@@ -754,21 +755,34 @@ internal class GitWork(
     private val GitStatus.mayStageAll
         get() = repository?.let { it.complete && it.counts.staged == 0L } == true
 
-    private suspend fun SessionActions.Writes.commitChosen(): SessionResult<GitWritten> {
-        val automatic = serverChooses && repository?.counts?.staged == 0L
+    private suspend fun SessionActions.Writes.commitChosen(
+        before: GitRepository
+    ): SessionResult<GitWritten> {
+        val checkout = before.takeIf {
+            machine.connection?.features?.contains(GIT_COMMIT_CHECKOUT) == true
+        }
+        val automatic = serverChooses && before.counts.staged == 0L
         val all = automatic && canAutoStage
         val stageFirst =
             if (automatic && !all) {
-                when (val latest = checkedStatus()) {
+                when (val latest = checkedStatus(before)) {
                     is SessionResult.Failure -> return latest
                     is SessionResult.Success -> latest.value.mayStageAll
                 }
             } else !serverChooses
         if (stageFirst) {
-            val staged = stage()
+            if (checkout == null && !automatic && allChosen) {
+                val latest = checkedStatus(before)
+                if (latest is SessionResult.Failure) return latest
+            }
+            val staged = stage(expected = checkout)
             if (staged is SessionResult.Failure) return staged
         }
-        return commit(message) { send(gitCommit(target, message.trim(), all)) }
+        if (checkout == null) {
+            val latest = checkedStatus(before)
+            if (latest is SessionResult.Failure) return latest
+        }
+        return commit(message) { send(gitCommit(target, message.trim(), all, checkout)) }
     }
 
     private suspend fun SessionActions.Writes.publishPlan(

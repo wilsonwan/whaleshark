@@ -56,6 +56,7 @@ describe("compatibility", () => {
       "git-status-pages",
       "put-on-github",
       "git-push-expected",
+      "git-commit-checkout",
       "git-push-checkout",
       "review-requests",
       "pull-chains",
