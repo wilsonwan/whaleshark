@@ -393,10 +393,10 @@ internal class Drafts(
 
     fun editRevision(key: DraftKey) = edits[key]?.revision
 
-    fun advanceEditRevision(key: DraftKey, entry: String) {
+    fun savedEdit(key: DraftKey, entry: String, saved: Draft, revision: Long?) {
         val edit = edits[key] ?: return
         if (!edit.sent && edit.id == entry)
-            edits += key to edit.copy(revision = (edit.revision ?: 0) + 1)
+            edits += key to edit.copy(original = saved, revision = revision)
     }
 
     /**
