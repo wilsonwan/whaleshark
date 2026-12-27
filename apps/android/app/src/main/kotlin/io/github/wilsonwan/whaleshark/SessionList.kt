@@ -127,8 +127,8 @@ private val firstPinnedThenNewest =
 /**
  * In every group pinned sessions come first, then the others by their last activity. A search also
  * finds the sessions of subagents, and shows each by itself. A session that one of another computer
- * started stands right after that one. One that belongs to something else through its starter is
- * left out, unless it needs the person.
+ * started stands below it in the same section. One that belongs to something else through its
+ * starter is left out, unless it needs the person.
  */
 internal fun homeList(
     all: List<HomeRow>,
@@ -141,7 +141,7 @@ internal fun homeList(
     val listed =
         if (words.isEmpty()) all.filter { it.asks || across.ownerOf(it.at) == null }.nested()
         else all.mapNotNull { it.match(words, it.connection in extended) }
-    val starters = if (words.isEmpty()) listed.starters(across) else emptyMap()
+    val starters = if (words.isEmpty()) listed.starters(across, now) else emptyMap()
     val below =
         listed
             .filter { it.key in starters }

@@ -166,7 +166,8 @@ class SubagentsTest {
                 "ring" to child("ring-2"),
                 "ring-2" to child("ring"),
             )
-        val home = list.home()
+        val rows = list.sessions().map { HomeRow("m", it) }
+        val home = homeList(rows, 0, across = SessionsAcross(mapOf("m" to list)))
         assertEquals(listOf("asks"), home.waiting.map { it.row.id })
         assertEquals(
             listOf("top", "lost", "orphan", "ring", "ring-2"),
@@ -176,7 +177,6 @@ class SubagentsTest {
         assertEquals("2 subagents running", top.sentence)
         assertEquals(RowMark.WORKING, top.mark)
         assertTrue(top.label("agent").contains(", 2 subagents running"))
-        val rows = list.sessions().map { HomeRow("m", it) }
         assertEquals(listOf("a"), homeList(rows, 0, "tides").all.map { it.row.id })
         assertEquals("a", rows.filter { it.row.id == "a" }.nested().single().row.id)
         assertEquals(
