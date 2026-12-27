@@ -127,7 +127,7 @@ export function connectTo(
         connectedIds.add(computer.id);
         connected.push(name);
         joined(result.id, computer);
-      } else if (result.state === "no-access") {
+      } else if (result.state === "no-access" || result.state === "removed") {
         if (way === "try") continue;
         problems.push({ name, problem: "not-let-in" });
       } else if (result.state === "other-key") problems.push({ name, problem: "other-key" });

@@ -158,6 +158,7 @@ export type JoinWay = "try" | "let-in" | "hub";
 
 export type JoinResult =
   | { state: "joined"; id: string }
+  | { state: "removed" }
   /** Also when this app does not know the computer yet. Then it connected to nothing. */
   | { state: "no-access" }
   /** Another computer answered at its addresses. */
@@ -330,6 +331,7 @@ function readJoin(value: unknown): JoinResult {
     case "joined":
       if (validMachine(result.id)) return { state: "joined", id: result.id };
       break;
+    case "removed":
     case "no-access":
     case "other-key":
       return { state: result.state };
