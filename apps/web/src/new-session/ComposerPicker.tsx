@@ -45,6 +45,7 @@ import {
   pickerModels,
   type AgentChoices,
 } from "../agents/preferences";
+import { choiceName } from "../ui";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { listAgents, type AgentList } from "./agents";
@@ -53,7 +54,7 @@ import { states } from "../agents/setup";
 import { canRun, pickable } from "./choose";
 import { isFavorite, useModelFavorites } from "./favorites";
 import { modelSections, openAllLimit, searchModels, type ModelRow } from "./model-sections";
-import { listModels, useModelLists, type ModelList } from "./models";
+import { listModels, useModelLists, useRefreshModelLists, type ModelList } from "./models";
 import type { AgentChoice } from "./starting";
 
 export const sessionAgentLabel = "Each session's agent";
@@ -306,12 +307,17 @@ export function ComposerPicker({
   const ownRows = agent
     ? agentRows(agent, models, choices, model ?? current?.id ?? null, writer)
     : [];
+  const modelsOf = useModelLists(source);
   const items: ModelRow[] = stars
-    ? listedFavorites.map((item) =>
-        item.agent === agent?.id && providers.has(item.model)
-          ? { ...item, provider: providers.get(item.model) }
-          : item,
-      )
+    ? listedFavorites.map((item) => {
+        const active = item.agent === agent?.id;
+        const listed = findModel(active ? models : modelsOf(item.agent), item.model);
+        return {
+          ...item,
+          name: choiceName(listed?.name ?? item.name),
+          provider: active ? (providers.get(item.model) ?? item.provider) : item.provider,
+        };
+      })
     : ownRows;
   const searching = query.trim() !== "";
   const found = searchModels(items, query);
@@ -325,7 +331,7 @@ export function ComposerPicker({
           canRun(item) &&
           !isOff(choices?.agentPreferences, item.id),
       );
-  const modelsOf = useModelLists(
+  useRefreshModelLists(
     source,
     others.map((item) => item.id),
     beyond,

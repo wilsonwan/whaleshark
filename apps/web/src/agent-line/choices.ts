@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { AudioLines } from "lucide-react";
 import type { Model } from "../sessions";
 import type { ModelList } from "../new-session/models";
-import { cut } from "../ui/cut";
+import { choiceName, cut } from "../ui";
 import { groupOf } from "../agents/preferences";
 import type { SelectItem } from "../ui/Select";
 
@@ -14,10 +14,8 @@ export const hearsMark = "Hears recordings";
 export const defaultMark = "Default";
 export const unsetLevel = "Not set";
 
-export const nameLimit = 80;
+export { nameLimit } from "../ui";
 export const descriptionLimit = 300;
-
-const named = (text: string) => cut(text, nameLimit);
 
 export const toChoice = (value: string) => (value === defaultChoice ? null : value);
 
@@ -52,7 +50,7 @@ export function modelItems(list: ModelList): SelectItem<string>[] {
     ...(defaultModel(list) ? [] : [{ value: defaultChoice, label: "Agent's default" }]),
     ...models.map((model) => ({
       value: model.id,
-      label: named(model.name),
+      label: choiceName(model.name),
       note: providers.get(model.id),
       ...(model.audio && {
         mark: { icon: createElement(AudioLines, { "aria-hidden": true }), label: hearsMark },
@@ -74,7 +72,7 @@ export function modelProviders(list: ModelList): ReadonlyMap<string, string> {
   const providers = new Map<string, string>();
   for (const model of list.status === "listed" ? list.models : []) {
     const group = groupOf(model);
-    if (group) providers.set(model.id, named(group));
+    if (group) providers.set(model.id, choiceName(group));
   }
   return new Set(providers.values()).size > 1 ? providers : new Map();
 }
@@ -83,7 +81,7 @@ export function modelProviders(list: ModelList): ReadonlyMap<string, string> {
 export function levelItems(model: Model): SelectItem<string>[] {
   return model.levels.map((level) => ({
     value: level.id,
-    label: named(level.name),
+    label: choiceName(level.name),
     ...(level.id === model.defaultLevel && { detail: defaultMark }),
   }));
 }
