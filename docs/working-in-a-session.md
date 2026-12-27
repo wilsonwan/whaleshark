@@ -93,6 +93,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   are written, or Escape to cancel. If nothing is heard for some seconds, the message box says so.
   On the phone, the check mark keeps the words, **Send** sends them and the cross cancels.
   If dictation fails, the phone keeps the live text in the message box and sends nothing.
+- In your dictation word list, include punctuation in **Heard as** if the speech model writes it.
+  For example, save `CPP` with `C++` under **Heard as** to turn `Use C++.` into `Use CPP.`
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.

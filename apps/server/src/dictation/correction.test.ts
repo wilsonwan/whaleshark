@@ -24,6 +24,56 @@ test("longer explicit spellings win, then the leftmost, and replacements are fin
   expect(correct("go", ...entries)).toBe("Stop");
 });
 
+test("literal aliases win over shorter forms without matching parts of words", () => {
+  const entries = [
+    { term: "See", heardAs: ["c"] },
+    { term: "CPP", heardAs: ["C++"] },
+    { term: "Lab", heardAs: ["R&D"] },
+  ];
+  expect(correct("c++ C R&d, AC++ R&Ds R and D", ...entries)).toBe(
+    "CPP See Lab, AC++ R&Ds R and D",
+  );
+});
+
+test("a punctuated heard spelling can contain a preferred spelling", () => {
+  const cpp = { term: "CPP", heardAs: ["C++"] };
+  expect(correct("Use C++.", "C", cpp)).toBe("Use CPP.");
+  expect(correct("C and C++", "C", { ...cpp, personal: true })).toBe("C and C++");
+  expect(correct("NET and .NET", "NET", { term: "dotnet", heardAs: [".NET"] })).toBe(
+    "NET and dotnet",
+  );
+});
+
+test("an internal joiner makes a longer heard spelling more specific", () => {
+  const entry = { term: "WiFi6", heardAs: ["Wi-Fi 6"] };
+  expect(correct("Wi-Fi 6 and Wi-Fi", "Wi-Fi", entry)).toBe("WiFi6 and Wi-Fi");
+});
+
+test("unrelated punctuation on either side of a term is reused independently", () => {
+  const entry = { term: "@Alice:", heardAs: ["Alice"] };
+  expect(correct("Alice: hello", entry)).toBe("@Alice: hello");
+  expect(correct("@Alice hello", entry)).toBe("@Alice: hello");
+});
+
+test("only a complete pair of surrounding delimiters replaces the term's own pair", () => {
+  const entry = { term: "(new)", heardAs: ["[old]", "past"] };
+  expect(correct("See (was [old]). See ([old] again). (past)", entry)).toBe(
+    "See (was (new)). See ((new) again). (new)",
+  );
+});
+
+test("replacing a parenthesised spelling keeps the outer parentheses", () => {
+  const entry = { term: "(new)", heardAs: ["(old)", "past"] };
+  expect(correct("See (formerly (old)).", entry)).toBe("See (formerly (new)).");
+  expect(correct("((old) again) and (past)", entry)).toBe("((new) again) and (new)");
+});
+
+test("two heard spellings cannot claim the same punctuation", () => {
+  const left = { term: "Left", heardAs: ["A+"] };
+  const right = { term: "Right", heardAs: ["+B"] };
+  expect(correct("A+B A++B", left, right)).toBe("LeftB LeftRight");
+});
+
 test("only a single internal joiner is part of a word and punctuation ends a window", () => {
   const entry = {
     term: "OK",

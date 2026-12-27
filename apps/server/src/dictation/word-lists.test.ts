@@ -118,7 +118,7 @@ test.each(["term", "heardAs"])("the server normalises and checks %s", (field) =>
   }
 });
 
-test("spellings outside a word window are stored but cannot match", () => {
+test("stored heard spellings match leading, trailing and internal punctuation", () => {
   const { connect, db, clock } = setup();
   const heardAs = ["C++", ".net", "R&D"];
   const client = connect();
@@ -129,7 +129,7 @@ test("spellings outside a word window are stored but cannot match", () => {
     clock,
   ).merged();
   expect(entries[0].heardAs).toEqual(heardAs);
-  expect(vocabulary(entries).correct("C++ .net R&D")).toBe("C++ .net R&D");
+  expect(vocabulary(entries).correct("C++ .net R&D")).toBe("Other Other Other");
 });
 
 test.each([null, "p"])("a stale edit or deletion keeps the first spelling in %s", (list) => {
