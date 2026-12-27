@@ -525,7 +525,13 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     order.ranks,
     entries.ofProject,
   ]);
-  const noneArchived = limits && archived.loaded && !archived.more && !archivedRows.length;
+  const noneArchived =
+    limits &&
+    archived.loaded &&
+    !archived.more &&
+    !archived.failure &&
+    !archived.incomplete?.length &&
+    !archivedRows.length;
   const has: Record<Drawer, boolean> = {
     earlier: earlier > 0,
     snoozed: arranged.snoozed.length > 0,
