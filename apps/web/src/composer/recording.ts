@@ -305,10 +305,10 @@ export async function turnIntoText(
   field.setSelectionRange(field.value.length, field.value.length);
   dictate(draft, target, home, sessions, id, field, newSession, {
     microphone: replayMicrophone(samples, () => activeRecording(draft)?.recording.finish()),
-    transcribed: () => {
+    transcribed: ({ text, spans, insertion }) => {
       const current = currentChip();
       if (!current) return;
-      const { chips, insertion } = draft.read();
+      const { chips } = draft.read();
       if (current.state === "uploading") current.controller.abort();
       const removed: Chip =
         current.state === "uploading"
@@ -320,8 +320,10 @@ export async function turnIntoText(
             }
           : current;
       draft.update({
+        text,
+        spans,
         chips: chips.filter((item) => item !== current),
-        insertion: insertion && {
+        insertion: {
           ...insertion,
           recording: { chip: removed, index: chips.indexOf(current) },
         },

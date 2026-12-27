@@ -55,6 +55,8 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   done. The text waits in its box until you send it.
 - If a recording fails to upload, reconnect or make room in the message, then press **Try again**
   beside the recording.
+- If the model cannot hear a recording, press **Turn into text**. The words replace the recording
+  when conversion finishes. If it stops partway through, you can try again without repeating words.
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
