@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import {
+  errorCode,
   gitOperations,
   isGitPath,
   maxGitStatusEntries,
@@ -20,6 +22,8 @@ import {
   type Run,
 } from "./git-target.ts";
 import { pushRemote } from "./git-remote.ts";
+import { stamp } from "./git-move-files.ts";
+import { MethodError } from "./method-error.ts";
 import { likelySecrets } from "./likely-secrets.ts";
 
 export const maxStatusOutputBytes = 32 * 1024 * 1024;
@@ -35,7 +39,12 @@ export const operationFiles: readonly [string, (typeof gitOperations)[number]][]
 
 type Status = Result<"git.status"> & { repository: GitRepository };
 type Cursor = NonNullable<Status["next"]>;
-export type KeepStatusPage = (head: string | null, next: Cursor, page: StatusPage) => void;
+export type KeepStatusPage = (
+  head: string | null,
+  indexStamp: string | null,
+  next: Cursor,
+  page: StatusPage,
+) => void;
 export type StatusPage = (keep: KeepStatusPage) => Promise<Status>;
 
 const maxSnapshotEntries = 100_000;
@@ -51,6 +60,8 @@ export async function readStatus(
   after?: Cursor,
   keep?: KeepStatusPage,
 ): Promise<Status> {
+  const indexPath = join(repository.gitDir, "index");
+  const before = await stamp(indexPath);
   const output = await run({
     cwd: repository.root,
     args: [
@@ -74,6 +85,34 @@ export async function readStatus(
     after,
     keep ? maxSnapshotEntries : maxGitStatusEntries,
   );
+  const index = createHash("sha256");
+  if (output.cut || status.counts.staged) {
+    const staged = await run({
+      cwd: repository.root,
+      args: [
+        "diff",
+        "--cached",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+        "-z",
+      ],
+      maxStdout: 0,
+      overflow: "drop",
+      onStdout(chunk) {
+        index.update(chunk);
+      },
+    });
+    checkExit(staged, { folders });
+    if (before !== (await stamp(indexPath)))
+      throw new MethodError(
+        errorCode.gitFailed,
+        "The staged files changed. Review them and try again.",
+      );
+  }
+  status.index = index.digest("hex");
   const operation = await readOperation(run, repository.root, folders);
   const remotes = await run({
     cwd: repository.root,
@@ -97,7 +136,8 @@ export async function readStatus(
     const left = new Set(secrets.map(String));
     for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
     const end = start + entries.length;
-    if (next && end < candidates.length) save?.(status.head, next, (more) => page(end, more));
+    if (next && end < candidates.length)
+      save?.(status.head, before, next, (more) => page(end, more));
     return {
       folder,
       repository: {

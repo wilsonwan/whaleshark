@@ -986,6 +986,7 @@ export class PullRequests {
           return expected;
         };
         const result = await writer.publish(location, {
+          expected: params.expected,
           verify,
           signal: request.signal,
           branch: head,

@@ -125,6 +125,7 @@ describe("client connection", () => {
           "put-on-github",
           "git-push-expected",
           "git-commit-checkout",
+          "git-commit-index",
           "git-push-checkout",
           "review-requests",
           "pull-chains",

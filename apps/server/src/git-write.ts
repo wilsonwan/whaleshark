@@ -235,10 +235,12 @@ export class GitWriter {
       const unmerged = await git(scene, ["ls-files", "--unmerged", "-z"]);
       checkNoConflicts(unmerged.stdout.length > 0);
     }
-    if (!expected) return;
-    const before = await statusBefore(scene);
+    if (!expected && !paths) return;
+    const folders = paths && new FolderFinder(paths);
+    const before = await statusBefore(scene, folders && ((path) => folders.visit(path)));
     checkCheckout(before, expected);
-    if (!expected.repository) return;
+    if (folders) checkPaths(before, folders);
+    if (!expected?.repository) return;
     const { forges } = this.#options;
     if (!forges) throw new MethodError(errorCode.gitFailed, "Cannot check the push destination.");
     const target = await forges.forTarget(
@@ -254,7 +256,6 @@ export class GitWriter {
       if (params.paths === undefined) {
         await stageAll(scene);
       } else {
-        await checkPaths(scene, params.paths);
         await git(scene, ["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], {
           input: nulSeparated(params.paths),
           files: params.paths,
@@ -271,7 +272,6 @@ export class GitWriter {
         // A `git reset` without paths would also end a merge in progress.
         await git(scene, ["reset", "-q", "--", "."]);
       } else {
-        await checkPaths(scene, params.paths);
         await git(scene, ["reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], {
           input: nulSeparated(params.paths),
           files: params.paths,
@@ -283,14 +283,19 @@ export class GitWriter {
 
   commit(params: ParsedParams<"git.commit">): Promise<Result<"git.commit">> {
     return this.#write("git.commit", params.target, async (scene) => {
-      const { branch } = await prepareCommit(
+      const prepared = await prepareCommit(
         scene,
         !!params.all,
         this.#options.dataDir,
         params.checkout,
       );
+      const { branch } = prepared;
       const destination = branch === null ? undefined : await commitDestination(scene, branch);
-      const commit = await commitStaged(scene, params.message);
+      const commit = await commitStaged(
+        scene,
+        params.message,
+        params.checkout?.index ? prepared : undefined,
+      );
       const { gitDir } = scene.repository;
       this.#destinations.delete(gitDir);
       if (branch && destination) {
@@ -553,6 +558,7 @@ export class GitWriter {
       upstream,
       commit,
       committed,
+      expected,
       verify,
     }: {
       signal: AbortSignal;
@@ -560,6 +566,7 @@ export class GitWriter {
       remote: string;
       upstream: boolean;
       commit: ParsedParams<"pullRequests.publish">["commit"];
+      expected: ParsedParams<"pullRequests.publish">["expected"];
       committed: (id: string) => void;
       verify: () => Promise<string | null>;
     },
@@ -579,12 +586,19 @@ export class GitWriter {
     let destination: string | undefined;
     if (commit) {
       destination = await pushDestination(step("git.commit"), remote);
+      let reviewed: ParsedParams<"git.commit">["checkout"] = expected;
       if (commit.all) {
         await verify();
-        await prepareCommit(step("git.stage"), true, this.#options.dataDir);
+        reviewed = await prepareCommit(step("git.stage"), true, this.#options.dataDir, expected);
       }
       await verify();
-      committed(await commitStaged(step("git.commit"), commit.message));
+      committed(
+        await commitStaged(
+          step("git.commit"),
+          commit.message,
+          expected?.index ? reviewed : undefined,
+        ),
+      );
     }
     const head = await verify();
     if (!head) throw new MethodError(errorCode.gitFailed, "There is no commit to push.");
@@ -976,7 +990,12 @@ async function prepareCommit(
     } catch (error) {
       if (!isSystemError(error) || error.code !== "ENOENT") throw error;
     }
-    await stageAll({ ...scene, run: (command) => scene.run({ ...command, indexFile: temporary }) });
+    const staged: Scene = {
+      ...scene,
+      run: (command) => scene.run({ ...command, indexFile: temporary }),
+    };
+    await stageAll(staged);
+    if (checkout?.index) before.index = (await statusBefore(staged)).index;
     await rename(temporary, index);
     return before;
   } finally {
@@ -1001,7 +1020,12 @@ async function stageAll(scene: Scene) {
   );
 }
 
-async function commitStaged(scene: Scene, message: string) {
+async function commitStaged(
+  scene: Scene,
+  message: string,
+  reviewed?: ParsedParams<"git.commit">["checkout"],
+) {
+  if (reviewed) checkCheckout(await statusBefore(scene), reviewed);
   const output = await scene.run({
     cwd: scene.repository.root,
     args: ["-c", "core.abbrev=no", "commit", "--cleanup=whitespace", "--file=-"],
@@ -1219,6 +1243,11 @@ export function checkCheckout(
       expected.head !== before.head)
   )
     throw new MethodError(errorCode.gitFailed, message);
+  if (expected?.index && expected.index !== before.index)
+    throw new MethodError(
+      errorCode.gitFailed,
+      "The staged files changed. Review them and try again.",
+    );
 }
 
 export function checkBranch(repository: GitRepository): string {
@@ -1229,9 +1258,7 @@ export function checkBranch(repository: GitRepository): string {
   );
 }
 
-async function checkPaths(scene: Scene, paths: readonly string[]): Promise<void> {
-  const folders = new FolderFinder(paths);
-  const repository = await statusBefore(scene, (path) => folders.visit(path));
+function checkPaths(repository: GitRepository, folders: FolderFinder): void {
   if (!repository.complete) {
     throw new MethodError(
       errorCode.tooLarge,

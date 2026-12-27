@@ -529,6 +529,8 @@ internal class GitWork(
             destination == null -> "Choose a base branch"
             checkout?.let { it.root != repository?.root || it.head != repository?.head } == true ->
                 "The checkout changed. Reopen the form to review it"
+            checkout?.index != null && checkout?.index != repository?.index ->
+                "The staged files changed. Reopen the form to review them"
             reused -> "This pull request is already open"
             title.isBlank() -> "Write a title"
             !validPullTitle(title) -> "Use one line of up to 256 characters for the title"
@@ -848,6 +850,7 @@ internal class GitWork(
     private suspend fun SessionActions.Writes.checkedStatus(
         expected: GitRepository? = null,
         after: StatusCursor? = null,
+        checkIndex: Boolean = false,
     ): SessionResult<GitStatus> =
         when (val latest = send(gitStatus(target, after))) {
             is SessionResult.Failure -> latest
@@ -861,38 +864,76 @@ internal class GitWork(
                             repo.head != expected.head)
                 )
                     SessionResult.Failure("The checkout changed. Refresh and try again.")
-                else latest
+                else if (checkIndex && expected != null) {
+                    when (val files = stagedEntries(latest.value)) {
+                        is SessionResult.Failure -> files
+                        is SessionResult.Success ->
+                            if (expected.entries.stagedFiles() != files.value.stagedFiles())
+                                SessionResult.Failure(
+                                    "The staged files changed. Review them and try again."
+                                )
+                            else latest
+                    }
+                } else latest
             }
         }
 
-    private val GitStatus.mayStageAll
-        get() = repository?.let { it.complete && it.counts.staged == 0L } == true
+    private suspend fun SessionActions.Writes.stagedEntries(
+        status: GitStatus
+    ): SessionResult<List<GitEntry>> {
+        val repo = status.repository ?: return SessionResult.Failure("Refresh and try again.")
+        val staged = repo.entries.filterTo(mutableListOf()) { it.staged != null }
+        var after = status.next
+        while (repo.complete && staged.size < repo.counts.staged && after != null) {
+            val page =
+                when (val latest = checkedStatus(repo, after)) {
+                    is SessionResult.Failure -> return latest
+                    is SessionResult.Success -> latest.value
+                }
+            val more = page.repository ?: break
+            if (
+                !more.complete ||
+                    more.index != repo.index ||
+                    more.counts.staged != repo.counts.staged
+            )
+                break
+            val before = staged.size
+            more.entries.filterTo(staged) { it.staged != null }
+            if (before == staged.size || page.next == after) break
+            after = page.next
+        }
+        if (!repo.complete || staged.distinctBy { it.path }.size.toLong() != repo.counts.staged)
+            return SessionResult.Failure("Cannot check all staged files.")
+        return SessionResult.Success(staged)
+    }
+
+    private fun List<GitEntry>.stagedFiles() = filter {
+        it.staged != null
+    }
+        .map { Triple(it.path, it.oldPath, it.staged) }
 
     private suspend fun SessionActions.Writes.commitChosen(
         before: GitRepository
     ): SessionResult<GitWritten> {
-        val checkout = before.takeIf {
+        var checkout = before.takeIf {
             machine.connection?.features?.contains(GIT_COMMIT_CHECKOUT) == true
         }
         val automatic = serverChooses && before.counts.staged == 0L
         val all = automatic && canAutoStage
-        val stageFirst =
-            if (automatic && !all) {
-                when (val latest = checkedStatus(before)) {
-                    is SessionResult.Failure -> return latest
-                    is SessionResult.Success -> latest.value.mayStageAll
-                }
-            } else !serverChooses
+        val stageFirst = !serverChooses || automatic && !all
         if (stageFirst) {
-            if (checkout == null && !automatic && allChosen) {
-                val latest = checkedStatus(before)
+            if (automatic || checkout == null && allChosen) {
+                val latest = checkedStatus(before, checkIndex = automatic)
                 if (latest is SessionResult.Failure) return latest
             }
-            val staged = stage(expected = checkout)
-            if (staged is SessionResult.Failure) return staged
+            when (val staged = stage(expected = checkout)) {
+                is SessionResult.Failure -> return staged
+                is SessionResult.Success -> checkout = staged.value
+            }
         }
-        if (checkout == null) {
-            val latest = checkedStatus(before)
+        val checkIndex = !stageFirst && checkout?.index == null
+        if (checkout == null || checkIndex) {
+            val latest = checkedStatus(before, checkIndex = checkIndex)
             if (latest is SessionResult.Failure) return latest
         }
         return commit(message) { send(gitCommit(target, message.trim(), all, checkout)) }
@@ -904,18 +945,13 @@ internal class GitWork(
         selection: Selection?,
         formMessage: String? = null,
     ): SessionResult<PublishedPull> {
-        val wanted = plan.commit
-        val checked =
-            if (!checksPublish || wanted?.all == true && !canAutoStage) {
-                when (val latest = checkedStatus(plan.expected)) {
-                    is SessionResult.Failure -> return latest
-                    is SessionResult.Success ->
-                        if (wanted != null && wanted.all && !canAutoStage)
-                            plan.copy(commit = wanted.copy(all = latest.value.mayStageAll))
-                        else plan
-                }
-            } else plan
-        if (wanted == null) return send(publishPullRequest(session, checked))
+        val checkIndex = plan.commit != null && selection == null && plan.expected?.index == null
+        if (!checksPublish || checkIndex) {
+            val latest = checkedStatus(plan.expected, checkIndex = checkIndex)
+            if (latest is SessionResult.Failure) return latest
+        }
+        if (plan.commit == null) return send(publishPullRequest(session, plan))
+        var checked = plan
         if (selection != null) {
             if (!checksPublish) {
                 when (val latest = send(getPullRequest(session))) {
@@ -925,8 +961,10 @@ internal class GitWork(
                             return SessionResult.Failure("The push destination changed.")
                 }
             }
-            val staged = stage(selection, plan.expected, plan.repository)
-            if (staged is SessionResult.Failure) return staged
+            when (val staged = stage(selection, plan.expected, plan.repository)) {
+                is SessionResult.Failure -> return staged
+                is SessionResult.Success -> checked = checked.copy(expected = staged.value)
+            }
         }
         return commit(text, formMessage) { send(publishPullRequest(session, checked)) }
     }
@@ -995,58 +1033,58 @@ internal class GitWork(
         selection: Selection = Selection(allChosen, chosen),
         expected: GitRepository? = null,
         destination: ForgeRepository? = null,
-    ): SessionResult<GitWritten> {
-        var last: SessionResult<GitWritten> =
-            if (selection.all)
-                send(gitStage(target, expected = expected, destination = destination))
-            else {
-                val status =
-                    when (val latest = checkedStatus(expected ?: repository)) {
-                        is SessionResult.Failure -> return latest
-                        is SessionResult.Success -> latest.value
+    ): SessionResult<GitRepository?> {
+        var checkout = expected
+        suspend fun writePart(call: SessionCall<GitWritten>): SessionResult.Failure? {
+            when (val written = send(call)) {
+                is SessionResult.Failure -> return written
+                is SessionResult.Success -> {
+                    if (checkout?.index != null) {
+                        val index =
+                            written.value.status?.repository?.index
+                                ?: return SessionResult.Failure("Refresh and try again.")
+                        checkout = checkout?.copy(index = index)
                     }
-                val repo =
-                    status.repository ?: return SessionResult.Failure("Refresh and try again.")
-                val selected = selection.files.map { it.path }.toSet()
-                val staged = repo.entries.filterTo(mutableListOf()) { it.staged != null }
-                var after = status.next
-                while (repo.complete && staged.size < repo.counts.staged && after != null) {
-                    val page =
-                        when (val latest = checkedStatus(repo, after)) {
-                            is SessionResult.Failure -> return latest
-                            is SessionResult.Success -> latest.value
-                        }
-                    val more = page.repository ?: break
-                    if (!more.complete || more.counts.staged != repo.counts.staged) break
-                    val before = staged.size
-                    more.entries.filterTo(staged) { it.staged != null }
-                    if (before == staged.size || page.next == after) break
-                    after = page.next
                 }
-                if (
-                    !repo.complete ||
-                        staged.distinctBy { it.path }.size.toLong() != repo.counts.staged
-                )
-                    return SessionResult.Failure("Cannot check all staged files.")
-                val excluded = staged.filter { it.path !in selected }
-                if (excluded.any { it.unstaged != null || it.submodule })
-                    return SessionResult.Failure(
-                        "Excluded files have staged changes that differ from disk."
-                    )
-                for (part in excluded.withRenameSources().chunked(MAX_STAGED_PATHS)) {
-                    val reset = send(gitUnstage(target, part, expected, destination))
-                    if (reset is SessionResult.Failure) return reset
-                }
-                SessionResult.Success(GitWritten(status))
             }
+            return null
+        }
+        if (selection.all) {
+            writePart(gitStage(target, expected = checkout, destination = destination))?.let {
+                return it
+            }
+        } else {
+            val status =
+                when (val latest = checkedStatus(expected ?: repository)) {
+                    is SessionResult.Failure -> return latest
+                    is SessionResult.Success -> latest.value
+                }
+            val staged =
+                when (val files = stagedEntries(status)) {
+                    is SessionResult.Failure -> return files
+                    is SessionResult.Success -> files.value
+                }
+            val selected = selection.files.map { it.path }.toSet()
+            val excluded = staged.filter { it.path !in selected }
+            if (excluded.any { it.unstaged != null || it.submodule })
+                return SessionResult.Failure(
+                    "Excluded files have staged changes that differ from disk."
+                )
+            for (part in excluded.withRenameSources().chunked(MAX_STAGED_PATHS)) {
+                writePart(gitUnstage(target, part, checkout, destination))?.let {
+                    return it
+                }
+            }
+        }
         val named = if (selection.all) selection.files.filter { it.leftOut } else selection.files
         val paths =
             named.filterNot { it.staged == "deleted" && it.unstaged == null }.map { it.path }
         for (part in paths.distinct().chunked(MAX_STAGED_PATHS)) {
-            if (last is SessionResult.Failure) return last
-            last = send(gitStage(target, part, expected, destination))
+            writePart(gitStage(target, part, checkout, destination))?.let {
+                return it
+            }
         }
-        return last
+        return SessionResult.Success(checkout)
     }
 
     /** Opens the form of a pull request, with the words written before or new ones. */

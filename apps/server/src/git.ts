@@ -21,6 +21,7 @@ import {
   type DiffSummary,
   type PatchLines,
 } from "./git-diff.ts";
+import { stamp } from "./git-move-files.ts";
 import { baseRemote, currentBranch, remoteHead, remoteNames } from "./git-remote.ts";
 import type { GitOutput, RunGit } from "./git-run.ts";
 import { readStatus, type KeepStatusPage, type StatusPage } from "./git-status.ts";
@@ -139,6 +140,7 @@ export class GitReader {
       folder: string;
       root: string;
       head: string | null;
+      indexStamp: string | null;
       after: NonNullable<Result<"git.status">["next"]>;
       page: StatusPage;
       timer: unknown;
@@ -171,11 +173,11 @@ export class GitReader {
       this.clearStatus(gitDir);
       const request = {};
       this.#reading.set(gitDir, request);
-      const keep: KeepStatusPage = (head, after, page) => {
+      const keep: KeepStatusPage = (head, indexStamp, after, page) => {
         if (this.#reading.get(gitDir) !== request) return;
         if (this.#pages.size >= 2) this.clearStatus(this.#pages.keys().next().value!);
         const timer = this.#options.clock.setTimeout(() => this.clearStatus(gitDir), 15_000);
-        this.#pages.set(gitDir, { folder, root, head, after, page, timer });
+        this.#pages.set(gitDir, { folder, root, head, indexStamp, after, page, timer });
       };
       try {
         if (
@@ -185,6 +187,7 @@ export class GitReader {
           held.after.group === params.after?.group &&
           held.after.path === params.after.path &&
           held.head === (await refCommit({ run, repository }, "HEAD")) &&
+          held.indexStamp === (await stamp(join(gitDir, "index"))) &&
           this.#reading.get(gitDir) === request
         )
           return await held.page(keep);

@@ -570,6 +570,25 @@ test("publish refuses each unready checkout before staging or changing either re
   await expect(publish({ commit })).rejects.toMatchObject({ code: "not_a_repository" });
   expect(gh.calls()).toHaveLength(calls);
 });
+test("publishing stops before commit and push if the staged files changed", async () => {
+  const { run, remote, handlers, call, session, publish } = await setup();
+  write(folder, "first");
+  run("add", "first");
+  const status = await handlers["git.status"]({ target: { session } }, call);
+  const { root, head, index } = status.repository!;
+  const refs = remote("for-each-ref");
+  write(folder, "second");
+  run("add", "second");
+  await expect(
+    publish({
+      expected: { root, branch: "topic", head, index },
+      commit: { ...commit, all: false },
+    }),
+  ).rejects.toMatchObject({ code: "git_failed" });
+  expect(run("rev-parse", "HEAD")).toBe(head);
+  expect(remote("for-each-ref")).toBe(refs);
+});
+
 test("an existing open draft pull request is reused unchanged", async () => {
   const { run, gh, answers, publish, wait, refresh } = await setup();
   const branch = "test/" + "x".repeat(250);
@@ -794,6 +813,29 @@ test("a hook making another commit stops publication", async () => {
   expect(run("log", "-1", "--format=%s")).toBe("generated");
   expect(remote("for-each-ref")).toBe("");
   expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test.each([true, false])("staging during sign-in stops publication with all=%s", async (all) => {
+  const { run, remote, gh, answers, publish, handlers, session, call } = await setup();
+  write(folder, "first");
+  if (!all) run("add", "first");
+  write(folder, "second");
+  const { root, head, index } = (await handlers["git.status"]({ target: { session } }, call))
+    .repository!;
+  gh.answer(none, { ...answers, user: { ...answers.user, wait: "file" } });
+  const pending = publish({
+    expected: { root, head, index, branch: "topic" },
+    commit: { ...commit, all },
+  });
+  try {
+    await gh.waitFor(1);
+    run("add", "second");
+  } finally {
+    gh.release();
+  }
+  await expect(pending).rejects.toMatchObject({ code: "git_failed" });
+  expect(run("rev-parse", "HEAD")).toBe(head);
+  expect(remote("for-each-ref")).toBe("");
 });
 
 test("a new commit while checking sign-in stops publication without a commit", async () => {

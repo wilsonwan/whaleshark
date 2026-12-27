@@ -107,7 +107,7 @@ test.each<[MockRepositoryInit, string, boolean | null]>([
       },
     },
   ]);
-  expect(calls(git, "status")).toHaveLength(3);
+  expect(calls(git, "status")).toHaveLength(all ? 4 : 3);
   expect(screen.queryByRole("form", { name: "Publish pull request" })).toBeNull();
   const item = await screen.findByRole("region", { name: forgeRegion(100) });
   expect(screen.queryByRole("region", { name: "Pull request" })).toBeNull();
@@ -241,7 +241,7 @@ test("a failed push after commit keeps the form, rereads status and shows a reco
   expect(field("Title").value).toBe(" My title ");
   expect(form().queryByRole("textbox", { name: "Commit message" })).toBeNull();
   expect(form().getByText(/^Pushes 2 commits on main/)).toBeTruthy();
-  expect(calls(git, "status")).toHaveLength(3);
+  expect(calls(git, "status")).toHaveLength(4);
   expect(disabled()).toBe(true);
   fireEvent.click(form().getByRole("button", { name: "Cancel" }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Publish" })));

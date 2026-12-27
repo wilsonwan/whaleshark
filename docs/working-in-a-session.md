@@ -388,7 +388,8 @@ it if you like: what you typed stays. The button with the wand writes it again, 
 own text back.
 
 On either device, changing which files go into the commit updates the suggested message. If you
-edited the message, your text stays.
+edited the message, your text stays. If the staged files change on another device, review the files
+again before you commit or publish. Nothing is pushed when this check stops a commit.
 
 **Push** sends commits to the branch with the same name on your push remote. If you pull from
 another branch or push to a fork, you can still be ahead of the branch you pull from after a push.

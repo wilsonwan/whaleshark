@@ -24,6 +24,7 @@ internal val announcedFeatures =
         "put-on-github",
         "git-push-expected",
         "git-commit-checkout",
+        "git-commit-index",
         "git-push-checkout",
         "image-read",
         "session-ports",

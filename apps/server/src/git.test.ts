@@ -537,6 +537,15 @@ describe("status of the files", () => {
       { kind: "changed", path: "vendor", staged: "modified", unstaged: null, submodule: true },
     ]);
     expect((await scene.diff("vendor", "staged")).shown).toBe(true);
+
+    git(env, repo, "config", "diff.ignoreSubmodules", "all");
+    write(repo, "other.txt", "reviewed");
+    git(env, repo, "add", "other.txt");
+    const reviewed = await scene.repository();
+    write(vendor, "s.txt", "3\n");
+    commitAll(env, vendor, "three");
+    git(env, repo, "add", "vendor");
+    expect((await scene.repository()).index).not.toBe(reviewed.index);
   });
 
   test("an untracked folder that holds a repository of its own is listed as one entry", async () => {
@@ -1358,6 +1367,18 @@ describe("a failing diff", () => {
 });
 
 describe("the folder and the repository", () => {
+  test("staging outside the server replaces the index behind the next page", async () => {
+    for (let i = 0; i < 1001; i++) write(repo, String(i), "file");
+    const { reader, project, status } = open(repo, { clock: new TestClock() });
+    const first = await status();
+    expect(first.next).toBeDefined();
+    git(env, repo, "add", "0");
+    const last = await reader.status({ target: { project }, after: first.next });
+    expect(last.repository?.head).toBe(first.repository?.head);
+    expect(last.repository?.index).not.toBe(first.repository?.index);
+    expect(last.repository?.counts.staged).toBe(1);
+  });
+
   test("a commit outside the server replaces the status behind the next page", async () => {
     for (let i = 0; i < 1002; i++) write(repo, String(i), "original");
     commitAll(env, repo);

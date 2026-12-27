@@ -399,7 +399,9 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                     if (
                         before != null &&
                             now != null &&
-                            (before.root != now.root || before.head != now.head)
+                            (before.root != now.root ||
+                                before.head != now.head ||
+                                before.index != now.index)
                     ) {
                         load()
                         return@launch
