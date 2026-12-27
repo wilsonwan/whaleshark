@@ -281,7 +281,19 @@ internal class ComposerState(
                     sent.attachmentProblem(machine.agents.agent(checkNotNull(connection), agent)) ==
                         null
             return connection != null &&
-                write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
+                write(
+                    connection,
+                    Operation.SEND,
+                    ::eligible,
+                    sent,
+                    agent,
+                    action,
+                    away = away,
+                    onSuccess = {
+                        if (draft !== sent && QUEUE_REVISIONS in connection.features)
+                            machine.drafts.advanceEditRevision(key, entry)
+                    },
+                ) {
                     editQueued(
                         id,
                         entry,
