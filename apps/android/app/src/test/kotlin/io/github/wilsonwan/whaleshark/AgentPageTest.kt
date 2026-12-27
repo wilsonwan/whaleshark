@@ -309,6 +309,75 @@ class AgentPageTest : ShellFixture() {
         params("settings.update").last().getValue("agentPreferences").jsonObject
 
     @Test
+    fun reconnectingKeepsTheModelWhenTheSaveWasInterrupted() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        tag("agent-add").performScrollTo().performClick()
+        settle()
+        tag("add-model-id").performTextInput("mine/one")
+        tag("add-model-name").performTextInput("Mine")
+        val held = fake.stall("settings.update")
+        tag("added-save").performClick()
+        settle()
+        assertEquals(1, fake.params("settings.update").size)
+        fake.drop()
+        settle()
+        tag("agent-page").assertDoesNotExist()
+        held.complete(Unit)
+        fake.connect()
+        settle()
+        tag("add-model-id").assertTextContains("mine/one")
+        tag("add-model-name").assertTextContains("Mine")
+        tag("added-save").assertIsEnabled()
+        dismissSheet("Add a model")
+        settle()
+        tag("agent-add").performScrollTo().performClick()
+        settle()
+        compose.onNodeWithText("mine/one").assertDoesNotExist()
+        fake.drop()
+        settle()
+        fake.connect()
+        settle()
+        dismissSheet("Add a model")
+        tag("back").performClick()
+        settle()
+        tag("agent-fake").performClick()
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertDoesNotExist()
+    }
+
+    @Test
+    fun aModelSavedWhileTheConnectionOrTheScreenWasLostClosesItsForm() = runTest {
+        val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
+        fun add(id: String) {
+            tag("agent-add").performScrollTo().performClick()
+            settle()
+            tag("add-model-id").performTextInput(id)
+            tag("added-save").performClick()
+            settle()
+        }
+        val lost = fake.hold("settings.update")
+        add("mine/one")
+        fake.drop()
+        settle()
+        lost.complete(Unit)
+        fake.connect()
+        settle()
+        tag("agent-page").assertExists()
+        tag("add-model-id").assertDoesNotExist()
+
+        val turned = fake.hold("settings.update")
+        add("mine/two")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("add-model-id").assertTextContains("mine/two")
+        turned.complete(Unit)
+        settle()
+        tag("add-model-id").assertDoesNotExist()
+        tag("agent-model-mine/two").performScrollTo().assertExists()
+    }
+
+    @Test
     fun anAgentIsTurnedOffAndItsModelsHiddenMovedAndAdded() = runTest {
         val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
         tag("agent-page").assertExists()
@@ -435,6 +504,10 @@ class AgentPageTest : ShellFixture() {
         compose.onNodeWithText("Old").performClick()
         settle()
         tag("add-model-name").performTextReplacement("New")
+        fake.failNext("settings.update", "failed", "Try again")
+        tag("added-save").performClick()
+        settle()
+        tag("add-model-name").assertTextContains("New")
         tag("added-save").performClick()
         settle()
         assertEquals(

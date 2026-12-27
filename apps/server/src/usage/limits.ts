@@ -98,6 +98,7 @@ export function startsNewWindow(
 
 interface Reading {
   lastRead: number;
+  fullReadAt: number | null;
   updates: Map<string, number>;
   value: AgentLimits;
   pending?: Promise<void>;
@@ -151,6 +152,7 @@ export class PlanLimits {
     this.#readings.set(adapter.id, {
       needsRead,
       lastRead: 0,
+      fullReadAt: null,
       updates: new Map(),
       failedAt: 0,
       delay: 0,
@@ -207,13 +209,17 @@ export class PlanLimits {
     });
   }
 
-  #accept(reading: Reading, limits: Limits) {
-    reading.delay = 0;
+  #accept(reading: Reading, limits: Limits, full = false) {
+    const readAt = this.#options.clock.now();
+    if (full) {
+      reading.delay = 0;
+      reading.fullReadAt = readAt;
+    }
     reading.value = {
       ...reading.value,
-      state: "ok",
+      state: !full && reading.pending ? "waiting" : "ok",
       limits,
-      readAt: this.#options.clock.now(),
+      readAt,
       message: null,
     };
   }
@@ -253,19 +259,19 @@ export class PlanLimits {
     if (reading.pending) return reading.pending;
     const { clock } = this.#options;
     const now = clock.now();
-    const { readAt, limits } = reading.value;
+    const { fullReadAt } = reading;
     const reset =
-      readAt !== null &&
-      limits?.windows.some(
-        ({ resetsAt }) => resetsAt !== null && resetsAt > readAt && resetsAt <= now,
+      fullReadAt !== null &&
+      reading.value.limits?.windows.some(
+        ({ resetsAt }) => resetsAt !== null && resetsAt > fullReadAt && resetsAt <= now,
       );
     if (
       maxAge !== undefined &&
       (reading.delay
         ? isWithin(clock, reading.failedAt, reading.delay)
-        : readAt !== null &&
-          readAt <= now &&
-          now - readAt <= maxAge &&
+        : fullReadAt !== null &&
+          fullReadAt <= now &&
+          now - fullReadAt <= maxAge &&
           !reset &&
           !reading.needsRead)
     )
@@ -308,7 +314,7 @@ export class PlanLimits {
       }
       reading.updates = updates;
       const previous = reading.value.limits;
-      this.#accept(reading, { ...limits, windows: [...windows.values()] });
+      this.#accept(reading, { ...limits, windows: [...windows.values()] }, true);
       if (
         reading.value.spendReset &&
         limits.account &&

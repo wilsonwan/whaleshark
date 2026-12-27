@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
@@ -55,6 +57,10 @@ private class AgentEdits(
 
     val saving
         get() = stores.any { it.saving }
+
+    fun keeps(id: String, model: AddedModel) = stores.all { store ->
+        store.of(id).added.any { it.id == model.id && it.name.orEmpty() == model.name }
+    }
 
     fun save(
         id: String,
@@ -115,8 +121,13 @@ internal fun AgentPage(
 ) {
     var editing by rememberSaveable(agent.id) { mutableStateOf<String?>(null) }
     val own = copies.find { it.computer.machine.entry.id == editing && it.computer.own }
+    val ownState = rememberSaveableStateHolder()
     if (own != null) {
-        AgentPage(own.sessions, own.agent, own.connection, computer = own.name) { editing = null }
+        ownState.SaveableStateProvider(own.computer.machine.entry.id) {
+            AgentPage(own.sessions, own.agent, own.connection, computer = own.name) {
+                editing = null
+            }
+        }
         return
     }
     val several = copies.isNotEmpty()
@@ -140,6 +151,7 @@ internal fun AgentPage(
     val read = lists.current(connection, agent.id)
     val stars = if (several) sharedStars(copies) else sessions.stars.on(connection)
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    val sheetState = rememberSaveableStateHolder()
     val lastRead = remember(connection, agent.id) { LastModels() }
     val listed = (read as? SessionResult.Success)?.value
     if (listed != null) lastRead.models = listed
@@ -247,7 +259,10 @@ internal fun AgentPage(
                                     .testTag("agent-models-outdated"),
                             )
                         }
-                    modelItems(agent, models, preference, kept, stars, store) { sheet = it }
+                    modelItems(agent, models, preference, kept, stars, store) {
+                        sheetState.removeState(it)
+                        sheet = it
+                    }
                 }
             }
             if (several) {
@@ -276,29 +291,34 @@ internal fun AgentPage(
                                 },
                             Modifier.padding(20.dp),
                         )
-                    else ComputerAgent(copy) { editing = c.machine.entry.id }
+                    else
+                        ComputerAgent(copy) {
+                            ownState.removeState(c.machine.entry.id)
+                            editing = c.machine.entry.id
+                        }
                 }
             }
         }
     }
-    if (models != null && kept)
-        when (sheet) {
-            START_SHEET ->
+    val active = sheet
+    if (models != null && kept && active != null) {
+        sheetState.SaveableStateProvider(active) {
+            if (active == START_SHEET)
                 StartWithSheet(models, preference, { sheet = null }) { id ->
                     store.change(agent.id) { it.copy(startWith = id) }
                 }
-            null -> Unit
-            else ->
+            else
                 AddModelSheet(
                     models,
                     preference,
-                    sheet?.takeUnless { it == ADD_SHEET },
+                    active.takeUnless { it == ADD_SHEET },
                     store,
                     agent.id,
                 ) {
                     sheet = null
                 }
         }
+    }
 }
 
 internal fun quickRepliesEnabled(agent: String, settings: Map<String, Boolean>) =
@@ -676,7 +696,10 @@ private fun AddModelSheet(
     var id by rememberSaveable { mutableStateOf(editing.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var refusal by remember { mutableStateOf<String?>(null) }
-    var refusalId by remember { mutableStateOf<String?>(null) }
+    var refusalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    if (submitted && !store.saving && store.keeps(agent, AddedModel(id.trim(), name.trim())))
+        LaunchedEffect(Unit) { close() }
     fun save(edit: (AgentPreference) -> Adding) {
         refusal = null
         store.save(
@@ -686,6 +709,7 @@ private fun AddModelSheet(
             onPartial = { refusalId = id.trim() },
             edit = edit,
         )
+        submitted = store.saving
     }
     Sheet(if (existing == null) "Add a model" else "Added model", close) {
         Column(
@@ -699,6 +723,7 @@ private fun AddModelSheet(
                     {
                         id = it
                         refusal = null
+                        submitted = false
                     },
                     Modifier.fillMaxWidth().testTag("add-model-id"),
                     label = { Text("Model id") },
@@ -711,6 +736,7 @@ private fun AddModelSheet(
                 {
                     name = it
                     refusal = null
+                    submitted = false
                 },
                 Modifier.fillMaxWidth().testTag("add-model-name"),
                 label = { Text("Name (optional)") },

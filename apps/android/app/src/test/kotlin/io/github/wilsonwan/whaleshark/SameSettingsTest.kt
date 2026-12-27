@@ -366,6 +366,44 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
+    fun aModelTypedForOneComputerStaysWhileThatComputerReconnects() = runTest {
+        val (forge, moon) =
+            listOf(emptyList(), listOf("agentPreferences")).map { own ->
+                computer(
+                        "agentPreferences" to buildJsonObject {},
+                        "onlyHere" to buildJsonArray { own.forEach { add(it) } },
+                    )
+                    .apply {
+                        agents = catalogue(capable("fake", "models"))
+                        models["fake"] = fullList
+                    }
+            }
+        open("forge" to forge, "moon" to moon)
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("agent-fake")
+        flush()
+        tag("agent-page-list").performScrollToNode(hasTestTag("edit-models-moon"))
+        tap("edit-models-moon")
+        flush()
+        tag("agent-page-list").performScrollToNode(hasTestTag("agent-add"))
+        tap("agent-add")
+        tag("add-model-id").performTextInput("mine/two")
+        moon.drop()
+        flush()
+        tag("add-model-id").assertDoesNotExist()
+        moon.connect()
+        flush()
+        tag("add-model-id").assertTextContains("mine/two")
+        tap("added-save")
+        flush()
+        tag("add-model-id").assertDoesNotExist()
+        assertEquals(1, moon.updates().size)
+        assertEquals(0, forge.updates().size)
+    }
+
+    @Test
     fun sharedModelsStartingChoiceAndStarsAreEditedOnce() = runTest {
         val computers =
             listOf("forge", "kiln").map { name ->

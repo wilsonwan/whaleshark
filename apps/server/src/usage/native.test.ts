@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { expect, test, vi } from "vite-plus/test";
 import { usageReportResultSchema } from "@whaleshark/protocol";
+import { PointStore } from "../going-back/store.ts";
 import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
@@ -108,6 +109,10 @@ test("machine history deduplicates requests and managed sessions, refreshes chan
     const original = { ...query, agent: "claudecode" };
     const before = await usageReport(history, original);
     const store = new SessionStore(db);
+    db.exec("SAVEPOINT rewind");
+    new PointStore(db).setHead({ ...store.session("s")!, reference: undefined });
+    expect((await usageReport(history, query)).totals).toEqual(result.totals);
+    db.exec("ROLLBACK TO rewind; RELEASE rewind");
     store.switchAgent("s", {
       agent: "codex",
       earlierAgents: [{ id: "claudecode", name: "Claude Code" }],

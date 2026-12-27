@@ -201,8 +201,8 @@ test("limits are read again after the clock was put back, also after a failure",
 });
 
 test("Claude Code updates only known figures and coalesces the newest reset without delaying a rejection", async () => {
-  const { cache, clock } = setup(fakeAdapterWith({}));
-  cache.merge("fake", limits);
+  const { cache, clock } = setup({ ...fakeAdapterWith({}), readLimits: async () => limits });
+  await cache.list();
   const events: Limits[] = [];
   const claude = new ClaudeLimits(
     clock,
@@ -345,7 +345,11 @@ test("a refresh after spending waits for an older read and runs again", async ()
 });
 
 test("session secrets are scrubbed before a reading reaches any client or log", async () => {
-  const { cache, logs } = setup(fakeAdapterWith({}));
+  const { cache, logs } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({ ...limits, windows: [] }),
+  });
+  await cache.list();
   const secret = "made-up-value";
   cache.merge(
     "fake",
@@ -798,4 +802,72 @@ test("independent servers give the provider the same request ID for the same bal
     await cache.spend("fake", account.key, undefined, id);
     expect(requests.size).toBe(6 - banked);
   }
+});
+
+test("live percentages never postpone the first or next full reading", async () => {
+  let reads = 0;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({ ...limits, banked: ++reads }),
+  });
+  const live = () => cache.merge("fake", { plan: null, banked: null, windows: [window] });
+  live();
+  expect((await cache.list()).agents[0]?.limits?.banked).toBe(1);
+  for (let i = 0; i < 4; i++) {
+    clock.advance(10_000);
+    live();
+    await cache.list(true);
+  }
+  expect(reads).toBe(2);
+});
+
+test("live percentages leave a slow full reading waiting until the balance arrives", async () => {
+  let finish!: () => void;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      const observed = nextLimitObservation();
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { ...limits, observed };
+    },
+  });
+  const first = cache.list();
+  await tick();
+  clock.advance(5000);
+  cache.merge("fake", { plan: null, banked: null, windows: [{ ...window, percentUsed: 55 }] });
+  clock.advance(5000);
+  expect((await first).agents[0]).toMatchObject({
+    state: "waiting",
+    limits: { banked: null, windows: [{ percentUsed: 55 }] },
+  });
+  clock.advance(5000);
+  finish();
+  expect((await cache.list()).agents[0]).toMatchObject({
+    state: "ok",
+    limits: { banked: 2, windows: [{ percentUsed: 55 }] },
+  });
+});
+
+test("live percentages do not shorten the retry delay after a failed full reading", async () => {
+  let reads = 0;
+  const { cache, clock } = setup({
+    ...fakeAdapterWith({}),
+    async readLimits() {
+      reads++;
+      throw new Error("Unavailable");
+    },
+  });
+  await cache.list();
+  for (let i = 1; i <= 6; i++) {
+    clock.advance(10_000);
+    cache.merge("fake", { plan: null, banked: null, windows: [{ ...window, percentUsed: i }] });
+    await cache.list(true);
+  }
+  expect(reads).toBe(1);
+  expect(cache.latest("fake")?.windows[0]?.percentUsed).toBe(6);
+  clock.advance(4 * minute);
+  await cache.list(true);
+  expect(reads).toBe(2);
 });

@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -106,6 +107,11 @@ private fun summary(copies: List<AgentCopy>): String {
 @Composable
 internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: String?) {
     var opened by rememberSaveable { mutableStateOf(first) }
+    val pageState = rememberSaveableStateHolder()
+    fun open(id: String) {
+        pageState.removeState(id)
+        opened = id
+    }
     val online = mutableListOf<AgentComputer>()
     val away = mutableListOf<Machine>()
     for (machine in machines) key(machine.entry.id) {
@@ -147,14 +153,16 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
         val main = copies.maxBy {
             (if (it.agent.models) 2 else 0) + (if (it.agent.isReady) 1 else 0)
         }
-        AgentPage(
-            main.sessions,
-            main.agent,
-            main.connection,
-            copies.takeIf { several }.orEmpty(),
-            online,
-        ) {
-            opened = null
+        pageState.SaveableStateProvider(main.agent.id) {
+            AgentPage(
+                main.sessions,
+                main.agent,
+                main.connection,
+                copies.takeIf { several }.orEmpty(),
+                online,
+            ) {
+                opened = null
+            }
         }
         return
     }
@@ -262,7 +270,7 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
             items(rows.values.toList(), key = { it.first().agent.id }) { group ->
                 val copy = group.first()
                 val agent = copy.agent
-                if (several) CombinedAgent(group) { opened = agent.id }
+                if (several) CombinedAgent(group) { open(agent.id) }
                 else
                     AgentRow(
                         agent,
@@ -270,7 +278,7 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
                         copy.sessions,
                         copy.sessions.agentPreferences.current.off(agent.id),
                     ) {
-                        opened = agent.id
+                        open(agent.id)
                     }
             }
         }
