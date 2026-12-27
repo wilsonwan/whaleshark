@@ -291,7 +291,10 @@ export function canRepair(info: Report, state: ConnectionState, replace = false)
   const stopped =
     state.state === "not-running" ||
     (state.state === "not-installed" && state.reason === "missing");
-  return stopped && (replace || !info.system.service || !!info.system.incomplete);
+  return (
+    stopped &&
+    (state.machine === "local" || replace || !info.system.service || !!info.system.incomplete)
+  );
 }
 
 export function checkChange(

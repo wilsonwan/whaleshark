@@ -30,6 +30,11 @@ export const isMissing = (state: ServerState) =>
 export function foundInstallation(state: ServerState, info?: SetupReport) {
   return isMissing(state) && !!info?.current && !info.system?.incomplete;
 }
+const hasCurrentService = (info?: SetupReport) =>
+  !!info?.system?.service &&
+  !!info.version &&
+  info.current === info.version &&
+  !info.system.incomplete;
 const wasLost = (state: ServerState) =>
   state.state === "unavailable" || state.state === "needs-person";
 /** Nothing that only a person can decide, or that no other try can change, is in the way. */
@@ -86,6 +91,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
               ? !reply.ok && (restored?.replace ? "replace" : true)
               : before?.installFailed;
           if (installFailed === "replace" && info?.system?.service === false) installFailed = true;
+          if (installFailed === true && hasCurrentService(info)) installFailed = false;
           return { ...all, [id]: { info, result, needsProbe, installFailed, failedProbe } };
         });
       });
@@ -179,7 +185,7 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
       if (
         key !== before &&
         (id !== localMachine || desktop.carriedServer || desktop.linux) &&
-        ((id !== localMachine && state.state === "not-running") ||
+        (((id !== localMachine || desktop.linux) && state.state === "not-running") ||
           state.state === "incompatible" ||
           (state.state === "not-installed" && !needsLinux(state)) ||
           (state.state === "connected" &&
@@ -303,6 +309,7 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
   const older = exception || against(installed) < 0 || against(running) < 0;
   const starting = state.state === "connecting" && state.starting;
   const stopped = state.state === "not-running" || isMissing(state);
+  const repairService = stopped && hasCurrentService(info);
   const repair = info.system?.incomplete
     ? installed === info.version && (stopped || state.state === "unavailable")
     : info.system?.service === false &&
@@ -310,7 +317,7 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
         (state.state === "not-running" && against(installed) < 0));
   const install = local
     ? state.state === "not-running"
-    : repair || (!installed && !exception && !starting);
+    : repairService || repair || (!installed && !exception && !starting);
   const unsupported = info.unsupported;
   const message = unsupported
     ? `Not supported. ${unsupported}`
@@ -325,9 +332,11 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
         : install
           ? running
             ? undefined
-            : !local && info.system?.service
-              ? `Another Whaleshark server is set up on ${name}. Installing replaces it.`
-              : notInstalled
+            : repairService
+              ? "Repair replaces the service and starts the server."
+              : !local && info.system?.service
+                ? `Another Whaleshark server is set up on ${name}. Installing replaces it.`
+                : notInstalled
           : older
             ? undefined
             : info.version && current && !isMissing(state)
@@ -337,7 +346,7 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
     !unsupported && !newer && !appOlder && info.version && install
       ? ("install" as const)
       : undefined;
-  return { action, message, exception };
+  return { action, message, exception, repairService };
 }
 
 /** What a person can look up about an install. Nothing here has to be read first. */
@@ -513,7 +522,7 @@ export function ServerSetup({
               else setDialog(action);
             }}
           >
-            {installLabel}
+            {offered?.repairService ? "Repair" : installLabel}
           </Button>
         ) : null}
         {info?.previous && !info.system?.incomplete && !exception && !brief ? (
