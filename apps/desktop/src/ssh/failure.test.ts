@@ -192,3 +192,15 @@ test("a computer that offers another way than a key does not count as one that t
   expect(keysOnly("Permission denied, please try again.")).toBe(false);
   expect(keysOnly("Received disconnect: Too many authentication failures")).toBe(false);
 });
+
+test.each([
+  ["Connection timed out", host, true],
+  ["No route to host", host, true],
+  ["Connection timed out during banner exchange", host, false],
+  ["Connection refused", host, false],
+  ["Network is unreachable", host, false],
+  ["Could not resolve hostname box: Name or service not known", host, false],
+  ["Could not resolve hostname box.local: Name or service not known", "box.local", true],
+])("%s to %s is silence: %s", (printed, to, isSilent) => {
+  expect(classifyFailure(`ssh: ${printed}`, 255, to).isSilent ?? false).toBe(isSilent);
+});

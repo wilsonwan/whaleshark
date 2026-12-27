@@ -51,6 +51,7 @@ internal fun offline(name: String, state: MachineState?): Offline? =
         is MachineState.Reconnecting -> Offline("Connecting to $name…", Away.ON_ITS_WAY)
         null,
         MachineState.Idle -> Offline("Not connected to $name.", Away.OFF)
+        is MachineState.Offline -> Offline("$name is offline.", Away.OFF)
         else -> Offline("Not connected to $name.", Away.FAILED)
     }
 

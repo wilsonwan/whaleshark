@@ -45,7 +45,10 @@ class TailnetTest {
     @Test
     fun onlyATimeOutOrAnUnreachableAddressWithoutAVpnGetsTheHint() {
         val hinted = UnreachableKind.entries.filter { message(it, vpn = false).endsWith(hint) }
-        assertEquals(listOf(UnreachableKind.Unreachable, UnreachableKind.TimeOut), hinted)
+        assertEquals(
+            UnreachableKind.entries - UnreachableKind.Dns - UnreachableKind.Refused,
+            hinted,
+        )
         for (kind in UnreachableKind.entries) {
             assertEquals(
                 AttachResult.Unreachable(Address("100.64.0.1", 22), kind).message,

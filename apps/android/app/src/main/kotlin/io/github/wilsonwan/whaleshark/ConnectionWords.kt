@@ -27,6 +27,7 @@ internal enum class ConnectionRefusal(
     ),
     OFF("Not connected", { "$it is not connected" }, "Connect"),
     UNREACHABLE("Cannot be reached", { "$it cannot be reached" }, "Try again", failed = true),
+    OFFLINE("Offline", { "$it is offline" }, "Try again"),
     STOPPED(
         "The server is not running",
         { "The server on $it is not running" },
@@ -81,6 +82,10 @@ internal enum class ConnectionRefusal(
 
 private const val APP_PROTOCOL = 1
 
+/** Nothing is wrong: the computer is not in use now. */
+internal val ConnectionRefusal.isQuiet
+    get() = this == ConnectionRefusal.OFF || this == ConnectionRefusal.OFFLINE
+
 internal fun refusal(reason: NeedsPersonReason) =
     when (reason) {
         is NeedsPersonReason.HostKeyUnknown -> ConnectionRefusal.HOST_KEY_UNKNOWN
@@ -100,6 +105,7 @@ internal fun MachineState?.refusal(): ConnectionRefusal? =
         is MachineState.Connected -> null
         is MachineState.Reconnecting,
         is MachineState.Failed -> ConnectionRefusal.UNREACHABLE
+        is MachineState.Offline -> ConnectionRefusal.OFFLINE
         is MachineState.NeedsPerson -> refusal(reason)
         is MachineState.NotInstalled ->
             if (reason == NotInstalledReason.Missing) ConnectionRefusal.NOT_INSTALLED

@@ -19,11 +19,26 @@ fun isTailnetHost(host: String): Boolean {
     return octets.all { it <= 255 } && octets[0] == 100 && octets[1] in 64..127
 }
 
+/** Whether this phone can reach that address at all, as far as it knows. */
+private fun Address.isWithinReach(vpn: Vpn) = !isTailnetHost(host) || vpn.active()
+
+/**
+ * Nothing answers there: neither a server nor a refusal. A computer itself answers for its name
+ * under `local`.
+ */
+private val AttachResult.Unreachable.isSilent
+    get() =
+        kind == UnreachableKind.TimeOut ||
+            kind == UnreachableKind.NoRoute ||
+            kind == UnreachableKind.Dns && address.host.endsWith(".local", ignoreCase = true)
+
+/** Whether these failures, one for each address, are what a computer that is off leaves behind. */
+internal fun List<AttachResult.Unreachable>.looksOff(vpn: Vpn) =
+    none { it.kind == UnreachableKind.Refused } &&
+        any { it.isSilent && it.address.isWithinReach(vpn) }
+
 internal fun unreachableMessage(failure: AttachResult.Unreachable, vpn: Vpn): String {
-    val mayBeTailnet =
-        failure.kind == UnreachableKind.TimeOut || failure.kind == UnreachableKind.Unreachable
-    if (!mayBeTailnet || !isTailnetHost(failure.address.host) || vpn.active()) {
-        return failure.message
-    }
+    val mayBeTailnet = failure.isSilent || failure.kind == UnreachableKind.Unreachable
+    if (!mayBeTailnet || failure.address.isWithinReach(vpn)) return failure.message
     return failure.message.take(MAX_MESSAGE_LENGTH - TAILNET_HINT.length) + TAILNET_HINT
 }

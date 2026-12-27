@@ -22,6 +22,7 @@ import {
   maxTimedOutRequests,
   maxUnackedEvents,
   requestTimeoutMs,
+  restartLimitMs,
   ServerConnection,
   stableMs,
   type ServerEvent,
@@ -156,6 +157,70 @@ describe("hello and states", () => {
     });
     expect(last().received.at(-1)).toMatchObject({ type: "bye", reason: "incompatible" });
     expect(last().closed).toBe(true);
+  });
+});
+
+describe("a computer that is off", () => {
+  const silent = {
+    message: "Connection timed out",
+    outcome: { state: "unavailable", message: "Connection timed out" },
+    isSilent: true,
+  } as const;
+  const off = { state: "unavailable", isOffline: true, connectedBefore: false };
+
+  test("is not tried again by itself, but when the window comes back or the person asks", async () => {
+    const { connection, sockets, last } = setup();
+    last().events.failed(silent);
+    expect(connection.state).not.toHaveProperty("isOffline");
+    await vi.advanceTimersByTimeAsync(1_000);
+    last().events.failed(silent);
+    expect(connection.state).toMatchObject(off);
+    const tried = sockets.length;
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(sockets).toHaveLength(tried);
+
+    connection.check(false);
+    expect(sockets).toHaveLength(tried + 1);
+    last().events.failed(silent);
+    expect(connection.state).toMatchObject(off);
+    connection.check(true);
+    connection.check(true);
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(sockets).toHaveLength(tried + 2);
+    last().events.failed(silent);
+
+    connection.retry("person");
+    last().hello();
+    await settle();
+    expect(connection.state.state).toBe("connected");
+  });
+
+  test("is on when it refuses, so the app keeps trying", async () => {
+    const { connection, sockets, last } = setup();
+    for (let i = 0; i < 6; i++) {
+      last().events.failed(i % 2 ? { ...silent, isSilent: false } : silent);
+      expect(connection.state).not.toHaveProperty("isOffline");
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    expect(sockets).toHaveLength(7);
+  });
+
+  test("has two minutes to restart after a connection was lost", async () => {
+    const { connection, last } = setup();
+    last().hello();
+    await settle();
+    last().events.closed();
+    await settle();
+    for (let waited = 0; waited < restartLimitMs - 10_000; waited += 5_000) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      last().events.failed(silent);
+      expect(connection.state).not.toHaveProperty("isOffline");
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    last().events.failed(silent);
+    await vi.advanceTimersByTimeAsync(5_000);
+    last().events.failed(silent);
+    expect(connection.state).toMatchObject(off);
   });
 });
 

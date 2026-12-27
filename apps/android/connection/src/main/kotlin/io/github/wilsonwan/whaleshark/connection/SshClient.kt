@@ -23,6 +23,8 @@ fun interface SshClient {
 enum class UnreachableKind {
     Dns,
     Refused,
+    /** The network knows no computer at that address. */
+    NoRoute,
     Unreachable,
     TimeOut,
 }

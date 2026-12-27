@@ -433,7 +433,7 @@ settings of the computer turns this off.
 
 A Linux computer can give a session its own screen in memory. It works without a monitor and without
 anyone signed in at the computer. The screen starts at 1280 × 800 and takes the session's name.
-Watching and taking over need an app that supports Linux desktops. The server support comes first.
+Watching and taking over need an app that supports Linux desktops.
 
 If programs are missing, the server lists them and, on systems it recognises, gives you one command
 to run on that computer. It never installs them or asks for your password. On Ubuntu or Debian, run

@@ -70,6 +70,7 @@ const tryAgainStates: ReadonlySet<ServerState["state"]> = new Set([
 /** Where nothing can be asked of the server until the connection works. */
 const noWayIn: ReadonlySet<Refusal | null | undefined> = new Set<Refusal>([
   "unreachable",
+  "offline",
   "sign-in",
   "not-let-in",
   "host-key-unknown",
@@ -81,7 +82,11 @@ const serverVersionOf = (state: ServerState) =>
   state.state === "connected" || state.state === "incompatible" ? state.server.version : null;
 
 const messageOf = (state: ServerState) =>
-  state.state === "unavailable" || state.state === "needs-person" ? state.message : null;
+  state.state === "unavailable"
+    ? reasonOf(state)
+    : state.state === "needs-person"
+      ? state.message
+      : null;
 
 function ConnectsAs({ machine }: { machine: MachineSummary }) {
   const store = useMachinesStore();

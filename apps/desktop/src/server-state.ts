@@ -39,8 +39,11 @@ export type StateBody =
   | { state: "not-running"; connectedBefore: boolean }
   /** The server's major differs from the app's. */
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
-  /** Any other failure, with a message for people. */
-  | { state: "unavailable"; message: string; connectedBefore: boolean }
+  /**
+   * Any other failure, with a message for people. `isOffline`: nothing answered several times, so no
+   * attempt follows by itself.
+   */
+  | { state: "unavailable"; message: string; connectedBefore: boolean; isOffline?: true }
   /** No attempt is made until the person asks for one. */
   | {
       state: "needs-person";
@@ -83,6 +86,8 @@ export interface ConnectFailure {
   message: string;
   /** Decides over `code`. */
   outcome?: FailureOutcome;
+  /** Nothing at all answered, as when the computer is off. */
+  isSilent?: boolean;
 }
 
 export function connectFailureState(
@@ -180,6 +185,7 @@ function describe(state: ConnectionState): string {
     case "incompatible":
       return `incompatible (${state.server.name} ${state.server.version} speaks protocol ${state.serverProtocol}, this app speaks protocol ${state.appProtocol})`;
     case "unavailable":
+      if (state.isOffline) return "offline, so the app stops trying";
       return state.machine === localMachine ? `unavailable: ${state.message}` : "unavailable";
     case "needs-person":
       return `needs the person (${state.reason})`;
