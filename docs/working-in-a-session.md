@@ -372,8 +372,8 @@ first, then the lines that hold those words. The choices **Match case** and **Re
 appear once you type, and count for the words only. On the phone they are behind the button in the
 field. To look inside files for a single character on the phone, press **Search** on the keyboard.
 
-On the web and desktop, while **Files** is open, results update when a turn ends or you return to
-the window. Choose **Files: Refresh** to update them at any time.
+While **Files** is open, search results update when a turn ends. On the web and desktop, they
+also update when you return to the window. Choose **Files: Refresh** there to update them at any time.
 
 If you see **Not every file was searched**, some file names may be missing from the results.
 If Files cannot search file names, press **Try again** to search the names again. Matching lines

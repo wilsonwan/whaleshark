@@ -174,6 +174,14 @@ internal class SessionFiles(
     private var destination: Destination? = null
     private var submitted = false
     private var namesPending = false
+
+    private enum class SearchRefresh {
+        NONE,
+        PENDING,
+        RUNNING,
+    }
+
+    private var searchRefresh = SearchRefresh.NONE
     private val readCall = SerialCall()
     @Volatile private var revision = 0L
     private var checkPending = false
@@ -187,6 +195,7 @@ internal class SessionFiles(
     private fun pause() {
         revision++
         task?.cancel()
+        if (searchRefresh == SearchRefresh.RUNNING) searchRefresh = SearchRefresh.PENDING
         loading = false
     }
 
@@ -217,6 +226,13 @@ internal class SessionFiles(
             return
         }
         requests.connect(connection)
+        if (
+            failure != null &&
+                book == null &&
+                destination is Destination.File &&
+                searchRefresh == SearchRefresh.PENDING
+        )
+            return submit(typing = !submitted)
         if (failure != null && (book == null || destination != null)) return
         if (destination != null) {
             retry()
@@ -264,15 +280,21 @@ internal class SessionFiles(
         target: Destination? = null,
         success: (T) -> Unit,
     ) {
-        reset()
+        val keepFileRetry =
+            searchRefresh == SearchRefresh.PENDING &&
+                destination is Destination.File &&
+                target == null
+        if (keepFileRetry) pause() else reset()
         if (!visible) return
-        destination = target
+        if (!keepFileRetry) destination = target
         val connection = source
         val token = revision
         if (connection == null || !current(token, connection)) {
             failure = Failure("Not connected.")
             return
         }
+        if (book == null && target == null && searchRefresh == SearchRefresh.PENDING)
+            searchRefresh = SearchRefresh.RUNNING
         loading = true
         task =
             machine.scope.launch(start = CoroutineStart.LAZY) {
@@ -283,10 +305,16 @@ internal class SessionFiles(
                 when (result) {
                     is Success -> success(result.value)
                     is Failure ->
-                        if (result.code != "superseded" || !searching || book != null)
+                        if (
+                            !keepFileRetry &&
+                                (result.code != "superseded" || !searching || book != null)
+                        )
                             failure = result
                     null -> Unit
                 }
+                if (searchRefresh == SearchRefresh.RUNNING) searchRefresh = SearchRefresh.NONE
+                if (searchRefresh == SearchRefresh.PENDING && book == null)
+                    submit(typing = !submitted)
             }
         task?.start()
     }
@@ -398,6 +426,7 @@ internal class SessionFiles(
         matchCase = case && searching
         if (searching) submit(true)
         else {
+            searchRefresh = SearchRefresh.NONE
             found = null
             if (listing == null) browse(path)
         }
@@ -429,10 +458,12 @@ internal class SessionFiles(
                         if (current(token, connection))
                             actions.search(connection, session, "", input, regex, matchCase)
                         else null
-                    if (current(token, connection))
+                    if (current(token, connection) && searchRefresh != SearchRefresh.PENDING)
                         when (words) {
                             is Success -> search = words.value
-                            is Failure -> failure = words.takeIf { it.code != "superseded" }
+                            is Failure ->
+                                if (destination == null)
+                                    failure = words.takeIf { it.code != "superseded" }
                             null -> Unit
                         }
                     names.await()
@@ -452,12 +483,21 @@ internal class SessionFiles(
             .find(machine.scope) {
                 if (!current(token, connection)) null
                 else
-                    actions.files(connection, FileTarget.Session(session), input) {
+                    actions.files(
+                        connection,
+                        FileTarget.Session(session),
+                        input,
+                        refresh = searchRefresh == SearchRefresh.RUNNING,
+                    ) {
                         current(token, connection).also { if (it) requests.startedFind() }
                     }
             }
             .also { result ->
-                if (result != null && current(token, connection)) {
+                if (
+                    result != null &&
+                        current(token, connection) &&
+                        searchRefresh != SearchRefresh.PENDING
+                ) {
                     namesPending = false
                     found = (result as? Success)?.value
                     namesFailed =
@@ -469,7 +509,19 @@ internal class SessionFiles(
 
     /** Reads again what is shown. */
     fun refresh() {
-        if (loading || !visible) return
+        if (!visible) return
+        if (searching) {
+            search = null
+            found = null
+            searchRefresh = SearchRefresh.PENDING
+            if (book == null && first == null) {
+                val retry = (destination as? Destination.File)?.book
+                if (retry?.mark == true) destination = Destination.File(FileBook(retry.path))
+                if (!loading) submit(typing = !submitted)
+                return
+            }
+        }
+        if (loading) return
         val file = book
         if (file != null) {
             if (!file.changed) read(file.version != null)

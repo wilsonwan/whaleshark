@@ -111,12 +111,13 @@ fun listSkills(agent: String, target: FileTarget) =
         },
     )
 
-fun findFiles(target: FileTarget, query: String) =
+fun findFiles(target: FileTarget, query: String, refresh: Boolean = false) =
     SessionCall(
         SessionMethods.findFiles,
         buildJsonObject {
             require(query.codePointCount(0, query.length) <= Limits.MAX_FIND_QUERY_LENGTH)
             fileTarget(target)
+            if (refresh) put("refresh", true)
             put("query", query)
         },
     )
