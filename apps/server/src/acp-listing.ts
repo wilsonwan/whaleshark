@@ -1,4 +1,5 @@
-import { errorCode, maxMessageAttachments } from "@whaleshark/protocol";
+import { conversationHeldText, errorCode, maxMessageAttachments } from "@whaleshark/protocol";
+import { conversationHeld } from "./failure-words.ts";
 import { MethodError } from "./method-error.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -304,7 +305,8 @@ export async function isolatedAcp<T>(
       if (!closed || !removed || cleanupError || decision || signal.aborted)
         throw new Error(failed);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof MethodError && error.code === errorCode.conflict) throw error;
     throw new Error(failed);
   } finally {
     signal.removeEventListener("abort", end);
@@ -399,6 +401,7 @@ export async function acpCli(
             updated: typeof updatedAt === "string" ? Date.parse(updatedAt) || 0 : 0,
           };
           if (reference === sessionId && cwd === project?.folder) {
+            options.beforeLoad?.(row);
             mapping.setSession(reference);
             mapping.beginTurn();
             loading = true;
@@ -407,6 +410,10 @@ export async function acpCli(
               cwd,
               mcpServers: [],
               _meta: isolation?.settings,
+            }).catch((error: unknown) => {
+              if (error instanceof Error && conversationHeld.test(error.message))
+                throw new MethodError(errorCode.conflict, conversationHeldText);
+              throw error;
             });
             loading = false;
             flushUser();

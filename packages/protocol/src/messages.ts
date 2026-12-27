@@ -113,6 +113,9 @@ export const messageSchemas = {
   bye: byeSchema,
 } as const;
 
+export const conversationHeldText =
+  "Another program has this conversation open. Close it there and try again.";
+
 /** The set is open: a reader treats any other code as a failure. */
 export const errorCode = {
   setupBusy: "setup_busy",

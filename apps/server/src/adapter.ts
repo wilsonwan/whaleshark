@@ -38,12 +38,14 @@ export type AdapterCapabilities = Omit<AgentCapabilities, "sideChat">;
 
 export interface CliOptions extends CheckOptions {
   onReadError?: () => void;
+  beforeLoad?: (row: CliConversation) => void;
   project?: { folder: string; trusted: boolean; ask: boolean };
 }
 
 export interface AgentAdapter {
   readonly dynamicModels?: boolean;
   readonly sessionModelDefaults?: boolean;
+  readonly cliCommand?: string;
   /** Lists resumable conversations. With a reference, reads its recent history too. */
   cli?(options: CliOptions, reference?: string): Promise<CliConversation[]>;
   readonly setup?: {

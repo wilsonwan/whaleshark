@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { errorCode, type Result } from "@whaleshark/protocol";
+import { conversationHeldText, errorCode, type Result } from "@whaleshark/protocol";
 import { composerOf, focusComposer } from "../composer";
 import {
   closeCli,
@@ -127,12 +127,8 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
       setError("This conversation is no longer available.");
       return;
     }
-    if (current.active && confirm !== row) {
-      setConfirm(row);
-      return;
-    }
     setBusy(true);
-    setError("");
+    if (!confirm) setError("");
     const result = await source.continueCli(current.id, confirm === row);
     if (getOverlays().cli !== target) return;
     if (result.ok || result.failure.code === errorCode.notFound) {
@@ -176,7 +172,12 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
         return;
       }
       setBusy(false);
-      if (result.failure.code === errorCode.conflict) return setConfirm(row);
+      if (result.failure.code === errorCode.conflict) {
+        setConfirm(row);
+        if (confirm === row || result.failure.message === conversationHeldText)
+          setError(result.failure.message);
+        return;
+      }
       setConfirm(undefined);
       setError(result.failure.message);
       if (result.failure.code === errorCode.notFound) {
@@ -218,13 +219,23 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
       ) : confirm ? (
         <>
           <p className="truncate font-medium">{confirm.title}</p>
-          <p>This may still be open in a terminal. Both would write to it.</p>
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : (
+            <p>This may still be open in a terminal. Both would write to it.</p>
+          )}
           <div className="flex justify-end gap-2">
-            <Button disabled={busy} onClick={() => setConfirm(undefined)}>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setConfirm(undefined);
+                setError("");
+              }}
+            >
               Back
             </Button>
             <Button variant="primary" disabled={busy || stale} onClick={() => void take(confirm)}>
-              Continue anyway
+              {error ? "Try again" : "Continue anyway"}
             </Button>
           </div>
         </>

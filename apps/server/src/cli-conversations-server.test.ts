@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { plainText } from "./clean-text.ts";
 import { transcript } from "./cli-conversations.ts";
@@ -193,6 +195,7 @@ test.each(["Chart a route", ""])(
         id,
         cwd: folder,
         source: "cli",
+        status: { type: preview ? "idle" : "notLoaded" },
         preview,
         oversized: !preview,
         updatedAt: 1700000000,
@@ -260,7 +263,7 @@ test.each(["Chart a route", ""])(
     if (!preview)
       expect(listing).toMatchObject({ problems: [{ name: "Codex", reason: "signed-out" }] });
     const { conversations } = listing;
-    expect(conversations).toMatchObject([{ folder, title, agent: "codex" }]);
+    expect(conversations).toMatchObject([{ folder, title, agent: "codex", active: !!preview }]);
     expect(JSON.stringify(conversations)).not.toContain("private storage");
     const { session } = await client.client.call("sessions.continueCli", {
       id: conversations[0]!.id,
@@ -281,6 +284,16 @@ test.each(["Chart a route", ""])(
       { kind: "subagent", time: 1699999899123 },
       { kind: "agent", text: "Sail east", time: 1699999900000 },
     ]);
+    if (preview) {
+      const held = join(dir, "held");
+      writeFileSync(held, "");
+      expect(await turn(client, session, "env")).toBe("error");
+      expect((await timeline(client, session)).at(-1)).toMatchObject({
+        kind: "turn-end",
+        why: "Another program has this conversation open. Close it there and try again.",
+      });
+      rmSync(held);
+    }
     expect(await turn(client, session, "env")).toBe("done");
     expect((await entityData(client, "session", session)).title).toBe(title);
     expect(known(await timeline(client, session)).at(-1)).toMatchObject({
@@ -354,15 +367,36 @@ test("Pi skips damaged records and keeps the newest messages with a cut line", a
   const client = await connect();
   await addProject(client);
   const { conversations } = await client.client.call("sessions.cli", {});
+  const terminal = spawn(
+    process.execPath,
+    ["-e", "process.stdin.resume()", "--", "--session", older],
+    {
+      argv0: "pi",
+      cwd: folder,
+    },
+  );
+  const closed = once(terminal, "close");
+  try {
+    expect((await client.client.call("sessions.cli", {})).conversations).toMatchObject([
+      { active: false },
+      { active: true },
+    ]);
+    expect(
+      (await refusal(client.client.call("sessions.continueCli", { id: conversations[1]!.id })))
+        .code,
+    ).toBe("conflict");
+  } finally {
+    terminal.stdin.end();
+    await closed;
+  }
   expect(conversations).toMatchObject([
-    { title: "Tide 0", agent: "pi", active: true },
+    { title: "Tide 0", agent: "pi", active: false },
     { title: "Pi conversation", updated: 100000, active: false },
   ]);
   const params = { id: conversations[0]!.id, confirmed: true };
   const recent = { id: conversations[1]!.id };
   utimesSync(older, new Date(), new Date());
-  expect((await refusal(client.client.call("sessions.continueCli", recent))).code).toBe("conflict");
-  const imported = await client.client.call("sessions.continueCli", { ...recent, confirmed: true });
+  const imported = await client.client.call("sessions.continueCli", recent);
   expect(known(await timeline(client, imported.session))).toMatchObject([
     {
       kind: "user",

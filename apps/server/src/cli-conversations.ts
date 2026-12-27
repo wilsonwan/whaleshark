@@ -20,6 +20,7 @@ import { jsonBytes, keepEnd } from "./item-size.ts";
 import { holdsControlCharacter } from "./folders.ts";
 import { MethodError } from "./method-error.ts";
 import { checkMs } from "./agent-checks.ts";
+import { active, cliProcesses } from "./cli-processes.ts";
 import { fields } from "./usage/native-log.ts";
 
 export const cliImages = Symbol("images");
@@ -63,6 +64,8 @@ export interface CliConversation {
   title: string;
   updated: number;
   active?: boolean;
+  log?: string;
+  sessions?: Map<number, string>;
   items?: CliItem[];
 }
 
@@ -213,10 +216,6 @@ export function transcript(clean: TextCleaner) {
   };
 }
 
-function active(row: CliConversation) {
-  return row.active === true || Date.now() - row.updated < 120000;
-}
-
 type Choice = {
   adapter: AgentAdapter;
   reference: string;
@@ -234,6 +233,7 @@ export function cliConversations(
   checkFolder: (folder: string) => Promise<string>,
   check: (adapter: AgentAdapter, choice?: Choice) => Promise<CliOptions>,
 ) {
+  const command = (adapter: AgentAdapter) => adapter.cliCommand ?? adapter.id;
   const choices = new Map<string, Choice>();
   const owned = db.prepare(
     `SELECT agent,agent_reference FROM sessions WHERE agent_reference IS NOT NULL
@@ -286,6 +286,12 @@ export function cliConversations(
         }),
     );
     const notices = Array.from(problems, ([{ name }, reason]) => ({ name, reason }));
+    const programs = await cliProcesses(
+      groups.flatMap((group) => {
+        const unchecked = group.find(({ row }) => row.active === undefined);
+        return unchecked ? [command(unchecked.adapter)] : [];
+      }),
+    );
     const seen = new Set(owned.all().map((r) => JSON.stringify([r.agent, r.agent_reference])));
     const conversations: Result<"sessions.cli">["conversations"] = [];
     let missing = false;
@@ -334,7 +340,7 @@ export function cliConversations(
             folder: path,
             title,
             updated,
-            active: active(row),
+            active: active(row, command(adapter), path, programs),
           };
         }),
       );
@@ -374,19 +380,26 @@ export function cliConversations(
     const status = await availability(adapter, options).catch(() => undefined);
     if (!status) throw gone;
     if (status.state !== "ready") throw new MethodError(errorCode.agentUnavailable, status.message);
-    const rows = await adapter.cli!(options, reference).catch((error: unknown) => {
-      if (error instanceof MethodError) throw error;
-      return [];
-    });
+    const name = command(adapter);
+    const programs = confirmed ? undefined : await cliProcesses([name]);
+    const beforeLoad = (row: CliConversation) => {
+      if (!confirmed && active(row, name, choice.path, programs))
+        throw new MethodError(
+          errorCode.conflict,
+          "This conversation may still be open in a terminal.",
+        );
+    };
+    const rows = await adapter.cli!({ ...options, beforeLoad }, reference).catch(
+      (error: unknown) => {
+        if (error instanceof MethodError) throw error;
+        return [];
+      },
+    );
     const row = rows.find((r) => r.reference === reference && r.folder === folder);
     if (!row?.items?.length) throw gone;
     const title = sessionTitleSchema.safeParse(options.clean.line(row.title, maxTitleLength)).data;
     if (!title || !Number.isSafeInteger(row.updated) || row.updated < 0) throw gone;
-    if (!confirmed && active(row))
-      throw new MethodError(
-        errorCode.conflict,
-        "This conversation may still be open in a terminal.",
-      );
+    beforeLoad(row);
     row.title = title;
     row.folder = choice.path;
     return { session: await start(row, adapter.id, current) };

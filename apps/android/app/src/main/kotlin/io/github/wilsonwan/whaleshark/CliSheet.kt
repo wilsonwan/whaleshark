@@ -98,7 +98,16 @@ internal class CliPicker(val machine: MachineSessions, val folder: String?) {
             }
             is SessionResult.Failure ->
                 when (result.code) {
-                    "conflict" -> confirm = row
+                    "conflict" -> {
+                        if (
+                            choice.confirmed ||
+                                result.message ==
+                                    "Another program has this conversation open. Close it there and try again."
+                        ) {
+                            failure = result.message
+                            retry = choice.copy(confirmed = true)
+                        } else confirm = row
+                    }
                     "trust_required" -> {
                         val id = link.directory.snapshot.value.projectAt(row.folder)
                         if (id != null) trust = id to choice
@@ -238,6 +247,11 @@ private fun ColumnScope.CliList(view: CliPicker, connected: Boolean, scroll: Laz
                 }
                 .value ?: return
     val now = clock(60000)
+    val error = view.failure
+    if (error != null) {
+        MessageLine(error)
+        if (view.canRetry) Action("Try again", "cli-retry", enabled = connected) { view.retry() }
+    }
     LazyColumn(Modifier.weight(1f), state = scroll) {
         item("controls") {
             if (folder != null)
@@ -248,13 +262,8 @@ private fun ColumnScope.CliList(view: CliPicker, connected: Boolean, scroll: Laz
                 ) {
                     view.only = it
                 }
-            val error = view.failure
-            if (error != null) {
-                MessageLine(error)
-                if (view.canRetry)
-                    Action("Try again", "cli-retry", enabled = connected) { view.retry() }
-            } else if (!connected) MessageLine("Connection lost.")
-            else if (view.busy)
+            if (error == null && !connected) MessageLine("Connection lost.")
+            else if (error == null && view.busy)
                 MessageLine(
                     if (listing == null) "Looking for conversations…" else "Opening conversation…"
                 )
@@ -272,7 +281,7 @@ private fun ColumnScope.CliList(view: CliPicker, connected: Boolean, scroll: Laz
                 row.title,
                 "cli-${row.id}",
                 opens(connected && !view.busy) {
-                    if (row.active) view.confirm = row else view.request(CliSelection(row))
+                    view.request(CliSelection(row))
                 },
                 Modifier.semantics { onClick("Continue conversation", null) },
                 plain = true,

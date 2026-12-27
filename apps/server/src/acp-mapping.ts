@@ -14,6 +14,7 @@ import { AcpCompactions } from "./acp-compactions.ts";
 import { readId } from "./acp-answers.ts";
 import { fileChange, ownString } from "./acp-diff.ts";
 import type { AcpHooks, AcpToolCall } from "./acp-hooks.ts";
+import { conversationHeld } from "./failure-words.ts";
 import { acpTexts, markedText } from "./acp-texts.ts";
 import {
   blockText,
@@ -951,7 +952,10 @@ export function promptAnswerEnd(
     return {
       outcome: "failed",
       ...(answer.limit && { limit: answer.limit }),
-      error: code === -32000 ? acpTexts.signedOutTurn(name) : clean.cut(message, 2000),
+      error:
+        code === -32000 && !conversationHeld.test(message)
+          ? acpTexts.signedOutTurn(name)
+          : clean.cut(message, 2000),
     };
   }
   const reason = answer.stopReason as StopReason;

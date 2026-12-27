@@ -1,3 +1,4 @@
+import { conversationHeldText } from "@whaleshark/protocol";
 import { describeExit } from "./agent-process.ts";
 
 /** The error of a failed turn whose adapter gave no error text. */
@@ -21,7 +22,10 @@ const agentStopped = /^The agent stopped unexpectedly with /u;
 
 type Sentence = (computer: string) => string;
 
+export const conversationHeld =
+  /\b(?:already has an active writer|(?:session|thread|conversation)(?: id)?(?: [\w-]+)? is (?:already in use|locked by another process))\b/iu;
 const causes: [RegExp, Sentence][] = [
+  [conversationHeld, () => conversationHeldText],
   [
     /\b(?:out of memory|heap limit|OutOfMemoryError|ENOMEM|cannot allocate memory)\b/iu,
     (computer) => `The agent stopped: it ran out of memory on ${computer}.`,

@@ -106,7 +106,7 @@ export function codexCli(
         title,
         folder: cwd,
         updated: updatedAt * 1000,
-        active: fields(thread.status).type === "active",
+        active: ["active", "idle"].includes(String(fields(thread.status).type)) || undefined,
       };
       if (reference === id) {
         row.items = await history(
@@ -181,7 +181,13 @@ export function openCodeCli(
         typeof updated !== "number"
       )
         continue;
-      const row: CliConversation = { reference: id, title, folder, updated, active: !!busy };
+      const row: CliConversation = {
+        reference: id,
+        title,
+        folder,
+        updated,
+        active: busy ? true : undefined,
+      };
       if (reference === id) {
         row.items = await history(
           40,
