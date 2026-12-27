@@ -288,28 +288,33 @@ test("a finished turn refreshes the list but leaves an open commit alone", async
   within(panel).getByText("Show more");
   within(panel).getByText("earlier");
 });
-test.each(["Not committed", "Against base branch", "Commits"])(
-  "start Git from %s shows new files",
-  async (name) => {
-    const { user, source, git } = start();
-    const read = git.status;
-    const status = vi
-      .spyOn(git, "status")
-      .mockResolvedValue({ ok: true, value: { folder: "/notes", repository: null } });
-    const init = vi.spyOn(source, "startGit").mockImplementation(async () => {
-      replaceRepository(git, "s1", { head: null, files: [{ path: "notes.txt", worktree: "new" }] });
-      status.mockImplementation(read);
-      return { ok: true, value: undefined };
-    });
-    const panel = await showChanges();
-    await chooseRange(user, panel, name);
-    await user.click(await screen.findByText("Start Git here"));
-    await waitFor(() => expect(range(panel).textContent).toContain("Not committed"));
-    expect(init).toHaveBeenCalledWith({ session: "s1" });
-    await waitFor(() => expect(screen.queryByText("Start Git here")).toBeNull());
-    await within(panel).findByRole("region", { name: "notes.txt, New" });
-  },
-);
+test.each([
+  ["Not committed", false],
+  ["Against base branch", false],
+  ["Commits", false],
+  ["Against base branch", true],
+  ["Commits", true],
+] as const)("start Git from %s shows new files (retry %s)", async (name, retry) => {
+  const { user, source, git } = start();
+  const read = git.status;
+  const status = vi
+    .spyOn(git, "status")
+    .mockResolvedValue({ ok: true, value: { folder: "/notes", repository: null } });
+  const init = vi.spyOn(source, "startGit").mockImplementation(async () => {
+    replaceRepository(git, "s1", { head: null, files: [{ path: "notes.txt", worktree: "new" }] });
+    status.mockImplementation(read);
+    if (retry) git.fail({ action: "status", code: "failed", message: "Git is busy.", once: true });
+    return { ok: true, value: undefined };
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, name);
+  await user.click(await screen.findByText("Start Git here"));
+  if (retry) await user.click(await within(panel).findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(range(panel).textContent).toContain("Not committed"));
+  expect(init).toHaveBeenCalledWith({ session: "s1" });
+  await waitFor(() => expect(screen.queryByText("Start Git here")).toBeNull());
+  await within(panel).findByRole("region", { name: "notes.txt, New" });
+});
 
 test.each(["Not committed", "Against base branch", "Commits"])(
   "starting Git in settings refreshes the open folder in %s",
@@ -371,20 +376,74 @@ test("Show more keeps a staged deletion beside its replacement", async () => {
   expect(within(panel).getByRole("region", { name: "foo, Staged" })).toBeTruthy();
 });
 
-test("Show more appends the next Changes page", async () => {
+test("a failed turn-end refresh cannot report a clean folder", async () => {
+  const { user, git, source } = start();
+  replaceRepository(git, "s1", { files: [] });
+  act(() => source.put({ sessions: [session("s1", { state: "working" })] }));
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await within(panel).findByText("No changes to commit");
+  replaceRepository(git, "s1", { files: [{ path: "fresh", worktree: "new" }] });
+  git.fail({ action: "status", code: "failed", message: "Git is busy.", once: true });
+  await act(async () => source.put({ sessions: [session("s1", { state: "idle" })] }));
+  expect(within(panel).queryByText("No changes to commit")).toBeNull();
+  within(panel).getByText("Git is busy.");
+  await user.click(within(panel).getByRole("button", { name: "Try again" }));
+  await within(panel).findByRole("region", { name: "fresh, New" });
+  expect(within(panel).queryByText("Git is busy.")).toBeNull();
+});
+
+test("Show more keeps the next Changes page on focus", async () => {
   const { user, git } = start();
   const read = git.status;
-  vi.spyOn(git, "status").mockImplementation(async (id, after) => {
-    replaceRepository(git, id, { files: [{ path: after ? "b" : "a", worktree: "new" }] });
+  let first = "a";
+  let head = "1".repeat(40);
+  let commit = false;
+  const pages = vi.spyOn(git, "status").mockImplementation(async (id, after) => {
+    if (after && commit) {
+      commit = false;
+      head = "2".repeat(40);
+      first = "ab";
+    }
+    replaceRepository(git, id, { head, files: [{ path: after ? "b" : first, worktree: "new" }] });
     const result = await read(id);
     if (!result.ok || after) return result;
-    return { ok: true, value: { ...result.value, next: { group: 3, path: "a" } } };
+    return { ok: true, value: { ...result.value, next: { group: 3, path: first } } };
   });
   const panel = await showChanges();
   await chooseRange(user, panel, "Not committed");
   await user.click(await within(panel).findByText("Show more"));
-  await within(panel).findByRole("region", { name: "b, New" });
+  const second = await within(panel).findByRole("region", { name: "b, New" });
   expect(within(panel).getByRole("region", { name: "a, New" })).toBeTruthy();
+  expect(within(panel).queryByText("Show more")).toBeNull();
+  pages.mockClear();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(pages).toHaveBeenLastCalledWith("s1", { group: 3, path: "a" });
+  expect(within(panel).getByRole("region", { name: "b, New" })).toBe(second);
+  expect(within(panel).queryByText("Show more")).toBeNull();
+
+  first = "aa";
+  git.fail({ action: "status", code: "failed", message: "Git is busy.", once: true });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  within(panel).getByText("Git is busy.");
+  expect(second.isConnected).toBe(true);
+  await user.click(within(panel).getByRole("button", { name: "Try again" }));
+  await within(panel).findByRole("region", { name: "aa, New" });
+  expect(pages).toHaveBeenLastCalledWith("s1", { group: 3, path: "aa" });
+  expect(second.isConnected).toBe(true);
+  expect(within(panel).queryByRole("region", { name: "a, New" })).toBeNull();
+
+  commit = true;
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  within(panel).getByRole("region", { name: "ab, New" });
+  expect(pages).toHaveBeenLastCalledWith("s1", { group: 3, path: "ab" });
+  expect(within(panel).getByRole("region", { name: "b, New" })).toBe(second);
   expect(within(panel).queryByText("Show more")).toBeNull();
 });
 

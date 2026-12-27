@@ -338,7 +338,9 @@ file folds it. A changed picture shows before and after.
 If the folder is outside a Git repository, press **Start Git here** in **Changes** or in the folder’s
 settings. Your files appear as new, and you can use a worktree once you make the first commit.
 
-For a long list of changed files, press **Show more** to read the next files.
+For a long list of changed files, press **Show more** to read the next files. **Not committed**
+refreshes the pages you opened when you return to the window. If the refresh fails, the list may
+be out of date. Press **Try again** to update it.
 
 Choose **Commits** to see the commits since the base branch, 50 at a time, with new commits
 appearing at the top as the agent works. Pick one to see what it changed, compared with its first
