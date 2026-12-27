@@ -486,6 +486,8 @@ test("an answer nobody waits for and tools that are none do no harm", async () =
 
 test("a server that moved to the hub is switched off here once the one there works", async () => {
   const id = own("tickets");
+  list.setSwitch({ server: id, scope: "project", id: "shop", on: true });
+  list.setSwitch({ server: id, scope: "agent", id: "fake", on: true });
   greet = (ssh) => {
     ssh.answer = (request) => {
       if (request.do === "tools")
@@ -508,8 +510,35 @@ test("a server that moved to the hub is switched off here once the one there wor
   await expect.poll(() => here.state?.moved).toEqual([{ server: id, to: "t1", done: true }]);
   expect(started).toHaveLength(1);
   expect(list.get(id)?.enabled).toBe(false);
+  expect(names(await session("shop", "other", "folder"))).toEqual(["hub-tickets"]);
+  expect(names(await session("other", "fake", "agent"))).toEqual(["hub-tickets"]);
   list.update({ id, enabled: true });
   expect(here.state?.moved).toEqual([]);
+  list.update({ id, enabled: false });
+  expect(list.enabled("shop", "other")).toHaveLength(1);
+  expect(list.enabled("other", "fake")).toHaveLength(1);
+});
+
+test("turning the hub copy off and on keeps the original off", async () => {
+  const id = own("tickets");
+  list.setSwitch({ server: id, scope: "project", id: "shop", on: true });
+  greet = (ssh) => ssh.open(tickets);
+  here.move({ server: id, to: "t1" });
+  await expect.poll(() => here.state?.moved).toEqual([{ server: id, to: "t1", done: true }]);
+
+  const ssh = started[0]!;
+  ssh.say({ is: "servers", servers: [] });
+  await expect.poll(() => here.state?.servers).toEqual([]);
+  expect(here.state?.moved).toEqual([]);
+  const off = names(await session("shop", "fake", "off"));
+  ssh.say({ is: "servers", servers: [tickets] });
+  await expect.poll(() => here.state?.servers).toEqual([tickets]);
+  expect(here.state?.moved).toEqual([{ server: id, to: "t1", done: true }]);
+  const on = names(await session("shop", "fake", "on"));
+  expect({ off, on }).toEqual({ off: [], on: ["hub-tickets"] });
+
+  here.use(null, false);
+  expect(names(await session())).toEqual(["tickets"]);
 });
 
 test("another hub starts with nothing of the one before", async () => {
