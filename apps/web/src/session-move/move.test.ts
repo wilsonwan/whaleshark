@@ -119,6 +119,18 @@ test("without a remote, only folders with the same name are candidates", () => {
   expect(destination(here, desk, project, candidates, undefined, true).folders).toEqual([folder]);
 });
 
+test("a clone without a shared key matches the same repository over HTTPS", () => {
+  const source = { ...laptop, sharedKey: undefined, address: "git@example.org:team/demo.git" };
+  const clone = {
+    ...project("other"),
+    machine: desk.id,
+    address: "https://example.org/team/demo",
+    sharedKey: "example.org/team/demo",
+  };
+  const candidates = [clone, { ...clone, id: "apart", apart: true as const }];
+  expect(destination(here, desk, source, candidates, undefined, true).folders).toEqual([clone]);
+});
+
 test("an SSH address and a local clone with the same name need an explicit choice", () => {
   const source = { ...laptop, sharedKey: undefined, address: "git@example.org:team/demo.git" };
   const local = { ...source, id: "local", machine: desk.id, address: undefined };

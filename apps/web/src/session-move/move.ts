@@ -1,5 +1,7 @@
 import { linkedRoute } from "../hub";
 import {
+  addressKey,
+  readAddress,
   sessionMoveFeature,
   moveHistoryFeature,
   type ComputerLinks,
@@ -26,6 +28,13 @@ export function otherMachines(state: SourceState, session: Session) {
     (m) => m.id !== session.machine && (!here?.serverId || m.serverId !== here.serverId),
   );
 }
+
+function moveKey(project: Project) {
+  if (project.sharedKey) return project.sharedKey;
+  const address = project.address && readAddress(project.address);
+  return address ? addressKey(address) : undefined;
+}
+
 export function destination(
   here: string,
   machine: SourceMachine,
@@ -39,15 +48,16 @@ export function destination(
   const from = links?.get(here);
   const to = there ? links?.get(there) : undefined;
 
+  const key = moveKey(project);
   const folders = projects.filter(
     (p) =>
       p.machine === machine.id &&
       !p.withoutFolder &&
       !p.apart &&
       !project.apart &&
-      (project.sharedKey
-        ? p.sharedKey === project.sharedKey
-        : !p.sharedKey && p.address === project.address && p.name === project.name),
+      (key
+        ? moveKey(p) === key
+        : !project.address && !p.address && !p.sharedKey && p.name === project.name),
   );
   if (!connected(machine)) return { reason: "Not connected" };
   if (!there || !hasFeature(machine.connection, sessionMoveFeature))
