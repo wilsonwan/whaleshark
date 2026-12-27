@@ -80,7 +80,7 @@ export function MessageField({
   capabilities: AgentCapabilities;
   target: GitTarget | null;
   value: string;
-  onChange: (next: string, chips?: readonly Chip[], start?: number) => void;
+  onChange: (next: string, chips?: readonly Chip[], start?: number, command?: string) => void;
   /** Called for the send shortcut, or for Alt+Enter with `alt`. Not called for a key held down. */
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */

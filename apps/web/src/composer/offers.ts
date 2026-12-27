@@ -81,7 +81,7 @@ export function put(value: string, word: Word, offer: Offer): { text: string; ca
   if (offer.kind === "command") {
     // Agents run a command of their own only at the start of a message.
     const start = `/${offer.name} `;
-    const rest = before + (before ? after.replace(/^\s/u, "") : after);
+    const rest = before + (before ? after.replace(/^[ \t]/u, "") : after);
     return { text: start + rest, caret: before ? start.length + rest.length : start.length };
   }
   const written =

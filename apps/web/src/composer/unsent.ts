@@ -37,7 +37,7 @@ import {
   newSessionKey,
   uploaded,
 } from "./drafts";
-import { joinExcerpts, quoteLinks, withNotes } from "./excerpts";
+import { joinExcerpts, pickedCommand, quoteLinks, withNotes } from "./excerpts";
 import { tooLong } from "./length";
 import {
   fullText,
@@ -283,10 +283,12 @@ class Unsent {
         " The original may still be sent if you close the app. Try again."
       );
     };
-    const problem = tooLong(text, withNotes(row.excerpts, files));
+    const command = pickedCommand(text, row.command);
+    const problem = tooLong(text, withNotes(row.excerpts, files), command);
     if (problem) return hold(problem);
     const replacement: UnsentMessage = {
       ...row,
+      command,
       originalKey: placementKey(row),
       key: newKey(),
       text,
@@ -536,7 +538,9 @@ async function handOver(
   const files = message.files.map(({ id }) => id);
   const connection = source.getConnection();
   const guarded = connection.source === "server" && hasFeature(connection, guardedEditsFeature);
-  const quotes = hasFeature(connection, quotePlacesFeature) ? quoteLinks(message.excerpts) : [];
+  const quotes = hasFeature(connection, quotePlacesFeature)
+    ? quoteLinks(message.excerpts, message.command)
+    : [];
   const key = message.attempt === "keyed" ? message.key : undefined;
   const send = (delivery: UnsentMessage["delivery"]) => {
     const again = files.some((id) => message.again?.includes(id)) || undefined;
@@ -615,6 +619,7 @@ function giveBack({ machine, session }: Place, message: UnsentMessage, failure: 
   const draft = draftFor(session, machine);
   const current = draft.read();
   draft.update({
+    command: message.text ? message.command : current.command,
     text: [message.text, current.text].filter(Boolean).join("\n"),
     excerpts: joinExcerpts(message.excerpts, current.excerpts),
     chips: [...backAgain(uploaded(message.files, failure), message.again), ...current.chips],

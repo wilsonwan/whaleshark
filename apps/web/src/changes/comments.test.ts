@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import { fullText } from "../composer";
 import type { Hunk } from "../diff";
 import { commentsMessage, placeComments, type LineComment } from "./comments";
 
@@ -48,4 +49,17 @@ test("a comment stays at its own line among equal ones, moves to the last equal 
   expect([...at("9:0:0", {}).keys()]).toEqual(["1:0:1"]);
   expect([...at("9:0:0", { side: "old" }).keys()]).toEqual(["0:0:2"]);
   expect(at("0:0:1", { code: "c" }).size).toBe(0);
+});
+
+test("a picked command keeps a comment starting with a path together below its code", () => {
+  const text = commentsMessage([comment({ text: "/api should return 404" })]);
+  const message = fullText({
+    command: "/review",
+    text: "/review Check this",
+    excerpts: [{ kind: "comments", source: "1 comment", text }],
+    files: [],
+  });
+  expect(message).toBe(
+    "/review\n\nsrc/checkout.ts, line 8\n> return 0;\n\n/api should return 404\n\nCheck this",
+  );
 });

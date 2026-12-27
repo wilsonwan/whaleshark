@@ -7,6 +7,7 @@ import {
   type SessionsCommandsResult,
   savedSettingsFeature,
   queueEditsFeature,
+  quotePlacesFeature,
   skillsFeature,
   type FilesFindResult,
 } from "@whaleshark/protocol";
@@ -1399,6 +1400,61 @@ describe("suggestions", () => {
     expect(messageField().selectionStart).toBe("Please /review ".length);
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("moving a command keeps the next line", async () => {
+    const { source, user } = startTwo();
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills());
+    vi.spyOn(source, "listCommands").mockResolvedValue(commands("review"));
+    await openSession();
+    typeInto("Review /rev\nKeep the tests unchanged", 11);
+    await user.click(await screen.findByRole("option", { name: /review/ }));
+    expect(messageField().value).toBe("/review Review \nKeep the tests unchanged");
+  });
+
+  test.each(["review", "git:commit/all"])(
+    "a picked command /%s receives the linked quote",
+    async (name) => {
+      const { source, user } = startApp({
+        sessions: [session("a")],
+        features: [quotePlacesFeature],
+        timelines: { a: [agentItem(1, "First")] },
+      });
+      vi.spyOn(source, "listCommands").mockResolvedValue(commands(name));
+      await openSession();
+      await user.click(screen.getByRole("button", { name: "Quote reply" }));
+      typeInto("Check /" + name.slice(0, 3));
+      await user.click(await screen.findByRole("option", { name: new RegExp(name) }));
+      await user.keyboard("{Enter}");
+      expect(source.send).toHaveBeenCalledWith(
+        "a",
+        `/${name}\n\n> First\n\nCheck`,
+        "start",
+        [],
+        undefined,
+        undefined,
+        undefined,
+        [expect.objectContaining({ start: name.length + 3, end: name.length + 10 })],
+      );
+    },
+  );
+
+  test("editing a picked command into a path keeps the path together after the quote", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a")],
+      timelines: { a: [agentItem(1, "First")] },
+    });
+    vi.spyOn(source, "listCommands").mockResolvedValue(commands("git:commit/all"));
+    await openSession();
+    await user.click(screen.getByRole("button", { name: "Quote reply" }));
+    typeInto("/git");
+    await user.click(await screen.findByRole("option", { name: /git:commit/ }));
+    const draft = draftFor("a", "local");
+    expect(draft.read().command).toBe("/git:commit/all");
+    typeInto("/usr/bin is missing");
+    expect(draft.read().command).toBeUndefined();
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledWith("a", "> First\n\n/usr/bin is missing", "start");
   });
 
   test("a picked prompt puts its text there, and a picked command goes to the start, where it counts", async () => {

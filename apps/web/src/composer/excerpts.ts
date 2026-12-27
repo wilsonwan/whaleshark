@@ -65,15 +65,25 @@ export function withNotes(
   ];
 }
 
-/** The message as the agent gets it: the excerpts, then what the person wrote. */
-export const withExcerpts = (excerpts: readonly Excerpt[], text: string) =>
-  [...excerpts.map((excerpt) => kinds[excerpt.kind].write(excerpt)), text]
+export function pickedCommand(text: string, command: unknown) {
+  return typeof command === "string" &&
+    command.startsWith("/") &&
+    /^\S+/u.exec(text)?.[0] === command
+    ? command
+    : undefined;
+}
+
+export function withExcerpts(excerpts: readonly Excerpt[], text: string, command?: string) {
+  if (!excerpts.length) return text;
+  const rest = command ? text.slice(command.length).replace(/^ /, "") : text;
+  return [command, ...excerpts.map((excerpt) => kinds[excerpt.kind].write(excerpt)), rest]
     .filter(Boolean)
     .join("\n\n");
+}
 
-export function quoteLinks(excerpts: readonly Excerpt[]) {
+export function quoteLinks(excerpts: readonly Excerpt[], command?: string) {
   const links: QuoteLink[] = [];
-  let start = 0;
+  let start = command ? command.length + 2 : 0;
   for (const excerpt of excerpts) {
     const words = kinds[excerpt.kind].write(excerpt);
     if (!words) continue;

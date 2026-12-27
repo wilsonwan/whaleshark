@@ -9,8 +9,12 @@ function fits(text: string) {
 }
 
 /** Why a message cannot go, when it is longer than the server takes. */
-export function tooLong(text: string, excerpts: readonly Excerpt[] = []): string | null {
-  const full = withExcerpts(excerpts, text);
+export function tooLong(
+  text: string,
+  excerpts: readonly Excerpt[] = [],
+  command?: string,
+): string | null {
+  const full = withExcerpts(excerpts, text, command);
   if (fits(full)) return null;
   return excerpts.length > 0 && fits(text)
     ? "This is too long with the words you added. Remove some of them."

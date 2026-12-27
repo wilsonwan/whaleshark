@@ -45,7 +45,7 @@ internal data class UnsentMessage(
     val agent: String? = null,
 ) {
     val text
-        get() = content.excerpts.with(content.text)
+        get() = content.excerpts.with(content.text, content.command)
 
     /** Whether the server has it as this. A server without keys gives it an id itself. */
     fun isAs(id: String, text: String, at: Long, attachments: List<Attachment>) =
