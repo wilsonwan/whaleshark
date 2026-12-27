@@ -150,14 +150,15 @@ phone, hold the message. An entry that the agent cannot do is not there.
   send. Then the new message takes the place of the old one, and what came after it leaves the
   conversation. The files in the folder stay as they are.
 - **Go back to here** takes the message and all after it out of the conversation. It brings the files in
-  the folder back as they were then, and puts your words into the message box. If files would change
-  that the agent did not change itself, you see their names first.
+  the folder back as they were then and puts your words and attachments back in the message box.
+  If you switch to another agent that accepts those files, you can send them again. If files would
+  change that the agent did not change itself, you see their names first.
 - **New session from here** makes a copy that knows the conversation up to the answer. It works in the
   same folder. Running subagents keep working in the original session. The copy shows them as stopped.
 
 If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
-conversation to get everything back, also on another device. Undo is there until you send a new message.
-If the session is archived, unarchive it first.
+conversation to get everything back, also on another device. Undo is there until you send a new message or
+switch agents. If the session is archived, unarchive it first.
 
 Files come back only in a Git repository, for the newest 50 messages and for 30 days. Whaleshark never
 touches your commits and branches, files that Git ignores, and files that look like keys. It keeps the

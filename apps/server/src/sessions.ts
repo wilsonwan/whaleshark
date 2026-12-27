@@ -3412,8 +3412,14 @@ export class Sessions implements ToolSessions {
     const before = record.wentBack;
     const worked = this.#points.changedFiles(id, from);
     const at = before?.at ?? live.timeline.seq;
-    const removed =
-      before && live.timeline.seq > before.at ? this.#points.drop(id, before.at, keep) : [];
+    let removed: string[] = [];
+    if (before && live.timeline.seq > before.at) {
+      if (!sent && from > before.at) {
+        const [message] = this.#points.items(id, from, from + 1);
+        if (message?.kind === "user") keep = message.attachments?.map((file) => file.id) ?? [];
+      }
+      removed = this.#points.drop(id, before.at, keep);
+    }
     this.#points.leave(id, from);
     // What to do instead answered a request that leaves the conversation here.
     this.#cutOff.clearInstead(id);
@@ -3424,6 +3430,7 @@ export class Sessions implements ToolSessions {
       from: Math.min(from, before?.from ?? from),
       at,
       sent,
+      ...(sent && (!before || before.editsOnly) && { editsOnly: true }),
       filesNewer: !files && (worked || before?.filesNewer === true),
       ...(kept && {
         files: {
