@@ -307,6 +307,91 @@ class YourOtherComputersTest : ShellFixture() {
     }
 
     @Test
+    fun removalSurvivesReloadAndAnotherHubReport() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        val fake = open(hub = approvedHub(kiln))
+        awaitSent(fake, "hub.deviceComputers")
+        awaitSaved("Kiln")
+        val entry = shell.machines.value!!.single { it.name == "Kiln" }.entry
+        val discovery =
+            app.scope.async {
+                shell.edit(entry, null, emptyMap())
+                shell.load()
+                shell.fromHub(kiln)
+            }
+        compose.waitUntil(10000) {
+            flush()
+            discovery.isCompleted
+        }
+        discovery.await()
+        assertEquals(listOf("Lathe"), saved())
+        val manual = app.scope.async { shell.takeIn(kiln, mapOf(kilnAddress to app.offered)) }
+        awaitSaved("Kiln")
+        val again = app.scope.async { shell.fromHub(kiln) }
+        compose.waitUntil(10000) {
+            flush()
+            again.isCompleted
+        }
+        assertEquals(manual.await(), again.await())
+    }
+
+    private suspend fun TestScope.removeKiln() {
+        val entry = shell.machines.value!!.single { it.name == "Kiln" }.entry
+        val removal = app.scope.async { shell.edit(entry, null, emptyMap()) }
+        compose.waitUntil(10000) {
+            flush()
+            removal.isCompleted
+        }
+        removal.await()
+    }
+
+    @Test
+    fun removingAnUnconfirmedPasswordConnectionKeepsTheComputerRemoved() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        open(kiln)
+        app.scope.launch { shell.fromHub(kiln) }
+        awaitSaved("Kiln")
+        removeKiln()
+        app.sessions = null
+        app.offlineAddress = kilnAddress
+        compose.runOnIdle { shell.add(kiln.form(kiln.reachedAt()), emptyMap(), listed = kiln) }
+        awaitSaved("Kiln")
+        assertEquals(null, shell.connectionTo(KILN))
+        removeKiln()
+        assertEquals(JoinResult.NoAccess, discoverTailnet())
+        assertEquals(listOf("Lathe"), saved())
+    }
+
+    @Test
+    fun aRemovedComputerUsesTheNewHubAddressOnlyWhenAsked() = runTest {
+        val kiln = listed(KILN, "Kiln")
+        val server = approvedHub(kiln)
+        val fake = open(kiln, hub = server)
+        awaitSent(fake, "hub.deviceComputers")
+        awaitSaved("Kiln")
+        removeKiln()
+        app.offlineAddress = kilnAddress
+        server.descriptions = listOf(kiln.copy(addresses = listOf(ListedAddress(tailnet.host, 22))))
+        val polls = fake.sent("hub.deviceComputers").size
+        compose.waitUntil(15000) {
+            flush()
+            fake.sent("hub.deviceComputers").size >= polls + 2
+        }
+        assertEquals(listOf("Lathe"), saved())
+        assertEquals(
+            listOf(kilnAddress),
+            app.shared.computers.entries.value.single { it.id == KILN }.reachedAt(),
+        )
+        assertEquals(listOf(tailnet), app.others.entries.value.single { it.id == KILN }.reachedAt())
+        tag("connect-$KILN").performScrollTo().performClick()
+        awaitSaved("Kiln")
+        assertEquals(
+            listOf(tailnet),
+            shell.machines.value!!.single { it.name == "Kiln" }.entry.addresses,
+        )
+    }
+
+    @Test
     fun aNewAddressForTheSameComputerGetsTheKnownKey() = runTest {
         val kiln = listed(KILN, "Kiln")
         val server = approvedHub(kiln)

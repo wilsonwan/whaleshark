@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.computers.JoinResult
+import io.github.wilsonwan.whaleshark.computers.OtherComputers
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.HubComputers
 import io.github.wilsonwan.whaleshark.hub.HubPicture
@@ -50,6 +51,7 @@ internal class HubDevices(
     private val connection: MachineState.Connected,
     private val computers: HubComputers,
     private val shell: Shell,
+    private val others: OtherComputers,
     private val app: () -> String,
 ) {
     var status by mutableStateOf<Hub.Devices?>(null)
@@ -104,6 +106,7 @@ internal class HubDevices(
                 if (list.devices.any { it.key == own }) discover(next, seen)
                 else {
                     seen.clear()
+                    others.fromHub(emptyList())
                     saveProblem = null
                 }
             }
@@ -119,12 +122,16 @@ internal class HubDevices(
             readingProblem = result.message
             return
         }
-        val descriptions = (result as SessionResult.Success).value
+        val descriptions =
+            (result as SessionResult.Success)
+                .value
+                .distinctBy { it.id }
+                .filter { it.id != hub && it.canConnect }
+        others.fromHub(descriptions)
         seen.keys.retainAll(descriptions.map { it.id }.toSet())
         var failure: String? = null
-        for (computer in descriptions.distinctBy { it.id }) {
+        for (computer in descriptions) {
             currentCoroutineContext().ensureActive()
-            if (computer.id == hub || !computer.canConnect) continue
             val receipt = status.computers.find { it.computer == computer.id }
             val discovery = Discovery(computer, receipt)
             val previous = seen.put(computer.id, discovery)

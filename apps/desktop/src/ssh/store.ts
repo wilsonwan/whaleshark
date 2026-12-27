@@ -37,6 +37,7 @@ export interface StoreData {
   /** The id the server of this computer told. */
   localServerId?: string;
   known?: KnownComputer[];
+  removed?: string[];
   /** The ids of the servers that the hub last led to. */
   ledTo?: readonly string[];
 }
@@ -83,6 +84,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     "chosen-machine": chosen,
     "local-server": localServerId,
     known,
+    removed,
     "led-to": ledTo,
   } = value as Record<string, unknown>;
   if (!Array.isArray(machines) || machines.length > maxEntries) return undefined;
@@ -107,6 +109,7 @@ export function parseStore(text: string, platform: Platform = linux): StoreData 
     ...(Array.isArray(known) && {
       known: known.flatMap((one) => readKnown(one, platform) ?? []).slice(-maxKnown),
     }),
+    ...(Array.isArray(removed) && { removed: removed.filter(isServerId) }),
     ...(Array.isArray(ledTo) && { ledTo: ledTo.filter(isServerId).slice(0, maxHubMembers) }),
   };
 }
@@ -116,6 +119,7 @@ export function serializeStore(data: StoreData): string {
   if (data.chosen !== undefined) body["chosen-machine"] = data.chosen;
   if (data.localServerId !== undefined) body["local-server"] = data.localServerId;
   if (data.known?.length) body.known = data.known.slice(-maxKnown);
+  if (data.removed?.length) body.removed = data.removed;
   if (data.ledTo?.length) body["led-to"] = data.ledTo;
   return JSON.stringify(body) + "\n";
 }

@@ -407,8 +407,18 @@ test("checks the hub key for a disconnected saved computer before connecting", a
   expect(screen.getByRole("dialog", { name: "The host key has changed" })).toBeTruthy();
 });
 
+test("discovery stops retrying a computer removed before this start", async () => {
+  const { join } = await setup({ state: "removed" });
+  await tick();
+  await tick();
+  expect(join).toHaveBeenCalledOnce();
+});
+
 test("deleting a saved connection keeps it out of automatic joins", async () => {
-  const { computers, shelf, join, list, refreshMachines } = await setup(undefined, false);
+  const { computers, shelf, join, list, refreshMachines, workspace } = await setup(
+    undefined,
+    false,
+  );
   shelf.answers["hub.deviceComputers"] = () => ({ computers: [savedBarge] });
   list.devices.push(here);
   list.seq++;
@@ -420,6 +430,7 @@ test("deleting a saved connection keeps it out of automatic joins", async () => 
   });
   await tick();
   expect(join).not.toHaveBeenCalled();
+  expect(workspace.others?.others()).toContainEqual(savedBarge);
 });
 
 test("cancelling the last device choice leaves earlier switches on", async () => {

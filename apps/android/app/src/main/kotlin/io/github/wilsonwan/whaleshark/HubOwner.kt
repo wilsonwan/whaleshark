@@ -109,8 +109,9 @@ internal class HubOwner(
                 }
                 .distinctUntilChanged()
                 .collectLatest { selected ->
+                    app.others.fromHub(emptyList())
                     devices = selected?.let { (hub, connection) ->
-                        HubDevices(hub, connection, computers, shell) { app.shared.app }
+                        HubDevices(hub, connection, computers, shell, app.others) { app.shared.app }
                     }
                     devices?.follow()
                 }

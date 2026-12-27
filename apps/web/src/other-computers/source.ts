@@ -88,6 +88,10 @@ export function createOtherComputers({
     const result = await desktop.join?.(computer, "hub", attempt);
     if (pending.get(id) !== attempt) return;
     pending.delete(id);
+    if (result?.state === "removed") {
+      removed.add(id);
+      return;
+    }
     const done = result?.state === "joined" || result?.state === "other-key";
     retryAt.set(id, done ? Infinity : Date.now() + 3000);
     if (result?.state === "other-key") {
@@ -104,14 +108,10 @@ export function createOtherComputers({
     }
     for (const [id, computer] of next) {
       const saved = connectionTo(id, machines(), isConnected);
-      if (
-        !list.visible(id) ||
-        removed.has(id) ||
-        (saved && (saved.kind === "local" || isConnected(saved)))
-      )
-        continue;
+      if (!list.visible(id) || (saved && (saved.kind === "local" || isConnected(saved)))) continue;
       offered.set(id, computer);
       if (
+        !removed.has(id) &&
         !computer.closed &&
         computer.addresses.length &&
         computer.hostKeys.length &&

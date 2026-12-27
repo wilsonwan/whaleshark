@@ -1515,7 +1515,7 @@ describe("joining a computer of the list", () => {
   function joining(
     way: Way,
     known: Record<string, HostKey[]> = { "192.0.2.7": kiln.hostKeys },
-    entries: MachineEntry[] = [],
+    entries?: MachineEntry[],
   ) {
     const findWay = vi.fn<FindWay>(async () => way);
     const knownKeys: KnownKeys = async ({ host }) => known[host] ?? [];
@@ -1602,6 +1602,18 @@ describe("joining a computer of the list", () => {
     expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["person"]);
   });
 
+  test("removing a hub connection survives restart until it is added by hand", async () => {
+    const first = joining(access(true));
+    first.registry.remove(await join(first, "hub"));
+    first.registry.close();
+    const next = joining(access(true));
+    expect(await next.registry.join(kiln, "hub")).toEqual({ state: "removed" });
+    expect(next.findWay).not.toHaveBeenCalled();
+    expect(next.store.read().data.machines).toEqual([]);
+    const id = await join(next, "try");
+    expect(await join(next, "hub")).toBe(id);
+  });
+
   test("a first hub connection uses only this app’s key and saves the checked pins", async () => {
     const t = joining(access(true), {});
     const id = await join(t, "hub");
@@ -1610,14 +1622,17 @@ describe("joining a computer of the list", () => {
       { id, ownKey: true, hostKeys: kiln.hostKeys },
     ]);
     expect(t.attempts).toEqual(["background"]);
-    t.registry.remove(id);
     expect(await t.registry.join({ ...kiln, hostKeys: falseKeys }, "hub")).toEqual({
       state: "other-key",
     });
+    t.registry.remove(id);
+    expect(await t.registry.join({ ...kiln, hostKeys: falseKeys }, "try")).toEqual({
+      state: "no-access",
+    });
     expect(t.findWay).toHaveBeenCalledOnce();
     expect(t.store.read().data.known).toMatchObject([{ hostKeys: kiln.hostKeys }]);
-    await join(t, "hub", { ...kiln, hostKeys: [...falseKeys, ...kiln.hostKeys] });
-    expect(t.findWay).toHaveBeenLastCalledWith(kiln, ["own"]);
+    await join(t, "try", { ...kiln, hostKeys: [...falseKeys, ...kiln.hostKeys] });
+    expect(t.findWay).toHaveBeenLastCalledWith(kiln, ["person", "own"]);
   });
 
   test("the hub cannot change a key known at an address or connect without one", async () => {

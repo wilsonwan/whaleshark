@@ -36,6 +36,7 @@ class OtherComputers(
     private var own = emptyList<OwnConnection>()
     private val anew = mutableSetOf<String>()
     private val told = mutableMapOf<ComputerLink, Address>()
+    private var hub = emptyMap<String, ListedComputer>()
     private val others = MutableStateFlow(emptyList<ListedComputer>())
     private val attempt = MutableStateFlow<Connecting?>(null)
 
@@ -60,6 +61,13 @@ class OtherComputers(
         look()
     }
 
+    fun fromHub(computers: List<ListedComputer>) {
+        val next = computers.associateBy { it.id }
+        if (hub == next) return
+        hub = next
+        look()
+    }
+
     private fun look() {
         val open = links.all()
         told.keys.retainAll(open.toSet())
@@ -70,7 +78,7 @@ class OtherComputers(
             tellWayIn(link, computer)
         }
         val held = own.mapNotNull { it.serverId }.toSet()
-        others.value = list.entries.value.filter { it.id !in held }
+        others.value = list.entries.value.filter { it.id !in held }.map { hub[it.id] ?: it }
     }
 
     /** Lets the computer list an address that it does not know of itself. */

@@ -138,6 +138,9 @@ the switch, let each device in separately as before.
    its own key. If a computer's host key differs from one it already knows, stop and check the
    computer. A computer that is away picks up the change next time it reaches the hub.
 
+If you remove a connection on one device, the hub leaves it off that device. You can
+[connect again](your-computers-everywhere.md#connect-to-a-computer-from-the-list) when you want to.
+
 The hub can have 32 devices. Each computer also has room for 32, including ones you let in there
 yourself. If it is full, remove a device you no longer use.
 
