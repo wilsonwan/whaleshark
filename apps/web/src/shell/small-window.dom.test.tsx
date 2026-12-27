@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
-import { createMockSource, fakeDesktopWindow, renderApp } from "../test/app";
+import { createMockSource, fakeDesktopWindow, getHistory, renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 
 function start(width = 480) {
@@ -61,6 +61,24 @@ test("it opens over the conversation, and goes by Escape, a click beside it, or 
   expect(scrim()).toBeNull();
   expect(screen.getByRole("main", { name: "Main" }).textContent).toContain("Alpha");
 });
+
+test.each([/^Alpha,/, /^Automations$/, /^Settings$/])(
+  "choosing the current sidebar destination %s uncovers the main area without adding history",
+  async (name) => {
+    const { user } = start();
+    const choose = async () => {
+      await user.click(toggle());
+      await user.click(within(sidebar()!).getByRole("button", { name }));
+    };
+    await choose();
+    const history = getHistory();
+    await choose();
+    expect(sidebar()).toBeNull();
+    expect(scrim()).toBeNull();
+    expect(screen.getByRole("main").hasAttribute("inert")).toBe(false);
+    expect(getHistory()).toBe(history);
+  },
+);
 
 test("the tools button is left out where it does nothing", async () => {
   const { user } = start();

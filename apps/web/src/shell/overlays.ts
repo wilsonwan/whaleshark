@@ -8,6 +8,7 @@ import {
   subscribeHistory,
   type View,
 } from "../history";
+import { closeSidebarOver } from "../layout";
 import { noteReturnedFocus } from "../ui/returned-focus";
 import type { CleanupTarget } from "../worktrees/cleanup";
 import type { FirstTalk } from "../first-talk";
@@ -238,6 +239,7 @@ function visitSettings(next: Overlays) {
   focusNext = () => null;
   if (inSettings()) {
     publish(next);
+    closeSidebarOver();
     return;
   }
   settingsInvoker = overlayOpen() ? returnFocus : focused();

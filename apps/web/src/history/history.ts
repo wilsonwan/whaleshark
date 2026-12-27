@@ -1,3 +1,4 @@
+import { closeSidebarOver } from "../layout";
 import type { ForgeView } from "../forge";
 import type { ComingSoonFeature } from "../shell/coming-soon";
 import { useSyncExternalStore } from "react";
@@ -195,13 +196,20 @@ export function useHistory(): ViewHistory {
   return useSyncExternalStore(subscribeHistory, getHistory, getHistory);
 }
 
+function show(change: (history: ViewHistory) => ViewHistory, shown?: () => void) {
+  publish(change, () => {
+    closeSidebarOver();
+    shown?.();
+  });
+}
+
 export function showView(view: View, shown?: () => void) {
-  publish((current) => withView(current, view), shown);
+  show((current) => withView(current, view), shown);
 }
 
 /** Shows a view that belongs to another one, so that Back leads to that one from wherever it was opened. */
 export function showViewIn(place: View, view: View, shown?: () => void) {
-  publish(
+  show(
     (current) =>
       sameView(currentView(current), view) ? current : withView(withView(current, place), view),
     shown,
