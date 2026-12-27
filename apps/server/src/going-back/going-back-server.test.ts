@@ -867,14 +867,8 @@ describe("editing and copying messages", () => {
   test("a message sent in the place of an earlier one takes what came after it away", async () => {
     const { client, session } = await begin("remember one", "write app.ts two", "remember three");
     const replaces = await message(client, session, "write app.ts two");
-    const from = client.events.length;
     await client.client.call("sessions.send", { session, text: "remember", replaces });
-    await client.waitForEvent(
-      (event) =>
-        event.name === "directory.changed" &&
-        JSON.stringify(event.data).includes('"state":"done"') &&
-        client.events.indexOf(event) >= from,
-    );
+    await vi.waitFor(async () => expect(await words(client, session)).toHaveLength(4), 10_000);
     const seen = await words(client, session);
     expect(seen.slice(0, 3)).toEqual(["remember one", "I know: remember one", "remember"]);
     expect(seen[3]).toMatch(/^I know: remember one \| \[From Whaleshark/);
