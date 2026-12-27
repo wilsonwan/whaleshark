@@ -196,7 +196,7 @@ internal fun HomePane(
             homeList(rows, now, search.orEmpty(), across, extended)
         }
     val words = search?.let(::searchWords).orEmpty()
-    val further = rememberWordSearch(words, sources)
+    val further = rememberWordSearch(words, shown, filter)
     val archived =
         if (words.isEmpty()) emptyList()
         else

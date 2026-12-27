@@ -89,6 +89,34 @@ const agent = (text: string, streaming = false): ItemContent => ({
 const places = (query: string) =>
   searcher.find(query).places.map((place) => `${place.session}:${place.seq}`);
 
+test("counts only matches in the requested project toward the session limit", () => {
+  db.exec("INSERT INTO projects (id, name, path) VALUES ('q', 'other', '/other')");
+  session("older");
+  db.exec("UPDATE sessions SET project_id = 'q' WHERE id = 'older'");
+  write("older", user("build"));
+  for (let i = 0; i < 50; i++) {
+    session(String(i));
+    write(String(i), user("build"));
+  }
+  expect(places("build")).toHaveLength(50);
+  expect(searcher.find("build", "q").places).toMatchObject([{ session: "older" }]);
+});
+
+test("skips newer texts outside the project before counting search candidates", () => {
+  db.exec("INSERT INTO projects (id, name, path) VALUES ('q', 'other', '/other')");
+  session("older");
+  db.exec("UPDATE sessions SET project_id = 'q' WHERE id = 'older'");
+  write("older", user("build"));
+  session("busy");
+  db.exec("UPDATE sessions SET seq = 50000 WHERE id = 'busy'");
+  index.put(
+    "busy",
+    50_000,
+    Array.from({ length: 50_000 }, (_, i) => ({ seq: i + 1, time: ++clock, text: "build" })),
+  );
+  expect(searcher.find("build", "q").places).toMatchObject([{ session: "older" }]);
+});
+
 test("finds the newest place of each session, newest first, archived ones too", () => {
   session("a");
   session("b");

@@ -1041,7 +1041,7 @@ With `delete-session`, `sessions.delete` removes one archived session. The machi
 
 ### Searching conversations
 
-`sessions.search` finds words inside conversations, of archived sessions too. It is there when the server announces `conversation-search`.
+`sessions.search` finds words inside conversations, of archived sessions too. It is there when the server announces `conversation-search`. With `project-conversation-search`, an optional `project` id limits the search to that folder before the result limit applies.
 
 - It takes `query`, bounded as in `sessions.archived`.
 - It replies with `epoch`; `places`, at most 50, the newest place of each session with the words, newest first; `sessions`, each session that `places` names, as an entity; and `complete`.

@@ -56,6 +56,11 @@ export class Conversations {
     return readNumber(this.#db, "PRAGMA data_version", "data_version");
   }
 
+  sessionsIn(project: string): Set<string> {
+    const rows = this.#db.prepare("SELECT id FROM sessions WHERE project_id = ?").all(project);
+    return new Set(rows.map((row) => String(row.id)));
+  }
+
   /** Every session, the most recently active first. */
   sessions(): StoredSession[] {
     return this.#sessions.all().map((row) => ({

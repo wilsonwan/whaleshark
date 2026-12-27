@@ -5,7 +5,9 @@ import { programBeside } from "../paths.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { Found } from "./searcher.ts";
 
-export type SearchRequest = { op: "find"; id: number; query: string } | { op: "refresh" };
+export type SearchRequest =
+  | ({ op: "find"; id: number } & Params<"sessions.search">)
+  | { op: "refresh" };
 
 export interface SearchReply {
   id: number;
@@ -54,8 +56,8 @@ export class ConversationSearch {
     this.#first = setTimeout(() => this.#started(), firstReadMs).unref();
   }
 
-  async find({ query }: Params<"sessions.search">): Promise<Result<"sessions.search">> {
-    const { places, complete } = await this.#ask(query);
+  async find(params: Params<"sessions.search">): Promise<Result<"sessions.search">> {
+    const { places, complete } = await this.#ask(params);
     if (places.length === 0)
       return { epoch: this.#options.epoch(), places, sessions: [], complete };
     const { epoch, sessions } = this.#options.sessions(places.map(({ session }) => session));
@@ -80,7 +82,7 @@ export class ConversationSearch {
     await this.#thread?.terminate();
   }
 
-  #ask(query: string): Promise<Found> {
+  #ask(params: Params<"sessions.search">): Promise<Found> {
     const thread = this.#started();
     if (!thread) throw new MethodError(errorCode.failed, cannotSearch);
     const id = ++this.#lastId;
@@ -90,7 +92,7 @@ export class ConversationSearch {
         reject(new MethodError(errorCode.timedOut, cannotSearch));
       }, answerMs);
       this.#waiting.set(id, { resolve, reject, timer });
-      thread.postMessage({ op: "find", id, query } satisfies SearchRequest);
+      thread.postMessage({ op: "find", id, ...params } satisfies SearchRequest);
     });
   }
 
