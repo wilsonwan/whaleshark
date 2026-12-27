@@ -112,7 +112,9 @@ internal fun conversationRows(
                 )
             }
             body.isStep -> {
-                val steps = following { it.isStep }
+                val steps =
+                    if (body.appTool != null) listOf(items[index++])
+                    else following { it.isStep && it.appTool == null }
                 val anchor = steps.firstOrNull { stepsKey(it.id) in previousKeys } ?: item
                 add(
                     ConversationRow(

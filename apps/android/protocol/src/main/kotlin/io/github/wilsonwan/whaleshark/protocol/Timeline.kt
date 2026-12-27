@@ -257,6 +257,7 @@ sealed interface Tool {
         val summary: String?,
         val input: String?,
         val output: ToolOutput,
+        val app: String? = null,
     ) : Tool
 }
 
@@ -359,6 +360,10 @@ private fun readTool(f: Fields): Tool {
                 f.orNull("summary", ::readString),
                 f.orNull("input", ::readString),
                 output(),
+                (f.json["app"] as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.content
+                    ?.takeIf(mcpAppId::matches),
             )
         else -> invalid(f.at("kind"), "unknown tool")
     }

@@ -190,6 +190,7 @@ fun validSignInCode(code: String) =
     cleanText(code, MAX_CODE_BYTES) && code.encodeToByteArray().size <= MAX_CODE_BYTES
 
 object McpMethods {
+    val app = SessionMethod("mcp.app", ::readMcpApp)
     val add = SessionMethod("mcp.add") { readMcpServer(it.fields("server")) }
     val update = SessionMethod("mcp.update") { readMcpServer(it.fields("server")) }
     val remove = SessionMethod("mcp.remove") { Unit }
@@ -212,6 +213,7 @@ object McpMethods {
 
     val all: Set<SessionMethod<*>> =
         setOf(
+            app,
             add,
             update,
             remove,

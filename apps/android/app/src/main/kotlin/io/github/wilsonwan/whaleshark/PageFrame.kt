@@ -22,6 +22,8 @@ import android.webkit.*
 import android.widget.FrameLayout
 import androidx.core.graphics.createBitmap
 import androidx.core.view.isEmpty
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
@@ -122,6 +124,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         return mode
     }
 
+    private var channel: McpChannel? = null
     private var client: PageClient? = null
     private val pixels = resources.displayMetrics.density
     private var reply = ReplyHeight((CUT_HEIGHT * pixels).toInt(), (CUT_SLACK * pixels).toInt())
@@ -177,7 +180,8 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         view.settings.builtInZoomControls = whole
         view.isVerticalScrollBarEnabled = whole
         view.overScrollMode = if (whole) OVER_SCROLL_IF_CONTENT_SCROLLS else OVER_SCROLL_NEVER
-        val height = if (whole) LayoutParams.MATCH_PARENT else reply.held ?: WRAP_CONTENT
+        val height =
+            if (whole || channel != null) LayoutParams.MATCH_PARENT else reply.held ?: WRAP_CONTENT
         view.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, height)
     }
 
@@ -226,7 +230,8 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val page = view
-        if (whole || page == null) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (whole || channel != null || page == null)
+            return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         val held = reply.held
         page.measure(
             widthMeasureSpec,
@@ -298,7 +303,12 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         finished()
     }
 
-    @SuppressLint("SetJavaScriptEnabled") // The page has no network, storage or way into the app.
+    fun loadApp(app: McpChannel, current: () -> Boolean, stopped: (PageStop) -> Unit) {
+        channel = app
+        load(mcpDocument, current, stopped)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled") // The page has no storage or way into the app.
     fun load(
         bytes: ByteArray,
         current: () -> Boolean,
@@ -321,8 +331,31 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
             stopped(PageStop.UPDATE)
             return
         }
+        val app = channel
+        val cookies =
+            try {
+                if (app == null) CookieManager.getInstance()
+                else if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    WebViewCompat.setProfile(view, "mcp")
+                    WebViewCompat.getProfile(view).cookieManager.apply { setAcceptCookie(false) }
+                } else throw UnsupportedOperationException()
+            } catch (_: RuntimeException) {
+                view.destroy()
+                stopped(PageStop.UPDATE)
+                return
+            }
         val page =
-            PageClient(bytes, current, ::drawn) { reason ->
+            PageClient(
+                bytes,
+                current,
+                app?.policy,
+                {
+                    if (this.view === view) {
+                        app?.start(view)
+                        drawn()
+                    }
+                },
+            ) { reason ->
                 release()
                 stopped(reason)
             }
@@ -335,7 +368,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
         with(view.settings) {
             javaScriptEnabled = true
-            blockNetworkLoads = true
+            blockNetworkLoads = app?.policy?.network != true
             allowFileAccess = false
             allowContentAccess = false
             domStorageEnabled = false
@@ -350,7 +383,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
             textZoom = this@PageFrame.textZoom
         }
         arrange(view)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+        cookies.setAcceptThirdPartyCookies(view, false)
         view.webViewClient = page
         view.webChromeClient = PageChrome { logged(it) }
         view.setDownloadListener { _, _, _, _, _ -> }
@@ -383,6 +416,8 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
     }
 
     fun release() {
+        channel?.close()
+        channel = null
         client?.close()
         client = null
         waiting = null
@@ -397,6 +432,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
 private class PageClient(
     bytes: ByteArray,
     private val current: () -> Boolean,
+    private val policy: McpPolicy?,
     private var finished: (() -> Unit)?,
     private var stopped: ((PageStop) -> Unit)?,
 ) : WebViewClient() {
@@ -431,10 +467,17 @@ private class PageClient(
                     "utf-8",
                     200,
                     "OK",
-                    headers,
+                    if (policy == null) headers
+                    else
+                        headers +
+                            mapOf(
+                                "Content-Security-Policy" to policy.csp,
+                                "Connection-Allowlist" to policy.allowlist,
+                            ),
                     ByteArrayInputStream(body),
                 )
         }
+        if (!request.isForMainFrame && policy?.allows(request.url.toString()) == true) return null
         return WebResourceResponse(
             "text/plain",
             "utf-8",

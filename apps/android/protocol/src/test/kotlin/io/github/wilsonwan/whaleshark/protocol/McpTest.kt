@@ -46,6 +46,7 @@ internal fun exampleTransport(raw: JsonObject) =
 class McpTest {
     private fun call(name: String, p: JsonObject): SessionCall<*> =
         when (name) {
+            "mcp.app" -> mcpApp(p.str("session"), p.str("app"))
             "mcp.add" ->
                 addMcpServer(
                     McpDefinition(

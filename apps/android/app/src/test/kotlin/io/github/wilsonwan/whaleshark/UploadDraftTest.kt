@@ -605,6 +605,18 @@ class UploadDraftTest {
     }
 
     @Test
+    fun suggestionsOnlySucceedWhenStored() = runTest {
+        open()
+        val key = DraftKey(machine.machineId, composer.id)
+        assertTrue(machine.drafts.reserve(key))
+        assertFalse(composer.suggest("Hello"))
+        assertTrue(composer.draft.empty)
+        machine.drafts.release(key, null)
+        assertTrue(composer.suggest("Hello"))
+        assertEquals("Hello", composer.draft.text)
+    }
+
+    @Test
     fun pickerRequiresAnActiveEditableDraftAndTheExactConnection() = runTest {
         open()
         val target = input.attachmentTarget()!!

@@ -3,6 +3,10 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
+internal val ItemContent.appTool: Tool.Other?
+    get() =
+        ((this as? ItemContent.ToolRun)?.tool as? Tool.Other)?.takeIf { it.app != null && !runs }
+
 internal val ItemContent.isStep
     get() = this is ItemContent.ToolRun || this is ItemContent.Thinking
 

@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark.connection
 
-import io.github.wilsonwan.whaleshark.protocol.VisualChecks
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -23,7 +22,7 @@ class ProtocolExamplesTest {
     @Test
     fun theServerKnowsEveryFeatureThatThePhoneAnnounces() {
         val known = root.getValue("serverFeatures").jsonArray.map { it.jsonPrimitive.content }
-        val announced = announcedFeatures + VisualChecks.FEATURE
+        val announced = announcedWithApps
         assertEquals("Not in serverFeatures of version.ts", emptyList<String>(), announced - known)
     }
 }
