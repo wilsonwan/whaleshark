@@ -343,6 +343,7 @@ private fun NoteList(review: ProofReview) {
 /** The note being written, or the one button that ends the review. */
 @Composable
 private fun ReviewEnd(review: ProofReview) {
+    val waitForEnd = LocalPhoneSettings.current.waitForEnd
     val box = review.open
     if (box != null) return NoteField(review, box)
     val colors = markColors()
@@ -364,7 +365,7 @@ private fun ReviewEnd(review: ProofReview) {
             enabled = !review.sending,
             look = Look.FILLED,
         ) {
-            review.send(colors) {
+            review.send(colors, waitForEnd) {
                 if (review.machine.proofs.shown === review) review.machine.proofs.close()
             }
         }

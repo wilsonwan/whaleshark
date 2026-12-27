@@ -67,14 +67,7 @@ internal fun Composer(
     val goesBack = controls.machine.goingBack(controls.id).busy
     val editing = controls.editing != null
     val available = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
-    val action =
-        if (
-            available == SendAction.STEER &&
-                connection?.features?.contains(SavedSettings.FEATURE) == true &&
-                LocalPhoneSettings.current.waitForEnd
-        )
-            SendAction.INSTEAD
-        else available
+    val action = available?.preferred(connection, LocalPhoneSettings.current.waitForEnd)
     val unwritten = draft.text.isBlank() && !draft.sendable
     val something =
         draft.text.isNotBlank() ||
