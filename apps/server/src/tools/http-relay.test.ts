@@ -197,6 +197,8 @@ const reconnect = (changes: Partial<Http>) => {
 test("an app records each actual call against the original server", async () => {
   tools = grant("two", "codex");
   const link = await open();
+  expect(await (await send(init)).json()).toHaveProperty("error");
+  expect(docs.received).toHaveLength(2);
   const uri = "ui://docs/message";
   const result = { content: [] };
   docs.handle = ({ body }, res) => {

@@ -79,6 +79,7 @@ export class RelayLink {
   readonly reading = new AbortController();
   #http?: HttpTransport;
   #phase: "starting" | "initialized" | "ready" | "closed" = "starting";
+  #handshakeTimer?: unknown;
   #version?: string;
   #client = new Map<Id, Request>();
   #server = new Map<Id, Request>();
@@ -257,6 +258,8 @@ export class RelayLink {
       message.kind === "notification" &&
       message.method === "notifications/initialized"
     ) {
+      this.#options.clock.clearTimeout(this.#handshakeTimer);
+      this.#handshakeTimer = undefined;
       this.#phase = "ready";
     } else if (this.starting) {
       if (message.kind !== "request" || message.method !== "initialize")
@@ -478,6 +481,7 @@ export class RelayLink {
           this.id = randomUUID();
           this.#version = String(result.protocolVersion);
           this.#phase = "initialized";
+          this.#handshakeTimer = target.timer;
           this.#options.established?.();
         }
         const res = stream.stream as RelayAnswer;
@@ -489,7 +493,7 @@ export class RelayLink {
         text: frame,
         end: true,
         release: () => {
-          this.#options.clock.clearTimeout(target.timer);
+          if (target.timer !== this.#handshakeTimer) this.#options.clock.clearTimeout(target.timer);
           release();
           if (this.starting) this.close();
         },
@@ -553,6 +557,7 @@ export class RelayLink {
 
   close(reason = badLink) {
     if (this.closed) return;
+    if (this.#phase === "initialized") this.#options.clock.clearTimeout(this.#handshakeTimer);
     this.#phase = "closed";
     this.reading.abort();
     this.#http?.close();
