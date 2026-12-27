@@ -220,6 +220,7 @@ internal fun List<ConversationRow>.withDays(
 internal fun List<ConversationRow>.shown(
     connected: Boolean,
     works: Boolean,
+    stepId: String? = null,
 ): List<ConversationRow> {
     val turn = if (works) indexOfLast { it.item.content.beginsTurn } else size
     val rows = filterIndexed { index, row ->
@@ -227,9 +228,17 @@ internal fun List<ConversationRow>.shown(
         val asked = connected && row.part == RowPart.ITEM && request?.outcome == RequestOutcome.OPEN
         !asked && (row.part != RowPart.CHANGES || index <= turn)
     }
-    val last = rows.lastOrNull()
-    val runsOnly = last?.part == RowPart.STEPS && last.steps.all { it.content.runs }
-    return if (works && runsOnly) rows.dropLast(1) else rows
+    if (!works) return rows
+    val active =
+        if (stepId == null) rows.lastOrNull()
+        else rows.lastOrNull { it.part == RowPart.STEPS && it.holds(stepId) }
+    return if (
+        active?.part == RowPart.STEPS &&
+            active.waiting.isEmpty() &&
+            active.steps.all { it.content.runs }
+    )
+        rows - active
+    else rows
 }
 
 /** The words of [PullLink.linkedBy] for what the agent brought in, not the person or a stack. */

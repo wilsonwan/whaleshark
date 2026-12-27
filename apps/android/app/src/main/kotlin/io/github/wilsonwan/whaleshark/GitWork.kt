@@ -169,6 +169,8 @@ internal class GitWork(
     private val left =
         mutableStateMapOf<String, Unit>().apply { before.left.associateWithTo(this) {} }
     private val keptOut = before.left
+    private val restage = before.restage.toMutableSet()
+    private var reviewedIndex = before.reviewedIndex
     private val included =
         mutableStateMapOf<String, Unit>().apply { before.included.associateWithTo(this) {} }
 
@@ -187,7 +189,7 @@ internal class GitWork(
     var writesMessage by mutableStateOf(true)
         private set
 
-    /** The paths reviewed in a restored selection, including files seen on later refreshes. */
+    /** The paths reviewed in a selection, including files seen on later refreshes. */
     private var known by mutableStateOf(before.known)
     private var listed = emptySet<String>()
 
@@ -209,10 +211,20 @@ internal class GitWork(
     private data class MessageSelection(
         val head: String?,
         val staged: Boolean,
+        val named: Boolean,
         val paths: List<String>,
     )
 
-    private var messageSelection: MessageSelection? = null
+    private var messageSelection by mutableStateOf<MessageSelection?>(null)
+
+    val tooManyPaths
+        get() =
+            messageSelection?.let {
+                it.named && it.paths.size > MAX_STAGED_PATHS
+            } == true
+
+    val canWriteMessage
+        get() = writesMessage && messageSelection != null && !tooManyPaths
 
     /** Whether the changes that are read next need a text. */
     private var textWanted = false
@@ -285,14 +297,15 @@ internal class GitWork(
             WrittenWork(
                 message.takeIf { typed },
                 if (changes.choosing && usesIndex)
-                    left.keys +
-                        choosable.filter { !it.leftOut && it.staged == null }.map { it.path }
+                    left.keys + choosable.filter { it.staged == null }.map { it.path }
                 else left.keys.toSet(),
                 included.keys.toSet(),
-                known ?: listed.takeIf { chose },
+                (known ?: listed.takeIf { chose })?.minus(fresh),
                 draft?.written(),
                 otherPulls = otherDrafts.values.toList(),
                 explicitChoice = explicitChoice,
+                restage = restage.toSet(),
+                reviewedIndex = reviewedIndex,
             )
 
     private val repository
@@ -305,18 +318,14 @@ internal class GitWork(
         get() = leftOut && staged == null
 
     val chosen
-        get() =
-            choosable.filter(::chosen).map {
-                if (it.leftOut && it.path !in included) it.copy(unstaged = null, leftOut = false)
-                else it
-            }
+        get() = choosable.filter(::chosen)
 
     /** The files that likely hold a secret and go into the commit only when the person says so. */
     val leftOut
         get() = choosable.filter { it.leftOut && it.path !in included }
 
     val needsAllPages
-        get() = hasExceptions || known != null || laterPages != PageChoice.ALL
+        get() = explicitChoice || hasExceptions || known != null || laterPages != PageChoice.ALL
 
     private val hasExceptions
         get() = left.isNotEmpty() || included.isNotEmpty()
@@ -342,6 +351,7 @@ internal class GitWork(
     private val serverChooses by derivedStateOf {
         !explicitChoice &&
             !pendingExclusions &&
+            (known == null || matchesIndex) &&
             (!hasExceptions || choosable.all { chosen(it) != it.excludedByDefault } || matchesIndex)
     }
 
@@ -359,10 +369,7 @@ internal class GitWork(
         val added = choosable.filter { it.path !in before }
         for (entry in added) setChosen(entry, false)
         fresh = fresh + added.map { it.path }
-        if (repository.complete && !repository.truncated) {
-            known = listed
-            if (matchesIndex) explicitChoice = false
-        } else known = before + choosable.map { it.path }
+        known = if (repository.complete && !repository.truncated) listed else before + listed
     }
 
     fun checked(entry: GitEntry) = if (usesIndex) entry.staged != null else chosen(entry)
@@ -373,6 +380,16 @@ internal class GitWork(
     val allChecked
         get() = !pendingExclusions && choosable.all { it.excludedByDefault || checked(it) }
 
+    fun reviewIndex() {
+        reviewedIndex = repository?.reviewStamp()
+    }
+
+    private fun indexChangedSinceReview(current: String?): Boolean {
+        if (reviewedIndex == null || reviewedIndex == current) return false
+        reviewedIndex = current
+        return true
+    }
+
     fun choose(entry: GitEntry, chosen: Boolean) {
         changeChoice(entry, chosen)
         updateSelection()
@@ -382,7 +399,9 @@ internal class GitWork(
         if (usesIndex) initialize(choosable, PageChoice.STAGED)
         explicitChoice = true
         fresh = fresh - entry.path
+        reviewIndex()
         setChosen(entry, chosen)
+        if (chosen && entry.staged != null && !entry.leftOut) restage.add(entry.path)
     }
 
     private fun initialize(files: List<GitEntry>, choice: PageChoice) {
@@ -391,10 +410,14 @@ internal class GitWork(
     }
 
     private fun setChosen(entry: GitEntry, chosen: Boolean) {
-        if (!chosen) included.remove(entry.path)
-        val exceptions = if (entry.excludedByDefault) included else left
-        if (chosen == entry.excludedByDefault) exceptions[entry.path] = Unit
-        else exceptions.remove(entry.path)
+        if (chosen) {
+            left.remove(entry.path)
+            if (entry.excludedByDefault) included[entry.path] = Unit
+        } else {
+            left[entry.path] = Unit
+            included.remove(entry.path)
+            restage.remove(entry.path)
+        }
     }
 
     fun chooseAll(chosen: Boolean) {
@@ -402,8 +425,14 @@ internal class GitWork(
         laterPages = PageChoice.ALL
         left.clear()
         included.clear()
-        if (!chosen) {
-            fresh = emptySet()
+        restage.clear()
+        reviewIndex()
+        fresh = emptySet()
+        if (chosen) {
+            for (entry in choosable) if (entry.staged != null && !entry.leftOut)
+                restage.add(entry.path)
+            changes.moreChanges()
+        } else {
             initialize(choosable, PageChoice.NONE)
         }
         updateSelection()
@@ -508,6 +537,13 @@ internal class GitWork(
         repository.operation?.let {
             return "${operationName(it)} is in progress"
         }
+        if (
+            (step == GitStep.COMMIT || step == GitStep.PUBLISH) &&
+                explicitChoice &&
+                changes.status?.next != null &&
+                (changes.loading || allChosen)
+        )
+            return "Load the remaining files first"
         if (step == GitStep.COMMIT)
             return when {
                 chosen.isEmpty() -> "Choose the files to commit"
@@ -544,7 +580,7 @@ internal class GitWork(
         }
 
     /** Follows what was read of the folder. */
-    fun accept(repository: GitRepository?) {
+    fun accept(repository: GitRepository?, more: Boolean) {
         if (publishing && draft?.checkout == null) draft?.checkout = repository
         if (
             publishing &&
@@ -557,9 +593,11 @@ internal class GitWork(
             val paths = repository.entries.map { it.path }.toSet()
             left.keys.retainAll(paths + keptOut)
             included.keys.retainAll(paths)
+            restage.retainAll(paths)
         }
         if (laterPages != PageChoice.ALL && repository != null)
             initialize(choosable.filter { it.path !in listed }, laterPages)
+        if (!more && explicitChoice && known == null) known = listed
         listed = repository?.entries.orEmpty().map { it.path }.toSet()
         repository?.let(::compare)
         repository?.let(::settle)
@@ -568,9 +606,20 @@ internal class GitWork(
     }
 
     private fun updateSelection() {
-        val staged = usesIndex
+        if (!serverChooses)
+            for (entry in choosable) if (entry.excludedByDefault && !chosen(entry))
+                left[entry.path] = Unit
+        val staged = usesIndex || matchesIndex && restage.isEmpty() && included.isEmpty()
         val files = if (staged) chosen.filter { it.staged != null } else chosen
-        val next = MessageSelection(repository?.head, staged, files.withRenameSources())
+        val next =
+            if (!staged && files.any { it.keepsPartialChange }) null
+            else
+                MessageSelection(
+                    repository?.head,
+                    staged,
+                    !staged && !serverChooses,
+                    files.withRenameSources(),
+                )
         if (messageSelection != next) {
             messageSelection = next
             writingMessage = false
@@ -624,10 +673,9 @@ internal class GitWork(
 
     private fun writeText(asked: Boolean) {
         val connection = machine.connection ?: return
-        if (writingMessage || !writesMessage || chosen.isEmpty() || typed && !asked) return
+        if (writingMessage || !canWriteMessage || chosen.isEmpty() || typed && !asked) return
         val selection = messageSelection ?: return
-        val paths = if (selection.staged || allChosen) null else selection.paths
-        if (paths != null && paths.size > MAX_STAGED_PATHS) return
+        val paths = if (selection.named) selection.paths else null
         val before = edits
         writingMessage = true
         if (asked) problem = null
@@ -659,6 +707,10 @@ internal class GitWork(
 
     private fun forgetMessage(text: String) {
         known = null
+        fresh = emptySet()
+        included.clear()
+        restage.clear()
+        reviewedIndex = null
         explicitChoice = false
         laterPages = PageChoice.ALL
         replaced = null
@@ -865,7 +917,7 @@ internal class GitWork(
                 )
                     SessionResult.Failure("The checkout changed. Refresh and try again.")
                 else if (checkIndex && expected != null) {
-                    when (val files = stagedEntries(latest.value)) {
+                    when (val files = checkedEntries(latest.value)) {
                         is SessionResult.Failure -> files
                         is SessionResult.Success ->
                             if (expected.entries.stagedFiles() != files.value.stagedFiles())
@@ -878,13 +930,15 @@ internal class GitWork(
             }
         }
 
-    private suspend fun SessionActions.Writes.stagedEntries(
-        status: GitStatus
+    private suspend fun SessionActions.Writes.checkedEntries(
+        status: GitStatus,
+        all: Boolean = false,
     ): SessionResult<List<GitEntry>> {
         val repo = status.repository ?: return SessionResult.Failure("Refresh and try again.")
-        val staged = repo.entries.filterTo(mutableListOf()) { it.staged != null }
+        val entries = repo.entries.toMutableList()
+        var staged = entries.count { it.staged != null }
         var after = status.next
-        while (repo.complete && staged.size < repo.counts.staged && after != null) {
+        while (repo.complete && (all || staged < repo.counts.staged) && after != null) {
             val page =
                 when (val latest = checkedStatus(repo, after)) {
                     is SessionResult.Failure -> return latest
@@ -897,15 +951,23 @@ internal class GitWork(
                     more.counts.staged != repo.counts.staged
             )
                 break
-            val before = staged.size
-            more.entries.filterTo(staged) { it.staged != null }
-            if (before == staged.size || page.next == after) break
+            if (page.next == after) break
+            entries.addAll(more.entries)
+            staged += more.entries.count { it.staged != null }
             after = page.next
         }
-        if (!repo.complete || staged.distinctBy { it.path }.size.toLong() != repo.counts.staged)
+        if (
+            !repo.complete ||
+                all && after != null ||
+                entries.filter { it.staged != null }.distinctBy { it.path }.size.toLong() !=
+                    repo.counts.staged
+        )
             return SessionResult.Failure("Cannot check all staged files.")
-        return SessionResult.Success(staged)
+        return SessionResult.Success(entries)
     }
+
+    private fun GitRepository.reviewStamp(files: List<GitEntry> = entries) =
+        index ?: files.stagedFiles().hashCode().toString()
 
     private fun List<GitEntry>.stagedFiles() = filter {
         it.staged != null
@@ -922,11 +984,11 @@ internal class GitWork(
         val all = automatic && canAutoStage
         val stageFirst = !serverChooses || automatic && !all
         if (stageFirst) {
-            if (automatic || checkout == null && allChosen) {
-                val latest = checkedStatus(before, checkIndex = automatic)
+            if (automatic) {
+                val latest = checkedStatus(before, checkIndex = true)
                 if (latest is SessionResult.Failure) return latest
             }
-            when (val staged = stage(expected = checkout)) {
+            when (val staged = stage(selection(), checkout)) {
                 is SessionResult.Failure -> return staged
                 is SessionResult.Success -> checkout = staged.value
             }
@@ -987,6 +1049,13 @@ internal class GitWork(
         done: (T) -> Unit,
     ) {
         val connection = machine.connection ?: return
+        if (
+            (step == GitStep.COMMIT || step == GitStep.PUBLISH) &&
+                indexChangedSinceReview(repository?.reviewStamp())
+        ) {
+            problem = GitProblem("The staged files changed. Review them and try again.")
+            return
+        }
         problem = null
         sending = null
         running = step
@@ -1025,12 +1094,23 @@ internal class GitWork(
     }
         .distinct()
 
-    private class Selection(val all: Boolean, val files: List<GitEntry>)
+    private fun GitEntry.needsStaging(allowed: Set<String>, replacements: Set<String>) =
+        if (leftOut) path in allowed else staged == null || path in replacements
 
-    private fun selection() = if (serverChooses) null else Selection(allChosen, chosen)
+    private val GitEntry.keepsPartialChange
+        get() = unstaged != null && !needsStaging(included.keys, restage)
+
+    private inner class Selection {
+        val files = chosen
+        val allowed = included.keys.toSet()
+        val replacements = restage.toSet()
+        val keepsPartialChange = files.any { it.keepsPartialChange }
+    }
+
+    private fun selection() = if (serverChooses) null else Selection()
 
     private suspend fun SessionActions.Writes.stage(
-        selection: Selection = Selection(allChosen, chosen),
+        selection: Selection?,
         expected: GitRepository? = null,
         destination: ForgeRepository? = null,
     ): SessionResult<GitRepository?> {
@@ -1039,6 +1119,8 @@ internal class GitWork(
             when (val written = send(call)) {
                 is SessionResult.Failure -> return written
                 is SessionResult.Success -> {
+                    if (reviewedIndex != null)
+                        reviewedIndex = written.value.status?.repository?.reviewStamp()
                     if (checkout?.index != null) {
                         val index =
                             written.value.status?.repository?.index
@@ -1049,37 +1131,46 @@ internal class GitWork(
             }
             return null
         }
-        if (selection.all) {
+        if (selection == null) {
             writePart(gitStage(target, expected = checkout, destination = destination))?.let {
                 return it
             }
-        } else {
-            val status =
-                when (val latest = checkedStatus(expected ?: repository)) {
-                    is SessionResult.Failure -> return latest
-                    is SessionResult.Success -> latest.value
-                }
-            val staged =
-                when (val files = stagedEntries(status)) {
-                    is SessionResult.Failure -> return files
-                    is SessionResult.Success -> files.value
-                }
-            val selected = selection.files.map { it.path }.toSet()
-            val excluded = staged.filter { it.path !in selected }
-            if (excluded.any { it.unstaged != null || it.submodule })
-                return SessionResult.Failure(
-                    "Excluded files have staged changes that differ from disk."
-                )
-            for (part in excluded.withRenameSources().chunked(MAX_STAGED_PATHS)) {
-                writePart(gitUnstage(target, part, checkout, destination))?.let {
-                    return it
-                }
+            return SessionResult.Success(checkout)
+        }
+        val status =
+            when (val latest = checkedStatus(expected ?: repository)) {
+                is SessionResult.Failure -> return latest
+                is SessionResult.Success -> latest.value
+            }
+        val entries =
+            when (val files = checkedEntries(status, all = true)) {
+                is SessionResult.Failure -> return files
+                is SessionResult.Success -> files.value
+            }
+        val selected = selection.files.map { it.path }.toSet()
+        val current = entries.byPath()
+        if (indexChangedSinceReview(status.repository?.reviewStamp(entries)))
+            return SessionResult.Failure("The staged files changed. Review them and try again.")
+        val staged = entries.filter { it.staged != null }.distinctBy { it.path }
+        val paths =
+            selected
+                .mapNotNull { current[it] }
+                .filter { it.needsStaging(selection.allowed, selection.replacements) }
+                .filterNot { it.staged == "deleted" && it.unstaged == null }
+                .map { it.path }
+        if (paths.isEmpty() && staged.none { it.path in selected })
+            return SessionResult.Failure("The chosen files changed. Refresh and try again.")
+        val excluded = staged.filter { it.path !in selected }
+        if (excluded.any { it.unstaged != null || it.submodule })
+            return SessionResult.Failure(
+                "Excluded files have staged changes that differ from disk."
+            )
+        for (part in excluded.withRenameSources().chunked(MAX_STAGED_PATHS)) {
+            writePart(gitUnstage(target, part, checkout, destination))?.let {
+                return it
             }
         }
-        val named = if (selection.all) selection.files.filter { it.leftOut } else selection.files
-        val paths =
-            named.filterNot { it.staged == "deleted" && it.unstaged == null }.map { it.path }
-        for (part in paths.distinct().chunked(MAX_STAGED_PATHS)) {
+        for (part in paths.chunked(MAX_STAGED_PATHS)) {
             writePart(gitStage(target, part, checkout, destination))?.let {
                 return it
             }
@@ -1131,7 +1222,10 @@ internal class GitWork(
 
     private fun proposal(base: String?, changes: Boolean, selection: Selection?) = kotlin.run {
         val paths = if (changes) selection?.files?.withRenameSources() else null
-        if (paths != null && (!checksPublish || paths.size !in 1..MAX_STAGED_PATHS))
+        if (
+            selection?.keepsPartialChange == true ||
+                paths != null && (!checksPublish || paths.size !in 1..MAX_STAGED_PATHS)
+        )
             proposePullRequest(session, base, false)
         else proposePullRequest(session, base, changes, paths)
     }

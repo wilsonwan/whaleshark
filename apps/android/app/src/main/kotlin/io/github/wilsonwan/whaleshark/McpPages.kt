@@ -215,6 +215,7 @@ internal fun McpRow(
             ) {
                 book.solve(server)
             }
+        book.moveNotice(server.id)?.let { Caption(it) }
         if (moved != null) {
             Caption(moved.words())
             if (moved.done)
@@ -302,6 +303,7 @@ internal fun McpServerPage(
                     McpProblem(it, book.machine)
                 }
             }
+            book.moveNotice(id)?.let { Caption(it, Modifier.padding(horizontal = besideRow)) }
             What(server)
             SignInAndKeys(book, server, sessions.name, free)
             WhoGetsIt(sessions, mcp, server, free)

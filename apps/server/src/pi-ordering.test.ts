@@ -142,6 +142,8 @@ test.each(["pending", "unrelated", "cleared"])(
     if (mode === "pending") f.reply(3, { disposition: "queued" });
     f.settle(true);
     expect(f.events.slice(1)).toEqual([
+      { type: "message-pending", key: "key", pending: true },
+      ...(mode === "cleared" ? [{ type: "message-pending", key: "key", pending: false }] : []),
       expect.objectContaining({ type: "usage", totalsOnly: true }),
       { type: "turn-ended", outcome: "interrupted" },
     ]);
@@ -260,9 +262,9 @@ test("a queue already holding another message identifies the newly appended expa
   queue("earlier");
   queue();
   user("earlier");
-  expect(f.events.slice(1)).toEqual([]);
+  expect(f.events.slice(1)).toEqual([{ type: "message-pending", key: "key", pending: true }]);
   user("expanded");
-  expect(f.events.slice(1)).toEqual([{ type: "message-taken", key: "key" }]);
+  expect(f.events.slice(2)).toEqual([{ type: "message-taken", key: "key" }]);
 });
 
 test.each(["set_model", "set_thinking_level", "get_state"])(
@@ -591,6 +593,16 @@ async function drain(f: Run) {
   f.input.uncork();
   await drained;
 }
+
+test("a blocked steer becomes pending only when written", async () => {
+  const f = running();
+  block(f);
+  f.pi.steer("key", "correction", []);
+  const pending = () => f.events.filter((event) => event.type === "message-pending");
+  expect(pending()).toEqual([]);
+  await drain(f);
+  expect(pending()).toEqual([{ type: "message-pending", key: "key", pending: true }]);
+});
 
 test("a queued answer reserves its Pi id until the write", async () => {
   const f = running();

@@ -143,9 +143,9 @@ export interface StoredWorktree {
 
 /**
  * Why a session is unread: activity, with the session's `seq` once the change committed, or the
- * user's own mark. Null when it is read.
+ * user's own mark with a negative revision (zero for older marks). Null when it is read.
  */
-export type Unread = { by: "activity"; seq: number } | { by: "user" } | null;
+export type Unread = { by: "activity" | "user"; seq: number } | null;
 
 export interface ArchivedRow {
   record: SessionRecord & { archivedAt: number };
@@ -153,6 +153,8 @@ export interface ArchivedRow {
 }
 
 export type QueueKind = "follow-up" | "steer" | "pending" | "held";
+
+export const movedSchedule = "moved";
 
 export interface QueuedEntry {
   revision?: number;
@@ -162,6 +164,7 @@ export interface QueuedEntry {
   kind: QueueKind;
   at: number;
   schedule?: string;
+  scheduledBy?: string;
   origin?: { session: string; ceiling: PermissionMode; hops: number };
 }
 
@@ -311,8 +314,7 @@ function storedPlan(value: unknown): { plan?: readonly PlanStep[] } {
 }
 
 function storedUnread(by: unknown, seq: unknown): Unread {
-  if (by === "user") return { by: "user" };
-  if (by === "activity") return { by: "activity", seq: Number(seq) };
+  if (by === "user" || by === "activity") return { by, seq: Number(seq) };
   return null;
 }
 
@@ -425,7 +427,9 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
   if (typeof row.watch_number === "string") entry.watch = row.watch_number;
   if (typeof row.job_id === "string") entry.job = row.job_id;
   if (typeof row.schedule_id === "string") entry.schedule = row.schedule_id;
-  if (typeof row.sender === "string") {
+  if (entry.schedule && typeof row.sender === "string" && row.ceiling === null) {
+    entry.scheduledBy = row.sender;
+  } else if (typeof row.sender === "string") {
     entry.origin = {
       session: row.sender,
       ceiling: storedMode(row.ceiling),
@@ -792,7 +796,7 @@ export class SessionStore {
       session.title,
       session.titleByUser ? 1 : 0,
       unread?.by ?? null,
-      unread?.by === "activity" ? unread.seq : null,
+      unread?.seq ?? null,
       session.pinnedAt,
       session.snoozedUntil,
       session.archivedAt,
@@ -1033,7 +1037,7 @@ export class SessionStore {
   }
 
   #addEntry(sessionId: string, entry: QueuedEntry & { text: string }): void {
-    const sender = entry.origin?.session ?? null;
+    const sender = entry.origin?.session ?? entry.scheduledBy ?? null;
     const isAway = sender !== null && readAwaySession(sender) !== undefined;
     this.#insertEntry.run(
       sessionId,
@@ -1109,7 +1113,7 @@ export class SessionStore {
     if (kept?.length) this.saveQueueLinks(sessionId, id, kept);
     this.db
       .prepare(
-        "UPDATE queue_entries SET text = ?, schedule_id = NULL, job_id = NULL, watch_number = NULL WHERE session_id = ? AND id = ?",
+        "UPDATE queue_entries SET text = ?, sender = CASE WHEN ceiling IS NOT NULL THEN sender END, schedule_id = NULL, job_id = NULL, watch_number = NULL WHERE session_id = ? AND id = ?",
       )
       .run(text, sessionId, id);
     this.#bumpQueue.run(sessionId);
@@ -1128,7 +1132,7 @@ export class SessionStore {
   steerEntry(sessionId: string, id: string): void {
     this.db
       .prepare(
-        "UPDATE queue_entries SET kind = 'steer', sender = NULL, sender_away = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
+        "UPDATE queue_entries SET kind = 'steer', sender = CASE WHEN schedule_id IS NOT NULL THEN sender END, sender_away = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
       )
       .run(sessionId, id);
     this.#bumpQueue.run(sessionId);

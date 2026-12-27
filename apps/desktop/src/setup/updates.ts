@@ -3,7 +3,7 @@ import { gone, type MachineRegistry } from "../ssh/machines";
 import { localMachine, type ConnectionState } from "../server-state";
 import { serverBusy, serverIdle, type ActivityCheck, type Reply, type Setup } from "./actions";
 import type { LeftVersion } from "./left-version";
-import { compare, tooOld, version } from "./probe";
+import { compare, mayGiveWayTo, tooOld, version } from "./probe";
 
 /** Where the update of the server of one computer stands. Absent when there is none to do. */
 export type UpdateStage =
@@ -293,9 +293,7 @@ class ServerUpdate {
     const seen = update();
     if (state.state !== "connected" || there === undefined) return seen ? awayMs : undefined;
     const mayBegin = this.#begun !== state.connection && this.#isAllowed(there, carried);
-    const givesWay =
-      seen?.by === "itself" && seen.state === "wait" && compare(seen.version, carried) < 0;
-    if (seen && !(mayBegin && givesWay)) {
+    if (seen && !(mayBegin && mayGiveWayTo(seen, carried))) {
       if (seen.state !== "wait" && seen.state !== "download") connection.expectStart();
       return soonMs;
     }

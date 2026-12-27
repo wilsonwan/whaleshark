@@ -44,6 +44,7 @@ export function session(
       queue: { count: queued, version: record.queueVersion },
       hold: hold === undefined ? null : { reason: hold.reason, until: hold.until },
       unread: record.unread !== null,
+      ...(record.unread && { unreadRevision: record.unread.seq }),
       pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
       snoozedUntil: record.snoozedUntil,
       ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),

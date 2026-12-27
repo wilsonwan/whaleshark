@@ -263,6 +263,22 @@ class PullWatchScreenTest : ShellFixture() {
 
 class PullWakeHistoryTest : ConversationFixture() {
     @Test
+    fun jobAndScheduleMessagesNameTheirSource() = runTest {
+        open(
+            3,
+            { i ->
+                row(i).changed {
+                    put("automatic", if (i == 1) "job-ended" else "schedule")
+                    if (i == 3) putJsonObject("from") { put("session", "s") }
+                }
+            },
+        )
+        await(hasContentDescription("Sent by an automation · From another session: message 3"))
+        await(hasContentDescription("Sent when a job ended: message 1"))
+        await(hasContentDescription("Sent by an automation: message 2"))
+    }
+
+    @Test
     fun liveAndFetchedWakeKeepHistoricalNumber() = runTest {
         fun wake(i: Int, id: String) =
             row(i).changed {

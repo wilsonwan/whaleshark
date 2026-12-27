@@ -14,7 +14,7 @@ import {
   type SettingsCommit,
 } from "./settings.ts";
 import { isDeepStrictEqual } from "node:util";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
@@ -132,6 +132,7 @@ import {
   folderOwner,
   inDurableTransaction,
   inTransaction,
+  movedSchedule,
   SessionStore,
   type ArchivedRow,
   type QueuedEntry,
@@ -2025,7 +2026,7 @@ export class Sessions implements ToolSessions {
         adapter,
         { kind: "message", text, attachments, ...automaticInput(entry) },
         written,
-        entry.id,
+        entry,
       );
       this.#options.log(`Sent the queued message ${entry.id} of session ${live.record.id} at once`);
       return {};
@@ -2404,6 +2405,8 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     const { unread } = live.record;
     if (unread === null) return {};
+    if (params.expected !== undefined && params.expected !== unread.seq)
+      throw new MethodError(errorCode.sessionBusy, "The unread mark has changed.");
     if (params.seq !== undefined && (unread.by === "user" || unread.seq > params.seq)) return {};
     this.#change(live, { unread: null });
     return {};
@@ -2411,7 +2414,7 @@ export class Sessions implements ToolSessions {
 
   markUnread(params: ParsedParams<"sessions.markUnread">): Result<"sessions.markUnread"> {
     const live = this.#get(params.session);
-    if (live.record.unread?.by !== "user") this.#change(live, { unread: { by: "user" } });
+    if (live.record.unread?.by !== "user") this.#change(live, { unread: manualMark() });
     return {};
   }
 
@@ -5268,7 +5271,7 @@ export class Sessions implements ToolSessions {
         const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(attachments)),
+          taker.startTurn(prompt, this.#handed(attachments), prompt.length - input.text.length),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -5598,7 +5601,7 @@ export class Sessions implements ToolSessions {
     }
     let written: WrittenRequest;
     try {
-      written = this.#writeRequest(live, details, { folder, more, replacesFile });
+      written = this.#writeRequest(live, details, { folder, more, replacesFile, background });
     } catch {
       return this.#failTurn(live, turn, unshownRequestText);
     }
@@ -5662,7 +5665,11 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  #writeRequest(live: Live, given: RequestDetails, context?: RequestContext): WrittenRequest {
+  #writeRequest(
+    live: Live,
+    given: RequestDetails,
+    context?: RequestContext & { background?: true },
+  ): WrittenRequest {
     const details = this.#asked(live, given, context);
     const id = randomUUID();
     const at = this.#clock.now();
@@ -5672,7 +5679,13 @@ export class Sessions implements ToolSessions {
     live.timeline.commit(() => {
       seq = live.timeline.addNow(
         id,
-        { kind: "request", request: id, details, outcome: "open" },
+        {
+          kind: "request",
+          request: id,
+          details,
+          outcome: "open",
+          ...(context?.background && { background: true }),
+        },
         at,
       ).seq;
       next.seq = live.timeline.seq;
@@ -6475,9 +6488,10 @@ export class Sessions implements ToolSessions {
     adapter: AgentAdapter,
     input: TurnInput,
     from: Partial<SessionRecord> & { lastActivity: number },
-    entry?: string,
+    queued?: QueuedEntry,
     cut?: Cut,
   ): void {
+    const entry = queued?.id;
     const now = this.#clock.now();
     this.#refuseClaim(live.record.id);
     this.#refuseSource(live);
@@ -6610,6 +6624,7 @@ export class Sessions implements ToolSessions {
           input.automatic === "job-ended" ||
           input.automatic === "watch"
         ) {
+          const author = input.origin?.session ?? queued?.origin?.session ?? queued?.scheduledBy;
           firstSeq = live.timeline.addNow(
             randomUUID(),
             {
@@ -6618,7 +6633,7 @@ export class Sessions implements ToolSessions {
               text: input.text,
               automatic: input.automatic,
               automaticId: input.automaticId,
-              ...(input.origin && { from: { session: input.origin.session } }),
+              ...(author && { from: { session: author } }),
             },
             now,
           ).seq;
@@ -6885,7 +6900,7 @@ export class Sessions implements ToolSessions {
         ...automaticInput(entry),
       },
       { lastActivity: live.record.lastActivity },
-      entry.id,
+      entry,
     );
     this.#options.log(
       `Sent the queued message ${entry.id} of session ${live.record.id} as a new turn`,
@@ -6960,7 +6975,8 @@ export class Sessions implements ToolSessions {
           ? this.#options.quickReplies?.()
           : undefined;
       const files = this.#handed(attachments);
-      turn.startedIn.steer(id, quick ? quickNote + prompt : prompt, files);
+      const sent = quick ? quickNote + prompt : prompt;
+      turn.startedIn.steer(id, sent, files, sent.length - text.length);
       if (quick && canReply())
         quick.ask(session, {
           message: id,
@@ -7022,12 +7038,15 @@ export class Sessions implements ToolSessions {
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
         entry.id,
-        userContent(
-          text,
-          attachments.map(publicAttachment),
-          entry.origin?.session,
-          this.#store.quoteLinks(next.id, text, links),
-        ),
+        {
+          ...userContent(
+            text,
+            attachments.map(publicAttachment),
+            entry.origin?.session ?? entry.scheduledBy,
+            this.#store.quoteLinks(next.id, text, links),
+          ),
+          ...automaticInput(entry),
+        },
         now,
       );
       next.seq = live.timeline.seq;
@@ -7982,7 +8001,11 @@ function automaticInput({ watch, job, schedule }: QueuedEntry) {
   return {
     ...(watch && ({ automatic: "watch", automaticId: watch } as const)),
     ...(job && ({ automatic: "job-ended", automaticId: job } as const)),
-    ...(schedule && ({ automatic: "schedule", automaticId: schedule } as const)),
+    ...(schedule &&
+      ({
+        automatic: "schedule",
+        automaticId: schedule === movedSchedule ? undefined : schedule,
+      } as const)),
   };
 }
 
@@ -8009,8 +8032,12 @@ function oneLine(text: string, max: number) {
   return cutString(text.replace(/[\p{Cc}\u2028\u2029]/gu, " "), max);
 }
 
+function manualMark(): Unread {
+  return { by: "user", seq: -randomInt(1, 2 ** 48) };
+}
+
 function afterActivity(unread: Unread, seq: number): Unread {
-  return unread?.by === "user" ? unread : { by: "activity", seq };
+  return unread?.by === "user" ? manualMark() : { by: "activity", seq };
 }
 
 function queryWords(query: string): string[] {

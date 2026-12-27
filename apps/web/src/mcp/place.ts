@@ -101,6 +101,8 @@ export function useMcpHistory(machine: string) {
   return {
     before: servers,
     moved: own?.mcpHere?.moved ?? [],
+    suppressed: own?.mcpHere?.suppressed ?? [],
+    review: own?.mcpHere?.review ?? [],
     dismiss: async () => {
       for (const server of servers) {
         const answer = await now.hub.changeMcp(id, "hub.mcpKeep", { server });

@@ -153,7 +153,7 @@ internal class MachineSessions(
     val acp = AcpChanges(this)
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
-    val clones = MachineClones(this)
+    val clones = MachineClones(this, toBring)
     val bringing = MachineBringing(this, toBring)
     val mcp = McpBook(this, awake)
     val projects = MachineProjects(this)

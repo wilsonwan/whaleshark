@@ -237,11 +237,15 @@ It goes away when you write or leave the session.
   button becomes **Send**: the agent does not do it, and gets your words. Files
   that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
+  While background work waits for approval, other commands can keep running. Their timers keep counting.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. If you need to pick a certain number of choices, the question says how many.
   You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
+  On the web and desktop, you can answer different questions in two windows on the same device.
+  After you reopen the app, both answers are there. If you answer on another device, your unsent writing and
+  files go into the message box when you reconnect.
   **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 
@@ -284,7 +288,9 @@ Some agents cannot be corrected while they work. The button then says **Send whe
 If Pi reaches the model's output limit, you can still read the partial reply. Queued messages
 wait until a turn finishes successfully.
 
-Messages that wait are rows above the message box.
+Messages that wait are rows above the message box. If a row says **Delivery uncertain**, the
+correction may already have arrived. It stays there until you choose **Send now** to try again
+or remove it.
 
 - Press a row to change its text. It keeps its place.
 - **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
@@ -336,7 +342,9 @@ file folds it. A changed picture shows before and after.
 If the folder is outside a Git repository, press **Start Git here** in **Changes** or in the folder’s
 settings. Your files appear as new, and you can use a worktree once you make the first commit.
 
-For a long list of changed files, press **Show more** to read the next files.
+For a long list of changed files, press **Show more** to read the next files. **Not committed**
+refreshes the pages you opened when you return to the window. If the refresh fails, the list may
+be out of date. Press **Try again** to update it.
 
 Choose **Commits** to see the commits since the base branch, 50 at a time, with new commits
 appearing at the top as the agent works. Pick one to see what it changed, compared with its first
@@ -358,6 +366,9 @@ If you do not like a change, comment on its line:
    it, and add more.
 3. Press **Send comments**. All of them go to the session in one message, each with its file and line.
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
+
+On the desktop and in the browser, comments name files from the session folder. Files outside that
+folder use their full path.
 
 Waiting comments stay on this device when you close the app. On the desktop and in the browser,
 unfinished comments and edits reopen one at a time. Finish or cancel one to see the next.
@@ -433,8 +444,12 @@ files, and is not read for the text. The page says so. Press **Include** to take
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
 The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
-changes, only those files are checked. Opening the list keeps your staged changes as they are. If you
-change the selection, the commit takes the checked files as they are on disk.
+changes, only those files are checked. Changing another file’s checkbox keeps the staged version. To use the
+version on disk, uncheck the file and check it again, or choose **Commit all files**.
+After you choose, newly changed files stay unchecked and say **New since you chose**.
+
+If you keep part of a file staged and choose other files, write the commit message yourself.
+The PR suggestion leaves out uncommitted changes in this case.
 
 A file left out because it likely holds a secret stands below the button, with **Include**.
 
@@ -804,12 +819,14 @@ shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
 **Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
 Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+If a session starts another on a different computer, you can snooze or archive
+one without hiding the other on Android.
 On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
 When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
-sessions separately. **Undo** reverses only the changes that succeeded and leaves newer pins and
-snoozes alone.
+sessions separately. If you choose **Mark as read**, replies that arrive after you press it stay
+unread. **Undo** reverses only the changes that succeeded and leaves newer pins and snoozes alone.
 
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves

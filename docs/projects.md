@@ -57,7 +57,7 @@ help or the project reaches its goal. If a subagent asks a question only you can
 a notice right away. The coordinator can keep working on other parts while you decide.
 
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
-those sessions, but you cannot restart them.
+those sessions, but you cannot restart them. Their pull request watches stop too.
 
 The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
 than you allowed.

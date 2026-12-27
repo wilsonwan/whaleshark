@@ -163,12 +163,20 @@ private fun ProjectRows(
             )
         val rows = if (only == null) joined else joined.filter { it.on(only.entry.id) != null }
         val shownKeys = joined.mapNotNullTo(mutableSetOf()) { it.way?.key }
-        for (one in listOfNotNull(only).ifEmpty { machines }) key(one.entry.id) {
-            one.sessions?.let { sessions ->
-                val connection = states[one] as? Connected
-                val room = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                CloneNotices(sessions, connection, room, one.name.takeIf { several }, apart = true)
-                NotBrought(sessions, connection, room, shownKeys)
+        ListNotices {
+            for (one in listOfNotNull(only).ifEmpty { machines }) key(one.entry.id) {
+                one.sessions?.let { sessions ->
+                    val connection = states[one] as? Connected
+                    val room = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    CloneNotices(
+                        sessions,
+                        connection,
+                        room,
+                        one.name.takeIf { several },
+                        apart = true,
+                    )
+                    NotBrought(sessions, connection, room, shownKeys)
+                }
             }
         }
         if (rows.isEmpty() && (only?.let(::ready) ?: known.any(::ready)))

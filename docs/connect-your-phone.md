@@ -171,8 +171,9 @@ New folders and clones go into `projects` in the home folder of the computer. To
 **Settings**, **Sessions** and press **Place for new folders**. Each computer has its own.
 
 You can leave the page while the computer clones a repository. The list of sessions shows how far it
-is, with **Cancel**, and says why if it fails, with **Try again**. When it is done, the folder is
-chosen for your next session.
+is, with **Cancel**, and says why if it fails, with **Try again**. If a clone fails while the app is
+closed, you can try again when you reopen it. This includes computers you chose under **Also on**.
+When the clone finishes, the folder is chosen for your next session.
 
 If the folder holds settings or instructions for agents, Whaleshark asks **Trust this folder?**. Press
 **Trust** only if you know where the folder comes from. A folder without them asks nothing.

@@ -90,6 +90,7 @@ interface Shown {
 }
 
 interface RecordedFile extends Shown {
+  commentPath: string | null;
   edits: readonly FileChange[];
 }
 
@@ -239,7 +240,7 @@ function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
   const body =
     changes && (drawn || look.find.match?.key === file.key) ? (
       <CommentedDiffs
-        path={file.path}
+        path={file.commentPath}
         file={file.key}
         changes={changes}
         comments={look.comments}
@@ -319,7 +320,27 @@ function Failure({ text, retry }: { text: string; retry: (() => void) | undefine
   );
 }
 
-type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & { section?: Section };
+type GitLook = Look & { commentPath: ((path: string) => string) | null };
+type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & {
+  commentPath: string | null;
+  section?: Section;
+};
+
+function recordedCommentPath(path: string, folder: string | null) {
+  if (!folder) return null;
+  const posix = folder.startsWith("/");
+  const separator = posix ? "/" : "\\";
+  const file = posix ? path : path.replaceAll("/", separator);
+  const absolute = posix ? file.startsWith("/") : /^(?:[a-z]:\\|\\\\)/i.test(file);
+  const full = absolute ? file : folder + separator + file;
+  const root = posix ? "" : (full.match(/^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)/i)?.[0] ?? "");
+  const parts: string[] = [];
+  for (const part of full.slice(root.length).split(separator)) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return pathInside(root + separator + parts.join(separator), folder);
+}
 
 function shownFromChanges(
   path: string,
@@ -332,6 +353,7 @@ function shownFromChanges(
     key: path,
     edits: changes,
     path: shown,
+    commentPath: recordedCommentPath(path, folder),
     fullPath: shown === path ? undefined : path,
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
@@ -404,8 +426,9 @@ function Recorded({
       recordedChanges(
         earlier?.items.length ? withEarlier(earlier.items, timeline.versions) : timeline.items,
         range,
+        (path) => recordedCommentPath(path, folder) ?? path,
       ),
-    [earlier, timeline, range],
+    [earlier, timeline, range, folder],
   );
   const { setKeys } = arranged;
   useEffect(() => setKeys(recorded.files.map((file) => file.path)), [recorded, setKeys]);
@@ -524,7 +547,7 @@ function LinesOfFile({
   const changes = useMemo(() => [{ hunks, linesOmitted }], [hunks, linesOmitted]);
   return (
     <CommentedDiffs
-      path={path}
+      path={look.commentPath}
       file={plainText(path)}
       section={look.section}
       changes={changes}
@@ -617,7 +640,7 @@ function RowSection({
   session: string;
   row: FileRow;
   freshStatus: GitStatus | null;
-  look: Look;
+  look: GitLook;
 }) {
   const staged = row.list === "staged";
   const request: DiffRequest = {
@@ -649,7 +672,7 @@ function DiffSection({
   asOf: object | null;
   sectionKey: string;
   note?: string;
-  look: Look;
+  look: GitLook;
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
@@ -673,11 +696,13 @@ function DiffSection({
   const section =
     request.side === "staged" || request.side === "unstaged" ? request.side : undefined;
   const hunks = changes?.[0]?.hunks;
+  const commentPath = look.commentPath?.(request.path) ?? null;
   useLayoutEffect(() => {
-    if (section && hunks) return look.comments.showSection(request.path, section, hunks);
-  }, [look.comments, request.path, section, hunks]);
+    if (commentPath && section && hunks)
+      return look.comments.showSection(commentPath, section, hunks);
+  }, [look.comments, commentPath, section, hunks]);
   const result = "result" in read ? read.result : null;
-  const shown = result ? contentOf(result, request.path, { ...look, section }) : null;
+  const shown = result ? contentOf(result, request.path, { ...look, section, commentPath }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,
@@ -712,23 +737,31 @@ function useFolderStatus(session: Session, branch: string | undefined) {
   return { store, status, last, freshStatus, isRead };
 }
 
+function gitCommentPath(last: GitStatus | null) {
+  if (!last?.repository) return null;
+  const { root } = last.repository;
+  const separator = root.startsWith("/") ? "/" : "\\";
+  const prefix = root.endsWith(separator) ? root : root + separator;
+  return (path: string) => pathInside(prefix + path.replaceAll("/", separator), last.folder);
+}
+
 function GitChanges({
   branch,
   selected,
   select,
   showUncommitted,
-  ...props
-}: ComparisonProps & {
+  ...comparison
+}: ComparisonProps<Look> & {
   branch?: string;
   selected?: BranchCommit;
   select: (item?: BranchCommit) => void;
   showUncommitted: () => void;
 }) {
-  const { session, look } = props;
+  const { session, look } = comparison;
   const { store, status, last, freshStatus, isRead } = useFolderStatus(session, branch);
   const offersInit = hasFeature(useConnection(), gitInitFeature);
   const plain = last?.repository === null && !last.gitDirectory;
-  const { setKeys } = props.arranged;
+  const { setKeys } = comparison.arranged;
   useEffect(() => {
     if (!last?.repository) setKeys([]);
   }, [last, setKeys]);
@@ -737,6 +770,8 @@ function GitChanges({
     if (wasPlain.current && last?.repository) showUncommitted();
     wasPlain.current = plain;
   }, [plain, last, showUncommitted]);
+  if (status.kind === "failed" && last && !last.repository)
+    return <Failure text={status.failure.message} retry={store.refresh} />;
   if (last?.gitDirectory)
     return (
       <p className="px-3 py-2 text-muted">
@@ -750,6 +785,8 @@ function GitChanges({
         {offersInit && <StartGit target={{ session: session.id }} reload={store.refresh} />}
       </div>
     );
+  const commentPath = gitCommentPath(last);
+  const props = { ...comparison, look: { ...look, commentPath } };
   const read = isRead ? freshStatus : undefined;
   const note = last?.repository && last.folder !== last.repository.root && (
     <p className="px-3 py-2 text-muted">{insideRepository}</p>
@@ -785,6 +822,8 @@ function GitChanges({
     <>
       {note}
       <Uncommitted
+        key={JSON.stringify([session.id, last.repository.root])}
+        failure={status.kind === "failed" ? status.failure.message : undefined}
         {...props}
         first={last}
         repository={last.repository}
@@ -809,55 +848,69 @@ function Uncommitted({
   first,
   refresh,
   freshStatus,
+  failure,
 }: ComparisonProps & {
   repository: NonNullable<GitStatus["repository"]>;
   first: GitStatus;
   refresh: () => void;
   freshStatus: GitStatus | null;
+  failure?: string;
 }) {
   const source = useGitSource();
-  const [loaded, setLoaded] = useState<{
-    first: GitStatus;
-    repository: typeof repository;
-    next: GitStatus["next"];
-    busy?: boolean;
-    failure?: string;
-  }>();
-  const page =
-    loaded?.first === first
-      ? loaded
-      : { first, repository, next: first.next, busy: false, failure: undefined };
+  const initial = useMemo(
+    () => ({ first, repository, next: first.next, depth: 1 }),
+    [first, repository],
+  );
+  const [loaded, setLoaded] = useState<typeof initial>();
+  const page = loaded ?? initial;
+  const [wanted, setWanted] = useState(1);
+  const [pageFailure, setPageFailure] = useState<string>();
+  const busy = page.first !== first || page.depth < wanted;
+  useEffect(() => {
+    if (!busy) return;
+    let live = true;
+    const read = async () => {
+      let current = page.first === first ? page : initial;
+      const entries = new Map(current.repository.entries.map((entry) => [statusKey(entry), entry]));
+      while (current.next && current.depth < wanted) {
+        const result = await source.status(session.id, current.next);
+        if (!live) return;
+        if (!result.ok) {
+          setPageFailure(result.failure.message);
+          return;
+        }
+        const next = result.value.repository;
+        if (!next || next.root !== repository.root || next.head !== repository.head) {
+          refresh();
+          return;
+        }
+        for (const entry of next.entries) entries.set(statusKey(entry), entry);
+        current = { first, repository: next, next: result.value.next, depth: current.depth + 1 };
+      }
+      setPageFailure(undefined);
+      setWanted(current.depth);
+      setLoaded(
+        current.depth === 1
+          ? undefined
+          : { ...current, repository: { ...current.repository, entries: [...entries.values()] } },
+      );
+    };
+    void read();
+    return () => {
+      live = false;
+    };
+  }, [busy, page, initial, first, repository, wanted, source, session.id, refresh]);
   const listed = page.repository;
-  async function more() {
-    if (!page.next || page.busy) return;
-    setLoaded({ ...page, busy: true, failure: undefined });
-    const result = await source.status(session.id, page.next);
-    if (!result.ok) {
-      setLoaded({ ...page, busy: false, failure: result.failure.message });
-      return;
-    }
-    const next = result.value.repository;
-    if (!next || next.root !== repository.root || next.head !== repository.head) {
-      setLoaded(undefined);
-      refresh();
-      return;
-    }
-    const entries = new Map(listed.entries.map((entry) => [statusKey(entry), entry]));
-    for (const entry of next.entries) entries.set(statusKey(entry), entry);
-    setLoaded({
-      first,
-      repository: { ...next, entries: [...entries.values()] },
-      next: result.value.next,
-    });
-  }
-  const { busy, failure } = page;
+  const problem = failure ?? pageFailure;
+  const warning = problem && <Failure text={problem} retry={refresh} />;
   const rows = useMemo(() => {
     const lists = fileLists(listed);
     return [...lists.conflicts, ...lists.staged, ...lists.changes];
   }, [listed]);
   const { setKeys } = arranged;
   useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
-  if (rows.length === 0) return <p className="px-3 py-2 text-muted">No changes to commit</p>;
+  if (rows.length === 0)
+    return warning || <p className="px-3 py-2 text-muted">No changes to commit</p>;
   const shown: Shown[] = rows.map((row) => ({
     key: row.key,
     path: row.path,
@@ -867,34 +920,32 @@ function Uncommitted({
     body: null,
   }));
   return (
-    <div className="flex min-h-0 flex-1">
-      {list ? <FileList files={shown} look={look} /> : null}
-      <Scroller>
-        {rows.map((row) => (
-          <RowSection
-            key={row.key}
-            session={session.id}
-            row={row}
-            freshStatus={freshStatus}
-            look={look}
-          />
-        ))}
-        {failure && (
-          <p role="alert" className="px-3 text-error">
-            {failure}
-          </p>
-        )}
-        {page.next ? (
-          <Button disabled={busy} onClick={() => void more()}>
-            Show more
-          </Button>
-        ) : (
-          (listed.truncated || !listed.complete || listed.unlisted > 0) && (
-            <p className="px-3 py-2 text-muted">More changes are not listed here.</p>
-          )
-        )}
-      </Scroller>
-    </div>
+    <>
+      {warning}
+      <div className="flex min-h-0 flex-1">
+        {list ? <FileList files={shown} look={look} /> : null}
+        <Scroller>
+          {rows.map((row) => (
+            <RowSection
+              key={row.key}
+              session={session.id}
+              row={row}
+              freshStatus={freshStatus}
+              look={look}
+            />
+          ))}
+          {page.next ? (
+            <Button disabled={busy || !!failure} onClick={() => setWanted(page.depth + 1)}>
+              Show more
+            </Button>
+          ) : (
+            (listed.truncated || !listed.complete || listed.unlisted > 0) && (
+              <p className="px-3 py-2 text-muted">More changes are not listed here.</p>
+            )
+          )}
+        </Scroller>
+      </div>
+    </>
   );
 }
 
@@ -903,9 +954,9 @@ type BaseRead =
   | { kind: "failed"; message: string; missing: boolean }
   | { kind: "read"; files: BaseFiles };
 
-interface ComparisonProps {
+interface ComparisonProps<L = GitLook> {
   session: Session;
-  look: Look;
+  look: L;
   list: boolean;
   arranged: Arranged;
 }

@@ -91,6 +91,23 @@ test("a lost connection asks again on the next one, and a failure waits for the 
   expect(laptop.bringProject).toHaveBeenCalledTimes(3);
 });
 
+test("a clone that failed on another computer while away waits for a retry", async () => {
+  bringTo(["laptop"], atlas);
+  await computer().goOn();
+  const saved = localStorage.getItem(storageKey)!;
+  resetBringing();
+  localStorage.setItem(storageKey, saved);
+
+  const laptop = computer();
+  const failure = { code: "not_found", message: "There is no such one." };
+  await laptop.goOn([clone("failed", failure)]);
+  expect(laptop.bringProject).not.toHaveBeenCalled();
+  expect(stored()).toMatchObject([{ failure }]);
+  bringAgain(stored()[0] as Bringing);
+  await laptop.goOn([clone("failed", failure)]);
+  expect(laptop.bringProject).toHaveBeenCalledOnce();
+});
+
 test("with too many clones there it waits for one to end", async () => {
   const laptop = computer();
   const others = [clone("running", { id: "a" }), clone("running", { id: "b" })];

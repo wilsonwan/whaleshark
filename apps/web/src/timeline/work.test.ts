@@ -136,6 +136,13 @@ describe("a step that waits for an answer", () => {
     );
   });
 
+  test("a background approval leaves the foreground command running", () => {
+    const request = { ...asks(command("make review")), background: true };
+    for (const text of ["pnpm test", "make review"]) {
+      expect(words(request, run(text, null, "running"))).toBe(`Running ${text}`);
+    }
+  });
+
   test("is the one the request is about", () => {
     const items = [run("a", null, "running"), run("b", null, "running"), read("c", "running")];
     expect([...waitingSteps([...items, asks(command("a"))])]).toEqual([items[0]!.id]);

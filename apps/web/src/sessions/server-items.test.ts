@@ -38,6 +38,18 @@ describe("the UI's items for the server's", () => {
     },
   );
 
+  test("an open approval keeps its background flag", () => {
+    const approval = examples.find(
+      (item) =>
+        item.kind === "request" && item.details.kind === "approval" && item.outcome === "open",
+    );
+    expect(timelineItem(read({ ...approval, background: true }))).toMatchObject({
+      kind: "request",
+      outcome: "open",
+      background: true,
+    });
+  });
+
   test("the examples hold a request item of each kind and outcome, and a declined tool", () => {
     const requests = examples.filter((item) => item.kind === "request");
     const seen = new Set(requests.map((item) => `${item.details.kind} ${item.outcome}`));

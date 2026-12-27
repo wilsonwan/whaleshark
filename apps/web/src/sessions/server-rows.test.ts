@@ -234,6 +234,31 @@ describe("actions", () => {
     },
   );
 
+  test.each([true, false])("reads check the selected mark if supported (%s)", async (supported) => {
+    const fake = fakeServer(connectedState(1, "0.0.0", supported ? ["checked-reads"] : []));
+    const source = createServerSource(fake.server);
+    await flush();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 1,
+      reset: true,
+      entities: [sessionEntity("s1", 1, { unread: true, unreadRevision: 0 })],
+    });
+    await flush();
+    const row = source.getState()!.sessions[0]!;
+    expect(row.unreadRevision).toBe(0);
+    const read = source.markRead(row.id, row.unreadRevision);
+    expect(fake.requests.find((request) => request.method === "sessions.markRead")?.params).toEqual(
+      {
+        session: "s1",
+        ...(supported && { expected: 0 }),
+      },
+    );
+    fake.replyTo("sessions.markRead", result({}));
+    expect((await read).ok).toBe(true);
+    source.close();
+  });
+
   test.each([true, false])("Undo sends the pin time if supported (%s)", async (supported) => {
     const fake = fakeServer(connectedState(1, "0.0.0", supported ? ["restore-pin"] : []));
     const source = createServerSource(fake.server);

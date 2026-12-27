@@ -24,7 +24,7 @@ function BringTo({ computer: { id, source } }: { computer: Computer }) {
     const keys = projects.flatMap(({ machine, sharedKey }) =>
       machine === id && sharedKey !== undefined ? [sharedKey] : [],
     );
-    goOn(source, id, clones, new Set(keys));
+    goOn(source, id, current ? clones : undefined, new Set(keys));
   }, [id, source, list, connection, clones, current, failure, projects]);
   return null;
 }

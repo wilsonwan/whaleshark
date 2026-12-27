@@ -141,7 +141,8 @@ set to SSH, your SSH key is used.
 
 Connected to more than one computer, you add a folder once. Under **Repositories also on**, tick the computers
 that get it too. Each uses its own copy if it has one already, and clones the repository if not. One
-that is off gets it when it is back.
+that is off gets it when it is back. If a clone on an additional computer fails while the app is
+closed, the sidebar shows why when you reopen the app. Press **Try again** or **Dismiss** there.
 
 A folder that is on several computers is one line everywhere in the app. It is the same folder when
 it comes from the same Git address. Without one, the name decides: if two such folders
@@ -179,6 +180,11 @@ brings the folder to a computer that does not have it yet.
 
 On the web and desktop, you can open another conversation and come back to **New session**.
 Your unfinished message keeps its folder.
+
+On your phone, you can share text or a picture from another app to Whaleshark. If you’re offline,
+your phone keeps it until a connection works or you press **Discard**. For a picture, choose a
+folder and an agent that accepts pictures. A waiting picture stays with the computer you chose.
+If the message is full, remove an attachment to make room.
 
 Already started in a terminal? On **New session**, choose the computer and press
 [**Continue from the command line**](working-in-a-session.md#continue-from-the-command-line).

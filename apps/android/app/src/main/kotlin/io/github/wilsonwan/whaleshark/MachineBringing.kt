@@ -14,11 +14,10 @@ internal class MachineBringing(
     private val machine: MachineSessions,
     val list: ProjectsToBring,
 ) {
-    private class Asked(val connection: Connected) {
-        var clone: String? = null
+    private class Asked(val connection: Connected, var clone: String? = null) {
 
         /** Whether that clone was in the list of its computer. It can end and leave the list. */
-        var listed = false
+        var listed = clone != null
 
         /** Whether the computer already ran as many clones as it can. */
         var waits = false
@@ -43,8 +42,13 @@ internal class MachineBringing(
     }
 
     private fun goOn(entry: Bringing, connection: Connected) {
-        val now = asked[entry.key]
-        if (now?.connection !== connection) return ask(entry, connection)
+        val now =
+            asked[entry.key]?.takeIf { it.connection === connection }
+                ?: run {
+                    val id = entry.clone ?: return ask(entry, connection)
+                    if (machine.clones.known == null) return
+                    Asked(connection, id).also { asked[entry.key] = it }
+                }
         val clones = machine.clones.known.orEmpty()
         val clone = now.clone
         if (clone == null) {
@@ -76,6 +80,7 @@ internal class MachineBringing(
                         is Brought.There -> stop(entry)
                         is Brought.Cloning -> {
                             request.clone = brought.clone
+                            list.cloning(entry, brought.clone)
                             observe()
                         }
                     }

@@ -26,18 +26,23 @@ data class Probe(
     val incomplete: Boolean = false,
 ) {
     /** Cancelling an update also holds back older versions carried by other apps. */
-    internal fun mayUpdateByItself(carried: ServerVersion) =
-        when (result?.outcome) {
+    internal fun mayUpdateByItself(carried: ServerVersion): Boolean {
+        if (update != null && !update.mayGiveWayTo(carried)) return false
+        return when (result?.outcome) {
             null,
             UpdateResult.Outcome.DONE -> true
             UpdateResult.Outcome.CANCELLED -> carried > result.version
             else -> carried.compareTo(result.version) != 0
         }
+    }
 
     val previous = current?.let { installed ->
         versions.filter { it < installed }.sorted().lastOrNull()
     }
 }
+
+private fun RunningUpdate.mayGiveWayTo(carried: ServerVersion) =
+    !byPerson && state == RunningUpdate.State.WAIT && version < carried
 
 private val required =
     setOf(

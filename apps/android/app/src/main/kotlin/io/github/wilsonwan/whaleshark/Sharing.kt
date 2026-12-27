@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -59,7 +62,7 @@ private val spaces = Regex("\\s+")
 private fun String.evenlySpaced() = replace(spaces, " ")
 
 /** [next] below this text, unless it stands there already. */
-private fun String.withShared(next: String) =
+internal fun String.withShared(next: String) =
     if (next.isEmpty() || this == next || endsWith("\n\n$next")) this
     else if (isEmpty()) next else "$this\n\n$next"
 
@@ -95,6 +98,7 @@ internal class Shared(
     val problems: List<String>,
     /** Whether the message box starts to take dictated text. */
     val speak: Boolean = false,
+    val record: File? = null,
 ) {
     val empty
         get() = text.isEmpty() && files.isEmpty() && problems.isEmpty()
@@ -120,33 +124,31 @@ internal fun Incoming.read(context: Context): Shared {
 
 /** Holds what other apps shared until a message box on the Sessions tab takes it. */
 internal class Sharing(private val context: Context, private val scope: CoroutineScope) {
-    var waiting by mutableStateOf<Shared?>(null)
-        private set
+    val pending = mutableStateListOf<Shared>()
+    val waiting
+        get() = pending.lastOrNull()
+
+    private val store = ShareFiles(context, scope)
+
+    init {
+        scope.launch { pending.addAll(withContext(store.io) { store.read() }) }
+    }
 
     fun receive(incoming: Incoming) {
         scope.launch {
-            val next = withContext(Dispatchers.IO) { incoming.read(context) }
-            val held = waiting
-            waiting =
-                if (held == null) next
-                else
-                    Shared(
-                        held.text.withShared(next.text),
-                        held.files + next.files,
-                        held.problems + next.problems,
-                        held.speak,
-                    )
+            pending.add(withContext(store.io) { store.save(incoming.read(context)) })
         }
     }
 
     /** Opens an empty message box, as the launcher's New session shortcut asks. */
     fun startNew(speak: Boolean = false) {
-        val held = waiting ?: Shared("", emptyList(), emptyList())
-        if (waiting == null || speak) waiting = Shared(held.text, held.files, held.problems, speak)
+        pending.add(Shared("", emptyList(), emptyList(), speak))
     }
 
-    fun taken(shared: Shared) {
-        if (waiting === shared) waiting = null
+    fun taken(shared: Shared, discard: Boolean = false) {
+        if (!pending.remove(shared)) return
+        if (discard) shared.files.forEach { it.finishShare(true) }
+        shared.record?.let { scope.launch(store.io) { it.delete() } }
     }
 }
 
@@ -217,13 +219,13 @@ internal class WaitingFiles(private val input: MessageInput) {
         private set
 
     fun add(more: List<PickedFile>, errors: List<String> = emptyList()) {
-        val next = files + more
-        files = next.take(ProtocolLimits.MAX_MESSAGE_ATTACHMENTS)
-        val dropped = "Only 10 attachments fit in a message.".takeIf { next.size > files.size }
-        problems = (problems + errors + listOfNotNull(dropped)).distinct()
+        more.forEach { it.waitOn(input.machine.machineId) }
+        files += more
+        problems = (problems + errors).distinct()
     }
 
     fun clear() {
+        files.forEach { it.finishShare(true) }
         files = emptyList()
         problems = emptyList()
     }
@@ -236,10 +238,19 @@ internal class WaitingFiles(private val input: MessageInput) {
     fun place() {
         if (files.isEmpty()) return
         val target = input.attachmentTarget() ?: return
-        val (fitting, later) = files.partition { target.agent.takes(it.kind) }
+        val chips = target.draft.chips.toMutableList()
+        val (fitting, later) =
+            files.partition { file ->
+                if (!target.agent.takes(file.kind)) return@partition false
+                val chip = UploadChip(file)
+                if (chip.rejection(chips, target.agent) == null) chips.add(chip)
+                else chip.rejection(emptyList(), target.agent) != null
+            }
         if (fitting.isEmpty()) return
         files = later
         input.attach(target, fitting, emptyList())
+        val accepted = input.draft.chips.mapNotNull { it.shared }
+        fitting.forEach { it.finishShare(it !in accepted) }
     }
 
     /** Gives up every shared file, the attached ones too, for another message box to take. */
@@ -247,39 +258,59 @@ internal class WaitingFiles(private val input: MessageInput) {
         val attached = input.draft.chips.filter { it.shared != null }
         for (chip in attached) input.remove(input.draft, chip)
         val kept = input.draft.chips.mapNotNull { it.shared }.toSet()
-        val all = attached.mapNotNull { it.shared }.filterNot { it in kept } + files
+        val released = attached.mapNotNull { it.shared }.filterNot { it in kept }
+        val all = released + files
         files = emptyList()
         return all
     }
 }
 
-/** False while the box is busy, which keeps the shared content waiting. */
+/** False while the box is busy or the shared text does not fit. */
 internal fun NewSessionState.take(shared: Shared): Boolean {
     if (pending != null || dictating) return false
     val own = input.draft.text.trimEnd()
     val text = own.withShared(shared.text)
     val fits = text.codePointCount(0, text.length) <= ProtocolLimits.MAX_MESSAGE_LENGTH
-    if (shared.text.isNotEmpty() && fits) edit(text)
-    waiting.add(shared.files, shared.problems + listOfNotNull(SHARED_TOO_LONG.takeUnless { fits }))
+    if (shared.text.isNotEmpty() && !fits) {
+        val problem =
+            if (shared.record == null) "The shared text won’t fit in this message."
+            else "The shared text is saved. It won’t fit in this message."
+        waiting.add(emptyList(), shared.problems + problem)
+        return false
+    }
+    if (shared.text.isNotEmpty()) edit(text)
+    waiting.add(shared.files, shared.problems)
     waiting.place()
     if (shared.speak) machine.dictation.wish(this)
     return true
 }
 
 /**
- * Opens the message box with what was shared, on the connection a new session would start on.
+ * Opens the message box on the saved computer, or where a new session would start for a new share.
  * Nothing is sent: the person chooses the project and sends.
  */
 @Composable
-internal fun TakeShared(sharing: Sharing, starting: Machine?, compose: (Machine) -> Unit) {
-    val shared = sharing.waiting ?: return
-    val machine = starting ?: return
-    val form = machine.sessions?.newSession ?: return
-    LaunchedEffect(shared, form, form.pending, form.dictating) {
-        if (sharing.waiting !== shared) return@LaunchedEffect
-        if (!form.shown) form.open(machine.project.value)
-        compose(machine)
-        if (form.take(shared)) sharing.taken(shared)
+internal fun TakeShared(
+    sharing: Sharing,
+    starting: Machine?,
+    machines: List<Machine> = listOfNotNull(starting),
+    compose: (Machine) -> Unit,
+) {
+    for (shared in sharing.pending) key(shared) {
+        val saved = shared.files.firstOrNull()?.restoredFor
+        val id = saved ?: starting?.let { remember { it.entry.id } }
+        val machine = machines.firstOrNull { it.entry.id == id }
+        val form = machine?.sessions?.newSession
+        if (form != null && (saved == null || machine.state() is MachineState.Connected)) {
+            LaunchedEffect(form) {
+                if (shared !in sharing.pending) return@LaunchedEffect
+                if (!form.shown) form.open(machine.project.value)
+                compose(machine)
+            }
+            LaunchedEffect(form, form.pending, form.dictating, form.input.draft.text) {
+                if (shared in sharing.pending && form.take(shared)) sharing.taken(shared)
+            }
+        }
     }
 }
 
@@ -288,21 +319,24 @@ internal fun TakeShared(sharing: Sharing, starting: Machine?, compose: (Machine)
 internal fun SharedLine(sharing: Sharing) {
     val shared = sharing.waiting?.takeUnless { it.empty } ?: return
     SlimLine(
-        "What you shared opens here once a connection works.",
+        if (shared.files.any { it.restoredFor != null })
+            "Shared files are waiting for the chosen computer."
+        else "What you shared opens here once a connection works.",
         "Discard",
         "discard-shared",
         LineIcons.paperclip,
     ) {
-        sharing.taken(shared)
+        sharing.taken(shared, discard = true)
     }
 }
 
 /** Attaches the files that wait as soon as they can be, and says what became of the others. */
 @Composable
-internal fun WaitingLines(form: NewSessionState, connected: Boolean, agent: Agent?) {
+internal fun WaitingLines(form: NewSessionState, connected: Boolean) {
     val waiting = form.waiting
     val files = waiting.files
-    LaunchedEffect(files, connected, agent, form.pending, form.dictating) { waiting.place() }
+    val target = if (files.isEmpty()) null else form.input.attachmentTarget()
+    if (target != null) LaunchedEffect(files, target) { waiting.place() }
     if (files.isEmpty() && waiting.problems.isEmpty()) return
     Column {
         for (problem in waiting.problems) SlimLine(
@@ -316,7 +350,11 @@ internal fun WaitingLines(form: NewSessionState, connected: Boolean, agent: Agen
             SlimLine(
                 (if (files.size == 1) "1 shared file waits"
                 else "${files.size} shared files wait") +
-                    if (connected) " for an agent that takes it." else " for the connection.",
+                    when {
+                        !connected -> " for the connection."
+                        files.any { target?.agent.takes(it.kind) } -> " for room in the message."
+                        else -> " for an agent that takes it."
+                    },
                 "Remove",
                 "shared-files",
                 LineIcons.paperclip,

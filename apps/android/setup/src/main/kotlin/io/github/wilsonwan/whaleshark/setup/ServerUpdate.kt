@@ -295,7 +295,7 @@ class ServerUpdate(
                 begun !== attempt &&
                 sameChannel(running, carried) &&
                 facts?.mayUpdateByItself(carried) != false
-        if (update != null && !(mayBegin && update.mayGiveWayTo(carried))) return soon
+        if (update != null && !mayBegin) return soon
         if (mayBegin) {
             begun = attempt
             setup.handOver(person = false, now = false)
@@ -303,10 +303,6 @@ class ServerUpdate(
         return null
     }
 }
-
-/** An update that began by itself and still waits need not come before a later one. */
-private fun RunningUpdate.mayGiveWayTo(carried: ServerVersion) =
-    !byPerson && state == RunningUpdate.State.WAIT && version < carried
 
 private fun ServerVersion.nightly() = "-nightly." in text
 

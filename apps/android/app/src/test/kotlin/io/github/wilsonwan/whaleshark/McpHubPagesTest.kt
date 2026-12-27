@@ -131,7 +131,7 @@ class McpHubPagesTest : ShellFixture() {
     fun pictureOfServers() = runTest {
         home()
         shared("tickets")
-        desk.servers.has("notes")
+        val id = desk.servers.has("notes")
         open()
         val out = File("build/mcp-screens").apply { mkdirs() }
         fun shot(name: String) {
@@ -141,6 +141,11 @@ class McpHubPagesTest : ShellFixture() {
             }
         }
         shot("list")
+        desk.here("review" to JsonArray(listOf(JsonPrimitive(id))))
+        desk.tell()
+        flush()
+        text("Review the copy on the hub.").assertExists()
+        shot("review")
         press("mcp-add")
         shot("add")
         tag("mcp-only-desk").assertDoesNotExist()
@@ -181,8 +186,25 @@ class McpHubPagesTest : ShellFixture() {
         return id
     }
 
-    private suspend fun TestScope.open(hubConnected: Boolean = true, lamp: HubComputer? = null) {
+    @Test
+    fun aStoppedMoveIsVisibleBeforeConfirmingTheHub() = runTest {
+        home()
+        val id = desk.servers.has("notes")
+        desk.here("review" to JsonArray(listOf(JsonPrimitive(id))))
+        open(confirmed = false)
+        text("Review the copy on the hub.").assertExists()
+        press("mcp-$id")
+        text("Review the copy on the hub.").assertExists()
+        tag("mcp-move").assertDoesNotExist()
+    }
+
+    private suspend fun TestScope.open(
+        hubConnected: Boolean = true,
+        lamp: HubComputer? = null,
+        confirmed: Boolean = true,
+    ) {
         val all = mutableMapOf("desk" to desk, "shelf" to shelf)
+        if (!confirmed) all.remove("shelf")
         if (lamp != null) all["lamp"] = lamp
         for (one in all.values) {
             one.fake.mcpServers(one.servers)
@@ -212,10 +234,11 @@ class McpHubPagesTest : ShellFixture() {
             val states = app.hub.computers.picture.value.states
             all.values.all { it.id in states }
         }
-        compose.runOnIdle {
-            app.shared[Settings.hub] = SHELF
-            app.hub.choice.confirm()
-        }
+        if (confirmed)
+            compose.runOnIdle {
+                app.shared[Settings.hub] = SHELF
+                app.hub.choice.confirm()
+            }
         flush()
         if (!hubConnected) {
             shelf.fake.drop()
@@ -373,7 +396,9 @@ class McpHubPagesTest : ShellFixture() {
         assertEquals(JsonPrimitive(true), sent["moved"])
         val to = shelf.list().single().getValue("id").jsonPrimitive.content
         assertEquals(
-            json("""{"server":"$id","to":"$to"}"""),
+            json(
+                """{"server":"$id","to":"$to","ifUnchanged":{"name":"docs","enabled":true,"transport":$transport}}"""
+            ),
             desk.asked("hub.mcpMove").single(),
         )
         text("It is saved on Shelf").assertExists()
@@ -398,7 +423,7 @@ class McpHubPagesTest : ShellFixture() {
         desk.fake.failNext("hub.mcpMove", "failed", "The disk is full.")
         press("mcp-to-hub-save")
         tag("mcp").assertExists()
-        text("Switch docs off there yourself.").assertExists()
+        text("Review both copies of docs").assertExists()
         assertEquals(1, shelf.list().size)
         assertEquals(1, desk.list().size)
     }
@@ -428,7 +453,7 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-move")
         desk.fake.failNext("hub.mcpMove", "failed", "The disk is full.")
         press("mcp-to-hub-save")
-        text("Added on the hub, but Desk did not hear of it. Switch docs off there yourself.")
+        text("Added on the hub. Review both copies of docs before switching it off on Desk.")
             .assertExists()
     }
 

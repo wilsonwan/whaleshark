@@ -34,6 +34,7 @@ import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
+import { readMark } from "./open";
 import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";
@@ -195,7 +196,7 @@ export function RowMenuItems({
         </MenuItem>
       )}
       {session.unread ? (
-        <MenuItem icon={<MailOpen />} {...item("mark as read", () => source.markRead(id))}>
+        <MenuItem icon={<MailOpen />} {...item("mark as read", () => readMark(source, session))}>
           Mark as read
         </MenuItem>
       ) : (

@@ -16,7 +16,7 @@ import { changeNoticesFeature } from "./notifications.ts";
 import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
-import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
+import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "./hub.ts";
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import { missionEditsFeature, missionsFeature } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
@@ -62,6 +62,7 @@ import {
   keepRunsFeature,
   startAnewFeature,
   checkedSessionActionsFeature,
+  checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
@@ -117,6 +118,7 @@ export const queueEditsFeature = "queue-edits";
 export const answerAttachmentsFeature = "answer-attachments";
 export const questionLimitsFeature = "question-limits";
 export const sayInsteadFeature = "say-instead";
+export const backgroundRequestsFeature = "background-requests";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
 export const quotePlacesFeature = "quote-places";
@@ -186,6 +188,7 @@ export const supportedFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubMcpMovesFeature,
   hubDevicesFeature,
   computerLinksFeature,
   recordFeature,
@@ -203,6 +206,7 @@ export const supportedFeatures: readonly string[] = [
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
   quickRepliesFeature,
@@ -253,6 +257,7 @@ export const supportedFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   checkedSessionActionsFeature,
+  checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
@@ -333,6 +338,7 @@ export const androidAppName = "whaleshark-android";
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
  * `hub-devices`: the hub can approve and remove devices for computers that allow it.
+ * `hub-mcp-moves`: it checks the original definition on a move and reports cancelled and suppressed servers.
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `hub-reach`: it takes `hub.reach`, and with `portForwardStreams` also in use, a client of the hub
  * may open streams to the SSH servers of the computers that joined.
@@ -348,6 +354,7 @@ export const androidAppName = "whaleshark-android";
  * `held-messages`: a follow-up marked held requires an explicit send.
  * `queue-revisions`: a queued edit must match the revision the editor opened.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
+ * `background-requests`: a request from background work carries `background: true`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
  * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
@@ -502,6 +509,7 @@ export const serverFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubMcpMovesFeature,
   hubDevicesFeature,
   computerLinksFeature,
   hubReachFeature,
@@ -534,6 +542,7 @@ export const serverFeatures: readonly string[] = [
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
   quickRepliesFeature,
@@ -570,6 +579,7 @@ export const serverFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   checkedSessionActionsFeature,
+  checkedReadsFeature,
   restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,

@@ -33,7 +33,7 @@ import {
   type MovePackingOptions,
 } from "./session-move-pack.ts";
 import { check, type Writer } from "./session-move-stream.ts";
-import { SessionStore, type SessionRecord } from "./session-store.ts";
+import { movedSchedule, SessionStore, type SessionRecord } from "./session-store.ts";
 import { maxSessions } from "./sessions.ts";
 
 const messages = {
@@ -178,9 +178,21 @@ export const member = z.object({
 });
 export const roster = z.array(member).min(1).max(maxSessions);
 const quickReply = z.string().min(1).max(maxQuickReplyLength).optional();
+const movedEntry = queueEntrySchema.safeExtend({
+  watch: z
+    .string()
+    .regex(/^[1-9][0-9]{0,9}$/)
+    .refine((number) => Number(number) <= 2 ** 31 - 1)
+    .optional(),
+  job: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional(),
+  schedule: z.literal(movedSchedule).optional(),
+});
 export const queued = z.object({
   quickReply,
-  entry: queueEntrySchema,
+  entry: movedEntry,
   origin: z
     .object({ session: entityIdSchema, ceiling: permissionModeSchema, hops: safeCount() })
     .optional(),
@@ -306,6 +318,7 @@ export async function conversation(
       .iterate(id)) {
       const item = timelineItemSchema.parse(JSON.parse(String(row.body)));
       if (item.kind === "proof" && item.state === "ready") contents.proofs++;
+      if (item.kind === "user" && item.automatic === "schedule") delete item.automaticId;
       writer.record({
         item,
         child: row.child_id,
@@ -321,6 +334,7 @@ export async function conversation(
     }
     const queuedFiles = attachments.ofSession(id);
     for (const entry of store.queueWithTexts(id)) {
+      if (entry.schedule) entry.schedule = movedSchedule;
       const stored = queuedFiles.get(entry.id) ?? [];
       const files = stored.map((file) => {
         const attachment = publicAttachment(file);
@@ -328,7 +342,7 @@ export async function conversation(
         return attachment;
       });
       writer.record({
-        entry: queueEntrySchema.parse({ ...entry, attachments: files }),
+        entry: movedEntry.parse({ ...entry, attachments: files }),
         quickReply: reply(id, entry.id),
         origin: entry.origin,
         links: store.queueLinks(id, entry.id),

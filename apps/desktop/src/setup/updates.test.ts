@@ -739,6 +739,26 @@ test("an older app leaves a newer server and a newer update alone", async () => 
   });
 });
 
+test.each([
+  ["a manual update", "person wait"],
+  ["an automatic download", "itself download"],
+])(
+  "an automatic handover leaves %s found on the second probe alone",
+  async (_description, state) => {
+    const computer = new Computer("1.0.0");
+    const other = `bbbbbbbbbbbb ${state} 1.5.0`;
+    computer.holdProbe.mockReturnValueOnce(undefined).mockImplementationOnce(() => {
+      computer.update = other;
+      return undefined;
+    });
+    const newer = await opened(computer);
+    await newer.answers({ byItself: true });
+    await newer.pass();
+    expect(computer.update).toBe(other);
+    expect(computer.handed).toEqual([]);
+  },
+);
+
 test("a newer app replaces the update that an older one left by itself", async () => {
   const computer = new Computer("1.0.0");
   const older = await opened(computer, { carries: "1.5.0" });

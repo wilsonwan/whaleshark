@@ -33,7 +33,7 @@ internal fun waitingSteps(items: List<TimelineItem>): Set<String> {
         for (item in items) {
             val request = item.content as? ItemContent.Request ?: continue
             val approval = request.details as? RequestDetails.Approval ?: continue
-            if (request.outcome != RequestOutcome.OPEN) continue
+            if (request.background == true || request.outcome != RequestOutcome.OPEN) continue
             val left = running.filter { (id, tool) ->
                 id !in this && tool.isKindOf(approval.subject)
             }

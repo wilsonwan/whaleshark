@@ -293,7 +293,11 @@ test("moves a server to the hub without its key, and offers to remove the old on
   const move = await dialog("Move tickets to the hub?");
   expect(move.getByText("Its key does not move. Enter it again there.")).toBeTruthy();
   await user.click(move.getByRole("button", { name: "Move" }));
-  await waitFor(() => expect(desk.of("hub.mcpMove")).toEqual([{ server: "own", to: "tickets" }]));
+  await waitFor(() =>
+    expect(desk.of("hub.mcpMove")).toEqual([
+      { server: "own", to: "tickets", ifUnchanged: tickets },
+    ]),
+  );
   expect(shelf.of("hub.mcpAdd")).toEqual([
     { ...tickets, computers: null, moved: true, by: ownKept.app() },
   ]);
@@ -376,7 +380,7 @@ test("a completed move keeps the local copy out of the preview before confirming
           seq: 3,
           data: {
             servers: [server("own", { ...notes, enabled: false })],
-            switches: [{ server: "own", scope: "agent", id: "fake", on: true }],
+            switches: [{ server: "own", scope: "project", id: "p", on: true }],
           },
         },
       ],
@@ -393,10 +397,14 @@ test("a completed move keeps the local copy out of the preview before confirming
   await user.click(row("notes").getByText("Which agents get it"));
   const preview = row("notes").getByText("Which agents get it").closest("details")!;
   expect(preview.textContent).toContain("Fake agent");
+  await act(async () => desk.tell({ mcpHere: { ...emptyHere, review: ["own"] } }));
+  expect(row("notes").getByText(/Review the copy on the hub/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Move notes to the hub" })).toBeNull();
   await act(async () =>
     desk.tell({ mcpHere: { ...emptyHere, moved: [{ server: "own", to: "n1", done: true }] } }),
   );
+  expect(preview.textContent).toContain("None");
+  await act(async () => desk.tell({ mcpHere: { ...emptyHere, suppressed: ["own"] } }));
   expect(preview.textContent).toContain("None");
 });
 
@@ -464,8 +472,12 @@ test("moves all only after confirmation and leaves the originals", async () => {
   expect(shelf.of("hub.mcpAdd")).toEqual([]);
   await user.click(all);
   await user.click((await dialog("Move to Shelf?")).getByRole("button", { name: "Move" }));
-  await waitFor(() => expect(desk.of("hub.mcpMove")).toEqual([{ server: "a", to: "notes" }]));
-  await waitFor(() => expect(lamp.of("hub.mcpMove")).toEqual([{ server: "a", to: "tickets" }]));
+  await waitFor(() =>
+    expect(desk.of("hub.mcpMove")).toEqual([{ server: "a", to: "notes", ifUnchanged: notes }]),
+  );
+  await waitFor(() =>
+    expect(lamp.of("hub.mcpMove")).toEqual([{ server: "a", to: "tickets", ifUnchanged: tickets }]),
+  );
   expect(desk.of("mcp.remove")).toEqual([]);
 });
 

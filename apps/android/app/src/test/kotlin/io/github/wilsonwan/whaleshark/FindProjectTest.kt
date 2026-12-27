@@ -3,11 +3,14 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 private const val CLONE = "0b2c4f1e-6d3a-4c58-9e7f-1a2b3c4d5e6f"
 private const val SECOND = "1b2c4f1e-6d3a-4c58-9e7f-1a2b3c4d5e6f"
@@ -520,6 +523,85 @@ class FindProjectTest : ShellFixture() {
         settle()
         row("tide-tables").assertTextContains("Tide tables for small harbours")
         assertEquals(JsonPrimitive(true), fake.params("forge.repositories").last()["refresh"])
+    }
+
+    @Test
+    fun aCloneThatFailedWhileAwayOffersAnotherTry() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = features
+        fake.answers("clones.subscribe") { clones() }
+        fake.answers("projects.clone") { buildJsonObject { put("clone", CLONE) } }
+        fake.connect()
+        val worker = StandardTestDispatcher(testScheduler)
+        suspend fun reopen(): MachineSessions {
+            val list = ProjectsToBring(backgroundScope, app, worker).also { it.load() }
+            return MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                worker,
+                machineId = "m",
+                toBring = list,
+            )
+        }
+        val first = reopen()
+        testScheduler.runCurrent()
+        first.clones.begin(
+            first.connection!!,
+            CloneRequest("https://github.com/sample/tide-tables.git"),
+        )
+        testScheduler.runCurrent()
+        first.cancel()
+        val message = "GitHub could not be reached."
+        fake.answers("clones.subscribe") {
+            clones(clone("failed", code = "network_failed", message = message))
+        }
+        val again = reopen()
+        app.sessions = { _, _ -> again }
+        openSavedMachine()
+        settle()
+        tap("place-SESSIONS")
+        settle()
+        said(message).assertExists()
+        tag("clone-again").assertTextContains("Try again").assertIsEnabled()
+        tap("dismiss-clone")
+        settle()
+        val dismissed = reopen()
+        testScheduler.runCurrent()
+        assertTrue(dismissed.clones.known?.single()?.state is CloneState.Failed)
+        assertTrue(dismissed.clones.open.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w560dp-h360dp-land-mdpi")
+    fun cloneActionsAndListsStayReachableInLandscape() = runTest {
+        val fake = connected(FakeMachine.project(), FakeMachine.session("s1"))
+        fake.tell(clone("running"), clone("running", SECOND))
+        settle()
+        fake.tell(
+            clone("failed", code = "network_failed", message = "GitHub could not be reached."),
+            clone(
+                "failed",
+                SECOND,
+                "tide-tables-2",
+                code = "network_failed",
+                message = "The connection was lost.",
+            ),
+        )
+        settle()
+        fun checkPage(row: String) {
+            val retry =
+                compose.onNode(
+                    hasTestTag("clone-again") and hasAnyAncestor(hasTestTag("clone-$SECOND"))
+                )
+            retry.performScrollTo().assertIsDisplayed()
+            tag(row).performScrollTo().assertIsDisplayed()
+        }
+        checkPage("session-s1")
+        openSettings("projects")
+        awaitTag("projects")
+        checkPage("project-row-p")
     }
 
     @Test

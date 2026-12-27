@@ -184,8 +184,13 @@ export function parseProbe({ output, code }: Result): Facts {
   };
 }
 
+export function mayGiveWayTo(update: RunningUpdate, carried: string) {
+  return update.by === "itself" && update.state === "wait" && compare(update.version, carried) < 0;
+}
+
 /** Cancelling an update also holds back older versions carried by other apps. */
-export function mayUpdateByItself({ result }: Pick<Facts, "result">, carried: string) {
+export function mayUpdateByItself({ update, result }: Facts, carried: string) {
+  if (update && !mayGiveWayTo(update, carried)) return false;
   if (!result || result.outcome === "done") return true;
   const order = compare(carried, result.version);
   return result.outcome === "cancelled" ? order > 0 : order !== 0;

@@ -172,15 +172,16 @@ internal fun List<HomeRow>.nested(): List<HomeRow> {
 
 /**
  * The row that each of these stands below, by its key: that of the session of another computer that
- * started it. One that needs the person stands by itself, as a subagent does.
+ * started it, in the same section. One that needs the person stands by itself, as a subagent does.
  */
-internal fun List<HomeRow>.starters(across: SessionsAcross): Map<String, HomeRow> {
+internal fun List<HomeRow>.starters(across: SessionsAcross, now: Long): Map<String, HomeRow> {
     val listed = associateBy { it.at }
     return buildMap {
         for (row in this@starters) {
             if (row.asks) continue
             val above = across.above(row.at).orEmpty().mapNotNull(listed::get)
-            val place = above.find { it.asks } ?: above.lastOrNull()
+            val section = row.row.session.section(now)
+            val place = above.lastOrNull { it.row.session.section(now) == section }
             if (place != null) put(row.key, place)
         }
     }

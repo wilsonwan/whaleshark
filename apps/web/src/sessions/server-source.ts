@@ -36,6 +36,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   checkedSessionActionsFeature,
+  checkedReadsFeature,
   restorePinFeature,
   mcpAppsFeature,
   mcpEditsFeature,
@@ -214,6 +215,7 @@ function sessionOf(
     mode: data.mode ?? null,
     title: data.title,
     unread: data.unread ?? false,
+    ...(data.unreadRevision !== undefined && { unreadRevision: data.unreadRevision }),
     pinnedAt: data.pinnedAt ?? null,
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
@@ -2003,7 +2005,12 @@ export function createServerSource(
     deleteSession: (session, deleteFiles) =>
       call("sessions.delete", { session, ...(deleteFiles && { deleteFiles }) }, (result) => result),
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
-    markRead: (session) => call("sessions.markRead", { session }, done),
+    markRead: (session, expected) =>
+      call(
+        "sessions.markRead",
+        { session, ...(expected !== undefined && announces(checkedReadsFeature) && { expected }) },
+        done,
+      ),
     markUnread: (session) => call("sessions.markUnread", { session }, done),
     markSeen,
     loadArchived,

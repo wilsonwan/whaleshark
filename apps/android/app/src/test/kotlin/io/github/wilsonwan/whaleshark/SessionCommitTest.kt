@@ -442,7 +442,7 @@ class SessionCommitTest : ShellFixture() {
         val fake = openMixedChanges()
         reselectAll()
         way("commit-only")
-        assertEquals(JsonPrimitive(true), fake.params("git.stage").singleOrNull()?.get("all"))
+        assertEquals(listOf("a.kt", "b.kt"), fake.params("git.stage").single().paths())
         assertEquals(1, fake.params("git.commit").size)
     }
 
@@ -451,7 +451,7 @@ class SessionCommitTest : ShellFixture() {
         val fake = openMixedChanges()
         reselectAll()
         way("commit-publish")
-        assertEquals(JsonPrimitive(true), fake.params("git.stage").singleOrNull()?.get("all"))
+        assertEquals(listOf("a.kt", "b.kt"), fake.params("git.stage").single().paths())
         assertEquals(1, fake.params("pullRequests.publish").size)
     }
 
@@ -902,9 +902,10 @@ class SessionCommitTest : ShellFixture() {
         press("choose-1")
         tag("choose-0").assertIsOn()
         tag("git-left-out").assertExists()
+        tag("git-message").performTextReplacement("Save b")
         way("commit-only")
         assertTrue(fake.params("git.unstage").isEmpty())
-        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+        assertEquals(listOf("b"), fake.params("git.stage").single().paths())
         assertEquals(1, fake.params("git.commit").size)
     }
 
@@ -1003,7 +1004,7 @@ class SessionCommitTest : ShellFixture() {
         val saved = changes.work.written
         way("commit-only")
         assertEquals(listOf("a"), fake.params("git.unstage").single().paths())
-        assertEquals(listOf("b", "c"), fake.params("git.stage").single().paths())
+        assertTrue(fake.params("git.stage").isEmpty())
         assertEquals(1, fake.params("git.commit").size)
         assertEquals(setOf("a", "b", "c"), saved.known)
         assertEquals(setOf("a"), saved.left)
@@ -1015,7 +1016,7 @@ class SessionCommitTest : ShellFixture() {
         press("choose-all")
         press("choose-all")
         press("choose-1")
-        press("more-changes")
+        tag("more-changes").assertDoesNotExist()
         tag("choose-2").assertIsOff()
         way("commit-only")
         assertEquals(listOf("b"), fake.params("git.stage").single().paths())
@@ -1029,7 +1030,7 @@ class SessionCommitTest : ShellFixture() {
         press("more-changes")
         tag("choose-2").assertIsOff()
         way("commit-only")
-        assertEquals(listOf("a", "b"), fake.params("git.stage").single().paths())
+        assertEquals(listOf("b"), fake.params("git.stage").single().paths())
         assertEquals(1, fake.params("git.commit").size)
     }
 
@@ -1065,7 +1066,7 @@ class SessionCommitTest : ShellFixture() {
         press("choose-all")
         press("choose-all")
         press("choose-0")
-        press("more-changes")
+        tag("more-changes").assertDoesNotExist()
         tag("choose-2").assertIsOff()
         tag("git-message").performTextReplacement("Keep one")
         way("commit-only")
@@ -1093,6 +1094,297 @@ class SessionCommitTest : ShellFixture() {
         way("commit-only")
         assertEquals(listOf("a", "b"), fake.params("git.stage").single().paths())
         assertEquals(1, fake.params("git.commit").size)
+    }
+
+    private fun TestScope.reviewChangedIndex(fake: FakeMachine) {
+        way("commit-only")
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
+    }
+
+    @Test
+    fun reviewedIndexRejectsReplacedContentsAfterRefresh() = runTest {
+        val fake = openMixedChanges(index = "c".repeat(64))
+        way("choose-files")
+        press("choose-1")
+        tag("git-message").performTextReplacement("Save both")
+        fake.files.status = fake.files.status!!.withIndex("d".repeat(64))
+        turn(fake)
+        reviewChangedIndex(fake)
+        way("commit-only")
+        assertEquals(listOf("b.kt"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun reviewedIndexCanBeRenewedAfterAFileDisappears() = runTest {
+        val fake = openMixedChanges(index = "c".repeat(64))
+        way("choose-files")
+        press("choose-1")
+        tag("git-message").performTextReplacement("Save b")
+        val files = fake.files
+        files.status =
+            files.status(files.changed("b.kt"), branch = "topic").withIndex("d".repeat(64))
+        turn(fake)
+        reviewChangedIndex(fake)
+        press("choose-0")
+        press("choose-0")
+        way("commit-only")
+        assertEquals(listOf("b.kt"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun choiceAfterRefreshStillRequiresTheStagedVersion() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        press("choose-1")
+        tag("git-message").performTextReplacement("Save both")
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"), branch = "topic")
+        turn(fake)
+        reviewChangedIndex(fake)
+    }
+
+    @Test
+    fun choiceAfterRefreshKeepsInitiallyExcludedFilesUnchecked() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a")
+        val b = files.changed("b")
+        files.status = files.status(a, b, files.untracked(".env", leftOut = true))
+        openChanges()
+        way("choose-files")
+        press("choose-1")
+        files.status = files.status(files.changed(".env", "added", null), a, b)
+        turn(fake)
+        tag("choose-0").assertIsOff()
+    }
+
+    @Test
+    fun fileChoiceKeepsANewFileUncheckedWhenItBecomesStaged() = runTest {
+        val fake = openWithEdit()
+        val files = fake.files
+        val a = files.changed("a.kt")
+        way("choose-files")
+        press("choose-0")
+        press("choose-0")
+        files.status = files.status(a, files.untracked(".env", leftOut = true), branch = "topic")
+        turn(fake)
+        tag("choose-1").assertIsOff()
+        files.status = files.status(files.changed(".env", "added", null), a, branch = "topic")
+        turn(fake)
+        tag("choose-0").assertIsOff()
+        reviewChangedIndex(fake)
+        way("commit-only")
+        assertEquals(listOf(".env"), fake.params("git.unstage").single().paths())
+        assertEquals(listOf("a.kt"), fake.params("git.stage").single().paths())
+    }
+
+    @Test
+    fun fileChoiceStopsWhenTheStagedVersionDisappears() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        press("choose-1")
+        tag("git-message").performTextReplacement("Save both")
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"), branch = "topic")
+        reviewChangedIndex(fake)
+    }
+
+    @Test
+    fun fileChoiceCanSuggestTextForTheIndexAgain() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        press("choose-1")
+        fake.files.commitText = "Save staged a"
+        press("choose-1")
+        tag("git-write").assertExists()
+        tag("git-message").assert(hasText("Save staged a"))
+        assertEquals(JsonPrimitive(true), fake.params("git.writeMessage").last()["staged"])
+    }
+
+    @Test
+    fun fileChoiceNeedsAManualMessageAboveThePathLimit() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val first = (1000..1999).map { files.changed("file-$it") }.toTypedArray()
+        val last = files.changed("file-2000")
+        fake.statusPages(
+            files.status(*first, last),
+            files.status(*first),
+            "file-1999",
+            files.status(last),
+        )
+        files.commitText = "Save all"
+        openChanges()
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.moreChanges() }
+        settle()
+        tag("git-message").assert(hasText("Save all"))
+        way("choose-files")
+        way("choose-files")
+        tag("git-write").assertDoesNotExist()
+        compose.onNodeWithText("Too many files. Write a commit message.").assertExists()
+    }
+
+    @Test
+    fun reviewedSelectionStillChecksTheIndexAfterRefresh() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        press("choose-1")
+        press("choose-1")
+        turn(fake)
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed("a.kt", staged = "modified"),
+                files.changed("c.kt", "modified", null),
+                files.changed("b.kt"),
+                branch = "topic",
+            )
+        tag("git-message").performTextReplacement("Save staged a")
+        reviewChangedIndex(fake)
+        way("commit-only")
+        assertEquals(listOf("c.kt"), fake.params("git.unstage").single().paths())
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun reviewedSelectionPreservesANewlyStagedVersion() = runTest {
+        val fake = openWithEdit()
+        way("choose-files")
+        press("choose-0")
+        press("choose-0")
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt", staged = "modified"), branch = "topic")
+        reviewChangedIndex(fake)
+        way("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun reviewedSelectionChecksExclusionsBeforeStaging() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a")
+        files.status = files.status(files.changed(".env", "added", null), a)
+        files.commitText = "Save a"
+        openChanges()
+        reselectAll()
+        files.status = files.status(a, files.untracked(".env", leftOut = true))
+        reviewChangedIndex(fake)
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.stage").single().paths())
+    }
+
+    @Test
+    fun reviewedSelectionLoadsEveryPageWhenChoosingAll() = runTest {
+        val fake = openPagedSelection()
+        val page = fake.hold("git.status")
+        way("choose-files")
+        val work = app.shell.machines.value!!.single().sessions!!.changes("s1").work
+        assertNotNull(work.refusal(GitStep.COMMIT))
+        assertNotNull(work.refusal(GitStep.PUBLISH))
+        page.complete(Unit)
+        settle()
+        way("commit-only")
+        assertEquals(listOf("a", "b", "c"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun reselectingDoesNotIncludeANewlyExcludedFile() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a")
+        files.status = files.status(files.changed(".env", "added", null), a)
+        files.commitText = "Save a"
+        openChanges()
+        way("choose-files")
+        way("choose-files")
+        files.status = files.status(a, files.untracked(".env", leftOut = true))
+        turn(fake)
+        tag("git-left-out").assertExists()
+        reviewChangedIndex(fake)
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.stage").single().paths())
+    }
+
+    @Test
+    fun mixedVersionsSkipWorkingTreeSuggestions() = runTest {
+        val fake = openMixedChanges(checked = true)
+        val requests = fake.params("git.writeMessage").size
+        way("choose-files")
+        press("choose-1")
+        assertFalse(exists("git-write"))
+        openMenu()
+        press("git-publish")
+        assertEquals(
+            JsonPrimitive(false),
+            fake.params("pullRequests.generate").single()["includeChanges"],
+        )
+        assertEquals(requests, fake.params("git.writeMessage").size)
+    }
+
+    @Test
+    fun aCleanExclusionDoesNotExpandTheCommit() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a")
+        files.status = files.status(a, files.changed("b"))
+        files.commitText = "Save a"
+        openChanges()
+        way("choose-files")
+        press("choose-1")
+        files.status = files.status(a)
+        turn(fake)
+        files.status = files.status(a, files.changed("c"))
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.stage").single().paths())
+    }
+
+    @Test
+    fun newChangesWaitForAChoiceAfterATurn() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val a = files.changed("a")
+        val b = files.changed("b")
+        files.status = files.status(a, b)
+        files.commitText = "Save a"
+        openChanges()
+        way("choose-files")
+        press("choose-1")
+        files.status = files.status(a, b, files.changed("c"))
+        turn(fake)
+        tag("choose-2").assertIsOff()
+        tag("change-2").assertContentDescriptionContains("New since you chose", substring = true)
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.stage").single().paths())
+    }
+
+    @Test
+    fun uncheckingAnotherFileKeepsTheStagedVersion() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed("a", staged = "modified"),
+                files.changed("b", "modified", null),
+            )
+        files.commitText = "Save staged a"
+        openChanges()
+        way("choose-files")
+        press("choose-1")
+        tag("git-message").performTextReplacement("Save staged a")
+        way("commit-only")
+        assertEquals(listOf("b"), fake.params("git.unstage").single().paths())
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertNotEquals(JsonPrimitive(true), fake.params("git.commit").single()["all"])
     }
 
     @Test
@@ -1126,7 +1418,7 @@ class SessionCommitTest : ShellFixture() {
         way("commit-only")
         assertTrue(fake.params("git.push").isEmpty())
         assertTrue(fake.params("git.unstage").isEmpty())
-        assertEquals(listOf("new.kt", "b.kt"), fake.params("git.stage").single().paths())
+        assertEquals(listOf("b.kt"), fake.params("git.stage").single().paths())
         val checkout = fake.params("git.commit").single().getValue("checkout")
         assertEquals(checkout, fake.params("git.stage").single()["expected"])
         tag("choose-0").assertIsOff()
@@ -1161,8 +1453,7 @@ class SessionCommitTest : ShellFixture() {
         tag("git-message").performTextInput("Add the settings")
         way("commit-only")
         val staged = fake.params("git.stage").drop(1)
-        assertEquals(JsonPrimitive(true), staged[0]["all"])
-        assertEquals(listOf(".env"), staged[1].paths())
+        assertEquals(listOf(".env"), staged.single().paths())
         assertTrue(fake.params("git.unstage").isEmpty())
     }
 
@@ -1181,7 +1472,7 @@ class SessionCommitTest : ShellFixture() {
         openChanges()
         press("git-include")
         way("commit-publish")
-        assertEquals(listOf(".env"), fake.params("git.stage").last().paths())
+        assertEquals(listOf("a.kt", ".env"), fake.params("git.stage").single().paths())
         val commit = fake.params("pullRequests.publish").single().getValue("commit").jsonObject
         assertEquals(JsonPrimitive(false), commit["all"])
     }
@@ -1964,6 +2255,8 @@ internal fun FakeMachine.statusPages(
             }
     }
 }
+
+internal fun JsonObject.withIndex(index: String) = with("index" to JsonPrimitive(index))
 
 private fun JsonObject.with(vararg changed: Pair<String, JsonElement>) =
     JsonObject(this + ("repository" to JsonObject(getValue("repository").jsonObject + changed)))

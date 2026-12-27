@@ -240,11 +240,15 @@ internal fun UserText(
     sessionTitle: (String) -> String? = { null },
 ) {
     val watch = message.watchAuthor()
+    val sender =
+        message.from?.let { revealHidden("From ${sessionTitle(it) ?: "another session"}").text }
     val author =
-        watch
-            ?: message.from?.let {
-                revealHidden("From ${sessionTitle(it) ?: "another session"}").text
-            }
+        when (message.automatic) {
+            "job-ended" -> "Sent when a job ended"
+            "schedule" ->
+                if (sender == null) "Sent by an automation" else "Sent by an automation · $sender"
+            else -> watch ?: sender
+        }
     val notes =
         remember(message.text, author) { if (author == null) notesIn(message.text) else null }
     val (quotes, text, links, before) =

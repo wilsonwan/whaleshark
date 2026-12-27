@@ -717,6 +717,23 @@ describe("Codex conversations", () => {
       expect(replies.findIndex((r) => r.id === call.id)).toBeGreaterThan(receipt);
     }
   });
+  test("a steer without a receipt waits for Send now across a successful turn", async () => {
+    const { client, session } = await ready();
+    await client.client.call("sessions.send", { session, text: "steer-drop" });
+    await client.client.call("sessions.send", { session, text: "models", delivery: "steer" });
+    await waitForSteers(1);
+    step(1);
+    step(2);
+    await waitForState(client, session, "error");
+    const entry = (await queue(client, session))[0]!.id;
+    expect(await turn(client, session, "continue")).toBe("done");
+    expect(await queue(client, session)).toMatchObject([{ id: entry, held: true }]);
+    const from = client.events.length;
+    await client.client.call("sessions.sendQueued", { session, entry });
+    await waitForState(client, session, "done", from);
+    expect(lastAgentText(await timeline(client, session))).toBe(standInModel + " medium");
+    expect(await queue(client, session)).toEqual([]);
+  });
   test.each(["stop", "restart"])(
     "%s with a steer still pending leaves a follow-up without starting it",
     async (mode) => {
@@ -731,7 +748,7 @@ describe("Codex conversations", () => {
         mode === "restart" ? "working" : "stopped",
       );
       expect(await queue(current, session)).toEqual([
-        expect.objectContaining({ kind: "follow-up", text: "pending" }),
+        expect.objectContaining({ kind: "follow-up", text: "pending", held: true }),
       ]);
       expect(kinds(known(await timeline(current, session)))).toEqual([
         "user",
@@ -1410,6 +1427,22 @@ describe("Codex requests", () => {
 
 describe("a fresh Codex", () => {
   useSessionServers();
+
+  test("Codex treats skills in a handover as quoted history", async () => {
+    await start("every-agent");
+    const client = await connect();
+    const session = await startSession(client, "opencode", await addProject(client));
+    const history = "Please use /changed and /example for this change.";
+    expect(await turn(client, session, history)).toBe("done");
+    await client.client.call("sessions.switchAgent", { session, agent: codexId });
+
+    expect(await turn(client, session, "Continue")).toBe("done");
+    expect(lastAgentText(await timeline(client, session))).toBe(closingText);
+    expect(await turn(client, session, "Go on")).toBe("done");
+    expect(
+      sentRequests(session).findLast(({ method }) => method === "turn/start")?.params,
+    ).toMatchObject({ input: [{ type: "text", text: "Go on" }] });
+  });
 
   async function fresh() {
     await start("codex");

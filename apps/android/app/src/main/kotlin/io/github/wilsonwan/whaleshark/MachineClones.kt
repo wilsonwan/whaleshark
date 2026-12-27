@@ -12,7 +12,10 @@ import kotlinx.coroutines.launch
  * The clones on one computer. They go on there while the phone is away, and a computer that lists
  * repositories is asked about them on each connection.
  */
-internal class MachineClones(private val machine: MachineSessions) {
+internal class MachineClones(
+    private val machine: MachineSessions,
+    private val projects: ProjectsToBring,
+) {
     private var source: Connected? = null
     private var listening: Job? = null
 
@@ -24,7 +27,18 @@ internal class MachineClones(private val machine: MachineSessions) {
 
     /** Those that ran while the app was open. A failure among them is news. */
     private var seen by mutableStateOf<Set<String>>(emptySet())
-    private var dismissed by mutableStateOf<Set<String>>(emptySet())
+    private var pending by mutableStateOf<Set<String>>(emptySet())
+    private val restored =
+        machine.scope.launch {
+            pending = projects.pendingClones(machine.machineId)
+            if (pending.isNotEmpty()) source?.let(::follow)
+        }
+
+    private fun keep(ids: Set<String>) {
+        if (pending == ids) return
+        pending = ids
+        projects.keepClones(machine.machineId, ids)
+    }
 
     /** Those that ran and are no longer known to the computer, as after it was started again. */
     private var lost by mutableStateOf<Set<String>>(emptySet())
@@ -36,11 +50,10 @@ internal class MachineClones(private val machine: MachineSessions) {
     val problems = mutableStateMapOf<String, String>()
     private val busy = mutableStateMapOf<String, Unit>()
 
-    /** Those that run, and those that failed while the app was open. */
     val open
         get() = last.filter {
             it.state is CloneState.Running ||
-                it.state is CloneState.Failed && it.id in seen && it.id !in dismissed
+                it.state is CloneState.Failed && (it.id in seen || it.id in pending)
         }
 
     fun find(id: String) = last.find { it.id == id }
@@ -56,7 +69,13 @@ internal class MachineClones(private val machine: MachineSessions) {
             listening?.cancel()
             listening = null
             known = null
-            if (connection != null && (connection.lists || started.isNotEmpty())) follow(connection)
+            if (
+                connection != null &&
+                    (connection.lists ||
+                        SHARED_PROJECTS in connection.features ||
+                        pending.isNotEmpty())
+            )
+                follow(connection)
         }
         finish()
     }
@@ -65,6 +84,7 @@ internal class MachineClones(private val machine: MachineSessions) {
         if (listening != null) return
         listening =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                restored.join()
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     machine.link.events.collect {
                         if (it.name == CLONES_CHANGED && connection === source)
@@ -87,7 +107,10 @@ internal class MachineClones(private val machine: MachineSessions) {
                     .map { it.id }
         known = clones
         last = clones
-        seen = seen + clones.filter { it.state is CloneState.Running }.map { it.id }
+        val running = clones.filter { it.state is CloneState.Running }.map { it.id }
+        val failed = clones.filter { it.state is CloneState.Failed }.map { it.id }
+        seen = seen.intersect(failed) + running
+        keep(pending.intersect(running + failed))
         finish()
         machine.bringing.observe()
     }
@@ -106,11 +129,14 @@ internal class MachineClones(private val machine: MachineSessions) {
     }
 
     suspend fun begin(connection: Connected, request: CloneRequest): SessionResult<String> {
+        restored.join()
         follow(connection)
         val reply = machine.actions.clones(connection, cloneRepository(request))
         if (reply is SessionResult.Success) {
             started += reply.value
-            seen = seen + reply.value
+            val state = find(reply.value)?.state
+            if (state !is CloneState.Done && state != CloneState.Cancelled)
+                keep(pending + reply.value)
             finish()
         }
         return reply
@@ -150,7 +176,8 @@ internal class MachineClones(private val machine: MachineSessions) {
     }
 
     fun dismiss(id: String) {
-        dismissed = dismissed + id
+        seen = seen - id
+        keep(pending - id)
         problems -= id
     }
 }

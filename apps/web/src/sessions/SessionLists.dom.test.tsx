@@ -1033,13 +1033,13 @@ describe("row actions", () => {
   describe("opening a session", () => {
     test("a click or Enter opens the session view and sets aria-current, and only an unread session is marked read", async () => {
       const { user, source } = start([
-        session("a", { title: "Fix the build", project: "p2", unread: true }),
+        session("a", { title: "Fix the build", project: "p2", unread: true, unreadRevision: -4 }),
         session("b", { title: "Other" }),
       ]);
       const markRead = vi.spyOn(source, "markRead");
       expect(newSessionView()).toBeTruthy();
       await user.click(row("Fix the build"));
-      expect(markRead).toHaveBeenCalledWith("a");
+      expect(markRead).toHaveBeenCalledWith("a", -4);
       expect(row("Fix the build").getAttribute("aria-current")).toBe("page");
       expect(row("Fix the build").getAttribute("aria-label")).not.toContain("unread");
       expect(newSessionView()).toBeNull();
@@ -1640,6 +1640,52 @@ describe("row actions", () => {
       await user.keyboard("{Escape}");
       expect(bar()).toBeNull();
     });
+
+    test.each([true, false])(
+      "keeps a reply unread while the first read is pending (revisions %s)",
+      async (revisions) => {
+        let release!: () => void;
+        const pending = new Promise<undefined>((resolve) => {
+          release = () => resolve(undefined);
+        });
+        const { user, source } = start(
+          [
+            session("a", {
+              unread: true,
+              unreadRevision: revisions ? 1 : undefined,
+              lastActivity: T0,
+            }),
+            session("b", {
+              unread: true,
+              unreadRevision: revisions ? -2 : undefined,
+              state: "working",
+              lastActivity: T0 - minute,
+            }),
+          ],
+          { gate: (action, id) => (action === "mark as read" && id === "a" ? pending : undefined) },
+        );
+        const read = vi.spyOn(source, "markRead");
+        await ctrlClick(user, "a", "b");
+        await user.click(barButton("Mark as read"));
+        expect(read).toHaveBeenCalledOnce();
+        await act(async () => {
+          source.put({
+            sessions: [
+              session("b", {
+                unread: true,
+                unreadRevision: revisions ? -3 : undefined,
+                state: "done",
+                lastActivity: T0,
+              }),
+            ],
+          });
+          release();
+        });
+        expect(source.getState()?.sessions.find((row) => row.id === "b")?.unread).toBe(true);
+        expect(read.mock.calls).toEqual([revisions ? ["a", 1] : ["a"]]);
+        expect(await screen.findByText("Session marked as read, 1 left as it was")).toBeTruthy();
+      },
+    );
 
     test("skips a session pinned elsewhere while the first pin is pending", async () => {
       let release!: () => void;

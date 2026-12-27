@@ -135,7 +135,7 @@ interface Pending {
   reject?: () => void;
 }
 
-type Write = { line: string } & (
+type Write = { line: string; beforeWrite?: () => void } & (
   | { id: string; dialogId?: never; expires?: never }
   | { id?: never; dialogId: string; expires?: number }
 );
@@ -178,6 +178,7 @@ export class PiRpc {
     reply: (record: Fields) => void,
     args: Fields | ((id: string) => Fields) = {},
     reject?: () => void,
+    beforeWrite?: () => void,
   ) {
     if (this.#state !== "open") return;
     if (this.#pending.size >= 16) {
@@ -189,7 +190,7 @@ export class PiRpc {
     const pending: Pending = { type, reply, reject };
     if (type !== "abort" && type !== "compact") this.#watch(pending);
     this.#pending.set(id, pending);
-    this.#write({ line: JSON.stringify({ id, type, ...value }) + "\n", id });
+    this.#write({ line: JSON.stringify({ id, type, ...value }) + "\n", id, beforeWrite });
     return id;
   }
 
@@ -252,9 +253,10 @@ export class PiRpc {
 
   #flush() {
     while (!this.#blocked && this.#queue.length) {
-      const { line, expires } = this.#queue.shift()!;
+      const { line, expires, beforeWrite } = this.#queue.shift()!;
       if (expires !== undefined && this.#clock.now() >= expires) continue;
       if (!this.#input.writable) return this.#fail(true);
+      beforeWrite?.();
       if (!this.#input.write(line)) {
         this.#blocked = true;
         this.#input.once("drain", () => {

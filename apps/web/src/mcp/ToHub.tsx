@@ -31,6 +31,7 @@ export async function moveServer(
   const heard = await change(computer, "hub.mcpMove", {
     server: server.id,
     to: added.result.server.id,
+    ifUnchanged: definition(server),
   });
   return { heard: "result" in heard };
 }
@@ -79,7 +80,7 @@ export function ToHub({
     done(
       heard
         ? `Added on the hub. ${server.name} stays on here until the one on the hub works.`
-        : `Added on the hub, but ${computer.name} did not hear of it. Switch ${server.name} off here yourself.`,
+        : `Added on the hub. Review both copies of ${server.name} before switching it off here.`,
     );
   }
 

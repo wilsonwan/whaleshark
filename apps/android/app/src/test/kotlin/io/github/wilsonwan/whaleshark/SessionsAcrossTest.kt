@@ -95,9 +95,36 @@ class SessionsAcrossTest {
                 "e" to session(DONE, 1).copy(startedBy = "a"),
                 "f" to session(DONE, 0).by(KILN, "top"),
             )
+        assertTrue("l/a" to null in list(kiln, lamp).recent.told())
         val recent = list(kiln, lamp, hidden = setOf("k")).all.filter { it.connection == "l" }
         assertEquals(listOf("a", "b", "c", "d", "e", "f"), recent.map { it.row.id })
         assertTrue(recent.all { it.starter == null })
+    }
+
+    @Test
+    fun snoozingTheRemoteSessionMovesOnlyThatSessionUntilItWakes() {
+        val kiln = listOf("top" to session(DONE, title = "Top"))
+        val lamp = listOf("away" to session(DONE).by(KILN, "top").copy(snoozedUntil = 200))
+        val asleep = list(kiln, lamp)
+        assertEquals(listOf("l/away" to null), asleep.snoozed.told())
+        assertEquals(listOf("k/top" to null), asleep.recent.told())
+        assertEquals(
+            listOf("k/top" to null, "l/away" to "Top"),
+            list(kiln, lamp, now = 200).recent.told(),
+        )
+    }
+
+    @Test
+    fun snoozingTheStarterLeavesTheRemoteSessionInRecent() {
+        val top = session(DONE, title = "Top")
+        val lamp = listOf("away" to session(WORKING).by(KILN, "top"))
+        val asleep = list(listOf("top" to top.copy(snoozedUntil = 200)), lamp)
+        assertEquals(listOf("l/away" to null), asleep.recent.told())
+        assertEquals(listOf("k/top" to null), asleep.snoozed.told())
+        assertEquals(
+            listOf("k/top" to null, "l/away" to "Top"),
+            list(listOf("top" to top), lamp).recent.told(),
+        )
     }
 
     @Test

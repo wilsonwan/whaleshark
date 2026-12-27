@@ -34,7 +34,12 @@ export function waitingSteps(items: readonly TimelineItem[]): ReadonlySet<string
   if (running.length === 0) return none;
   const waiting = new Set<string>();
   for (const item of items) {
-    if (item.kind !== "request" || item.outcome !== "open" || item.details.kind !== "approval")
+    if (
+      item.kind !== "request" ||
+      item.background ||
+      item.outcome !== "open" ||
+      item.details.kind !== "approval"
+    )
       continue;
     const { subject } = item.details;
     const left = running.filter((call) => !waiting.has(call.id) && alike(call, subject));

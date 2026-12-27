@@ -100,6 +100,7 @@ interface SessionFields {
   /** Empty while the session has no title yet. */
   title: string;
   unread: boolean;
+  unreadRevision?: number;
   pinnedAt: number | null;
   snoozedUntil: number | null;
   archivedAt: number | null;

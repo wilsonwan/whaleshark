@@ -46,6 +46,7 @@ export class McpHere implements HubServersForAgents {
   #ownNames = new Set<string>();
   #session = 0;
   #follower: () => void = () => {};
+  #review = new Set<string>();
   #moving: AbortController | undefined;
   #gaveUpWaiting = false;
 
@@ -62,6 +63,7 @@ export class McpHere implements HubServersForAgents {
     });
     for (const { name } of db.prepare("SELECT name FROM hub_mcp_own_names").all())
       this.#ownNames.add(String(name));
+    list.moveCancelled = (id) => this.#review.add(id);
     list.follow(() => this.#ownChanged());
     this.#ownChanged();
   }
@@ -71,6 +73,7 @@ export class McpHere implements HubServersForAgents {
     const next = hub === null || isHub ? undefined : hub;
     if (next === this.#hub) return;
     this.#hub = next;
+    this.#review.clear();
     const { db } = this.#options;
     inTransaction(db, () => {
       for (const table of ["hub_mcp_known", "hub_mcp_out", "hub_mcp_moved"])
@@ -107,6 +110,12 @@ export class McpHere implements HubServersForAgents {
   get state(): Here | undefined {
     if (this.#hub === undefined) return undefined;
     const { state } = this.#line;
+    const suppressed: string[] = [];
+    const moved = this.#moved().filter(({ server, to, done }) => {
+      if (!done || this.#known.some(({ id }) => id === to)) return true;
+      suppressed.push(server);
+      return false;
+    });
     return {
       state,
       ...mcpProblem(state),
@@ -115,10 +124,9 @@ export class McpHere implements HubServersForAgents {
         ...(this.#isTaken(server) && { taken: true as const }),
       })),
       out: this.#out(),
-      /** Without those whose copy the hub does not list now, so that they can move again. */
-      moved: this.#moved().filter(
-        ({ to, done }) => !done || this.#known.some(({ id }) => id === to),
-      ),
+      moved,
+      ...(suppressed.length && { suppressed }),
+      ...(this.#review.size && { review: [...this.#review] }),
     };
   }
 
@@ -198,10 +206,24 @@ export class McpHere implements HubServersForAgents {
   }
 
   /** Switches a server of this computer off once the one on the hub in its place works. */
-  move({ server, to }: ParsedParams<"hub.mcpMove">): void {
+  move({ server, to, ifUnchanged }: ParsedParams<"hub.mcpMove">): void {
     const { db, list } = this.#options;
     const hub = this.#joinedHub();
-    if (!list.get(server)) throw new MethodError(errorCode.notFound, "No MCP server has this id.");
+    try {
+      list.checkDefinition(server, ifUnchanged);
+    } catch (error) {
+      if (
+        to !== null &&
+        error instanceof MethodError &&
+        error.code === errorCode.changed &&
+        !this.#review.has(server)
+      ) {
+        this.#review.add(server);
+        this.#options.changed();
+      }
+      throw error;
+    }
+    this.#review.delete(server);
     if (to === null) db.prepare("DELETE FROM hub_mcp_moved WHERE server = ?").run(server);
     else {
       db.prepare(
@@ -256,6 +278,7 @@ export class McpHere implements HubServersForAgents {
    */
   #ownChanged(): void {
     const { db, list } = this.#options;
+    for (const id of this.#review) if (!list.get(id)) this.#review.delete(id);
     const prefix = alike(hubMcpPrefix);
     const added = list
       .names()
@@ -269,7 +292,6 @@ export class McpHere implements HubServersForAgents {
     for (const { server } of isOnAgain)
       db.prepare("DELETE FROM hub_mcp_moved WHERE server = ?").run(server);
     if (added.length) this.#follower();
-    if (added.length || isOnAgain.length) this.#options.changed();
   }
 
   #out(): Out[] {

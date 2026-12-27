@@ -365,7 +365,8 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("choose-1").assertIsOn()
         press("commit-ways")
         press("commit-only")
-        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("b.kt"), staged.map { it.jsonPrimitive.content })
     }
 
     @Test
@@ -386,29 +387,20 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("git-message").performTextInput("Save both files")
         val files = fake.files
         val first = checkNotNull(files.status)
-        fake.answers("git.status") { params ->
-            if ("after" in params) files.status(files.changed("c.kt"), branch = "topic")
-            else
-                buildJsonObject {
-                    put("folder", first.getValue("folder"))
-                    put(
-                        "repository",
-                        JsonObject(
-                            first.getValue("repository").jsonObject +
-                                ("truncated" to JsonPrimitive(true))
-                        ),
-                    )
-                    putJsonObject("next") {
-                        put("group", 2)
-                        put("path", "b.kt")
-                    }
-                }
-        }
+        val c = files.changed("c.kt")
+        val a = if (explicit) files.changed("a.kt", "modified", null) else files.changed("a.kt")
+        fake.statusPages(
+            files.status(a, files.changed("b.kt"), c, branch = "topic"),
+            first,
+            "b.kt",
+            files.status(c, branch = "topic"),
+        )
         endAndReturn()
         press("commit-ways")
         press("commit-only")
         val staged = fake.params("git.stage").single().getValue("paths").jsonArray
-        assertEquals(listOf("a.kt", "b.kt"), staged.map { it.jsonPrimitive.content })
+        val expected = if (explicit) listOf("b.kt") else listOf("a.kt", "b.kt")
+        assertEquals(expected, staged.map { it.jsonPrimitive.content })
     }
 
     @Test
@@ -469,6 +461,13 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         settle()
         tag("choose-0").assertIsOn()
         tag("choose-1").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
+        press("choose-0")
+        press("choose-0")
         press("commit-ways")
         press("commit-only")
         val staged = fake.params("git.stage").single().getValue("paths").jsonArray
@@ -543,6 +542,13 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("choose-2").assertIsOff()
         press("commit-ways")
         press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
+        press("choose-0")
+        press("choose-0")
+        press("commit-ways")
+        press("commit-only")
         val staged = fake.params("git.stage").single().getValue("paths").jsonArray
         assertEquals(listOf("a.kt"), staged.map { it.jsonPrimitive.content })
         assertEquals(1, fake.params("git.commit").size)
@@ -583,9 +589,51 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("choose-1").assertIsOff()
         press("commit-ways")
         press("commit-only")
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
+        press("commit-ways")
+        press("commit-only")
         assertEquals(1, fake.params("git.commit").size)
         assertTrue(fake.params("git.stage").isEmpty())
         assertTrue(fake.params("git.unstage").isEmpty())
+    }
+
+    @Test
+    fun reviewedIndexSurvivesRestoration() = runTest {
+        val fake = changes(staged = true, partial = true)
+        val files = fake.files
+        files.status = files.status!!.withIndex("c".repeat(64))
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Save both")
+        files.status = files.status!!.withIndex("d".repeat(64))
+        endAndReturn()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
+    }
+
+    @Test
+    fun choiceAfterRestoreStillRequiresTheStagedVersion() = runTest {
+        val fake = changes(staged = true, partial = true)
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Save both")
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"), branch = "topic")
+        endAndReturn()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
     }
 
     @Test
@@ -601,7 +649,8 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("choose-1").assertIsOn()
         press("commit-ways")
         press("commit-only")
-        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("b.kt"), staged.map { it.jsonPrimitive.content })
         assertEquals(1, fake.params("git.commit").size)
     }
 
@@ -615,6 +664,10 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("git-message").performTextInput("Keep the staged part")
         files.status = files.status(files.changed("a.kt", staged = "modified"), branch = "topic")
         endAndReturn()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
         press("commit-ways")
         press("commit-only")
         assertEquals(1, fake.params("git.commit").size)
@@ -660,6 +713,7 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("choose-1").assertIsOff()
         compose.onNodeWithText("New since you chose").assertExists()
         endAndReturn()
+        compose.onNodeWithText("New since you chose").assertExists()
         tag("choose-1").assertIsOff()
         files.status =
             files.status(
