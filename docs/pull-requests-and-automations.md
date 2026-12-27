@@ -30,7 +30,8 @@ A pull request offers your changes to a repository on GitHub, so that someone ca
 4. Press **Publish** again. This sends your changes to GitHub.
 
 On the phone, choose **Changes** in the menu of the session, then **Open pull request** at the bottom or
-in the menu of that page.
+in the menu of that page. If you change **Base** while the phone is writing, it ignores the old
+suggestion. Press **Write again** to compare against the new branch.
 
 You can also ask the agent to do it.
 
