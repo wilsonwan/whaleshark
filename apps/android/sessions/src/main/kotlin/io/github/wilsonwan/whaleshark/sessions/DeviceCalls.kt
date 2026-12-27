@@ -22,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
 import io.github.wilsonwan.whaleshark.protocol.startDesktop
 import io.github.wilsonwan.whaleshark.protocol.startEmulator
 import io.github.wilsonwan.whaleshark.protocol.stopEmulator
+import io.github.wilsonwan.whaleshark.protocol.takeDesktop
 import io.github.wilsonwan.whaleshark.protocol.unwatchDevices
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -44,6 +45,8 @@ internal constructor(
     /** The screen comes over [MachineLink.terminalOutput], in data frames of [transfer]. */
     suspend fun attach(source: Connected, id: String, transfer: Long, quality: DeviceQuality) =
         on(source, attachDevice(id, transfer, quality))
+
+    suspend fun take(source: Connected, transfer: Long) = on(source, takeDesktop(transfer))
 
     suspend fun paste(source: Connected, transfer: Long, text: String) =
         client.call(pasteDesktop(transfer, text), writeOn = source)

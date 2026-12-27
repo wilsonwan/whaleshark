@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DeviceAnswers
 import io.github.wilsonwan.whaleshark.protocol.DeviceChange
 import io.github.wilsonwan.whaleshark.protocol.DeviceEnding
@@ -23,6 +24,7 @@ import kotlin.time.TimeMark
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
@@ -89,7 +91,9 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         REFUSED,
     }
 
-    private val desktop = machine.devices.isDesktop(id)
+    private val desktop
+        get() = machine.devices.isDesktop(id)
+
     private val calls = machine.actions.devices
     private val best = MutableStateFlow(DeviceQuality.HIGH)
     private val quality: Flow<DeviceQuality> =
@@ -98,6 +102,14 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         }
     private val troubles = ArrayDeque<TimeMark>()
     private val place = MutableStateFlow<IntSize?>(null)
+
+    class DesktopControl(val connection: Connected, val transfer: Long) {
+        var pending by mutableStateOf(false)
+        var message by mutableStateOf<String?>(null)
+    }
+
+    var control by mutableStateOf<DesktopControl?>(null)
+        private set
 
     private var followers = 0
     private var followed: Connected? = null
@@ -232,6 +244,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                     }
                 }
             }
+            var pictures: Job? = null
             try {
                 when (val reply = calls.attach(connection, id, transfer, wanted)) {
                     is Failure -> {
@@ -239,6 +252,8 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                         End.REFUSED
                     }
                     is Success -> {
+                        if (desktop && DESKTOP_CONTROL in connection.features)
+                            control = DesktopControl(connection, transfer)
                         input = connection to transfer
                         launch {
                             place.filterNotNull().collect {
@@ -250,7 +265,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                             quality.first { it != wanted }
                             end.complete(End.QUALITY)
                         }
-                        launch {
+                        pictures = launch {
                             val images = DeviceImages()
                             fun answer(data: ByteArray) =
                                 machine.link.sendData(connection, transfer, data)
@@ -270,11 +285,16 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                 }
             } finally {
                 input = null
-                if (desktop) {
-                    still = null
-                    showing = false
-                }
                 coroutineContext.cancelChildren()
+                if (desktop) {
+                    withContext(NonCancellable) { pictures?.join() }
+                    showing = false
+                    still = null
+                    if (control != null) {
+                        control = null
+                        machine.devices.letGo(id)
+                    }
+                }
                 machine.scope.launch { calls.detach(connection, transfer) }
             }
         }

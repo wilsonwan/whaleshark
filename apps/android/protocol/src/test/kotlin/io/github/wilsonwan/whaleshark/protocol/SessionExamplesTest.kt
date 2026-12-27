@@ -720,8 +720,11 @@ class SessionExamplesTest {
                     DeviceQuality.valueOf(p.str("quality").uppercase()),
                 )
             "devices.control" ->
-                if (p.str("action") == "paste") pasteDesktop(p.num("transfer"), p.str("text"))
-                else null
+                when (p.str("action")) {
+                    "take" -> takeDesktop(p.num("transfer"))
+                    "paste" -> pasteDesktop(p.num("transfer"), p.str("text"))
+                    else -> null
+                }
             "devices.detach" -> detachDevice(p.num("transfer"))
             "devices.giveBack" -> giveDeviceBack(p.str("device"))
             "devices.openBuild" -> openBuild(p.str("build"), p["device"]?.jsonPrimitive?.content)

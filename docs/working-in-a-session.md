@@ -524,8 +524,12 @@ video with `ffmpeg`. Without that program, or with an older app, you see separat
 which move less smoothly and use more data.
 
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
-When you use the mouse, touch the screen or type, the agent waits. Give control back to let it
-continue right away, or leave the controls alone for 30 seconds.
+Press **Take over** to control it. If another window has control, you can still watch. Press
+**Give back** in that window, then try again on your phone.
+
+The agent waits until you press **Give back** or the desktop stream ends. After you reconnect,
+you may need to take over again. On older servers, the agent can also continue
+after 30 seconds without input.
 
 After **Take over**, press **Paste text on desktop** or use Ctrl+V (Cmd+V on Mac) with the
 desktop keyboard focused. On the phone, paste from your keyboard.
