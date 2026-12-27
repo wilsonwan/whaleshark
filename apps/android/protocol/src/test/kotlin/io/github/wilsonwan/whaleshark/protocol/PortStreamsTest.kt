@@ -174,7 +174,7 @@ class PortStreamsTest {
         val reading = async { thrown<PortClosedException> { stream.read() } }
         runCurrent()
         told("""{"type":"reset","stream":2}""")
-        reading.await()
+        assertFalse(reading.await().connectionEnded)
         thrown<PortClosedException> { stream.write(byteArrayOf(1)) }
         stream.close()
         assertEquals(1, controls.count { "reset" in it })
@@ -209,9 +209,14 @@ class PortStreamsTest {
         val stream = opened()
         val opening = async { thrown<PortClosedException> { streams.open("s", 1) } }
         runCurrent()
+        val reading =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                thrown<PortClosedException> { stream.read() }
+            }
         streams.close()
-        thrown<PortClosedException> { stream.read() }
-        opening.await()
+        assertTrue(reading.await().connectionEnded)
+        assertTrue(thrown<PortClosedException> { stream.write(byteArrayOf(1)) }.connectionEnded)
+        assertTrue(opening.await().connectionEnded)
         thrown<PortClosedException> { streams.open("s", 1) }
         assertEquals(2, controls.size)
     }
