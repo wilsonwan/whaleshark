@@ -157,6 +157,7 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
 - It goes on when you open another page, leave the app or lock the phone. The lock screen has the same
   buttons, and never shows what is read.
 - It pauses for a call and for the sound of another app.
+- It stays paused while you dictate. When you finish, press **Go on reading** to continue.
 - Code is left out, unless you turn off **Skip code blocks** in the settings.
 
 ## Answer the agent

@@ -337,12 +337,29 @@ class VoiceConversationTest {
                         override suspend fun close() = Unit
                     }
             }
-        player.read(ReadTarget("desk", "s", "a1")) { Prepared(listOf("Hello."), voice) }
+        player.read(ReadTarget("desk", "s", "a1")) { Prepared(listOf("Hello.", "Next."), voice) }
         t.run()
         assertEquals(ReadingPhase.PLAYING, player.phase)
         t.conversation.start()
         t.run()
         assertEquals(ReadingPhase.PAUSED, player.phase)
+        player.resume()
+        player.forward()
+        t.run()
+        assertEquals(ReadingPhase.PAUSED, player.phase)
+        assertTrue(speakers.paused)
+        assertEquals(0, player.part)
+        player.back()
+        t.run()
+        assertEquals(1, speakers.played.size)
+        t.conversation.end()
+        t.run()
+        t.fake.ended()
+        t.run()
+        assertEquals(ReadingPhase.PAUSED, player.phase)
+        player.resume()
+        assertEquals(ReadingPhase.PLAYING, player.phase)
+        assertFalse(speakers.paused)
     }
 
     @Test

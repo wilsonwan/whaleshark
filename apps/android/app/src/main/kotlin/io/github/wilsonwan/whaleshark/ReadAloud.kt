@@ -38,6 +38,7 @@ internal class ReadAloud(
     scope: CoroutineScope,
 ) {
     init {
+        player.dictating = { listens }
         scope.launch {
             snapshotFlow { player.phase }
                 .collectLatest { phase ->
