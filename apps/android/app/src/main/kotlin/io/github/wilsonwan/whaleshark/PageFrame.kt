@@ -182,9 +182,10 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
     }
 
     /** Draws what the page shows now. */
-    fun picture(): Bitmap? {
+    fun picture(background: Int = Color.TRANSPARENT): Bitmap? {
         val page = view?.takeIf { it.width > 0 && it.height > 0 } ?: return null
         val picture = createBitmap(page.width, page.height)
+        picture.eraseColor(background)
         val canvas = Canvas(picture)
         canvas.translate(-page.scrollX.toFloat(), -page.scrollY.toFloat())
         page.draw(canvas)

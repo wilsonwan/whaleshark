@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -21,17 +23,22 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +47,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.ProofPicture
 import io.github.wilsonwan.whaleshark.protocol.ProofShows
+import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import kotlinx.coroutines.withContext
 
 private val mostNotes = 180.dp
@@ -226,28 +234,68 @@ private fun ColumnScope.PrototypeReview(review: ProofReview, shows: ProofShows.P
     }
     val frame = visual.frame
     val shown = frame != null && visual.state == VisualState.SHOWN
+    val background = LocalLookColors.current.sheet.toArgb()
+    val viewport = review.prototypeSize
     ProofStage(
-        size = null,
+        size = viewport,
         review.proof.title,
-        if (review.marking) review.pins { it.view == review.view } else emptyList(),
+        if (review.marking && shown && !visual.moving) review.prototypePins(frame, background)
+        else emptyList(),
         stage,
         zooms = false,
         mark =
             if (!review.marking || !shown || review.sending) null
             else
                 { x, y ->
-                    review.start(ProofNote(x, y, ""), frame.picture()) { frame.elementAt(x, y) }
+                    review.start(ProofNote(x, y, ""), frame.picture(background)) {
+                        frame.elementAt(x, y)
+                    }
                 },
     ) {
-        Box(it) {
+        BoxWithConstraints(it, contentAlignment = Alignment.Center) {
+            val page =
+                if (viewport == null) Modifier.fillMaxSize()
+                else
+                    with(LocalDensity.current) {
+                        Modifier.requiredSize(viewport.width.toDp(), viewport.height.toDp())
+                            .scale(constraints.maxWidth.toFloat() / viewport.width)
+                    }
             LiveFrame(
                 frame,
-                Modifier.fillMaxSize(),
+                page,
                 visual.title,
                 LocalQuotes.current.takeUnless { review.marking },
             )
             Waiting(shown)
         }
+    }
+}
+
+@Composable
+private fun ProofReview.prototypePins(frame: PageFrame, background: Int): List<StagePin> {
+    val mark = latestPrototypeMark
+    val previous = remember(frame) { mark }
+    return key(frame, mark?.still, background) {
+        val matching by
+            produceState(emptyList<Marked>(), notes) {
+                if (mark == null) return@produceState
+                val current =
+                    if (mark === previous) frame.picture(background) ?: return@produceState
+                    else null
+                value =
+                    withContext(machine.worker) {
+                        val file =
+                            current?.let(::stillOf)
+                                ?: mark.still?.await()
+                                ?: return@withContext emptyList()
+                        notes
+                            .map { it.mark }
+                            .filter {
+                                it.view == mark.view && file.contentEquals(it.still?.await())
+                            }
+                    }
+            }
+        pins { it in matching }
     }
 }
 

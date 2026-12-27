@@ -456,9 +456,7 @@ class ProofReviewTest : ConversationFixture() {
         assertFalse(speakers.turn.has)
     }
 
-    @Test
-    @Config(shadows = [ShadowNativeHardwareRenderer::class])
-    fun aPrototypeIsTriedOrMarked() = runTest {
+    private suspend fun TestScope.startPrototype(): FakeMachine {
         val item = proof {
             put("kind", "prototype")
             put("page", "chart")
@@ -468,6 +466,13 @@ class ProofReviewTest : ConversationFixture() {
         repeat(3) { settle() }
         look()
         until { PageCalls.loaded.isNotEmpty() }
+        return fake
+    }
+
+    @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
+    fun aPrototypeIsTriedOrMarked() = runTest {
+        val fake = startPrototype()
         assertEquals(0, count("proof-touch"))
         tag("proof-mark").performClick()
         until { canMark() }
@@ -497,6 +502,8 @@ class ProofReviewTest : ConversationFixture() {
         tag("proof-touch").performTouchInput { click(center / 2f) }
         pass(400)
         write("Second slide")
+        tag("proof-pin-1").assertDoesNotExist()
+        tag("proof-pin-2").assertExists()
         tag("proof-try").performClick()
         repeat(3) { settle() }
         assertEquals(0, count("proof-pin-1") + count("proof-touch"))
@@ -531,6 +538,100 @@ class ProofReviewTest : ConversationFixture() {
             text,
             text.contains("(on the button “Connect”, 50% from the left and 50% from the top)"),
         )
+    }
+
+    @Test
+    fun addingAnotherNoteOnTheSamePrototypeKeepsBothPins() = runTest {
+        startPrototype()
+        tag("proof-mark").performClick()
+        until { canMark() }
+        val page = compose.activity.window.decorView.webViews().single { it.isShown }
+        val size = page.measuredWidth to page.measuredHeight
+        press(0.5f, 0.25f)
+        write("Move this down")
+        assertEquals(size, page.measuredWidth to page.measuredHeight)
+        press(0.5f, 0.75f)
+        write("Make this larger")
+        tag("proof-pin-2").assertExists()
+        tag("proof-pin-1").assertExists()
+    }
+
+    @Test
+    fun aReloadedPrototypeShowsOnlyPinsOnItsCurrentScreen() = runTest {
+        startPrototype()
+        tag("proof-mark").performClick()
+        press(0.5f, 0.25f)
+        write("First screen")
+        val page = compose.activity.window.decorView.webViews().single { it.isShown }
+        compose.runOnUiThread { page.foreground = ColorDrawable(Color.BLUE) }
+        press(0.5f, 0.75f)
+        write("Second screen")
+        tag("proof-pin-2").assertExists()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        until { count("proof-review") == 0 }
+        sessions.selected.value = null
+        until { sessions.visuals == null }
+        sessions.selected.value = "s"
+        until { sessions.visuals != null && count("proof-pairing") == 1 }
+        look()
+        until { canMark() }
+        assertNotSame(page, compose.activity.window.decorView.webViews().single { it.isShown })
+        tag("proof-pin-2").assertDoesNotExist()
+        until { count("proof-pin-1") == 1 }
+    }
+
+    @Test
+    fun reopeningAPrototypeKeepsTheLastCaptureAfterCancelling() = runTest {
+        startPrototype()
+        val page = PageCalls.loaded.last()
+        compose.runOnUiThread { page.foreground = ColorDrawable(Color.RED) }
+        tag("proof-mark").performClick()
+        press(0.5f, 0.5f)
+        write("Make this lighter")
+        compose.runOnUiThread { page.foreground = ColorDrawable(Color.BLUE) }
+        press(0.5f, 0.75f)
+        tag("proof-cancel").performClick()
+        pass(400)
+        tag("proof-pin-1").assertDoesNotExist()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        until { count("proof-review") == 0 }
+        look()
+        until { canMark() }
+        tag("proof-note-1").assertExists()
+        tag("proof-pin-1").assertDoesNotExist()
+    }
+
+    @Test
+    fun reachingTheNoteLimitKeepsThePrototypePins() = runTest {
+        startPrototype()
+        tag("proof-mark").performClick()
+        until { canMark() }
+        val page = compose.activity.window.decorView.webViews().single { it.isShown }
+        compose.runOnUiThread { page.foreground = ColorDrawable(Color.RED) }
+        repeat(10) {
+            if (it == 9) compose.runOnUiThread { page.foreground = ColorDrawable(Color.BLUE) }
+            press(0.1f + it % 2 * 0.8f, 0.1f + it / 2 * 0.2f)
+            write("Note $it")
+        }
+        tag("proof-pin-10").assertExists()
+        press(0.5f, 0.5f)
+        compose.onNodeWithText("10 notes fit in one message.").assertExists()
+        tag("proof-pin-10").assertExists()
+        tag("proof-pin-9").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "night")
+    fun aTransparentPrototypeKeepsItsDarkBackground() = runTest {
+        val fake = startPrototype()
+        tag("proof-mark").performClick()
+        press(0.5f, 0.5f)
+        write("Make this lighter")
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        val bytes = fake.uploaded.single()
+        val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertTrue(Color.red(picture.getPixel(5, 5)) < 128)
     }
 
     @Test
