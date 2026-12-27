@@ -63,7 +63,7 @@ export interface Choices {
   lasts: GuestLinkLasts;
 }
 
-export type Made = { address: string; name: string };
+export type Made = { hub: string; id: string; address: string; name: string };
 export type Answer<T> = { value: T } | { problem: string };
 
 interface Followed extends GuestComputer {
@@ -256,7 +256,8 @@ export function createGuestLinks({ hub, machines, onMachines }: GuestLinksOption
       const params = { session: whole.id, name, scope, lasts };
       const lent = await lend(computer, params);
       if ("problem" in lent) return lent;
-      const made = await ask(usedHub(), "guests.make", {
+      const hubId = usedHub();
+      const made = await ask(hubId, "guests.make", {
         ...params,
         suggest: false,
         files: false,
@@ -266,7 +267,7 @@ export function createGuestLinks({ hub, machines, onMachines }: GuestLinksOption
         giveUp(lent.value);
         return made;
       }
-      return { value: { address: made.value.address, name } };
+      return { value: { hub: hubId!, id: made.value.link.id, address: made.value.address, name } };
     },
 
     /** A new link for the same guest, whose old one ends. */
@@ -277,7 +278,8 @@ export function createGuestLinks({ hub, machines, onMachines }: GuestLinksOption
         ? await lend(computer, { session, name, scope, lasts, renews: from.loan })
         : { value: undefined };
       if ("problem" in lent) return lent;
-      const made = await ask(usedHub(), "guests.renew", {
+      const hubId = usedHub();
+      const made = await ask(hubId, "guests.renew", {
         link: link.id,
         ...(lent.value && { loan: lent.value.loan }),
       });
@@ -285,7 +287,7 @@ export function createGuestLinks({ hub, machines, onMachines }: GuestLinksOption
         giveUp(lent.value);
         return made;
       }
-      return { value: { address: made.value.address, name } };
+      return { value: { hub: hubId!, id: made.value.link.id, address: made.value.address, name } };
     },
 
     takeBack: ({ link, loan, computer }: Guest): Promise<Answer<object>> =>

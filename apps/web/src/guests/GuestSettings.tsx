@@ -103,19 +103,15 @@ export function GuestSettings() {
         )}
       />
       <HubRow title="Tailscale" detail={status} />
-      {state.on ? (
-        <>
-          {state.outside ? (
-            <Outside
-              count={picture.guests.length}
-              outside={state.outside}
-              name={nameOf(used) ?? "the hub"}
-              {...access}
-            />
-          ) : null}
-          <All now={now} />
-        </>
+      {state.on && state.outside ? (
+        <Outside
+          count={picture.guests.length}
+          outside={state.outside}
+          name={nameOf(used) ?? "the hub"}
+          {...access}
+        />
       ) : null}
+      <All now={now} guests={state.on ? picture.guests : []} />
     </SettingsGroup>
   );
 }
@@ -260,16 +256,15 @@ function Way({
   );
 }
 
-function All({ now: { links, picture, nameOf } }: { now: GuestsNow }) {
+function All({ now: { links, nameOf }, guests }: { now: GuestsNow; guests: readonly Guest[] }) {
   const sessions = useSourceState()?.sessions;
-  if (!picture.guests.length) return null;
   const titleOf = ({ session, computer }: Guest) => {
     const row = sessions?.find(({ id }) => id === session);
     return row ? sessionTitle(row) : `A session on ${nameOf(computer) ?? "another computer"}`;
   };
   return (
-    <div className="flex flex-col gap-2 px-3.5 py-2">
-      <GuestList links={links} guests={picture.guests} titleOf={titleOf} />
+    <div className="flex flex-col gap-2 px-3.5 py-2 empty:hidden">
+      <GuestList links={links} guests={guests} titleOf={titleOf} />
     </div>
   );
 }

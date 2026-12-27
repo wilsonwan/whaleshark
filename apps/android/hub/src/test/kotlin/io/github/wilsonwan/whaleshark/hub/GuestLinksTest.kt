@@ -141,6 +141,22 @@ class GuestLinksTest {
         assertEquals(0, home.kiln.calls("lend").size + home.lamp.calls("lend").size)
     }
 
+    @Test
+    fun removalBeforeDisconnectEndsTheLinkEvenWhileTheSheetIsInTheBackground() = runTest {
+        val home = home()
+        val made = value(home.links.make(KILN, maren))
+        home.kiln.links = listOf(link(FIRST))
+        home.kiln.tell()
+        testScheduler.runCurrent()
+        home.kiln.links = emptyList()
+        home.kiln.tell()
+        testScheduler.runCurrent()
+        home.kiln.fake.drop()
+        testScheduler.runCurrent()
+        assertNull(home.picture.atHub)
+        assertTrue(made.ended.value)
+    }
+
     private fun params(from: String?) =
         """{"session":"s","name":"Maren","scope":"new","lasts":"day","suggest":false,${from.orEmpty()}"files":false}"""
 

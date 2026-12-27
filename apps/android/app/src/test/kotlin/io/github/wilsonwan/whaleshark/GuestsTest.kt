@@ -157,6 +157,27 @@ class GuestsTest : ShellFixture() {
         assertControls()
     }
 
+    private fun assertEnded() {
+        tag("made-link").assertDoesNotExist()
+        tag("made-copy").assertDoesNotExist()
+        tag("made-share").assertDoesNotExist()
+        text("This link has ended.").assertExists()
+    }
+
+    @Test
+    fun aLinkTakenBackElsewhereDisappearsFromTheOpenSheet() = runTest {
+        val fake = open()
+        share()
+        tag("share-name").performTextInput("Maren")
+        press("share-make")
+        links = listOf(link("Maren"))
+        tells(fake)
+        tag("made-link").assertTextContains("#$FIRST.word", substring = true)
+        links = listOf(link("Maren", SECOND))
+        tells(fake)
+        assertEnded()
+    }
+
     @Test
     fun aMadeLinkOutlivesTurningThePhone() = runTest {
         open()
@@ -251,9 +272,12 @@ class GuestsTest : ShellFixture() {
         tag("guest-$SECOND").assertDoesNotExist()
         press("guest-renew-$FIRST")
         tag("made-link").assertTextContains("#$SECOND.word", substring = true)
+        links = listOf(link("Maren", SECOND))
+        tells(fake)
         text("tap New link again").assertExists()
         links = emptyList()
         tells(fake)
+        assertEnded()
         text("Nobody can look in now.").assertExists()
         dismissSheet()
         tag("session-guests").assertDoesNotExist()
@@ -296,6 +320,39 @@ class GuestsTest : ShellFixture() {
         tells(fake)
         text("Update the server on shelf for Tailscale").assertExists()
         tag("guests-sign-out").assertDoesNotExist()
+    }
+
+    private suspend fun TestScope.renewInSettings(): FakeMachine {
+        links = listOf(link("Maren"))
+        val fake = open()
+        openSettings("hub-guests")
+        flush()
+        press("guest-renew-$FIRST")
+        links = listOf(link("Maren", SECOND))
+        tells(fake)
+        tag("made-link").assertTextContains("#$SECOND.word", substring = true)
+        return fake
+    }
+
+    @Test
+    fun settingsShowWhenTheLastRenewedLinkEnds() = runTest {
+        val fake = renewInSettings()
+        links = emptyList()
+        tells(fake)
+        assertEnded()
+    }
+
+    @Test
+    fun switchingOffElsewhereEndsTheRenewedLinkInSettings() = runTest {
+        val fake = renewInSettings()
+        on = false
+        tells(fake)
+        assertEnded()
+        tag("guest-$SECOND").assertDoesNotExist()
+        tag("guests-to-here").assertDoesNotExist()
+        links = emptyList()
+        tells(fake)
+        assertEnded()
     }
 
     @Test

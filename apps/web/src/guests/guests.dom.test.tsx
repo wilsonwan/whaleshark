@@ -77,6 +77,26 @@ test("makes a link from the menu of a row with a name and one press, and shows i
   await waitFor(() => expect(screen.queryByText(/#made-up-secret$/)).toBeNull());
 });
 
+test("a link taken back elsewhere disappears from the open dialog", async () => {
+  const { user, hub, computers } = await openSessions();
+  const dialog = await shareDialog("Plan 1");
+  await user.type(dialog.getByRole("combobox", { name: "Who is it for?" }), "Maren");
+  await user.click(dialog.getByRole("button", { name: "Make link" }));
+  const made = within(await screen.findByRole("dialog", { name: "Link for Maren" }));
+  expect(made.getByText(/#made-up-secret$/)).toBeTruthy();
+  await act(async () => computers[0]!.disconnect());
+  expect(made.getByRole("button", { name: "Copy" })).toBeTruthy();
+  await act(async () => computers[0]!.connect([guestsFeature]));
+  await act(flush);
+  act(() => {
+    hub.tell({ links: [hub.linkOf(plain, "Maren")] });
+    computers[0]!.disconnect();
+  });
+  expect(made.queryByText(/#made-up-secret$/)).toBeNull();
+  expect(made.queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(made.getByText("This link has ended.")).toBeTruthy();
+});
+
 test("a link without a name is not made", async () => {
   const { user, computers } = await openSessions();
   const dialog = await shareDialog("Plan 1");
@@ -156,6 +176,10 @@ test("the head of a session lists its guests, and takes a link back at once", as
   await waitFor(() => expect(list.queryByText("Maren")).toBeNull());
   await user.click(list.getByRole("button", { name: "New link for Iven" }));
   expect(await list.findByText(/#made-up-secret$/)).toBeTruthy();
+  await act(async () => hub.tell({ links: [] }));
+  expect(list.queryByText(/#made-up-secret$/)).toBeNull();
+  expect(list.queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(list.getByText("This link has ended.")).toBeTruthy();
 });
 
 test("the row and the head say when somebody watches now", async () => {
@@ -194,6 +218,32 @@ async function openSettings(outside: Partial<GuestsOutside> = {}, features?: str
   await app.user.click(app.page.getByRole("button", { name: "Guest links" }));
   return { ...app, hub: hub! };
 }
+
+async function renewInSettings() {
+  const { user, page, hub } = await openSettings();
+  await act(async () => hub.tell({ links: [hub.linkOf(plain, "Maren")] }));
+  await user.click(page.getByRole("button", { name: "New link for Maren" }));
+  expect(await page.findByText(/#made-up-secret$/)).toBeTruthy();
+  return { page, hub };
+}
+
+test("settings keep the ended message when the last renewed link is taken back", async () => {
+  const { page, hub } = await renewInSettings();
+  await act(async () => hub.tell({ links: [] }));
+  expect(page.getByText("This link has ended.")).toBeTruthy();
+});
+
+test("switching off elsewhere ends the renewed link in settings", async () => {
+  const { page, hub } = await renewInSettings();
+  await act(async () => hub.tell({ on: false }));
+  expect(page.getByText("This link has ended.")).toBeTruthy();
+  expect(page.queryByRole("button", { name: "New link for Maren" })).toBeNull();
+  expect(page.queryByRole("radiogroup", { name: "Who can open them" })).toBeNull();
+  await act(async () => hub.tell({ links: [] }));
+  expect(page.queryByText(/#made-up-secret$/)).toBeNull();
+  expect(page.queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(page.getByText("This link has ended.")).toBeTruthy();
+});
 
 test("shows nothing but the switch while guest links are off", async () => {
   const { user, page, hub } = await openSettings();
