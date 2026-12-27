@@ -87,13 +87,22 @@ export class PiSteering {
 
   cleared(data: unknown) {
     const current = this.#current;
-    return (
-      !current ||
-      (current.queued &&
-        fields(data) &&
-        Array.isArray(data.steering) &&
-        contains(data.steering, current.message))
-    );
+    if (!current) return true;
+    if (
+      !current.queued ||
+      !fields(data) ||
+      !Array.isArray(data.steering) ||
+      !contains(data.steering, current.message)
+    )
+      return false;
+    this.#release();
+    return true;
+  }
+
+  #release() {
+    const { key } = this.#current!;
+    this.#current = undefined;
+    this.#output.report({ type: "message-pending", key, pending: false });
   }
 
   flush() {
@@ -126,6 +135,8 @@ export class PiSteering {
             };
             return input;
           },
+          undefined,
+          () => this.#output.report({ type: "message-pending", key, pending: true }),
         );
         return;
       } catch (error) {
@@ -145,7 +156,7 @@ export class PiSteering {
     if (!current) return;
     if (!record.success) {
       this.#output.log(piError(record.error, this.#output.clean, "Pi refused the steer."));
-      this.#current = undefined;
+      this.#release();
     } else if (fields(record.data) && record.data.disposition === "handled") this.#taken();
     else {
       current.queued = true;

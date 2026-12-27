@@ -283,6 +283,8 @@ test("images are paths only, with no empty text block, and unavailable attachmen
 function steering() {
   const prepared: string[] = [];
   const refused: string[] = [];
+  const pending = new Set<string>();
+  const held: string[] = [];
   const taken: string[] = [];
   const ends: string[] = [];
   const writes: {
@@ -298,16 +300,24 @@ function steering() {
       prepared.push(m.key);
       return [];
     },
-    send: async (turn, id) => {
+    send: (turn, id, _input, beforeWrite) => {
+      beforeWrite();
       expect(turn).toBe("turn");
       return new Promise((resolve, reject) => writes.push({ id, resolve, reject }));
     },
+    pending: (key, value) => {
+      if (value) pending.add(key);
+      else pending.delete(key);
+    },
     taken: (key) => taken.push(key),
-    end: (event) => ends.push(event.outcome),
+    end: (event) => {
+      held.push(...pending);
+      ends.push(event.outcome);
+    },
     refused: (key) => refused.push(key),
     failed: () => ends.push("failed"),
   });
-  return { steers, taken, ends, writes, refused, prepared };
+  return { steers, pending, held, taken, ends, writes, refused, prepared };
 }
 const soon = { interval: 1 };
 describe("steering", () => {
@@ -326,6 +336,23 @@ describe("steering", () => {
     expect(prepared).toEqual(["first"]);
     expect(writes).toHaveLength(1);
   });
+
+  test.each(["before", "after"])(
+    "a refusal %s interrupted completion leaves no held message",
+    async (order) => {
+      const { steers, pending, held, ends, writes } = steering();
+      steers.start("turn");
+      steers.add("a", "correction", []);
+      await vi.waitFor(() => expect(writes).toHaveLength(1), soon);
+      expect([...pending]).toEqual(["a"]);
+      steers.stop();
+      if (order === "after") steers.end({ outcome: "interrupted" });
+      writes[0]!.reject(new CodexAnswerError("too late"));
+      if (order === "before") steers.end({ outcome: "interrupted" });
+      await vi.waitFor(() => expect(ends).toEqual(["interrupted"]), soon);
+      expect(held).toEqual([]);
+    },
+  );
   test("holds twenty until the id, writes serially, and takes identical messages once before replies", async () => {
     const { steers, taken, ends, writes } = steering();
     for (let i = 0; i < 21; i++) steers.add(String(i), "same", []);
@@ -349,12 +376,13 @@ describe("steering", () => {
     expect(taken).toEqual([...Array.from({ length: 20 }, (_, i) => String(i)), "new"]);
   });
   test.each(["wrong", "refused", "stop"])("resolves an end racing a %s reply", async (mode) => {
-    const { steers, taken, ends, writes } = steering();
+    const { steers, pending, taken, ends, writes } = steering();
     steers.start("turn");
     steers.add("a", "bad", []);
     steers.add("b", "good", []);
     steers.add("c", "later", []);
     await vi.waitFor(() => expect(writes).toHaveLength(1), soon);
+    expect([...pending]).toEqual(["b"]);
     if (mode === "stop") steers.stop();
     steers.end({ outcome: mode === "stop" ? "interrupted" : "done" });
     if (mode !== "stop") expect(ends).toEqual([]);
@@ -363,6 +391,7 @@ describe("steering", () => {
     else write.resolve({ turnId: mode === "wrong" ? "other" : "turn" });
     const outcome = { wrong: "failed", refused: "done", stop: "interrupted" }[mode];
     await vi.waitFor(() => expect(ends).toEqual([outcome]), soon);
+    expect([...pending]).toEqual(mode === "refused" ? [] : ["b"]);
     expect(writes).toHaveLength(1);
     expect(taken).toEqual([]);
   });

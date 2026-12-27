@@ -409,7 +409,7 @@ class CodexSession implements AdapterSession {
     );
     this.#rpc = new CodexRpc({
       clean: open.clean,
-      write: (text) => this.#agent?.write(text),
+      write: (text, beforeWrite) => this.#agent?.write(text, undefined, beforeWrite),
       unreadBytes: () => this.#agent?.stdin.writableLength ?? 0,
       onRequest: (id, method, params) =>
         !!this.#failure || this.#over || this.#mapping.request(id, method, params),
@@ -477,13 +477,15 @@ class CodexSession implements AdapterSession {
       validateSkills: (text) => this.#validateSkills(text),
       input: ({ text, attachments, context }) =>
         codexInput(text, attachments, this.#paths, turn.model, context),
-      send: (expectedTurnId, clientUserMessageId, input) =>
-        this.#request("turn/steer", {
-          threadId: this.#thread,
-          expectedTurnId,
-          clientUserMessageId,
-          input,
-        }),
+      send: (expectedTurnId, clientUserMessageId, input, beforeWrite) =>
+        this.#rpc.request(
+          "turn/steer",
+          { threadId: this.#thread, expectedTurnId, clientUserMessageId, input },
+          requestTimeoutMs,
+          undefined,
+          beforeWrite,
+        ),
+      pending: (key, pending) => this.#report({ type: "message-pending", key, pending }),
       taken: (key) => this.#report({ type: "message-taken", key }),
       end: (event) => this.#report({ type: "turn-ended", ...event }),
       failed: () =>

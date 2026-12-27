@@ -15,6 +15,7 @@ import type { Answer } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AdapterEvent, AdapterOpenOptions, AdapterSession } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
+import { AgentProcess } from "./agent-process.ts";
 import { serverApp } from "./app.ts";
 import {
   checkTimeoutMs,
@@ -447,6 +448,26 @@ describe("open", () => {
       { type: "background-files", running: true },
       { type: "background-files", running: false },
     ]);
+  });
+
+  test("a steer sent after Codex input closes never becomes pending", async () => {
+    const writes = vi.spyOn(AgentProcess.prototype, "write");
+    try {
+      const { session, events, raw } = await open(harness(), { FAKE_RUNNING_CHANGE: "1" });
+      await session.startTurn("hi", []);
+      await vi.waitFor(
+        () => expect(events.some((e) => e.type === "turn-accepted")).toBe(true),
+        wait,
+      );
+      const process = writes.mock.contexts.at(-1) as AgentProcess;
+      process.stdin.end();
+      session.steer("key", "correction", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("exited"), wait);
+      expect(raw.some((line) => line.includes("turn/steer"))).toBe(true);
+      expect(events.some((e) => e.type === "message-pending")).toBe(false);
+    } finally {
+      writes.mockRestore();
+    }
   });
 
   test("an interrupt protects files and closes Codex after unsupported cleanup", async () => {

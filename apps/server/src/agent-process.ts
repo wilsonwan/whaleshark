@@ -248,10 +248,11 @@ export class AgentProcess {
   }
 
   /** Reports a skipped write if the process has ended or its input is closed. */
-  write(text: string, written?: AgentWriteCallback): void {
+  write(text: string, written?: AgentWriteCallback, beforeWrite?: () => void): void {
     const stdin = this.#child.stdin;
     if (this.#hasEnded || !stdin || stdin.destroyed || stdin.writableEnded)
       return written?.("skipped");
+    beforeWrite?.();
     stdin.write(text, written && ((error) => written(error ? "failed" : "written")));
   }
 

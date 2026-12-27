@@ -370,6 +370,7 @@ test("the completion itself can identify a limit and a deferred steer preserves 
       sent(id);
       return pending;
     },
+    pending: () => {},
     taken: () => {},
     end: ended,
     failed: () => {

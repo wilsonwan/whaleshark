@@ -610,6 +610,10 @@ describe("steering", () => {
     expect(await ended(run)).toEqual({ type: "turn-ended", outcome: "interrupted" });
     const answer = controlResponses(run).find((response) => "still_queued" in response);
     expect(answer).toEqual({ still_queued: [], cancelled: [expect.any(String)] });
+    expect(ofType(run, "message-pending")).toEqual([
+      { type: "message-pending", key: "k1", pending: true },
+      { type: "message-pending", key: "k1", pending: false },
+    ]);
     expect(interruptOptions).toEqual({ cancelQueued: true });
 
     const since = run.events.length;
@@ -631,6 +635,9 @@ describe("steering", () => {
       still_queued: [expect.any(String)],
       cancelled: [],
     });
+    expect(ofType(run, "message-pending")).toEqual([
+      { type: "message-pending", key: "k1", pending: true },
+    ]);
     expect(run.events.slice(-2)).toEqual([
       { type: "turn-ended", outcome: "interrupted" },
       expect.objectContaining({ type: "exited" }),

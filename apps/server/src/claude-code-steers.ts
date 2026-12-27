@@ -56,8 +56,10 @@ export class HandedSteers {
     return first?.[1].isCompactCommand ? this.taken([first[0]])[0] : undefined;
   }
 
-  delete(uuid: string): void {
+  delete(uuid: string): string | undefined {
+    const key = this.#steers.get(uuid)?.key;
     this.#steers.delete(uuid);
+    return key;
   }
 
   clear(): void {
