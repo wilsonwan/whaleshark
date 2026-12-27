@@ -83,7 +83,7 @@ export class ClaudeCodeUsage {
   result(
     message: Readonly<Record<string, unknown>>,
     sink: { report(event: AdapterEvent): void; drop(reason: string): void },
-    late = false,
+    kind: "turn" | "late" | "baseline" = "turn",
   ): void {
     const models = message.modelUsage;
     if (models === undefined && message.total_cost_usd === undefined) return;
@@ -115,6 +115,10 @@ export class ClaudeCodeUsage {
         return sink.drop("invalid Claude Code thinking count");
       if (nonzero(delta)) parts.push({ model, ...delta });
     }
+    if (kind === "baseline") {
+      this.#previous = current;
+      return;
+    }
     if (empty) return;
     const now = units(current.cost);
     const before = this.#previous ? units(this.#previous.cost) : now;
@@ -139,7 +143,7 @@ export class ClaudeCodeUsage {
         type: "usage",
         ...part,
         cost: Number(part.cost),
-        ...(late && { late: true }),
+        ...(kind === "late" && { late: true }),
         ...(totalsOnly && { totalsOnly: true }),
         ...(index + 1 === parts.length ? { totals: current } : { more: true }),
       });
