@@ -1,6 +1,7 @@
-import type { ColourTheme } from "@whaleshark/protocol";
+import type { ColourTheme as SavedTheme } from "@whaleshark/protocol";
 import css from "./tokens.css?raw";
 
+export type ColourTheme = SavedTheme & { terminal?: (string | null)[] };
 type Scheme = ColourTheme["scheme"];
 type Themes = Record<Scheme, string> & { own: Map<string, ColourTheme> };
 export const fields = ["background", "surface", "text", "accent", "border"] as const;
@@ -102,6 +103,28 @@ function adjust(value: string, towards: string, passes: (hex: string) => boolean
 
 const black = originals.dark["--paper-black-background"]!;
 const white = originals.light["--bg-sheet"]!;
+
+const ansi = Object.keys(originals.light).filter((key) => key.startsWith("--ansi-"));
+export const terminalNames = ansi.map((key) =>
+  key.slice(7).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+);
+
+function terminalInk(value: string, background: string) {
+  const level = luminance(background);
+  const ink = level >= 0.175 ? black : white;
+  const other = luminance(value);
+  if ((Math.max(level, other) + 0.05) / (Math.min(level, other) + 0.05) >= 4.5) return value;
+  return readable(value, ink, level);
+}
+
+export function terminalColours(theme: ColourTheme, background?: string) {
+  return Object.fromEntries(
+    ansi.map((key, index) => {
+      const value = theme.terminal?.[index] ?? mix(originals[theme.scheme][key]!, theme.text, 0.08);
+      return [terminalNames[index]!, background ? terminalInk(value, background) : value];
+    }),
+  );
+}
 
 export function derive(theme: ColourTheme) {
   const { scheme, border } = theme;

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,16 +15,24 @@ internal data class ColourTheme(
     val text: Int,
     val accent: Int,
     val border: Int,
+    val terminal: List<Int?> = emptyList(),
 ) {
-    val colors by lazy { WhalesharkColors(dark, derive(this)) }
+    val colors by lazy { WhalesharkColors(dark, derive(this), terminal) }
 }
 
 private val hex = Regex("#[a-fA-F0-9]{6}")
 
-internal fun readTheme(value: JsonElement): ColourTheme? {
+private fun JsonElement?.hexColour() =
+    (this as? JsonPrimitive)
+        ?.takeIf { it.isString }
+        ?.content
+        ?.takeIf(hex::matches)
+        ?.drop(1)
+        ?.toInt(16)
+
+internal fun readTheme(value: JsonElement, terminal: JsonElement? = null): ColourTheme? {
     if (value !is JsonObject || value.size != 7) return null
     fun word(key: String) = (value[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-    fun colour(key: String) = word(key)?.takeIf(hex::matches)?.drop(1)?.toInt(16)
     val name = word("name")?.trim() ?: return null
     if (name.length !in 1..64 || name.any(Char::isISOControl)) return null
     val dark =
@@ -35,11 +44,12 @@ internal fun readTheme(value: JsonElement): ColourTheme? {
     return ColourTheme(
         name,
         dark,
-        colour("background") ?: return null,
-        colour("surface") ?: return null,
-        colour("text") ?: return null,
-        colour("accent") ?: return null,
-        colour("border") ?: return null,
+        value["background"].hexColour() ?: return null,
+        value["surface"].hexColour() ?: return null,
+        value["text"].hexColour() ?: return null,
+        value["accent"].hexColour() ?: return null,
+        value["border"].hexColour() ?: return null,
+        (terminal as? JsonArray)?.takeIf { it.size == 16 }?.map { it.hexColour() }.orEmpty(),
     )
 }
 

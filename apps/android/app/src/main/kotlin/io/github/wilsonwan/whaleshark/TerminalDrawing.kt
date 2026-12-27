@@ -22,6 +22,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.TextUnit
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
+import io.github.wilsonwan.whaleshark.theme.RGB_BITS
+import io.github.wilsonwan.whaleshark.theme.color
+import io.github.wilsonwan.whaleshark.theme.terminalInk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -70,7 +73,10 @@ internal class TerminalLook(
     val selection: Color,
     /** The 16 colours that a program names by number. */
     val palette: List<Color>,
-)
+) {
+    val selectionText =
+        terminalInk(text.toArgb() and RGB_BITS, selection.toArgb() and RGB_BITS).color()
+}
 
 internal class TerminalActs(
     val tapped: () -> Unit,
@@ -200,7 +206,7 @@ private class ConnectBotDrawing(
             backgroundColor = look.ground,
             foregroundColor = look.text,
             selectionBackgroundColor = look.selection,
-            selectionForegroundColor = look.text,
+            selectionForegroundColor = look.selectionText,
             keyboardEnabled = typing,
             showSoftKeyboard = keyboard,
             focusRequester = focus,

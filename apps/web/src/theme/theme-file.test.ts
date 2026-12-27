@@ -55,3 +55,22 @@ test("short editor colours accept only fully opaque alpha", () => {
   expect(importTheme(source("#123f"))).toMatchObject({ surface: "#112233", text: "#ffffff" });
   expect(() => importTheme(source("#123e"))).toThrow("solid");
 });
+
+test("editor terminal colours survive export with gaps for missing or translucent colours", () => {
+  const theme = importTheme(
+    JSON.stringify({
+      colors: {
+        "editor.background": "#fff",
+        foreground: "#111",
+        "terminal.ansiRed": "#800",
+        "terminal.ansiBrightCyan": "#00ffff",
+        "terminal.ansiBlue": "#1234",
+      },
+    }),
+  );
+  expect(theme.terminal).toHaveLength(16);
+  expect(theme.terminal![1]).toBe("#880000");
+  expect(theme.terminal![4]).toBeNull();
+  expect(theme.terminal![14]).toBe("#00ffff");
+  expect(importTheme(exportTheme(theme))).toEqual(theme);
+});

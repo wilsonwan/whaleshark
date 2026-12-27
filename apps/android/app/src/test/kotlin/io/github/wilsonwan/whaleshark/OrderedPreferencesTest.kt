@@ -39,6 +39,10 @@ class OrderedPreferencesTest {
         val saved = app.getSharedPreferences("saved-settings", 0)
         saved
             .edit()
+            .putString(
+                "setting.colourTheme/bay/terminal",
+                """{"value":["#123456",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]}""",
+            )
             .putString("setting.theme.light", """{"value":"bay"}""")
             .putString("setting.theme.dark", """{"value":"Ember"}""")
             .putString(
@@ -49,6 +53,7 @@ class OrderedPreferencesTest {
         val phone = PhoneSettings(null, app)
         phone.load()
         assertEquals("Gull Bay", phone.colours.chosen(false).name)
+        assertEquals(0x123456, phone.colours[false].terminal.first())
         assertEquals("Ember", phone.colours.chosen(true).name)
         assertFalse(phone.colours[false].original)
         assertFalse("bay" in phone.colours.choices(true))
