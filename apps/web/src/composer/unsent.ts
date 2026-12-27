@@ -101,7 +101,8 @@ export function arrivedAs(message: Shown, written: Written) {
   if (!attempt && message.state !== "sent") return false;
   if (
     attempt &&
-    (attempt.queue.includes(written.id) ||
+    ((attempt.displayOnly && written.seq === undefined) ||
+      attempt.queue.includes(written.id) ||
       (written.seq !== undefined && written.seq <= attempt.seq))
   )
     return false;
@@ -172,11 +173,11 @@ class Unsent {
     };
   };
 
-  #notify() {
+  #notify(shown: readonly Shown[] = [...this.#sent, ...this.#messages]) {
     if (this.#taking && !this.#messages.some(({ key }) => key === this.#taking))
       this.#release(this.#taking);
     const waiting = this.waiting;
-    this.#shown = [...this.#sent, ...this.#messages];
+    this.#shown = shown;
     if (waiting !== this.#reported) {
       this.#reported = waiting;
       for (const report of unsentReporters) report(this.place.machine);
@@ -312,6 +313,16 @@ class Unsent {
     this.#update(key, { state: "waiting", at: Date.now(), attempt: undefined });
   }
 
+  retire(arrived: (message: Shown) => boolean) {
+    const remaining = this.#shown.filter((message) => {
+      const sendingQueued = message.state === "tried" && message.delivery === "queue";
+      return !(message.state === "sent" || sendingQueued) || !arrived(message);
+    });
+    if (remaining.length === this.#shown.length) return;
+    this.#sent = remaining.filter((message) => message.state === "sent");
+    this.#notify(remaining);
+  }
+
   #settle(message: UnsentMessage, outcome: Outcome<void>) {
     this.#waited.delete(message.key);
     const settled = this.#settled.get(message.key)?.settled;
@@ -319,10 +330,7 @@ class Unsent {
     if (outcome.ok && message.delivery !== "steer") {
       const sent = { ...message, state: "sent" as const };
       this.#sent = [...this.#sent, sent];
-      setTimeout(() => {
-        this.#sent = this.#sent.filter((row) => row !== sent);
-        this.#notify();
-      }, arrivalMs);
+      setTimeout(() => this.retire((row) => row === sent), arrivalMs);
     }
     if (outcome.ok) this.remove(message.key, false);
     if (settled) settled(outcome, message);
@@ -612,6 +620,8 @@ async function hasArrived(message: UnsentMessage, session: string, source: Sessi
   }
   if (queue.value.some((entry) => entry.id === message.key)) return true;
   const { items } = await source.fetchTimeline(session);
+  if (message.attempt !== "keyed" && message.attempt?.displayOnly)
+    return items.some((item) => item.kind === "user" && item.id === message.key);
   return items.some(
     (item) => item.kind === "user" && arrivedAs(message, { ...item, at: item.time }),
   );

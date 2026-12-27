@@ -265,7 +265,8 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 ## Steer, queue and stop
 
-You can write while the agent works. Here is what Send does by default.
+You can write while the agent works. **Stop** is available only while connected.
+Here is what Send does by default.
 
 | What you want                      | Desktop      | Phone                                      |
 | ---------------------------------- | ------------ | ------------------------------------------ |

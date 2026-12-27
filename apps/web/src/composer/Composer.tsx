@@ -4,7 +4,7 @@ import { AgentPicker } from "../agent-line";
 import { withNotes, joinExcerpts } from "./excerpts";
 import { HeldMessages, heldRows } from "./HeldMessages";
 import { tooLong } from "./length";
-import { useUnsent } from "./unsent";
+import { arrivedAs, useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
 import { Menu, MenuItem } from "../ui/Menu";
 import { ArrowRight, ArrowUp, ChevronDown, Clock, Square } from "lucide-react";
@@ -27,6 +27,7 @@ import { useCapabilities } from "../new-session/agents";
 import { agentRunning, openedSession } from "../sessions/current";
 import {
   mayHaveArrived,
+  ready,
   newKey,
   useConnection,
   useSource,
@@ -167,12 +168,16 @@ export function Composer({
   const queue = useQueue(session);
   const { entries } = queue;
   useLayoutEffect(() => {
+    if (held.length) unsent.retire((message) => entries.some((entry) => arrivedAs(message, entry)));
+  }, [unsent, held, entries]);
+  useLayoutEffect(() => {
     return unsent.observe((current) => {
       const seq = source.timelinePosition(id);
-      if (seq === undefined || current.queue.count !== entries.length) return undefined;
-      if (entries.length && (queue.failure || current.queue.version !== queue.version))
-        return undefined;
-      return { seq, queue: entries.map(({ id }) => id) };
+      if (seq === undefined) return undefined;
+      const displayOnly =
+        current.queue.count !== entries.length ||
+        (entries.length > 0 && (queue.failure !== null || current.queue.version !== queue.version));
+      return { seq, queue: entries.map(({ id }) => id), ...(displayOnly && { displayOnly }) };
     });
   }, [unsent, source, id, entries, queue.failure, queue.version]);
   const editNewest = useRef<(() => boolean) | null>(null);
@@ -438,7 +443,7 @@ export function Composer({
   };
 
   const sendable = !!message || chips.length > 0 || speaking;
-  const stoppable = running || below.length > 0;
+  const stoppable = ready(connection) && (running || below.length > 0);
   const stopLabel = below.length ? "Stop the agent and running subagents" : "Stop";
   const talks =
     !!startConversation &&
@@ -485,7 +490,8 @@ export function Composer({
   const [expanded, setExpanded] = useState<string>();
   const request = session.state === "needs-you" ? session.request.id : undefined;
   const local = heldRows(held, entries);
-  const total = entries.length + local.length;
+  const visible = queue.visible;
+  const total = visible.length + local.length;
   const folds =
     request !== undefined &&
     total > 0 &&
@@ -493,11 +499,11 @@ export function Composer({
     !queueBusy &&
     !heldBusy;
   const open = expanded === request;
-  const first = entries[0] ?? local[0];
+  const first = visible[0] ?? local[0];
   const waits =
-    entries.length && local.length
+    visible.length && local.length
       ? "agent and connection"
-      : entries.length
+      : visible.length
         ? "agent"
         : "connection";
 

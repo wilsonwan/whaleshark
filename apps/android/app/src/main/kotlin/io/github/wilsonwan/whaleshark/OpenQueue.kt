@@ -78,6 +78,7 @@ internal class OpenQueue(private val machine: MachineSessions) {
                 result = reply
                 (reply as? SessionResult.Success)?.let {
                     known = Known(source.owner, source.connection, it.value)
+                    machine.unsent.retireArrivals(id)
                     source.owner.followQueue(it.value)
                 }
             } else target?.takeIf { it.owner.id == id && it.current() }?.let(::read)

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { arrivedAs, fullText, useUnsent, type Shown } from "../composer";
 import { Markdown } from "../markdown";
 import { ready, useConnection } from "../sessions";
@@ -23,18 +23,27 @@ function useLate(messages: readonly Shown[]) {
   return messages.filter(({ at }) => at + showAfterMs <= now);
 }
 
+function inConversation(message: Shown, items: readonly TimelineItem[]) {
+  return items.some(
+    (item) => item.kind === "user" && arrivedAs(message, { ...item, at: item.time }),
+  );
+}
+
 /** The messages on their way to the agent that the conversation does not have yet. */
 export function useSendingMessages(
   session: string,
   machine: string,
   items: readonly TimelineItem[],
 ) {
-  const { messages } = useUnsent(session, machine);
+  const { unsent, messages } = useUnsent(session, machine);
+  useLayoutEffect(() => {
+    if (messages.length) unsent.retire((message) => inConversation(message, items));
+  }, [unsent, messages, items]);
   const away = messages.filter(
     (message) =>
       (message.state === "tried" || message.state === "sent") &&
       message.delivery !== "queue" &&
-      !items.some((item) => item.kind === "user" && arrivedAs(message, { ...item, at: item.time })),
+      !inConversation(message, items),
   );
   return useLate(away);
 }

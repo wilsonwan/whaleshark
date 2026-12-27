@@ -50,7 +50,8 @@ internal data class UnsentMessage(
     /** Whether the server has it as this. A server without keys gives it an id itself. */
     fun isAs(id: String, text: String, at: Long, attachments: List<Attachment>) =
         id == key ||
-            state != UnsentState.UNSURE &&
+            !sentWithKey &&
+                state != UnsentState.UNSURE &&
                 before?.contains(id) != true &&
                 text == this.text &&
                 at >= this.at - CLOCK_GAP &&

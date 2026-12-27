@@ -1,5 +1,5 @@
 import { maxSessionQueue } from "@whaleshark/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { connectionId, useConnection, useSource, type QueueEntry, type Session } from "../sessions";
 
 export interface Queue {
@@ -45,8 +45,31 @@ export function useQueue(session: Session) {
     [],
   );
   const reread = useCallback(() => setReads((count) => count + 1), []);
+  const current = session.queue.count > 0 && session.move?.step !== "done" ? queue : nothing;
+  const { entries } = current;
+  const [delivered, setDelivered] = useState<readonly string[]>([]);
+  useLayoutEffect(() => {
+    if (!entries.length) return;
+    const queued = new Set(entries.map((entry) => entry.id));
+    const check = (item: { id: string; kind: string }) => {
+      if (item.kind === "user" && queued.has(item.id))
+        setDelivered((ids) =>
+          ids.includes(item.id) ? ids : [...ids.filter((id) => queued.has(id)), item.id],
+        );
+    };
+    return source.subscribeTimeline(id, {
+      item: check,
+      held: ({ items }) => items.forEach(check),
+      reload: ({ items }) => items.forEach(check),
+    });
+  }, [source, id, entries]);
+  const visible = useMemo(
+    () => entries.filter(({ id }) => !delivered.includes(id)),
+    [entries, delivered],
+  );
   return {
-    ...(session.queue.count > 0 && session.move?.step !== "done" ? queue : nothing),
+    ...current,
+    visible,
     expect,
     reread,
   };

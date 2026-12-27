@@ -211,7 +211,7 @@ internal fun Composer(
                                 send(action, openNext)
                             }
                         )
-                    if (session.running && !stopping)
+                    if (connection != null && session.running && !stopping)
                         add(
                             Alternative(
                                 "Stop the agent",

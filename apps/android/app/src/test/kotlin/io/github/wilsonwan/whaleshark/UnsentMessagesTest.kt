@@ -1115,6 +1115,53 @@ class UnsentMessagesTest {
         assertTrue(message.isIn(item("changed by the server", 0).copy(id = "k")))
     }
 
+    @Test fun aQueuedMessageStaysGoneWhenTheQueueDrainsImmediately() = drainQueue(read = true)
+
+    @Test fun aMessageCanReachTheConversationBeforeTheQueueIsRead() = drainQueue(read = false)
+
+    @Test
+    fun aQueuedMessageCanArriveBeforeTheSendReply() = drainQueue(read = false, holdReply = true)
+
+    private fun drainQueue(read: Boolean, holdReply: Boolean = false) = runTest {
+        open()
+        machine.setQueue("s", emptyList())
+        rest()
+        write("later")
+        val reply = if (holdReply) machine.hold("sessions.send") else null
+        val reading = if (read) null else machine.hold("sessions.queue")
+        write("later", SendAction.QUEUE)
+        val key = checkNotNull(keys().last())
+        val queue = checkNotNull(owner.queue.entries(controls, checkNotNull(owner.connection)))
+        if (read) {
+            assertEquals(key, queue.single().id)
+            assertTrue(controls.held.rows(queue).isEmpty())
+        } else assertEquals(key, controls.held.rows(queue).single().key)
+        machine.setQueue("s", emptyList())
+        reading?.complete(Unit)
+        machine.publish(
+            "s",
+            buildJsonObject {
+                put("id", key)
+                put("seq", 2)
+                put("rev", 2)
+                put("time", System.currentTimeMillis())
+                put("kind", "user")
+                put("text", "later")
+            },
+        )
+        rest()
+        val items = checkNotNull(owner.timeline.value).snapshot.value.items
+        assertEquals(key, items.last().id)
+        if (reply != null) {
+            assertEquals(UnsentState.TRIED, held.single().state)
+            assertTrue(controls.held.rows(emptyList(), items).isEmpty())
+            reply.complete(Unit)
+            rest()
+        }
+        assertTrue(held.isEmpty())
+        assertTrue(controls.held.rows(emptyList()).isEmpty())
+    }
+
     @Test
     fun messagesGoOutInTheirOrderAndLaterOnesWaitForTheTurn() = runTest {
         open()
