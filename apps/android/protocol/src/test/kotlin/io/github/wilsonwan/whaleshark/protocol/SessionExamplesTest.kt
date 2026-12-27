@@ -698,6 +698,7 @@ class SessionExamplesTest {
                 else setupInput(p.str("run"), p.str("text"), "raw" in p)
             "agents.setupStop" -> setupStop(p.str("run"))
             "agents.setupRuns" -> setupRuns()
+            "agents.acp" -> acpRegistry()
             "agents.setupProviders" ->
                 if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
@@ -1218,6 +1219,7 @@ class SessionExamplesTest {
                 "agents.list",
                 "agents.setupStart",
                 "agents.setupRuns",
+                "agents.acp",
                 "agents.setupProviders",
                 "agents.setupInput",
                 "agents.setupStop",
@@ -1372,6 +1374,7 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is AcpResult -> compareFields(raw, result)
                     is PrivateFiles -> compareFields(raw["folder"], result)
                     is DeleteResult ->
                         assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)

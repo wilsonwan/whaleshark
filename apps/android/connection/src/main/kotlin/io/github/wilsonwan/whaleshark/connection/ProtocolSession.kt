@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
+import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
@@ -212,6 +213,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         START_ANEW,
         COMPUTER_USE,
         AGENT_UPDATES,
+        CUSTOM_ACP,
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
         Guests.FEATURE,

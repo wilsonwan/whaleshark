@@ -150,6 +150,7 @@ internal class MachineSessions(
     val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
     val agents = AgentList(this, clock)
+    val acp = AcpChanges(this)
     val setups = AgentSetups(this)
     val gitHub = GitHubSignIn(this)
     val clones = MachineClones(this)

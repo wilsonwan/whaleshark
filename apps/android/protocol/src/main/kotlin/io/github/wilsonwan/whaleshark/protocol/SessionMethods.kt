@@ -62,6 +62,7 @@ data class Agent(
     val mcpServers: Boolean? = null,
     /** Whether a session of it can have a side chat. */
     val sideChat: Boolean = false,
+    val acp: AcpDetails? = null,
 )
 
 data class StartedSession(val id: String, val data: EntityData.Session)
@@ -113,6 +114,7 @@ private fun readAgent(f: Fields): Agent {
         offers("stopSubagent"),
         caps?.optional("relayedServers", ::readBoolean),
         offers("sideChat"),
+        f.optional("acp", ::readAcp),
     )
 }
 
@@ -151,6 +153,7 @@ object SessionMethods {
     val readAloudNext = SessionMethod("readAloud.next", ::readReadPiece)
     val readAloudStop = SessionMethod("readAloud.stop") { Unit }
     val notifications = SessionMethod("notifications.subscribe", ::readStanding)
+    val acp = SessionMethod("agents.acp", ::readAcpResult)
     val setupStart = SessionMethod("agents.setupStart") { readSetupRun(it.fields("run")) }
     val setupProviders = SessionMethod("agents.setupProviders", ::readSetupProviders)
     val setupInput = SessionMethod("agents.setupInput") { Unit }
@@ -466,6 +469,7 @@ object SessionMethods {
                 restorePage,
                 agents,
                 setupStart,
+                acp,
                 setupProviders,
                 setupInput,
                 setupStop,

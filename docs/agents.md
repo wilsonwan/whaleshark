@@ -5,14 +5,22 @@ Pi, OpenCode, GitHub Copilot CLI and Grok Build. Each has its own account, price
 
 ## Add an ACP agent
 
-In **Settings**, open **Agents** and press **Add agent**. Choose the computer where you want
-it to run. Search the ACP registry, or choose **Use your own command**. Enter the program name
-or its full path. Put each argument on a separate line, without quotes. Enter secret environment
-variables as `NAME=value`, one per line.
+On a phone, open the side menu and choose **Agents** under **Manage**. On a computer,
+open **Settings**, then **Agents**. Press **Add agent** and choose the computer where it
+will run. Only connected computers that support this appear.
+
+Search the ACP registry, or choose **Use your own command**. Enter the program name
+or its full path. Put each argument on a separate line, without quotes.
+On a phone, press **Add variable** for each secret and enter its name and value separately.
+On a computer, enter secret variables as `NAME=value`, one per line.
 
 Check the command and any variables supplied by the registry before you press **Add**.
-The program runs with your access to that computer. Open the entry to sign in if needed.
-You can now choose it for a new session.
+The program runs with your access to that computer.
+On a phone you can leave the page and return to **Agents** to see the result. If the
+connection drops, check the list before trying again.
+
+Open the entry to sign in. On a phone, you can also press **Check again**, update the
+program or remove it here. Once it is ready, you can choose it for a new session.
 
 If the program has no recognised permission modes, **Auto** means it decides when to ask.
 A program that cannot reopen conversations needs a new session after it stops.

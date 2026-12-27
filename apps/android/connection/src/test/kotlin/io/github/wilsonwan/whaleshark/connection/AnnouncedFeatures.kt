@@ -37,6 +37,7 @@ internal val announcedFeatures =
         "start-anew",
         "computer-use",
         "agent-updates",
+        "custom-acp",
         "archive-after-merge",
         "reset-id",
         "guests",

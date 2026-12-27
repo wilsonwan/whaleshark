@@ -415,7 +415,7 @@ class ClientConnection(
                             CallException(
                                 CallFailure.Server(
                                     when {
-                                        pending.secret -> message.error.forSecret()
+                                        pending.secret -> message.error.forSecret(pending.method)
                                         pending.method in McpMethods.withSecret ->
                                             message.error.copy(
                                                 message = "The computer did not take it."
@@ -511,7 +511,7 @@ private fun cutToCodePoints(text: String, max: Int): String =
     if (text.codePointCount(0, text.length) <= max) text
     else text.substring(0, text.offsetByCodePoints(0, max))
 
-private fun ReplyError.forSecret(): ReplyError {
+private fun ReplyError.forSecret(method: String): ReplyError {
     val safe =
         when (code) {
             ErrorCodes.REQUEST_CLOSED,
@@ -519,5 +519,9 @@ private fun ReplyError.forSecret(): ReplyError {
             ErrorCodes.INVALID_PARAMS -> code
             else -> ErrorCodes.INTERNAL
         }
-    return ReplyError(safe, "The answer could not be sent.")
+    return ReplyError(
+        safe,
+        if (method == "agents.acp") "Could not add the agent. Check the command and variables."
+        else "The answer could not be sent.",
+    )
 }
