@@ -73,6 +73,23 @@ test("the summary lists the subagents of a session, the working ones first", asy
   );
 });
 
+test("a child and an independent task each appear once while the conversation keeps each run", async () => {
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("a"), session("b", { parent: "a", title: "Writer", state: "working" })],
+    timelines: { a: [{ ...finished, child: "b" }, run] },
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  const conversation = await screen.findByRole("region", { name: "Conversation" });
+  await within(conversation).findByText("Planner");
+  expect(listed()).toEqual(["Writer, Working", "Read the change, Running"]);
+  await user.click(within(await openMenu(user)).getByRole("menuitem", { name: "Subagents" }));
+  const view = await screen.findByRole("region", { name: "Subagents" });
+  await within(view).findByText("Reviewer");
+  expect(within(view).getAllByRole("article")).toHaveLength(2);
+});
+
 async function startList() {
   const app = start();
   await app.user.click(

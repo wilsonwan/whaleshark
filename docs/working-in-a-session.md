@@ -264,6 +264,9 @@ and the branch, the changes, the subagents, the pull requests and issues, how fu
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
 
+A subagent with its own session appears once in the summary and the **Subagents** panel. The
+conversation keeps a separate entry for each turn.
+
 If a Codex subagent keeps working after the reply, it appears in the background list. A server
 update waits for it to finish unless you choose **Update now**.
 

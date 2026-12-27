@@ -98,6 +98,7 @@ internal fun DirectorySnapshot.subagents(id: String): List<SessionRow> =
 /** Whether the item tells about a run of [child], which then has its own place in the list. */
 internal fun ItemContent.Subagent.tellsOf(child: SessionRow): Boolean {
     if (on != null) return false
+    if (this.child != null) return this.child == child.id
     val title = name?.oneLine()?.removeSuffix("…") ?: return false
     return description == child.session.agent && child.session.title.oneLine().startsWith(title)
 }

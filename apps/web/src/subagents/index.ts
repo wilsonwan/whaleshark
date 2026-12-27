@@ -1,4 +1,4 @@
-export { activeSubagent, useSubagents } from "./list";
+export { activeSubagent, independentTasks, useSubagents } from "./list";
 export {
   openTask,
   subagentEntries,

@@ -91,6 +91,15 @@ const run = (id: string, change: Partial<SubagentItem> = {}): SubagentItem => ({
   ...change,
 });
 
+test("a local run and its child share the same machine prefix", () => {
+  const machine = translated(lamp);
+  const child = machine.session(session("b", { parent: "a" }));
+  expect(machine.item(run("run", { on: undefined, child: "b" }))).toMatchObject({
+    id: "run",
+    child: child.id,
+  });
+});
+
 function start({ duplicate = false, isLive = true } = {}) {
   const starter = session(`${lamp}/a`, { machine: lamp, title: "Plan it", state: "done" });
   const child = needing(`${desk}/b`, "approval", 10, {
