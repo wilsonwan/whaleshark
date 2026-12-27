@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.ProofPicture
 import io.github.wilsonwan.whaleshark.protocol.ProofShows
+import kotlinx.coroutines.withContext
 
 private val mostNotes = 180.dp
 private val side = 18.dp
@@ -182,6 +184,39 @@ private fun ColumnScope.PrototypeReview(review: ProofReview, shows: ProofShows.P
     ) {
         if (it == 0) review.tryOut() else review.mark()
     }
+    val stage = Modifier.weight(1f).fillMaxWidth().padding(horizontal = side)
+    val editing = review.open?.changes
+    if (editing != null) {
+        val still = editing.mark.still
+        var drawing by remember(still) { mutableStateOf<Drawing>(Drawing.Waiting) }
+        LaunchedEffect(still) {
+            val saved =
+                withContext(review.machine.worker) {
+                    still?.await()?.let {
+                        decodePicture(it, PictureRoom(MAX_STILL_SIDE, MAX_STILL_SIDE))
+                    }
+                }
+            drawing =
+                if (saved == null) Drawing.Missing(NOT_A_PICTURE)
+                else Drawing.Shown(saved.bitmap.asImageBitmap(), saved.size)
+        }
+        when (val saved = drawing) {
+            Drawing.Waiting -> Box(stage) { Waiting(false) }
+            is Drawing.Missing -> Box(stage, Alignment.Center) { MessageLine(saved.words) }
+            is Drawing.Shown ->
+                ProofStage(
+                    saved.size,
+                    review.proof.title,
+                    review.pins { false },
+                    stage,
+                    zooms = false,
+                    mark = null,
+                ) {
+                    Image(saved.image, review.proof.title, it)
+                }
+        }
+        return
+    }
     val notice = visuals.notice(visual)
     if (notice != null) {
         Box(Modifier.weight(1f).padding(horizontal = side)) {
@@ -195,7 +230,7 @@ private fun ColumnScope.PrototypeReview(review: ProofReview, shows: ProofShows.P
         size = null,
         review.proof.title,
         if (review.marking) review.pins { it.view == review.view } else emptyList(),
-        Modifier.weight(1f).fillMaxWidth().padding(horizontal = side),
+        stage,
         zooms = false,
         mark =
             if (!review.marking || !shown || review.sending) null
