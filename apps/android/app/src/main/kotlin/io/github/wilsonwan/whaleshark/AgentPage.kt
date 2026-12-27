@@ -541,7 +541,10 @@ private fun LazyListScope.modelItems(
                     stars?.toggle(FavoriteModel(agent.id, model.id, model.name, model.provider))
                 },
                 move = { step -> store.change(agent.id) { it.moved(models, model.id, step) } },
-                edit = { open(model.id) }.takeIf { model.added && kept },
+                edit =
+                    { open(model.id) }.takeIf {
+                        kept && preference.added.any { it.id == model.id }
+                    },
             )
         }
     }
@@ -574,7 +577,10 @@ private fun ModelSettingRow(
                 .alpha(if (shown) 1f else HIDDEN_ALPHA)
                 .then(
                     if (edit != null)
-                        Modifier.clickable(onClickLabel = "Rename or remove", onClick = edit)
+                        Modifier.clickable(
+                            onClickLabel = if (model.added) "Rename or remove" else "Remove",
+                            onClick = edit,
+                        )
                     else Modifier
                 )
                 .padding(vertical = 8.dp, horizontal = if (kept) 0.dp else 16.dp)
@@ -723,6 +729,7 @@ private fun AddModelSheet(
 ) {
     val scope = rememberCoroutineScope()
     val existing = preference.added.find { it.id == editing }
+    val canName = existing == null || models.any { it.id == existing.id && it.added }
     var id by rememberSaveable { mutableStateOf(editing.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var refusal by remember { mutableStateOf<String?>(null) }
@@ -761,18 +768,19 @@ private fun AddModelSheet(
                     singleLine = true,
                 )
             } else Text(existing.id, style = MaterialTheme.typography.bodyMedium)
-            OutlinedTextField(
-                name,
-                {
-                    name = it
-                    refusal = null
-                    submitted = false
-                },
-                Modifier.fillMaxWidth().testTag("add-model-name"),
-                label = { Text("Name (optional)") },
-                enabled = !store.saving,
-                singleLine = true,
-            )
+            if (canName)
+                OutlinedTextField(
+                    name,
+                    {
+                        name = it
+                        refusal = null
+                        submitted = false
+                    },
+                    Modifier.fillMaxWidth().testTag("add-model-name"),
+                    label = { Text("Name (optional)") },
+                    enabled = !store.saving,
+                    singleLine = true,
+                )
             refusal?.let { MessageLine(it) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (existing != null)
@@ -780,19 +788,22 @@ private fun AddModelSheet(
                         store.change(agent) { it.removed(existing.id) }
                         close()
                     }
-                Action(
-                    if (existing == null) "Add" else "Save",
-                    "added-save",
-                    enabled = !store.saving,
-                    look = Look.FILLED,
-                ) {
-                    save { current ->
-                        if (existing != null) Adding.Added(current.renamed(existing.id, name))
-                        else if (refusalId == id.trim() && current.added.any { it.id == refusalId })
-                            Adding.Added(current.renamed(id.trim(), name))
-                        else current.adding(models, id, name)
+                if (canName)
+                    Action(
+                        if (existing == null) "Add" else "Save",
+                        "added-save",
+                        enabled = !store.saving,
+                        look = Look.FILLED,
+                    ) {
+                        save { current ->
+                            if (existing != null) Adding.Added(current.renamed(existing.id, name))
+                            else if (
+                                refusalId == id.trim() && current.added.any { it.id == refusalId }
+                            )
+                                Adding.Added(current.renamed(id.trim(), name))
+                            else current.adding(models, id, name)
+                        }
                     }
-                }
             }
         }
     }

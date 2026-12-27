@@ -82,11 +82,13 @@ internal class AgentChoices(
         get() =
             if (connection == null || agent == null) null else lists.current(connection, agent.id)
 
+    fun preferenceFor(id: String) = preferences?.getOrElse(id) { AgentPreference() }
+
     val models
         get() =
             pickerModels(
                 (read as? SessionResult.Success)?.value.orEmpty(),
-                agent?.let { preferences?.get(it.id) },
+                agent?.let { preferenceFor(it.id) },
                 choice.model,
             )
 

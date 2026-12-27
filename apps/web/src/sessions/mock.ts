@@ -1427,17 +1427,20 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       })),
       added,
     );
+    const kept = new Set(merged.map((model) => model.id));
     return [
-      ...listed,
-      ...merged.slice(listed.length).map((model) => ({
-        id: model.id,
-        name: model.name,
-        description: null,
-        ...(model.provider !== undefined && { provider: model.provider }),
-        isDefault: false,
-        added: true,
-        levels: [],
-      })),
+      ...listed.filter((model) => kept.has(model.id)),
+      ...merged
+        .filter((model) => model.added)
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          description: null,
+          ...(model.provider !== undefined && { provider: model.provider }),
+          isDefault: false,
+          added: true,
+          levels: [],
+        })),
     ];
   }
 

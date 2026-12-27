@@ -229,7 +229,8 @@ export const turnedOffText =
   "This agent is turned off on this connection. Turn it on in Settings, Agents.";
 
 /**
- * Appends the added models the listing lacks, up to `maxModels` in all. An added model takes the
+ * Appends missing additions, dropping the last listed models as needed to keep the default
+ * and all added ids within `maxModels`. An added model takes the
  * provider of the listed models whose ids share its prefix before a slash, when they agree on one.
  */
 export function withAddedModels(
@@ -237,9 +238,14 @@ export function withAddedModels(
   added: readonly AddedModel[],
 ): AgentModel[] {
   const models = [...listed];
+  const addedIds = new Set(added.map((model) => model.id));
   for (const model of added) {
-    if (models.length >= maxModels) break;
     if (models.some((known) => known.id === model.id)) continue;
+    if (models.length >= maxModels) {
+      const last = models.findLastIndex((entry) => !entry.default && !addedIds.has(entry.id));
+      if (last < 0) break;
+      models.splice(last, 1);
+    }
     const provider = sharedProvider(listed, model.id);
     models.push({
       id: model.id,

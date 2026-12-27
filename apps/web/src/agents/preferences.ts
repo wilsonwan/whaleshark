@@ -266,6 +266,7 @@ export function added(
     preference: {
       ...preference,
       added: [...own, { id: trimmed, ...(named && { name: named }) }],
+      hidden: preference.hidden?.filter((entry) => entry !== trimmed),
       ...(preference.only && { only: [...preference.only, trimmed] }),
     },
   };
