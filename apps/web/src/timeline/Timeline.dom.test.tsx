@@ -854,7 +854,7 @@ describe("a request line", () => {
     expect(screen.queryByText("No answer")).toBeNull();
   });
 
-  test("an answered or dismissed question opens to show each question and its answer; the other request lines do not", async () => {
+  test("answered and dismissed questions expand, while open questions and single approvals do not", async () => {
     const user = userEvent.setup();
     const { unmount } = line({
       details: question,
@@ -885,7 +885,6 @@ describe("a request line", () => {
     dismissed.unmount();
     for (const record of [
       { details: question, outcome: "open" },
-      { details: question, outcome: "cancelled" },
       { details: approval, outcome: "answered", choice: { label: "Deny", allows: false } },
     ] as RequestRecord[]) {
       const { article: other, unmount: done } = line(record);
@@ -2034,6 +2033,28 @@ describe("the timeline in the app", () => {
       fireEvent.scroll(region);
       expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
     });
+  });
+
+  test("a search result opens a cancelled question for reading only", async () => {
+    const { id, ...details } = questionRequest();
+    const { source } = setUp({
+      items: [
+        userDraft("u1"),
+        { kind: "request", id, request: id, time: T0, details, outcome: "cancelled" },
+      ],
+    });
+    const region = await open();
+    act(() => openSessionAt(source, session("a"), 2));
+    const target = region.querySelector<HTMLElement>("[data-target]")!;
+    const button = within(target).getByRole("button", {
+      name: "The request about 2 questions ended without an answer",
+    });
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(within(target).getByText("Which part first?")).toBeTruthy();
+    expect(within(target).getByText("Which checks?")).toBeTruthy();
+    expect(within(target).getAllByText("No answer")).toHaveLength(2);
+    expect(target.querySelectorAll("button, input, textarea, select")).toHaveLength(1);
   });
 
   test("a search result reveals the matching intermediate answer in Minimal", async () => {

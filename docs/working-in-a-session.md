@@ -617,7 +617,8 @@ part of its branch name or the title or number of a linked pull request or issue
 name or number, like `142` or `#142`, comes first.
 
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
-order and `timeout` anywhere in the message.
+order and `timeout` anywhere in the message. If a match takes you to a question that ended without
+an answer, click the highlighted line to read the question.
 
 To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
 shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
