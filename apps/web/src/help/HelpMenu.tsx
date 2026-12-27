@@ -62,7 +62,7 @@ export function HelpMenu() {
         <MenuItem icon={<Sparkles />} onClick={() => openHelp("notes")}>
           <span className="flex items-center gap-2">
             What's new
-            {unread && <Badge variant="accent">New</Badge>}
+            {unread && <Badge variant="working">New</Badge>}
           </span>
         </MenuItem>
         <MenuItem icon={<BookOpen />} onClick={() => openPage(guideLink("docs/README.md"))}>
@@ -125,7 +125,7 @@ export function HelpMenu() {
       {unread && (
         <span
           aria-hidden
-          className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-accent"
+          className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-working"
         />
       )}
     </span>

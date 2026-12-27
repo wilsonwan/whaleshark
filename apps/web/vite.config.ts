@@ -34,14 +34,17 @@ export default defineConfig({
     {
       name: "production-csp",
       apply: "build",
-      transformIndexHtml() {
-        return [
-          {
-            tag: "meta",
-            attrs: { "http-equiv": "Content-Security-Policy", content: productionPolicy },
-            injectTo: "head-prepend",
-          },
-        ];
+      transformIndexHtml(html) {
+        return {
+          html: html.replace('<script type="module"', '<script type="module" blocking="render"'),
+          tags: [
+            {
+              tag: "meta",
+              attrs: { "http-equiv": "Content-Security-Policy", content: productionPolicy },
+              injectTo: "head-prepend",
+            },
+          ],
+        };
       },
     },
   ],

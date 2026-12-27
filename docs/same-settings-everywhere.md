@@ -33,6 +33,20 @@ you save or delete it. Copy any edits you want to keep before you close it.
 The first time you dictate after another device changed where your speech goes, the line over the
 message box says where it goes now.
 
+## Choose colours
+
+On the web or desktop, open **Settings → General → Look**. Pick a light theme and a dark theme.
+**System** switches between them with your computer. The two choices are shared separately.
+
+Choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
+any adjustments needed to keep text readable. Choose **Save theme**. Select a theme you made to
+edit, copy or delete it. Each theme is shared separately, so choosing a theme on one computer
+keeps the ones you made offline on another.
+
+**Export** saves a theme as a JSON file. **Import theme** opens one to review and save. You can
+also open a VS Code colour theme file with solid editor background and text colours. Only matching
+colours are used. Older apps still follow the light or dark setting.
+
 ## What stays on each device
 
 - Sizes: the zoom, the text sizes and the width of each part of the window.

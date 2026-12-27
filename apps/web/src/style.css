@@ -58,6 +58,7 @@
   --color-hover: var(--hover);
   --color-chosen: var(--chosen);
 
+  --color-bar-track: var(--bar-track);
   --color-line: var(--border-subtle);
   --color-line-strong: var(--border-strong);
 
@@ -77,6 +78,7 @@
   --color-mark: var(--mark);
   --color-mark-fg: var(--mark-fg);
   --color-highlight-icon: var(--highlight-icon);
+  --color-working-soft: var(--working-soft);
   --color-working: var(--status-working);
   --color-done: var(--status-done);
   --color-error: var(--status-error);
@@ -143,7 +145,7 @@
     --fill: var(--bg-window-hover);
     --control: light-dark(var(--bg-sheet), var(--bg-fill));
     --hover: var(--bg-window-hover);
-    --chosen: light-dark(var(--bg-sheet), var(--bg-fill));
+    --chosen: var(--bg-window-chosen);
   }
 
   .bg-float,

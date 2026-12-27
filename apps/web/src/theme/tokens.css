@@ -1,4 +1,22 @@
 :root {
+  --paper-black-background: light-dark(#f4ebda, #000000);
+  --paper-black-surface: light-dark(#fff9ed, #080808);
+  --paper-black-text: light-dark(#33261e, #f4f4f4);
+  --paper-black-accent: light-dark(#96411f, #c4adff);
+  --paper-black-border: light-dark(#ddccb1, #303030);
+
+  --mist-midnight-background: light-dark(#e2ebf0, #081629);
+  --mist-midnight-surface: light-dark(#f5fafc, #10243e);
+  --mist-midnight-text: light-dark(#172e3e, #e1efff);
+  --mist-midnight-accent: light-dark(#006478, #65d5ec);
+  --mist-midnight-border: light-dark(#c1d1da, #28435e);
+
+  --meadow-ember-background: light-dark(#e2efdf, #201613);
+  --meadow-ember-surface: light-dark(#f6fcf2, #30221e);
+  --meadow-ember-text: light-dark(#1d362c, #fff0de);
+  --meadow-ember-accent: light-dark(#206543, #ffaf83);
+  --meadow-ember-border: light-dark(#bfd6c2, #523932);
+
   --github-open: light-dark(#1a7f37, #3fb950);
   --github-merged: light-dark(#8250df, #ab7df8);
   --github-closed: light-dark(#cf222e, #f85149);
@@ -11,6 +29,7 @@
   --composer-shadow-1: light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.167));
   --composer-shadow-2: light-dark(rgb(0 0 0 / 0.053), rgb(0 0 0 / 0.187));
 
+  --bar-track: light-dark(#e3e7ee, #262c36);
   --usage-claudecode: light-dark(#b84d23, #ef895d);
   --usage-codex: light-dark(#60646c, #b7bdc6);
   --usage-antigravity: light-dark(#2165bc, #67aaff);
@@ -57,6 +76,7 @@
   --bg-fill-strong: light-dark(#e2e7ef, #2a303b);
   --bg-float: light-dark(#ffffff, #1e232c);
   --bg-window-hover: light-dark(#e1e6ee, #181c23);
+  --bg-window-chosen: light-dark(#ffffff, #1f242d);
 
   --border-subtle: light-dark(#e3e7ee, #262c36);
   --border-strong: light-dark(#bcc5d2, #434d5e);
@@ -77,6 +97,7 @@
   --mark: light-dark(#f5a524, #f5a524);
   --mark-fg: light-dark(#201400, #201400);
   --highlight-icon: light-dark(#b86a00, #f5b544);
+  --working-soft: light-dark(#e4eeff, #1b2c49);
   --status-working: light-dark(#1d5bd6, #6ba6ff);
   --status-done: light-dark(#147c4b, #4ade80);
   --status-error: light-dark(#c23232, #f87171);

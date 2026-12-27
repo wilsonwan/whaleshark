@@ -9,7 +9,7 @@ import type { Plan } from "./plan";
 
 const icons: Record<PlanStep["state"], ReactNode> = {
   done: <Check aria-hidden className="size-3.5 text-done" />,
-  doing: <CircleDot aria-hidden className="size-3.5 text-accent" />,
+  doing: <CircleDot aria-hidden className="size-3.5 text-working" />,
   todo: <Circle aria-hidden className="size-3.5 text-subtle" />,
 };
 const words: Record<PlanStep["state"], string> = {

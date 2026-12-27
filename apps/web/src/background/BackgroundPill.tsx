@@ -24,7 +24,7 @@ import { Revealed } from "../ui/Revealed";
 import { backgroundRows, isRunning, ranFor, shownRows, type BackgroundRow } from "./rows";
 
 const stateWords = {
-  running: { word: "Running", look: "text-accent" },
+  running: { word: "Running", look: "text-working" },
   done: { word: "Done", look: undefined },
   failed: { word: "Failed", look: "text-error" },
   stopped: { word: "Stopped", look: undefined },

@@ -432,7 +432,7 @@ describe("a server newer than this app", () => {
   const connections = () => screen.getByRole("button", { name: /^Connections:/, hidden: true });
   const isMarked = () =>
     connections().getAttribute("aria-label")!.includes("is newer than this app") &&
-    connections().querySelector("[data-dot]")!.classList.contains("bg-accent");
+    connections().querySelector("[data-dot]")!.classList.contains("bg-working");
   const openPage = () => act(() => openSettings("connections"));
 
   test("the computer's row says it, the button for computers is marked, and a dismissed one comes back only on the next connection that drops something", async () => {

@@ -54,7 +54,7 @@ export function GuestList({
                 <span className="text-ui">{name}</span>
                 {titleOf ? <span className="text-small text-muted">{titleOf(guest)}</span> : null}
                 <span className="flex flex-wrap gap-x-2 text-small text-muted">
-                  <span className={watching ? "text-accent" : undefined}>
+                  <span className={watching ? "text-working" : undefined}>
                     {standing(guest, (time) => agoText(time, now))}
                   </span>
                   <span>Ends {aheadText(until, now)}</span>

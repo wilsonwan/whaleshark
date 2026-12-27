@@ -457,19 +457,23 @@ async function openWindow() {
         sshMultiplexing: platform.sshMultiplexing,
       },
       linuxIcon,
-      startsHidden,
       place?.bounds,
     ),
   );
   appWindow = window;
   if (!areas.length) sizeWithoutScreen(window, place?.bounds);
-  let shown = !startsHidden;
+  let shown = false;
   const restore = () => {
     shown = true;
     if (place) restoreState(window, place.state);
   };
   if (startsHidden) window.once("show", restore);
-  else restore();
+  else if (smoke) restore();
+  else
+    window.once("ready-to-show", () => {
+      window.show();
+      restore();
+    });
   if (!smoke)
     window.on("close", () => {
       if (shown) rememberPlace(userData, window, log);

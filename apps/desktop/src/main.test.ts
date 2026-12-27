@@ -63,6 +63,7 @@ vi.mock("./carried-server", async (original) => ({
   installer,
 }));
 const setApplicationMenu = vi.fn<(menu: { submenu: MenuItemConstructorOptions[] }[]) => void>();
+const show = vi.fn();
 const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
 const handle = vi.fn();
 const showMessageBox =
@@ -110,6 +111,7 @@ vi.mock("electron", () => ({
     isMinimized = () => false;
     isVisible = () => true;
     focus = focus;
+    show = show;
     maximize = maximize;
     webContents = contents;
     loadFile = loadFile;
@@ -335,6 +337,7 @@ test("the window opens again where it was closed", async () => {
     expect.objectContaining({ width: 1440, height: 900 }),
   );
   expect(maximize).not.toHaveBeenCalled();
+  windowEvents.emit("ready-to-show");
   mkdirSync(userData, { recursive: true });
   windowEvents.emit("close", {});
   app.emit("will-quit");
@@ -344,6 +347,8 @@ test("the window opens again where it was closed", async () => {
   expect(openWindow).toHaveBeenLastCalledWith(
     expect.objectContaining({ x: 30, y: 40, width: 900, height: 700 }),
   );
+  expect(maximize).not.toHaveBeenCalled();
+  windowEvents.emit("ready-to-show");
   expect(maximize).toHaveBeenCalledOnce();
 });
 
@@ -377,7 +382,11 @@ test("quitting from the tray before first show keeps the maximised window", asyn
     vi.resetModules();
     switches.mockReturnValue(false);
     await startPackaged();
-    expect(openWindow).toHaveBeenLastCalledWith(expect.objectContaining({ show: true }));
+    expect(openWindow).toHaveBeenLastCalledWith(expect.objectContaining({ show: false }));
+    expect(show).not.toHaveBeenCalled();
+    expect(maximize).not.toHaveBeenCalled();
+    windowEvents.emit("ready-to-show");
+    expect(show).toHaveBeenCalledOnce();
     expect(maximize).toHaveBeenCalledOnce();
   } finally {
     isMaximized.mockReturnValue(true);

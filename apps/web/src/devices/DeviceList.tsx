@@ -33,7 +33,7 @@ function DeviceIcon({ device, running }: { device: Device; running: boolean }) {
     <span className="relative flex">
       <Icon aria-hidden />
       {running && (
-        <span className="absolute -right-1 -bottom-0.5 size-2 rounded-full bg-accent ring-2 ring-sheet" />
+        <span className="absolute -right-1 -bottom-0.5 size-2 rounded-full bg-working ring-2 ring-sheet" />
       )}
     </span>
   );
