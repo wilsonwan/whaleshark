@@ -916,3 +916,32 @@ test("a late command exit removes the offer to run it again", async () => {
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(screen.queryByText(/Timed out/)).toBeNull();
 });
+
+test("an open terminal follows both schemes and uses built-in contrast", async () => {
+  const { Terminal } = await import("@xterm/xterm");
+  const opened = vi.spyOn(Terminal.prototype, "open");
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
+  const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
+  const light = terminal.options.theme!;
+  expect(light.green).toMatch(/^#[\da-f]{6}$/i);
+  expect(light.brightYellow).toBeDefined();
+  act(() => writeSavedSetting("theme.light", "Paper"));
+  const paper = terminal.options.theme!.green;
+  expect(paper).not.toBe(light.green);
+  act(() => writeSavedSetting("theme", "dark"));
+  expect(terminal.options.theme!.green).not.toBe(paper);
+  expect(terminal.options.theme!.extendedAnsi).toBeUndefined();
+  expect(terminal.options.minimumContrastRatio).toBe(4.5);
+});
+
+test("a pending attachment opens with the latest theme", async () => {
+  const { Terminal } = await import("@xterm/xterm");
+  const opened = vi.spyOn(Terminal.prototype, "open");
+  const f = await serverPane();
+  act(() => writeSavedSetting("theme", "dark"));
+  await f.attach("");
+  const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
+  expect(terminal.options.theme!.green).toBe("#5ccb83");
+});

@@ -1,6 +1,6 @@
 import type { ColourTheme } from "@whaleshark/protocol";
 import { providers } from "../usage";
-import { derive, presets } from "./colours";
+import { derive, presets, terminalColours } from "./colours";
 import { importTheme } from "./theme-file";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
@@ -271,4 +271,33 @@ describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
       });
     }
   });
+});
+
+test("terminal palettes keep the sixteen names in order and blue independent of the accent", () => {
+  for (const builtIns of Object.values(presets)) {
+    for (const theme of [...builtIns, { ...builtIns[0]!, surface: "#777777", accent: "#ff0000" }]) {
+      const applied = theme === builtIns[0] ? theme : derive(theme).adjusted;
+      const palette = terminalColours(applied);
+      expect(Object.keys(palette)).toEqual([
+        "black",
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "white",
+        "brightBlack",
+        "brightRed",
+        "brightGreen",
+        "brightYellow",
+        "brightBlue",
+        "brightMagenta",
+        "brightCyan",
+        "brightWhite",
+      ]);
+      const [red, green, blue] = hexChannels(palette.blue!);
+      expect(blue).toBeGreaterThan(Math.max(red, green));
+    }
+  }
 });

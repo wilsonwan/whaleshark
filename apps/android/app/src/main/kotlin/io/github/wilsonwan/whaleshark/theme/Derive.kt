@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -40,6 +41,27 @@ private fun Int.readable(to: Int, ground: Double, minimum: Double = 4.5) =
         if (to == 0) (ground + 0.05) / (it.level() + 0.05) >= minimum
         else (it.level() + 0.05) / (ground + 0.05) >= minimum
     }
+
+internal fun terminalInk(value: Int, background: Int): Int {
+    val level = background.level()
+    val other = value.level()
+    if ((maxOf(level, other) + 0.05) / (minOf(level, other) + 0.05) >= 4.5) return value
+    return value.readable(if (level >= 0.175) 0 else RGB_BITS, level)
+}
+
+internal fun WhalesharkColors.terminalPalette(ground: Color): List<Color> {
+    val background = ground.toArgb() and RGB_BITS
+    val text = this[ColorTokens.textPrimary].toArgb() and RGB_BITS
+    return ColorTokens.entries
+        .filter { it.cssName.startsWith("--ansi-") }
+        .mapIndexed { index, token ->
+            if (dark && token == ColorTokens.ansiBlack) return@mapIndexed this[ColorTokens.bgWindow]
+            if (!dark && token == ColorTokens.ansiWhite)
+                return@mapIndexed this[ColorTokens.textMuted]
+            val value = terminal.getOrNull(index) ?: token.rgb(dark).mix(text, 0.08)
+            terminalInk(value, background).color()
+        }
+}
 
 private val foreground =
     Regex(

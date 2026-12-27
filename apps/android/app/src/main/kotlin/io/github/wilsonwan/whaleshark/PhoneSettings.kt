@@ -53,9 +53,13 @@ internal class PhoneSettings(
         ColourThemes(
             shared[Settings.lightTheme],
             shared[Settings.darkTheme],
-            shared.colourThemes
-                .mapNotNull { (id, value) -> readTheme(value)?.let { id to it } }
-                .toMap(),
+            shared.colourThemes.let { saved ->
+                saved
+                    .mapNotNull { (id, value) ->
+                        readTheme(value, saved["$id/terminal"])?.let { id to it }
+                    }
+                    .toMap()
+            },
         )
 
     var colours by mutableStateOf(themes())

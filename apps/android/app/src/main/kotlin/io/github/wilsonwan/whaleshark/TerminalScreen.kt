@@ -56,6 +56,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.terminalPalette
 
 private const val SELECTED = 0.3f
 
@@ -510,33 +511,13 @@ internal fun terminalLook(): TerminalLook {
     val reading = LocalReading.current
     val textSize = codeStyle().fontSize
     return remember(colors, ground, reading.font, textSize) {
-        val dark = colors.dark
-        val palette =
-            listOf(
-                if (dark) ColorTokens.bgWindow else ColorTokens.textPrimary,
-                ColorTokens.statusError,
-                ColorTokens.statusDone,
-                ColorTokens.statusApprBadgeFg,
-                ColorTokens.accent,
-                ColorTokens.synKw,
-                ColorTokens.usageGrok,
-                if (dark) ColorTokens.textPrimary else ColorTokens.textMuted,
-                ColorTokens.textSubtle,
-                ColorTokens.diffDelFg,
-                ColorTokens.diffAddFg,
-                ColorTokens.highlightIcon,
-                ColorTokens.accentHover,
-                ColorTokens.ultracode2,
-                ColorTokens.ultracode4,
-                ColorTokens.textPrimary,
-            )
         TerminalLook(
             reading.font.typeface,
             textSize,
             ground,
             colors[ColorTokens.textPrimary],
             colors[ColorTokens.accent].copy(alpha = SELECTED).compositeOver(ground),
-            palette.map { colors[it] },
+            colors.terminalPalette(ground),
         )
     }
 }

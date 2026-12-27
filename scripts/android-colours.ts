@@ -15,7 +15,8 @@ registerHooks({
     };
   },
 });
-const { presets, derive, fields } = await import("../apps/web/src/theme/colours.ts");
+const { presets, derive, fields, terminalColours } =
+  await import("../apps/web/src/theme/colours.ts");
 
 export function kotlinPresets() {
   const themes = Object.values(presets)
@@ -35,6 +36,9 @@ export function themeExamples() {
         ...original,
         background: "#777777",
         surface: "#808080",
+        terminal: Array.from({ length: 16 }, (_, i) =>
+          i === 1 ? "#990000" : i === 14 ? "#00ffee" : null,
+        ),
         text: "#888888",
         accent: "#777777",
       },
@@ -46,10 +50,17 @@ export function themeExamples() {
         accent: "#00FFFF",
       },
     ];
-    return [...builtIns, ...custom].map((theme) => ({
-      theme,
-      builtIn: builtIns.includes(theme),
-      tokens: theme === original ? {} : derive(theme).tokens,
-    }));
+    return [...builtIns, ...custom].map((item: typeof original) => {
+      const { terminal, ...theme } = item;
+      const { tokens, adjusted } =
+        item === original ? { tokens: {}, adjusted: item } : derive(item);
+      return {
+        theme,
+        builtIn: builtIns.includes(item),
+        tokens,
+        terminal,
+        palette: terminalColours(adjusted, adjusted.background),
+      };
+    });
   });
 }

@@ -1,6 +1,16 @@
+import { colourThemeSchema } from "@whaleshark/protocol";
+import { ownKept } from "../saved-settings";
+import { importTheme } from "./theme-file";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
-import { getAppearance, initAppearance, subscribeAppearance } from "./appearance";
+import {
+  customThemes,
+  saveCustomTheme,
+  terminalTheme,
+  getAppearance,
+  initAppearance,
+  subscribeAppearance,
+} from "./appearance";
 import { applyColours, presets } from "./colours";
 
 const root = document.documentElement;
@@ -105,4 +115,28 @@ test("Original light keeps its GitHub and Ultracode colours alongside a custom d
   expect(value("--github-open")).toMatch(/^light-dark\(#1a7f37,/);
   expect(value("--github-merged")).toMatch(/^light-dark\(#8250df,/);
   expect(value("--ultracode-6")).toMatch(/^light-dark\(#935d00,/);
+});
+
+test("terminal colours travel separately so earlier apps can still read the theme", () => {
+  const theme = importTheme(
+    JSON.stringify({
+      colors: {
+        "editor.background": "#ffffff",
+        foreground: "#111111",
+        "terminal.ansiGreen": "#004400",
+        "terminal.ansiBrightGreen": "#00ff00",
+      },
+    }),
+  );
+  saveCustomTheme("forest", theme);
+  expect(customThemes().get("forest")).toEqual(theme);
+  expect(ownKept.get("colourTheme/forest")?.value).toEqual(
+    colourThemeSchema.parse(ownKept.get("colourTheme/forest")?.value),
+  );
+  writeSavedSetting("theme", "light");
+  writeSavedSetting("theme.light", "forest");
+  initAppearance();
+  expect(terminalTheme()).toMatchObject({ green: "#004400", brightGreen: "#00ff00" });
+  saveCustomTheme("forest", null);
+  expect(ownKept.get("colourTheme/forest/terminal")?.value).toBeNull();
 });

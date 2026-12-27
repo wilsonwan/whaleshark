@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 class WhalesharkColors(
     internal val dark: Boolean,
     private val overrides: Map<ColorToken, Color> = emptyMap(),
+    internal val terminal: List<Int?> = emptyList(),
 ) {
     val original
         get() = overrides.isEmpty()
