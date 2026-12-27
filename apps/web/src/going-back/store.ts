@@ -1,8 +1,9 @@
-import type { LostFiles } from "@whaleshark/protocol";
+import { maxSessionPoints, type LostFiles } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { focusComposer, putBack, sessionDraft, takeOut, type SentWords } from "../composer";
 import { currentView, getHistory } from "../history";
 import {
+  mayHaveArrived,
   openSession,
   whenListed,
   type FilesGoingBack,
@@ -25,6 +26,7 @@ interface Going {
   /** Whether an answer of the server is awaited. */
   busy: boolean;
   failure?: string;
+  reconcile?: (back: boolean, items: readonly string[]) => void;
   question?: Question;
 }
 
@@ -58,16 +60,29 @@ async function run(
   session: string,
   kind: Question["kind"],
   ask: (files?: FilesGoingBack) => Promise<Outcome<LostFiles | undefined>>,
-  done: () => void,
+  confirmed: (items: readonly string[]) => boolean,
+  done: (listed?: readonly string[]) => void,
   files?: FilesGoingBack,
 ): Promise<void> {
   if (read(source, session).busy) return;
   set(source, session, { busy: true });
   const reply = await ask(files);
-  if (!reply.ok) return set(source, session, { busy: false, failure: reply.failure.message });
+  if (!reply.ok) {
+    const failed: Going = { busy: false, failure: reply.failure.message };
+    if (mayHaveArrived(reply.failure)) {
+      failed.reconcile = (back, items) => {
+        if (read(source, session) !== failed || back !== (kind === "back") || !confirmed(items))
+          return;
+        set(source, session, still);
+        done(items);
+      };
+    }
+    return set(source, session, failed);
+  }
   const lost = reply.value;
   if (lost) {
-    const answer = (chosen: FilesGoingBack) => void run(source, session, kind, ask, done, chosen);
+    const answer = (chosen: FilesGoingBack) =>
+      void run(source, session, kind, ask, confirmed, done, chosen);
     return set(source, session, { busy: false, question: { kind, lost, answer } });
   }
   set(source, session, still);
@@ -81,20 +96,29 @@ export const goBack = (
   message: Message,
   items: readonly string[],
 ) => {
+  const index = items.indexOf(message.id);
+  let previous = index > 0 ? items[index - 1] : undefined;
   const alreadyBack = source.getState()?.sessions.find((row) => row.id === session)?.wentBack;
   return run(
     source,
     session,
     "back",
-    (files) => source.goBack(session, message.id, files),
-    () => {
+    async (files) => {
+      const reply = await source.goBack(session, message.id, files);
+      if (reply.ok && !reply.value && index === 0 && items.length === maxSessionPoints) {
+        const points = await source.sessionPoints(session);
+        if (points.ok) previous = points.value.at(-1)?.item;
+      }
+      return reply;
+    },
+    (listed) => !listed.includes(message.id) && (!previous || listed.at(-1) === previous),
+    (listed) => {
       const draft = sessionDraft(source, session);
       const { restored, replaces } = draft.read();
-      const index = items.indexOf(message.id);
       if (replaces && items.slice(index).includes(replaces.item))
         draft.update({ replaces: undefined });
       if (alreadyBack && restored && restored.previous === items.at(-1)) takeOut(draft, restored);
-      putBack(draft, message, message.id, { previous: index > 0 ? items[index - 1] : undefined });
+      putBack(draft, message, message.id, { previous: listed?.at(-1) ?? previous });
       focusComposer(session, "end");
     },
   );
@@ -115,9 +139,12 @@ export const undoGoBack = (source: SessionSource, session: string) => {
       }
       return source.undoGoBack(session, files);
     },
-    () => {
+    (listed) => listed.length > 0,
+    (listed) => {
       if (put && draft.read().restored === put) {
-        if (matches) takeOut(draft, put);
+        const outsideWindow =
+          listed?.length === maxSessionPoints && (!put.previous || !listed.includes(put.previous));
+        if (matches && (!listed || listed.includes(put.item) || outsideWindow)) takeOut(draft, put);
         draft.update({ restored: undefined });
       }
       focusComposer(session);
