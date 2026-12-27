@@ -55,7 +55,8 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.
 - If a recording fails to upload, reconnect or make room in the message, then press **Try again**
-  beside the recording.
+  beside the recording. If the desktop app asks whether to close with an unsaved recording, press
+  **Cancel** to keep it. This also stops a restart, including one for an update.
 - If the model cannot hear a recording, press **Turn into text**. The words replace the recording
   when conversion finishes. If it stops partway through, you can try again without repeating words.
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a

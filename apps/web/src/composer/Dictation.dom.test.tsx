@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { browserMicrophone, type Microphone } from "../dictation/microphone";
 import { encodeWav } from "../dictation";
+import { readDesktop } from "../desktop";
 import { createMachinesStore } from "../machines";
 import { fakeMachines, sshSummary } from "../test/machines";
 import { createWorkspace } from "../machines/workspace";
@@ -1280,6 +1281,99 @@ describe("sending a recording as it is", () => {
       chunk: () => chunk(new Int16Array(16_000)),
     };
   }
+
+  test.each(["Dictate", "Try dictation"])("%s stays off until restart fails", async (action) => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const onBeforeRestart = vi.fn<(prepare: (starting: boolean) => Promise<boolean>) => () => void>(
+      () => () => {},
+    );
+    const { start, upload, chunk, source } = await setupRecording("sample-ear", undefined, {
+      window: { ...fakeDesktopWindow().window, onBeforeRestart },
+    });
+    const pending = deferred<Awaited<ReturnType<typeof source.uploadRecording>>>();
+    upload.mockReturnValueOnce(pending.promise);
+    await click("Record");
+    await act(async () => chunk());
+    const prepare = onBeforeRestart.mock.calls.at(-1)![0];
+    let ready!: Promise<boolean>;
+    await act(async () => {
+      ready = prepare(true);
+    });
+    expect(upload).toHaveBeenCalledOnce();
+    act(() => writeSavedSetting("dictation.sendRecordings", false));
+    if (action === "Dictate") {
+      await click(action);
+      expect(start).toHaveBeenCalledOnce();
+    }
+    await act(async () => {
+      pending.resolve(
+        ok({
+          id: "recording",
+          name: "Recording.wav",
+          kind: "audio",
+          mediaType: "audio/wav",
+          size: 32044,
+          durationMs: 1000,
+        }),
+      );
+      expect(await ready).toBe(true);
+    });
+    if (action === "Try dictation") {
+      act(() => openSettings("dictation"));
+      await screen.findByRole("button", { name: action });
+    }
+    await click(action);
+    expect(start).toHaveBeenCalledOnce();
+    await prepare(false);
+    await click(action);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([false, true])("a failed recording guards Restart (discard=%s)", async (discard) => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    let prepare: ((starting: boolean) => Promise<boolean>) | undefined;
+    const desktop = {
+      ...fakeDesktopWindow().window,
+      onBeforeRestart(listener: typeof prepare) {
+        prepare = listener;
+        return () => {
+          prepare = undefined;
+        };
+      },
+    };
+    const { chunk, upload, start } = await setupRecording(
+      "sample-ear",
+      undefined,
+      readDesktop({ window: desktop }),
+    );
+    upload.mockResolvedValueOnce(failed("Interrupted"));
+    await click("Record");
+    await act(async () => chunk());
+    await click("Stop recording");
+    vi.useFakeTimers();
+    onTestFinished(restoreRealTimers);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(discard);
+    expect(await prepare!(true)).toBe(discard);
+    if (discard) {
+      expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
+      await click("Record");
+      expect(start).toHaveBeenCalledOnce();
+      await prepare!(false);
+    }
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(desktop.close).not.toHaveBeenCalled();
+    if (discard) {
+      await click("Record");
+      expect(start).toHaveBeenCalledTimes(2);
+      return;
+    }
+    await retry();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls[1]![1]).toEqual(upload.mock.calls[0]![1]);
+    await click("Record");
+    expect(start).toHaveBeenCalledTimes(2);
+  });
 
   test("closing asks before discarding a failed recording", async () => {
     writeSavedSetting("dictation.sendRecordings", true);

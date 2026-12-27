@@ -182,10 +182,22 @@ const windows =
     : undefined;
 let appWindow: BrowserWindow | undefined;
 const successor = new Successor(process.argv, process.env);
+async function prepareRestart(starting = true) {
+  const result: unknown = await appWindow?.webContents
+    .executeJavaScript(`whaleshark.window.prepareRestart(${starting})`)
+    .catch(() => undefined);
+  // A page that cannot answer has no recording to keep.
+  return result !== false;
+}
 async function replaceWith(image: string) {
   const window = appWindow;
   if (!window) throw new Error("The app has no window");
-  await successor.start(image, windowPlace(window));
+  try {
+    await successor.start(image, windowPlace(window));
+  } catch (error) {
+    await prepareRestart(false);
+    throw error;
+  }
   window.webContents.session.flushStorageData();
   setTimeout(() => app.exit(0), quitLimitMs);
   app.quit();
@@ -284,6 +296,7 @@ const updater =
         current.image?.path === copy.image?.path
       );
     },
+    beforeRestart: prepareRestart,
     restart: async (execPath, token) => {
       if (copy.platform === "linux")
         return replaceWith(execPath).catch((error: unknown) => {
@@ -490,8 +503,9 @@ async function openWindow() {
   });
   checkWhenBack(registry, window, powerMonitor);
   const cancelClose = () => background?.cancelQuit();
-  installWindowControls(ipcMain, window, cancelClose, () => {
-    if (smoke) return;
+  installWindowControls(ipcMain, window, cancelClose, () => void restart());
+  async function restart() {
+    if (smoke || !(await prepareRestart())) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
       app.exit(restartDevExitCode);
       return;
@@ -508,7 +522,7 @@ async function openWindow() {
     }
     app.relaunch({ args: ownArguments(process.argv) });
     app.quit();
-  });
+  }
   if (!smoke) recoverPage(window, () => void tellStopped(dialog, window).then(() => app.quit()));
   installNotifications(ipcMain, window, {
     supported: () => !smoke && Notification.isSupported(),

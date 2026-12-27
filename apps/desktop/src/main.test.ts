@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { windowChannels } from "./window-channels";
 import { startupSwitch } from "./server-channels";
 import { identity, linuxImage } from "./update/installation";
 import { keptPath, lastingName } from "./update/images";
@@ -66,6 +67,7 @@ const setApplicationMenu = vi.fn<(menu: { submenu: MenuItemConstructorOptions[] 
 const show = vi.fn();
 const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
 const handle = vi.fn();
+const on = vi.fn();
 const showMessageBox =
   vi.fn<(parent: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>();
 const windowEvents = new EventEmitter();
@@ -80,7 +82,10 @@ const focus = vi.fn();
 const getAllWindows = vi.fn();
 const contents = Object.assign(new EventEmitter(), {
   reload,
+  mainFrame: {},
+  executeJavaScript: vi.fn(),
   session: {
+    flushStorageData: vi.fn(),
     protocol: { handle: vi.fn() },
     setPermissionCheckHandler,
     setPermissionRequestHandler: vi.fn(),
@@ -116,7 +121,7 @@ vi.mock("electron", () => ({
     webContents = contents;
     loadFile = loadFile;
   },
-  ipcMain: { on: vi.fn(), handle },
+  ipcMain: { on, handle },
   Menu: { buildFromTemplate: (template: unknown) => template, setApplicationMenu },
   dialog: { showMessageBox },
   nativeTheme: {},
@@ -328,6 +333,37 @@ test("the packaged window carries the icon, for a desktop without a menu entry",
   expect(openWindow).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ icon: join(process.resourcesPath, "icon.png") }),
   );
+});
+
+test("cancelling Restart leaves the running AppImage open", async () => {
+  vi.stubEnv("APPIMAGE", join(root, lastingName));
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  const { Successor } = await import("./restart");
+  const start = vi.spyOn(Successor.prototype, "start").mockResolvedValue();
+  const quit = vi.spyOn(app, "quit");
+  const exit = vi.spyOn(app, "exit");
+  await startPackaged();
+  const restart = on.mock.calls.find(([channel]) => channel === windowChannels.restart)![1];
+  contents.executeJavaScript.mockResolvedValueOnce(false);
+  vi.useFakeTimers();
+  try {
+    restart({ sender: contents, senderFrame: contents.mainFrame });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(start).not.toHaveBeenCalled();
+    expect(quit).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+    expect(contents.executeJavaScript).toHaveBeenCalledExactlyOnceWith(
+      "whaleshark.window.prepareRestart(true)",
+    );
+    contents.executeJavaScript.mockResolvedValueOnce(true);
+    restart({ sender: contents, senderFrame: contents.mainFrame });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(start).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+    expect(exit).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("the window opens again where it was closed", async () => {

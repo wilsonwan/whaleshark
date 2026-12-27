@@ -36,6 +36,7 @@ interface Options {
   image?: LinuxImage;
   windows?: WindowsUpdate;
   eligible: () => boolean;
+  beforeRestart?: () => Promise<boolean>;
   restart: Handoff["restart"];
 }
 
@@ -386,7 +387,11 @@ export class Updates {
           this.locked = true;
           return true;
         },
-        restart: (path, token) => {
+        restart: async (path, token) => {
+          if (this.options.beforeRestart && !(await this.options.beforeRestart())) {
+            this.attempt?.abort();
+            signal.throwIfAborted();
+          }
           this.change({ kind: "ready" });
           return token ? restart(path, token) : restart(path);
         },
