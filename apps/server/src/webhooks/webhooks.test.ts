@@ -900,10 +900,22 @@ test("guest links and webhooks share the device until the person forgets it", as
   await set();
   await vi.waitFor(async () => expect((await status()).outside?.confirm).toBe(wayName));
   await handlers["guests.outside"]({ to: "here", forget: true }, call);
-  expect(await status()).toMatchObject({ on: false, closed: expect.stringContaining("Tailscale") });
+  const off = await status();
+  expect(off.closed).toBeUndefined();
+  expect(off).toMatchObject({
+    on: false,
+    outside: { to: "here", is: "off", text: expect.stringContaining("Tailscale") },
+  });
   expect((await handlers["webhooks.list"]({}, call)).webhooks[0]?.address).toBeNull();
   await vi.waitFor(() => expect(device.killed).toBe(true));
   expect(device.orderOf("sign-out")).toHaveLength(1);
+  await handlers["webhooks.set"](here, call);
+  const local = await addressOf(handlers, key.webhook.id);
+  expect((await status()).outside?.text).toBeUndefined();
+  expect(await post(local, github(key, "local", '{"from":"here"}'))).toBe(202);
+  await vi.waitFor(() => expect(agent.opened[2]?.turns[0]).toContain('{"from":"here"}'), {
+    timeout: 10000,
+  });
 }, 15000);
 
 test("losing the hub cancels pending deliveries and leaves the switch off when it returns", async (context) => {

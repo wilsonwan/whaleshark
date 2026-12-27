@@ -39,6 +39,9 @@ With public access, Tailscale passes on the connection. It cannot read the deliv
 The hub listens only while **Receive webhooks** and at least one webhook are on. Guest links have
 their own switch. If you change who can reach the hub, check the address at the sender again.
 
+Signing out of Tailscale switches webhooks off. Switch them back on in **Webhooks** to receive
+deliveries on the hub. To receive them from outside the hub, sign in again.
+
 ## At GitHub
 
 Open **Settings** in the repository, then **Webhooks** and **Add webhook**. Paste the address in

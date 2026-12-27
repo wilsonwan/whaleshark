@@ -229,6 +229,9 @@ function Page({
                 onCheckedChange={(on) => act(() => store.set({ on, to }))}
               />
             </div>
+            {!status.on && status.outside?.is === "off" && status.outside.text && (
+              <p className="px-3.5 pb-3.5 text-small text-muted">{status.outside.text}</p>
+            )}
             {status.on && status.outside?.link && store.sampleSignIn && (
               <Button className="mx-3.5" onClick={() => act(store.sampleSignIn!)}>
                 Simulate sign-in

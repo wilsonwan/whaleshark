@@ -50,7 +50,14 @@ export function serverWebhooks(ask: Ask, connection: () => number | undefined = 
   return {
     parse: (value: Definition) => webhookMethods["webhooks.create"].params.safeParse(value),
     ...changes,
-    status: shared(() => call("webhooks.status", {})),
+    status: shared(async (): Promise<Result<"webhooks.status">> => {
+      const status = await call("webhooks.status", {});
+      if (status.closed !== "Webhooks stopped because this device left Tailscale.") return status;
+      return {
+        on: false,
+        outside: { to: "here", is: "off", signedIn: false, notes: [], text: status.closed },
+      };
+    }),
     set: (params: Params<"webhooks.set">) => call("webhooks.set", params),
     list: shared(() => call("webhooks.list", {})),
     create: (params: Definition) => call("webhooks.create", params),
