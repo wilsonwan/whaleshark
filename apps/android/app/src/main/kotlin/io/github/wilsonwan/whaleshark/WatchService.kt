@@ -175,6 +175,7 @@ internal class WatchOwner(
         get() = loadedFlags.isCompleted
 
     private var saved: Map<String, Long?>? = null
+    private var savedSessions: WatchSessions = emptyMap()
     private val io = Dispatchers.IO.limitedParallelism(1)
     private val files =
         scope.async(io) {
@@ -285,9 +286,16 @@ internal class WatchOwner(
                 if (stream.directory.activity.value.current && stream.state.value === connected) {
                     val snapshot = stream.directory.snapshot.value
                     notices.reconcile(id, snapshot)
+                    val restored = watch.restored
                     if (!feed.failed)
-                        watch.update(snapshot, wall(), now, running && allowed && !paused)
-                    for (event in feed.drain(snapshot)) watch.delivered(event, snapshot)
+                        watch.update(
+                            snapshot,
+                            wall(),
+                            now,
+                            running && allowed && !paused,
+                            feed.subscribed,
+                        )
+                    for (event in feed.drain(snapshot, restored)) watch.delivered(event, snapshot)
                 }
                 followRequests()
                 return
@@ -390,10 +398,15 @@ internal class WatchOwner(
         scope.launch(io) { files.await().save(value) }
     }
 
-    private fun persist(records: Map<String, Long?>) {
-        if (records == saved) return
+    private fun persist(active: List<Link>) {
+        val records = active.associate { it.id to it.watch.outage }
+        val sessions = active.associate {
+            it.id to it.watch.restored.ifEmpty { it.feed.saved(it.watch.sessions) }
+        }
+        if (records == saved && sessions == savedSessions) return
+        savedSessions = sessions
         saved = records
-        scope.launch(io) { files.await().save(records) }
+        scope.launch(io) { files.await().save(records, sessions) }
     }
 
     private fun describe(held: List<Link>): Ongoing {
@@ -457,7 +470,7 @@ internal class WatchOwner(
             if (running) end()
         } else if (running && !restoring) {
             connections().watch(held.mapTo(mutableSetOf()) { it.connection })
-            persist(active.filter { !it.watch.reaching }.associate { it.id to it.watch.outage })
+            persist(active.filter { !it.watch.reaching })
             val latest = describe(held)
             if (latest != info) {
                 if (now - lastUpdate >= 5000 || notices.running != apart) {
@@ -528,7 +541,10 @@ internal class WatchOwner(
 
     private fun restore(token: String) {
         scope.launch {
-            val records = withContext(io) { files.await().restore(elapsed()) }
+            val (records, sessions) =
+                withContext(io) {
+                    files.await().run { restore(elapsed()) to sessions() }
+                }
             val all = machines.filterNotNull().first()
             if (token != runId || !restoring) return@launch
             sync(all)
@@ -537,7 +553,7 @@ internal class WatchOwner(
                 for ((id, since) in records) {
                     val link = links[id] ?: continue
                     if (link.stream.state.value != MachineState.Idle) continue
-                    link.watch.restore(since ?: now)
+                    link.watch.restore(since ?: now, sessions[id].orEmpty())
                     if (link.watch.disconnected(now))
                         notices.stopped(id, link.connection.name, null)
                     else link.connection.start()
@@ -581,7 +597,7 @@ internal class WatchOwner(
         notices.retainWork(emptySet())
         for (link in links.values) if (link.watch.pending) link.watch.clear()
         connections().watch(emptySet())
-        persist(emptyMap())
+        persist(emptyList())
         stopService?.invoke()
         stopService = null
     }

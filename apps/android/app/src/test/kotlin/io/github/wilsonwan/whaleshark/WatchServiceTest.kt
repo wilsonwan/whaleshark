@@ -62,12 +62,16 @@ class WatchServiceTest : ShellFixture() {
         return value
     }
 
-    private suspend fun FakeMachine.setState(state: String, id: String = "s1") {
+    private fun session(state: String, id: String): JsonObject {
         val base = FakeMachine.session(id)
         val data =
             base.getValue("data").jsonObject +
                 mapOf("state" to JsonPrimitive(state), "unread" to JsonPrimitive(true))
-        change(JsonObject(base + ("data" to JsonObject(data))))
+        return JsonObject(base + ("data" to JsonObject(data)))
+    }
+
+    private suspend fun FakeMachine.setState(state: String, id: String = "s1") {
+        change(session(state, id))
         compose.waitForIdle()
         owner.refresh()
     }
@@ -440,6 +444,121 @@ class WatchServiceTest : ShellFixture() {
         shell.machines.value = emptyList()
         compose.waitForIdle()
         assertTrue(active.isEmpty())
+    }
+
+    @Test fun restoredWatchAlertsOnceWhenDirectoryArrivesFirst() = restoredResult("finished", true)
+
+    @Test fun restoredWatchAlertsOnceForFailure() = restoredResult("failed", false)
+
+    @Test fun restoredWatchSkipsEarlierFinishWithoutFirstReply() = restoredWorking(false)
+
+    @Test fun restoredWatchAlertsForNewFinishAfterFirstReply() = restoredWorking(true)
+
+    private fun restoredWorking(firstReply: Boolean) = runTest {
+        val original = workingMachine()
+        original.standing.add(notice("1", session = "s1"))
+        if (!firstReply) original.hold("notifications.subscribe")
+        val fake = workingMachine()
+        fake.standing.add(notice(if (firstReply) "2" else "1", session = "s1"))
+        restart(original, fake) {
+            assertEquals(if (firstReply) listOf("2") else emptyList(), alertIds())
+            assertTrue(it.running)
+        }
+    }
+
+    private fun alertIds() =
+        active.filter { it.id == 1 }.map { it.notification.extras.getString("id") }.sortedBy { it }
+
+    @Test
+    fun restoredWatchWaitsForLiveFinishAfterSubscriptionSnapshot() = runTest {
+        val fake = workingMachine(session("done", "s2"))
+        fake.standing.add(notice("2", session = "s2"))
+        val reply = fake.hold("notifications.subscribe")
+        restart(workingMachine(session("working", "s2")), fake) { watch ->
+            fake.setState("done")
+            watch.refresh()
+            reply.complete(Unit)
+            testScheduler.runCurrent()
+            compose.waitForIdle()
+            watch.refresh()
+            assertEquals(listOf("2"), alertIds())
+            assertTrue(watch.running)
+            fake.notifySession(notice("1", session = "s1"))
+            testScheduler.runCurrent()
+            compose.waitForIdle()
+            watch.refresh()
+            assertEquals(listOf("1", "2"), alertIds())
+            assertEquals(1, stops)
+        }
+    }
+
+    private fun TestScope.workingMachine(vararg others: JsonObject) =
+        FakeMachine(
+            backgroundScope,
+            listOf(FakeMachine.project(), session("working", "s1"), *others),
+        )
+
+    private fun restoredResult(cause: String, directoryFirst: Boolean) = runTest {
+        val original = workingMachine(session("working", "s3"))
+        val earlier = notice("3", session = "s3")
+        original.standing.add(earlier)
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    session(if (cause == "failed") "error" else "done", "s1"),
+                    session("done", "s2"),
+                    session("done", "s3"),
+                ),
+            )
+        fake.standing.add(notice("1", cause, "s1"))
+        fake.standing.add(notice("2", session = "s2"))
+        fake.standing.add(earlier)
+        val reply = if (directoryFirst) fake.hold("notifications.subscribe") else null
+        restart(original, fake) { watch ->
+            if (reply != null) {
+                assertTrue(watch.running)
+                reply.complete(Unit)
+                testScheduler.runCurrent()
+                compose.waitForIdle()
+                watch.refresh()
+            }
+            assertEquals(listOf("1"), alertIds())
+            assertEquals(1, stops)
+        }
+    }
+
+    private suspend fun TestScope.restart(
+        original: FakeMachine,
+        fake: FakeMachine,
+        check: suspend (WatchOwner) -> Unit,
+    ) {
+        grant()
+        openList(original)
+        testScheduler.runCurrent()
+        compose.waitForIdle()
+        promote()
+        compose.waitUntil(10000) { app.noBackupFilesDir.resolve("watch-links").exists() }
+        supply(fake)
+        val fresh = ScriptedApp()
+        fresh.handshake = CompletableDeferred()
+        fresh.restartWith(app)
+        try {
+            fresh.watch.promote(true, {}, { stops++ })
+            compose.waitUntil(10000) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                fresh.shell.machines.value?.singleOrNull()?.connection?.state?.value is
+                    MachineState.Connecting
+            }
+            fake.connect()
+            testScheduler.runCurrent()
+            compose.waitForIdle()
+            fresh.watch.refresh()
+            check(fresh.watch)
+        } finally {
+            fresh.onTerminate()
+        }
     }
 
     @Test

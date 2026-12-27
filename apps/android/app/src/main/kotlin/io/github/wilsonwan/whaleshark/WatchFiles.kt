@@ -3,6 +3,11 @@ package io.github.wilsonwan.whaleshark
 import android.util.AtomicFile
 import io.github.wilsonwan.whaleshark.watch.HOUR
 import java.io.*
+import kotlinx.serialization.json.Json
+
+private const val SESSION_BYTES = 8 * 1024 * 1024
+
+internal typealias WatchSessions = Map<String, Map<String, String?>>
 
 internal data class Refusal(val time: Long, val sequence: Long) : Serializable
 
@@ -67,6 +72,7 @@ internal class WatchFiles(folder: File, private val boot: Int) {
         val setupGuard = Any()
     }
 
+    private val sessions = AtomicFile(File(folder, "watch-sessions"))
     private val links = AtomicFile(File(folder, "watch-links"))
     private val settings = AtomicFile(File(folder, "watch-settings"))
 
@@ -125,7 +131,18 @@ internal class WatchFiles(folder: File, private val boot: Int) {
             }
         }
 
-    fun save(records: Map<String, Long?>) {
+    fun sessions(): WatchSessions =
+        read(sessions, SESSION_BYTES, emptyMap()) {
+            Json.decodeFromString<WatchSessions>(readBytes().decodeToString())
+        }
+
+    fun save(records: Map<String, Long?>, watched: WatchSessions = emptyMap()) {
+        if (watched.isEmpty()) sessions.delete()
+        else {
+            val bytes = Json.encodeToString(watched).encodeToByteArray()
+            if (bytes.size <= SESSION_BYTES) write(sessions, SESSION_BYTES) { write(bytes) }
+            else sessions.delete()
+        }
         if (records.isEmpty()) return links.delete()
         write(links, 32768) {
             require(records.size <= 32)
