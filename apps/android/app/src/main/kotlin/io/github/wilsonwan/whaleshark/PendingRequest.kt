@@ -206,6 +206,12 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (failure == null) chip.upload(machine, connection) { composer.session()?.agent }
     }
 
+    fun keepReply(asked: RequestDetails.Questions, text: String) {
+        val answers = machine.drafts.answers
+        responses = listOf(answers.of(saved, asked).single().write(text, false))
+        answers.keep(saved, asked, responses)
+    }
+
     fun update(index: Int, edit: (Response) -> Response) {
         if (!busy && !closed && index in responses.indices)
             responses =
@@ -351,7 +357,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     answer.answers != responses.map { it.answer() })
         )
             return
-        send(connection) { answer(composer.id, summary, answer) }
+        send(connection, details) { answer(composer.id, summary, answer) }
     }
 
     fun secret(
@@ -368,7 +374,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         )
             return
         if (!dispatch.prepare(value)) return
-        send(connection, dispatch) {
+        send(connection, details, dispatch) {
             val submission = dispatch.take() ?: return@send null
             if (confirmed(connection) != details || (submission.value != null && sheet != details))
                 return@send null
@@ -378,6 +384,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     private fun send(
         connection: Connected,
+        shown: RequestDetails,
         dispatch: SecretDispatch? = null,
         action: suspend SessionActions.Writes.() -> SessionResult<Unit>?,
     ) {
@@ -390,7 +397,14 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
             try {
                 sent =
                     machine.actions.write(connection) {
-                        if (matchesSession(connection) && !timelineClosed()) action() else null
+                        val fresh = machine.actions.requestDetails(composer.id, summary)
+                        when {
+                            !matchesSession(connection) || timelineClosed() -> null
+                            fresh is SessionResult.Failure -> SessionResult.Failure(fresh.message)
+                            fresh != SessionResult.Success(shown) ->
+                                SessionResult.Failure("This request has changed.")
+                            else -> action()
+                        }
                     }
             } finally {
                 dispatch?.discard()
