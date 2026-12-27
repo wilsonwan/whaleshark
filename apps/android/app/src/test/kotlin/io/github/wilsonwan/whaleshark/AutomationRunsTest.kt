@@ -69,6 +69,7 @@ class AutomationRunsTest {
         assertEquals(RunState.NEEDS_YOU, waiting.runsState())
         assertEquals(RunState.NEEDS_YOU, waiting.runsState("automation"))
         assertNull(waiting.runsState("another"))
+        assertNull(waiting.runsState("automation", excluding = "works"))
         val kept = snapshot(automation, "kept" to run(WORKING).copy(kept = true))
         assertNull(kept.runsState())
         assertEquals(RunState.WORKING, kept.runsState("automation"))

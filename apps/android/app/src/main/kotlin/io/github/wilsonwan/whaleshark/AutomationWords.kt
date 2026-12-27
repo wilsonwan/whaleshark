@@ -150,8 +150,8 @@ internal class RunWords(val text: String, val color: ColorToken?)
 internal fun RunOutcome.words(): RunWords =
     when (this) {
         RunOutcome.STARTING -> RunWords("Starting", ColorTokens.statusWorking)
-        RunOutcome.STARTED,
-        RunOutcome.SENT -> RunWords("Done", null)
+        RunOutcome.STARTED -> RunWords("Started", null)
+        RunOutcome.SENT -> RunWords("Sent", null)
         RunOutcome.SKIPPED -> RunWords("Skipped", null)
         RunOutcome.FAILED -> RunWords("Failed", ColorTokens.statusError)
         RunOutcome.MISSED -> RunWords("Missed", ColorTokens.statusError)
@@ -173,6 +173,7 @@ internal fun RunOutcome.words(session: EntityData.Session?, state: RunState?): R
     else
         state?.run
             ?: when (session?.state) {
+                SessionState.DONE -> RunWords("Done", null)
                 SessionState.ERROR -> RunWords("Failed", ColorTokens.statusError)
                 SessionState.STOPPED -> RunWords("Stopped", null)
                 else -> words()

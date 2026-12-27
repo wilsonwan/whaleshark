@@ -62,7 +62,8 @@ function AutomationRow({
   row,
   value,
   latest,
-  run,
+  currentRun,
+  earlier,
   chosen,
   tabbable,
   current,
@@ -74,7 +75,8 @@ function AutomationRow({
   row: Row;
   value: Detail;
   latest: Session | undefined;
-  run: RunState | undefined;
+  currentRun: RunState | undefined;
+  earlier: RunState | undefined;
   /** The one shown beside the list. */
   chosen: boolean;
   /** The one row in the tab order. */
@@ -90,7 +92,7 @@ function AutomationRow({
   const project = useProjectOf(value.target);
   const { enabled, nextDueAt, lastRun } = row.data;
   const result: LastResult | undefined = lastRun
-    ? lastResult(lastRun, now, run, latest)
+    ? lastResult(lastRun, now, earlier, latest, currentRun)
     : undefined;
   const tone = result?.tone ?? "quiet";
   const [Icon, color] = icons[lastRun?.outcome === "missed" ? "quiet" : tone];
@@ -100,6 +102,7 @@ function AutomationRow({
     value.name,
     place.replace(" · ", ", "),
     enabled ? nextDueAt !== null && "next " + nextFull(nextDueAt, now) : "off",
+    result?.activity,
     result && (result.text.startsWith("Last run") ? result.text : "last run: " + result.text),
   ]
     .filter(Boolean)
@@ -267,18 +270,22 @@ export function AutomationList({
   const sessions = useSourceState()?.sessions;
   const runs = useMemo(() => {
     const tree = listFamilies(sessions);
-    const found = new Map<string, RunState>();
+    const lastRuns = new Map(rows.map((row) => [row.id, row.data.lastRun]));
+    const earlier = new Map<string, RunState>();
+    const current = new Map<string, RunState>();
     const latest = new Map<string, Session>();
     for (const session of sessions ?? []) {
       const { automation } = session;
       if (!automation) continue;
       const previous = latest.get(automation);
       if (!previous || previous.created < session.created) latest.set(automation, session);
+      const last = lastRuns.get(automation);
+      const found = last?.outcome === "started" && session.created >= last.at ? current : earlier;
       const state = found.get(automation) !== "needs-you" && runState(session, tree);
       if (state) found.set(automation, state);
     }
-    return { active: found, latest };
-  }, [sessions]);
+    return { earlier, current, latest };
+  }, [sessions, rows]);
   const visible = rows.filter((row) =>
     shown(row, store.known(row.id), filter, query, runs.latest.get(row.id)),
   );
@@ -357,7 +364,8 @@ export function AutomationList({
                     row={row}
                     value={value}
                     latest={runs.latest.get(row.id)}
-                    run={runs.active.get(row.id) ?? (starting.has(row.id) ? "working" : undefined)}
+                    currentRun={runs.current.get(row.id)}
+                    earlier={runs.earlier.get(row.id)}
                     chosen={row.id === chosen}
                     tabbable={row.id === tabbable}
                     current={row.id === used}
