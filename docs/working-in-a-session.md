@@ -444,8 +444,12 @@ files, and is not read for the text. The page says so. Press **Include** to take
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
 The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
-changes, only those files are checked. Opening the list keeps your staged changes as they are. If you
-change the selection, the commit takes the checked files as they are on disk.
+changes, only those files are checked. Changing another file’s checkbox keeps the staged version. To use the
+version on disk, uncheck the file and check it again, or choose **Commit all files**.
+After you choose, newly changed files stay unchecked and say **New since you chose**.
+
+If you keep part of a file staged and choose other files, write the commit message yourself.
+The PR suggestion leaves out uncommitted changes in this case.
 
 A file left out because it likely holds a secret stands below the button, with **Include**.
 

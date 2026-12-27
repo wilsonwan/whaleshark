@@ -63,14 +63,19 @@ internal val GitEntry.isNew
             staged == "added" ||
             (unstaged == "added" && staged != "deleted")
 
-private fun GitStatus.byPath(): GitStatus {
-    val repo = repository ?: return this
+internal fun List<GitEntry>.byPath(): Map<String, GitEntry> {
     val files = linkedMapOf<String, GitEntry>()
-    for (entry in repo.entries) {
+    for (entry in this) {
         val previous = files.putIfAbsent(entry.path, entry)
         if (previous?.staged == "deleted" && entry.kind == GitEntryKind.UNTRACKED)
             files[entry.path] = previous.copy(unstaged = "added", leftOut = entry.leftOut)
     }
+    return files
+}
+
+private fun GitStatus.byPath(): GitStatus {
+    val repo = repository ?: return this
+    val files = repo.entries.byPath()
     if (files.size == repo.entries.size) return this
     return copy(repository = repo.copy(entries = files.values.toList()))
 }
@@ -412,15 +417,16 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
                 } while (more)
                 loading = false
                 val repo = read.repository
-                if (repo == null || entries.size == repo.entries.size) show(read)
+                val more = previous != null && previous === status
+                if (repo == null || entries.size == repo.entries.size) show(read, more)
                 else {
                     val merged = repo.copy(entries = entries)
-                    show(read.copy(repository = merged))
+                    show(read.copy(repository = merged), more)
                 }
             }
     }
 
-    private fun show(page: GitStatus) {
+    private fun show(page: GitStatus, more: Boolean = false) {
         val read = page.byPath()
         status = read
         if (history) {
@@ -443,7 +449,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         failures.keys.retainAll(paths)
         current.clear()
         reads++
-        work.accept(read.repository)
+        work.accept(read.repository, more)
         readFiles()
     }
 

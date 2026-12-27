@@ -126,7 +126,7 @@ private fun OtherWays(changes: SessionChanges) {
                 tag = "choose-files",
             ) {
                 changes.choosing = !choosing
-                if (choosing) work.chooseAll(true)
+                if (choosing) work.chooseAll(true) else work.reviewIndex()
             },
         )
     Box {
@@ -159,9 +159,17 @@ private fun MessageField(work: GitWork) {
             contentDescription = "Commit message"
         },
         enabled = work.running == null,
-        placeholder = { Text(if (writing) "Writing the message…" else "Commit message") },
+        placeholder = {
+            Text(
+                when {
+                    writing -> "Writing the message…"
+                    work.tooManyPaths -> "Too many files. Write a commit message."
+                    else -> "Commit message"
+                }
+            )
+        },
         leadingIcon =
-            if (!work.writesMessage) null
+            if (!work.canWriteMessage) null
             else
                 ({
                     IconAction(
