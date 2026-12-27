@@ -164,6 +164,8 @@ test("a conflicting rename survives leaving the header", async () => {
   expect(
     ((await main().findByRole("textbox", { name: "Session title" })) as HTMLInputElement).value,
   ).toBe("Mine");
+  await user.tab();
+  expect(main().getByText("Theirs")).toBeTruthy();
 });
 
 test("a conflicting rename keeps the typed title in the header", async () => {
@@ -174,6 +176,7 @@ test("a conflicting rename keeps the typed title in the header", async () => {
   act(() => source.put({ sessions: [session("a", { title: "Theirs" })] }));
   await user.keyboard("{Enter}");
   expect(main().getByDisplayValue("Mine")).toBeTruthy();
+  expect(main().getByText("Now “Theirs”")).toBeTruthy();
   await user.keyboard("{Escape}");
   expect(main().getByText("Theirs")).toBeTruthy();
 });

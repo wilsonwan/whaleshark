@@ -3,6 +3,10 @@
 A session is one conversation with an agent in a folder. It runs on the computer with the server.
 You can close the app or turn off your phone, and the agent goes on.
 
+On the web and desktop, if someone changes the name while you edit it, the current name appears
+beside your draft when you try to save. Press **Enter** again to use your draft or **Escape** to
+keep the current name.
+
 When the work moves on, choose **Suggest a new name** beside **Rename** in the session menu.
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
