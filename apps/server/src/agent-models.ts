@@ -93,6 +93,7 @@ export class AgentModels {
   }
 
   /**
+   * Returns the matching model.
    * Fails with `model_unavailable` unless the model is in the agent's list and the level, when
    * given, is one of the model's. A null model passes. The agent's alias for its default is
    * checked as the default model, and passes when the list marks none.
@@ -125,6 +126,7 @@ export class AgentModels {
         `The model ${quote(model)} does not offer the thinking level ${quote(thinkingLevel)}`,
       );
     }
+    return offered;
   }
 
   /** Drops the kept list. A listing that runs answers only those who already wait for it. */

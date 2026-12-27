@@ -1479,7 +1479,8 @@ export class Sessions implements ToolSessions {
     this.#claimSwitch(live, "model");
     const { model, thinkingLevel } = params;
     try {
-      await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
+      const offered = await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
+      const storedFast = adapter.id === "codex" && !offered?.fast ? false : fast;
       activeSender(params);
       await this.#switch(
         live,
@@ -1490,7 +1491,8 @@ export class Sessions implements ToolSessions {
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
           run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
-          store: () => this.#storeModel(live, model, thinkingLevel, !!source, ultracode, fast),
+          store: () =>
+            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
