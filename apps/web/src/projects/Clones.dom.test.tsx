@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { draftFor, uploaded } from "../composer/drafts";
+import { beginClone, finishClone } from "./followed-clones";
+import { draftFor, uploaded } from "../composer";
 import { createWorkspace } from "../machines/workspace";
-import { getMemory, newSessionKey, remember } from "../new-session/memory";
+import { getMemory, memoryFor, newSessionKey, remember } from "../new-session";
 import { unknownClone, type Clone, SourceProvider } from "../sessions";
 import { createServerSource } from "../sessions/server-source";
 import { ProjectsPage } from "../settings/ProjectsPage";
@@ -301,6 +302,21 @@ describe("across machines", () => {
     await machinesConnected(workspace.source, 2);
     return { a, b, user, machines, workspace };
   }
+
+  test("a background clone leaves a draft on another computer in its folder", async () => {
+    const { workspace } = await setup();
+    const source = workspace.source.forMachine!(forgeId);
+    vi.spyOn(source, "startClone").mockResolvedValue({ ok: true, value: done.id });
+    const original = forgeId + "/original";
+    const draft = draftFor(newSessionKey, forgeId);
+    draft.belongsTo(original);
+    draft.update({ text: "mine" });
+    await act(async () => {
+      await beginClone(source, input);
+      finishClone(done.id, forgeId + "/p1", source);
+    });
+    expect(memoryFor(forgeId).project ?? draft.project).toBe(original);
+  });
 
   test("connecting an inactive machine keeps what was typed on its saved route", async () => {
     const { machines, b } = await setup();

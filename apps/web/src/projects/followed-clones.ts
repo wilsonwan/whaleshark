@@ -90,7 +90,8 @@ export function finishClone(id: string, project: string, source: SessionSource) 
   if (!started.delete(id)) return;
   publish({ ...followed, started });
   if (watched?.id === id && getOverlays().addProject !== null) watched.arrive(project);
-  else if (!writingNewSession()) selectTarget(source.machineId ?? newMachine(), project);
+  else if (!writingNewSession() && !writingNewSession(source.machineId))
+    selectTarget(source.machineId ?? newMachine(), project);
 }
 
 export function resetFollowedClones() {
