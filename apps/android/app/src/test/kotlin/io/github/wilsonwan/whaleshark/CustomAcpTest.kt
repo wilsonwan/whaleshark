@@ -283,7 +283,13 @@ class CustomAcpTest : ComputersFixture() {
         }
         tag("acp-review").performScrollTo().performClick()
         tag("acp-confirm").assertIsEnabled()
+        val office = machines.getValue("office")
+        office.drop()
+        settle()
+        tag("acp-confirm").assertIsNotEnabled()
         compose.activityRule.scenario.recreate()
+        settle()
+        office.connect()
         settle()
         compose.onNodeWithText("Add Orchid? It runs as you on office.").assertExists()
         compose.onNodeWithText("""orchid --file "two words"""").assertExists()
@@ -338,6 +344,49 @@ class CustomAcpTest : ComputersFixture() {
         compose.onNodeWithText("""orchid --file "two words"""").assertExists()
         assertEquals(1, fake.params(method).size)
         return field
+    }
+
+    @Test fun unfinishedCommandSurvivesDisconnect() = commandReconnect(false)
+
+    @Test fun unfinishedCommandStaysOnItsComputer() = commandReconnect(true)
+
+    private fun commandReconnect(another: Boolean) = runTest {
+        val entities = listOf(FakeMachine.project(), FakeMachine.session("s"))
+        val machines =
+            computers(
+                "desk" to entities,
+                "office" to entities,
+                off = if (another) emptySet() else setOf("office"),
+            ) {
+                features += "custom-acp"
+                answers(method) { json("""{"entries":[],"cached":false}""") }
+            }
+        val fake = machines.getValue("desk")
+        openSettings("agents")
+        flush()
+        val field = reviewCommand(fake)
+        tap("back")
+        fake.drop()
+        flush()
+        tag("acp-review").assertIsNotEnabled()
+        fake.connect()
+        flush()
+        tag("acp-name").assertTextContains("Orchid")
+        tag("acp-command").assertTextContains("orchid")
+        tag("acp-args").assertTextContains("--file\ntwo words")
+        tag("acp-key-0").assertTextContains("TOKEN")
+        compose.runOnIdle { assertEquals("abcd=123", field.text.toString()) }
+        tag("acp-review").performScrollTo().performClick()
+        compose.onNodeWithText("It runs as you on desk.", substring = true).assertExists()
+        fake.drop()
+        flush()
+        tag("acp-confirm").assertIsNotEnabled()
+        fake.connect()
+        flush()
+        tag("acp-confirm").assertIsEnabled()
+        tap("back")
+        tap("back")
+        compose.runOnIdle { assertTrue(field.text.isEmpty()) }
     }
 
     @Test

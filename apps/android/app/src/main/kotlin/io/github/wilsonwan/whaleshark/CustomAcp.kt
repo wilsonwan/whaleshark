@@ -164,6 +164,7 @@ private fun Review(
     back: () -> Unit,
     pending: Boolean = false,
     needsSecrets: Boolean = false,
+    available: Boolean = true,
     confirm: () -> Unit,
 ) {
     val action = if (update) "Update" else "Add"
@@ -188,12 +189,13 @@ private fun Review(
             defaults?.forEach { (key, value) ->
                 Text("$key=${display(value)}", fontFamily = FontFamily.Monospace)
             }
+            if (!available) Caption("Reconnect to $computer to add an agent.")
             if (needsSecrets) Action("Enter secrets again", "acp-reenter", onClick = back)
             else
                 Action(
                     if (pending) "Adding…" else action,
                     "acp-confirm",
-                    enabled = !pending,
+                    enabled = available && !pending,
                     look = Look.FILLED,
                     onClick = confirm,
                 )
@@ -233,22 +235,34 @@ internal fun Install(
 }
 
 @Composable
-internal fun AddAgent(computers: List<AgentComputer>, close: () -> Unit) {
-    var selected by retain { mutableStateOf(computers.first().machine.entry.id) }
-    val computer = computers.find { it.machine.entry.id == selected } ?: computers.first()
-    val sessions = computer.sessions
-    val changes = sessions.acp
-    val connection = computer.connection
-    key(sessions, connection) {
+internal fun AddAgent(computers: List<AgentComputer>, machines: List<Machine>, close: () -> Unit) {
+    var selected by retain { mutableStateOf(computers.firstOrNull()?.machine?.entry?.id) }
+    var own by retain { mutableStateOf(false) }
+    val computer =
+        computers.find { it.machine.entry.id == selected }
+            ?: computers.firstOrNull()?.takeUnless { own }
+    val machine = computer?.machine ?: machines.find { own && it.entry.id == selected }
+    if (machine == null) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
+    key(machine.entry.id) {
         val installed =
-            computer.listed.orEmpty().filter { it.acp != null }.map { it.id to it.version }
-        var own by retain(sessions, connection) { mutableStateOf(false) }
-        val registry = if (!own && changes.busy) null else registry(connection, sessions, installed)
+            computer?.listed.orEmpty().filter { it.acp != null }.map { it.id to it.version }
+        val registry =
+            if (computer == null || (!own && computer.sessions.acp.busy)) null
+            else registry(computer.connection, computer.sessions, installed)
         var search by remember { mutableStateOf("") }
-        var choice by remember { mutableStateOf<AcpEntry?>(null) }
+        var choice by remember(computer?.connection) { mutableStateOf<AcpEntry?>(null) }
+        if (own) {
+            OwnCommand(machine.name.marked(), computer, { own = false }, close)
+            return
+        }
+        val sessions = checkNotNull(computer).sessions
+        val changes = sessions.acp
+        val connection = computer.connection
         val entry = choice
-        if (own) OwnCommand(computer, { own = false }, close)
-        else if (entry != null)
+        if (entry != null)
             Install(entry, sessions, connection, computer.name, { choice = null }, close)
         else {
             BackHandler(onBack = close)
@@ -272,6 +286,7 @@ internal fun AddAgent(computers: List<AgentComputer>, close: () -> Unit) {
                     }
                     item {
                         Action("Use your own command", "acp-own", enabled = !changes.busy) {
+                            selected = machine.entry.id
                             own = true
                         }
                     }
@@ -414,7 +429,12 @@ private class Variable {
 }
 
 @Composable
-private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> Unit) {
+private fun OwnCommand(
+    computerName: String,
+    computer: AgentComputer?,
+    back: () -> Unit,
+    close: () -> Unit,
+) {
     ProtectPrivateInput()
     val activity = checkNotNull(LocalActivity.current)
     val variables = retain { mutableStateListOf<Variable>() }
@@ -432,11 +452,11 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
     var error by remember { mutableStateOf<String?>(null) }
     var serverError by remember { mutableStateOf<String?>(null) }
     var reviewing by retain { mutableStateOf(false) }
-    val changes = computer.sessions.acp
+    val changes = computer?.sessions?.acp
     var submitted by retain { mutableStateOf(false) }
-    if (submitted && !changes.busy) {
+    if (submitted && changes?.busy != true) {
         LaunchedEffect(Unit) {
-            if (changes.failure) {
+            if (changes?.failure == true) {
                 serverError = changes.message
                 submitted = false
                 reviewing = false
@@ -447,7 +467,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
     if (reviewing) {
         Review(
             name.trim(),
-            computer.name,
+            computerName,
             command.trim(),
             args,
             null,
@@ -456,7 +476,9 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             { if (submitted) close() else reviewing = false },
             pending = submitted,
             needsSecrets = !submitted && fields.values.any { !it.valid },
+            available = computer != null,
         ) {
+            if (computer == null || changes == null) return@Review
             val call =
                 addAcp(
                     name.trim(),
@@ -483,7 +505,10 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
             Arrangement.spacedBy(12.dp),
         ) {
-            Caption(computer.name)
+            Caption(
+                if (computer == null) "Reconnect to $computerName to add an agent."
+                else computerName
+            )
             serverError?.let { MessageLine(it) }
             OutlinedTextField(
                 name,
@@ -542,7 +567,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             Action(
                 "Continue",
                 "acp-review",
-                enabled = name.isNotBlank() && command.isNotBlank(),
+                enabled = computer != null && name.isNotBlank() && command.isNotBlank(),
                 look = Look.FILLED,
             ) {
                 serverError = null

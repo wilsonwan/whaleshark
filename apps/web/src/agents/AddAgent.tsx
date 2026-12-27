@@ -7,8 +7,8 @@ import {
 import { Bot } from "lucide-react";
 import { useEffect, useState } from "react";
 import { listAgents, useModelList } from "../new-session";
-import { hasFeature, useSource, type Agent, type SessionSource } from "../sessions";
-import { useEditingComputer, type SettingsTarget } from "../settings";
+import { hasFeature, ready, useSource, type Agent, type SessionSource } from "../sessions";
+import type { SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
 import { ConfirmRemoval, Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -18,9 +18,14 @@ import { leaveAgent } from "./open";
 export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
   const [open, setOpen] = useState(false);
   const [machine, choose] = useState<string>();
-  const supported = computers.filter((c) => hasFeature(c.connection, customAcpFeature));
-  const target = supported.find((c) => c.machine === machine) ?? supported[0];
+  const supported = computers.filter(
+    (c) => ready(c.connection) && hasFeature(c.connection, customAcpFeature),
+  );
+  const selected = (open ? computers : supported).find((c) => c.machine === machine);
+  if (open && !selected) setOpen(false);
+  const target = selected ?? supported[0];
   if (!target) return null;
+  const available = supported.includes(target);
   return (
     <Dialog
       title="Add agent"
@@ -29,9 +34,14 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
         if (next) choose(target.machine!);
         setOpen(next);
       }}
-      trigger={<Button variant="quiet">Add agent</Button>}
+      trigger={
+        <Button className="mb-5 w-full" variant="quiet">
+          Add agent
+        </Button>
+      }
     >
-      {supported.length > 1 && (
+      {!available && <p>Reconnect to {target.name} to add an agent.</p>}
+      {available && supported.length > 1 && (
         <Select
           aria-label="Computer"
           items={supported.map((c) => ({ value: c.machine!, label: c.name }))}
@@ -44,6 +54,7 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
           key={target.machine}
           source={target.source}
           computer={target.name}
+          available={available}
           close={() => setOpen(false)}
         />
       )}
@@ -61,10 +72,12 @@ function display({ command, args }: Pick<Add, "command" | "args">) {
 function Registry({
   source,
   computer,
+  available,
   close,
 }: {
   source: SessionSource;
   computer: string;
+  available: boolean;
   close: () => void;
 }) {
   const [list, setList] = useState<AcpResult>();
@@ -76,7 +89,6 @@ function Registry({
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [variables, setVariables] = useState("");
-  useEditingComputer(name || command || args || variables ? source : null);
   useEffect(() => {
     let active = true;
     void source.changeAcp({ action: "registry" }).then((result) => {
@@ -160,7 +172,7 @@ function Registry({
           >
             Back
           </Button>
-          <Button variant="primary" disabled={busy} onClick={() => void save(choice)}>
+          <Button variant="primary" disabled={busy || !available} onClick={() => void save(choice)}>
             {updating ? (busy ? "Updating…" : "Update") : busy ? "Adding…" : "Add"}
           </Button>
         </div>
@@ -192,7 +204,7 @@ function Registry({
           <button
             type="button"
             key={entry.key}
-            disabled={busy || entry.missing}
+            disabled={!available || busy || entry.missing}
             onClick={() => pick(entry)}
             className="flex w-full items-center gap-3 rounded-row p-2 text-left hover:bg-hover disabled:text-muted"
           >
@@ -243,7 +255,7 @@ function Registry({
               onChange={(e) => setVariables(e.target.value)}
             />
           </label>
-          <Button disabled={!name.trim() || !command.trim() || busy} onClick={own}>
+          <Button disabled={!available || !name.trim() || !command.trim() || busy} onClick={own}>
             Continue
           </Button>
         </div>

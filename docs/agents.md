@@ -15,13 +15,15 @@ On a phone, press **Add variable** for each secret and enter its name and value 
 On a computer, enter secret variables as `NAME=value`, one per line.
 If you turn your phone or unfold it, the form keeps your command and variable names.
 Enter secret values again before you press **Add**.
+If the computer disconnects before you press **Add**, keep the form open.
+You can finish adding the command when that computer reconnects.
 
 Check the name, command and variables before you press **Add**.
 For secrets, you see only the variable names.
 The program runs with your access to that computer.
-If your command fails, correct it and try again. On a phone, leaving the form clears
-your entries, including secrets. You can still see the result under **Agents**.
-If the connection drops, check the list before trying again.
+If your command fails, correct it and try again. Closing the form clears
+your entries, including secrets. On a phone, you can still see the result under **Agents**.
+If the connection drops after you press **Add**, check the list before trying again.
 
 Open the entry to see the command and variable names or to sign in if needed.
 On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
