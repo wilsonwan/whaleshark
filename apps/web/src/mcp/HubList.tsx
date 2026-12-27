@@ -75,7 +75,7 @@ export function HubList({ render }: { render: (row: SourceMachine, local: boolea
       }
       if (!heard) {
         report(
-          `Added on ${name}, but ${computer.name} did not hear of it. Switch ${server.name} off there yourself.`,
+          `Added on ${name}. Review both copies of ${server.name} before switching it off on ${computer.name}.`,
         );
         break;
       }

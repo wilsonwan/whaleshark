@@ -133,6 +133,7 @@ describe("client connection", () => {
           "github-run-approval",
           "hub",
           "hub-mcp",
+          "hub-mcp-moves",
           "hub-devices",
           "computer-links",
           "record",

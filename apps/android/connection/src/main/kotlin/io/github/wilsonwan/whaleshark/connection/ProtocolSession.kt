@@ -292,6 +292,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SavedSettings.KEPT_FILTERS,
         Hub.FEATURE,
         HubMcp.FEATURE,
+        HubMcp.MOVES,
         Hub.DEVICES,
         Hub.REACH,
         ComputerLinks.FEATURE,

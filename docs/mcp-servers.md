@@ -125,6 +125,9 @@ Nothing moves by itself.
 3. Enter its key or sign in again. They are not copied. What you chose for agents and folders does not
    move either.
 
+If you edit the original before the move finishes, the move stops. Check the copy on the hub
+before using it. It still has the old settings.
+
 The old one stays on until the one on the hub works for that computer. Then it switches off, even for
 folders and agents set to **On**. Turning off the hub copy leaves the old one off.
 If you turn the old one back on, your choices apply again.

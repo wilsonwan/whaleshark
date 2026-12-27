@@ -6,6 +6,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /** When [computer] last called a tool of a server. */
 data class HubMcpUse(val computer: String, val at: Long)
@@ -38,6 +39,8 @@ data class HubMcpHere(
     val servers: List<HubMcpServer>,
     val out: List<HubMcpOut>,
     val moved: List<HubMcpMoved>,
+    val suppressed: List<String> = emptyList(),
+    val review: List<String> = emptyList(),
 )
 
 internal fun Fields.ids(key: String, form: Regex) =
@@ -49,6 +52,7 @@ internal fun Fields.ids(key: String, form: Regex) =
 /** The part of the hub that runs MCP servers for the person's other computers. */
 object HubMcp {
     const val FEATURE = "hub-mcp"
+    const val MOVES = "hub-mcp-moves"
 
     /** Agents see a server that runs on the hub under its name with this in front. */
     const val PREFIX = "hub-"
@@ -99,6 +103,8 @@ object HubMcp {
                     it.boolean("done"),
                 )
             },
+            if ("suppressed" in f.json) f.ids("suppressed", mcpId) else emptyList(),
+            if ("review" in f.json) f.ids("review", mcpId) else emptyList(),
         )
 
     private val add = SessionMethod("hub.mcpAdd") { readMcpServer(it.fields("server")) }
@@ -160,9 +166,10 @@ object HubMcp {
         }
 
     /** Lets the server [to] on the hub take the place of an own one. Null takes this back. */
-    fun move(server: String, to: String?) =
+    fun move(server: String, to: String?, original: McpDefinition? = null) =
         call("hub.mcpMove") {
             put("server", known(server))
             put("to", to?.let(::known))
+            if (original != null) putJsonObject("ifUnchanged") { definition(original) }
         }
 }

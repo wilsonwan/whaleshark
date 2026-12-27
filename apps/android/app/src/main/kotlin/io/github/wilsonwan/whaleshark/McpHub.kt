@@ -127,6 +127,18 @@ internal fun mcpHub(
     )
 }
 
+@Composable
+internal fun McpBook.moveNotice(server: String): String? {
+    val owner = LocalHub.current ?: return null
+    val picture by owner.computers.picture.collectAsState()
+    val here = picture.states[owner.computerOf(machine.machineId)]?.mcpHere ?: return null
+    return when (server) {
+        in here.review -> "This server changed. The move stopped. Review the copy on the hub."
+        in here.suppressed -> "Off here, even for folders set to On."
+        else -> null
+    }
+}
+
 /** The hub that this computer uses. */
 @Composable
 internal fun Machine.mcpHub(machines: List<Machine>): McpHub? {
@@ -259,11 +271,16 @@ internal class HubMcpBook(
         val call = HubMcp.add(given, with, app(), moved = true)
         val added = computers.changeMcp(place.hub.computer, call)
         if (added is SessionResult.Success) {
-            val move = HubMcp.move(server.id, added.value.id)
+            val move =
+                HubMcp.move(
+                    server.id,
+                    added.value.id,
+                    McpDefinition(server.name, server.enabled, server.transport),
+                )
             if (computers.changeMcp(place.computer.computer, move) is SessionResult.Failure)
                 changes.fail(
                     error,
-                    "Added on the hub, but ${place.computer.name} did not hear of it. Switch ${server.name} off there yourself.",
+                    "Added on the hub. Review both copies of ${server.name} before switching it off on ${place.computer.name}.",
                 )
         }
         return added
