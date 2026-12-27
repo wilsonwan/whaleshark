@@ -28,6 +28,7 @@ import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { acpPlan } from "./plan.ts";
 
 export interface AcpMappingSink {
+  folder?: string;
   replayingHistory?: boolean;
   clean: TextCleaner;
   report(event: AdapterEvent): void;
@@ -65,6 +66,7 @@ interface OpenText {
 }
 
 interface StoredCall {
+  paths: string[];
   call: AcpToolCall;
   meta: Fields;
   shown?: Tool;
@@ -229,7 +231,7 @@ export class AcpMapping {
       meta: stored.meta,
       subject: stored.obscured
         ? undefined
-        : approvalSubject(call, tool, this.#clean, this.#hooks.commandField),
+        : approvalSubject(stored, tool, this.#clean, this.#sink.folder, this.#hooks.commandField),
     };
   }
 
@@ -630,13 +632,13 @@ function fitChanges(changes: FileChange[], omitted: number, budget: number, clea
   };
 }
 
-const unitsOf = ({ call, changesBytes }: StoredCall): number =>
+const unitsOf = ({ call, paths, changesBytes }: StoredCall): number =>
+  paths.reduce((sum, path) => sum + path.length + 1, 0) +
   changesBytes +
   [
     call.title,
     call.name,
     call.kind,
-    call.path,
     call.text,
     call.output.json,
     ...Object.values(call.input),
@@ -662,14 +664,16 @@ function cutCall(stored: StoredCall, units: number, clean: TextCleaner): StoredC
     clean,
   );
   const { input } = call;
+  const path = short(call.path);
   const cut: StoredCall = {
     ...stored,
     obscured: true,
+    paths: path === null ? [] : [path],
     call: {
       ...call,
       title: short(call.title),
       name: short(call.name),
-      path: short(call.path),
+      path,
       input: {
         json: short(input.json),
         command: short(input.command),
@@ -733,7 +737,8 @@ function sameAction(before: StoredCall, after: StoredCall, fields: ToolCallField
     a.name === b.name &&
     a.title === b.title &&
     a.input.json === b.input.json &&
-    a.path === b.path &&
+    before.paths.length === after.paths.length &&
+    before.paths.every((path, index) => path === after.paths[index]) &&
     a.changes === b.changes &&
     JSON.stringify(before.meta) === JSON.stringify(after.meta)
   );
@@ -747,10 +752,12 @@ function merge(
 ): StoredCall {
   const own = (text: string) => ownString(clean.keep(text));
   const before = existing?.call;
+  const paths = fields.paths?.map(own) ?? existing?.paths ?? [];
   const input = fields.rawInput === undefined ? undefined : parseInput(fields.rawInput, own);
   const output = fields.rawOutput === undefined ? undefined : parseOutput(fields.rawOutput, clean);
   const text = (value: string | undefined) => (value === undefined ? undefined : own(value));
   return {
+    paths,
     meta: { ...existing?.meta, ...fields.meta },
     call: {
       title: text(fields.title) ?? before?.title ?? "",
@@ -761,7 +768,7 @@ function merge(
       output: output?.output ?? before?.output ?? { json: null, exitCode: null },
       text: content ? content.text : (before?.text ?? null),
       changes: content?.changes ?? before?.changes ?? [],
-      path: fields.path === undefined ? (before?.path ?? null) : fields.path && own(fields.path),
+      path: paths[0] ?? null,
     },
     shown: existing?.shown,
     denied: existing?.denied,
@@ -769,7 +776,7 @@ function merge(
       existing?.obscured ||
       input?.cut ||
       (fields.title !== undefined && !fitsText(fields.title)) ||
-      (fields.path && !fitsText(fields.path)) ||
+      fields.paths?.some((path) => !fitsText(path)) ||
       fields.content?.some(
         (part) =>
           isObject(part) &&
@@ -808,9 +815,10 @@ export function quotedArgument(value: string) {
 }
 
 function approvalSubject(
-  call: AcpToolCall,
+  { call, paths }: StoredCall,
   tool: Tool,
   clean: TextCleaner,
+  folder: string | undefined,
   commandField?: string,
 ): ApprovalSubject | undefined {
   const raw: unknown = call.input.json === null ? null : JSON.parse(call.input.json);
@@ -842,8 +850,19 @@ function approvalSubject(
   }
   if (tool.kind === "edit") {
     if (tool.changesOmitted) return;
-    for (const path of [fields.path, call.path]) {
-      if (path != null && !tool.changes.some((change) => change.path === path)) return;
+    const resolved = (path: string) => {
+      if (!folder) return path;
+      const absolute = path.startsWith("/") ? path : `${folder}/${path}`;
+      return absolute
+        .split("/")
+        .filter((part) => part !== "" && part !== ".")
+        .join("/");
+    };
+    const targets = new Set(tool.changes.map((change) => resolved(change.path)));
+    for (const path of [fields.path, fields.Path, fields.filePath, fields.file_path, ...paths]) {
+      if (path == null) continue;
+      if (typeof path !== "string" || !path.trim()) return;
+      if (!targets.has(resolved(path))) return;
     }
     const changes = tool.changes.map((change) => ({
       ...change,

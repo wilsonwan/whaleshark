@@ -61,7 +61,7 @@ export interface ToolCallFields {
   kind?: string;
   status?: ToolCallStatus;
   content?: readonly unknown[];
-  path?: string | null;
+  paths?: string[];
   rawInput?: unknown;
   rawOutput?: unknown;
 }
@@ -91,8 +91,9 @@ export function readToolCall(update: Fields): ToolCallFields | undefined {
   if (statuses.has(status)) fields.status = status as ToolCallStatus;
   if (Array.isArray(content)) fields.content = content;
   if (Array.isArray(locations)) {
-    const first: unknown = locations.find((one) => isObject(one) && typeof one.path === "string");
-    fields.path = isObject(first) ? (first.path as string) : null;
+    fields.paths = locations.flatMap((one) =>
+      isObject(one) && typeof one.path === "string" ? [one.path] : [],
+    );
   }
   return fields;
 }

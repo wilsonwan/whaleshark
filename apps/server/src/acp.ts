@@ -442,6 +442,7 @@ class AcpSession implements AdapterSession {
     this.#modes = new AcpModes(hooks, open.mode, clock, open.clean, (line) => open.log(line));
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
+      folder: open.folder,
       clean: open.clean,
       report: (event) => open.report(event),
       drop: (reason) => open.drop(reason),
