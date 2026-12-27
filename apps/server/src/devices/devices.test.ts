@@ -289,6 +289,31 @@ describe("the devices of a server", () => {
     expect(await again()).toEqual(["high"]);
   });
 
+  test("turning cancels held fingers and pauses each viewer before the new size", async () => {
+    const { platform, connect } = setup();
+    const first = connect();
+    const second = connect();
+    await first.call("devices.attach", attach);
+    await second.call("devices.attach", attach);
+    const { sink, done } = platform.videos[0]!;
+    const down = { type: "touch", phase: "down", finger: 0, x: 1, y: 0 } as const;
+    sink.size({ width: 576, height: 1280 });
+    sink.picture(picture(1, true));
+    first.act(7, down);
+    sink.size({ width: 1280, height: 576 });
+    second.act(7, down);
+    expect(done).toEqual([done[0], { ...done[0], phase: "cancel" }]);
+    for (const client of [first, second])
+      expect(client.data.at(-2)?.bytes).toEqual(Uint8Array.of(4));
+    sink.picture(picture(2, true));
+    first.confirm(7);
+    first.act(7, { ...down, phase: "up" });
+    second.act(7, down);
+    expect(done).toHaveLength(2);
+    first.act(7, down);
+    expect(done.at(2)).toEqual({ ...down, finger: expect.any(Number) });
+  });
+
   test("pause input for every viewer until the replacement video is ready", async () => {
     const { platform, clock, devices, connect } = setup();
     const first = connect();

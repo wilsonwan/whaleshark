@@ -515,7 +515,7 @@ export class Devices {
           : platform.video(device, quality, sink),
       interrupted: () => {
         for (const view of this.#viewsOf(video)) {
-          view.fingers.lift();
+          for (const touch of view.fingers.lift()) video.act(touch);
           if (view.line instanceof PictureLine) view.line.pause();
         }
       },
