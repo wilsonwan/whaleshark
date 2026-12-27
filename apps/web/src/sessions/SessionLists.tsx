@@ -418,7 +418,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const [sort] = useSavedSetting("sidebar.sort");
   const [foldAfter] = useSavedSetting("sidebar.foldAfter");
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
-  const { only, chosen: showOnly, clear } = useShowOnly();
+  const { only, additional: showOnly, clear } = useShowOnly();
   const limits = limited(showOnly);
   const arranged = useMemo(() => {
     const all = arrange(
