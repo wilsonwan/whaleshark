@@ -465,6 +465,8 @@ In the folder’s settings, choose **Commands** and save up to 20 names and comm
 If someone changes or removes a command while you edit it, close the editor and check the list before trying again.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
+After a command finishes, you can return to its terminal to see the output and exit code
+until you close it or the server restarts.
 The palette hides these commands while the terminal list loads or a terminal starts.
 
 ## Open a link in the terminal
