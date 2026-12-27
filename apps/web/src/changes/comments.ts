@@ -588,7 +588,7 @@ export function resetComments() {
   sessions.clear();
 }
 
-export function useFileComments(comments: SessionComments, path: string): FileComments {
-  const read = useCallback(() => comments.file(path), [comments, path]);
+export function useFileComments(comments: SessionComments, path: string | null): FileComments {
+  const read = useCallback(() => (path === null ? none : comments.file(path)), [comments, path]);
   return useSyncExternalStore(comments.subscribe, read, read);
 }

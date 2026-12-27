@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { useSource, useSourceState, type Session } from "../sessions";
+import { folderOwner, useSource, useSourceState, type Session } from "../sessions";
 
 const FolderContext = createContext<string | null>(null);
 
@@ -8,9 +8,10 @@ export const SessionFolderProvider = FolderContext.Provider;
 /** The path from `folder` when the path lies inside it, otherwise the path unchanged. */
 export function pathInside(path: string, folder: string | null): string {
   if (!folder) return path;
-  const root = folder.replace(/[\\/]+$/, "");
+  const posix = folder.startsWith("/");
+  const root = folder.replace(posix ? /\/+$/ : /[\\/]+$/, "");
   const separator = path.charAt(root.length);
-  if (!path.startsWith(root) || (separator !== "/" && separator !== "\\")) return path;
+  if (!path.startsWith(root) || (separator !== "/" && (posix || separator !== "\\"))) return path;
   return path.slice(root.length + 1) || path;
 }
 
@@ -24,9 +25,10 @@ export function useShownPath(): (path: string) => string {
   The folder a session works in: its worktree's session folder once the server tells it, or its
   project's folder. Null while a worktree's folder is not known.
 */
-export function useSessionFolder(session: Session): string | null {
+export function useSessionFolder(opened: Session): string | null {
   const source = useSource();
   const state = useSourceState();
+  const session = folderOwner(opened, state?.sessions);
   const worktree = session.worktree !== null;
   const [read, setRead] = useState<{ id: string; folder: string | null } | null>(null);
   useEffect(() => {

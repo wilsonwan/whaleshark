@@ -90,6 +90,7 @@ interface Shown {
 }
 
 interface RecordedFile extends Shown {
+  commentPath: string | null;
   edits: readonly FileChange[];
 }
 
@@ -239,7 +240,7 @@ function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
   const body =
     changes && (drawn || look.find.match?.key === file.key) ? (
       <CommentedDiffs
-        path={file.path}
+        path={file.commentPath}
         file={file.key}
         changes={changes}
         comments={look.comments}
@@ -319,7 +320,27 @@ function Failure({ text, retry }: { text: string; retry: (() => void) | undefine
   );
 }
 
-type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & { section?: Section };
+type GitLook = Look & { commentPath: ((path: string) => string) | null };
+type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & {
+  commentPath: string | null;
+  section?: Section;
+};
+
+function recordedCommentPath(path: string, folder: string | null) {
+  if (!folder) return null;
+  const posix = folder.startsWith("/");
+  const separator = posix ? "/" : "\\";
+  const file = posix ? path : path.replaceAll("/", separator);
+  const absolute = posix ? file.startsWith("/") : /^(?:[a-z]:\\|\\\\)/i.test(file);
+  const full = absolute ? file : folder + separator + file;
+  const root = posix ? "" : (full.match(/^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)/i)?.[0] ?? "");
+  const parts: string[] = [];
+  for (const part of full.slice(root.length).split(separator)) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return pathInside(root + separator + parts.join(separator), folder);
+}
 
 function shownFromChanges(
   path: string,
@@ -332,6 +353,7 @@ function shownFromChanges(
     key: path,
     edits: changes,
     path: shown,
+    commentPath: recordedCommentPath(path, folder),
     fullPath: shown === path ? undefined : path,
     note: changes.length > 1 ? `${count(changes.length)} edits` : undefined,
     added,
@@ -404,8 +426,9 @@ function Recorded({
       recordedChanges(
         earlier?.items.length ? withEarlier(earlier.items, timeline.versions) : timeline.items,
         range,
+        (path) => recordedCommentPath(path, folder) ?? path,
       ),
-    [earlier, timeline, range],
+    [earlier, timeline, range, folder],
   );
   const { setKeys } = arranged;
   useEffect(() => setKeys(recorded.files.map((file) => file.path)), [recorded, setKeys]);
@@ -524,7 +547,7 @@ function LinesOfFile({
   const changes = useMemo(() => [{ hunks, linesOmitted }], [hunks, linesOmitted]);
   return (
     <CommentedDiffs
-      path={path}
+      path={look.commentPath}
       file={plainText(path)}
       section={look.section}
       changes={changes}
@@ -617,7 +640,7 @@ function RowSection({
   session: string;
   row: FileRow;
   freshStatus: GitStatus | null;
-  look: Look;
+  look: GitLook;
 }) {
   const staged = row.list === "staged";
   const request: DiffRequest = {
@@ -649,7 +672,7 @@ function DiffSection({
   asOf: object | null;
   sectionKey: string;
   note?: string;
-  look: Look;
+  look: GitLook;
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
@@ -673,11 +696,13 @@ function DiffSection({
   const section =
     request.side === "staged" || request.side === "unstaged" ? request.side : undefined;
   const hunks = changes?.[0]?.hunks;
+  const commentPath = look.commentPath?.(request.path) ?? null;
   useLayoutEffect(() => {
-    if (section && hunks) return look.comments.showSection(request.path, section, hunks);
-  }, [look.comments, request.path, section, hunks]);
+    if (commentPath && section && hunks)
+      return look.comments.showSection(commentPath, section, hunks);
+  }, [look.comments, commentPath, section, hunks]);
   const result = "result" in read ? read.result : null;
-  const shown = result ? contentOf(result, request.path, { ...look, section }) : null;
+  const shown = result ? contentOf(result, request.path, { ...look, section, commentPath }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,
@@ -712,23 +737,31 @@ function useFolderStatus(session: Session, branch: string | undefined) {
   return { store, status, last, freshStatus, isRead };
 }
 
+function gitCommentPath(last: GitStatus | null) {
+  if (!last?.repository) return null;
+  const { root } = last.repository;
+  const separator = root.startsWith("/") ? "/" : "\\";
+  const prefix = root.endsWith(separator) ? root : root + separator;
+  return (path: string) => pathInside(prefix + path.replaceAll("/", separator), last.folder);
+}
+
 function GitChanges({
   branch,
   selected,
   select,
   showUncommitted,
-  ...props
-}: ComparisonProps & {
+  ...comparison
+}: ComparisonProps<Look> & {
   branch?: string;
   selected?: BranchCommit;
   select: (item?: BranchCommit) => void;
   showUncommitted: () => void;
 }) {
-  const { session, look } = props;
+  const { session, look } = comparison;
   const { store, status, last, freshStatus, isRead } = useFolderStatus(session, branch);
   const offersInit = hasFeature(useConnection(), gitInitFeature);
   const plain = last?.repository === null && !last.gitDirectory;
-  const { setKeys } = props.arranged;
+  const { setKeys } = comparison.arranged;
   useEffect(() => {
     if (!last?.repository) setKeys([]);
   }, [last, setKeys]);
@@ -752,6 +785,8 @@ function GitChanges({
         {offersInit && <StartGit target={{ session: session.id }} reload={store.refresh} />}
       </div>
     );
+  const commentPath = gitCommentPath(last);
+  const props = { ...comparison, look: { ...look, commentPath } };
   const read = isRead ? freshStatus : undefined;
   const note = last?.repository && last.folder !== last.repository.root && (
     <p className="px-3 py-2 text-muted">{insideRepository}</p>
@@ -919,9 +954,9 @@ type BaseRead =
   | { kind: "failed"; message: string; missing: boolean }
   | { kind: "read"; files: BaseFiles };
 
-interface ComparisonProps {
+interface ComparisonProps<L = GitLook> {
   session: Session;
-  look: Look;
+  look: L;
   list: boolean;
   arranged: Arranged;
 }
