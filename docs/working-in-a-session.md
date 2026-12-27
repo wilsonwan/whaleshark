@@ -270,6 +270,8 @@ and the branch, the changes, the subagents, the pull requests and issues, how fu
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
 
+The to-do list changes only when an update succeeds. Switching agents clears the list.
+
 A subagent with its own session appears once in the summary and the **Subagents** panel. The
 conversation keeps a separate entry for each turn.
 

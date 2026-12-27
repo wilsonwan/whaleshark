@@ -1,3 +1,4 @@
+import { planAfterRestart } from "./sessions-test-support.ts";
 import { plainText } from "./clean-text.ts";
 import { itemContentSchema, maxItemBytes, type Tool } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
@@ -155,8 +156,8 @@ test("a failed tool shows the error as output", () => {
   });
 });
 
-test("an OpenCode todowrite call reports the plan, leaving out cancelled steps", () => {
-  const { start, events } = run();
+test("a successful todowrite skips cancelled steps and survives a failed update", async () => {
+  const { start, send, events } = run();
   start("todowrite", {
     todos: [
       { content: "Read the queue", status: "completed" },
@@ -165,18 +166,19 @@ test("an OpenCode todowrite call reports the plan, leaving out cancelled steps",
       { content: "Add a test", status: "pending" },
     ],
   });
-  expect(events.filter((event) => event.type === "plan")).toEqual([
-    {
-      type: "plan",
-      steps: [
-        { text: "Read the queue", state: "done" },
-        { text: "Batch requests", state: "doing" },
-        { text: "Add a test", state: "todo" },
-      ],
-    },
-  ]);
-  start("shell", { command: "pwd" });
-  expect(events.filter((event) => event.type === "plan")).toHaveLength(1);
+  expect(events.some((event) => event.type === "plan")).toBe(false);
+  send("tool.success", { ...call, content });
+  const replacement = { ...call, id: "replacement" };
+  send("tool.input.started", { ...replacement, name: "todowrite" });
+  send("tool.called", { ...replacement, input: { todos: [] } });
+  send("tool.failed", { ...replacement, error });
+  const steps = [
+    { text: "Read the queue", state: "done" },
+    { text: "Batch requests", state: "doing" },
+    { text: "Add a test", state: "todo" },
+  ];
+  expect(events.filter((event) => event.type === "plan")).toEqual([{ type: "plan", steps }]);
+  expect(await planAfterRestart(events)).toEqual(steps);
 });
 
 test("the timeline receives whole text and whole output, including the tail past its size limit", () => {

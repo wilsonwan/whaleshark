@@ -37,9 +37,10 @@ function readSteps(input: string): PlanStep[] | null {
 export function latestPlan(items: readonly TimelineItem[]): Plan | null {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]!;
+    if (item.kind === "agent-switch") return null;
     if (item.kind !== "tool" || item.tool.kind !== "other" || item.tool.name !== "TodoWrite")
       continue;
-    if (item.status === "failed" || item.status === "declined") continue;
+    if (item.status !== "done") continue;
     const steps = item.tool.input === null ? null : readSteps(item.tool.input);
     return steps ? { kind: "steps", steps } : { kind: "unreadable" };
   }

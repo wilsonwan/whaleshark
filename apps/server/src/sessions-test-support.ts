@@ -161,6 +161,14 @@ export function setup(
   };
 }
 
+export async function planAfterRestart(events: readonly AdapterEvent[]) {
+  const first = setup();
+  const id = await first.running();
+  for (const event of events) first.report(event);
+  first.report({ type: "turn-ended", outcome: "done" });
+  return setup({ db: first.db }).directory.get("session", id)?.data.plan;
+}
+
 export const message = (text: string, streaming = true) => ({
   kind: "agent",
   author: "Test agent",
