@@ -738,8 +738,8 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
             break;
           }
           if (scenario === "retry") send("auto_retry_start");
-          if (scenario === "error")
-            send("message_end", { message: { role: "assistant", stopReason: "error" } });
+          if (scenario === "error" || scenario === "length")
+            send("message_end", { message: { role: "assistant", stopReason: scenario } });
           if (scenario === "unicode") titleText = "🐋".repeat(10001);
           settle(scenario === "aborted");
           if (scenario === "early") respond({ disposition: "started" });
