@@ -1723,6 +1723,16 @@ describe("the queue, models, compaction and the session's new fields", () => {
     }
   });
 
+  test("ACP changes allow time for inspection and cleanup", async () => {
+    const { fake } = await call((source) =>
+      source.changeAcp({ action: "signIn", id: "pebble", method: "login" }),
+    );
+    expect(fake.requests[0]).toMatchObject({
+      method: "agents.acp",
+      options: { timeoutMs: 150_000 },
+    });
+  });
+
   test("listing models says how old a kept list may be, when it matters", async () => {
     for (const refresh of ["recent", "now"] as const) {
       const { fake } = await call((source) => source.listModels("fake", refresh));

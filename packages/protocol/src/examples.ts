@@ -8646,6 +8646,7 @@ export const methodExamples: Record<
     ],
     result: [{}],
   },
+  "agents.acp": { params: [{ action: "registry" }], result: [{ entries: [], cached: false }] },
   "agents.setSecret": {
     params: [
       { agent: "claudecode", name: "SERVICE_TOKEN", value: "example-value" },

@@ -707,7 +707,9 @@ export class Sessions implements ToolSessions {
   #titles: TitleQueue;
   readonly #writers: TextWriters;
   #clock: SessionClock;
-  #adapters: Map<string, AgentAdapter>;
+  #findAdapter(id: string) {
+    return this.#options.adapters.find((adapter) => adapter.id === id);
+  }
   readonly #agentProcesses = new Map<number, { session: string; mark: string | undefined }>();
   #sessions = new Map<string, Live>();
   #sideForks = new Set<{ agent: string; reference: string; done: Promise<void> }>();
@@ -805,10 +807,10 @@ export class Sessions implements ToolSessions {
       ...kept,
       findPage: (session, page) => this.findPage(session, page),
     });
-    this.#adapters = new Map(options.adapters.map((adapter) => [adapter.id, adapter]));
+
     this.#writers = new TextWriters(options, {
       titles: this.#titles,
-      adapter: (id) => this.#adapters.get(id),
+      adapter: (id) => this.#findAdapter(id),
       live: (id) => this.#get(id),
       firstRequest: (id) => this.#store.firstRequest(id),
       secrets: () =>
@@ -1463,7 +1465,12 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     const source = activeSender(params);
     const adapter = this.adapter(live.record.agent);
-    this.#checkModels(adapter);
+    const reset =
+      adapter.dynamicModels &&
+      live.record.model !== null &&
+      params.model === null &&
+      params.thinkingLevel === null;
+    if (!reset) this.#checkModels(adapter);
     if (params.ultracode !== undefined && adapter.id !== "claudecode")
       throw new MethodError(errorCode.invalidParams, "Ultracode requires Claude Code");
     if (
@@ -1719,7 +1726,7 @@ export class Sessions implements ToolSessions {
         if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
         else {
           const choice = this.#options.titleWriter?.();
-          if (choice && choice !== "api" && !this.#adapters.has(choice.agent))
+          if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
             this.#options.log(`The agent could not write the title of session ${params.session}`);
         }
       }
@@ -2992,9 +2999,12 @@ export class Sessions implements ToolSessions {
    * changed: an agent that is open and has no turn closes at once, and one whose turn runs closes
    * when the turn ends. The next message resumes the conversation. `reason` goes to the log.
    */
-  reopenAgents(matches: (record: SessionRecord) => boolean, reason: string): void {
+  reopenAgents(
+    matches: (record: SessionRecord, opened?: AdapterSession) => boolean,
+    reason: string,
+  ): void {
     for (const live of this.#sessions.values()) {
-      if (!matches(live.record)) continue;
+      if (!matches(live.record, live.adapter)) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
       this.#reopen(live, reason);
     }
@@ -3017,7 +3027,7 @@ export class Sessions implements ToolSessions {
   }
 
   #keepsPoints({ record }: Live): boolean {
-    return !record.parent && this.#adapters.get(record.agent)?.copies === true;
+    return !record.parent && this.#findAdapter(record.agent)?.copies === true;
   }
 
   #turns(live: Live): Turns {
@@ -3573,7 +3583,7 @@ export class Sessions implements ToolSessions {
   }
 
   #live(record: SessionRecord): Live {
-    const change = this.#adapters.get(record.agent)?.reopenMode?.(record.mode);
+    const change = this.#findAdapter(record.agent)?.reopenMode?.(record.mode);
     if (change && this.#options.modes.offers(record.agent, change.mode)) {
       inTransaction(this.#options.db, () => {
         this.#store.setMode(record.id, change.mode);
@@ -3765,7 +3775,7 @@ export class Sessions implements ToolSessions {
           : record.state === "done" && !!left?.works.length) &&
       (deferred || !record.parent) &&
       (!record.worktree || record.worktree.state === "ready") &&
-      this.#adapters.has(record.agent) &&
+      this.#findAdapter(record.agent) !== undefined &&
       !this.#cutOff.isStopping(id) &&
       (deferred || !this.#cutOff.wentOn(id))
     );
@@ -3895,7 +3905,7 @@ export class Sessions implements ToolSessions {
         const live = this.#get(id);
         const now = this.#clock.now();
         if (live.record.continueAt !== at || now < at) return;
-        const adapter = this.#adapters.get(live.record.agent);
+        const adapter = this.#findAdapter(live.record.agent);
         let reason: string | undefined =
           dropReason(live.record, now) ??
           (this.#hasNoAwayMode(live) ? "its agent does not offer its permission mode" : undefined);
@@ -4024,7 +4034,7 @@ export class Sessions implements ToolSessions {
 
   /** Fails with `unknown_agent` when no adapter has the id. */
   adapter(agent: string): AgentAdapter {
-    const adapter = this.#adapters.get(agent);
+    const adapter = this.#findAdapter(agent);
     if (!adapter) {
       throw new MethodError(
         errorCode.unknownAgent,
@@ -4521,7 +4531,7 @@ export class Sessions implements ToolSessions {
       const seq = live.timeline.seq;
       const from = {
         id: old,
-        name: cutString(this.#adapters.get(old)?.name ?? old, maxAgentTextLength),
+        name: cutString(this.#findAdapter(old)?.name ?? old, maxAgentTextLength),
       };
       const to = { id: agent, name: cutString(adapter.name, maxAgentTextLength) };
       let record;
@@ -4720,7 +4730,7 @@ export class Sessions implements ToolSessions {
           change.target,
           source ? "The agent could not switch model" : result.text,
         );
-      if (result.outcome === "refused" && result.unlisted) {
+      if (result.outcome === "refused" && result.unlisted && adapter.canResume !== false) {
         this.#reopen(live, "it did not know the model its session now uses");
       } else if (result.outcome === "refused") {
         throw change.refused(
@@ -4949,7 +4959,9 @@ export class Sessions implements ToolSessions {
               sessionId: id,
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               usageSoFar: this.usage.soFar(id),
-              ...(adapter.id === "copilot" && { modelDefaultsFile: this.#modelDefaultsFile(id) }),
+              ...(adapter.sessionModelDefaults && {
+                modelDefaultsFile: this.#modelDefaultsFile(id),
+              }),
               latestLimits: () => this.#options.limits?.latest(adapter.id),
               folder: worktree?.sessionFolder ?? project.path,
               mode: live.record.mode,

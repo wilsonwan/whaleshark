@@ -76,6 +76,7 @@ describe("the adapter's members", () => {
   test("each hook set offers its modes in ladder order, with only full access enforced by the app", async () => {
     for (const hooks of [antigravity, acpTest, copilot]) {
       const adapter = acpAdapter(hooks, { versions: acpVersions, locate: () => undefined });
+      expect(!!adapter.sessionModelDefaults).toBe(hooks === copilot);
       expect(adapter.id).toBe(hooks.id);
       expect(adapter.name).toBe(hooks.name);
       expect(adapter.permissionModes).toEqual([

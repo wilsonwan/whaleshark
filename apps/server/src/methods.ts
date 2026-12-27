@@ -41,6 +41,7 @@ import { setupEnvironment } from "./agent-setup/commands.ts";
 import { AgentSetups } from "./agent-setup/runs.ts";
 import { AgentChecks } from "./agent-checks.ts";
 import { AgentModels, agentsWithOtherModels } from "./agent-models.ts";
+import { CustomAcp } from "./custom-acp.ts";
 import { AgentModes, checkAdapterModes } from "./agent-modes.ts";
 import {
   AgentEnvironments,
@@ -394,6 +395,18 @@ function serverHandlers(
   underway: Underway,
 ): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
+  const adapters = [...options.adapters];
+  options = { ...options, adapters };
+  const custom = new CustomAcp(parts.dataDir, adapters, parts.log, (agent, modelsChanged) => {
+    checks.forget(agent);
+    if (modelsChanged)
+      sessions.reopenAgents(
+        (record, opened) => record.agent === agent && opened?.canResume === true,
+        "its available models changed",
+      );
+    setups.modelsChanged(agent);
+  });
+  parts.onStop(async () => custom.close());
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
   const titleApi: TitleService = new TitleService(
@@ -1665,7 +1678,29 @@ function serverHandlers(
     "agents.setupInput": (params, call) => setups.input(params, call),
     "agents.setupStop": ({ run }, call) => setups.stop(run, call),
     "agents.setupRuns": () => setups.list(),
-    "agents.list": async () => ({ agents: await checks.list() }),
+    "agents.acp": async (params) => {
+      const env = await environments.get();
+      if (params.action === "remove" && sessions.hasRunningTurn(params.id))
+        throw new MethodError(
+          errorCode.invalidParams,
+          "Stop the running turn before removing this agent.",
+        );
+      return custom.change(params, env, variables, (id) => {
+        if (params.action === "remove") {
+          const agentPreferences = { ...settings.values.agentPreferences };
+          delete agentPreferences[id];
+          settings.update("person", {
+            agentPreferences,
+            ...(settings.values.newSessionAgent?.agent === id && { newSessionAgent: null }),
+          });
+        }
+        recheck(id);
+        reopenAgentSessions(id);
+      });
+    },
+    "agents.list": async () => ({
+      agents: (await checks.list()).map((agent) => custom.describe(agent)),
+    }),
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),
     }),

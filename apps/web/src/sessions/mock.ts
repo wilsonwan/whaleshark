@@ -2389,6 +2389,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     usageReport: sampleReport(sample, () => state.settings?.priceOverrides ?? []),
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,
+    changeAcp: async () => failed("Connect to a computer to add an agent."),
     listAgents: () => Promise.resolve(ok([...agents])),
     startSession,
     watch({ session, number, on, repository }) {

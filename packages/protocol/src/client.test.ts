@@ -202,6 +202,7 @@ describe("client connection", () => {
           "start-anew",
           "computer-use",
           "agent-updates",
+          "custom-acp",
           "archive-after-merge",
           "reset-id",
           ...(preview

@@ -1,3 +1,4 @@
+import { AddAgent, CustomActions } from "./AddAgent";
 import { agentUpdatesFeature } from "@whaleshark/protocol";
 import {
   useEffect,
@@ -10,7 +11,13 @@ import {
 } from "react";
 import { AgentMark } from "../agent-line";
 import { ConnectionNotice } from "../connection";
-import { listAgents, useAgentList, useListAgentsWhenShown, type AgentList } from "../new-session";
+import {
+  listAgents,
+  listModels,
+  useAgentList,
+  useListAgentsWhenShown,
+  type AgentList,
+} from "../new-session";
 import {
   hasFeature,
   ready,
@@ -256,6 +263,7 @@ export function ComputerAgents() {
       ) : (
         <>
           <Automatic computers={computers} away={away} />
+          <AddAgent computers={computers} />
           <div className="flex gap-2">
             {updates.some((u) => u.agents.length) && (
               <Button
@@ -267,7 +275,16 @@ export function ComputerAgents() {
                 Update all
               </Button>
             )}
-            <Button onClick={() => computers.forEach((c) => listAgents(c.source, true, true))}>
+            <Button
+              onClick={() => {
+                for (const { source, agents } of computers) {
+                  const inspections = agents
+                    .filter((agent) => agent.acp)
+                    .map((agent) => listModels(source, agent.id, "now"));
+                  void Promise.all(inspections).then(() => listAgents(source, true, true));
+                }
+              }}
+            >
               Check again
             </Button>
           </div>
@@ -446,6 +463,7 @@ function Computer({ copy: c }: { copy: Copy }) {
         )}
       </div>
       <InstallNote agent={agent} setups={setups} computer={name} />
+      <CustomActions agent={agent} />
       {own && (
         <Switch
           label={"Turned on · " + name}

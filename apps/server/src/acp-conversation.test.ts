@@ -527,3 +527,37 @@ test("only syntactically safe ids reach the removal check, whose refusal prevent
   expect(accepts).toHaveBeenCalledWith("stand-in-session-1");
   expect(readdirSync(history())).toEqual(["stand-in-session-1"]);
 });
+
+test("a model list without config options keeps the current model", () => {
+  const answer = {
+    models: {
+      currentModelId: "small",
+      availableModels: [
+        { modelId: "small", name: "Small" },
+        { modelId: "large", name: "Large" },
+      ],
+    },
+  };
+  expect(modelOptions(answer, plainText, true)?.models).toMatchObject([
+    { id: "small", default: true },
+    { id: "large", default: false },
+  ]);
+});
+
+test("legacy models omit unsupported thinking levels", () => {
+  const answer = {
+    models: { currentModelId: "one", availableModels: [{ modelId: "one", name: "One" }] },
+    configOptions: [
+      {
+        category: "thought_level",
+        id: "effort",
+        type: "select",
+        currentValue: "low",
+        options: [{ value: "low", name: "Low" }],
+      },
+    ],
+  };
+  expect(modelOptions(answer, plainText, true)?.models).toMatchObject([
+    { thinkingLevels: [], defaultThinkingLevel: null },
+  ]);
+});

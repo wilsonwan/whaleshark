@@ -1,3 +1,4 @@
+import { AddAgent, CustomActions } from "./AddAgent";
 import { useUpdateAll } from "./UpdateAll";
 import { agentUpdatesFeature } from "@whaleshark/protocol";
 import { useEveryTarget } from "../settings";
@@ -169,6 +170,7 @@ function AgentList({
             actions={<SetupActions agent={shown} agents={agents} setups={setups} select={select} />}
           />
           <InstallNote agent={shown} setups={setups} />
+          <CustomActions agent={shown} />
           <AgentDetail key={shown.id} agent={shown} preferences={preferences} />
         </div>
       );
@@ -219,6 +221,7 @@ function AgentList({
       ) : null;
     return (
       <SettingsPageBody>
+        <AddAgent computers={targets.filter((t) => t.source === source)} />
         {supported && (
           <SettingsGroup>
             <Automatic

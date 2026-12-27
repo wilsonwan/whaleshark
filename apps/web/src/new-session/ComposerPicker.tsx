@@ -287,11 +287,12 @@ export function ComposerPicker({
     if (known) setView(known);
   }
   const listsModels = !!agent?.capabilities.models;
+  const showDefault = writer || (controls && agent?.acp && !listsModels && model !== null);
   const stuck = !!agent && !canRun(agent);
   useEffect(() => {
     if (!opened || !agentId) return;
     if (stuck) listAgents(source, true, true);
-    if (listsModels) listModels(source, agentId, "recent");
+    if (listsModels) void listModels(source, agentId, "recent");
   }, [opened, agentId, listsModels, stuck, source]);
   function show(next: "favorites" | "agent") {
     setView(next);
@@ -703,7 +704,7 @@ export function ComposerPicker({
                     onKeyDown={(event) => moveFocus(event, search.current)}
                     className="h-69 min-h-0 overflow-y-auto overscroll-contain p-1.5"
                   >
-                    {writer && !searching && (
+                    {showDefault && !searching && (
                       <button
                         data-model-stop
                         className={cx(rowButton, "w-full")}
@@ -714,7 +715,7 @@ export function ComposerPicker({
                           if (agent) choose(agent.id, null);
                         }}
                       >
-                        Agent's own choice
+                        {writer ? "Agent's own choice" : "Agent's default"}
                       </button>
                     )}
                     {list.status === "failed" ? (
@@ -729,7 +730,7 @@ export function ComposerPicker({
                       (reading && !filtered.length) ||
                       (!stars && agent?.capabilities.models && models.status === "loading") ? (
                       "Loading models…"
-                    ) : writer && !searching && !filtered.length ? null : !filtered.length ? (
+                    ) : showDefault && !searching && !filtered.length ? null : !filtered.length ? (
                       <p className="p-2 text-muted">
                         {query
                           ? "No matching models"

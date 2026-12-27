@@ -181,6 +181,7 @@ export class PatientDatabase extends MeasuredDatabase {
 /** The methods that bring something new, which a full disk could lose. */
 const bringing = [
   "agents.setSecret",
+  "agents.acp",
   "missions.create",
   "missions.update",
   "missions.archive",

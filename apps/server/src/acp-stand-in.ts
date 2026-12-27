@@ -194,7 +194,10 @@ const title = hookArgs.includes("--isolated-title")
   : undefined;
 const startScript =
   title ?? listing ?? (named !== undefined && startScripts.has(named) ? named : undefined);
+const retired =
+  process.env.STAND_IN_FIRST_MODEL === "retire" && existsSync(join(sessionsFolder, "ready"));
 let selected = agy ? "gemini-4-neon" : startScript === "priced" ? "gpt-5.6-sol" : "one";
+if (retired) selected = "replacement";
 if (grok && hookArgs.includes("--model")) selected = hookArgs[hookArgs.indexOf("--model") + 1]!;
 function defaultLevel(model: string) {
   return agy ? "high" : (copilot || grok) && model === "two" ? "medium" : "low";
@@ -203,13 +206,26 @@ function levelSelector() {
   return agy ? "thought_level" : copilot || grok ? "reasoning_effort" : "effort-" + selected;
 }
 const modelSelector = agy || copilot || grok ? "model" : "engine";
-let level = defaultLevel(selected);
+const retiredLevel =
+  process.env.STAND_IN_FIRST_MODEL === "level" && existsSync(join(sessionsFolder, "ready"));
+let level = retiredLevel ? "medium" : defaultLevel(selected);
 let authenticated = false;
+const savedLogin = join(sessionsFolder, "signed-in");
+const persist = process.env.STAND_IN_LOGIN?.startsWith("save-");
+const login = persist
+  ? existsSync(savedLogin)
+    ? process.env.STAND_IN_LOGIN?.slice(5)
+    : "required"
+  : process.env.STAND_IN_LOGIN;
 const ids = agy
   ? ["gemini-4-neon", "claude-sonnet-5-5", ...Array.from({ length: 6 }, (_, i) => "fixture-" + i)]
   : [
+      ...(process.env.STAND_IN_FIRST_MODEL === "alternate" ||
+      (process.env.STAND_IN_FIRST_MODEL === "legacy" && existsSync(join(sessionsFolder, "ready")))
+        ? ["extra"]
+        : []),
       ...(startScript === "priced" ? [selected] : []),
-      "one",
+      retired ? "replacement" : "one",
       "two",
       "three",
       "four",
@@ -248,7 +264,7 @@ function modelState() {
             name: "Thinking",
             currentValue: level,
             options: [
-              "low",
+              ...(retiredLevel ? [] : ["low"]),
               "medium",
               "high",
               ...(agy && (startScript !== "target-level" || selected === "claude-sonnet-5-5")
@@ -299,6 +315,7 @@ const modes = [
 ];
 
 function modeState(): Record<string, unknown> {
+  if (process.env.STAND_IN_MODES === "none") return {};
   if (copilot) {
     const currentModeId = modeSet ?? agentId;
     const availableModes = ["Agent", "Plan", "Autopilot"]
@@ -382,9 +399,19 @@ function modeState(): Record<string, unknown> {
   const state: Record<string, unknown> = {
     modes: { currentModeId: modeSet ?? "default", availableModes: modes },
   };
+  if (process.env.STAND_IN_FIRST_MODEL === "legacy")
+    state.models = {
+      currentModelId: selected,
+      availableModels: ids.map((modelId) => ({ modelId, name: modelId })),
+    };
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
-      ...((agy || grok || conversation) && startScript !== "no-model" ? modelState() : []),
+      ...((agy || grok || conversation) &&
+      startScript !== "no-model" &&
+      (process.env.STAND_IN_FIRST_MODEL !== "later" || existsSync(join(sessionsFolder, "ready"))) &&
+      process.env.STAND_IN_FIRST_MODEL !== "empty"
+        ? modelState()
+        : []),
       {
         id: "mode",
         name: "Mode",
@@ -934,7 +961,11 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
               },
       },
       authMethods:
-        grok || startScript?.startsWith("auth-") || listing === "auth-meta"
+        login === "required" ||
+        login === "stored" ||
+        grok ||
+        startScript?.startsWith("auth-") ||
+        listing === "auth-meta"
           ? Array.from(
               {
                 length:
@@ -987,9 +1018,14 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     await respond(id, listing === "bad-delete" ? [] : {});
   } else if (method === "authenticate") {
+    if (login === "stored") return fail(id, -32602, "Already signed in");
     if (startScript === "auth-required") return fail(id, -32000, authErrorText);
     if (startScript === "auth-refused") return fail(id, -32602, "Refused");
     authenticated = params?.methodId === "silent";
+    if (authenticated && persist) {
+      mkdirSync(sessionsFolder, { recursive: true });
+      writeFileSync(savedLogin, "");
+    }
     if (
       (startScript === "auth-meta" || listing === "auth-meta") &&
       (!authenticated || JSON.stringify(params?._meta) !== '{"headless":true}')
@@ -997,6 +1033,13 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       return fail(id, -32602, "Wrong metadata");
     await respond(id, {});
   } else if (method === "session/new") {
+    if (process.env.STAND_IN_FIRST_MODEL === "broken" && existsSync(join(sessionsFolder, "ready")))
+      return fail(id, -32603, "Unavailable");
+    if (
+      (login === "required" && !authenticated) ||
+      (login === "environment" && !process.env.STAND_IN_KEY)
+    )
+      return fail(id, -32000, authErrorText);
     if (startScript === "end-handover") {
       process.stdout.end();
       return;
@@ -1091,6 +1134,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     if (method === "session/load") await replay(sessionId);
     if (grok) return opened(id, sessionId, params, false);
     await respond(id, modeState());
+  } else if (method === "session/set_model" && process.env.STAND_IN_FIRST_MODEL === "legacy") {
+    selected = String(params?.modelId);
+    await respond(id, {});
   } else if (method === "session/set_mode" || method === "session/set_config_option") {
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
@@ -1220,6 +1266,12 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     running?.restored?.();
   } else if (method === "session/prompt") {
+    if (
+      ["later", "legacy", "broken", "retire", "level"].includes(
+        process.env.STAND_IN_FIRST_MODEL ?? "",
+      )
+    )
+      writeFileSync(join(sessionsFolder, "ready"), "");
     prompted = true;
     const sessionId = knownSession(params);
     if (sessionId === undefined) return sessionNotFound(id);
