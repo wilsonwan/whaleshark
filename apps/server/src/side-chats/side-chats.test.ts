@@ -25,9 +25,11 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const project = "7f0c1c1e-2f64-4f0e-9d0b-6f1f3c5f4a11";
 const stops: (() => Promise<void>)[] = [];
 
-afterEach(async () => {
+async function shutdown() {
   for (const stop of stops.splice(0)) await stop();
-});
+}
+
+afterEach(shutdown);
 
 function setup({
   db = memoryDatabase(),
@@ -316,6 +318,31 @@ test("a chat is kept when it closes, and goes on in its own conversation", async
     outcome: "interrupted",
   });
 });
+
+test.each(["before", "after"])(
+  "a restart during the first answer resumes the copy reported %s sending",
+  async (when) => {
+    const { agent, open, send, session, db } = setup();
+    const id = await session();
+    const chat = await open(id);
+    const copy = { type: "reference", reference: "copy-1" } as const;
+    if (when === "before") agent.report(copy);
+    await send(chat.id);
+    if (when === "after") agent.report(copy);
+    agent.report(says("So far"));
+    await shutdown();
+
+    const again = setup({ db });
+    expect(await again.open(id)).toMatchObject({ id: chat.id, working: false });
+    expect(await again.items(chat.id)).toMatchObject([
+      { kind: "user", text: "Why?" },
+      { kind: "agent", text: "So far" },
+      { kind: "turn-end", outcome: "interrupted" },
+    ]);
+    expect(again.agent.last().options.reference).toBe("copy-1");
+    expect(again.agent.last().options.copyOf).toBeUndefined();
+  },
+);
 
 test.each([true, false])(
   "a side chat on an unused session copy keeps its cutoff (asks first: %s)",
@@ -828,7 +855,7 @@ test("a quick reply follows the steer, streams beside it, accounts for usage and
     text: "Because it works.",
     complete: true,
   });
-  for (const stop of stops.splice(0)) await stop();
+  await shutdown();
   const again = setup({ db });
   await again.ask("timeline.subscribe", { session: id });
   expect(again.events).toContainEqual({
