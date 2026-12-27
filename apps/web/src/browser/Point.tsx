@@ -1,11 +1,12 @@
 import { Check, ScanSearch, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { hideKeys } from "@whaleshark/protocol";
 import { sessionDraft, useAttach, fencedText } from "../composer";
 import { MarkedPicture, markedPicture } from "../proofs";
 import { useSource, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
+import { useBrowserMark, type BrowserMark } from "./marks";
 import type { DesktopBrowser, PageElement, View } from "./desktop";
 
 type Place = { x: number; y: number };
@@ -23,21 +24,28 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
     attach
   );
   const size = view?.preview?.size;
-  const [frame, setFrame] = useState<string>();
+  const { mark, save } = useBrowserMark(session.id);
+  const [capture, setCapture] = useState<string>();
+  const frame = mark?.frame ?? capture;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const request = useRef(0);
   function invalidate() {
     request.current++;
   }
-  function close() {
+  function resetCapture() {
     invalidate();
-    setFrame(undefined);
+    setCapture(undefined);
     setBusy(false);
     setError(false);
   }
+  function close() {
+    resetCapture();
+    save(undefined);
+  }
+  const cancel = useEffectEvent(close);
   useLayoutEffect(() => {
-    close();
+    resetCapture();
     return invalidate;
   }, [enabled, view?.load, view?.view, view?.address, size?.width, size?.height, view?.scheme]);
   useLayoutEffect(() => {
@@ -46,22 +54,22 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
       if (event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
-      close();
+      cancel();
     }
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
   }, [frame, busy]);
-  if (!enabled || !view || !attach || !pane?.point || !pane.picture) return {};
-  const { point, picture } = pane;
-  async function start(current: View) {
+  if (!enabled && !mark) return {};
+  async function start() {
     if (frame || busy) return close();
+    if (!view || !pane?.picture) return;
     const id = ++request.current;
     setError(false);
     setBusy(true);
-    const taken = await picture(current);
+    const taken = await pane.picture(view);
     if (id !== request.current) return;
     setBusy(false);
-    setFrame(taken);
+    setCapture(taken);
     setError(!taken);
   }
   const number = sessionDraft(source, session.id)
@@ -71,12 +79,13 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
       return match ? Math.max(next, Number(match[1]) + 1) : next;
     }, 1);
   return {
+    size: mark ? mark.size : size,
     button: (
       <IconButton
         label="Point at something"
         icon={<ScanSearch />}
         pressed={!!frame || busy}
-        onPressedChange={() => void start(view)}
+        onPressedChange={() => void start()}
       />
     ),
     error: error && (
@@ -88,17 +97,34 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
       <Point
         frame={frame}
         number={number}
-        find={({ x, y }) => point(view, x, y)}
+        mark={mark}
+        find={async ({ x, y }) => view && pane?.point?.(view, x, y)}
+        choose={(place, element, pictureSize) => {
+          if (!view) return;
+          save({
+            frame,
+            address: view.address,
+            size: size ?? pictureSize,
+            place,
+            element,
+            comment: "",
+            adding: false,
+          });
+          setCapture(undefined);
+        }}
+        edit={(comment) => mark && save({ ...mark, comment })}
         close={close}
         changed={() => {
           close();
           setError(true);
         }}
-        busy={busy}
-        add={async (place, element, comment) => {
-          const id = ++request.current;
-          setBusy(true);
-          const address = new URL(view.address);
+        canAdd={!!attach}
+        add={async () => {
+          if (!mark || !attach || mark.adding) return;
+          const pending = { ...mark, adding: true };
+          save(pending);
+          const { place, element, comment } = mark;
+          const address = new URL(mark.address);
           const { role, text, selector } = element;
           const data = hideKeys(
             JSON.stringify({ url: address.origin + address.pathname, role, text, selector }),
@@ -107,11 +133,9 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
           const accepted = await attach(
             markedPicture({ ...place, frame }, number, element),
             failed,
-            comment + "\n\n" + context,
+            comment.trim() + "\n\n" + context,
           );
-          if (id !== request.current) return;
-          if (accepted) close();
-          else setBusy(false);
+          save(accepted ? undefined : mark, pending);
         }}
       />
     ),
@@ -121,23 +145,31 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
 function Point({
   frame,
   number,
+  mark,
+  choose,
+  edit,
   find,
   changed,
   add,
-  busy,
+  canAdd,
   close,
 }: {
   frame: string;
   number: number;
   changed: () => void;
   find: (place: Place) => Promise<PageElement | "changed" | undefined>;
-  busy: boolean;
-  add: (place: Place, element: PageElement, comment: string) => Promise<void>;
+  mark: BrowserMark | undefined;
+  choose: (place: Place, element: PageElement, size: BrowserMark["size"]) => void;
+  edit: (comment: string) => void;
+  canAdd: boolean;
+  add: () => Promise<void>;
   close: () => void;
 }) {
-  const [hit, setHit] = useState<PageElement>();
-  const [chosen, setChosen] = useState<Place>();
-  const [comment, setComment] = useState("");
+  const [hover, setHit] = useState<PageElement>();
+  const hit = mark?.element ?? hover;
+  const chosen = mark?.place;
+  const comment = mark?.comment ?? "";
+  const disabled = !canAdd || mark?.adding || !comment.trim();
   const [miss, setMiss] = useState(false);
   const request = useRef(0);
   const selecting = useRef(false);
@@ -147,6 +179,7 @@ function Point({
     }
     return invalidate;
   }, []);
+  const image = useRef<HTMLImageElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (chosen) field.current?.focus();
@@ -165,7 +198,10 @@ function Point({
     if (element === "changed") return changed();
     setHit(element);
     setMiss(select && !element);
-    if (select && element) setChosen(place);
+    if (select && element && image.current) {
+      const { naturalWidth: width, naturalHeight: height } = image.current;
+      choose(place, element, width && height ? { width, height } : null);
+    }
   }
   return (
     <MarkedPicture
@@ -182,28 +218,23 @@ function Point({
           className="flex items-center gap-1"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!busy && chosen && hit && comment.trim()) void add(chosen, hit, comment.trim());
+            if (!disabled) void add();
           }}
         >
           <Input
             ref={field}
             aria-label="What should be different here?"
             placeholder="What should be different here?"
-            readOnly={busy}
+            readOnly={mark?.adding}
             value={comment}
-            onChange={(event) => setComment(event.target.value)}
+            onChange={(event) => edit(event.target.value)}
           />
-          <IconButton
-            type="submit"
-            label="Add to message"
-            disabled={busy || !comment.trim()}
-            icon={<Check />}
-          />
+          <IconButton type="submit" label="Add to message" disabled={disabled} icon={<Check />} />
           <IconButton type="button" label="Cancel" onClick={close} icon={<X />} />
         </form>
       }
     >
-      <img src={frame} alt="Page to mark" draggable={false} className="size-full" />
+      <img ref={image} src={frame} alt="Page to mark" draggable={false} className="size-full" />
       {hit && (
         <div
           aria-hidden

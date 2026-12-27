@@ -942,6 +942,65 @@ async function startMark() {
   return { current, user, remote, emit, request, hit, upload, send };
 }
 
+for (const interruption of ["switching tools", "going offline"]) {
+  test("a selected browser comment survives " + interruption, async () => {
+    const { current, user, emit, upload, send } = await startMark();
+    const preview = { size: null, scheme: "light" };
+    act(() => emit({ ...current, pointing: true, preview, scheme: "light", scale: 1 }));
+    await user.click(await screen.findByRole("button", { name: "Point at something" }));
+    Object.defineProperties(screen.getByAltText("Page to mark"), {
+      naturalWidth: { value: 960 },
+      naturalHeight: { value: 540 },
+    });
+    fireEvent.click(button("Mark a place"));
+    const name = "What should be different here?";
+    await user.type(await screen.findByRole("textbox", { name }), "Move this up");
+    if (interruption === "switching tools") {
+      act(() => showToolsTab("files"));
+      expect(screen.queryByRole("textbox", { name })).toBeNull();
+      act(() => showToolsTab("browser"));
+    } else {
+      act(() => emit({ ...empty, session: current.session, view: 3, load: 4, state: "offline" }));
+      expect(screen.queryByLabelText("Current address")).toBeNull();
+    }
+    expect(button("Mark a place").parentElement?.parentElement?.style.aspectRatio).toBe(
+      "960 / 540",
+    );
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name }).value).toBe("Move this up");
+    act(() => emit({ ...current, view: 4, load: 5, address: "http://127.0.0.1:42368/cart" }));
+    await user.click(button("Add to message"));
+    await screen.findByRole("button", { name: "Remove Move this up" });
+    act(() => showToolsTab("files"));
+    act(() => showToolsTab("browser"));
+    expect(screen.queryByRole("textbox", { name })).toBeNull();
+    await user.click(button("Send"));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(upload).toHaveBeenCalledOnce();
+    const [, text, , files] = send.mock.calls[0]!;
+    expect(files).toEqual(["note-1.jpg"]);
+    expect(text).toContain("Move this up");
+    expect(text).toContain("http://127.0.0.1:42368/shop");
+    expect(text).toContain("#buy");
+  });
+}
+
+test("a selected phone preview keeps its shape until the comment is cancelled", async () => {
+  const { current, user, emit, upload } = await startMark();
+  const preview = { size: { width: 390, height: 844 }, scheme: "light" };
+  act(() => emit({ ...current, pointing: true, preview, scheme: "light", scale: 0.5 }));
+  await user.click(await screen.findByRole("button", { name: "Point at something" }));
+  fireEvent.click(button("Mark a place"));
+  const name = "What should be different here?";
+  await user.type(await screen.findByRole("textbox", { name }), "Discard this");
+  act(() => emit({ ...current, load: 4 }));
+  expect(button("Mark a place").parentElement?.parentElement?.style.aspectRatio).toBe("390 / 844");
+  await user.keyboard("{Escape}");
+  act(() => showToolsTab("files"));
+  act(() => showToolsTab("browser"));
+  expect(screen.queryByRole("textbox", { name })).toBeNull();
+  expect(upload).not.toHaveBeenCalled();
+});
+
 test("a full message keeps the mark and comment until there is room", async () => {
   const { current, user, remote, emit } = await startMark();
   const draft = sessionDraft(remote, target.machine + "/" + current.session);
