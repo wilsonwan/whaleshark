@@ -117,7 +117,6 @@ export class Missions {
   #starting = new Map<string, Map<string, string | undefined>>();
   #answering = new Set<string>();
   #failures = new Map<string, number>();
-  #delivered = new Map<string, { last: number; at: number }>();
   /** Not before then is a coordinator woken that could not be woken. */
   #retryAt = new Map<string, number>();
   #noticed = new Set<string>();
@@ -220,8 +219,8 @@ export class Missions {
   #removed(session: string): void {
     const member = this.#members.get(session);
     if (!member) return;
+    this.finishNews(session, false);
     this.#members.delete(session);
-    this.#delivered.delete(session);
     this.#touch(member.mission);
     if (member.part === null) this.#arm(member.mission);
   }
@@ -313,10 +312,12 @@ export class Missions {
     this.#arm(mission);
   }
 
+  finishNews(session: string, done: boolean): void {
+    const member = this.#members.get(session);
+    if (member?.part === null) this.#store.finishNews(session, member.mission, done);
+  }
+
   #rested({ session, mission }: Member, data: Session): void {
-    const batch = this.#delivered.get(session);
-    this.#delivered.delete(session);
-    if (batch && data.state === "done") this.#store.toldNews(mission, batch.last, batch.at);
     if (data.state === "done") this.#failures.delete(mission);
     if (data.state === "error") this.#failures.set(mission, (this.#failures.get(mission) ?? 0) + 1);
     this.#remember(this.#members.get(session)!, data.state);
@@ -945,7 +946,7 @@ export class Missions {
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
     };
     await this.#send(session, text, counts, () => {
-      this.#delivered.set(session, { last, at: clock.now() });
+      this.#store.deliverNews(session, last, clock.now());
     });
     log(`Told the coordinator ${session} ${entries.length} news`);
   }

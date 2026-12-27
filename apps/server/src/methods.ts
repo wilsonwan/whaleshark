@@ -692,6 +692,7 @@ function serverHandlers(
     beforePullChange: (id) => missions.beforePullChange(id),
     brief: (id, isNew) => missions.brief(id, isNew),
     forgetBrief: (id) => missions.forgetBrief(id),
+    finishNews: (id, done) => missions.finishNews(id, done),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
