@@ -586,6 +586,22 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun changingBaseDiscardsThePendingDescription() = runTest {
+        val fake = openWithEdit()
+        val writing = fake.hold("pullRequests.generate")
+        openMenu()
+        press("git-publish")
+        assertEquals(JsonPrimitive("main"), fake.params("pullRequests.generate").single()["base"])
+        tag("pull-base").performTextReplacement("develop")
+        writing.complete(Unit)
+        settle()
+        tag("pull-title").assert(hasText(""))
+        tag("pull-body").assert(hasText(""))
+        press("pull-write")
+        assertEquals(JsonPrimitive("develop"), fake.params("pullRequests.generate").last()["base"])
+    }
+
+    @Test
     fun clearingBaseKeepsTheSuggestedDestination() = runTest {
         val fake = openWithEdit()
         openMenu()

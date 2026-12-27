@@ -1105,7 +1105,7 @@ internal class GitWork(
                 } finally {
                     writing = false
                 }
-            if (draft !== form || form.reused) return@launch
+            if (draft !== form || form.reused || form.destination != base) return@launch
             when (result) {
                 is SessionResult.Success -> {
                     if (form.title == title && form.body == body) form.take(result.value)
