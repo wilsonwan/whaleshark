@@ -1,3 +1,4 @@
+import { useFollowUpDelivery } from "../delivery";
 import { SelectionArea, activeRecording, finishBeforeSend, worktreeBlock } from "../composer";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
@@ -91,6 +92,7 @@ export function ProofReview({
   const source = useSource();
   const connection = useConnection();
   const { steer, images } = useCapabilities(source, session.agent);
+  const followUp = useFollowUpDelivery(connection, steer);
   const review = useMemo(() => reviewOf(session.id, item.proof), [session.id, item.proof]);
   const { notes, chosen, isSending, failure } = useReview(review);
   const [side, setSide] = useState<"before" | "after">("after");
@@ -112,7 +114,7 @@ export function ProofReview({
     let problem: string | null = null;
     review.setSending(true);
     try {
-      const delivery = agentRunning(session) ? (steer ? "steer" : "queue") : "start";
+      const delivery = agentRunning(session) ? followUp : "start";
       problem = hasNotes
         ? await sendNotes(
             source,

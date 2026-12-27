@@ -233,6 +233,25 @@ test.each(["listening", "writing"])(
   },
 );
 
+test("spoken follow-ups switch from waiting to sending at once during the same turn", async () => {
+  vi.spyOn(answeringAgent, "reply").mockReturnValue([]);
+  writeSavedSetting("sessions.waitForEnd", true);
+  const { send, tick, speak, user } = await setup();
+  const say = async () => {
+    await speak(joined(hush(600), voice(1200), hush(1200)));
+    await tick();
+  };
+  await user.click(talk());
+  await waitFor(() => expect(phase()).toBe("listening"));
+  await say();
+  await waitFor(() => expect(send).toHaveBeenNthCalledWith(1, "a", "Run the tests", "start"));
+  await say();
+  await waitFor(() => expect(send).toHaveBeenNthCalledWith(2, "a", "Run the tests", "queue"));
+  act(() => writeSavedSetting("sessions.waitForEnd", false));
+  await say();
+  await waitFor(() => expect(send).toHaveBeenNthCalledWith(3, "a", "Run the tests", "steer"));
+});
+
 test("a conversation sends what is said, takes the timeline to its end, reads the answer and ends on Escape; the panel takes the focus, mute and pause work, the dictation shortcut opens no second microphone, and End returns to the message box", async () => {
   const { send, start, stop, tick, speak, user } = await setup();
   const region = screen.getByRole("region", { name: "Conversation" });

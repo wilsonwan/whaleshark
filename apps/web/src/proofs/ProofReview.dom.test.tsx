@@ -5,7 +5,7 @@ import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
 import { createMockDictationSource, resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
-import { flush, result } from "../test/server";
+import { flush, result, sessionEntity } from "../test/server";
 import { resetReviews } from "./reviews";
 
 vi.mock("./marked-picture", () => ({
@@ -91,6 +91,21 @@ async function start(shown: object = item, features = ["proofs", "image-read"]) 
   await app.pictures();
   return app;
 }
+
+test("a proof review waits for the end when selected", async () => {
+  const at = await start(item, ["proofs", "image-read", "saved-settings"]);
+  await at.open();
+  await act(async () => {
+    writeSavedSetting("sessions.waitForEnd", true);
+    at.fake.changed(1, "e", 3, 4, [sessionEntity("s1", 4, { state: "working" })]);
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { steer: true })] }));
+      await flush();
+    }
+  });
+  await at.user.click(review().getByRole("button", { name: "Take it" }));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({ delivery: "queue" });
+});
 
 test("a card says what it is, and one press takes the work", async () => {
   const at = await start();
