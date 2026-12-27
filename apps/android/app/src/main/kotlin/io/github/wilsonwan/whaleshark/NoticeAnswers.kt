@@ -88,14 +88,18 @@ internal class NoticeAnswers(
     private fun filesAsked() =
         directory.snapshot.value.sessionData(key.id)?.line?.takeIf { it.files != null }?.text
 
-    private fun current(connection: Connected): Boolean {
+    private fun current(connection: Connected) =
+        source === connection &&
+            machine.connection === connection &&
+            directory.activity.value.current &&
+            !request.uncertainOn(connection) &&
+            waiting()
+
+    private fun waiting(): Boolean {
         val snapshot = directory.snapshot.value
         val row = snapshot.sessionData(key.id)
         return !cancelled &&
-            source === connection &&
-            machine.connection === connection &&
             saved() &&
-            directory.activity.value.current &&
             snapshot.cursor?.epoch == epoch &&
             row?.state == SessionState.NEEDS_YOU &&
             row.unread &&
@@ -103,8 +107,7 @@ internal class NoticeAnswers(
             row.request == summary &&
             composer.request === request &&
             !request.closed &&
-            !request.timelineClosed() &&
-            !request.uncertainOn(connection)
+            !request.timelineClosed()
     }
 
     fun follow() {
@@ -118,11 +121,12 @@ internal class NoticeAnswers(
         val next = machine.connection?.takeIf { directory.activity.value.current && saved() }
         if (source === next) {
             val held = asked ?: return
-            if (!request.busy && filesAsked() != filesShown) show(held)
+            if (next != null && !request.busy && filesAsked() != filesShown) show(held)
             return
         }
         read?.cancel()
-        if (source != null && !lost) show()
+        if (next == null && details is RequestDetails.Questions) render(null, null, emptyList())
+        else if (!lost && (source != null || details != null)) show()
         source = next
         if (next == null || !current(next)) return
         asked = null
@@ -195,15 +199,13 @@ internal class NoticeAnswers(
                 intent.getStringExtra("request") != summary.id
         )
             return
-        val connection = source ?: return
+        val connection = source?.takeIf(::current)
         val held = details ?: return
-        if (!current(connection) || !posted()) {
-            show()
-            return
-        }
-        if (request.busy) return show(held)
+        if (!posted() || (connection == null && !waiting())) return show()
+        if (request.busy) return show(held.takeIf { connection != null })
         tokens.clear()
-        if (keyguard.isDeviceLocked) return show(held, UNLOCK)
+        fun reject(message: String) = if (connection != null) show(held, message) else show()
+        if (keyguard.isDeviceLocked) return reject(UNLOCK)
         val answer =
             if (button.choice != null) Answer.Approval(button.choice)
             else {
@@ -213,11 +215,14 @@ internal class NoticeAnswers(
                         Character.codePointCount(input, 0, input.length) >
                             ProtocolLimits.MAX_WRITTEN_LENGTH
                 )
-                    return show(held, "Answers are limited to 10,000 characters.")
+                    return reject("Answers are limited to 10,000 characters.")
                 val text = input.toString()
-                if (text.isBlank()) return show(held, "Write an answer to send it.")
+                if (text.isBlank()) return reject("Write an answer to send it.")
+                if (connection == null && held is RequestDetails.Questions)
+                    request.keepReply(held, text)
                 Answer.Questions(listOf(QuestionAnswer(emptyList(), text)))
             }
+        if (connection == null) return show()
         if (!request.reserve(connection)) return
         read =
             machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -243,6 +248,15 @@ internal class NoticeAnswers(
                             }
                     }
                 } finally {
+                    if (
+                        !locked &&
+                            (sent || !keyguard.isDeviceLocked) &&
+                            result !is SessionResult.Success &&
+                            held is RequestDetails.Questions
+                    ) {
+                        val text = (answer as? Answer.Questions)?.answers?.singleOrNull()?.written
+                        if (text != null) request.keepReply(held, text)
+                    }
                     request.finish(connection, result, notify = false)
                 }
                 if (cancelled) return@launch
