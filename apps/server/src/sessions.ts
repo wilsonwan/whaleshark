@@ -2229,7 +2229,7 @@ export class Sessions implements ToolSessions {
    * Terminals close after the directory changes unless the session moved to another computer.
    */
   async archive(
-    params: ParsedParams<"sessions.archive">,
+    params: ParsedParams<"sessions.archive"> & { offlineDraft?: boolean },
     inArchiveTransaction?: () => void,
     moved?: SessionMoveItem,
   ): Promise<Result<"sessions.archive">> {
@@ -2279,7 +2279,13 @@ export class Sessions implements ToolSessions {
           ...(moved && live === root && { seq: root.timeline.seq }),
         });
       if (!archived)
-        for (const live of affected) restored(this.#options.db, live.record.id, this.#clock.now());
+        for (const live of affected)
+          restored(
+            this.#options.db,
+            live.record.id,
+            this.#clock.now(),
+            live === root && !params.offlineDraft,
+          );
       inArchiveTransaction?.();
       if (archived)
         for (const live of affected) {
@@ -2361,7 +2367,7 @@ export class Sessions implements ToolSessions {
       if (
         db
           .prepare(`SELECT 1 WHERE
-        EXISTS(SELECT 1 FROM settings WHERE name=? AND (value='-1' OR CAST(value AS INTEGER)>?))
+        EXISTS(SELECT 1 FROM settings WHERE name=? AND (value='-1' OR value LIKE '[%' OR CAST(value AS INTEGER)>?))
         OR EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND (creator=? OR json_extract(definition,'$.target.session')=?))
         OR EXISTS(SELECT 1 FROM terminal_jobs WHERE session=? AND told=0 AND suppressed=0)
         OR (SELECT json_extract(body,'$.time') FROM timeline_items WHERE session_id=? ORDER BY seq DESC LIMIT 1)>?
