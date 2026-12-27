@@ -283,6 +283,9 @@ first, then the lines that hold those words. The choices **Match case** and **Re
 appear once you type, and count for the words only. On the phone they are behind the button in the
 field. To look inside files for a single character on the phone, press **Search** on the keyboard.
 
+On the web and desktop, while **Files** is open, results update when a turn ends or you return to
+the window. Choose **Files: Refresh** to update them at any time.
+
 For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
 your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
 table, with the first row kept in sight.

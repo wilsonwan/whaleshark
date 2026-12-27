@@ -33,7 +33,8 @@ export function createFilesServerSource(server: DesktopServer): FilesSource {
         offset,
         ...(known === undefined ? {} : { known }),
       }),
-    find: (session, query) => call("files.find", { target: { session }, query }),
+    find: (session, query, refresh) =>
+      call("files.find", { target: { session }, query, ...(refresh && { refresh }) }),
     locate: async (session, names) => {
       const reply = await call("files.locate", { target: { session }, names });
       return reply.ok ? ok(reply.value.paths) : reply;

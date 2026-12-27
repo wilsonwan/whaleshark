@@ -227,6 +227,7 @@ export const maxFindQueryLength = 200;
 export const maxFindPaths = 50;
 
 export const filesFindParamsSchema = z.object({
+  refresh: z.boolean().optional(),
   target: gitTargetSchema,
   /** Matched against each file's path with case ignored. Every file matches an empty query. */
   query: z

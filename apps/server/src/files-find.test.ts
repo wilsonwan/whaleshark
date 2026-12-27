@@ -1,6 +1,6 @@
 import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, methods } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { FileCall } from "./files-call.ts";
 import { listFiles, maxListedBytes, maxListedPaths } from "./files-find.ts";
@@ -55,6 +55,27 @@ function plainFolder(h: Harness): void {
 const plainListing = ["README.md", "docs/node_modules", "src/app.ts"];
 
 describe("in a Git work tree", () => {
+  test("refresh drops deleted tracked and untracked files from the cached listing", async () => {
+    const h = harness({ clock: "fake" });
+    initRepository(h.env, h.project);
+    h.write("retry.ts");
+    h.write("keep.ts");
+    commitAll(h.env, h.project);
+    h.write("retry.test.ts");
+    const matches = ["retry.test.ts", "retry.ts"];
+    expect(sorted((await h.find("retry")).paths)).toEqual(matches);
+    rmSync(join(h.project, "retry.ts"));
+    rmSync(join(h.project, "retry.test.ts"));
+    expect(sorted((await h.find("retry")).paths)).toEqual(matches);
+    const params = methods["files.find"].params.parse({
+      target: { project: "p" },
+      query: "retry",
+      refresh: true,
+    });
+    expect((await h.files.find(params)).paths).toEqual([]);
+    expect((await h.find("")).paths).toEqual(["keep.ts"]);
+  });
+
   test("lists only below the root when the root is a folder inside the work tree", async () => {
     const h = harness();
     initRepository(h.env, h.project);
@@ -298,7 +319,7 @@ describe("the limits of a listing", () => {
     const h = harness(
       withGitScript(
         `case "$*" in *--stage*)
-          awk 'BEGIN { for (i = 1; i <= ${maxListedPaths + 1}; i++) printf "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\\tf%d\\n", i }' | tr '\\n' '\\0'
+          awk 'BEGIN { for (i = 1; i <= ${maxListedPaths + 1}; i++) printf "H 100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\\tf%d\\n", i }' | tr '\\n' '\\0'
           sleep 2
           exit 3;;
         *--others*) exit 0;; esac`,
@@ -314,7 +335,7 @@ describe("the limits of a listing", () => {
   test("Git's untracked listing has only what the tracked listing left of the 32 MiB", async () => {
     const h = harness(
       withGitScript(
-        `case "$*" in *--stage*) awk 'BEGIN { p = sprintf("%3996s", ""); gsub(/ /, "t", p); for (i = 1; i <= 6000; i++) printf "100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\\t%04d%s\\n", i, p }' | tr '\\n' '\\0'; exit 0;; *--others*) awk 'BEGIN { p = sprintf("%3996s", ""); gsub(/ /, "u", p); for (i = 1; i <= 6000; i++) printf "%04d%s\\n", i, p }' | tr '\\n' '\\0'; exit 0;; esac`,
+        `case "$*" in *--stage*) awk 'BEGIN { p = sprintf("%3996s", ""); gsub(/ /, "t", p); for (i = 1; i <= 6000; i++) printf "H 100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0\\t%04d%s\\n", i, p }' | tr '\\n' '\\0'; exit 0;; *--others*) awk 'BEGIN { p = sprintf("%3996s", ""); gsub(/ /, "u", p); for (i = 1; i <= 6000; i++) printf "%04d%s\\n", i, p }' | tr '\\n' '\\0'; exit 0;; esac`,
       ),
     );
     const { listing } = listingOf(h);
@@ -322,7 +343,7 @@ describe("the limits of a listing", () => {
     expect(found.complete).toBe(false);
     const tracked = found.paths.filter((path) => path.endsWith("t"));
     expect(tracked).toHaveLength(6000);
-    const output = 6000 * 4051 + (found.paths.length - 6000) * 4001;
+    const output = 6000 * 4053 + (found.paths.length - 6000) * 4001;
     expect(output).toBeLessThanOrEqual(32 * 1024 * 1024);
     expect(output).toBeGreaterThan(32 * 1024 * 1024 - 4001);
   });

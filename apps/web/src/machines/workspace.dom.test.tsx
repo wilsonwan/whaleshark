@@ -631,6 +631,12 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   void git.switchBranch(key, { name: "fix", remote: null, inUse: false });
   void git.account();
   void git.getPullRequest(key);
+  void files.find(key, "retry", true);
+  expect(b.requests.find((r) => r.method === "files.find")?.params).toEqual({
+    target: { session: raw },
+    query: "retry",
+    refresh: true,
+  });
   void files.list(key);
   void files.read(key, "path", 0);
   void workspace.source.readPicture(key, { kind: "file", id: "map.svg", item: "v" });
