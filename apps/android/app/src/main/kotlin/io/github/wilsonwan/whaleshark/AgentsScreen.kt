@@ -130,9 +130,9 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
     }
     val several = online.size > 1
     val supportedAcp = online.filter { CUSTOM_ACP in it.connection.features }
-    var adding by rememberSaveable(supportedAcp.isNotEmpty()) { mutableStateOf(false) }
-    if (adding && supportedAcp.isNotEmpty()) {
-        AddAgent(supportedAcp) { adding = false }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    if (adding) {
+        AddAgent(supportedAcp, machines) { adding = false }
         return
     }
     for (machine in machines) {

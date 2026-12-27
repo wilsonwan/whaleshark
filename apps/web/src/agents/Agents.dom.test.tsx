@@ -1475,6 +1475,7 @@ describe("the agents of several computers", () => {
   async function start({
     away = false,
     remoteFirst = false,
+    custom = false,
     updates = false,
     both = false,
     own = false,
@@ -1493,7 +1494,12 @@ describe("the agents of several computers", () => {
     );
     const state = away
       ? ({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId } as const)
-      : connectedState(1, "1", updates || both ? ["agent-updates"] : [], forgeId);
+      : connectedState(
+          1,
+          "1",
+          updates || both ? ["agent-updates"] : custom ? ["custom-acp"] : [],
+          forgeId,
+        );
     const remote = sshSummary(forgeId, long, undefined, { state });
     const machines = fakeMachines(remoteFirst ? [remote, local] : [local, remote]);
     const a = fakeServer(local.state);
@@ -2128,6 +2134,46 @@ describe("the agents of several computers", () => {
       expect(screen.queryByText(`Connect to ${long} to see its agents.`)).toBeNull(),
     );
   }
+
+  test.each([false, true])(
+    "a command survives its own computer disconnecting (another online: %s)",
+    async (another) => {
+      const { user, a, listed } = await start({ away: !another, custom: true });
+      await listed([target]);
+      await user.click(button("Add agent"));
+      await user.click(screen.getByText("Use your own command"));
+      await user.type(screen.getByLabelText("Name"), "Pebble");
+      await user.type(screen.getByLabelText("Command"), "pebble");
+      await user.type(screen.getByLabelText("Arguments"), "--file{Enter}two words");
+      await user.type(screen.getByLabelText("Environment variables"), "MODE=quiet");
+
+      act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+      await waitFor(() => expect(button("Continue").disabled).toBe(true));
+      act(() => a.setState(connectedState(2, "1", ["custom-acp"])));
+      await waitFor(() => expect(a.waiting()).toContain("directory.subscribe"));
+      await act(async () => a.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Pebble");
+      expect(screen.getByLabelText<HTMLInputElement>("Command").value).toBe("pebble");
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Arguments").value).toBe(
+        "--file\ntwo words",
+      );
+      expect(screen.getByLabelText<HTMLTextAreaElement>("Environment variables").value).toBe(
+        "MODE=quiet",
+      );
+      await waitFor(() => expect(button("Continue").disabled).toBe(false));
+      await user.click(button("Continue"));
+      expect(screen.getByText(/It runs as you on desk/)).toBeTruthy();
+      act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+      await waitFor(() => expect(button("Add").disabled).toBe(true));
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: "Add agent" })).toBeNull();
+      if (another) {
+        await user.click(button("Add agent"));
+        await user.click(screen.getByText("Use your own command"));
+        expect(screen.getByLabelText<HTMLTextAreaElement>("Environment variables").value).toBe("");
+      }
+    },
+  );
 
   test.each(["reconnecting", "disconnecting"])(
     "a command being entered on desk survives another computer %s",

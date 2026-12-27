@@ -1,4 +1,4 @@
-import { AddAgent, CustomActions } from "./AddAgent";
+import { CustomActions } from "./AddAgent";
 import { agentUpdatesFeature } from "@whaleshark/protocol";
 import {
   useEffect,
@@ -263,7 +263,6 @@ export function ComputerAgents() {
       ) : (
         <>
           <Automatic computers={computers} away={away} />
-          <AddAgent computers={computers} />
           <div className="flex gap-2">
             {updates.some((u) => u.agents.length) && (
               <Button

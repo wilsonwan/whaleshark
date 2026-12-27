@@ -60,6 +60,7 @@ export function AgentsPage({ inUse }: { inUse?: string }) {
   const target = pinned?.source ?? online[0]?.source ?? ((id && source.forMachine?.(id)) || source);
   return (
     <EditingComputer value={edit}>
+      {place.agent === null && <AddAgent computers={targets} />}
       {showCombined ? (
         <ComputerAgents />
       ) : (
@@ -236,7 +237,6 @@ function AgentList({
       ) : null;
     return (
       <SettingsPageBody>
-        <AddAgent computers={targets.filter((t) => t.source === source)} />
         {supported && (
           <SettingsGroup>
             <Automatic
