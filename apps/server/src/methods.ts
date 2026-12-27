@@ -492,9 +492,12 @@ function serverHandlers(
   function reopenProjectSessions(
     project: string,
     reason = "the environment variables of its project changed",
+    folderOnly = false,
   ) {
-    sessions.reopenAgents((record) => record.project === project, reason);
-    sideChats?.reopen((record) => record.project === project);
+    const matches = (record: { project: string; id: string }) =>
+      record.project === project && (!folderOnly || sessions.usesProjectFolder(record.id));
+    sessions.reopenAgents(matches, reason);
+    sideChats?.reopen(matches);
   }
   const projectIcons = new ProjectIcons({
     projects,
@@ -815,6 +818,7 @@ function serverHandlers(
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
+    closeSideChats: (id) => sideChats?.closeSession(id),
     closeTerminals: async (id, removal) => {
       await Promise.all([
         closeSessionTerminals(terminals, id, parts.log, removal),
@@ -1696,8 +1700,9 @@ function serverHandlers(
           db: parts.db,
           runGit,
           clock: sessionClock,
-          refresh: async (id) => {
-            reopenProjectSessions(id, "the folder of its project changed");
+          checkSessions: (id) => sessions.checkRelocation(id),
+          refresh: async (id, trustChanged) => {
+            reopenProjectSessions(id, "the folder of its project changed", !trustChanged);
             await sessions.checkWorktrees(id);
             await shared.relocated(id);
           },

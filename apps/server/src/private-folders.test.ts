@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { renameSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { Folders } from "./folders.ts";
@@ -6,6 +6,10 @@ import { movePrivateFolder, startWithoutFolder } from "./private-folders.ts";
 import { sender } from "./sessions.ts";
 import { setup, tick } from "./sessions-test-support.ts";
 import {
+  addProject,
+  timeline,
+  known,
+  startSession,
   connect,
   dataDir,
   entityData,
@@ -19,17 +23,35 @@ import {
 useSessionServers();
 
 function moving() {
-  const h = setup({ holdsSomethingToTrust: async () => false });
+  const h = setup({ copies: true, holdsSomethingToTrust: async () => false });
   const { projects, sessions } = h;
   const folders = new Folders({ home, dataDir, projectAt: (path) => projects.at(path)?.id });
   const { session } = startWithoutFolder(dataDir, projects, sessions, {
     project: "no-folder",
     agent: "test",
   });
-  const move = () =>
-    movePrivateFolder(session.id, { name: "Notes", parent: folder }, projects, sessions, folders);
+  const move = (id = session.id) =>
+    movePrivateFolder(id, { name: "Notes", parent: folder }, projects, sessions, folders);
   return { ...h, session, move };
 }
+
+test("making a folder from a copy closes the original before the next turn", async () => {
+  const { session, sessions, move, opened, report, items } = moving();
+  sessions.send({ session: session.id, text: "first" });
+  await tick();
+  report({ type: "reference", reference: "original" });
+  report({ type: "point", point: { before: "first" } });
+  report({ type: "turn-ended", outcome: "done" });
+  const copy = sessions.copySession({
+    session: session.id,
+    item: items(session.id)[0]!.id,
+  }).session;
+  const project = await move(copy);
+  expect(opened[0]!.closes).toBe(1);
+  sessions.send({ session: session.id, text: "second" });
+  await tick();
+  expect(opened.at(-1)!.options.folder).toBe(project.path);
+});
 
 test("an occupied destination leaves background work running", async () => {
   const { session, move, sessions, opened, report, clock, projects } = moving();
@@ -83,6 +105,51 @@ test("a child working in the folder prevents the move until it finishes", async 
 });
 
 vi.setConfig({ testTimeout: 60_000 });
+
+test("an archived Pi conversation prevents moving its project", async () => {
+  await start("pi");
+  const peer = await connect();
+  const project = await addProject(peer);
+  const session = await startSession(peer, "pi", project, "full-access");
+  expect(await turn(peer, session, "hello")).toBe("done");
+  await peer.client.call("sessions.archive", { session, archived: true });
+  const path = folder + "-new";
+  renameSync(folder, path);
+  await expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
+    /Pi cannot resume/,
+  );
+});
+
+test.each(["original", "copy", "undo"])(
+  "Pi keeps its conversation and folder when it cannot move (%s)",
+  async (kind) => {
+    await start("pi");
+    const peer = await connect();
+    const { session } = await peer.client.call("sessions.start", {
+      project: "no-folder",
+      agent: "pi",
+      mode: "full-access",
+    });
+    await peer.client.call("projects.setTrust", {
+      project: session.data.project,
+      trust: "trusted",
+    });
+    expect(await turn(peer, session.id, "hello")).toBe("done");
+    const item = known(await timeline(peer, session.id)).find((entry) => entry.kind === "user")!.id;
+    if (kind === "undo")
+      await peer.client.call("sessions.goBack", { session: session.id, item, keepFiles: true });
+    const target =
+      kind === "copy"
+        ? (await peer.client.call("sessions.copy", { session: session.id, item })).session
+        : session.id;
+    await expect(
+      peer.client.call("projects.create", { session: target, name: "Notes", parent: folder }),
+    ).rejects.toThrow(/Pi cannot resume/);
+    expect(existsSync(join(folder, "Notes"))).toBe(false);
+    if (kind === "undo") await peer.client.call("sessions.undoGoBack", { session: session.id });
+    expect(await turn(peer, session.id, "continue")).toBe("done");
+  },
+);
 
 test("the scheduled sweep respects the switch and the archive age and both ways back restore the folder", async () => {
   await start("worktree-cleanup");
