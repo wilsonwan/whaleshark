@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,7 +28,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
-import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.sessions.TimelineRetry
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 private class SideRows(val snapshot: TimelineSnapshot, before: Set<String> = emptySet()) {
     val rows = conversationRows(snapshot.items, before)
     val keys = rows.mapTo(HashSet()) { it.key }
-    val working = working(snapshot.items)
+    val working = working(snapshot.liveTurn ?: snapshot.items)
     val asked = snapshot.items.lastOrNull { it.content is ItemContent.User }?.seq ?: 0L
 }
 
@@ -52,10 +52,10 @@ internal fun SideConversation(
     works: Boolean,
     agent: String,
     source: Connected?,
-    ask: (Excerpt) -> Unit,
+    chat: SideChatState,
 ) {
     var marked by rememberMarkedAnswer(store)
-    var wanted by remember(store) { mutableStateOf<QuoteLink?>(null) }
+    var wanted by chat::wanted
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val near = with(LocalDensity.current) { 48.dp.roundToPx() }
@@ -72,7 +72,13 @@ internal fun SideConversation(
             .conflate()
             .collect { next ->
                 val newest = page.snapshot.items.lastOrNull()?.seq ?: 0L
-                if (wanted == null && (atEnd() || next.asked > newest)) list.requestScrollToItem(0)
+                if (
+                    wanted == null &&
+                        page.snapshot.newerUntil == null &&
+                        !next.snapshot.detached &&
+                        (atEnd() || next.asked > newest)
+                )
+                    list.requestScrollToItem(0)
                 page = next
             }
     }
@@ -82,11 +88,22 @@ internal fun SideConversation(
         if (state.older && !state.loadingOlder && state.problem == null)
             snapshotFlow { list.canScrollForward }.collect { if (!it) store.loadOlder() }
     }
+    LaunchedEffect(store, state.newerUntil, state.loadingOlder, state.problem, wanted) {
+        if (
+            wanted == null &&
+                state.newerUntil != null &&
+                !state.loadingOlder &&
+                state.problem == null
+        )
+            snapshotFlow { list.canScrollBackward }.collect { if (!it) store.loadNewer() }
+    }
     val rows = remember(page, works) { page.rows.shown(connected = false, works).asReversed() }
     val shownSnapshot by rememberUpdatedState(state)
     val shown by rememberUpdatedState(rows)
     val working by rememberUpdatedState(works)
-    LaunchedEffect(store, wanted) {
+    var retryPlace by remember(store) { mutableIntStateOf(0) }
+    LaunchedEffect(store, wanted, retryPlace, source) {
+        if (source == null) return@LaunchedEffect
         val link = wanted ?: return@LaunchedEffect
         if (store.loadPlace(link.seq) { shownSnapshot }) {
             withFrameNanos {}
@@ -95,8 +112,8 @@ internal fun SideConversation(
                 list.scrollToItem(index + if (working) 1 else 0)
                 marked = link.item
             }
-        }
-        wanted = null
+        } else if (store.snapshot.value.problem?.retry == TimelineRetry.PAGE) return@LaunchedEffect
+        if (chat.machine.link.state.value === source) wanted = null
     }
     val closing = remember(rows, works) { rows.asReversed().closingAnswers(works) }
     val folder = LocalSessionFolder.current.path
@@ -105,7 +122,9 @@ internal fun SideConversation(
         state.problem?.let { problem ->
             SlimLine(problem.message, "Try again", "retry-side-chat") {
                 scope.launch {
-                    if (problem.retry == TimelineRetry.PAGE) store.loadOlder()
+                    if (problem.retry == TimelineRetry.PAGE && wanted != null) retryPlace++
+                    else if (problem.retry == TimelineRetry.PAGE) store.loadOlder()
+                    else if (problem.retry == TimelineRetry.NEWER) store.loadNewer()
                     else store.retrySubscription()
                 }
             }
@@ -142,7 +161,7 @@ internal fun SideConversation(
                         if (it.part == RowPart.ITEM) it.item.content::class else it.part
                     },
                 ) { row ->
-                    QuoteActions(row, agent, state, source, ask, { wanted = it }) {
+                    QuoteActions(row, agent, state, source, chat::ask, { wanted = it }) {
                         Box(Modifier.answerMark(row, marked)) {
                             ConversationItem(
                                 row,
@@ -159,6 +178,7 @@ internal fun SideConversation(
         if (state.detached)
             Box(Modifier.align(Alignment.End).padding(horizontal = 12.dp)) {
                 JumpButton(0, enabled = source != null) {
+                    wanted = null
                     list.requestScrollToItem(0)
                     scope.launch { store.returnToLatest() }
                 }

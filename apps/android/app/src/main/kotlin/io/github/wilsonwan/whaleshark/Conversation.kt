@@ -61,7 +61,11 @@ private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = e
                 .withChanges()
                 .withDays(snapshot.cursor != null && !snapshot.older, zone, LocalDate.now(zone))
         }
-    val working = working(snapshot.items)
+    val working = working(snapshot.liveTurn ?: snapshot.items)
+    val steps =
+        (snapshot.liveTurn?.let { conversationRows(it) } ?: rows).lastOrNull {
+            it.part != RowPart.CHANGES
+        }
 }
 
 private fun TimelineSnapshot.covers(seq: Long): Boolean {
@@ -150,7 +154,11 @@ internal fun Conversation(
     var newsOpened by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var showsEarlier by rememberSaveable { mutableStateOf(!coordinates) }
     fun rowsOf(next: Page): List<ConversationRow> {
-        val all = next.rows.shown(connected, works).withLinks(pulls)
+        val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
+        val all =
+            next.rows
+                .shown(connected, works)
+                .withLinks(if (until == null) pulls else pulls.filter { it.linkedAt <= until })
         if (!coordinates) return all
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
@@ -183,7 +191,7 @@ internal fun Conversation(
                 val old = page.snapshot
                 val fresh = next.snapshot
                 if (
-                    (returning || near) &&
+                    (returning || near && old.newerUntil == null) &&
                         !going &&
                         !fresh.detached &&
                         fresh.cursor != null &&
@@ -211,11 +219,16 @@ internal fun Conversation(
     val shownSnapshot by rememberUpdatedState(state)
     var marked by rememberMarkedAnswer(store)
     val shownRows by rememberUpdatedState(rows)
-    LaunchedEffect(store, machine.place) {
+    var retryPlace by remember(store) { mutableIntStateOf(0) }
+    val source = machine.link.state.collectAsState().value as? Connected
+    LaunchedEffect(store, machine.place, retryPlace, source) {
+        if (source == null) return@LaunchedEffect
         val place = machine.place?.takeIf { it.session == store.session } ?: return@LaunchedEffect
         showsEarlier = true
         withFrameNanos {}
         val loaded = store.loadPlace(place.seq) { shownSnapshot }
+        if (!loaded && store.snapshot.value.problem?.retry == TimelineRetry.PAGE)
+            return@LaunchedEffect
         val index = shownRows.indexOf(place.item, place.seq)
         val found =
             !place.mark ||
@@ -224,15 +237,29 @@ internal fun Conversation(
                 }
         if (loaded && index >= 0 && found) {
             following = false
-            list.scrollToItem(index, place.above)
+            var row = index
+            while (row >= 0) {
+                list.scrollToItem(row, place.above ?: 0)
+                if (
+                    place.above == null || list.canScrollForward || shownSnapshot.newerUntil == null
+                )
+                    break
+                val last = shownSnapshot.items.last().seq
+                store.loadNewer()
+                val next = store.snapshot.first { !it.loadingOlder }
+                if (next.problem?.retry == TimelineRetry.NEWER) return@LaunchedEffect
+                if ((next.items.lastOrNull()?.seq ?: 0) <= last) break
+                snapshotFlow { shownSnapshot }.first { (it.items.lastOrNull()?.seq ?: 0) > last }
+                row = shownRows.indexOf(place.item, place.seq)
+            }
             if (place.mark) marked = place.item
         }
-        machine.place = null
+        if (machine.link.state.value === source) machine.place = null
     }
     LaunchedEffect(store, list, machine) {
         snapshotFlow {
             val row = shownRows.getOrNull(list.firstVisibleItemIndex)
-            if (near || row == null) null
+            if (row == null || near && !shownSnapshot.detached) null
             else {
                 val above =
                     if (row.part == RowPart.ITEM || row.part == RowPart.STEPS)
@@ -253,7 +280,6 @@ internal fun Conversation(
     val activity = LocalActivity.current as? MainActivity
     fun uncovered() = window.isWindowFocused && activity?.covers == 0
     val phase by lifecycle.collectAsState()
-    val source = machine.link.state.collectAsState().value as? Connected
     val cursor = state.cursor
     val expectedItems = end + 1
     val latest by
@@ -299,6 +325,13 @@ internal fun Conversation(
                 .collect { if (it) store.loadOlder() }
         }
     }
+    val canReadNewer = connected && state.newerUntil != null && state.cursor?.epoch == epoch
+    LaunchedEffect(canReadNewer, state.problem, state.loadingOlder, end, going) {
+        if (canReadNewer && !going && state.problem == null && !state.loadingOlder) {
+            snapshotFlow { list.layoutInfo.totalItemsCount == end + 1 && !list.canScrollForward }
+                .collect { if (it) store.loadNewer() }
+        }
+    }
     if (state.loadingOlder)
         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("timeline-loading"))
     else if (showLoading && connected && state.cursor == null && state.problem == null)
@@ -312,7 +345,10 @@ internal fun Conversation(
                 enabled = if (failure.retry == TimelineRetry.PAGE) canFetch else connected,
             ) {
                 when (failure.retry) {
-                    TimelineRetry.PAGE -> scope.launch { store.loadOlder() }
+                    TimelineRetry.NEWER ->
+                        if (going) retryPlace++ else scope.launch { store.loadNewer() }
+                    TimelineRetry.PAGE ->
+                        if (going) retryPlace++ else scope.launch { store.loadOlder() }
                     TimelineRetry.SUBSCRIBE -> scope.launch { store.retrySubscription() }
                     TimelineRetry.REOPEN -> reopen()
                 }
@@ -335,16 +371,20 @@ internal fun Conversation(
                 height = next
             }
     }
-    val spoken = machine.composer?.takeIf { it.id == store.session }?.spokenSent ?: 0
-    LaunchedEffect(spoken) {
-        if (spoken == 0) return@LaunchedEffect
-        if (state.detached) {
-            returning = true
-            store.returnToLatest()
-        } else list.requestScrollToItem(counted(page))
+    fun jumpToLatest() {
+        if (going) machine.place = null
+        if (state.detached || going) scope.launch { store.returnToLatest() }
+        if (state.detached) returning = true else list.requestScrollToItem(counted(page))
     }
     val controls = machine.composer?.takeIf { it.id == store.session }
+    val spoken = controls?.spokenSent ?: 0
+    LaunchedEffect(spoken) {
+        if (spoken != 0) jumpToLatest()
+    }
     val sent = controls?.sent
+    LaunchedEffect(sent) {
+        if (sent != null && (going || state.detached)) jumpToLatest()
+    }
     val onTheirWay = controls?.held?.onTheirWay(state.items).orEmpty()
     val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
     LaunchedEffect(arriving) {
@@ -547,7 +587,7 @@ internal fun Conversation(
                 val step = working?.step?.line(folder = folder)
                 if (works)
                     item(WORKING) {
-                        val steps = displayed.rows.lastOrNull { it.part != RowPart.CHANGES }
+                        val steps = displayed.steps
                         WorkingLine(
                             remember(working, session.workingSince, session.lastActivity, folder) {
                                 Working(
@@ -592,16 +632,13 @@ internal fun Conversation(
             if (toOwn != null) OwnMessageButton(toOwn)
             if (state.detached || !near && !returning) {
                 val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
-                JumpButton(fresh, enabled = !state.detached || connected) {
-                    if (state.detached) {
-                        returning = true
-                        scope.launch { store.returnToLatest() }
-                    } else list.requestScrollToItem(counted(page))
-                }
+                JumpButton(fresh, enabled = !state.detached || connected) { jumpToLatest() }
             }
         }
     }
-    val shown = opened?.let { key -> displayed.rows.find { it.key == key } }
+    val shown = opened?.let { key ->
+        displayed.steps?.takeIf { it.key == key } ?: displayed.rows.find { it.key == key }
+    }
     if (shown != null) {
         val close = { opened = null }
         MessageText {

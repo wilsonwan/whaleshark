@@ -66,6 +66,45 @@ class TogetherPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun filesAskedAfterAJumpAppearTogether() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        sessions.place = SessionPlace("s", "u12", 12)
+        repeat(12) { settle() }
+        assertTrue(sessions.timeline.value!!.snapshot.value.detached)
+        text("message 12").assertIsDisplayed()
+        machine.ask(241)
+        machine.ask(242)
+        machine.needs(241)
+        repeat(4) { settle() }
+        tag("allow-files").assertTextContains("Allow 2")
+    }
+
+    @Test
+    fun pendingFilesStayTogetherWhileReadingAnOldResult() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        machine.ask(241)
+        machine.ask(242)
+        machine.needs(241)
+        settle()
+        tag("allow-files").assertTextContains("Allow 2")
+        sessions.place = SessionPlace("s", "u12", 12)
+        repeat(12) { settle() }
+        text("message 12").assertIsDisplayed()
+        assertTrue(sessions.timeline.value!!.snapshot.value.detached)
+        tag("allow-files").assertTextContains("Allow 2")
+        machine.ask(243)
+        settle()
+        compose.mainClock.advanceTimeBy(ANSWER_DELAY + 100)
+        tag("allow-files").assertTextContains("Allow 3").performClick()
+        settle()
+        assertEquals(setOf("r241", "r242", "r243"), machine.answers().keys)
+        assertTrue(sessions.timeline.value!!.snapshot.value.openRequests.isEmpty())
+        tag("allow-files").assertDoesNotExist()
+    }
+
+    @Test
     fun eachFileHasATickAndTheButtonCountsThem() = runTest {
         val machine = reads(3)
         text("Read 3 files outside the folder?").assertExists()

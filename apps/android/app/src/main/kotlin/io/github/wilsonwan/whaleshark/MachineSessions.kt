@@ -31,7 +31,7 @@ internal data class SessionPlace(
     val session: String,
     val item: String,
     val seq: Long,
-    val above: Int = 0,
+    val above: Int? = null,
     val mark: Boolean = false,
 )
 

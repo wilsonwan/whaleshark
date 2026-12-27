@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SideChat
@@ -30,6 +31,8 @@ internal fun Connected.offersSideChat(session: EntityData.Session, agent: Agent?
 internal class SideChatState(override val machine: MachineSessions, val session: String) :
     Dictated {
     private val key = DraftKey(machine.machineId, SIDE_CHAT_PREFIX + session)
+
+    var wanted by mutableStateOf<QuoteLink?>(null)
 
     var showRequested by mutableStateOf(false)
 
@@ -108,6 +111,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         changes?.cancel()
         forgetReplaced()
         val left = timeline ?: return
+        wanted = null
         timeline = null
         machine.scope.launch { left.leave() }
     }
@@ -125,6 +129,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     private suspend fun read(id: String) {
         val before = timeline
         if (before?.session == id) return
+        wanted = null
         timeline = null
         before?.close()
         val store = machine.actions.open(id, measured = false)
@@ -242,6 +247,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
                 }
                 val target = chat?.takeUnless { it.deleted } ?: open(connection)
                 val sent = target?.let {
+                    wanted = null
                     timeline?.returnToLatest()
                     machine.actions.sideChats.send(
                         connection,

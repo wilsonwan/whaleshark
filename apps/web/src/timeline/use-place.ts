@@ -49,14 +49,14 @@ export function useArrival(
 ) {
   const place = useShownPlace(session);
   const connected = connectionId(useConnection());
-  const { loaded, versions, from, hasOlder } = view.timeline;
+  const { loaded, versions, from, hasOlder, gap } = view.timeline;
   const [attempt, setAttempt] = useState<{
     place: typeof place;
     connected: number;
     reloads: number;
   }>();
   const ready = place && loaded && !view.loadingOlder && !isPlaceFolded;
-  const earlier = place && hasOlder && from > place.seq;
+  const earlier = place && ((hasOlder && from > place.seq) || (gap && place.seq >= gap.before));
   const failed =
     ready &&
     earlier &&

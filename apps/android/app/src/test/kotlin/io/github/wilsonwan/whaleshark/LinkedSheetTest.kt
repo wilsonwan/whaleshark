@@ -466,6 +466,32 @@ class LinkedSheetTest : ShellFixture() {
     }
 
     @Test
+    fun laterLinksStayOffEarlierTurns() = runTest {
+        start(
+            ScriptedLinks(
+                listOf(
+                    pull(216) {
+                        put("linkedAt", 300)
+                        put("linkedBy", "tool")
+                    }
+                )
+            ),
+            (1..300).map { said(it, it.toLong(), "user") },
+        )
+        loaded("card-link-shop-web-216")
+        val sessions = checkNotNull(shell.machines.value!!.single().sessions)
+        val target = fake.hold("timeline.fetch")
+        val newer = fake.hold("timeline.fetch")
+        sessions.place = SessionPlace("s1", "i40", 40)
+        flush()
+        target.complete(Unit)
+        repeat(6) { flush() }
+        awaitTag("item-i40")
+        gone("card-link-shop-web-216")
+        newer.complete(Unit)
+    }
+
+    @Test
     fun severalOfOneTurnAreOneCardAndEachOpensItsOwn() = runTest {
         fun JsonObjectBuilder.at(time: Int, by: String = "tool") {
             put("linkedAt", time)
