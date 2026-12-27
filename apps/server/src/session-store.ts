@@ -188,12 +188,16 @@ export type TimelineStore = Pick<
   "db" | "insertItem" | "updateItem" | "linkRun" | "changedSince" | "page"
 >;
 
+export function withRunChild(body: string, child: unknown): string {
+  return typeof child === "string" ? JSON.stringify({ ...JSON.parse(body), child }) : body;
+}
+
 /** The bodies of the rows, or undefined when there are more than a client takes to catch up. */
 export function catchUp(rows: Iterable<Record<string, unknown>>): string[] | undefined {
   const bodies: string[] = [];
   let bytes = 0;
   for (const row of rows) {
-    const body = String(row.body);
+    const body = withRunChild(String(row.body), row.child_id);
     bytes += Buffer.byteLength(body) + 1;
     if (bodies.length === maxCatchUpItems || bytes > maxCatchUpBytes) return undefined;
     bodies.push(body);
@@ -210,7 +214,7 @@ export function pageOf(
   let bytes = 0;
   let older = false;
   for (const row of rows) {
-    const body = String(row.body);
+    const body = withRunChild(String(row.body), row.child_id);
     const size = Buffer.byteLength(body) + 1;
     if (bodies.length === maxItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
       older = true;
@@ -544,14 +548,14 @@ export class SessionStore {
       "UPDATE timeline_items SET rev = ?, open = ?, body = ? WHERE session_id = ? AND seq = ?",
     );
     this.#page = db.prepare(
-      "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? ORDER BY seq DESC",
+      "SELECT body, child_id FROM timeline_items WHERE session_id = ? AND seq < ? ORDER BY seq DESC",
     );
     this.#edits = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'edit' ORDER BY seq DESC",
     );
     this.#commandsRan = db.prepare(commandsRanQuery);
     this.#changed = db.prepare(
-      "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
+      "SELECT body, child_id FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
     );
     this.#cutAt = db.prepare("SELECT cut_at FROM sessions WHERE id = ?");
     this.#itemKind = db.prepare(

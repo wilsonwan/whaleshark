@@ -492,6 +492,8 @@ function displayText(max: number) {
 export const subagentSchema = z
   .object({
     kind: z.literal("subagent"),
+    /** The local child session whose turn this item records. */
+    child: boundedText(200).optional(),
     name: boundedText(subagentLimits.name).nullable(),
     description: displayText(subagentLimits.description),
     status: z.enum(["running", "done", "failed", "stopped"]),

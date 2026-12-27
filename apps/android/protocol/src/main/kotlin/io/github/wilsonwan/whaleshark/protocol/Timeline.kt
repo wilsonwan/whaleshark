@@ -130,6 +130,7 @@ sealed interface ItemContent {
         val duration: Long?,
         val depth: Int?,
         val on: SubagentPlace? = null,
+        val child: String? = null,
     ) : ItemContent
 
     data class TurnEnd(
@@ -427,6 +428,8 @@ private fun readSubagent(f: Fields): ItemContent.Subagent {
                 depth.toInt()
             },
         on = f.optional("on", ::readSubagentPlace),
+        child =
+            f.optional("child") { _, _ -> f.text("child", ProtocolLimits.MAX_ENTITY_ID_LENGTH) },
     )
 }
 
