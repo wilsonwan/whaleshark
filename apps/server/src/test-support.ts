@@ -344,7 +344,8 @@ export async function temporaryFolder(): Promise<{ path: string; remove: () => P
     path,
     async remove() {
       await Promise.all(stopping.values());
-      await rm(path, { recursive: true, force: true });
+      // A program that was just stopped may still write its last file.
+      await rm(path, { recursive: true, force: true, maxRetries: 5 });
     },
   };
 }
