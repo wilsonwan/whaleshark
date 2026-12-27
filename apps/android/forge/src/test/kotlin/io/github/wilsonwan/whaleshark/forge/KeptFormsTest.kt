@@ -211,6 +211,28 @@ class KeptFormsTest {
     }
 
     @Test
+    fun issueSearchChangesAndRejectedEditsKeepTheWarningAfterRestart() = runTest {
+        for (change in listOf("clear", "search", "find-LABELS", "title")) {
+            val before = Phone(this)
+            before.open(ForgeTab.ISSUES, null)
+            val draft =
+                before.write(ForgeOperation.CREATE) {
+                    copy(title = "Once", searches = mapOf(ForgeOperation.LABELS.name to "bug"))
+                }
+            before.fake.hold("forge.createIssue")
+            before.store.submit(draft)
+            runCurrent()
+            val edited =
+                if (change == "clear") draft.copy(replacementChosen = true, searches = emptyMap())
+                else draft.copy(refusals = mapOf(change to "The edit exceeds the limit."))
+            before.store.update(draft, edited)
+            val after = Phone(this, kept = before.end())
+            after.open(ForgeTab.ISSUES, null)
+            assertTrue(change, after.form(ForgeOperation.CREATE).sent)
+        }
+    }
+
+    @Test
     fun aCommentOnAnIssueWithoutAnAnswerIsNotSentAgainAfterARestart() = runTest {
         val phone = Phone(this)
         phone.open(ForgeTab.ISSUES, "41")
@@ -221,7 +243,7 @@ class KeptFormsTest {
         phone.fake.drop()
         runCurrent()
         assertTrue(phone.work.pending.value.isEmpty())
-        assertFalse(phone.work.drafts.value.values.single().sent)
+        assertTrue(phone.work.drafts.value.values.single().sent)
         phone.restartServer()
         assertTrue(phone.work.drafts.value.values.single().sent)
     }
