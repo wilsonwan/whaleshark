@@ -45,11 +45,13 @@ export function fromOwnPage(window: { webContents: { mainFrame: unknown } }, eve
 export function installWindowControls(
   ipc: WindowIpc,
   window: ControlledWindow,
+  cancelClose: () => void,
   restart: () => void,
 ) {
   const act = (action: () => void) => (event: SenderEvent) => {
     if (fromOwnPage(window, event) && !window.isDestroyed()) action();
   };
+  ipc.on(windowChannels.cancelClose, act(cancelClose));
   ipc.on(windowChannels.restart, act(restart));
   ipc.on(
     windowChannels.minimise,

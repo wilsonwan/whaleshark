@@ -149,6 +149,10 @@ export class Background {
     if (this.state.on) this.#show({ on: true, ...(off && { notAtSignIn: true }) });
   }
 
+  cancelQuit(): void {
+    this.#quitting = false;
+  }
+
   async quit(): Promise<void> {
     if (this.#asking) return;
     this.#asking = true;

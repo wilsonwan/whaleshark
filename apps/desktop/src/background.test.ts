@@ -152,6 +152,23 @@ test("quits when the app or Windows ends, and from the icon only after a yes", a
   expect(next.close()).toBe(false);
 });
 
+test("closing hides the window again after cancelling a confirmed tray quit", async () => {
+  const { make, window, close, app, ask } = fixture();
+  const background = make();
+  background.attach(window);
+  await background.set(true);
+  ask.mockResolvedValue(true);
+  await background.quit();
+  expect(app.quit).toHaveBeenCalledOnce();
+  app.emit("before-quit");
+  expect(close()).toBe(false);
+  background.cancelQuit();
+
+  expect(close()).toBe(true);
+  expect(window.hide).toHaveBeenCalledOnce();
+  expect(app.quit).toHaveBeenCalledOnce();
+});
+
 test("says when Windows does not start it, and does not overrule the person there", async () => {
   const { make, world } = fixture();
   const background = make();

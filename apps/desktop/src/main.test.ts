@@ -495,7 +495,7 @@ test.each([
   }
 });
 
-test("MCP confirmation defaults to Cancel, Escape declines and quitting stops sign-in", async () => {
+test("MCP defaults to Cancel, Escape declines and a quit request leaves sign-in available", async () => {
   vi.spyOn(app, "whenReady").mockResolvedValue();
   const shutdown = vi.fn();
   const install = vi
@@ -528,5 +528,7 @@ test("MCP confirmation defaults to Cancel, Escape declines and quitting stops si
   expect(await confirm()).toBe(true);
   expect(shutdown).not.toHaveBeenCalled();
   app.emit("before-quit");
-  expect(shutdown).toHaveBeenCalledTimes(1);
+  expect(shutdown).not.toHaveBeenCalled();
+  app.emit("will-quit");
+  expect(shutdown).not.toHaveBeenCalled();
 });

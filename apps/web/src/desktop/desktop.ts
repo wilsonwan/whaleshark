@@ -18,6 +18,7 @@ export interface DesktopWindow {
   minimise(): void;
   toggleMaximise(): void;
   close(): void;
+  cancelClose?(): void;
   isMaximised(): Promise<boolean>;
   /** Calls the listener whenever the window is maximised or restored. Returns an unsubscribe. */
   onMaximisedChange(listener: (maximised: boolean) => void): () => void;
@@ -84,6 +85,7 @@ function readWindow(value: unknown): DesktopWindow | undefined {
   }
   const raw = methods as unknown as DesktopWindow;
   return {
+    ...(callable(source.cancelClose) && { cancelClose: source.cancelClose }),
     ...(callable(source.restart) && { restart: source.restart }),
     ...(callable(source.onScreenLock) && {
       onScreenLock: (listener: () => void) => {

@@ -1283,7 +1283,7 @@ describe("sending a recording as it is", () => {
 
   test("closing asks before discarding a failed recording", async () => {
     writeSavedSetting("dictation.sendRecordings", true);
-    const desktop = fakeDesktopWindow().window;
+    const desktop = { ...fakeDesktopWindow().window, cancelClose: vi.fn() };
     const { chunk, upload } = await setupRecording("sample-ear", undefined, { window: desktop });
     upload.mockResolvedValueOnce(failed("Interrupted"));
     await click("Record");
@@ -1296,6 +1296,7 @@ describe("sending a recording as it is", () => {
     });
     expect(event.defaultPrevented).toBe(true);
     expect(confirm).toHaveBeenCalledOnce();
+    expect(desktop.cancelClose).toHaveBeenCalledOnce();
     expect(desktop.close).not.toHaveBeenCalled();
   });
 
