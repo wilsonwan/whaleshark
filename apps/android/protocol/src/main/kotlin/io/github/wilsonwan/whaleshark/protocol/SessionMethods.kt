@@ -333,6 +333,7 @@ object SessionMethods {
                 DeviceMethods.list,
                 DeviceMethods.unwatch,
                 DeviceMethods.attach,
+                DeviceMethods.control,
                 DeviceMethods.detach,
                 DeviceMethods.giveBack,
                 BuildMethods.open,

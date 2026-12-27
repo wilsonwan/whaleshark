@@ -8,6 +8,7 @@ import { inflateSync } from "node:zlib";
 import {
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopPasteFeature,
   desktopVideoFeature,
   DevicePictures,
   encodeDataFrame,
@@ -81,6 +82,7 @@ function setup() {
     client.hello([
       ...(modern ? [agentDesktopsFeature] : []),
       ...(control ? [desktopControlFeature] : []),
+      ...(modern ? [desktopPasteFeature] : []),
       ...(video ? [desktopVideoFeature] : []),
     ]);
     let id = 0;
@@ -627,7 +629,7 @@ async function clipboard(peer: Socket, send: (bytes: Uint8Array) => void) {
   expect([...(await readExactly(peer, 16))]).toEqual([
     4, 1, 0, 0, 0, 0, 0, 65, 4, 0, 0, 0, 0, 0, 0, 65,
   ]);
-  const texts = ["一", "二🌺"];
+  const texts = ["a\tb\r\nc", "一", "二🌺"];
   for (const text of texts) send(encodeDeviceInput({ type: "text", text }));
   for (const text of texts) {
     expect((await readExactly(peer, 12))[8]).toBe(8);
@@ -665,18 +667,43 @@ test.skipIf(process.platform !== "linux")(
       const request = (action: string) => client.call("devices.control", { transfer: 1, action });
       return { peer, request, client };
     };
-    const old = await attach(false);
-    expect(await old.request("take")).toMatchObject({ error: { code: "unsupported" } });
-    old.client.send(encodeDesktopInput({ type: "pointer", buttons: 8, x: 0, y: 0 }));
+    const phone = await attach(false);
+    expect(await phone.request("take")).toMatchObject({ error: { code: "unsupported" } });
+    phone.client.send(encodeDesktopInput({ type: "pointer", buttons: 8, x: 0, y: 0 }));
+    const paste = { transfer: 1, action: "paste", text: "one\ttwo\nthree" };
+    const checkPaste = async ({ client, peer }: Awaited<ReturnType<typeof attach>>) => {
+      client.request(1000, "devices.control", paste);
+      const reply = (id: number) => client.sent.find((m) => m.type === "reply" && m.id === id);
+      await vi.waitFor(() => expect(reply(1000)).toMatchObject({ error: { code: "failed" } }));
+      peer.write(Buffer.of(3, 0, 0, 0, 255, 255, 255, 252, 31, 0, 0, 1));
+      await readExactly(peer, 28);
+      client.request(1001, "devices.control", paste);
+      expect((await readExactly(peer, 44))[8]).toBe(8);
+      expect(reply(1001)).toBeUndefined();
+      peer.write(Buffer.of(3, 0, 0, 0, 255, 255, 255, 252, 2, 0, 0, 1));
+      const head = await readExactly(peer, 12);
+      expect(
+        inflateSync(await readExactly(peer, -head.readInt32BE(4) - 4)).toString("utf8", 4),
+      ).toBe("one\ttwo\r\nthree\0");
+      await vi.waitFor(() => expect(reply(1001)).toMatchObject({ result: {} }));
+    };
+    await checkPaste(phone);
+    await readExactly(phone.peer, 12);
     const first = await attach(true);
     const second = await attach(true);
     expect(await first.request("copy")).toHaveProperty("error");
     expect(await first.request("take")).toMatchObject({ result: {} });
     expect(await second.request("take")).toMatchObject({ error: { code: "conflict" } });
     expect(await second.request("copy")).toHaveProperty("error");
+    expect(await second.client.call("devices.control", paste)).toMatchObject({
+      error: { code: "failed" },
+    });
+    expect(await phone.client.call("devices.control", paste)).toMatchObject({
+      error: { code: "failed", message: "Another window controls this desktop." },
+    });
     const touches = service.rows()[0]?.use;
     expect(touches?.person).toEqual({});
-    old.client.send(encodeDesktopInput({ type: "pointer", buttons: 1, x: 0, y: 0 }));
+    phone.client.send(encodeDesktopInput({ type: "pointer", buttons: 1, x: 0, y: 0 }));
     await second.client.call("devices.giveBack", { device });
     first.peer.write(Buffer.of(3, 0, 0, 0, 0, 0, 0, 3, 111, 108, 100));
     await vi.waitFor(async () =>
@@ -711,8 +738,7 @@ test.skipIf(process.platform !== "linux")(
     await delay(0);
     expect(service.rows()[0]?.use?.person).toEqual({});
     expect(work).not.toHaveBeenCalled();
-    first.peer.write(Buffer.of(3, 0, 0, 0, 255, 255, 255, 252, 31, 0, 0, 1));
-    await readExactly(first.peer, 28);
+    await checkPaste(first);
     first.client.send(encodeDeviceInput({ type: "text", text: "一" }));
     await readExactly(first.peer, 44);
     pointer(1);
@@ -721,7 +747,7 @@ test.skipIf(process.platform !== "linux")(
     expect(await waiting).toEqual([true, true]);
     pointer(0);
     expect(await readExactly(first.peer, 6)).toEqual(Buffer.of(5, 0, 0, 1, 0, 0));
-    expect(old.peer.readableLength).toBe(0);
+    expect(phone.peer.readableLength).toBe(0);
     expect(await second.request("take")).toMatchObject({ result: {} });
     const again = run();
     await delay(0);

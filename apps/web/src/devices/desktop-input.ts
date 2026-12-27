@@ -1,5 +1,5 @@
 import type { DesktopInput, DeviceInput } from "@whaleshark/protocol";
-import { matchesShortcut } from "../commands";
+import { eventKey, matchesShortcut } from "../commands";
 import { listenToText, placeOf, wheel } from "./input";
 
 const symbols: Record<string, number> = {
@@ -49,9 +49,21 @@ export function listenToDesktop(
   const listening = new screen.ownerDocument.defaultView!.AbortController();
   const { signal } = listening;
   const keys = new Map<string, number>();
+  const pasteModifier = /Mac/.test(screen.ownerDocument.defaultView!.navigator.platform)
+    ? "metaKey"
+    : "ctrlKey";
+  const suspended = new Map<string, number>();
   let buttons = 0;
   let place = { x: 0, y: 0 };
   const key = (keysym: number, down: boolean) => act({ type: "keysym", keysym, down });
+  const restoreModifiers = (event: MouseEvent | KeyboardEvent, id?: string) => {
+    for (const [code, modifier] of suspended) {
+      if (code === id || !event[pasteModifier]) continue;
+      keys.set(code, modifier);
+      key(modifier, true);
+    }
+    suspended.clear();
+  };
   const pointer = (next: number) => {
     buttons = next;
     act({
@@ -63,6 +75,7 @@ export function listenToDesktop(
   const release = () => {
     for (const symbol of keys.values()) key(symbol, false);
     keys.clear();
+    suspended.clear();
     if (buttons) pointer(0);
   };
   const focus = () => field.focus({ preventScroll: true });
@@ -76,6 +89,7 @@ export function listenToDesktop(
           screen.setPointerCapture(event.pointerId);
         }
         if (name !== "pointercancel") place = placeOf(screen, event);
+        restoreModifiers(event);
         pointer(name === "pointercancel" ? 0 : event.buttons);
       },
       { signal },
@@ -93,6 +107,7 @@ export function listenToDesktop(
     "wheel",
     (event) => {
       event.preventDefault();
+      restoreModifiers(event);
       act(wheel(screen, event));
     },
     { signal, passive: false },
@@ -107,10 +122,27 @@ export function listenToDesktop(
         leave();
         return;
       }
+      if (
+        event[pasteModifier] &&
+        event.ctrlKey !== event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        eventKey(event) === "v"
+      ) {
+        const modifier = event.ctrlKey ? symbols.Control! : symbols.Meta!;
+        for (const [id, symbol] of keys) {
+          if (symbol !== modifier && symbol !== modifier + 1) continue;
+          key(symbol, false);
+          keys.delete(id);
+          suspended.set(id, symbol);
+        }
+        return;
+      }
       const symbol = symbolOf(event);
       if (!symbol) return;
       event.preventDefault();
       const id = event.code || event.key;
+      restoreModifiers(event, id);
       const held = keys.get(id);
       if (held && held !== symbol) key(held, false);
       keys.set(id, symbol);
@@ -123,6 +155,7 @@ export function listenToDesktop(
     (event) => {
       event.stopPropagation();
       const id = event.code || event.key;
+      suspended.delete(id);
       const symbol = keys.get(id);
       if (symbol) {
         keys.delete(id);

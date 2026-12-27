@@ -21,6 +21,7 @@ import {
   readTrace,
   serverFeatures,
   desktopControlFeature,
+  desktopPasteFeature,
   desktopVideoFeature,
   agentDesktopsFeature,
   sessionMoveFeature,
@@ -54,6 +55,7 @@ export const maxHeldOutputBytes = 32 * 1024 * 1024;
 const desktopFeatures: readonly string[] = [
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopPasteFeature,
   desktopVideoFeature,
 ];
 const encodedEvents = new WeakMap<object, Map<string, Uint8Array>>();

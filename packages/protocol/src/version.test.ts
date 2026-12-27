@@ -7,6 +7,7 @@ describe("compatibility", () => {
       "custom-acp",
       "agent-desktops",
       "desktop-control",
+      "desktop-paste",
       "desktop-video",
       "dictation",
       "portForwardStreams",
