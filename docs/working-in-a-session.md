@@ -773,6 +773,10 @@ The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a se
 Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
+When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
+sessions separately. **Undo** reverses only the changes that succeeded and leaves newer pins and
+snoozes alone.
+
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves
 alone pinned sessions, sessions of a project and sessions you bring back and write in again.

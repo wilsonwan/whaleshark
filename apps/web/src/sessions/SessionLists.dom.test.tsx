@@ -1641,6 +1641,145 @@ describe("row actions", () => {
       expect(bar()).toBeNull();
     });
 
+    test("skips a session pinned elsewhere while the first pin is pending", async () => {
+      let release!: () => void;
+      const pending = new Promise<undefined>((resolve) => {
+        release = () => resolve(undefined);
+      });
+      const { user, source } = start(four, {
+        gate: (action, id) => (action === "pin" && id === "b" ? pending : undefined),
+      });
+      const pin = vi.spyOn(source, "pin");
+      const unpin = vi.spyOn(source, "unpin");
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Pin"));
+      expect(pin).toHaveBeenCalledExactlyOnceWith("b");
+      await act(async () => {
+        source.put({ sessions: [session("a", { pinnedAt: T0 })] });
+        release();
+      });
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      expect(pin).toHaveBeenCalledExactlyOnceWith("b");
+      expect(undo.parentElement!.textContent).toContain("Session pinned, 1 left as it was");
+      await user.click(undo);
+      expect(unpin).toHaveBeenCalledExactlyOnceWith("b");
+    });
+
+    test.each(["Mark as read", "Archive"])(
+      "%s without a new Undo keeps the previous pin Undo",
+      async (action) => {
+        const { user, source } = start(
+          [session("a", { unread: true }), session("b", { unread: true }), session("c")],
+          {
+            gate: (name) => (name === "archive" ? { message: "Busy" } : undefined),
+          },
+        );
+        const unpin = vi.spyOn(source, "unpin");
+        await ctrlClick(user, "c");
+        await user.click(barButton("Pin"));
+        await screen.findByText("Session pinned");
+        await ctrlClick(user, "a", "b");
+        await user.click(barButton(action));
+        await screen.findByText(
+          action === "Archive" ? "0 sessions archived, 2 failed" : "2 sessions marked as read",
+        );
+        await user.click(screen.getByRole("button", { name: "Undo" }));
+        expect(unpin).toHaveBeenCalledExactlyOnceWith("c");
+      },
+    );
+
+    test("a new result keeps Undo for the successful part of a previous batch", async () => {
+      const { user, source } = start([...four, session("e", { unread: true })], {
+        gate: (action, id) => (action === "pin" && id === "a" ? { message: "Busy" } : undefined),
+      });
+      const unpin = vi.spyOn(source, "unpin");
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Pin"));
+      await screen.findByText("1 session pinned, 1 failed");
+      await ctrlClick(user, "e");
+      await user.click(barButton("Mark as read"));
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(unpin).toHaveBeenCalledExactlyOnceWith("b");
+    });
+
+    test.each(["Pin", "Unpin"])("Undo of %s leaves a newer pin alone", async (action) => {
+      const { user, source } = start(
+        ["a", "b"].map((id, index) =>
+          session(id, { pinnedAt: action === "Pin" ? null : T0 - index * minute }),
+        ),
+      );
+      const inverse = vi.spyOn(source, action === "Pin" ? "unpin" : "pin");
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton(action));
+      await screen.findByRole("button", { name: "Undo" });
+      act(() => source.put({ sessions: [session("a", { pinnedAt: T0 + minute })] }));
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(inverse.mock.calls.map(([id]) => id)).toEqual(["b"]);
+    });
+
+    test("Undo wakes only the sessions whose snooze still matches", async () => {
+      const { user, source } = start(four);
+      const wake = vi.spyOn(source, "wake");
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Snooze"));
+      await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
+      await screen.findByRole("button", { name: "Undo" });
+      await act(async () => {
+        await source.snooze("a", T0 + 3 * hour);
+      });
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(wake).toHaveBeenCalledExactlyOnceWith("b", T0 + hour);
+    });
+
+    test("announces the result and the last refusal once in an existing live region", async () => {
+      const { user } = start(four, {
+        gate: (action, id) =>
+          action === "archive" && id === "b" ? { message: "Busy" } : undefined,
+      });
+      const regions = [...document.querySelectorAll('[aria-live="polite"]')];
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Archive"));
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      expect(regions.map((region) => region.textContent)).toContain(
+        '1 session archived, 1 failed. Could not archive "Session b". Busy',
+      );
+      expect(undo.closest('[role="status"]')).toBeNull();
+    });
+
+    test("a later success keeps the refusal visible in both Archive and Undo", async () => {
+      const { user, source } = start(four, {
+        gate: (action, id) => {
+          if (action === "archive" && id === "b") return { message: "A turn is running" };
+          if (action === "unarchive" && id === "a") return { message: "Cannot restore" };
+        },
+      });
+      const unarchive = vi.spyOn(source, "unarchive");
+      await ctrlClick(user, "a", "b", "c");
+      await user.click(barButton("Archive"));
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      const result = undo.closest("[data-notice]")!;
+      expect(result.textContent).toContain("2 sessions archived, 1 failed");
+      expect(result.textContent).toContain("Session b");
+      expect(result.textContent).toContain("A turn is running");
+      await user.click(undo);
+      await waitFor(() => expect(pick("c")).toBeTruthy());
+      expect(unarchive.mock.calls).toEqual([["a"], ["c"]]);
+      expect(await screen.findByText("Cannot restore")).toBeTruthy();
+    });
+
+    test("reports every refusal and counts skipped sessions even without Undo", async () => {
+      const { user } = start([...four, session("p", { pinnedAt: T0 })], {
+        gate: (action, id) => (action === "pin" ? { message: `Refused ${id}` } : undefined),
+      });
+      await ctrlClick(user, "a", "b", "p");
+      await user.click(barButton("Pin"));
+      const result = (await screen.findByText("0 sessions pinned, 2 failed, 1 left as it was"))
+        .parentElement!;
+      expect(result.textContent).toContain("Refused a");
+      expect(result.textContent).toContain("Refused b");
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
     test("pins them in their order, offers Unpin when all are pinned, marks read only the unread ones, and archives them together with one Undo bringing them all back", async () => {
       const { user, source } = start([
         session("a", { unread: true, lastActivity: T0 }),
