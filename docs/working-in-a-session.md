@@ -384,7 +384,8 @@ You can also ask for one. The desktop app and the phone app both show the cards.
    Choose **Mark it** to mark a place on it. Prototypes do not open in a plain browser. A video stops where
    you press it, and each note remembers its moment.
 3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
-   it can take pictures. If nothing should change, press **Take it**.
+   it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
+   notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
 
 A video shows the screen of an Android device, or the page in the browser that you share, while the
 agent uses it, for at most 3 minutes. What the
