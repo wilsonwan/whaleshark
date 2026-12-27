@@ -958,6 +958,54 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun aLateMessageForBothFilesCannotReplaceTheMessageForOne() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"))
+        files.commitText = "Change both"
+        val both = fake.hold("git.writeMessage")
+        openChanges()
+        files.commitText = "Change a"
+        way("choose-files")
+        press("choose-1")
+        both.complete(Unit)
+        settle()
+        tag("git-message").assert(hasText("Change a"))
+        assertEquals(listOf("a.kt"), fake.params("git.writeMessage").last().paths())
+
+        files.commitText = "Change both"
+        press("choose-all")
+        tag("git-message").assert(hasText("Change both"))
+        tag("git-message").performTextReplacement("Mine")
+        press("choose-0")
+        tag("git-message").assert(hasText("Mine"))
+    }
+
+    @Test
+    fun aRewriteDuringCommitCannotLeaveUndoForTheNextCommit() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status =
+            files.status(files.changed("a.kt", staged = "modified"), files.changed("b.kt"))
+        files.after["git.commit"] = files.status(files.changed("b.kt"))
+        openChanges()
+        tag("git-message").performTextReplacement("Mine")
+        files.commitText = "Change a"
+        val rewrite = fake.hold("git.writeMessage")
+        press("git-write")
+        val commit = fake.hold("git.commit")
+        way("commit-only")
+        rewrite.complete(Unit)
+        settle()
+        tag("git-message").assert(hasText("Change a"))
+        files.commitText = "Change b"
+        commit.complete(Unit)
+        settle()
+        tag("git-message").assert(hasText("Change b"))
+        assertFalse(exists("git-undo-text"))
+    }
+
+    @Test
     fun theTextIsWrittenForThePersonAndNeverOverTheirOwn() = runTest {
         val fake = openList()
         val files = fake.files

@@ -214,6 +214,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
   let noticeIds = 0;
   let typed = snapshot.message !== "";
   let edits = 0;
+  let selection = "";
+  let selectionVersion = 0;
   let textWanted = false;
   let messageViews = 0;
   let comparedAt = 0;
@@ -317,6 +319,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   showPushFailure();
   if (memory.pending) {
+    memory.pending.onCommit = clearCommittedDraft;
     memory.pending.onPush = showPushing;
     const { action, done } = memory.pending;
     void done.then(() => {
@@ -402,7 +405,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       !publishAvailability(repo, moment(), snapshot, form).enabled
     )
       return;
-    await sendPublish(publishChanges(publishFields(repo, form)), form);
+    const fields = publishFields(repo, form);
+    const result = await sendPublish(publishChanges(fields), form);
+    if (result.ok && fields.commit && !disposed) set({ replaced: null });
   }
 
   async function checkedStageStatus(
@@ -501,10 +506,33 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     return found;
   }
 
-  function applyStatus(status: GitStatus, extra: Partial<GitSnapshot> = {}) {
+  function commitSelection(repo: GitRepository | null) {
+    if (!repo || nothingToCommit(repo)) return "";
+    const staged = repo.counts.staged > 0;
+    const paths = repo.entries.flatMap((entry) => {
+      if (staged && (entry.kind !== "changed" || !entry.staged)) return [];
+      if (entry.kind === "untracked" && entry.leftOut) return [];
+      return [entry.path, entry.kind === "changed" ? entry.oldPath : null];
+    });
+    return JSON.stringify([repo.head, staged, paths]);
+  }
+
+  function invalidateMessage(patch: Partial<GitSnapshot>) {
+    selectionVersion++;
+    patch.writing = false;
+    if (!typed) patch.message = "";
+    textWanted = true;
+  }
+
+  function applyStatus(status: GitStatus, extra?: Partial<GitSnapshot>, action?: WriteAction) {
     const patch: Partial<GitSnapshot> = { ...extra, status: { kind: "shown", status } };
+    const next = commitSelection(status.repository);
+    const changed = next !== selection || action === "stage" || action === "unstage";
+    selection = next;
+    if (changed) invalidateMessage(patch);
     const toRead = reconcileChosen(status, patch);
     set(patch);
+    if (changed || !extra || action === "switchBranch") followStatus();
     if (toRead) readDiff(toRead, true);
   }
 
@@ -521,7 +549,6 @@ export function createGitStore(source: GitSource, session: string): GitStore {
           applyStatus(outcome.value);
           if (snapshot.reading && snapshot.reading.branch !== outcome.value.repository?.branch)
             reads.request("directory");
-          followStatus();
         } else {
           const { status } = snapshot;
           const lastShown =
@@ -560,10 +587,11 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const repo = repository();
     if (disposed || !repo || nothingToCommit(repo) || snapshot.writing || (typed && !asked)) return;
     if (!snapshot.writes || source.connection() === null) return;
+    const version = selectionVersion;
     const before = edits;
     set({ writing: true, ...(asked && { commitFailure: null }) });
     const outcome = await source.writeMessage(session, repo.counts.staged > 0);
-    if (disposed) return;
+    if (disposed || version !== selectionVersion) return;
     if (!outcome.ok) {
       const { code, message } = outcome.failure;
       const writes = code !== errorCode.unknownMethod;
@@ -576,7 +604,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     }
     const { message } = outcome.value;
     if (before !== edits || message === "") return set({ writing: false });
-    const replaced = typed && snapshot.message !== message ? snapshot.message : null;
+    const replaced = typed && snapshot.message !== message ? snapshot.message : snapshot.replaced;
     typed = false;
     setCommitDraft(session, "");
     set({ writing: false, message, replaced: replaced || null });
@@ -590,23 +618,27 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     refusedFor = null;
   }
 
-  function committed(message: string) {
+  function finishCommit(message: string) {
+    clearCommittedDraft(message);
+    if (disposed) memory.pending?.onCommit?.(message);
+  }
+
+  function clearCommittedDraft(message: string) {
     if (getCommitDraft(session) === message) setCommitDraft(session, "");
-    if (disposed || snapshot.message !== message) return;
+    if (disposed) return;
+    if (snapshot.message !== message) return set({ replaced: null });
     typed = false;
     set({ message: "", replaced: null });
     textWanted = true;
-    followStatus();
   }
 
-  function showPushing(message: string, status: GitStatus | null) {
+  function showPushing(status: GitStatus | null) {
     if (disposed || machine !== source.machine()) return;
     const patch = { running: "push" as const, stop: stopFor(memory.pending?.transfer) };
     if (status) {
       appliedStatusTime = ++statusClock;
       applyStatus(status, patch);
     } else set(patch);
-    committed(message);
   }
 
   async function commit(push: boolean) {
@@ -622,8 +654,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const { root, branch, head } = current;
     const checkout = { root, branch, head };
     const all = current.counts.staged === 0;
-    let pushing = false;
-    const outcome = await write(
+    await write(
       "commit",
       availability?.enabled === true,
       async () => {
@@ -639,7 +670,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         if (source.machine() !== machine)
           return { ok: false as const, failure: { message: appFailures.connection_lost } };
         const result = await source.commit(session, message, autoStage, checkout);
-        if (!push || !result.ok || source.machine() !== machine) return result;
+        if (!result.ok) return result;
+        finishCommit(message);
+        if (!push || source.machine() !== machine) return result;
         const { status } = result.value;
         const repo = status?.repository;
         const changed =
@@ -654,16 +687,13 @@ export function createGitStore(source: GitSource, session: string): GitStore {
             .enabled
         )
           return result;
-        pushing = true;
         const transfer = startTransfer("push", true);
         if (memory.pending) {
           memory.pending.action = "push";
           if (transfer) memory.pending.transfer = transfer;
         }
-        if (disposed) {
-          committed(message);
-          memory.pending?.onPush?.(message, status);
-        } else showPushing(message, status);
+        if (disposed) memory.pending?.onPush?.(status);
+        else showPushing(status);
         if (changed)
           return failed<never>(
             "Committed, but the repository, branch or commit changed. Nothing was pushed.",
@@ -679,7 +709,6 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       },
       (value) => (push ? null : committedText(value.commit)),
     );
-    if (outcome?.ok && !pushing) committed(message);
   }
 
   async function publishNow() {
@@ -704,7 +733,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       if (!base && !proposal.ok)
         return { ok: false, failure: { message: "Choose a base branch in Publish." } };
       const { title, body } = proposal.ok ? proposal.value : { title: message, body: "" };
-      return publishChanges({
+      const result = await publishChanges({
         expected,
         base: base ?? (proposal.ok ? proposal.value.base : undefined),
         title: title.split("\n")[0]!,
@@ -712,9 +741,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         draft: false,
         ...(clean ? {} : { commit: { message, all: repo.counts.staged === 0 } }),
       });
+      if (result.ok && !clean) finishCommit(message);
+      return result;
     };
-    const result = await sendPublish(work());
-    if (result.ok) committed(message);
+    await sendPublish(work());
   }
 
   function requestRead() {
@@ -810,11 +840,12 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     };
     const { status } = outcome.value;
     if (status === null) {
+      if (action === "stage" || action === "unstage") invalidateMessage(extra);
       set(extra);
       requestRead();
     } else {
       appliedStatusTime = answeredAt;
-      applyStatus(status, extra);
+      applyStatus(status, extra, finished);
     }
     return outcome;
   }
@@ -861,6 +892,11 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       agentWasRunning = null;
       connectionSeen = source.connection();
       const onFocus = () => {
+        if (repository()?.counts.staged) {
+          const patch: Partial<GitSnapshot> = {};
+          invalidateMessage(patch);
+          set(patch);
+        }
         requestRead();
         reads.request("automatic");
       };
@@ -1025,7 +1061,6 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       if (outcome?.ok && !disposed) {
         reads.invalidate();
         reads.request("directory");
-        if (outcome.value.status) followStatus();
       }
       return outcome;
     },
