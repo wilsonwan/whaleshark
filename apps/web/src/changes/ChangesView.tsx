@@ -737,6 +737,8 @@ function GitChanges({
     if (wasPlain.current && last?.repository) showUncommitted();
     wasPlain.current = plain;
   }, [plain, last, showUncommitted]);
+  if (status.kind === "failed" && last && !last.repository)
+    return <Failure text={status.failure.message} retry={store.refresh} />;
   if (last?.gitDirectory)
     return (
       <p className="px-3 py-2 text-muted">
@@ -785,6 +787,8 @@ function GitChanges({
     <>
       {note}
       <Uncommitted
+        key={JSON.stringify([session.id, last.repository.root])}
+        failure={status.kind === "failed" ? status.failure.message : undefined}
         {...props}
         first={last}
         repository={last.repository}
@@ -809,55 +813,69 @@ function Uncommitted({
   first,
   refresh,
   freshStatus,
+  failure,
 }: ComparisonProps & {
   repository: NonNullable<GitStatus["repository"]>;
   first: GitStatus;
   refresh: () => void;
   freshStatus: GitStatus | null;
+  failure?: string;
 }) {
   const source = useGitSource();
-  const [loaded, setLoaded] = useState<{
-    first: GitStatus;
-    repository: typeof repository;
-    next: GitStatus["next"];
-    busy?: boolean;
-    failure?: string;
-  }>();
-  const page =
-    loaded?.first === first
-      ? loaded
-      : { first, repository, next: first.next, busy: false, failure: undefined };
+  const initial = useMemo(
+    () => ({ first, repository, next: first.next, depth: 1 }),
+    [first, repository],
+  );
+  const [loaded, setLoaded] = useState<typeof initial>();
+  const page = loaded ?? initial;
+  const [wanted, setWanted] = useState(1);
+  const [pageFailure, setPageFailure] = useState<string>();
+  const busy = page.first !== first || page.depth < wanted;
+  useEffect(() => {
+    if (!busy) return;
+    let live = true;
+    const read = async () => {
+      let current = page.first === first ? page : initial;
+      const entries = new Map(current.repository.entries.map((entry) => [statusKey(entry), entry]));
+      while (current.next && current.depth < wanted) {
+        const result = await source.status(session.id, current.next);
+        if (!live) return;
+        if (!result.ok) {
+          setPageFailure(result.failure.message);
+          return;
+        }
+        const next = result.value.repository;
+        if (!next || next.root !== repository.root || next.head !== repository.head) {
+          refresh();
+          return;
+        }
+        for (const entry of next.entries) entries.set(statusKey(entry), entry);
+        current = { first, repository: next, next: result.value.next, depth: current.depth + 1 };
+      }
+      setPageFailure(undefined);
+      setWanted(current.depth);
+      setLoaded(
+        current.depth === 1
+          ? undefined
+          : { ...current, repository: { ...current.repository, entries: [...entries.values()] } },
+      );
+    };
+    void read();
+    return () => {
+      live = false;
+    };
+  }, [busy, page, initial, first, repository, wanted, source, session.id, refresh]);
   const listed = page.repository;
-  async function more() {
-    if (!page.next || page.busy) return;
-    setLoaded({ ...page, busy: true, failure: undefined });
-    const result = await source.status(session.id, page.next);
-    if (!result.ok) {
-      setLoaded({ ...page, busy: false, failure: result.failure.message });
-      return;
-    }
-    const next = result.value.repository;
-    if (!next || next.root !== repository.root || next.head !== repository.head) {
-      setLoaded(undefined);
-      refresh();
-      return;
-    }
-    const entries = new Map(listed.entries.map((entry) => [statusKey(entry), entry]));
-    for (const entry of next.entries) entries.set(statusKey(entry), entry);
-    setLoaded({
-      first,
-      repository: { ...next, entries: [...entries.values()] },
-      next: result.value.next,
-    });
-  }
-  const { busy, failure } = page;
+  const problem = failure ?? pageFailure;
+  const warning = problem && <Failure text={problem} retry={refresh} />;
   const rows = useMemo(() => {
     const lists = fileLists(listed);
     return [...lists.conflicts, ...lists.staged, ...lists.changes];
   }, [listed]);
   const { setKeys } = arranged;
   useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
-  if (rows.length === 0) return <p className="px-3 py-2 text-muted">No changes to commit</p>;
+  if (rows.length === 0)
+    return warning || <p className="px-3 py-2 text-muted">No changes to commit</p>;
   const shown: Shown[] = rows.map((row) => ({
     key: row.key,
     path: row.path,
@@ -867,34 +885,32 @@ function Uncommitted({
     body: null,
   }));
   return (
-    <div className="flex min-h-0 flex-1">
-      {list ? <FileList files={shown} look={look} /> : null}
-      <Scroller>
-        {rows.map((row) => (
-          <RowSection
-            key={row.key}
-            session={session.id}
-            row={row}
-            freshStatus={freshStatus}
-            look={look}
-          />
-        ))}
-        {failure && (
-          <p role="alert" className="px-3 text-error">
-            {failure}
-          </p>
-        )}
-        {page.next ? (
-          <Button disabled={busy} onClick={() => void more()}>
-            Show more
-          </Button>
-        ) : (
-          (listed.truncated || !listed.complete || listed.unlisted > 0) && (
-            <p className="px-3 py-2 text-muted">More changes are not listed here.</p>
-          )
-        )}
-      </Scroller>
-    </div>
+    <>
+      {warning}
+      <div className="flex min-h-0 flex-1">
+        {list ? <FileList files={shown} look={look} /> : null}
+        <Scroller>
+          {rows.map((row) => (
+            <RowSection
+              key={row.key}
+              session={session.id}
+              row={row}
+              freshStatus={freshStatus}
+              look={look}
+            />
+          ))}
+          {page.next ? (
+            <Button disabled={busy || !!failure} onClick={() => setWanted(page.depth + 1)}>
+              Show more
+            </Button>
+          ) : (
+            (listed.truncated || !listed.complete || listed.unlisted > 0) && (
+              <p className="px-3 py-2 text-muted">More changes are not listed here.</p>
+            )
+          )}
+        </Scroller>
+      </div>
+    </>
   );
 }
 
