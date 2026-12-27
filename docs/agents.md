@@ -13,6 +13,8 @@ Search the ACP registry, or choose **Use your own command**. Enter the program n
 or its full path. Put each argument on a separate line, without quotes.
 On a phone, press **Add variable** for each secret and enter its name and value separately.
 On a computer, enter secret variables as `NAME=value`, one per line.
+If you turn your phone or unfold it, the form keeps your command and variable names.
+Enter secret values again before you press **Add**.
 
 Check the name, command and variables before you press **Add**.
 For secrets, you see only the variable names.
