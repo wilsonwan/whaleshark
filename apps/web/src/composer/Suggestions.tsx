@@ -270,7 +270,7 @@ export function useSuggestions(
             key={i}
             id={`${id}-${i}`}
             aria-selected={i === active}
-            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-mark px-2 py-1.5 hover:bg-hover aria-selected:bg-accent-soft"
+            className="flex min-w-0 cursor-pointer items-center gap-2 rounded-mark px-2 py-1.5 hover:bg-hover aria-selected:bg-accent-soft aria-selected:outline-2 aria-selected:-outline-offset-2 aria-selected:outline-accent"
             onClick={() => pick(offer)}
           >
             <Row offer={offer} />

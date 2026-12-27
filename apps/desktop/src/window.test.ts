@@ -42,11 +42,8 @@ describe("window options", () => {
 
   test("opens at 1920 by 1080 with a minimum of 720 by 480", () => {
     const options = windowOptions("/p.cjs", false, largeScreen);
-    expect(options).toMatchObject({ frame: false, show: true });
+    expect(options).toMatchObject({ frame: false, show: false });
     expect(windowOptions("/p.cjs", true, largeScreen).show).toBe(false);
-    expect(windowOptions("/p.cjs", false, largeScreen, undefined, undefined, true).show).toBe(
-      false,
-    );
     expect([options.width, options.height]).toEqual([1920, 1080]);
     expect([options.minWidth, options.minHeight]).toEqual([720, 480]);
   });
@@ -136,7 +133,7 @@ describe("the place of the window across a new start", () => {
       const place = readPlace(windowPlace(window(state)));
       expect(place).toEqual({ bounds, state: state ?? "normal" });
       expect(
-        windowOptions("/p.cjs", false, largeScreen, undefined, undefined, false, place!.bounds),
+        windowOptions("/p.cjs", false, largeScreen, undefined, undefined, place!.bounds),
       ).toMatchObject(bounds);
       const next = { maximize: vi.fn(), minimize: vi.fn(), setFullScreen: vi.fn() };
       restoreState(next, place!.state);

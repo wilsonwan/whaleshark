@@ -1688,6 +1688,8 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
     directives.filter((rule) => rule.includes("'unsafe-inline'")).length !== 1
   )
     throw Error("Unexpected built script or style policy");
+  if (!document.head.querySelector('script[type="module"][blocking~="render"]'))
+    throw new Error("The window can paint before its colours are set");
   for (const family of bundledFonts) {
     const faces = await document.fonts.load(`16px "${family}"`, "Whaleshark");
     if (!faces.some((face) => face.status === "loaded")) {

@@ -87,7 +87,6 @@ export function windowOptions(
   workArea: { width: number; height: number } | undefined,
   startup?: Startup,
   icon?: string,
-  hidden = false,
   bounds?: Pick<BrowserWindowConstructorOptions, "x" | "y" | "width" | "height">,
 ): BrowserWindowConstructorOptions {
   return {
@@ -99,7 +98,7 @@ export function windowOptions(
     title:
       startup?.instance.kind === "other" ? `Whaleshark (${startup.instance.label})` : "Whaleshark",
     frame: false,
-    show: !smoke && !hidden,
+    show: false,
     ...(icon && { icon }),
     webPreferences: {
       preload,

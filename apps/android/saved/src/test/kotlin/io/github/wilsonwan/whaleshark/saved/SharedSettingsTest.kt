@@ -155,6 +155,8 @@ class SharedSettingsTest {
 
     @Test
     fun thePhoneAloneCarriesSettingsBetweenTwoComputersAlsoThoseItDoesNotHave() = runTest {
+        assertTrue("theme.light" in SettingNames.everywhere)
+        assertTrue("theme.dark" in SettingNames.everywhere)
         val phone = phone()
         val (forge, kiln) = computer() to computer()
         meet(phone, "forge", forge)
@@ -162,6 +164,8 @@ class SharedSettingsTest {
         val carried =
             mapOf(
                 "codeFont" to text("geist-mono"),
+                "theme.light" to text("Paper"),
+                "theme.dark" to text("Black"),
                 "server.branchPrefix" to text("feat/"),
                 "sessions.waitForEnd" to JsonPrimitive(true),
                 "later.version" to texts("any", "thing"),

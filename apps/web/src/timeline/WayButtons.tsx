@@ -57,7 +57,7 @@ export function WayButtons({
             <span
               data-new
               aria-hidden
-              className="absolute -top-0.5 right-1 size-2 rounded-full bg-accent ring-2 ring-elevated"
+              className="absolute -top-0.5 right-1 size-2 rounded-full bg-working ring-2 ring-elevated"
             />
           ) : null}
         </WayButton>

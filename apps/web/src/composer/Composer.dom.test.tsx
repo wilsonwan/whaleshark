@@ -1354,7 +1354,10 @@ describe("suggestions", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     typeInto("Please /re now", 10);
     expect(selected()?.textContent).toContain("/review");
-    await user.keyboard("{ArrowDown}{ArrowUp}{Enter}");
+    await user.keyboard("{ArrowDown}");
+    expect(selected()?.classList).toContain("aria-selected:outline-2");
+    expect(selected()?.classList).toContain("aria-selected:outline-accent");
+    await user.keyboard("{ArrowUp}{Enter}");
     expect(messageField().value).toBe("Please /review  now");
     expect(messageField().selectionStart).toBe("Please /review ".length);
     expect(screen.queryByRole("listbox")).toBeNull();

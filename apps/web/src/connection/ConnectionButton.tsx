@@ -43,7 +43,7 @@ export function ConnectionButton() {
             data-dot=""
             className={cx(
               "absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-window",
-              newer.length && tone === "connected" ? "bg-accent" : toneDot[tone],
+              newer.length && tone === "connected" ? "bg-working" : toneDot[tone],
             )}
           />
         </span>

@@ -4,7 +4,7 @@ import { cx } from "./classes";
 export type MarkTone = "accent" | "error" | "asks";
 
 const tones: Record<MarkTone, string> = {
-  accent: "bg-accent",
+  accent: "bg-working",
   error: "bg-error",
   asks: "bg-highlight-icon",
 };

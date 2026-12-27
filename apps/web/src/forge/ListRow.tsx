@@ -143,7 +143,7 @@ const ForgeRow = memo(function ForgeRow({
             <Revealed controls text={row.title} />
           </span>
           {unread && (
-            <span aria-hidden data-unread className="size-2 shrink-0 rounded-full bg-accent" />
+            <span aria-hidden data-unread className="size-2 shrink-0 rounded-full bg-working" />
           )}
           <span className="shrink-0 text-meta text-muted" title={date(time)}>
             {sinceText(time, Date.now())}

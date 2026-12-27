@@ -57,7 +57,10 @@ export function writeSavedSetting<Name extends SavedSettingName>(
 }
 
 /** Calls the listener after a change of any of the settings, for any computer. Returns a stop. */
-export function watchSavedSettings(names: readonly SavedSettingName[], listener: () => void) {
+export function watchSavedSettings(
+  names: readonly (SavedSettingName | "colourTheme")[],
+  listener: () => void,
+) {
   for (const name of names) {
     const own = listeners.get(name) ?? new Set();
     listeners.set(name, own.add(listener));

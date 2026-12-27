@@ -317,6 +317,8 @@ object SettingNames {
             setOf(
                 "font",
                 "codeFont",
+                "theme.light",
+                "theme.dark",
                 "sidebar.grouping",
                 "sidebar.sort",
                 "sidebar.foldAfter",

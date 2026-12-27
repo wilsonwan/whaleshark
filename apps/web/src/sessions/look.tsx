@@ -54,8 +54,8 @@ export const states = {
 
 const dots = {
   asks: "bg-highlight-icon",
-  working: "bg-accent opacity-40 motion-safe:animate-breathe",
-  unread: "bg-accent",
+  working: "bg-working opacity-40 motion-safe:animate-breathe",
+  unread: "bg-working",
 };
 
 export function Dot({ look, title }: { look: keyof typeof dots; title?: string }) {

@@ -22,6 +22,8 @@ const everyDesktop: Systems = ["windows", "linux", "macos"];
 
 export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Colours", terms: "colour mode color theme light dark appearance look" },
+  { page: "general", name: "Light theme", terms: "make your own import export colours" },
+  { page: "general", name: "Dark theme", terms: "make your own import export colours" },
   { page: "general", name: "Font", terms: "typeface" },
   { page: "general", name: "Code font", terms: "monospace" },
   { page: "general", name: "Zoom", terms: "UI scale size compact comfortable" },
