@@ -524,6 +524,30 @@ describe("a question", () => {
     ]);
   });
 
+  test("a local upload survives when another window submits the restored text", async () => {
+    const { source, user, attachment, file } = withFiles();
+    const upload = deferred<Outcome<typeof attachment>>();
+    const started = vi.spyOn(source, "upload").mockReturnValue(upload.promise);
+    await open();
+    const field = screen.getByRole("textbox", { name: "Your answer" });
+    await user.type(field, "Here");
+    await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+    fireEvent.drop(field, { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    cleanup();
+    const other = withFiles();
+    await open();
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" }).value).toBe(
+      "Here",
+    );
+    await other.user.click(screen.getByRole("button", { name: "Send answers" }));
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    await act(async () => upload.resolve({ ok: true, value: attachment }));
+    const box = draftFor("a", "cellar").read();
+    expect(box.text).toBe("");
+    expect(box.chips).toMatchObject([{ state: "ready", file: attachment }]);
+  });
+
   test.each(["picker", "paste", "drop"])(
     "a file from %s answers one question and stays for a retry",
     async (method) => {
@@ -870,6 +894,136 @@ describe("other sessions waiting", () => {
     act(() => source.remove({ sessions: ["a"] }));
     expect(screen.queryByRole("button", { name: "Next request" })).toBeNull();
   });
+
+  test("reopening the app restores choices, writing and instructions until confirmed", async () => {
+    const sessions = () => [asking(questionRequest()), asking(approvalRequest(), "b")];
+    const { user } = start(sessions());
+    const field = (name: string) => screen.getByRole<HTMLTextAreaElement>("textbox", { name });
+    const tests = () => screen.getByRole("checkbox", { name: /Tests/ });
+    await open();
+    await user.type(field("Your answer"), "Ports first");
+    await user.click(tests());
+    await open("b");
+    await user.type(field("What to do instead"), "Run lint");
+    cleanup();
+    const reopened = start(sessions());
+    await open();
+    expect(field("Your answer").value).toBe("Ports first");
+    expect(tests().getAttribute("aria-checked")).toBe("true");
+    await reopened.user.click(screen.getByRole("button", { name: "Send answers" }));
+    await open("b");
+    expect(field("What to do instead").value).toBe("Run lint");
+    act(() => reopened.source.put({ sessions: [session("b")] }));
+    expect(field("Message").value).toBe("Run lint");
+    cleanup();
+    start(sessions());
+    await open();
+    expect(field("Your answer").value).toBe("");
+    expect(tests().getAttribute("aria-checked")).toBe("false");
+    await open("b");
+    expect(field("What to do instead").value).toBe("");
+  });
+
+  test.each(["submit", "close"])(
+    "older instructions never replace a newer edit on %s",
+    async (action) => {
+      const first = start([asking(approvalRequest())]);
+      const field = () =>
+        screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" });
+      await open();
+      await first.user.type(field(), "Run");
+      cleanup();
+      const second = start([asking(approvalRequest())]);
+      await open();
+      await second.user.type(field(), " lint");
+      cleanup();
+      if (action === "submit") {
+        const { user } = renderApp({ source: first.source });
+        await open();
+        expect(field().value).toBe("Run");
+        await user.click(screen.getByRole("button", { name: "Send" }));
+      } else act(() => first.source.put({ sessions: [session("a")] }));
+      expect(draftFor("a", "local").read().text).toBe("Run lint");
+      act(() => second.source.put({ sessions: [session("a")] }));
+      expect(draftFor("a", "local").read().text).toBe("Run lint");
+    },
+  );
+
+  test("submitting removes the saved copy and a failure restores it", async () => {
+    const { user, source } = start([asking(approvalRequest())]);
+    await open();
+    const reply = deferred<Outcome<void>>();
+    vi.spyOn(source, "answer").mockReturnValue(reply.promise);
+    await user.type(screen.getByRole("textbox", { name: "What to do instead" }), "Lint{Enter}");
+    cleanup();
+    const other = createMockSource(
+      { projects: [project("p1")], sessions: [asking(approvalRequest())] },
+      quietAgent,
+    );
+    expect(unsentAnswerCount(other, "local")).toBe(0);
+    await act(async () => reply.resolve(failed("Try again")));
+    expect(unsentAnswerCount(other, "local")).toBe(1);
+    start([asking(approvalRequest())]);
+    await open();
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" }).value,
+    ).toBe("Lint");
+  });
+
+  test("a missing project drops its saved answer on reopening", async () => {
+    const { user } = start([asking(questionRequest())]);
+    await open();
+    await user.type(screen.getByRole("textbox", { name: "Your answer" }), "Ports first");
+    cleanup();
+    const source = createMockSource({ projects: [project("p2")], sessions: [] }, quietAgent);
+    expect(unsentAnswerCount(source, "local")).toBe(1);
+    renderApp({ source });
+    expect(unsentAnswerCount(source, "local")).toBe(0);
+  });
+
+  test("reopening keeps a choice without writing in its own session", async () => {
+    const sessions = () => [asking(questionRequest()), asking(questionRequest(), "b")];
+    const { user } = start(sessions());
+    const tests = () => screen.getByRole("checkbox", { name: /Tests/ });
+    await open();
+    await user.click(tests());
+    cleanup();
+    const reopened = start(sessions());
+    expect(unsentAnswerCount(reopened.source, "local")).toBe(1);
+    await open("b");
+    expect(tests().getAttribute("aria-checked")).toBe("false");
+    await open();
+    expect(tests().getAttribute("aria-checked")).toBe("true");
+  });
+
+  test.each(["changed", "closed"])(
+    "reopening after the question %s recovers the writing once",
+    async (how) => {
+      const { user } = start([asking(questionRequest())]);
+      await open();
+      await user.type(screen.getByRole("textbox", { name: "Your answer" }), "Ports first");
+      await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+      cleanup();
+      const changed = questionRequest();
+      changed.questions[1].options.reverse();
+      start([how === "changed" ? asking(changed) : session("a")]);
+      await open();
+      if (how === "changed") {
+        expect(
+          screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" }).value,
+        ).toBe("");
+        expect(screen.getByRole("checkbox", { name: /Tests/ }).getAttribute("aria-checked")).toBe(
+          "false",
+        );
+      }
+      const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+      await waitFor(() => expect(message().value).toBe("Ports first"));
+      cleanup();
+      start([session("a")]);
+      await open();
+      expect(message().value).toBe("Ports first");
+    },
+  );
 
   test("opening another request keeps the question and message drafts with their session until the request closes", async () => {
     const { user, source } = start([

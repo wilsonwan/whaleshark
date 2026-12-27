@@ -1,3 +1,4 @@
+import { answerPlaces, clearAnswers, savedAnswers } from "./answer-store";
 import type { PastedText } from "./paste";
 import { forgetCorrections } from "./learning";
 import { editSpans, type Span } from "./spans";
@@ -1051,6 +1052,7 @@ function savedOn(machine: string) {
 }
 
 export function dropSessionDrafts(machine: string, session: string) {
+  clearAnswers({ machine, session });
   dropDraft({ machine, session });
   dropDraft({ machine, session: sideChatPrefix + session });
   writeUnsent({ machine, session }, []);
@@ -1061,6 +1063,11 @@ export function dropMissingDrafts(
   sessions: ReadonlySet<string>,
   projects: ReadonlySet<string>,
 ) {
+  for (const place of answerPlaces()) {
+    if (place.machine !== machine || sessions.has(place.session)) continue;
+    const project = savedAnswers(place)[0]?.project;
+    if (project !== undefined && !projects.has(project)) clearAnswers(place);
+  }
   const open = [...(drafts.get(machine)?.keys() ?? [])];
   const known = new Set([...open, ...savedOn(machine).map(({ session }) => session)]);
   for (const session of known) {
@@ -1116,6 +1123,7 @@ export function unsentMessageCount(machine: string) {
 export function deleteMachineDrafts(machine: string) {
   for (const draft of drafts.get(machine)?.values() ?? []) draft.detach();
   closeMachineDrafts(machine);
+  for (const place of answerPlaces()) if (place.machine === machine) clearAnswers(place);
   for (const place of savedOn(machine)) writeDraft(place, null);
   for (const place of unsentPlaces()) if (place.machine === machine) writeUnsent(place, []);
 }

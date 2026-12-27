@@ -32,7 +32,7 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { separateApproval, waitingTogether } from "../requests";
+import { recoverAnswers, separateApproval, waitingTogether } from "../requests";
 import {
   arrivedAt,
   clearOpeningRead,
@@ -255,19 +255,18 @@ export function Timeline({
       select(null);
   }, [selection, requestId, requests]);
   const placeKey = JSON.stringify([source.routeKey, machineOf(connection), session.id]);
-  const together = useMemo(
-    () =>
-      !request
-        ? undefined
-        : waitingTogether(
-            requests.filter(
-              (item) =>
-                !separateApproval(source, placeKey, request, { id: item.request, seq: item.seq }),
-            ),
-            request.id,
-          ),
-    [requests, request, source, placeKey],
-  );
+  useEffect(() => {
+    if (connected !== null && loaded)
+      recoverAnswers(source, placeKey, session.id, request, requests);
+  }, [connected, loaded, source, placeKey, session.id, request, requests]);
+  const together = useMemo(() => {
+    if (!request) return undefined;
+    const separate = separateApproval(source, placeKey, session.id, request);
+    return waitingTogether(
+      requests.filter((item) => !separate({ id: item.request, seq: item.seq })),
+      request.id,
+    );
+  }, [requests, request, source, placeKey, session.id]);
   const { quoteAction } = useQuoteAction(session.id, view);
   const place = useShownPlace(session.id);
   const [lastRevealed, setLastRevealed] = useState<string>();
